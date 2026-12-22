@@ -61,8 +61,12 @@ export function unpack(b: ArrayBuffer): Pixels {
   return { width: n(0), height: n(1), full: [n(2), n(3)], warnings: JSON.parse(new TextDecoder().decode(new Uint8Array(b, 20, w))) as Warning[], data: new Uint8ClampedArray(b, 20 + w) };
 }
 
-export function listen(heard: (e: AppEvent) => void): void {
-  if (native) { void import('@tauri-apps/api/event').then(({ listen: on }) => on<AppEvent>('app', (e) => heard(e.payload))); return; }
+export async function listen(heard: (e: AppEvent) => void, leaving: () => void): Promise<void> {
+  if (native) {
+    const { listen: on } = await import('@tauri-apps/api/event');
+    await Promise.all([on<AppEvent>('app', (e) => heard(e.payload)), on('leave', leaving)]);
+    return;
+  }
   void (async () => {
     let at = 0;
     for (;;) {
@@ -73,4 +77,9 @@ export function listen(heard: (e: AppEvent) => void): void {
       } catch { await new Promise((r) => setTimeout(r, 1000)); }
     }
   })();
+}
+/** Window requests: shown and listening, close now, keep open, print this page. */
+export async function windowDo(what: 'ready' | 'leave' | 'stay' | 'print'): Promise<void> {
+  if (native) await (await import('@tauri-apps/api/core')).invoke(what);
+  else if (what === 'print') window.print();
 }

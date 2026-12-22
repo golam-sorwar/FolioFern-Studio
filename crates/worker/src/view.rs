@@ -57,7 +57,7 @@ impl PdfDoc {
             d.warnings.clear();
             let mut inputs = vec![self.input.clone()];
             inputs.extend(e.extras.clone());
-            let mut d = pipeline::edit_doc(&Context { inputs: &inputs, out: None, progress: &quiet, made: vec![] }, d, &e.op)?;
+            let mut d = pipeline::edit_doc(&Context { inputs: &inputs, out: None, progress: &quiet, made: vec![], only: false }, d, &e.op)?;
             bytes = Arc::new(d.save()?);
             self.states.retain(|s| s.0 != n + 1);
             self.states.push((n + 1, bytes.clone(), std::mem::take(&mut d.warnings)));
@@ -228,6 +228,7 @@ impl Viewer {
                 let plain = |i: &Input| -> Result<Vec<u8>> { pipeline::open_pdf(i)?.save() };
                 just(Answer::Differences(ff_pdf::compare::compare(plain(&left)?, plain(&right)?, 0.0, 24)?))
             }
+            Ask::Check { input } => { let b = pipeline::read(&input)?; just(Answer::Checked(ff_pdf::check::check(&b, (!input.password.0.is_empty()).then_some(input.password.0.as_str()))?)) }
             Ask::Save { id, to } => {
                 match self.docs.get_mut(&id) {
                     Some(Open::Pdf(p)) => std::fs::write(&to, if p.at == 0 { pipeline::read(&p.input)? } else { p.current().to_vec() })?,

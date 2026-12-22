@@ -244,3 +244,6 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
         _ => Ok(bytes),
     }
 }
+
+/// The standard sRGB profile, for files that must name their colour space.
+pub fn srgb_profile() -> Result<Vec<u8>> { moxcms::ColorProfile::new_srgb().encode().map_err(|_| FfError::damaged("colour profile")) }

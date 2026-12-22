@@ -40,6 +40,7 @@ pub enum Ask {
     /// Renders image steps on a reduced copy.
     Preview { id: String, steps: Vec<Operation>, max: u32 },
     Compare { left: Input, right: Input },
+    Check { input: Input },
     /// Writes the current state to a private file.
     Save { id: String, to: PathBuf },
 }
@@ -53,6 +54,7 @@ pub enum Answer {
     Page(PageContent),
     Hits(Vec<SearchHit>),
     Differences(Vec<PageDifference>),
+    Checked(crate::DocumentCheck),
     /// RGBA pixels follow. `full` is the true result size for previews.
     Pixels { width: u32, height: u32, full: (u32, u32), warnings: Vec<Warning> },
     Failed(FfError),

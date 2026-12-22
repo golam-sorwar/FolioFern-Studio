@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 [[bin]]
-name = "folio"
+name = "foliofern"
 path = "src/main.rs"
 [dependencies]
 ff-core = { path = "../core" }

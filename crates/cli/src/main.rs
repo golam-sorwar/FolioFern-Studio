@@ -9,7 +9,7 @@ use serde_json::json;
 use std::{io::Read, path::PathBuf, process::ExitCode, sync::mpsc};
 
 #[derive(Parser)]
-#[command(name = "folio", version, about = "Convert, resize, compress and organise images and PDFs. Works offline.")]
+#[command(name = "foliofern", version, about = "Convert, resize, compress and organise images and PDFs. Works offline.")]
 struct Cli { #[command(subcommand)] command: Cmd }
 
 #[derive(Args)]

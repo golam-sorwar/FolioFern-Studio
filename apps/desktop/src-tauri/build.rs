@@ -1,0 +1,4 @@
+fn main() {
+    // Only these commands exist; the interface receives nothing else from the native side.
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&["call", "pixels", "ready", "leave", "stay", "print"]))).expect("application manifest");
+}

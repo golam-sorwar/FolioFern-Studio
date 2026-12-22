@@ -1,13 +1,13 @@
 /** Prints page pictures through the system dialog, without the application's name in headers. */
-import { draw } from './bridge';
+import { draw, windowDo } from './bridge';
 import { paint } from './tiles';
 import { stem } from './format';
 
 export async function printPages(session: string, pages: { width: number; height: number }[], list: number[], title: string, progress: (n: number) => boolean): Promise<void> {
-  const host = document.createElement('div'), style = document.createElement('style'), urls: string[] = [], first = pages[list[0] ?? 0];
+  const host = document.createElement('div'), sheet = new CSSStyleSheet(), urls: string[] = [], first = pages[list[0] ?? 0];
   if (!first) return;
   host.id = 'sheets';
-  style.textContent = `@page { size: ${first.width}pt ${first.height}pt; margin: 0 }`;
+  sheet.replaceSync(`@page { size: ${first.width}pt ${first.height}pt; margin: 0 }`);
   const name = document.title;
   try {
     for (const [n, i] of list.entries()) {
@@ -24,13 +24,13 @@ export async function printPages(session: string, pages: { width: number; height
       host.append(img);
       await img.decode();
     }
-    document.head.append(style);
+    document.adoptedStyleSheets.push(sheet);
     document.body.append(host);
     document.title = stem(title);
-    window.print();
+    await windowDo('print');
   } finally {
     // Some systems return before the pages have been handed over.
-    setTimeout(() => { host.remove(); style.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); }, 60_000);
+    setTimeout(() => { host.remove(); document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet); urls.forEach((u) => URL.revokeObjectURL(u)); }, 60_000);
     setTimeout(() => { document.title = name; }, 1500);
   }
 }

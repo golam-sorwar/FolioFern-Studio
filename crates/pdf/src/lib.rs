@@ -3,6 +3,8 @@
 //! Structure and edits use `lopdf`; rendering, text geometry and independent
 //! read-back use PDFium. Neither engine is trusted to check its own output.
 pub mod annot;
+pub mod archive;
+pub mod check;
 pub mod compare;
 pub mod compress;
 pub mod doc;
@@ -19,6 +21,7 @@ pub mod pages;
 pub mod protect;
 pub mod redact;
 pub mod render;
+pub mod sign;
 pub mod split;
 pub mod walk;
 

@@ -254,3 +254,43 @@ pub struct Capabilities {
 }
 
 pub const DEFAULT_POLICY: MetadataPolicy = MetadataPolicy::Preserve;
+
+/// Result of checking one certificate signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Integrity {
+    /// The signed bytes are exactly those the signer saw.
+    Intact,
+    Broken,
+    /// The signature uses a method this application cannot check.
+    Unsupported,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignatureInfo {
+    pub signer: String, pub issuer: String, pub self_signed: bool,
+    /// Claimed by the signer's computer, as `2026-01-31 09:30 UTC`.
+    pub signed_at: Option<String>,
+    pub valid_until: Option<String>, pub in_date: bool, pub reason: String,
+    pub integrity: Integrity,
+    /// Content was added to the file after this signature.
+    pub later_changes: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CheckArea { Reading, Printing, Privacy }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Level { Good, Info, Warning, Problem }
+/// One automatic observation. Pages count from zero; none means the whole document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Finding { pub area: CheckArea, pub level: Level, pub code: String, pub detail: String, pub pages: Vec<usize> }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DocumentCheck { pub findings: Vec<Finding>, pub signatures: Vec<SignatureInfo> }

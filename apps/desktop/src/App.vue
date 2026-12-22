@@ -6,8 +6,9 @@ import CommandPalette from '@/components/CommandPalette.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import PasswordDialog from '@/components/PasswordDialog.vue';
 import type { IconName } from '@/lib/icons';
+import { windowDo } from '@/lib/bridge';
 import { hint, useShortcuts } from '@/lib/shortcuts';
-import { active, activeId, closeTab, closing, dismiss, notices, palette, pickAndOpen, saveSettings, settings, show, tabs, type Tab } from '@/lib/store';
+import { active, activeId, closeTab, closing, dismiss, leaving, notices, palette, pickAndOpen, saveSettings, settings, show, tabs, type Tab } from '@/lib/store';
 import { toolById } from '@/lib/tools';
 import HomeView from '@/views/HomeView.vue';
 import TabHost from '@/views/TabHost.vue';
@@ -60,6 +61,11 @@ useShortcuts({ open: () => void pickAndOpen(), palette: () => { palette.value = 
     </TransitionGroup>
     <CommandPalette v-if="palette" />
     <PasswordDialog />
+    <ModalDialog v-if="leaving" :title="leaving.unsaved.length ? 'Close without saving?' : 'Stop working files?'" @close="leaving = null">
+      <p v-if="leaving.unsaved.length" class="muted">Unsaved changes: <strong>{{ leaving.unsaved.join(', ') }}</strong>. The files on disk stay as they are.</p>
+      <p v-if="leaving.working" class="muted">Files are still being processed. Finished results are kept, the rest will stop.</p>
+      <div class="actions"><button type="button" class="btn danger" @click="windowDo('leave')">Close anyway</button><button type="button" class="btn primary" autofocus @click="leaving = null">Keep open</button></div>
+    </ModalDialog>
     <ModalDialog v-if="closing" title="Close without saving?" @close="closing = null">
       <p class="muted">Your changes to <strong>{{ closing.title }}</strong> haven’t been saved. The file on disk stays as it is.</p>
       <div class="actions"><button type="button" class="btn danger" @click="closeTab(closing.id, true); closing = null">Discard changes</button><button type="button" class="btn primary" autofocus @click="closing = null">Keep editing</button></div>

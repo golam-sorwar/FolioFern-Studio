@@ -28,6 +28,8 @@ pub enum Command {
     Search { session: String, text: String, #[serde(default)] match_case: bool, #[serde(default)] whole_word: bool },
     Preview { session: String, steps: Vec<Operation>, max: u32 },
     Compare { left: String, right: String },
+    /// Observations and signatures of a file or open session.
+    Check { handle: String },
     /// Writes the edited document to an exact file grant.
     SaveSession { session: String, grant: String, #[serde(default)] replace_original: bool },
 
@@ -39,6 +41,8 @@ pub enum Command {
     ForgetJob { job: String },
     /// Saves drafts into a folder grant, or a single draft to an exact file grant.
     SaveDrafts { handles: Vec<String>, grant: String, #[serde(default)] conflict: Conflict },
+    /// Packs drafts into one new archive at an exact file grant.
+    ZipDrafts { handles: Vec<String>, grant: String },
     OpenOutput { handle: String },
     RevealOutput { handle: String },
     /// Makes a result available as an input, for comparison or further work.

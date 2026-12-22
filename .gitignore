@@ -1,7 +1,7 @@
 /target
 node_modules
 dist
-/vendor/pdfium
+/vendor
 /tests/out
 *.log
 .DS_Store

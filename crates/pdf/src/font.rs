@@ -123,6 +123,47 @@ impl Fonts {
     }
 }
 
+/// Embeds a complete face under an existing simple font whose file is missing. The Latin faces share the
+/// standard fonts' measurements, so nothing on the page moves.
+pub fn embed_standard(doc: &mut Doc, font: ObjectId) -> Result<()> {
+    let d = doc.dict(font)?.clone();
+    let base = doc.key(&d, "BaseFont").and_then(|n| n.as_name().ok()).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+    let plain = base.to_ascii_lowercase().replace([' ', '-', ','], "");
+    let known = ["helvetica", "arial", "times", "courier"].iter().any(|k| plain.starts_with(k)) && !["narrow", "black", "rounded", "unicode"].iter().any(|k| plain.contains(k));
+    let missing = || FfError::UnsupportedFont { font: base.clone(), detail: "it is not included in the file and no matching font is available".into() };
+    if !known { return Err(missing()); }
+    let face = Style::like(&base).face();
+    let (ps, data) = FACES[face];
+    let f = ttf_parser::Face::parse(data, 0).map_err(|_| FfError::damaged("bundled font"))?;
+    let k = 1000.0 / f.units_per_em() as f64;
+    // Only the plain Latin encodings map to the replacement without guesswork.
+    let enc = match doc.key(&d, "Encoding") {
+        Some(Object::Name(n)) if n == b"WinAnsiEncoding" || n == b"MacRomanEncoding" => n.clone(),
+        None => b"WinAnsiEncoding".to_vec(),
+        Some(Object::Dictionary(e)) if !e.has(b"Differences") => doc.key(e, "BaseEncoding").and_then(|n| n.as_name().ok()).filter(|n| *n != b"MacExpertEncoding").unwrap_or(b"WinAnsiEncoding").to_vec(),
+        _ => return Err(missing()),
+    };
+    let mut probe = Dictionary::new();
+    probe.set("Encoding", Object::Name(enc.clone()));
+    let table = probe.get_font_encoding(&doc.d).map_err(|_| missing())?;
+    let mut widths = vec![];
+    for c in 32..=255u8 {
+        let g = table.bytes_to_string(&[c]).ok().and_then(|s| s.chars().next()).and_then(|ch| f.glyph_index(ch));
+        widths.push(Object::Integer((g.and_then(|g| f.glyph_hor_advance(g)).unwrap_or(0) as f64 * k).round() as i64));
+    }
+    let file = doc.add_stream(Dictionary::from_iter([("Length1", (data.len() as i64).into())]), data.to_vec());
+    let bb = f.global_bounding_box();
+    let r = |v: i16| Object::Integer((v as f64 * k) as i64);
+    let desc = doc.d.add_object(Dictionary::from_iter([
+        ("Type", name("FontDescriptor")), ("FontName", name(ps)), ("Flags", (if face == 8 { 33 } else { 32i64 }).into()), ("FontBBox", Object::Array(vec![r(bb.x_min), r(bb.y_min), r(bb.x_max), r(bb.y_max)])),
+        ("ItalicAngle", (f.italic_angle() as i64).into()), ("Ascent", r(f.ascender())), ("Descent", r(f.descender())), ("CapHeight", r(f.capital_height().unwrap_or(1400))), ("StemV", 80.into()), ("FontFile2", file.into()),
+    ]));
+    let t = doc.dict_mut(font)?;
+    for (k, v) in [("Subtype", name("TrueType")), ("BaseFont", name(ps)), ("Encoding", Object::Name(enc)), ("FirstChar", 32.into()), ("LastChar", 255.into()), ("Widths", Object::Array(widths)), ("FontDescriptor", desc.into())] { t.set(k, v); }
+    doc.warn("font-substituted", format!("{base} was missing and {ps} was embedded in its place"));
+    Ok(())
+}
+
 /// Splits text into runs per face; fails for characters no bundled face covers.
 fn itemise(text: &str, style: Style) -> Result<Vec<(usize, String)>> {
     let base = style.face();

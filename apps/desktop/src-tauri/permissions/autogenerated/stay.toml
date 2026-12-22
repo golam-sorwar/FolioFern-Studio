@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stay"
+description = "Enables the stay command without any pre-configured scope."
+commands.allow = ["stay"]
+
+[[permission]]
+identifier = "deny-stay"
+description = "Denies the stay command without any pre-configured scope."
+commands.deny = ["stay"]

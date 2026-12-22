@@ -66,7 +66,9 @@ pub fn set_info(doc: &mut Doc, items: [(&str, Option<&str>); 4], language: Optio
 }
 
 /// Replaces an outdated XMP packet with one matching the document information.
-pub fn write_xmp(doc: &mut Doc) -> Result<()> {
+pub fn write_xmp(doc: &mut Doc) -> Result<()> { write_xmp_with(doc, false) }
+/// `archive` also declares PDF/A-2b, which only `archive::convert` may do.
+pub fn write_xmp_with(doc: &mut Doc, archive: bool) -> Result<()> {
     let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let get = |k: &str| doc.info().and_then(|i| doc.key(i, k)).and_then(read_text).filter(|s| !s.is_empty()).map(esc);
     let mut b = String::new();
@@ -74,7 +76,10 @@ pub fn write_xmp(doc: &mut Doc) -> Result<()> {
     if let Some(t) = get("Author") { b += &format!("<dc:creator><rdf:Seq><rdf:li>{t}</rdf:li></rdf:Seq></dc:creator>"); }
     if let Some(t) = get("Subject") { b += &format!("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{t}</rdf:li></rdf:Alt></dc:description>"); }
     if let Some(t) = get("Keywords") { b += &format!("<pdf:Keywords>{t}</pdf:Keywords>"); }
-    let x = format!("<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">{b}</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
+    if let Some(t) = get("Producer") { b += &format!("<pdf:Producer>{t}</pdf:Producer>"); }
+    if let Some(t) = get("Creator") { b += &format!("<xmp:CreatorTool>{t}</xmp:CreatorTool>"); }
+    if archive { b += "<pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>"; }
+    let x = format!("<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">{b}</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
     let id = doc.d.add_object(lopdf::Stream::new(Dictionary::from_iter([("Type", name("Metadata")), ("Subtype", name("XML"))]), x.into_bytes()).with_compression(false));
     let root = doc.root_id()?;
     doc.dict_mut(root)?.set("Metadata", id);

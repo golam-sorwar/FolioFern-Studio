@@ -4,7 +4,7 @@ use ff_core::{protocol::{Answer, Ask, Edit, Input}, recipe::{validate_pattern, v
 use ff_export::{publish, Identity, Outcome};
 use ff_jobs::{id, viewer::Doc, Item, Queue, Target, Viewer};
 use serde_json::{json, Value};
-use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use std::{collections::HashMap, collections::HashSet, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, MutexGuard}, time::Duration};
 
 #[derive(Clone)]
 struct FileRef { path: PathBuf, name: String, identity: Identity, password: Secret }
@@ -174,6 +174,33 @@ impl Broker {
         };
         match r { Outcome::Saved(p) if o.saved => { let _ = p; Ok(OutputFile { handle: h.into(), name: o.name, saved: true, facts: o.facts }) } Outcome::Saved(p) => self.queue.mark_saved(h, p).ok_or_else(|| missing("result")), Outcome::Skipped => Err(FfError::DestinationExists) }
     }
+    /// One archive holding the chosen drafts under their own names.
+    fn zip(&self, handles: &[String], g: &str) -> Result<()> {
+        let Allowed::File(to) = self.allowed(g)? else { return Err(FfError::invalid("choose a file name")) };
+        let mut list = vec![];
+        for h in handles { list.push(self.queue.output(h).filter(|o| o.path.is_file()).ok_or_else(|| missing("result"))?); }
+        if list.is_empty() { return Err(FfError::invalid("there is nothing to pack")); }
+        let guards: Vec<_> = list.iter().flat_map(|o| o.guards.iter().cloned()).collect();
+        keep_original(&to, &guards)?;
+        let tmp = self.scratch.join(id());
+        let pack = || -> Result<()> {
+            let failed = |_| FfError::damaged("the archive could not be written");
+            let mut z = zip::ZipWriter::new(fs::File::create(&tmp)?);
+            // Pictures and PDFs are already compressed; packing them again only costs time.
+            let how = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+            let mut used = HashSet::new();
+            for o in &list {
+                let name = (1..).map(|n| if n == 1 { o.name.clone() } else { ff_export::names::numbered(&o.name, n) }).find(|n| used.insert(n.to_lowercase())).unwrap_or_default();
+                z.start_file(name, how).map_err(failed)?;
+                std::io::copy(&mut fs::File::open(&o.path)?, &mut z)?;
+            }
+            z.finish().map_err(failed)?;
+            Ok(())
+        };
+        let r = pack().and_then(|()| publish(&tmp, to.parent().unwrap_or(Path::new(".")), &to.file_name().unwrap_or_default().to_string_lossy(), Conflict::Replace, &guards));
+        let _ = fs::remove_file(&tmp);
+        r.map(|_| ())
+    }
     fn save_session(&self, s: &str, g: &str, replace: bool) -> Result<Reply> {
         let Allowed::File(to) = self.allowed(g)? else { return Err(FfError::invalid("choose a file name")) };
         let d = self.doc(s)?;
@@ -300,6 +327,10 @@ impl Broker {
                 let f = |h: String| self.source(&JobInput { handle: h, revision: String::new() }).map(|f| Self::input(&f));
                 match self.thumbs.ask(None, Ask::Compare { left: f(left)?, right: f(right)? })?.0 { Answer::Differences(d) => to_json(d), _ => Err(FfError::WorkerCrashed) }
             }
+            Command::Check { handle } => {
+                let f = self.source(&JobInput { handle, revision: String::new() })?;
+                match self.thumbs.ask(None, Ask::Check { input: Self::input(&f) })?.0 { Answer::Checked(r) => to_json(r), _ => Err(FfError::WorkerCrashed) }
+            }
             Command::SaveSession { session, grant, replace_original } => self.save_session(&session, &grant, replace_original),
 
             Command::Start { request } => to_json(self.start(request)?),
@@ -313,6 +344,7 @@ impl Broker {
                 if handles.len() > 1 && matches!(g, Allowed::File(_)) { return Err(FfError::invalid("choose a folder for several files")); }
                 to_json(handles.into_iter().map(|h| match self.save_draft(&h, &g, conflict) { Ok(f) => Saved { handle: h, file: Some(f), error: None }, Err(e) => Saved { handle: h, file: None, error: Some(e) } }).collect::<Vec<_>>())
             }
+            Command::ZipDrafts { handles, grant } => { self.zip(&handles, &grant)?; done() }
             Command::OpenOutput { handle } => { let o = self.queue.output(&handle).filter(|o| o.saved && o.path.is_file()).ok_or_else(|| missing("file"))?; self.shell.open(&o.path)?; done() }
             Command::RevealOutput { handle } => { let o = self.queue.output(&handle).filter(|o| o.saved && o.path.is_file()).ok_or_else(|| missing("file"))?; self.shell.reveal(&o.path)?; done() }
             Command::UseOutput { handle } => {

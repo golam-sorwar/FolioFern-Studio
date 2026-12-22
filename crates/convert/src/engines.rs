@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 fn beside(names: &[&str]) -> Vec<PathBuf> {
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return vec![] };
-    ["engines", "../Resources/engines", "../lib/foliofern-studio"].iter().flat_map(|d| names.iter().map(|n| dir.join(d).join(n)).collect::<Vec<_>>()).collect()
+    ["engines", "../Resources/engines", "../lib/FolioFern Studio/engines"].iter().flat_map(|d| names.iter().map(|n| dir.join(d).join(n)).collect::<Vec<_>>()).collect()
 }
 fn pick(own: &[&str], system: &[&str]) -> Option<PathBuf> { beside(own).into_iter().chain(system.iter().map(PathBuf::from)).find(|p| p.is_file()) }
 
@@ -22,6 +22,28 @@ pub fn ocr_languages() -> Vec<String> {
     let Ok(o) = Command::new(t).arg("--list-langs").stdin(Stdio::null()).output() else { return vec![] };
     let all = [o.stdout, o.stderr].concat();
     String::from_utf8_lossy(&all).lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && *l != "osd" && !l.contains(' ')).map(str::to_owned).collect()
+}
+
+/// The independent PDF/A validator, where one is installed.
+pub fn verapdf() -> Option<PathBuf> {
+    pick(&["verapdf/verapdf", "verapdf/verapdf.bat"], &["/opt/verapdf/verapdf", "/Applications/verapdf/verapdf", r"C:\Program Files\veraPDF\verapdf.bat"])
+}
+/// Checks a file against PDF/A-2b. `None` when no validator is installed.
+pub fn archive_valid(pdf: &[u8]) -> Result<Option<bool>> {
+    let Some(v) = verapdf() else { return Ok(None) };
+    let t = tempfile::Builder::new().prefix("ar").tempdir()?;
+    let f = t.path().join("a.pdf");
+    std::fs::write(&f, pdf)?;
+    let r = run(&v, &["--flavour".as_ref(), "2b".as_ref(), "--format".as_ref(), "text".as_ref(), f.as_os_str()], t.path(), Duration::from_secs(300));
+    // The validator also signals a failed document through its exit code, so its report decides.
+    let report = r.or_else(|e| std::fs::read(t.path().join("helper.out")).map_err(|_| e))?;
+    match String::from_utf8_lossy(&report).lines().find_map(|l| l.split_whitespace().next().filter(|w| matches!(*w, "PASS" | "FAIL")).map(|w| w == "PASS")) { Some(p) => Ok(Some(p)), None => Err(FfError::verify("the archive validator did not answer")) }
+}
+/// A local model shipped beside the application.
+pub fn model(file: &str) -> Option<PathBuf> {
+    let mut v = beside(&[file]);
+    if cfg!(debug_assertions) { v.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/models").join(file)); }
+    v.into_iter().find(|p| p.is_file())
 }
 
 /// Runs a helper with a clean environment, a time limit and no inherited input.

@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { asError, unpack } from '@/lib/bridge';
+import { describe as say } from '@/lib/describe';
+import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
+import { byteLimit, bytes, change, explain, stem, toPt } from '@/lib/format';
+import { pageList } from '@/lib/print';
+import { clamp, cropped, fresh, inscribed, operations, output, turned } from '@/lib/studio';
+import { findTools, problems, start, toolById, tools } from '@/lib/tools';
+
+describe('sizes', () => {
+  it('uses decimal units and never rounds a change to all or nothing', () => {
+    expect(bytes(999)).toBe('999 B');
+    expect(bytes(200_000)).toBe('200 KB');
+    expect(bytes(999_960)).toBe('1 MB');
+    expect(change(1_000_000, 1)).toBe('99.9% smaller');
+    expect(change(100, 100)).toBe('Same size');
+    expect(change(100, 150)).toBe('50% larger');
+  });
+  it('turns a limit into whole bytes', () => {
+    expect(byteLimit(200, 'KB')).toBe(200_000);
+    expect(byteLimit(200, 'KiB')).toBe(204_800);
+    expect(byteLimit(1, 'KB', true)).toBe(999);
+    expect(byteLimit(0, 'KB')).toBeNull();
+    expect(byteLimit(NaN, 'MB')).toBeNull();
+  });
+  it('converts paper lengths', () => { expect(toPt(1, 'in')).toBe(72); expect(toPt(25.4, 'mm')).toBeCloseTo(72); });
+  it('keeps the name before the last extension', () => { expect(stem('a.b.pdf')).toBe('a.b'); expect(stem('.hidden')).toBe('.hidden'); });
+});
+
+describe('image settings', () => {
+  const s = () => fresh('jpeg', false);
+  it('swaps sides for quarter turns', () => { expect(turned(400, 300, { ...s(), turn: 90 })).toEqual([300, 400]); expect(turned(400, 300, { ...s(), turn: 180 })).toEqual([400, 300]); });
+  it('gives the exact size an ID photo asks for', () => { expect(output(4000, 3000, { ...s(), size: { w: 600, h: 600 }, mode: 'cover' })).toEqual([600, 600]); });
+  it('does not enlarge when told not to', () => { expect(output(100, 80, { ...s(), size: { w: 1000, h: 800 }, upscale: false })).toEqual([100, 80]); });
+  it('keeps the straightened crop inside the picture', () => {
+    for (const straighten of [-45, -10, 0.5, 30]) { const x = { ...s(), straighten }, a = inscribed(400, 300, x)!, [W, H] = turned(400, 300, x); expect(a.x >= 0 && a.y >= 0 && a.x + a.w <= W && a.y + a.h <= H).toBe(true); expect(a.w / a.h).toBeCloseTo(4 / 3, 1); }
+  });
+  it('orders steps so a crop applies after turning and before resizing', () => {
+    const o = operations({ ...s(), turn: 90, crop: { x: 1, y: 2, w: 30, h: 40 }, size: { w: 15, h: 20 } }).map((x) => x.op);
+    expect(o).toEqual(['orient', 'rotate', 'crop', 'resize', 'metadata', 'encode']);
+  });
+  it('removes personal details unless asked otherwise', () => { expect(operations(s())).toContainEqual({ op: 'metadata', policy: 'remove-personal' }); });
+  it('clamps areas to whole pixels inside', () => { expect(clamp({ x: -5.4, y: 90, w: 50.6, h: 50 }, 100, 100)).toEqual({ x: 0, y: 50, w: 51, h: 50 }); expect(cropped(10, 20, s())).toEqual([10, 20]); });
+});
+
+describe('page text', () => {
+  const w = (text: string, line: number, x: number) => ({ text, line, area: { x, y: line * 20, w: 30, h: 10 } });
+  const words = [w('One', 0, 0), w('two', 0, 40), w('three', 1, 0)] as Parameters<typeof textOf>[0];
+  it('copies lines and boxes in either direction', () => { expect(textOf(words, 2, 0)).toBe('One two\nthree'); expect(areasOf(words, 0, 2)).toEqual([{ x: 0, y: 0, w: 70, h: 10 }, { x: 0, y: 20, w: 30, h: 10 }]); });
+  it('finds the word under the pointer', () => { expect(wordAt(words, 45, 5)).toBe(1); expect(wordAt(words, 300, 5)).toBe(-1); expect(wordAt(words, 300, 5, true)).toBe(1); });
+  it('writes and reads page lists', () => { expect(ranges([4, 0, 1, 2])).toBe('1-3, 5'); expect(pageList('1-3, 5', 6)).toEqual([0, 1, 2, 4]); expect(pageList('0', 6)).toBeNull(); expect(pageList('3-1', 6)).toBeNull(); expect(pageList('7', 6)).toBeNull(); });
+  it('moves chosen pages without losing any', () => { const o = moved(6, new Set([1, 4]), 0); expect(o).toEqual([1, 4, 0, 2, 3, 5]); expect([...moved(6, new Set([0, 5]), 3)].sort()).toEqual([0, 1, 2, 3, 4, 5]); });
+});
+
+describe('catalogue', () => {
+  it('finds tools by everyday words', () => { for (const [q, id] of [['shrink', 'compress-image'], ['under 200 KB', 'compress-pdf'], ['join', 'merge'], ['make searchable', 'ocr']] as const) expect(findTools(q).map((t) => t.id), q).toContain(id); expect(findTools('HEIC').length).toBeGreaterThan(0); expect(findTools('zzzz')).toEqual([]); });
+  it('has unique tools whose first settings are complete or explained', () => {
+    expect(new Set(tools.map((t) => t.id)).size).toBe(tools.length);
+    for (const t of tools) if (t.view === 'form') { const v = start(t.fields), p = problems(t.fields, v); if (!Object.keys(p).length && !t.min) { const plan = t.build(v, []); expect(plan.steps.length, t.id).toBeGreaterThan(0); expect(plan.pattern).not.toMatch(/folio/i); for (const s of plan.steps) expect(say(s).length).toBeGreaterThan(3); } }
+  });
+  it('explains missing values', () => { const t = toolById('protect'); if (t?.view === 'form') expect(Object.keys(problems(t.fields, start(t.fields))).length).toBeGreaterThan(0); });
+});
+
+describe('messages', () => {
+  it('reads pixel replies', () => {
+    const warn = new TextEncoder().encode('[]'), b = new Uint8Array(20 + 2 + 4), v = new DataView(b.buffer);
+    [1, 1, 10, 20, 2].forEach((n, i) => v.setUint32(i * 4, n, true)); b.set(warn, 20); b.set([1, 2, 3, 255], 22);
+    const p = unpack(b.buffer);
+    expect([p.width, p.height, p.full, [...p.data]]).toEqual([1, 1, [10, 20], [1, 2, 3, 255]]);
+  });
+  it('always gives a next step', () => { expect(asError(new Error('x'))).toEqual({ code: 'workerCrashed' }); expect(explain({ code: 'diskFull' }).next).not.toBe(''); expect(explain({ code: 'sizeUnreachable', maxBytes: 1, smallestBytes: 51_000, width: 1, height: 1 }).title).toContain('51 KB'); });
+});

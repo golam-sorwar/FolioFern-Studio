@@ -36,6 +36,7 @@ choice!(PageFit { Fit, Fill, Centre });
 choice!(NumberStyle { Arabic, RomanLower, RomanUpper });
 choice!(Preset { Print, Screen, Smallest, Lossless });
 choice!(OcrMode { Missing, Replace });
+choice!(OcrFormat { Text, Hocr, Tsv });
 choice!(AnnotKind { Highlight, Underline, Squiggly, StrikeOut, Note, FreeText, Ink });
 choice!(FieldKind { Text, Multiline, Checkbox, Dropdown });
 choice!(ShapeKind { Rectangle, Ellipse, Line, Arrow, Polyline });
@@ -201,6 +202,8 @@ pub enum Operation {
         #[serde(default)] #[ts(as = "Option<_>")] bold: bool,
     },
     Density { ppi: f32 },
+    /// Separates the main subject with a local model. `background` fills what is removed.
+    RemoveBackground { background: Option<String> },
     Metadata {
         policy: MetadataPolicy,
         #[serde(default)] #[ts(as = "Option<_>")] colour: ColourPolicy,
@@ -280,6 +283,19 @@ pub enum Operation {
         #[serde(default)] #[ts(as = "Option<_>")] allow: Permissions,
     },
     Unlock {},
+    /// Adds a certificate signature. `certificate` is the input holding a PKCS #12 file.
+    SignPdf {
+        certificate: usize, password: Secret,
+        #[serde(default)] #[ts(as = "Option<_>")] reason: String,
+        #[serde(default)] #[ts(as = "Option<_>")] location: String,
+        /// Where the visible note goes; none keeps the signature invisible.
+        page: Option<usize>, area: Option<Area>,
+    },
+    /// PDF/A-2b for long-term storage.
+    ArchivePdf {
+        /// Embed metric-compatible faces for standard fonts missing from the file.
+        #[serde(default)] #[ts(as = "Option<_>")] allow_substitute: bool,
+    },
 
     // ---- PDF editing ----
     ReplaceText {
@@ -336,6 +352,10 @@ pub enum Operation {
 
     // ---- conversion ----
     Ocr { languages: Vec<String>, mode: OcrMode },
+    /// Recognised words of pictures or pages, as plain text or with positions.
+    OcrData { languages: Vec<String>, format: OcrFormat },
+    /// The sentences most typical of the whole text, quoted with their page numbers.
+    KeySentences { count: usize },
     RenderPages { #[serde(default = "all")] #[ts(as = "Option<_>")] pages: String, dpi: f32, format: ImageFormat, quality: Option<u8> },
     ExtractImages {},
     PdfToText {},
@@ -357,7 +377,7 @@ pub enum Kind { Image, Pdf, Document, File }
 
 impl Operation {
     /// Results that must always be a new file, so an earlier version is never lost or silently exposed.
-    pub fn sensitive(&self) -> bool { matches!(self, Self::Redact { .. } | Self::Sanitise {} | Self::Protect { .. } | Self::Unlock {} | Self::RepairPdf {}) }
+    pub fn sensitive(&self) -> bool { matches!(self, Self::Redact { .. } | Self::Sanitise {} | Self::Protect { .. } | Self::Unlock {} | Self::SignPdf { .. } | Self::RepairPdf {}) }
 
     pub fn name(&self) -> String {
         serde_json::to_value(self).ok()
@@ -368,10 +388,11 @@ impl Operation {
         use Operation::*;
         match self {
             Orient { .. } | Crop { .. } | Resize { .. } | Canvas { .. } | Rotate { .. } | Flip { .. }
-            | Adjust { .. } | Obscure { .. } | TextOverlay { .. } | Density { .. } | Metadata { .. }
+            | Adjust { .. } | Obscure { .. } | TextOverlay { .. } | Density { .. } | RemoveBackground { .. } | Metadata { .. }
             | Encode { .. } => (Kind::Image, Kind::Image),
             RenderPages { .. } | ExtractImages {} | PdfToText {} | PdfToMarkdown {} | PdfToHtml {}
-            | PdfToDocx {} | PdfToXlsx {} | PdfToCsv {} | PdfToPptx {} => (Kind::Pdf, Kind::File),
+            | PdfToDocx {} | PdfToXlsx {} | PdfToCsv {} | PdfToPptx {} | KeySentences { .. } => (Kind::Pdf, Kind::File),
+            OcrData { .. } => (Kind::File, Kind::File),
             OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
             _ => (Kind::Pdf, Kind::Pdf),
         }
@@ -379,11 +400,11 @@ impl Operation {
     /// Steps nothing may follow, because later changes would undo their guarantee.
     pub fn is_terminal(&self) -> bool {
         use Operation::*;
-        matches!(self, Encode { .. } | Protect { .. } | Split { .. }) || self.kinds().1 == Kind::File
+        matches!(self, Encode { .. } | Protect { .. } | Split { .. } | SignPdf { .. } | ArchivePdf { .. }) || self.kinds().1 == Kind::File
     }
-    pub fn holds_secret(&self) -> bool { matches!(self, Self::Protect { .. }) }
+    pub fn holds_secret(&self) -> bool { matches!(self, Self::Protect { .. } | Self::SignPdf { .. }) }
     /// Whether the step may load a document the author restricted against editing.
     pub fn needs_edit_permission(&self) -> bool {
-        !matches!(self.kinds(), (Kind::Image, _)) && !matches!(self, Self::RenderPages { .. })
+        !matches!(self.kinds(), (Kind::Image, _)) && !matches!(self, Self::RenderPages { .. } | Self::OcrData { .. })
     }
 }

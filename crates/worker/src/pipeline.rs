@@ -3,13 +3,15 @@ use ff_core::protocol::{Input, Produced, Work};
 use ff_convert::{layout, markup, ocr, office, ooxml, text};
 use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
-use ff_pdf::{annot, compress, draw, edit, forms, images, impose, inspect, outline, pages, protect, redact, split, Doc, Pdfium};
+use ff_pdf::{annot, archive, compress, draw, edit, forms, images, impose, inspect, outline, pages, protect, redact, sign, split, Doc, Pdfium};
 use std::path::Path;
 
 /// Files above this size are refused rather than read into memory.
 const FILE_LIMIT: u64 = 2 << 30;
 
-pub struct Context<'a> { pub inputs: &'a [Input], pub out: Option<&'a Path>, pub progress: &'a (dyn Fn(&str, u32, Option<u32>) + Sync), pub made: Vec<Produced> }
+pub struct Context<'a> { pub inputs: &'a [Input], pub out: Option<&'a Path>, pub progress: &'a (dyn Fn(&str, u32, Option<u32>) + Sync), pub made: Vec<Produced>,
+    /// The request is a single step, so it may work on the file exactly as supplied.
+    pub only: bool }
 
 pub fn read(i: &Input) -> Result<Vec<u8>> {
     let n = std::fs::metadata(&i.path)?.len();
@@ -45,7 +47,7 @@ impl Context<'_> {
 }
 
 pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Result<Vec<Produced>> {
-    let mut c = Context { inputs: &work.inputs, out: Some(&work.out), progress, made: vec![] };
+    let mut c = Context { inputs: &work.inputs, out: Some(&work.out), progress, made: vec![], only: work.steps.len() == 1 };
     let builds = matches!(work.steps.first(), Some(Operation::Assemble { .. } | Operation::Interleave { .. } | Operation::BlankDocument { .. }));
     let mut v = if builds { Value::Nothing } else {
         c.say("reading", 0, None);
@@ -100,6 +102,14 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
     match v {
         Value::Image(mut p, b) => match op {
             Operation::Encode { .. } => { encode(c, *p, &b, op, "", None)?; Ok(Value::Nothing) }
+            Operation::RemoveBackground { background } => { crate::cutout::remove(&mut p, background.as_deref())?; Ok(Value::Image(p, b)) }
+            Operation::OcrData { languages, format } => {
+                ff_imaging::apply(&mut p, &Operation::Orient { mode: OrientMode::Auto })?;
+                let Some(f) = p.frames.first() else { return Err(FfError::damaged("picture")) };
+                let r = ocr::report(&f.image, languages, *format)?;
+                c.emit("", ocr_ext(*format), None, &r, OutputFacts::default())?;
+                Ok(Value::Nothing)
+            }
             _ => { ff_imaging::apply(&mut p, op)?; Ok(Value::Image(p, b)) }
         },
         Value::Document(b, name) => {
@@ -203,6 +213,7 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
     }
     Ok(d)
 }
+fn ocr_ext(f: OcrFormat) -> &'static str { match f { OcrFormat::Text => "txt", OcrFormat::Hocr => "hocr", OcrFormat::Tsv => "tsv" } }
 fn ff_convert_stem(n: &str) -> String { n.rsplit_once('.').map_or(n, |x| x.0).to_owned() }
 
 fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
@@ -241,12 +252,41 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
                 encode(c, pic, &[], &e, &format!("page-{:0wide$}", p + 1), Some(p + 1))?;
             }
         }
+        SignPdf { certificate, password: pw, reason, location, page, area } => {
+            // Working from the supplied bytes keeps earlier signatures valid.
+            let b = if c.only && !d.was_encrypted { read(c.input(0)?)? } else { d.was_encrypted = false; d.save()? };
+            let count = d.page_ids().len();
+            let who = sign::Identity::open(&read(c.input(*certificate)?)?, &pw.0)?;
+            let place = area.map(|a| (page.unwrap_or(0), a));
+            let out = sign::sign(&b, &who, &sign::Note { reason, location, place, when: std::time::SystemTime::now() })?;
+            c.emit_pdf("", &out, count, None, d.warnings.clone())?;
+        }
+        ArchivePdf { allow_substitute } => {
+            inspect::strip_signatures(&mut d)?;
+            let n = d.page_ids().len();
+            archive::convert(&mut d, *allow_substitute)?;
+            let b = d.save()?;
+            let mut w = d.warnings.clone();
+            c.say("validating", 0, None);
+            match ff_convert::engines::archive_valid(&b)? { Some(true) => w.push(Warning::new("archive-validated", "an independent check confirmed PDF/A-2b")), Some(false) => return Err(FfError::verify("the archive copy did not meet PDF/A-2b")), None => w.push(Warning::new("archive-unchecked", "no PDF/A validator is installed")) }
+            c.emit_pdf("", &b, n, None, w)?;
+        }
+        OcrData { languages, format } => {
+            let v = Pdfium::get()?.open(d.save()?, None)?;
+            let wide = v.pages.to_string().len().max(3);
+            for i in 0..v.pages {
+                c.say("recognising", i, Some(v.pages));
+                let r = ocr::report(&image::DynamicImage::ImageRgba8(v.render(i, 300.0)?), languages, *format)?;
+                let part = if v.pages == 1 { String::new() } else { format!("page-{:0wide$}", i + 1) };
+                c.emit(&part, ocr_ext(*format), Some(i + 1), &r, OutputFacts::default())?;
+            }
+        }
         ExtractImages {} => {
             let all = images::extract(&d)?;
             if all.is_empty() { return Err(FfError::invalid("this document contains no pictures")); }
             for (label, ext, b) in all { c.emit(&label, ext, None, &b, OutputFacts::default())?; }
         }
-        PdfToText {} | PdfToMarkdown {} | PdfToHtml {} | PdfToDocx {} | PdfToXlsx {} | PdfToCsv {} | PdfToPptx {} => convert(c, &mut d, op)?,
+        PdfToText {} | PdfToMarkdown {} | PdfToHtml {} | PdfToDocx {} | PdfToXlsx {} | PdfToCsv {} | PdfToPptx {} | KeySentences { .. } => convert(c, &mut d, op)?,
         _ => { let d = edit_doc(c, *d, op)?; return Ok(Value::Pdf(Box::new(d))); }
     }
     Ok(Value::Nothing)
@@ -261,10 +301,11 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
     let mut w = vec![];
     if !empty.is_empty() { w.push(Warning::new("pages-without-text", format!("page {} has no text; run text recognition first if it is a scan", empty.join(", ")))); }
     let facts = |w: Vec<Warning>| OutputFacts { pages: Some(l.len() as u32), warnings: w, ..Default::default() };
-    if empty.len() == l.len() && matches!(op, Operation::PdfToText {} | Operation::PdfToMarkdown {} | Operation::PdfToHtml {} | Operation::PdfToXlsx {} | Operation::PdfToCsv {}) { return Err(FfError::invalid("this document has no text layer; run text recognition first")); }
+    if empty.len() == l.len() && matches!(op, Operation::PdfToText {} | Operation::PdfToMarkdown {} | Operation::PdfToHtml {} | Operation::PdfToXlsx {} | Operation::PdfToCsv {} | Operation::KeySentences { .. }) { return Err(FfError::invalid("this document has no text layer; run text recognition first")); }
     let approx = |w: &mut Vec<Warning>| w.push(Warning::new("layout-approximated", "text stays editable; fonts, columns and spacing may differ from the original"));
     let dpi = |i: usize| (1600.0 / (l[i].width.max(l[i].height) / 72.0)).clamp(36.0, 150.0);
     match op {
+        Operation::KeySentences { count } => c.emit("", "md", None, format!("# {}\n\n{}", title.trim(), ff_convert::digest::key_sentences(&l, *count)?).as_bytes(), facts(w)),
         Operation::PdfToText {} => c.emit("", "txt", None, text::plain(&l).as_bytes(), facts(w)),
         Operation::PdfToMarkdown {} => { approx(&mut w); c.emit("", "md", None, text::markdown(&l).as_bytes(), facts(w)) }
         Operation::PdfToHtml {} => { approx(&mut w); c.emit("", "html", None, text::html(&l, &title).as_bytes(), facts(w)) }

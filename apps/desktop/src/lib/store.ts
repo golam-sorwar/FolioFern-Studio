@@ -7,7 +7,7 @@ import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
-import { asError, call, listen } from './bridge';
+import { asError, call, listen, windowDo } from './bridge';
 import { explain } from './format';
 import { toolById } from './tools';
 
@@ -134,8 +134,17 @@ export async function finished(job: string): Promise<JobSnapshot> {
 export const dropped = ref<((f: OpenedFile[]) => void) | null>(null);
 export const palette = ref(false);
 
+/** Closing the window: at once when nothing would be lost, otherwise after a question. */
+export const leaving = ref<{ unsaved: string[]; working: boolean } | null>(null);
+function leave() {
+  const unsaved = tabs.flatMap((t) => (t.kind === 'document' && t.session.dirty ? [t.title] : [])), working = [...jobs.values()].some((j) => !ended(j.state));
+  if (!unsaved.length && !working) { void windowDo('leave'); return; }
+  leaving.value = { unsaved, working };
+  void windowDo('stay');
+}
+
 export async function start(): Promise<void> {
-  listen((e) => {
+  const listening = listen((e) => {
     if (e.type === 'job') {
       const { job, index, item, state, sequence } = e.data, old = jobs.get(job);
       if ((seen.get(job) ?? 0) > sequence) return;
@@ -143,13 +152,15 @@ export async function start(): Promise<void> {
       if (old) jobs.set(job, { job, state, items: old.items.map((x, i) => (i === index ? item : x)) });
       if (ended(state)) { waiting.get(job)?.forEach((f) => f()); waiting.delete(job); }
     } else if (e.type === 'opened') { if (dropped.value) dropped.value(e.data); else void openFiles(e.data); } else Object.assign(settings, e.data);
-  });
+  }, leave);
   try { Object.assign(settings, await call('settings')); } catch (e) { report(e); }
   watchEffect(() => {
     const r = document.documentElement;
     r.dataset.theme = settings.theme;
     r.dataset.motion = settings.motion;
   });
+  await listening;
+  void windowDo('ready');
   void refreshRecents();
   capabilities.value = await call('capabilities').catch(() => null);
 }

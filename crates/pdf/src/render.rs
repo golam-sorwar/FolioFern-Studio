@@ -58,10 +58,10 @@ fn candidates() -> Vec<PathBuf> {
     let file = if cfg!(windows) { "pdfium.dll" } else if cfg!(target_os = "macos") { "libpdfium.dylib" } else { "libpdfium.so" };
     let mut v = Vec::new();
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        v.extend([dir.join(file), dir.join("engines").join(file), dir.join("../Frameworks").join(file), dir.join("../lib/foliofern-studio").join(file), dir.join("../Resources/engines").join(file)]);
+        v.extend([dir.join(file), dir.join("engines").join(file), dir.join("../Frameworks").join(file), dir.join("../lib/FolioFern Studio/engines").join(file), dir.join("../Resources/engines").join(file)]);
     }
     // Development checkouts only; release builds look beside the executable.
-    if cfg!(debug_assertions) || std::env::var_os("FF_DEV").is_some() {
+    if cfg!(debug_assertions) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/pdfium");
         v.extend([root.join("lib").join(file), root.join("bin").join(file)]);
     }

@@ -1,0 +1,91 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! The desktop window. Everything it can do goes through the broker's typed commands.
+mod shell;
+use ff_broker::{Broker, Command, Places, Reply};
+use ff_core::FfError;
+use shell::Desktop;
+use std::{path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use tauri::{ipc, Emitter, Manager, State, WebviewWindow, WindowEvent};
+
+type App<'a> = State<'a, Arc<Broker>>;
+/// Files handed over by the system before the interface was listening; `None` once it is.
+struct Waiting(Mutex<Option<Vec<PathBuf>>>);
+struct Leaving(Mutex<Option<Instant>>);
+
+async fn run(b: Arc<Broker>, command: serde_json::Value) -> Result<Reply, FfError> {
+    let c: Command = serde_json::from_value(command).map_err(|_| FfError::invalid("command"))?;
+    tauri::async_runtime::spawn_blocking(move || b.run(c)).await.map_err(|_| FfError::WorkerCrashed)?
+}
+#[tauri::command]
+async fn call(app: App<'_>, command: serde_json::Value) -> Result<serde_json::Value, FfError> {
+    match run(app.inner().clone(), command).await? { Reply::Json(v) => Ok(v), Reply::Pixels(_) => Err(FfError::invalid("command")) }
+}
+#[tauri::command]
+async fn pixels(app: App<'_>, command: serde_json::Value) -> Result<ipc::Response, FfError> {
+    match run(app.inner().clone(), command).await? { Reply::Pixels(p) => Ok(ipc::Response::new(p)), Reply::Json(_) => Err(FfError::invalid("command")) }
+}
+/// The interface is drawn and listening.
+#[tauri::command]
+async fn ready(app: App<'_>, waiting: State<'_, Waiting>, window: WebviewWindow) -> Result<(), FfError> {
+    let _ = window.show();
+    let files = waiting.0.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+    let b = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || b.opened(files)).await.map_err(|_| FfError::WorkerCrashed)
+}
+/// The person agreed to close, or nothing was unsaved.
+#[tauri::command]
+fn leave(app: tauri::AppHandle) { app.exit(0); }
+/// The interface is asking the person first.
+#[tauri::command]
+fn stay(leaving: State<'_, Leaving>) { *leaving.0.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+#[tauri::command]
+fn print(window: WebviewWindow) -> Result<(), FfError> { window.print().map_err(|_| FfError::invalid("printing")) }
+
+fn hand_over(app: &tauri::AppHandle, files: Vec<PathBuf>) {
+    if files.is_empty() { return; }
+    if let Some(w) = app.try_state::<Waiting>() { if let Some(list) = w.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { list.extend(files); return; } }
+    if let Some(b) = app.try_state::<Arc<Broker>>() { let b = b.inner().clone(); tauri::async_runtime::spawn_blocking(move || b.opened(files)); }
+}
+fn arguments(list: impl Iterator<Item = String>, folder: PathBuf) -> Vec<PathBuf> { list.skip(1).filter(|a| !a.starts_with('-')).map(|a| folder.join(a)).filter(|p| p.is_file()).collect() }
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
+            if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }
+            hand_over(app, arguments(args.into_iter(), folder.into()));
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let paths = app.path();
+            let worker = std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+            let places = Places { worker, config: paths.app_config_dir()?, cache: paths.app_cache_dir()?, version: app.package_info().version.to_string() };
+            app.manage(Broker::new(Arc::new(Desktop(app.handle().clone())), places)?);
+            app.manage(Waiting(Mutex::new(Some(arguments(std::env::args(), std::env::current_dir().unwrap_or_default())))));
+            app.manage(Leaving(Mutex::new(None)));
+            Ok(())
+        })
+        .on_window_event(|w, e| match e {
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => hand_over(w.app_handle(), paths.clone()),
+            WindowEvent::CloseRequested { api, .. } => {
+                // The interface checks for unsaved work and answers with `leave` or `stay`.
+                // If it is stuck and does not answer, asking a second time closes the window.
+                let state = w.state::<Leaving>();
+                let mut asked = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                if asked.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) { return; }
+                asked.get_or_insert_with(Instant::now);
+                api.prevent_close();
+                let _ = w.emit("leave", ());
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![call, pixels, ready, leave, stay, print])
+        .build(tauri::generate_context!())
+        .expect("the application could not start");
+    app.run(|app, event| match event {
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } => hand_over(app, urls.into_iter().filter_map(|u| u.to_file_path().ok()).collect()),
+        tauri::RunEvent::Exit => app.state::<Arc<Broker>>().close(),
+        _ => {}
+    });
+}

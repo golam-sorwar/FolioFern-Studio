@@ -1,14 +1,14 @@
 //! Local recognition with Tesseract, written back as an invisible, correctly placed text layer.
 use crate::engines;
-use ff_core::{Area, FfError, OcrMode, Result, Word};
+use ff_core::{Area, FfError, OcrFormat, OcrMode, Result, Word};
 use ff_pdf::{draw::Canvas, font::{Fonts, Style}, geom::Matrix, walk, Doc, Pdfium};
 use std::time::Duration;
 
 const DPI: f32 = 300.0;
 pub struct Recognised { pub word: Word, pub confidence: f32 }
 
-/// Recognises an image; boxes are in pixels.
-pub fn recognise(img: &image::DynamicImage, langs: &[String]) -> Result<Vec<Recognised>> {
+/// Runs recognition over one image and returns the engine's own report.
+pub fn report(img: &image::DynamicImage, langs: &[String], format: OcrFormat) -> Result<Vec<u8>> {
     let exe = engines::tesseract().ok_or(FfError::PackMissing { pack: "ocr".into() })?;
     let have = engines::ocr_languages();
     if langs.is_empty() { return Err(FfError::invalid("choose at least one language")); }
@@ -17,8 +17,16 @@ pub fn recognise(img: &image::DynamicImage, langs: &[String]) -> Result<Vec<Reco
     let f = t.path().join("page.png");
     img.to_luma8().save(&f).map_err(|_| FfError::damaged("picture"))?;
     let l = langs.join("+");
-    let args: Vec<&std::ffi::OsStr> = vec![f.as_os_str(), "stdout".as_ref(), "-l".as_ref(), l.as_ref(), "--dpi".as_ref(), "300".as_ref(), "--psm".as_ref(), "3".as_ref(), "tsv".as_ref()];
-    let tsv = engines::run(&exe, &args, t.path(), Duration::from_secs(180))?;
+    let kind = match format { OcrFormat::Text => "txt", OcrFormat::Hocr => "hocr", OcrFormat::Tsv => "tsv" };
+    let args: Vec<&std::ffi::OsStr> = vec![f.as_os_str(), "stdout".as_ref(), "-l".as_ref(), l.as_ref(), "--dpi".as_ref(), "300".as_ref(), "--psm".as_ref(), "3".as_ref(), kind.as_ref()];
+    let out = engines::run(&exe, &args, t.path(), Duration::from_secs(180))?;
+    // hOCR names the private working file; only its last part means anything to a reader.
+    Ok(if format == OcrFormat::Hocr { String::from_utf8_lossy(&out).replace(&*f.to_string_lossy(), "page").into_bytes() } else { out })
+}
+
+/// Recognises an image; boxes are in pixels.
+pub fn recognise(img: &image::DynamicImage, langs: &[String]) -> Result<Vec<Recognised>> {
+    let tsv = report(img, langs, OcrFormat::Tsv)?;
     let (mut out, mut line, mut key) = (vec![], 0, String::new());
     for r in String::from_utf8_lossy(&tsv).lines().skip(1) {
         let c: Vec<&str> = r.split('\t').collect();
