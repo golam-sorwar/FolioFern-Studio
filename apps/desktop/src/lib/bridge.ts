@@ -40,6 +40,7 @@ interface Results {
   fonts: string[];
   addFont: string[] | null;
   addedFonts: string[];
+  removeFont: null;
   compare: PageDifference[];
   check: DocumentCheck;
   zipDrafts: null;

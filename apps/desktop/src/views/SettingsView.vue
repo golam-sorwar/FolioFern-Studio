@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import type { Settings } from '@/bindings/Settings';
+import AddedFonts from '@/components/AddedFonts.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
@@ -304,6 +305,7 @@ const credits = [
               </div>
               <span class="badge" :class="p.ok ? 'good' : 'warn'">{{ p.ok ? 'Ready' : 'Not available' }}</span>
             </div>
+            <AddedFonts />
           </template>
           <template v-else>
             <div class="about">
