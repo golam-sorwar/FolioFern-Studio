@@ -17,13 +17,13 @@ Compared with 0.1.0, version 0.2.0 adds paragraph editing in place, 128 recognit
 | Conversion and scanning | Done; not opened in Microsoft Office, no real scanner |
 | Pictures and exact sizes | Done, but camera RAW is refused |
 | Translation and questions | Done with models you add; no written answers |
-| Windows and macOS | Built and started by automatic checks for 0.1.0 only |
+| Windows and macOS | Installed, used and opened by automatic checks; not used by hand |
 
-What was tried with the published 0.1.0 installers, on 22 December 2026:
+What was tried with the published 0.2.0 installers, on 22 December 2026:
 
-| System | Installed, inspected and compressed a PDF, converted a picture | Opened a PDF and stayed open | Used by hand |
+| System | Installed, inspected and compressed a PDF, converted a picture, read text in a picture | Opened a PDF and stayed open | Used by hand |
 | --- | --- | --- | --- |
-| Ubuntu 24.04 (.deb) | Yes | Yes, and the window was looked at | No |
+| Ubuntu 24.04 (.deb) | Yes | Yes | No |
 | Linux AppImage | Not tried | Yes | No |
 | Windows Server 2022 | Yes | Yes | No |
 | macOS 15, Apple silicon | Yes | Yes | No |

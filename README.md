@@ -67,7 +67,7 @@ xattr -dr com.apple.quarantine "/Applications/FolioFern Studio.app"
 
 **Why the warnings?** The installers are not signed, because a certificate costs money every year. [How signing will work](docs/signing.md) is ready for when there is one. You can check that a download is unchanged: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml).
 
-The Windows file is about 310 MB because it carries Microsoft's WebView2, so it installs without internet. The others are 30 to 105 MB.
+The Windows file is about 320 MB because it carries Microsoft's WebView2, so it installs without internet. The others are 40 to 120 MB.
 
 **One optional extra**, found automatically once installed:
 
