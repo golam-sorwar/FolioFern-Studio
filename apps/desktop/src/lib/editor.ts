@@ -193,6 +193,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     searching = ref(false),
     /** Phrases whose matches were marked; each must be gone afterwards. */
     secrets = ref<string[]>([]),
+    /** The next rectangle drawn on a page fills the window. */
+    zooming = ref(false),
     /** Finishes text being typed on a page. */
     pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
     /** A text that should be opened for typing; the page it stands on takes it from here. */
@@ -279,7 +281,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     try {
       const n = info.value.pages.length,
         s = await call('edit', { session: id, op, extras });
-      const pageOp = /pages|insert|redact/.test(op.op) || (s.info as PdfInfo).pages.length !== n;
+      const pageOp = /pages|page-box|margins|contents|insert|redact/.test(op.op) || (s.info as PdfInfo).pages.length !== n;
       took(s, pageOp);
       const w = s.warnings.map(note);
       if (w.length) notify(w[0]!, w.slice(1).join('. '));
@@ -533,9 +535,13 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     pendingText,
     searching,
     secrets,
+    zooming,
     author,
     goTo: (p: number, y = 0) => {
       void [p, y];
+    },
+    zoomTo: (p: number, a: Area) => {
+      void [p, a];
     },
   };
 }

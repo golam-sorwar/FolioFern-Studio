@@ -1,5 +1,6 @@
 /** Every tool in the catalogue. Form tools describe their settings and the operations they build. */
 import type { Anchor } from '@/bindings/Anchor';
+import type { CommentFormat } from '@/bindings/CommentFormat';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Kind } from '@/bindings/Kind';
 import type { OcrFormat } from '@/bindings/OcrFormat';
@@ -477,10 +478,19 @@ export const tools: Tool[] = [
         value: true,
         hint: 'Usual when a stack is turned over to scan the backs',
       },
+      { key: 'first', label: 'First file is in reverse order', type: 'toggle', value: false },
       { key: 'pad', label: 'Fill missing pages with empty ones', type: 'toggle', value: false },
     ],
     build: (v) => ({
-      steps: [{ op: 'interleave', group: n(v, 'group'), reverseOthers: b(v, 'reverse'), padMissing: b(v, 'pad') }],
+      steps: [
+        {
+          op: 'interleave',
+          group: n(v, 'group'),
+          reverseOthers: b(v, 'reverse'),
+          reverseFirst: b(v, 'first'),
+          padMissing: b(v, 'pad'),
+        },
+      ],
       combine: true,
       pattern: '{stem}-combined.pdf',
     }),
@@ -532,6 +542,19 @@ export const tools: Tool[] = [
         when: (v) => v.by === 'size',
       },
       { key: 'drop', label: 'Leave out the empty pages', type: 'toggle', value: true, when: (v) => v.by === 'blank-pages' },
+      {
+        key: 'ink',
+        label: 'Ignore marks up to',
+        type: 'number',
+        decimal: true,
+        value: 0.05,
+        min: 0.01,
+        max: 2,
+        step: 0.05,
+        unit: '%',
+        hint: 'Share of the page. Raise it for scans with dust or shadows.',
+        when: (v) => v.by === 'blank-pages',
+      },
       { key: 'rtl', label: 'Right page comes first', type: 'toggle', value: false, when: (v) => v.by === 'spreads' },
       ...(
         [
@@ -563,7 +586,12 @@ export const tools: Tool[] = [
         },
         bookmarks: { by: 'bookmarks', depth: n(v, 'depth') },
         size: { by: 'size', maxBytes: Math.floor(n(v, 'megabytes') * 1e6) },
-        'blank-pages': { by: 'blank-pages', dropBlank: b(v, 'drop') },
+        'blank-pages': {
+          by: 'blank-pages',
+          dropBlank: b(v, 'drop'),
+          ink: n(v, 'ink') / 100,
+          keep: s(v, 'keep').split(',').filter(Boolean).map(Number),
+        },
         spreads: { by: 'spreads', gutter: 0, rightToLeft: b(v, 'rtl') },
       };
       return { steps: [{ op: 'split', rule: rules[s(v, 'by')]! }], pattern: '{stem}-{part}.pdf' };
@@ -777,6 +805,13 @@ export const tools: Tool[] = [
       { key: 'position', label: 'Position', type: 'anchor', value: 'bottom' },
       { key: 'start', label: 'First number', type: 'number', value: 1, min: 0 },
       {
+        key: 'across',
+        label: 'Carry on from file to file',
+        type: 'toggle',
+        value: false,
+        hint: 'The next file begins where the one before it ended',
+      },
+      {
         key: 'style',
         label: 'Style',
         type: 'choice',
@@ -813,6 +848,7 @@ export const tools: Tool[] = [
           start: n(v, 'start'),
           style: s(v, 'style') as NumberStyle,
           digits: n(v, 'digits'),
+          across: b(v, 'across'),
         },
       ],
       pattern: '{stem}-numbered.pdf',
@@ -891,6 +927,88 @@ export const tools: Tool[] = [
         },
       ],
       pattern: '{stem}-watermarked.pdf',
+    }),
+  }),
+  form({
+    id: 'picture-watermark',
+    name: 'Picture watermark for PDF',
+    summary: 'Put a logo or stamp on pages',
+    icon: 'image',
+    group: 'Edit PDF',
+    aliases: 'logo stamp letterhead background overlay image',
+    many: true,
+    button: 'Add picture',
+    extra: { label: 'Picture', hint: 'PNG pictures keep their transparent parts.', kinds: ['image'] },
+    fields: [
+      pages(),
+      { key: 'position', label: 'Position', type: 'anchor', value: 'centre', when: (v) => !b(v, 'tile') },
+      {
+        key: 'width',
+        label: 'Width',
+        type: 'number',
+        decimal: true,
+        value: 40,
+        min: 1,
+        max: 100,
+        unit: '%',
+        hint: 'Of the page',
+      },
+      { key: 'opacity', label: 'Strength', type: 'number', decimal: true, value: 20, min: 1, max: 100, unit: '%' },
+      { key: 'angle', label: 'Angle', type: 'number', decimal: true, value: 0, min: -180, max: 180, unit: '°' },
+      { key: 'margin', label: 'Distance from the edge', type: 'length', value: 28, min: 0 },
+      { key: 'tile', label: 'Repeat across the page', type: 'toggle', value: false },
+      {
+        key: 'behind',
+        label: 'Behind the content',
+        type: 'toggle',
+        value: false,
+        hint: 'Scanned pages hide what lies behind them',
+      },
+    ],
+    build: (v) => ({
+      steps: [
+        {
+          op: 'stamp-image',
+          input: 1,
+          pages: s(v, 'pages'),
+          position: s(v, 'position') as Anchor,
+          width: n(v, 'width') / 100,
+          margin: n(v, 'margin'),
+          opacity: n(v, 'opacity') / 100,
+          angle: n(v, 'angle'),
+          tile: b(v, 'tile'),
+          behind: b(v, 'behind'),
+        },
+      ],
+      pattern: '{stem}-watermarked.pdf',
+    }),
+  }),
+  form({
+    id: 'comments',
+    name: 'List comments',
+    summary: 'Save all comments, answers and decisions',
+    icon: 'note',
+    group: 'Protect and review',
+    aliases: 'annotations review summary export xfdf csv replies',
+    many: true,
+    button: 'Save comments',
+    fields: [
+      {
+        key: 'format',
+        label: 'Save as',
+        type: 'select',
+        value: 'pdf',
+        options: [
+          ['pdf', 'Summary as PDF'],
+          ['csv', 'List as CSV'],
+          ['markdown', 'Text with headings'],
+          ['xfdf', 'XFDF for other programs'],
+        ],
+      },
+    ],
+    build: (v) => ({
+      steps: [{ op: 'export-comments', format: s(v, 'format') as CommentFormat }],
+      pattern: '{stem}-comments.{ext}',
     }),
   }),
   form({
@@ -995,17 +1113,20 @@ export const tools: Tool[] = [
     { op: 'grayscale-pdf' },
     '{stem}-greyscale.pdf',
   ),
-  simple(
-    'repair-pdf',
-    'Repair PDF',
-    'Recover pages from a damaged file',
-    'repair',
-    'Edit PDF',
-    'fix broken corrupt recover',
-    'Repair',
-    { op: 'repair-pdf' },
-    '{stem}-repaired.pdf',
-  ),
+  form({
+    id: 'repair-pdf',
+    name: 'Repair PDF',
+    summary: 'Recover pages from a damaged file',
+    icon: 'repair',
+    group: 'Edit PDF',
+    aliases: 'fix broken corrupt recover',
+    many: true,
+    button: 'Repair',
+    fields: [
+      { key: 'report', label: 'Also save a report', type: 'toggle', value: false, hint: 'What was found and what is missing' },
+    ],
+    build: (v) => ({ steps: [{ op: 'repair-pdf', report: b(v, 'report') }], pattern: '{stem}-repaired.{ext}' }),
+  }),
   form({
     id: 'ocr',
     name: 'Recognise text',
