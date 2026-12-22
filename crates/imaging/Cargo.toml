@@ -11,7 +11,7 @@ ff-core = { path = "../core" }
 image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-fast_image_resize = { version = "6", features = ["rayon", "image"] }
+ff-resize = { path = "../resize" }
 rayon = "1"
 mozjpeg = "0.10"
 mozjpeg-sys = "2"
