@@ -425,6 +425,9 @@ pub fn read(b: &[u8], ink: &mut Ink) -> Result<Vec<Sheet>> {
         .ok_or_else(|| FfError::damaged("the workbook has no list of sheets"))?;
     let doc = tree(&text)?;
     let book = doc.root_element();
+    if !book.is("workbook") {
+        return Err(FfError::damaged("the workbook has no list of sheets"));
+    }
     let rels = pack.rels(&main);
     let part = |k: &str| {
         rels.values()

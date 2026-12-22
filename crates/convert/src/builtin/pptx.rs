@@ -71,6 +71,9 @@ pub fn read(b: &[u8], o: &OfficeOptions, ink: &mut Ink) -> Result<Vec<Page>> {
         .ok_or_else(|| FfError::damaged("the presentation has no list of slides"))?;
     let doc = tree(&text)?;
     let root = doc.root_element();
+    if !root.is("presentation") {
+        return Err(FfError::damaged("the presentation has no list of slides"));
+    }
     let rels = pack.rels(&main);
     let size = |k: &str, d: (f64, f64)| {
         let s = root.kid(k);
