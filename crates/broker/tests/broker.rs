@@ -457,6 +457,9 @@ fn merge_protect_unlock_split() {
             let p = e.path();
             if p.is_dir() {
                 todo.push(p)
+            } else if p.file_name().is_some_and(|name| name == "lock") {
+                // Windows denies reads of the exclusive lock. It must contain no bytes.
+                assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
             } else {
                 let b = std::fs::read(&p).unwrap();
                 assert!(!b.windows(7).any(|w| w == b"open me"));

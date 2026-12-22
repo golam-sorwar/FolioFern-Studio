@@ -154,6 +154,11 @@ fn is_pdf(p: &PathBuf) -> bool {
     })
 }
 fn secret(prompt: &str) -> Result<Secret> {
+    use std::io::IsTerminal;
+    // A console can exist even when the caller supplied a closed or redirected stdin.
+    if !std::io::stdin().is_terminal() {
+        return Err(FfError::invalid("a password prompt needs a terminal"));
+    }
     rpassword::prompt_password(prompt)
         .map(Secret)
         .map_err(|_| FfError::invalid("a password prompt needs a terminal"))
@@ -436,14 +441,6 @@ fn run(cmd: Cmd) -> Result<bool> {
     } else {
         Secret::default()
     };
-    if !c.dry_run {
-        std::fs::create_dir_all(&c.out)?;
-    }
-    let out = if c.dry_run {
-        c.out.clone()
-    } else {
-        std::fs::canonicalize(&c.out)?
-    };
     let identify = |f: &PathBuf| -> Result<(Input, (PathBuf, Identity))> {
         let p = std::fs::canonicalize(f).map_err(|_| FfError::invalid(format!("{} cannot be read", f.display())))?;
         Ok((
@@ -457,6 +454,14 @@ fn run(cmd: Cmd) -> Result<bool> {
     };
     let own = c.files.iter().map(identify).collect::<Result<Vec<_>>>()?;
     let certificate = certificate.as_ref().map(identify).transpose()?;
+    if !c.dry_run {
+        std::fs::create_dir_all(&c.out)?;
+    }
+    let out = if c.dry_run {
+        c.out.clone()
+    } else {
+        std::fs::canonicalize(&c.out)?
+    };
     let make = |v: Vec<(Input, (PathBuf, Identity))>, s: &Vec<Operation>| {
         let (inputs, guards): (Vec<_>, Vec<_>) = v.into_iter().unzip();
         Item {

@@ -226,7 +226,10 @@ impl View {
     }
     /// Full rights are reported as every permission bit set; the two lowest bits are reserved.
     pub fn owner(&self) -> bool {
-        unsafe { (self.api().FPDF_GetDocPermissions)(self.h) as u32 | 3 == u32::MAX }
+        // PDFium exposes a 32-bit mask through C unsigned long, whose width varies by ABI.
+        const RIGHTS: c_ulong = 0xffff_fffc;
+        let permissions = unsafe { (self.api().FPDF_GetDocPermissions)(self.h) };
+        permissions & RIGHTS == RIGHTS
     }
     pub fn size(&self, i: usize) -> Result<(f32, f32)> {
         let a = self.api();
