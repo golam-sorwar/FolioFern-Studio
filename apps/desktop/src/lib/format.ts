@@ -6,8 +6,12 @@ const digits = (n: number, max: number) => n.toLocaleString(undefined, { maximum
 export function bytes(n: number): string {
   if (n < 1000) return `${n} B`;
   const units = ['KB', 'MB', 'GB'];
-  let v = n / 1000, i = 0;
-  while (v >= 999.95 && i < 2) { v /= 1000; i++; }
+  let v = n / 1000,
+    i = 0;
+  while (v >= 999.95 && i < 2) {
+    v /= 1000;
+    i++;
+  }
   return `${digits(v, v < 10 ? 2 : v < 100 ? 1 : 0)} ${units[i]}`;
 }
 export const exact = (n: number) => `${n.toLocaleString()} bytes`;
@@ -18,7 +22,8 @@ export function change(before: number, after: number): string {
 }
 /** Conversion from points. */
 export const perPoint: Record<LengthUnit, number> = { mm: 25.4 / 72, cm: 2.54 / 72, in: 1 / 72 };
-export const fromPt = (pt: number, u: LengthUnit) => Math.round(pt * perPoint[u] * (u === 'mm' ? 10 : 100)) / (u === 'mm' ? 10 : 100);
+export const fromPt = (pt: number, u: LengthUnit) =>
+  Math.round(pt * perPoint[u] * (u === 'mm' ? 10 : 100)) / (u === 'mm' ? 10 : 100);
 export const toPt = (v: number, u: LengthUnit) => v / perPoint[u];
 /** Byte limit for a size such as 200 KB. Strictly below when asked. */
 export function byteLimit(value: number, unit: 'KB' | 'MB' | 'KiB' | 'MiB', strict = false): number | null {
@@ -34,42 +39,117 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** What went wrong and what to do next, for every error the application can report. */
 export function explain(e: FfError): { title: string; next: string } {
   switch (e.code) {
-    case 'unsupportedFormat': return { title: 'This file type isn’t supported', next: 'Choose a PDF, image, Office, text or HTML file.' };
-    case 'unsupportedFont': return e.detail.includes('not included') ? { title: `${e.font || 'A font'} is missing from this file`, next: e.detail.includes('no matching') ? 'No similar font is available. Export the document again with its fonts included.' : 'Allow similar fonts, or export the document again with its fonts included.' } : { title: `${e.font || 'The font'} can’t show this text`, next: 'Allow a substitute font, or use characters already in the document.' };
-    case 'unsupportedEdit': return { title: 'This part can’t be edited safely', next: `${capital(e.detail)}. Cover it or add new content instead.` };
-    case 'passwordRequired': return { title: 'This file is protected', next: 'Enter its password to continue.' };
-    case 'wrongPassword': return { title: 'That password didn’t work', next: 'Check it and try again. Passwords are case-sensitive.' };
-    case 'permissionDenied': return { title: 'The author restricted changes to this file', next: 'Open it with the permissions password.' };
-    case 'sizeUnreachable': return { title: `The smallest acceptable result is ${bytes(e.smallestBytes)}`, next: 'Raise the size limit, lower the minimum quality, or allow smaller dimensions.' };
-    case 'diskFull': return { title: 'The disk is full', next: 'Free some space or choose another folder, then try again.' };
-    case 'inputChanged': return { title: 'The file changed after you added it', next: 'Remove it and add it again to use the new version.' };
-    case 'destinationExists': return { title: 'A file with this name already exists', next: 'Keep both, or choose another name.' };
-    case 'packMissing': return { title: `${packName(e.pack)} isn’t installed`, next: 'See Settings, then Components, for how to add it.' };
-    case 'verificationFailed': return { title: 'The result didn’t pass its check', next: `Nothing was saved: ${e.detail}.` };
-    case 'cancelled': return { title: 'Cancelled', next: 'Nothing was saved. You can run it again.' };
-    case 'memoryBudget': return { title: 'This file is too large to process safely', next: `It needs about ${digits(e.neededMib, 0)} MB of memory. Try fewer pages or smaller dimensions.` };
-    case 'damaged': return { title: 'This file is damaged or incomplete', next: 'For a PDF, try Repair PDF. Otherwise, get another copy.' };
-    case 'signedDocument': return { title: 'This document is signed', next: 'Save your changes as a new copy. The signed original stays as it is.' };
-    case 'invalidRequest': return { title: capital(e.detail), next: 'Change the setting and try again.' };
-    case 'workerCrashed': return { title: 'Processing stopped unexpectedly', next: 'Your original is unchanged. Try again.' };
-    case 'io': return { title: 'The file couldn’t be read or written', next: `Check that the folder is available and you have permission (${e.detail}).` };
+    case 'unsupportedFormat':
+      return { title: 'This file type isn’t supported', next: 'Choose a PDF, image, Office, text or HTML file.' };
+    case 'unsupportedFont':
+      return e.detail.includes('not included')
+        ? {
+            title: `${e.font || 'A font'} is missing from this file`,
+            next: e.detail.includes('no matching')
+              ? 'No similar font is available. Export the document again with its fonts included.'
+              : 'Allow similar fonts, or export the document again with its fonts included.',
+          }
+        : {
+            title: `${e.font || 'The font'} can’t show this text`,
+            next: 'Allow a substitute font, or use characters already in the document.',
+          };
+    case 'unsupportedEdit':
+      return { title: 'This part can’t be edited safely', next: `${capital(e.detail)}. Cover it or add new content instead.` };
+    case 'passwordRequired':
+      return { title: 'This file is protected', next: 'Enter its password to continue.' };
+    case 'wrongPassword':
+      return { title: 'That password didn’t work', next: 'Check it and try again. Passwords are case-sensitive.' };
+    case 'permissionDenied':
+      return { title: 'The author restricted changes to this file', next: 'Open it with the permissions password.' };
+    case 'sizeUnreachable':
+      return {
+        title: `The smallest acceptable result is ${bytes(e.smallestBytes)}`,
+        next: 'Raise the size limit, lower the minimum quality, or allow smaller dimensions.',
+      };
+    case 'diskFull':
+      return { title: 'The disk is full', next: 'Free some space or choose another folder, then try again.' };
+    case 'inputChanged':
+      return { title: 'The file changed after you added it', next: 'Remove it and add it again to use the new version.' };
+    case 'destinationExists':
+      return { title: 'A file with this name already exists', next: 'Keep both, or choose another name.' };
+    case 'packMissing':
+      return { title: `${packName(e.pack)} isn’t installed`, next: 'See Settings, then Components, for how to add it.' };
+    case 'verificationFailed':
+      return { title: 'The result didn’t pass its check', next: `Nothing was saved: ${e.detail}.` };
+    case 'cancelled':
+      return { title: 'Cancelled', next: 'Nothing was saved. You can run it again.' };
+    case 'memoryBudget':
+      return {
+        title: 'This file is too large to process safely',
+        next: `It needs about ${digits(e.neededMib, 0)} MB of memory. Try fewer pages or smaller dimensions.`,
+      };
+    case 'damaged':
+      return { title: 'This file is damaged or incomplete', next: 'For a PDF, try Repair PDF. Otherwise, get another copy.' };
+    case 'signedDocument':
+      return { title: 'This document is signed', next: 'Save your changes as a new copy. The signed original stays as it is.' };
+    case 'invalidRequest':
+      return { title: capital(e.detail), next: 'Change the setting and try again.' };
+    case 'workerCrashed':
+      return { title: 'Processing stopped unexpectedly', next: 'Your original is unchanged. Try again.' };
+    case 'io':
+      return {
+        title: 'The file couldn’t be read or written',
+        next: `Check that the folder is available and you have permission (${e.detail}).`,
+      };
   }
 }
-export const packName = (p: string) => (p === 'office' ? 'The Office converter' : p.startsWith('ocr') ? 'The recognition language' : p === 'heif' ? 'HEIC support' : p === 'background' ? 'The background model' : p === 'pdfium' ? 'The PDF engine' : `The ${p} component`);
+export const packName = (p: string) =>
+  p === 'office'
+    ? 'The Office converter'
+    : p.startsWith('ocr')
+      ? 'The recognition language'
+      : p === 'heif'
+        ? 'HEIC support'
+        : p === 'background'
+          ? 'The background model'
+          : p === 'pdfium'
+            ? 'The PDF engine'
+            : `The ${p} component`;
 
 const notes: Record<string, string> = {
-  'alpha-flattened': 'Transparent areas were filled with the background colour', 'depth-reduced': '16-bit colour was reduced to 8-bit', 'cmyk-converted': 'Print colours were converted for screens',
-  'first-frame-only': 'Only the first frame was kept', 'first-page-only': 'Only the first page was used', 'primary-image-only': 'Only the main picture was used', 'metadata-dropped': 'Camera details aren’t stored in this format',
-  'dimensions-reduced': 'Dimensions were reduced to meet the size limit', 'signature-removed': 'This copy is no longer signed', 'protection-removed': 'This copy opens without a password', 'labels-removed': 'Custom page labels were removed',
-  'fields-renamed': 'Form fields with the same name were renamed', 'fields-not-duplicated': 'Form fields stay on the original page only', 'xfa-removed': 'Dynamic form data was removed', 'already-small': 'No smaller version was found, so the original was kept',
-  'small-print': 'Check that small text in pictures is still readable', 'crop-is-reversible': 'Cropped content is hidden, not deleted', 'text-became-pixels': 'The redacted copy is made of page pictures. Run text recognition to search it',
-  'no-permissions-password': 'The limits can’t be lifted later', repaired: 'Compare the result with any other copy you have', 'pages-without-text': 'Some pages have no text', 'layout-approximated': 'Text stays editable, but fonts and spacing may differ',
-  'no-tables': 'No tables were found, so each line became a row', 'macros-ignored': 'Macros were not run', 'active-content-removed': 'Scripts and linked files were not loaded', 'uneven-inputs': 'The files have different page counts',
-  'blank-pages-kept': 'Empty pages were not trimmed', 'skipped-existing': 'A file with this name already exists, so this one was skipped', 'archive-validated': 'An independent check confirmed PDF/A-2b', 'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it', 'check-edges': 'Look closely at hair, glass and fine edges', 'no-scanned-pages': 'Every page already contains text', 'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
+  'alpha-flattened': 'Transparent areas were filled with the background colour',
+  'depth-reduced': '16-bit colour was reduced to 8-bit',
+  'cmyk-converted': 'Print colours were converted for screens',
+  'first-frame-only': 'Only the first frame was kept',
+  'first-page-only': 'Only the first page was used',
+  'primary-image-only': 'Only the main picture was used',
+  'metadata-dropped': 'Camera details aren’t stored in this format',
+  'dimensions-reduced': 'Dimensions were reduced to meet the size limit',
+  'signature-removed': 'This copy is no longer signed',
+  'protection-removed': 'This copy opens without a password',
+  'labels-removed': 'Custom page labels were removed',
+  'fields-renamed': 'Form fields with the same name were renamed',
+  'fields-not-duplicated': 'Form fields stay on the original page only',
+  'xfa-removed': 'Dynamic form data was removed',
+  'already-small': 'No smaller version was found, so the original was kept',
+  'small-print': 'Check that small text in pictures is still readable',
+  'crop-is-reversible': 'Cropped content is hidden, not deleted',
+  'text-became-pixels': 'The redacted copy is made of page pictures. Run text recognition to search it',
+  'no-permissions-password': 'The limits can’t be lifted later',
+  repaired: 'Compare the result with any other copy you have',
+  'pages-without-text': 'Some pages have no text',
+  'layout-approximated': 'Text stays editable, but fonts and spacing may differ',
+  'no-tables': 'No tables were found, so each line became a row',
+  'macros-ignored': 'Macros were not run',
+  'active-content-removed': 'Scripts and linked files were not loaded',
+  'uneven-inputs': 'The files have different page counts',
+  'blank-pages-kept': 'Empty pages were not trimmed',
+  'skipped-existing': 'A file with this name already exists, so this one was skipped',
+  'archive-validated': 'An independent check confirmed PDF/A-2b',
+  'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it',
+  'check-edges': 'Look closely at hair, glass and fine edges',
+  'no-scanned-pages': 'Every page already contains text',
+  'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
 export function note(w: Warning): string {
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
-  if (w.code === 'replace-skipped') return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
+  if (w.code === 'replace-skipped')
+    return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
   if (w.code === 'recognised') return capital(w.detail);
   return notes[w.code] ?? capital(w.detail);

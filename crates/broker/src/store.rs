@@ -1,30 +1,90 @@
 //! State behind the interface and the handling of every command.
-use crate::{command::{Command, Event, Grant, RecipeList, Reply, Saved}, files, settings::{self, read, write, Settings}, watch, Places, Shell};
-use ff_core::{protocol::{Answer, Ask, Edit, Input}, recipe::{validate_pattern, validate_steps, Conflict, Recipe}, *};
+use crate::{
+    command::{Command, Event, Grant, RecipeList, Reply, Saved},
+    files,
+    settings::{self, read, write, Settings},
+    watch, Places, Shell,
+};
+use ff_core::{
+    protocol::{Answer, Ask, Edit, Input},
+    recipe::{validate_pattern, validate_steps, Conflict, Recipe},
+    *,
+};
 use ff_export::{publish, Identity, Outcome};
 use ff_jobs::{id, viewer::Doc, Item, Queue, Target, Viewer};
 use serde_json::{json, Value};
-use std::{collections::HashMap, collections::HashSet, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use std::{
+    collections::HashMap,
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
 
 #[derive(Clone)]
-struct FileRef { path: PathBuf, name: String, identity: Identity, password: Secret }
-struct Sess { file: FileRef, edits: Vec<Edit>, at: usize, saved_at: usize, version: u32 }
+struct FileRef {
+    path: PathBuf,
+    name: String,
+    identity: Identity,
+    password: Secret,
+}
+struct Sess {
+    file: FileRef,
+    edits: Vec<Edit>,
+    at: usize,
+    saved_at: usize,
+    version: u32,
+}
 #[derive(Clone)]
-enum Allowed { Folder(PathBuf), File(PathBuf) }
+enum Allowed {
+    Folder(PathBuf),
+    File(PathBuf),
+}
 
 #[derive(Default)]
-struct State { files: HashMap<String, FileRef>, sessions: HashMap<String, Sess>, grants: HashMap<String, Allowed>, settings: Settings }
+struct State {
+    files: HashMap<String, FileRef>,
+    sessions: HashMap<String, Sess>,
+    grants: HashMap<String, Allowed>,
+    settings: Settings,
+}
 
-pub struct Broker { shell: Arc<dyn Shell>, places: Places, scratch: PathBuf, _lock: fs::File, state: Mutex<State>, queue: Queue, viewer: Viewer, thumbs: Viewer }
+pub struct Broker {
+    shell: Arc<dyn Shell>,
+    places: Places,
+    scratch: PathBuf,
+    _lock: fs::File,
+    state: Mutex<State>,
+    queue: Queue,
+    viewer: Viewer,
+    thumbs: Viewer,
+}
 
-fn revision(i: &Identity) -> String { use std::hash::{Hash, Hasher}; let mut h = std::hash::DefaultHasher::new(); format!("{i:?}").hash(&mut h); format!("{:016x}", h.finish()) }
-fn to_json(v: impl serde::Serialize) -> Result<Reply> { serde_json::to_value(v).map(Reply::Json).map_err(|_| FfError::invalid("reply")) }
+fn revision(i: &Identity) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    format!("{i:?}").hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+fn to_json(v: impl serde::Serialize) -> Result<Reply> {
+    serde_json::to_value(v)
+        .map(Reply::Json)
+        .map_err(|_| FfError::invalid("reply"))
+}
 /// A result never takes the place of a file it was made from through a plain save.
 fn keep_original(to: &Path, guards: &[(PathBuf, Identity)]) -> Result<()> {
-    let same = Identity::of(to).is_ok_and(|t| guards.iter().any(|g| g.1.same_file(&t))) || guards.iter().any(|g| g.0 == to);
-    if same { Err(FfError::invalid("choose another name so the original file is kept")) } else { Ok(()) }
+    let same =
+        Identity::of(to).is_ok_and(|t| guards.iter().any(|g| g.1.same_file(&t))) || guards.iter().any(|g| g.0 == to);
+    if same {
+        Err(FfError::invalid("choose another name so the original file is kept"))
+    } else {
+        Ok(())
+    }
 }
-fn missing(what: &str) -> FfError { FfError::invalid(format!("the {what} is no longer available")) }
+fn missing(what: &str) -> FfError {
+    FfError::invalid(format!("the {what} is no longer available"))
+}
 
 /// Private working folder. Folders left by crashed runs are removed; those in use are locked.
 fn workspace(cache: &Path) -> Result<(PathBuf, fs::File)> {
@@ -32,106 +92,284 @@ fn workspace(cache: &Path) -> Result<(PathBuf, fs::File)> {
     fs::create_dir_all(&root)?;
     for e in fs::read_dir(&root)?.flatten() {
         let p = e.path();
-        if !e.file_type().is_ok_and(|t| t.is_dir()) { continue; }
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
         let free = fs::File::open(p.join("lock")).map_or(true, |f| f.try_lock().is_ok());
-        if free { let _ = fs::remove_dir_all(p); }
+        if free {
+            let _ = fs::remove_dir_all(p);
+        }
     }
     let dir = root.join(id());
     fs::create_dir(&dir)?;
     #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?; }
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
     let f = fs::File::create(dir.join("lock"))?;
-    f.try_lock().map_err(|_| FfError::Io { detail: "working folder".into() })?;
+    f.try_lock().map_err(|_| FfError::Io {
+        detail: "working folder".into(),
+    })?;
     Ok((dir, f))
 }
 
 impl Broker {
     pub fn new(shell: Arc<dyn Shell>, places: Places) -> Result<Arc<Self>> {
         let (scratch, lock) = workspace(&places.cache)?;
-        let settings: Settings = read(&places.config.join("settings.json")).filter(|s: &Settings| s.check().is_ok()).unwrap_or_default();
+        let settings: Settings = read(&places.config.join("settings.json"))
+            .filter(|s: &Settings| s.check().is_ok())
+            .unwrap_or_default();
         let out = shell.clone();
-        let queue = Queue::new(places.worker.clone(), scratch.clone(), Box::new(move |e| out.emit(Event::Job(e))));
+        let queue = Queue::new(
+            places.worker.clone(),
+            scratch.clone(),
+            Box::new(move |e| out.emit(Event::Job(e))),
+        );
         queue.set_limit(settings.resource);
         let viewer = |s: &Path| Viewer::new(places.worker.clone(), s.to_path_buf());
-        let b = Arc::new(Self { viewer: viewer(&scratch), thumbs: viewer(&scratch), shell, scratch, _lock: lock, state: Mutex::new(State { settings, ..Default::default() }), queue, places });
+        let b = Arc::new(Self {
+            viewer: viewer(&scratch),
+            thumbs: viewer(&scratch),
+            shell,
+            scratch,
+            _lock: lock,
+            state: Mutex::new(State {
+                settings,
+                ..Default::default()
+            }),
+            queue,
+            places,
+        });
         let w = Arc::downgrade(&b);
         std::thread::spawn(move || watch::run(w));
         let w = Arc::downgrade(&b);
-        std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(5)); match w.upgrade() { Some(b) => { b.viewer.tend(); b.thumbs.tend(); } None => return } });
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(5));
+            match w.upgrade() {
+                Some(b) => {
+                    b.viewer.tend();
+                    b.thumbs.tend();
+                }
+                None => return,
+            }
+        });
         Ok(b)
     }
-    fn lock(&self) -> MutexGuard<'_, State> { self.state.lock().unwrap_or_else(|e| e.into_inner()) }
-    pub(crate) fn config(&self) -> &Path { &self.places.config }
-    pub fn busy(&self) -> usize { self.queue.active() }
-    pub fn unsaved(&self) -> usize { self.lock().sessions.values().filter(|s| s.at != s.saved_at).count() }
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub(crate) fn config(&self) -> &Path {
+        &self.places.config
+    }
+    pub fn busy(&self) -> usize {
+        self.queue.active()
+    }
+    pub fn unsaved(&self) -> usize {
+        self.lock().sessions.values().filter(|s| s.at != s.saved_at).count()
+    }
 
     /// Registers files the user chose, dropped or passed on start-up.
     pub fn add(&self, paths: Vec<PathBuf>) -> Vec<OpenedFile> {
         let mut out: Vec<OpenedFile> = vec![];
         let mut seen: Vec<Identity> = vec![];
         for p in paths {
-            if p.is_dir() { out.extend(self.add(files::collect(&p, true))); continue; }
-            let name = p.file_name().map_or_else(|| "File".into(), |n| n.to_string_lossy().into_owned());
+            if p.is_dir() {
+                out.extend(self.add(files::collect(&p, true)));
+                continue;
+            }
+            let name = p
+                .file_name()
+                .map_or_else(|| "File".into(), |n| n.to_string_lossy().into_owned());
             match Identity::of(&p) {
                 Ok(i) => {
                     // The same file selected twice, or through a link, is one input.
-                    if seen.iter().any(|s| s.same_file(&i)) { continue; }
+                    if seen.iter().any(|s| s.same_file(&i)) {
+                        continue;
+                    }
                     let handle = id();
-                    out.push(OpenedFile { handle: handle.clone(), revision: revision(&i), name: name.clone(), bytes: i.len, info: None, error: None });
+                    out.push(OpenedFile {
+                        handle: handle.clone(),
+                        revision: revision(&i),
+                        name: name.clone(),
+                        bytes: i.len,
+                        info: None,
+                        error: None,
+                    });
                     seen.push(i.clone());
-                    self.lock().files.insert(handle, FileRef { path: p, name, identity: i, password: Secret::default() });
+                    self.lock().files.insert(
+                        handle,
+                        FileRef {
+                            path: p,
+                            name,
+                            identity: i,
+                            password: Secret::default(),
+                        },
+                    );
                 }
-                Err(e) => out.push(OpenedFile { handle: String::new(), revision: String::new(), name, bytes: 0, info: None, error: Some(e) }),
+                Err(e) => out.push(OpenedFile {
+                    handle: String::new(),
+                    revision: String::new(),
+                    name,
+                    bytes: 0,
+                    info: None,
+                    error: Some(e),
+                }),
             }
         }
         out
     }
-    pub fn opened(&self, paths: Vec<PathBuf>) { let v = self.add(paths); if !v.is_empty() { self.shell.emit(Event::Opened(v)); } }
+    pub fn opened(&self, paths: Vec<PathBuf>) {
+        let v = self.add(paths);
+        if !v.is_empty() {
+            self.shell.emit(Event::Opened(v));
+        }
+    }
 
-    fn file(&self, h: &str) -> Result<FileRef> { self.lock().files.get(h).cloned().ok_or_else(|| missing("file")) }
-    fn input(f: &FileRef) -> Input { Input { path: f.path.clone(), name: f.name.clone(), password: f.password.clone() } }
+    fn file(&self, h: &str) -> Result<FileRef> {
+        self.lock().files.get(h).cloned().ok_or_else(|| missing("file"))
+    }
+    fn input(f: &FileRef) -> Input {
+        Input {
+            path: f.path.clone(),
+            name: f.name.clone(),
+            password: f.password.clone(),
+        }
+    }
     fn describe(&self, h: &str, f: &FileRef) -> OpenedFile {
-        let r = f.identity.check(&f.path).and_then(|_| self.thumbs.ask(None, Ask::Inspect { input: Self::input(f) }));
-        let (info, error) = match r { Ok((Answer::Info { info, .. }, _)) => (Some(info), None), Ok(_) => (None, Some(FfError::WorkerCrashed)), Err(e) => (None, Some(e)) };
-        OpenedFile { handle: h.into(), revision: revision(&f.identity), name: f.name.clone(), bytes: f.identity.len, info, error }
+        let r = f
+            .identity
+            .check(&f.path)
+            .and_then(|_| self.thumbs.ask(None, Ask::Inspect { input: Self::input(f) }));
+        let (info, error) = match r {
+            Ok((Answer::Info { info, .. }, _)) => (Some(info), None),
+            Ok(_) => (None, Some(FfError::WorkerCrashed)),
+            Err(e) => (None, Some(e)),
+        };
+        OpenedFile {
+            handle: h.into(),
+            revision: revision(&f.identity),
+            name: f.name.clone(),
+            bytes: f.identity.len,
+            info,
+            error,
+        }
     }
     fn grant(&self, a: Allowed) -> Grant {
-        let (p, folder) = match &a { Allowed::Folder(p) => (p, true), Allowed::File(p) => (p, false) };
-        let g = Grant { grant: id(), name: p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()), folder };
+        let (p, folder) = match &a {
+            Allowed::Folder(p) => (p, true),
+            Allowed::File(p) => (p, false),
+        };
+        let g = Grant {
+            grant: id(),
+            name: p.file_name().map_or_else(
+                || p.to_string_lossy().into_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            ),
+            folder,
+        };
         self.lock().grants.insert(g.grant.clone(), a);
         g
     }
-    fn allowed(&self, g: &str) -> Result<Allowed> { self.lock().grants.get(g).cloned().ok_or_else(|| missing("destination")) }
-    pub(crate) fn folder(&self, g: &str) -> Result<PathBuf> { match self.allowed(g)? { Allowed::Folder(p) => Ok(p), _ => Err(FfError::invalid("choose a folder")) } }
-    pub(crate) fn recipe(&self, name: &str) -> Result<Recipe> { let p = settings::recipe_path(self.config(), name)?; Recipe::parse(&fs::read_to_string(p).map_err(|_| missing("recipe"))?) }
+    fn allowed(&self, g: &str) -> Result<Allowed> {
+        self.lock().grants.get(g).cloned().ok_or_else(|| missing("destination"))
+    }
+    pub(crate) fn folder(&self, g: &str) -> Result<PathBuf> {
+        match self.allowed(g)? {
+            Allowed::Folder(p) => Ok(p),
+            _ => Err(FfError::invalid("choose a folder")),
+        }
+    }
+    pub(crate) fn recipe(&self, name: &str) -> Result<Recipe> {
+        let p = settings::recipe_path(self.config(), name)?;
+        Recipe::parse(&fs::read_to_string(p).map_err(|_| missing("recipe"))?)
+    }
     pub(crate) fn run_recipe(&self, name: &str, file: &Path, to: &Path) -> Result<String> {
         let r = self.recipe(name)?;
-        let n = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        self.queue.submit(vec![Item { inputs: vec![Input { path: file.into(), name: n.clone(), password: Default::default() }], guards: vec![(file.into(), Identity::of(file)?)], name: n, steps: r.steps, pattern: r.output.name, target: Target::Folder(to.into(), r.output.conflict) }])
+        let n = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.queue.submit(vec![Item {
+            inputs: vec![Input {
+                path: file.into(),
+                name: n.clone(),
+                password: Default::default(),
+            }],
+            guards: vec![(file.into(), Identity::of(file)?)],
+            name: n,
+            steps: r.steps,
+            pattern: r.output.name,
+            target: Target::Folder(to.into(), r.output.conflict),
+        }])
     }
 
     // ---- sessions ----
-    fn doc(&self, s: &str) -> Result<Doc> { let st = self.lock(); let x = st.sessions.get(s).ok_or_else(|| missing("document"))?; Ok(Doc { id: s.into(), input: Self::input(&x.file), edits: x.edits.clone(), at: x.at }) }
-    fn show(&self, s: &str, a: Answer) -> Result<Reply> {
-        let Answer::Info { info, warnings } = a else { return Err(FfError::WorkerCrashed) };
+    fn doc(&self, s: &str) -> Result<Doc> {
         let st = self.lock();
         let x = st.sessions.get(s).ok_or_else(|| missing("document"))?;
-        to_json(Session { session: s.into(), name: x.file.name.clone(), bytes: x.file.identity.len, info, version: x.version, undo: x.at.checked_sub(1).map(|i| x.edits[i].op.name()), redo: x.edits.get(x.at).map(|e| e.op.name()), dirty: x.at != x.saved_at, warnings })
+        Ok(Doc {
+            id: s.into(),
+            input: Self::input(&x.file),
+            edits: x.edits.clone(),
+            at: x.at,
+        })
+    }
+    fn show(&self, s: &str, a: Answer) -> Result<Reply> {
+        let Answer::Info { info, warnings } = a else {
+            return Err(FfError::WorkerCrashed);
+        };
+        let st = self.lock();
+        let x = st.sessions.get(s).ok_or_else(|| missing("document"))?;
+        to_json(Session {
+            session: s.into(),
+            name: x.file.name.clone(),
+            bytes: x.file.identity.len,
+            info,
+            version: x.version,
+            undo: x.at.checked_sub(1).map(|i| x.edits[i].op.name()),
+            redo: x.edits.get(x.at).map(|e| e.op.name()),
+            dirty: x.at != x.saved_at,
+            warnings,
+        })
     }
     fn goto(&self, s: &str, step: isize) -> Result<Reply> {
         let d = self.doc(s)?;
-        let at = d.at.checked_add_signed(step).filter(|a| *a <= d.edits.len()).ok_or_else(|| FfError::invalid(if step < 0 { "there is nothing to undo" } else { "there is nothing to redo" }))?;
+        let at =
+            d.at.checked_add_signed(step)
+                .filter(|a| *a <= d.edits.len())
+                .ok_or_else(|| {
+                    FfError::invalid(if step < 0 {
+                        "there is nothing to undo"
+                    } else {
+                        "there is nothing to redo"
+                    })
+                })?;
         let (a, _) = self.viewer.ask(Some(&d), Ask::Goto { id: s.into(), at })?;
-        if let Some(x) = self.lock().sessions.get_mut(s) { x.at = at; x.version += 1; }
+        if let Some(x) = self.lock().sessions.get_mut(s) {
+            x.at = at;
+            x.version += 1;
+        }
         self.show(s, a)
     }
     /// Writes the current state of a document to a private file that a job can read.
     fn snapshot(&self, s: &str) -> Result<FileRef> {
         let d = self.doc(s)?;
         let to = self.scratch.join(id());
-        self.viewer.ask(Some(&d), Ask::Save { id: s.into(), to: to.clone() })?;
+        self.viewer.ask(
+            Some(&d),
+            Ask::Save {
+                id: s.into(),
+                to: to.clone(),
+            },
+        )?;
         let password = if d.at == 0 { d.input.password } else { Secret::default() };
-        Ok(FileRef { identity: Identity::of(&to)?, path: to, name: d.input.name, password })
+        Ok(FileRef {
+            identity: Identity::of(&to)?,
+            path: to,
+            name: d.input.name,
+            password,
+        })
     }
     /// A job input is either an opened file or the present state of an open document.
     fn source(&self, i: &JobInput) -> Result<FileRef> {
@@ -139,47 +377,120 @@ impl Broker {
         match edited {
             Some((true, _)) => self.snapshot(&i.handle),
             Some((false, f)) => Ok(f),
-            None => { let f = self.file(&i.handle)?; if !i.revision.is_empty() && revision(&f.identity) != i.revision { return Err(FfError::InputChanged); } Ok(f) }
+            None => {
+                let f = self.file(&i.handle)?;
+                if !i.revision.is_empty() && revision(&f.identity) != i.revision {
+                    return Err(FfError::InputChanged);
+                }
+                Ok(f)
+            }
         }
     }
 
     // ---- jobs ----
     fn start(&self, r: JobRequest) -> Result<String> {
-        if r.schema != 1 { return Err(FfError::invalid("unsupported request version")); }
-        if !r.pattern.is_empty() { validate_pattern(&r.pattern)?; }
-        let target = match &r.destination { None => Target::Draft, Some(d) => match self.allowed(&d.grant)? { Allowed::Folder(p) => Target::Folder(p, d.conflict), Allowed::File(p) => Target::File(p) } };
-        if r.steps.is_empty() { return Err(FfError::invalid("there is nothing to do")); }
+        if r.schema != 1 {
+            return Err(FfError::invalid("unsupported request version"));
+        }
+        if !r.pattern.is_empty() {
+            validate_pattern(&r.pattern)?;
+        }
+        let target = match &r.destination {
+            None => Target::Draft,
+            Some(d) => match self.allowed(&d.grant)? {
+                Allowed::Folder(p) => Target::Folder(p, d.conflict),
+                Allowed::File(p) => Target::File(p),
+            },
+        };
+        if r.steps.is_empty() {
+            return Err(FfError::invalid("there is nothing to do"));
+        }
         let extras = r.extras.iter().map(|i| self.source(i)).collect::<Result<Vec<_>>>()?;
         let item = |mut own: Vec<FileRef>| {
             let name = own.first().map_or_else(|| "Untitled.pdf".into(), |f| f.name.clone());
             own.extend(extras.iter().cloned());
-            Item { name, inputs: own.iter().map(Self::input).collect(), guards: own.iter().map(|f| (f.path.clone(), f.identity.clone())).collect(), steps: r.steps.clone(), pattern: r.pattern.clone(), target: target.clone() }
+            Item {
+                name,
+                inputs: own.iter().map(Self::input).collect(),
+                guards: own.iter().map(|f| (f.path.clone(), f.identity.clone())).collect(),
+                steps: r.steps.clone(),
+                pattern: r.pattern.clone(),
+                target: target.clone(),
+            }
         };
         let own = r.inputs.iter().map(|i| self.source(i)).collect::<Result<Vec<_>>>()?;
         let blank = matches!(r.steps[0], Operation::BlankDocument { .. });
-        if own.is_empty() && !blank { return Err(FfError::invalid("add at least one file")); }
-        if r.steps[0].kinds().0 != Kind::Pdf { validate_steps(r.steps[0].kinds().0, &r.steps)?; } else { validate_steps(Kind::Pdf, &r.steps)?; }
-        let items = if r.combine || blank { vec![item(own)] } else { own.into_iter().map(|f| item(vec![f])).collect() };
+        if own.is_empty() && !blank {
+            return Err(FfError::invalid("add at least one file"));
+        }
+        if r.steps[0].kinds().0 != Kind::Pdf {
+            validate_steps(r.steps[0].kinds().0, &r.steps)?;
+        } else {
+            validate_steps(Kind::Pdf, &r.steps)?;
+        }
+        let items = if r.combine || blank {
+            vec![item(own)]
+        } else {
+            own.into_iter().map(|f| item(vec![f])).collect()
+        };
         let items: Vec<Item> = items;
-        if let Target::File(p) = &target { for i in &items { keep_original(p, &i.guards)?; } }
+        if let Target::File(p) = &target {
+            for i in &items {
+                keep_original(p, &i.guards)?;
+            }
+        }
         self.queue.set_limit(r.resource);
         self.queue.submit(items)
     }
     fn save_draft(&self, h: &str, g: &Allowed, c: Conflict) -> Result<OutputFile> {
         let o = self.queue.output(h).ok_or_else(|| missing("result"))?;
-        if !o.path.is_file() { return Err(missing("result")); }
+        if !o.path.is_file() {
+            return Err(missing("result"));
+        }
         let r = match g {
             Allowed::Folder(d) => publish(&o.path, d, &o.name, c, &o.guards)?,
-            Allowed::File(f) => { keep_original(f, &o.guards)?; publish(&o.path, f.parent().unwrap_or(Path::new(".")), &f.file_name().unwrap_or_default().to_string_lossy(), Conflict::Replace, &o.guards)? }
+            Allowed::File(f) => {
+                keep_original(f, &o.guards)?;
+                publish(
+                    &o.path,
+                    f.parent().unwrap_or(Path::new(".")),
+                    &f.file_name().unwrap_or_default().to_string_lossy(),
+                    Conflict::Replace,
+                    &o.guards,
+                )?
+            }
         };
-        match r { Outcome::Saved(p) if o.saved => { let _ = p; Ok(OutputFile { handle: h.into(), name: o.name, saved: true, facts: o.facts }) } Outcome::Saved(p) => self.queue.mark_saved(h, p).ok_or_else(|| missing("result")), Outcome::Skipped => Err(FfError::DestinationExists) }
+        match r {
+            Outcome::Saved(p) if o.saved => {
+                let _ = p;
+                Ok(OutputFile {
+                    handle: h.into(),
+                    name: o.name,
+                    saved: true,
+                    facts: o.facts,
+                })
+            }
+            Outcome::Saved(p) => self.queue.mark_saved(h, p).ok_or_else(|| missing("result")),
+            Outcome::Skipped => Err(FfError::DestinationExists),
+        }
     }
     /// One archive holding the chosen drafts under their own names.
     fn zip(&self, handles: &[String], g: &str) -> Result<()> {
-        let Allowed::File(to) = self.allowed(g)? else { return Err(FfError::invalid("choose a file name")) };
+        let Allowed::File(to) = self.allowed(g)? else {
+            return Err(FfError::invalid("choose a file name"));
+        };
         let mut list = vec![];
-        for h in handles { list.push(self.queue.output(h).filter(|o| o.path.is_file()).ok_or_else(|| missing("result"))?); }
-        if list.is_empty() { return Err(FfError::invalid("there is nothing to pack")); }
+        for h in handles {
+            list.push(
+                self.queue
+                    .output(h)
+                    .filter(|o| o.path.is_file())
+                    .ok_or_else(|| missing("result"))?,
+            );
+        }
+        if list.is_empty() {
+            return Err(FfError::invalid("there is nothing to pack"));
+        }
         let guards: Vec<_> = list.iter().flat_map(|o| o.guards.iter().cloned()).collect();
         keep_original(&to, &guards)?;
         let tmp = self.scratch.join(id());
@@ -187,53 +498,129 @@ impl Broker {
             let failed = |_| FfError::damaged("the archive could not be written");
             let mut z = zip::ZipWriter::new(fs::File::create(&tmp)?);
             // Pictures and PDFs are already compressed; packing them again only costs time.
-            let how = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+            let how = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)
+                .large_file(true);
             let mut used = HashSet::new();
             for o in &list {
-                let name = (1..).map(|n| if n == 1 { o.name.clone() } else { ff_export::names::numbered(&o.name, n) }).find(|n| used.insert(n.to_lowercase())).unwrap_or_default();
+                let name = (1..)
+                    .map(|n| {
+                        if n == 1 {
+                            o.name.clone()
+                        } else {
+                            ff_export::names::numbered(&o.name, n)
+                        }
+                    })
+                    .find(|n| used.insert(n.to_lowercase()))
+                    .unwrap_or_default();
                 z.start_file(name, how).map_err(failed)?;
                 std::io::copy(&mut fs::File::open(&o.path)?, &mut z)?;
             }
             z.finish().map_err(failed)?;
             Ok(())
         };
-        let r = pack().and_then(|()| publish(&tmp, to.parent().unwrap_or(Path::new(".")), &to.file_name().unwrap_or_default().to_string_lossy(), Conflict::Replace, &guards));
+        let r = pack().and_then(|()| {
+            publish(
+                &tmp,
+                to.parent().unwrap_or(Path::new(".")),
+                &to.file_name().unwrap_or_default().to_string_lossy(),
+                Conflict::Replace,
+                &guards,
+            )
+        });
         let _ = fs::remove_file(&tmp);
         r.map(|_| ())
     }
     fn save_session(&self, s: &str, g: &str, replace: bool) -> Result<Reply> {
-        let Allowed::File(to) = self.allowed(g)? else { return Err(FfError::invalid("choose a file name")) };
+        let Allowed::File(to) = self.allowed(g)? else {
+            return Err(FfError::invalid("choose a file name"));
+        };
         let d = self.doc(s)?;
-        let own = self.lock().sessions.get(s).map(|x| x.file.clone()).ok_or_else(|| missing("document"))?;
+        let own = self
+            .lock()
+            .sessions
+            .get(s)
+            .map(|x| x.file.clone())
+            .ok_or_else(|| missing("document"))?;
         let same = Identity::of(&to).is_ok_and(|i| i.same_file(&own.identity)) || to == own.path;
         let (a, _) = self.viewer.ask(Some(&d), Ask::Goto { id: s.into(), at: d.at })?;
         if same {
-            if !replace { return Err(FfError::DestinationExists); }
-            if d.edits[..d.at].iter().any(|e| e.op.sensitive()) { return Err(FfError::invalid("redacted or protected versions are always saved as a new file")); }
+            if !replace {
+                return Err(FfError::DestinationExists);
+            }
+            if d.edits[..d.at].iter().any(|e| e.op.sensitive()) {
+                return Err(FfError::invalid(
+                    "redacted or protected versions are always saved as a new file",
+                ));
+            }
             // A signed original is evidence and is never overwritten.
-            if matches!(self.thumbs.ask(None, Ask::Inspect { input: d.input.clone() })?.0, Answer::Info { info: Inspection::Pdf(PdfInfo { signed: true, .. }), .. }) { return Err(FfError::SignedDocument); }
+            if matches!(
+                self.thumbs.ask(None, Ask::Inspect { input: d.input.clone() })?.0,
+                Answer::Info {
+                    info: Inspection::Pdf(PdfInfo { signed: true, .. }),
+                    ..
+                }
+            ) {
+                return Err(FfError::SignedDocument);
+            }
         }
         let f = self.snapshot(s)?;
-        let (dir, name) = (to.parent().unwrap_or(Path::new(".")).to_path_buf(), to.file_name().unwrap_or_default().to_string_lossy().into_owned());
-        let r = publish(&f.path, &dir, &name, Conflict::Replace, &[(own.path.clone(), own.identity.clone())]);
+        let (dir, name) = (
+            to.parent().unwrap_or(Path::new(".")).to_path_buf(),
+            to.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        );
+        let r = publish(
+            &f.path,
+            &dir,
+            &name,
+            Conflict::Replace,
+            &[(own.path.clone(), own.identity.clone())],
+        );
         let _ = fs::remove_file(&f.path);
         r?;
         let mut a = a;
         if same {
             // The file on disk is the new starting point; earlier states no longer exist.
             let _ = self.viewer.ask(None, Ask::Close { id: s.into() });
-            if let Some(x) = self.lock().sessions.get_mut(s) { x.file = FileRef { identity: Identity::of(&to)?, path: to.clone(), name: name.clone(), password: f.password }; x.edits.clear(); (x.at, x.saved_at) = (0, 0); x.version += 1; }
+            if let Some(x) = self.lock().sessions.get_mut(s) {
+                x.file = FileRef {
+                    identity: Identity::of(&to)?,
+                    path: to.clone(),
+                    name: name.clone(),
+                    password: f.password,
+                };
+                x.edits.clear();
+                (x.at, x.saved_at) = (0, 0);
+                x.version += 1;
+            }
             let d = self.doc(s)?;
-            a = self.viewer.ask(Some(&d), Ask::Open { id: s.into(), input: d.input.clone(), edits: vec![], at: 0 })?.0;
-        } else if let Some(x) = self.lock().sessions.get_mut(s) { x.saved_at = x.at; }
+            a = self
+                .viewer
+                .ask(
+                    Some(&d),
+                    Ask::Open {
+                        id: s.into(),
+                        input: d.input.clone(),
+                        edits: vec![],
+                        at: 0,
+                    },
+                )?
+                .0;
+        } else if let Some(x) = self.lock().sessions.get_mut(s) {
+            x.saved_at = x.at;
+        }
         self.remember(&to);
         self.show(s, a)
     }
 
     // ---- recents ----
-    fn recents_file(&self) -> PathBuf { self.config().join("recents.json") }
+    fn recents_file(&self) -> PathBuf {
+        self.config().join("recents.json")
+    }
     fn remember(&self, p: &Path) {
-        if !self.lock().settings.keep_recents || p.starts_with(&self.scratch) { return; }
+        if !self.lock().settings.keep_recents || p.starts_with(&self.scratch) {
+            return;
+        }
         let mut v: Vec<PathBuf> = read(&self.recents_file()).unwrap_or_default();
         v.retain(|x| x != p);
         v.insert(0, p.into());
@@ -242,39 +629,86 @@ impl Broker {
     }
 
     fn pixels(&self, r: (Answer, Vec<u8>)) -> Result<Reply> {
-        let (Answer::Pixels { width, height, full, warnings }, data) = r else { return Err(FfError::WorkerCrashed) };
+        let (
+            Answer::Pixels {
+                width,
+                height,
+                full,
+                warnings,
+            },
+            data,
+        ) = r
+        else {
+            return Err(FfError::WorkerCrashed);
+        };
         let w = serde_json::to_vec(&warnings).unwrap_or_default();
         let mut out = Vec::with_capacity(data.len() + w.len() + 20);
-        for n in [width, height, full.0, full.1, w.len() as u32] { out.extend(n.to_le_bytes()); }
+        for n in [width, height, full.0, full.1, w.len() as u32] {
+            out.extend(n.to_le_bytes());
+        }
         out.extend(w);
         out.extend(data);
         Ok(Reply::Pixels(out))
     }
-    fn cache_bytes(&self) -> u64 { fn size(p: &Path) -> u64 { fs::read_dir(p).into_iter().flatten().flatten().map(|e| match e.metadata() { Ok(m) if m.is_dir() => size(&e.path()), Ok(m) => m.len(), _ => 0 }).sum() } size(&self.scratch) }
+    fn cache_bytes(&self) -> u64 {
+        fn size(p: &Path) -> u64 {
+            fs::read_dir(p)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| match e.metadata() {
+                    Ok(m) if m.is_dir() => size(&e.path()),
+                    Ok(m) => m.len(),
+                    _ => 0,
+                })
+                .sum()
+        }
+        size(&self.scratch)
+    }
 
     pub fn run(&self, c: Command) -> Result<Reply> {
         let done = || Ok(Reply::Json(Value::Null));
         match c {
             Command::Capabilities => {
                 let (a, _) = self.thumbs.ask(None, Ask::Capabilities)?;
-                let Answer::Capabilities(mut c) = a else { return Err(FfError::WorkerCrashed) };
+                let Answer::Capabilities(mut c) = a else {
+                    return Err(FfError::WorkerCrashed);
+                };
                 c.version = self.places.version.clone();
                 c.platform = std::env::consts::OS.into();
                 to_json(c)
             }
             Command::PickFiles { many, kinds } => {
                 let mut e: Vec<&str> = vec![];
-                if kinds.is_empty() || kinds.contains(&Kind::Pdf) { e.push("pdf"); }
-                if kinds.is_empty() || kinds.contains(&Kind::Image) { e.extend(files::IMAGES); }
-                if kinds.is_empty() || kinds.contains(&Kind::Document) { e.extend(files::DOCUMENTS); }
-                if kinds.contains(&Kind::File) { e.extend(files::CERTIFICATES); }
+                if kinds.is_empty() || kinds.contains(&Kind::Pdf) {
+                    e.push("pdf");
+                }
+                if kinds.is_empty() || kinds.contains(&Kind::Image) {
+                    e.extend(files::IMAGES);
+                }
+                if kinds.is_empty() || kinds.contains(&Kind::Document) {
+                    e.extend(files::DOCUMENTS);
+                }
+                if kinds.contains(&Kind::File) {
+                    e.extend(files::CERTIFICATES);
+                }
                 to_json(self.add(self.shell.pick_files(many, &e)))
             }
-            Command::PickInputFolder { recursive } => to_json(self.shell.pick_folder().map_or(vec![], |d| self.add(files::collect(&d, recursive)))),
+            Command::PickInputFolder { recursive } => to_json(
+                self.shell
+                    .pick_folder()
+                    .map_or(vec![], |d| self.add(files::collect(&d, recursive))),
+            ),
             Command::PickFolder => to_json(self.shell.pick_folder().map(|p| self.grant(Allowed::Folder(p)))),
-            Command::PickSave { name } => to_json(self.shell.pick_save(&ff_export::sanitise(&name)).map(|p| self.grant(Allowed::File(p)))),
+            Command::PickSave { name } => to_json(
+                self.shell
+                    .pick_save(&ff_export::sanitise(&name))
+                    .map(|p| self.grant(Allowed::File(p))),
+            ),
             Command::PasteImage => {
-                let Some((w, h, px)) = self.shell.clipboard_image() else { return to_json(Vec::<OpenedFile>::new()) };
+                let Some((w, h, px)) = self.shell.clipboard_image() else {
+                    return to_json(Vec::<OpenedFile>::new());
+                };
                 let img = image::RgbaImage::from_raw(w, h, px).ok_or_else(|| FfError::damaged("clipboard picture"))?;
                 let dir = self.scratch.join(id());
                 fs::create_dir(&dir)?;
@@ -284,34 +718,102 @@ impl Broker {
             }
             Command::Inspect { handle, password } => {
                 let mut f = self.file(&handle)?;
-                if let Some(p) = password { f.password = p; }
+                if let Some(p) = password {
+                    f.password = p;
+                }
                 let r = self.describe(&handle, &f);
-                if r.error.is_none() { if let Some(x) = self.lock().files.get_mut(&handle) { x.password = f.password; } }
+                if r.error.is_none() {
+                    if let Some(x) = self.lock().files.get_mut(&handle) {
+                        x.password = f.password;
+                    }
+                }
                 to_json(r)
             }
-            Command::Forget { handles } => { let mut s = self.lock(); for h in handles { s.files.remove(&h); } done() }
-            Command::Thumb { handle, max } => { let f = self.source(&JobInput { handle, revision: String::new() })?; self.pixels(self.thumbs.ask(None, Ask::Thumb { input: Self::input(&f), max })?) }
+            Command::Forget { handles } => {
+                let mut s = self.lock();
+                for h in handles {
+                    s.files.remove(&h);
+                }
+                done()
+            }
+            Command::Thumb { handle, max } => {
+                let f = self.source(&JobInput {
+                    handle,
+                    revision: String::new(),
+                })?;
+                self.pixels(self.thumbs.ask(
+                    None,
+                    Ask::Thumb {
+                        input: Self::input(&f),
+                        max,
+                    },
+                )?)
+            }
 
             Command::Open { handle } => {
                 let f = self.file(&handle)?;
                 f.identity.check(&f.path)?;
                 let s = id();
-                let d = Doc { id: s.clone(), input: Self::input(&f), edits: vec![], at: 0 };
-                let (a, _) = self.viewer.ask(Some(&d), Ask::Open { id: s.clone(), input: d.input.clone(), edits: vec![], at: 0 })?;
+                let d = Doc {
+                    id: s.clone(),
+                    input: Self::input(&f),
+                    edits: vec![],
+                    at: 0,
+                };
+                let (a, _) = self.viewer.ask(
+                    Some(&d),
+                    Ask::Open {
+                        id: s.clone(),
+                        input: d.input.clone(),
+                        edits: vec![],
+                        at: 0,
+                    },
+                )?;
                 self.remember(&f.path);
-                self.lock().sessions.insert(s.clone(), Sess { file: f, edits: vec![], at: 0, saved_at: 0, version: 1 });
+                self.lock().sessions.insert(
+                    s.clone(),
+                    Sess {
+                        file: f,
+                        edits: vec![],
+                        at: 0,
+                        saved_at: 0,
+                        version: 1,
+                    },
+                );
                 self.show(&s, a)
             }
-            Command::Close { session } => { if self.lock().sessions.remove(&session).is_some() && self.viewer.running() { let _ = self.viewer.ask(None, Ask::Close { id: session }); } done() }
+            Command::Close { session } => {
+                if self.lock().sessions.remove(&session).is_some() && self.viewer.running() {
+                    let _ = self.viewer.ask(None, Ask::Close { id: session });
+                }
+                done()
+            }
             Command::Edit { session, op, extras } => {
                 let d = self.doc(&session)?;
-                let extras = extras.iter().map(|h| self.source(&JobInput { handle: h.clone(), revision: String::new() }).map(|f| Self::input(&f))).collect::<Result<Vec<_>>>()?;
+                let extras = extras
+                    .iter()
+                    .map(|h| {
+                        self.source(&JobInput {
+                            handle: h.clone(),
+                            revision: String::new(),
+                        })
+                        .map(|f| Self::input(&f))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
                 let e = Edit { op, extras };
-                let (a, _) = self.viewer.ask(Some(&d), Ask::Edit { id: session.clone(), edit: e.clone() })?;
+                let (a, _) = self.viewer.ask(
+                    Some(&d),
+                    Ask::Edit {
+                        id: session.clone(),
+                        edit: e.clone(),
+                    },
+                )?;
                 if let Some(x) = self.lock().sessions.get_mut(&session) {
                     x.edits.truncate(x.at);
                     // The saved state was undone and replaced, so nothing on disk matches any more.
-                    if x.saved_at > x.at { x.saved_at = usize::MAX; }
+                    if x.saved_at > x.at {
+                        x.saved_at = usize::MAX;
+                    }
                     x.edits.push(e);
                     x.at += 1;
                     x.version += 1;
@@ -320,39 +822,193 @@ impl Broker {
             }
             Command::Undo { session } => self.goto(&session, -1),
             Command::Redo { session } => self.goto(&session, 1),
-            Command::Page { session, page } => match self.viewer.ask(Some(&self.doc(&session)?), Ask::Page { id: session, page })?.0 { Answer::Page(p) => to_json(p), _ => Err(FfError::WorkerCrashed) },
-            Command::Tile { session, page, scale, x, y, w, h } => { let d = self.doc(&session)?; self.pixels(self.viewer.ask(Some(&d), Ask::Tile { id: session, page, scale, x, y, w, h })?) }
-            Command::Search { session, text, match_case, whole_word } => match self.viewer.ask(Some(&self.doc(&session)?), Ask::Search { id: session, text, case: match_case, whole: whole_word })?.0 { Answer::Hits(h) => to_json(h), _ => Err(FfError::WorkerCrashed) },
-            Command::Preview { session, steps, max } => { let d = self.doc(&session)?; self.pixels(self.viewer.ask(Some(&d), Ask::Preview { id: session, steps, max })?) }
+            Command::Page { session, page } => match self
+                .viewer
+                .ask(Some(&self.doc(&session)?), Ask::Page { id: session, page })?
+                .0
+            {
+                Answer::Page(p) => to_json(p),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::Tile {
+                session,
+                page,
+                scale,
+                x,
+                y,
+                w,
+                h,
+            } => {
+                let d = self.doc(&session)?;
+                self.pixels(self.viewer.ask(
+                    Some(&d),
+                    Ask::Tile {
+                        id: session,
+                        page,
+                        scale,
+                        x,
+                        y,
+                        w,
+                        h,
+                    },
+                )?)
+            }
+            Command::Search {
+                session,
+                text,
+                match_case,
+                whole_word,
+            } => match self
+                .viewer
+                .ask(
+                    Some(&self.doc(&session)?),
+                    Ask::Search {
+                        id: session,
+                        text,
+                        case: match_case,
+                        whole: whole_word,
+                    },
+                )?
+                .0
+            {
+                Answer::Hits(h) => to_json(h),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::Preview { session, steps, max } => {
+                let d = self.doc(&session)?;
+                self.pixels(self.viewer.ask(
+                    Some(&d),
+                    Ask::Preview {
+                        id: session,
+                        steps,
+                        max,
+                    },
+                )?)
+            }
             Command::Compare { left, right } => {
-                let f = |h: String| self.source(&JobInput { handle: h, revision: String::new() }).map(|f| Self::input(&f));
-                match self.thumbs.ask(None, Ask::Compare { left: f(left)?, right: f(right)? })?.0 { Answer::Differences(d) => to_json(d), _ => Err(FfError::WorkerCrashed) }
+                let f = |h: String| {
+                    self.source(&JobInput {
+                        handle: h,
+                        revision: String::new(),
+                    })
+                    .map(|f| Self::input(&f))
+                };
+                match self
+                    .thumbs
+                    .ask(
+                        None,
+                        Ask::Compare {
+                            left: f(left)?,
+                            right: f(right)?,
+                        },
+                    )?
+                    .0
+                {
+                    Answer::Differences(d) => to_json(d),
+                    _ => Err(FfError::WorkerCrashed),
+                }
             }
             Command::Check { handle } => {
-                let f = self.source(&JobInput { handle, revision: String::new() })?;
-                match self.thumbs.ask(None, Ask::Check { input: Self::input(&f) })?.0 { Answer::Checked(r) => to_json(r), _ => Err(FfError::WorkerCrashed) }
+                let f = self.source(&JobInput {
+                    handle,
+                    revision: String::new(),
+                })?;
+                match self.thumbs.ask(None, Ask::Check { input: Self::input(&f) })?.0 {
+                    Answer::Checked(r) => to_json(r),
+                    _ => Err(FfError::WorkerCrashed),
+                }
             }
-            Command::SaveSession { session, grant, replace_original } => self.save_session(&session, &grant, replace_original),
+            Command::SaveSession {
+                session,
+                grant,
+                replace_original,
+            } => self.save_session(&session, &grant, replace_original),
 
             Command::Start { request } => to_json(self.start(request)?),
             Command::Snapshot { job } => to_json(self.queue.snapshot(&job)?),
-            Command::Cancel { job, item } => { self.queue.cancel(&job, item)?; done() }
-            Command::Pause { job, on } => { self.queue.pause(&job, on)?; done() }
-            Command::Retry { job, conflict } => to_json(self.queue.retry(&job, conflict)?),
-            Command::ForgetJob { job } => { self.queue.forget(&job); done() }
-            Command::SaveDrafts { handles, grant, conflict } => {
-                let g = self.allowed(&grant)?;
-                if handles.len() > 1 && matches!(g, Allowed::File(_)) { return Err(FfError::invalid("choose a folder for several files")); }
-                to_json(handles.into_iter().map(|h| match self.save_draft(&h, &g, conflict) { Ok(f) => Saved { handle: h, file: Some(f), error: None }, Err(e) => Saved { handle: h, file: None, error: Some(e) } }).collect::<Vec<_>>())
+            Command::Cancel { job, item } => {
+                self.queue.cancel(&job, item)?;
+                done()
             }
-            Command::ZipDrafts { handles, grant } => { self.zip(&handles, &grant)?; done() }
-            Command::OpenOutput { handle } => { let o = self.queue.output(&handle).filter(|o| o.saved && o.path.is_file()).ok_or_else(|| missing("file"))?; self.shell.open(&o.path)?; done() }
-            Command::RevealOutput { handle } => { let o = self.queue.output(&handle).filter(|o| o.saved && o.path.is_file()).ok_or_else(|| missing("file"))?; self.shell.reveal(&o.path)?; done() }
+            Command::Pause { job, on } => {
+                self.queue.pause(&job, on)?;
+                done()
+            }
+            Command::Retry { job, conflict } => to_json(self.queue.retry(&job, conflict)?),
+            Command::ForgetJob { job } => {
+                self.queue.forget(&job);
+                done()
+            }
+            Command::SaveDrafts {
+                handles,
+                grant,
+                conflict,
+            } => {
+                let g = self.allowed(&grant)?;
+                if handles.len() > 1 && matches!(g, Allowed::File(_)) {
+                    return Err(FfError::invalid("choose a folder for several files"));
+                }
+                to_json(
+                    handles
+                        .into_iter()
+                        .map(|h| match self.save_draft(&h, &g, conflict) {
+                            Ok(f) => Saved {
+                                handle: h,
+                                file: Some(f),
+                                error: None,
+                            },
+                            Err(e) => Saved {
+                                handle: h,
+                                file: None,
+                                error: Some(e),
+                            },
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }
+            Command::ZipDrafts { handles, grant } => {
+                self.zip(&handles, &grant)?;
+                done()
+            }
+            Command::OpenOutput { handle } => {
+                let o = self
+                    .queue
+                    .output(&handle)
+                    .filter(|o| o.saved && o.path.is_file())
+                    .ok_or_else(|| missing("file"))?;
+                self.shell.open(&o.path)?;
+                done()
+            }
+            Command::RevealOutput { handle } => {
+                let o = self
+                    .queue
+                    .output(&handle)
+                    .filter(|o| o.saved && o.path.is_file())
+                    .ok_or_else(|| missing("file"))?;
+                self.shell.reveal(&o.path)?;
+                done()
+            }
             Command::UseOutput { handle } => {
-                let o = self.queue.output(&handle).filter(|o| o.path.is_file()).ok_or_else(|| missing("result"))?;
-                let f = FileRef { identity: Identity::of(&o.path)?, path: o.path, name: o.name, password: Secret::default() };
+                let o = self
+                    .queue
+                    .output(&handle)
+                    .filter(|o| o.path.is_file())
+                    .ok_or_else(|| missing("result"))?;
+                let f = FileRef {
+                    identity: Identity::of(&o.path)?,
+                    path: o.path,
+                    name: o.name,
+                    password: Secret::default(),
+                };
                 let h = id();
-                let r = OpenedFile { handle: h.clone(), revision: revision(&f.identity), name: f.name.clone(), bytes: f.identity.len, info: None, error: None };
+                let r = OpenedFile {
+                    handle: h.clone(),
+                    revision: revision(&f.identity),
+                    name: f.name.clone(),
+                    bytes: f.identity.len,
+                    info: None,
+                    error: None,
+                };
                 self.lock().files.insert(h, f);
                 to_json(r)
             }
@@ -362,45 +1018,120 @@ impl Broker {
                 settings.check()?;
                 write(&self.config().join("settings.json"), &settings)?;
                 self.queue.set_limit(settings.resource);
-                if !settings.keep_recents { let _ = fs::remove_file(self.recents_file()); }
+                if !settings.keep_recents {
+                    let _ = fs::remove_file(self.recents_file());
+                }
                 self.lock().settings = settings.clone();
                 self.shell.emit(Event::SettingsChanged(settings));
                 done()
             }
-            Command::Recipes => { let (recipes, damaged) = settings::recipes(self.config()); to_json(RecipeList { recipes, damaged }) }
-            Command::SaveRecipe { name, recipe } => { recipe.validate()?; write(&settings::recipe_path(self.config(), &name)?, &recipe)?; done() }
-            Command::DeleteRecipe { name } => { fs::remove_file(settings::recipe_path(self.config(), &name)?).map_err(|_| missing("recipe"))?; done() }
+            Command::Recipes => {
+                let (recipes, damaged) = settings::recipes(self.config());
+                to_json(RecipeList { recipes, damaged })
+            }
+            Command::SaveRecipe { name, recipe } => {
+                recipe.validate()?;
+                write(&settings::recipe_path(self.config(), &name)?, &recipe)?;
+                done()
+            }
+            Command::DeleteRecipe { name } => {
+                fs::remove_file(settings::recipe_path(self.config(), &name)?).map_err(|_| missing("recipe"))?;
+                done()
+            }
             Command::ImportRecipe => {
-                let Some(p) = self.shell.pick_files(false, &["json"]).into_iter().next() else { return done() };
-                if fs::metadata(&p)?.len() > 1 << 20 { return Err(FfError::invalid("the recipe is too large")); }
+                let Some(p) = self.shell.pick_files(false, &["json"]).into_iter().next() else {
+                    return done();
+                };
+                if fs::metadata(&p)?.len() > 1 << 20 {
+                    return Err(FfError::invalid("the recipe is too large"));
+                }
                 let r = Recipe::parse(&fs::read_to_string(&p)?)?;
                 let base = p.file_stem().unwrap_or_default().to_string_lossy().replace('.', " ");
                 let mut name = base.clone();
-                for k in 2.. { if !settings::recipe_path(self.config(), &name)?.exists() { break; } name = format!("{base} {k}"); }
+                for k in 2.. {
+                    if !settings::recipe_path(self.config(), &name)?.exists() {
+                        break;
+                    }
+                    name = format!("{base} {k}");
+                }
                 write(&settings::recipe_path(self.config(), &name)?, &r)?;
                 to_json(name)
             }
-            Command::ExportRecipe { name } => { let r = self.recipe(&name)?; if let Some(p) = self.shell.pick_save(&format!("{name}.json")) { write(&p, &r)?; } done() }
+            Command::ExportRecipe { name } => {
+                let r = self.recipe(&name)?;
+                if let Some(p) = self.shell.pick_save(&format!("{name}.json")) {
+                    write(&p, &r)?;
+                }
+                done()
+            }
             Command::Watches => to_json(self.watches().iter().map(|w| w.show()).collect::<Vec<_>>()),
-            Command::SaveWatch { rule } => { self.save_watch(rule)?; done() }
-            Command::DeleteWatch { id } => { self.delete_watch(&id)?; done() }
+            Command::SaveWatch { rule } => {
+                self.save_watch(rule)?;
+                done()
+            }
+            Command::DeleteWatch { id } => {
+                self.delete_watch(&id)?;
+                done()
+            }
             Command::Recents => {
-                let v: Vec<PathBuf> = if self.lock().settings.keep_recents { read(&self.recents_file()).unwrap_or_default() } else { vec![] };
+                let v: Vec<PathBuf> = if self.lock().settings.keep_recents {
+                    read(&self.recents_file()).unwrap_or_default()
+                } else {
+                    vec![]
+                };
                 to_json(self.add(v.into_iter().filter(|p| p.is_file()).collect()))
             }
-            Command::ClearRecents => { let _ = fs::remove_file(self.recents_file()); done() }
+            Command::ClearRecents => {
+                let _ = fs::remove_file(self.recents_file());
+                done()
+            }
             Command::CacheBytes => to_json(self.cache_bytes()),
             Command::ClearCache => {
-                if self.queue.active() > 0 { return Err(FfError::invalid("wait for running tasks to finish")); }
+                if self.queue.active() > 0 {
+                    return Err(FfError::invalid("wait for running tasks to finish"));
+                }
                 self.viewer.release();
                 self.thumbs.release();
-                let used: Vec<PathBuf> = { let s = self.lock(); s.files.values().map(|f| &f.path).chain(s.sessions.values().map(|x| &x.file.path)).chain(s.sessions.values().flat_map(|x| x.edits.iter().flat_map(|e| e.extras.iter().map(|i| &i.path)))).filter(|p| p.starts_with(&self.scratch)).cloned().collect() };
-                for e in fs::read_dir(&self.scratch)?.flatten() { let p = e.path(); if e.file_name() == "lock" || used.iter().any(|u| u.starts_with(&p)) { continue; } let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) }; }
+                let used: Vec<PathBuf> = {
+                    let s = self.lock();
+                    s.files
+                        .values()
+                        .map(|f| &f.path)
+                        .chain(s.sessions.values().map(|x| &x.file.path))
+                        .chain(
+                            s.sessions
+                                .values()
+                                .flat_map(|x| x.edits.iter().flat_map(|e| e.extras.iter().map(|i| &i.path))),
+                        )
+                        .filter(|p| p.starts_with(&self.scratch))
+                        .cloned()
+                        .collect()
+                };
+                for e in fs::read_dir(&self.scratch)?.flatten() {
+                    let p = e.path();
+                    if e.file_name() == "lock" || used.iter().any(|u| u.starts_with(&p)) {
+                        continue;
+                    }
+                    let _ = if p.is_dir() {
+                        fs::remove_dir_all(&p)
+                    } else {
+                        fs::remove_file(&p)
+                    };
+                }
                 to_json(json!(self.cache_bytes()))
             }
-            Command::ReleaseMemory => { self.viewer.release(); self.thumbs.release(); done() }
+            Command::ReleaseMemory => {
+                self.viewer.release();
+                self.thumbs.release();
+                done()
+            }
         }
     }
     /// Ends all work and removes private files.
-    pub fn close(&self) { self.queue.close(); self.viewer.release(); self.thumbs.release(); let _ = fs::remove_dir_all(&self.scratch); }
+    pub fn close(&self) {
+        self.queue.close();
+        self.viewer.release();
+        self.thumbs.release();
+        let _ = fs::remove_dir_all(&self.scratch);
+    }
 }

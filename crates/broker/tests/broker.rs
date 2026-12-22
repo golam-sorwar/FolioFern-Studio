@@ -2,68 +2,185 @@
 use ff_broker::*;
 use ff_core::*;
 use serde_json::{json, Value};
-use std::{path::{Path, PathBuf}, sync::{mpsc, Arc, Mutex}, time::{Duration, Instant}};
+use std::{
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
-struct Fake { files: Mutex<Vec<PathBuf>>, folder: Mutex<Option<PathBuf>>, save: Mutex<Option<PathBuf>>, events: Mutex<Option<mpsc::Sender<Event>>> }
-impl Shell for Fake {
-    fn pick_files(&self, _: bool, _: &[&str]) -> Vec<PathBuf> { self.files.lock().unwrap().clone() }
-    fn pick_folder(&self) -> Option<PathBuf> { self.folder.lock().unwrap().clone() }
-    fn pick_save(&self, _: &str) -> Option<PathBuf> { self.save.lock().unwrap().clone() }
-    fn open(&self, _: &Path) -> std::io::Result<()> { Ok(()) }
-    fn reveal(&self, _: &Path) -> std::io::Result<()> { Ok(()) }
-    fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> { Some((2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255])) }
-    fn emit(&self, e: Event) { if let Some(s) = &*self.events.lock().unwrap() { let _ = s.send(e); } }
+struct Fake {
+    files: Mutex<Vec<PathBuf>>,
+    folder: Mutex<Option<PathBuf>>,
+    save: Mutex<Option<PathBuf>>,
+    events: Mutex<Option<mpsc::Sender<Event>>>,
 }
-struct App { b: Arc<Broker>, shell: Arc<Fake>, dir: tempfile::TempDir, events: mpsc::Receiver<Event> }
+impl Shell for Fake {
+    fn pick_files(&self, _: bool, _: &[&str]) -> Vec<PathBuf> {
+        self.files.lock().unwrap().clone()
+    }
+    fn pick_folder(&self) -> Option<PathBuf> {
+        self.folder.lock().unwrap().clone()
+    }
+    fn pick_save(&self, _: &str) -> Option<PathBuf> {
+        self.save.lock().unwrap().clone()
+    }
+    fn open(&self, _: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn reveal(&self, _: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> {
+        Some((2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255]))
+    }
+    fn emit(&self, e: Event) {
+        if let Some(s) = &*self.events.lock().unwrap() {
+            let _ = s.send(e);
+        }
+    }
+}
+struct App {
+    b: Arc<Broker>,
+    shell: Arc<Fake>,
+    dir: tempfile::TempDir,
+    events: mpsc::Receiver<Event>,
+}
 
 fn app() -> App {
     let dir = tempfile::tempdir().unwrap();
-    let worker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug").join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+    let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/debug")
+        .join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
     assert!(worker.is_file(), "build ff-worker first");
     let (tx, events) = mpsc::channel();
-    let shell = Arc::new(Fake { events: Mutex::new(Some(tx)), ..Default::default() });
+    let shell = Arc::new(Fake {
+        events: Mutex::new(Some(tx)),
+        ..Default::default()
+    });
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
     *shell.folder.lock().unwrap() = Some(out);
-    let b = Broker::new(shell.clone(), Places { worker, config: dir.path().join("config"), cache: dir.path().join("cache"), version: "test".into() }).unwrap();
+    let b = Broker::new(
+        shell.clone(),
+        Places {
+            worker,
+            config: dir.path().join("config"),
+            cache: dir.path().join("cache"),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
     App { b, shell, dir, events }
 }
 impl App {
-    fn call(&self, v: Value) -> Result<Value> { match self.b.run(serde_json::from_value(v).unwrap())? { Reply::Json(v) => Ok(v), Reply::Pixels(p) => Ok(json!(p.len())) } }
-    fn raw(&self, v: Value) -> Vec<u8> { match self.b.run(serde_json::from_value(v).unwrap()).unwrap() { Reply::Pixels(p) => p, _ => panic!() } }
-    fn path(&self, n: &str) -> PathBuf { self.dir.path().join(n) }
-    fn file(&self, n: &str, b: &[u8]) -> Value { let p = self.path(n); std::fs::write(&p, b).unwrap(); self.pick(&[p]) }
-    fn pick(&self, p: &[PathBuf]) -> Value { *self.shell.files.lock().unwrap() = p.to_vec(); let v = self.call(json!({"do":"pickFiles","many":true})).unwrap(); if p.len() == 1 { json!({"handle": v[0]["handle"], "revision": v[0]["revision"]}) } else { v } }
-    fn folder(&self) -> String { self.call(json!({"do":"pickFolder"})).unwrap()["grant"].as_str().unwrap().into() }
+    fn call(&self, v: Value) -> Result<Value> {
+        match self.b.run(serde_json::from_value(v).unwrap())? {
+            Reply::Json(v) => Ok(v),
+            Reply::Pixels(p) => Ok(json!(p.len())),
+        }
+    }
+    fn raw(&self, v: Value) -> Vec<u8> {
+        match self.b.run(serde_json::from_value(v).unwrap()).unwrap() {
+            Reply::Pixels(p) => p,
+            _ => panic!(),
+        }
+    }
+    fn path(&self, n: &str) -> PathBuf {
+        self.dir.path().join(n)
+    }
+    fn file(&self, n: &str, b: &[u8]) -> Value {
+        let p = self.path(n);
+        std::fs::write(&p, b).unwrap();
+        self.pick(&[p])
+    }
+    fn pick(&self, p: &[PathBuf]) -> Value {
+        *self.shell.files.lock().unwrap() = p.to_vec();
+        let v = self.call(json!({"do":"pickFiles","many":true})).unwrap();
+        if p.len() == 1 {
+            json!({"handle": v[0]["handle"], "revision": v[0]["revision"]})
+        } else {
+            v
+        }
+    }
+    fn folder(&self) -> String {
+        self.call(json!({"do":"pickFolder"})).unwrap()["grant"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
     fn start(&self, inputs: Value, steps: Value, extra: Value) -> Result<String> {
         let mut r = json!({"schema":1,"inputs":inputs,"steps":steps});
-        for (k, v) in extra.as_object().unwrap() { r[k] = v.clone(); }
-        self.call(json!({"do":"start","request":r})).map(|v| v.as_str().unwrap().to_owned())
+        for (k, v) in extra.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        self.call(json!({"do":"start","request":r}))
+            .map(|v| v.as_str().unwrap().to_owned())
     }
     fn wait(&self, job: &str) -> JobSnapshot {
         let t = Instant::now();
         loop {
-            let s = match self.b.run(serde_json::from_value(json!({"do":"snapshot","job":job})).unwrap()).unwrap() { Reply::Json(v) => serde_json::from_value::<JobSnapshot>(v).unwrap(), _ => panic!() };
-            if s.state.finished() { return s; }
+            let s = match self
+                .b
+                .run(serde_json::from_value(json!({"do":"snapshot","job":job})).unwrap())
+                .unwrap()
+            {
+                Reply::Json(v) => serde_json::from_value::<JobSnapshot>(v).unwrap(),
+                _ => panic!(),
+            };
+            if s.state.finished() {
+                return s;
+            }
             assert!(t.elapsed() < Duration::from_secs(60), "{s:?}");
             std::thread::sleep(Duration::from_millis(15));
         }
     }
-    fn job(&self, inputs: Value, steps: Value, extra: Value) -> JobSnapshot { let j = self.start(inputs, steps, extra).unwrap(); self.wait(&j) }
-    fn out(&self) -> Vec<String> { let mut v: Vec<_> = std::fs::read_dir(self.path("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); v.sort(); v }
+    fn job(&self, inputs: Value, steps: Value, extra: Value) -> JobSnapshot {
+        let j = self.start(inputs, steps, extra).unwrap();
+        self.wait(&j)
+    }
+    fn out(&self) -> Vec<String> {
+        let mut v: Vec<_> = std::fs::read_dir(self.path("out"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    }
 }
 fn photo(w: u32, h: u32) -> Vec<u8> {
-    let img = image::RgbImage::from_fn(w, h, |x, y| { let n = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) >> 3 & 31; image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8 / 2 + n as u8, 128 + n as u8]) });
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        let n = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) >> 3 & 31;
+        image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8 / 2 + n as u8, 128 + n as u8])
+    });
     let mut c = std::io::Cursor::new(vec![]);
-    img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut c, 95)).unwrap();
+    img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut c, 95))
+        .unwrap();
     c.into_inner()
 }
 fn document(n: usize) -> Vec<u8> {
     let mut d = ff_pdf::Doc::blank();
-    let ids: Vec<_> = (0..n).map(|_| ff_pdf::pages::blank_page(&mut d, 595.0, 842.0, None).unwrap()).collect();
+    let ids: Vec<_> = (0..n)
+        .map(|_| ff_pdf::pages::blank_page(&mut d, 595.0, 842.0, None).unwrap())
+        .collect();
     d.set_pages(&ids).unwrap();
-    for p in 0..n { ff_pdf::draw::add_text(&mut d, p, &Area { x: 60.0, y: 60.0, w: 400.0, h: 40.0 }, &format!("Page {} text", p + 1), 14.0, "#000000", false).unwrap(); }
+    for p in 0..n {
+        ff_pdf::draw::add_text(
+            &mut d,
+            p,
+            &Area {
+                x: 60.0,
+                y: 60.0,
+                w: 400.0,
+                h: 40.0,
+            },
+            &format!("Page {} text", p + 1),
+            14.0,
+            "#000000",
+            false,
+        )
+        .unwrap();
+    }
     d.save().unwrap()
 }
 
@@ -75,11 +192,20 @@ fn id_photo_flow() {
     let f = a.file("photo.jpg", &src);
     let steps = json!([{"op":"orient","mode":"auto"},{"op":"resize","width":600,"height":600,"mode":"cover"},{"op":"metadata","policy":"remove-personal","colour":"srgb"},{"op":"encode","format":"jpeg","maxBytes":199999,"minQuality":60}]);
     // A draft first, then a save that never touches the original.
-    let s = a.job(json!([f]), steps.clone(), json!({"pattern":"{stem}-{width}x{height}.{ext}"}));
+    let s = a.job(
+        json!([f]),
+        steps.clone(),
+        json!({"pattern":"{stem}-{width}x{height}.{ext}"}),
+    );
     let o = &s.items[0].outputs[0];
-    assert_eq!((o.name.as_str(), o.saved, o.facts.width, o.facts.height), ("photo-600x600.jpg", false, Some(600), Some(600)));
+    assert_eq!(
+        (o.name.as_str(), o.saved, o.facts.width, o.facts.height),
+        ("photo-600x600.jpg", false, Some(600), Some(600))
+    );
     assert!(o.facts.bytes <= 199_999 && a.out().is_empty());
-    let r = a.call(json!({"do":"saveDrafts","handles":[o.handle],"grant":a.folder()})).unwrap();
+    let r = a
+        .call(json!({"do":"saveDrafts","handles":[o.handle],"grant":a.folder()}))
+        .unwrap();
     assert_eq!(r[0]["file"]["name"], "photo-600x600.jpg");
     let saved = std::fs::read(a.path("out/photo-600x600.jpg")).unwrap();
     assert_eq!(saved.len() as u64, o.facts.bytes);
@@ -89,7 +215,11 @@ fn id_photo_flow() {
     let s = a.job(json!([f]), steps, json!({}));
     *a.shell.save.lock().unwrap() = Some(a.path("photo.jpg"));
     let g = a.call(json!({"do":"pickSave","name":"photo.jpg"})).unwrap()["grant"].clone();
-    assert_eq!(a.call(json!({"do":"saveDrafts","handles":[s.items[0].outputs[0].handle],"grant":g})).unwrap()[0]["error"]["code"], "invalidRequest");
+    assert_eq!(
+        a.call(json!({"do":"saveDrafts","handles":[s.items[0].outputs[0].handle],"grant":g}))
+            .unwrap()[0]["error"]["code"],
+        "invalidRequest"
+    );
     assert_eq!(std::fs::read(a.path("photo.jpg")).unwrap(), src);
 }
 
@@ -97,20 +227,42 @@ fn id_photo_flow() {
 #[test]
 fn batch_isolates_failures_and_retries() {
     let a = app();
-    for i in 0..6 { std::fs::write(a.path(&format!("p{i}.jpg")), photo(400 + i * 10, 300)).unwrap(); }
+    for i in 0..6 {
+        std::fs::write(a.path(&format!("p{i}.jpg")), photo(400 + i * 10, 300)).unwrap();
+    }
     std::fs::write(a.path("p6.jpg"), b"\xff\xd8\xff broken").unwrap();
     let mut paths: Vec<PathBuf> = (0..7).map(|i| a.path(&format!("p{i}.jpg"))).collect();
     paths.push(a.path("p0.jpg"));
     let v = a.pick(&paths);
     assert_eq!(v.as_array().unwrap().len(), 7);
-    let inputs: Vec<Value> = v.as_array().unwrap().iter().map(|f| json!({"handle":f["handle"],"revision":f["revision"]})).collect();
-    let s = a.job(json!(inputs), json!([{"op":"resize","longest":100},{"op":"encode","format":"webp","quality":80}]), json!({"destination":{"grant":a.folder()},"resource":"fast"}));
+    let inputs: Vec<Value> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| json!({"handle":f["handle"],"revision":f["revision"]}))
+        .collect();
+    let s = a.job(
+        json!(inputs),
+        json!([{"op":"resize","longest":100},{"op":"encode","format":"webp","quality":80}]),
+        json!({"destination":{"grant":a.folder()},"resource":"fast"}),
+    );
     assert_eq!(s.state, JobState::Failed);
     assert_eq!(s.items.iter().filter(|i| i.state == JobState::Completed).count(), 6);
-    assert!(matches!(s.items[6].error, Some(FfError::Damaged { .. })), "{:?}", s.items[6].error);
+    assert!(
+        matches!(s.items[6].error, Some(FfError::Damaged { .. })),
+        "{:?}",
+        s.items[6].error
+    );
     assert_eq!(a.out(), (0..6).map(|i| format!("p{i}.webp")).collect::<Vec<_>>());
     assert_eq!(a.call(json!({"do":"retry","job":s.job})).unwrap(), 1);
-    assert_eq!(a.wait(&s.job).items.iter().filter(|i| i.state == JobState::Failed).count(), 1);
+    assert_eq!(
+        a.wait(&s.job)
+            .items
+            .iter()
+            .filter(|i| i.state == JobState::Failed)
+            .count(),
+        1
+    );
     assert_eq!(a.out().len(), 6, "finished items are not repeated");
 }
 
@@ -119,21 +271,45 @@ fn batch_isolates_failures_and_retries() {
 fn cancel_pause_and_conflicts() {
     let a = app();
     let f = a.file("big.jpg", &photo(5000, 4000));
-    let j = a.start(json!([f]), json!([{"op":"encode","format":"avif","quality":80}]), json!({"destination":{"grant":a.folder()}})).unwrap();
-    loop { if let Ok(Event::Job(e)) = a.events.recv_timeout(Duration::from_secs(20)) { if e.item.state == JobState::Running && !e.item.phase.is_empty() { break; } } }
+    let j = a
+        .start(
+            json!([f]),
+            json!([{"op":"encode","format":"avif","quality":80}]),
+            json!({"destination":{"grant":a.folder()}}),
+        )
+        .unwrap();
+    loop {
+        if let Ok(Event::Job(e)) = a.events.recv_timeout(Duration::from_secs(20)) {
+            if e.item.state == JobState::Running && !e.item.phase.is_empty() {
+                break;
+            }
+        }
+    }
     let t = Instant::now();
     a.call(json!({"do":"cancel","job":j})).unwrap();
     let s = a.wait(&j);
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
-    assert_eq!((s.state, s.items[0].error.clone()), (JobState::Cancelled, Some(FfError::Cancelled)));
+    assert_eq!(
+        (s.state, s.items[0].error.clone()),
+        (JobState::Cancelled, Some(FfError::Cancelled))
+    );
     assert!(a.out().is_empty());
 
     let f = a.file("s.jpg", &photo(300, 200));
-    let go = |c: &str| a.job(json!([f]), json!([{"op":"resize","width":50}]), json!({"destination":{"grant":a.folder(),"conflict":c}}));
+    let go = |c: &str| {
+        a.job(
+            json!([f]),
+            json!([{"op":"resize","width":50}]),
+            json!({"destination":{"grant":a.folder(),"conflict":c}}),
+        )
+    };
     go("number");
     assert_eq!(go("number").items[0].outputs[0].name, "s (2).jpg");
     assert_eq!(go("ask").items[0].error, Some(FfError::DestinationExists));
-    assert_eq!(go("skip").items[0].outputs[0].facts.warnings[0].code, "skipped-existing");
+    assert_eq!(
+        go("skip").items[0].outputs[0].facts.warnings[0].code,
+        "skipped-existing"
+    );
     go("replace");
     assert_eq!(a.out(), ["s (2).jpg", "s.jpg"]);
 
@@ -157,11 +333,23 @@ fn document_sessions() {
     let px = a.raw(json!({"do":"tile","session":id,"page":0,"scale":1.0,"x":0,"y":0,"w":256,"h":128}));
     assert_eq!(px.len(), 20 + 2 + 256 * 128 * 4);
     let e = |op: Value| a.call(json!({"do":"edit","session":id,"op":op}));
-    let r = e(json!({"op":"replace-text","page":1,"run":0,"old":"Page 2 text","text":"Changed text","allowSubstitute":true})).unwrap();
-    assert_eq!((r["dirty"].as_bool(), r["undo"].as_str()), (Some(true), Some("replace-text")));
+    let r = e(
+        json!({"op":"replace-text","page":1,"run":0,"old":"Page 2 text","text":"Changed text","allowSubstitute":true}),
+    )
+    .unwrap();
+    assert_eq!(
+        (r["dirty"].as_bool(), r["undo"].as_str()),
+        (Some(true), Some("replace-text"))
+    );
     assert_eq!(pages(&e(json!({"op":"delete-pages","pages":"1"})).unwrap()), 2);
     assert!(e(json!({"op":"delete-pages","pages":"9"})).is_err());
-    let hits = |t: &str| a.call(json!({"do":"search","session":id,"text":t})).unwrap().as_array().unwrap().len();
+    let hits = |t: &str| {
+        a.call(json!({"do":"search","session":id,"text":t}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
+    };
     assert_eq!((hits("changed text"), hits("page 1")), (1, 0));
     // Losing the worker loses nothing.
     a.call(json!({"do":"releaseMemory"})).unwrap();
@@ -174,12 +362,20 @@ fn document_sessions() {
     a.call(json!({"do":"redo","session":id})).unwrap();
 
     // The current state, not the file, feeds tools started from the editor.
-    let j = a.job(json!([{"handle":id,"revision":""}]), json!([{"op":"pdf-to-text"}]), json!({"destination":{"grant":a.folder()}}));
+    let j = a.job(
+        json!([{"handle":id,"revision":""}]),
+        json!([{"op":"pdf-to-text"}]),
+        json!({"destination":{"grant":a.folder()}}),
+    );
     assert_eq!(j.items[0].outputs[0].name, "report.txt");
     let t = std::fs::read_to_string(a.path("out/report.txt")).unwrap();
     assert!(t.contains("Changed text"), "{t}");
 
-    let save = |p: &str, r: bool| { *a.shell.save.lock().unwrap() = Some(a.path(p)); let g = a.call(json!({"do":"pickSave","name":"x"})).unwrap()["grant"].clone(); a.call(json!({"do":"saveSession","session":id,"grant":g,"replaceOriginal":r})) };
+    let save = |p: &str, r: bool| {
+        *a.shell.save.lock().unwrap() = Some(a.path(p));
+        let g = a.call(json!({"do":"pickSave","name":"x"})).unwrap()["grant"].clone();
+        a.call(json!({"do":"saveSession","session":id,"grant":g,"replaceOriginal":r}))
+    };
     assert_eq!(save("out/copy.pdf", false).unwrap()["dirty"], false);
     assert_eq!(std::fs::read(a.path("report.pdf")).unwrap(), src);
     assert_eq!(save("report.pdf", false), Err(FfError::DestinationExists));
@@ -187,7 +383,9 @@ fn document_sessions() {
     assert_eq!((r["undo"].clone(), hits("changed text")), (Value::Null, 1));
     let saved = std::fs::read(a.path("report.pdf")).unwrap();
     let low = String::from_utf8_lossy(&saved).to_lowercase();
-    for w in ["foliofern", "golam", "sorwar", "lopdf"] { assert!(!low.contains(w), "{w}"); }
+    for w in ["foliofern", "golam", "sorwar", "lopdf"] {
+        assert!(!low.contains(w), "{w}");
+    }
 }
 
 /// T03, T04 through the job path.
@@ -198,21 +396,73 @@ fn merge_protect_unlock_split() {
     let p = a.file("pic.jpg", &photo(300, 200));
     let g = a.folder();
     let d = json!({"grant": g});
-    let m = a.job(json!([x, y, p]), json!([{"op":"assemble","items":[{"input":1,"pages":"3,1"},{"input":0},{"input":2}],"outlinePerSource":true}]), json!({"combine":true,"pattern":"joined.{ext}","destination":d}));
-    assert_eq!((m.items[0].outputs[0].name.as_str(), m.items[0].outputs[0].facts.pages), ("joined.pdf", Some(5)), "{m:?}");
+    let m = a.job(
+        json!([x, y, p]),
+        json!([{"op":"assemble","items":[{"input":1,"pages":"3,1"},{"input":0},{"input":2}],"outlinePerSource":true}]),
+        json!({"combine":true,"pattern":"joined.{ext}","destination":d}),
+    );
+    assert_eq!(
+        (m.items[0].outputs[0].name.as_str(), m.items[0].outputs[0].facts.pages),
+        ("joined.pdf", Some(5)),
+        "{m:?}"
+    );
     let j = a.pick(&[a.path("out/joined.pdf")]);
-    let s = a.job(json!([j]), json!([{"op":"split","rule":{"by":"every","pages":2}}]), json!({"destination":d,"pattern":"{stem}-{part}.{ext}"}));
-    assert_eq!(s.items[0].outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["joined-pages-001-002.pdf", "joined-pages-003-004.pdf", "joined-page-005.pdf"]);
-    a.job(json!([x]), json!([{"op":"protect","user":"open me","owner":"owner"}]), json!({"destination":d,"pattern":"locked.{ext}"}));
+    let s = a.job(
+        json!([j]),
+        json!([{"op":"split","rule":{"by":"every","pages":2}}]),
+        json!({"destination":d,"pattern":"{stem}-{part}.{ext}"}),
+    );
+    assert_eq!(
+        s.items[0].outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
+        [
+            "joined-pages-001-002.pdf",
+            "joined-pages-003-004.pdf",
+            "joined-page-005.pdf"
+        ]
+    );
+    a.job(
+        json!([x]),
+        json!([{"op":"protect","user":"open me","owner":"owner"}]),
+        json!({"destination":d,"pattern":"locked.{ext}"}),
+    );
     let l = a.pick(&[a.path("out/locked.pdf")]);
-    assert_eq!(a.job(json!([l]), json!([{"op":"unlock"}]), json!({"destination":d})).items[0].error, Some(FfError::PasswordRequired));
-    assert_eq!(a.call(json!({"do":"inspect","handle":l["handle"],"password":"nope"})).unwrap()["error"]["code"], "wrongPassword");
-    assert!(a.call(json!({"do":"inspect","handle":l["handle"],"password":"owner"})).unwrap()["error"].is_null());
-    let u = a.job(json!([l]), json!([{"op":"unlock"}]), json!({"destination":{"grant":g,"conflict":"replace"}}));
-    assert_eq!(u.items[0].outputs[0].name, "locked (2).pdf", "never replaces the protected file");
+    assert_eq!(
+        a.job(json!([l]), json!([{"op":"unlock"}]), json!({"destination":d}))
+            .items[0]
+            .error,
+        Some(FfError::PasswordRequired)
+    );
+    assert_eq!(
+        a.call(json!({"do":"inspect","handle":l["handle"],"password":"nope"}))
+            .unwrap()["error"]["code"],
+        "wrongPassword"
+    );
+    assert!(a
+        .call(json!({"do":"inspect","handle":l["handle"],"password":"owner"}))
+        .unwrap()["error"]
+        .is_null());
+    let u = a.job(
+        json!([l]),
+        json!([{"op":"unlock"}]),
+        json!({"destination":{"grant":g,"conflict":"replace"}}),
+    );
+    assert_eq!(
+        u.items[0].outputs[0].name, "locked (2).pdf",
+        "never replaces the protected file"
+    );
     // Nothing secret reaches the settings or scratch folders.
     let mut todo = vec![a.path("config"), a.path("cache")];
-    while let Some(d) = todo.pop() { for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { todo.push(p) } else { let b = std::fs::read(&p).unwrap(); assert!(!b.windows(7).any(|w| w == b"open me")); } } }
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p)
+            } else {
+                let b = std::fs::read(&p).unwrap();
+                assert!(!b.windows(7).any(|w| w == b"open me"));
+            }
+        }
+    }
 }
 
 /// Every PDF tool produces an openable result from the same document.
@@ -238,7 +488,15 @@ fn every_pdf_tool_runs() {
     for (n, j) in jobs {
         let s = a.wait(&j);
         assert_eq!(s.state, JobState::Completed, "{n}: {:?}", s.items[0].error);
-        for o in &s.items[0].outputs { let b = std::fs::read(a.path("out").join(&o.name)).unwrap(); assert_eq!(b.len() as u64, o.facts.bytes); let l = String::from_utf8_lossy(&b).to_lowercase(); assert!(!l.contains("foliofern") && !l.contains("lopdf") && !l.contains("sorwar"), "{n}"); }
+        for o in &s.items[0].outputs {
+            let b = std::fs::read(a.path("out").join(&o.name)).unwrap();
+            assert_eq!(b.len() as u64, o.facts.bytes);
+            let l = String::from_utf8_lossy(&b).to_lowercase();
+            assert!(
+                !l.contains("foliofern") && !l.contains("lopdf") && !l.contains("sorwar"),
+                "{n}"
+            );
+        }
     }
 }
 
@@ -248,13 +506,25 @@ fn preview_matches_export() {
     let a = app();
     let f = a.file("p.jpg", &photo(3000, 2000));
     let s = a.call(json!({"do":"open","handle":f["handle"]})).unwrap()["session"].clone();
-    for steps in [json!([{"op":"crop","x":500,"y":300,"width":1001,"height":777}]), json!([{"op":"rotate","degrees":90},{"op":"resize","width":640,"height":300,"mode":"pad","background":"#ffffff"}]), json!([{"op":"rotate","degrees":12.5}]), json!([{"op":"resize","longest":500},{"op":"canvas","width":700,"height":600}])] {
+    for steps in [
+        json!([{"op":"crop","x":500,"y":300,"width":1001,"height":777}]),
+        json!([{"op":"rotate","degrees":90},{"op":"resize","width":640,"height":300,"mode":"pad","background":"#ffffff"}]),
+        json!([{"op":"rotate","degrees":12.5}]),
+        json!([{"op":"resize","longest":500},{"op":"canvas","width":700,"height":600}]),
+    ] {
         let p = a.raw(json!({"do":"preview","session":s,"steps":steps,"max":900}));
         let n = |i: usize| u32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
         let o = a.job(json!([f]), steps.clone(), json!({}));
         let x = &o.items[0].outputs[0].facts;
-        let near = |a: u32, b: Option<u32>| (a as i64 - b.unwrap() as i64).abs() <= if steps[0]["degrees"] == 12.5 { 6 } else { 0 };
-        assert!(near(n(2), x.width) && near(n(3), x.height), "{steps}: {} x {} vs {x:?}", n(2), n(3));
+        let near = |a: u32, b: Option<u32>| {
+            (a as i64 - b.unwrap() as i64).abs() <= if steps[0]["degrees"] == 12.5 { 6 } else { 0 }
+        };
+        assert!(
+            near(n(2), x.width) && near(n(3), x.height),
+            "{steps}: {} x {} vs {x:?}",
+            n(2),
+            n(3)
+        );
         assert!(((n(0) as f64 / n(1) as f64) / (n(2) as f64 / n(3) as f64) - 1.0).abs() < 0.01);
     }
     // Text and hidden areas land in the same place at preview size as in the file.
@@ -263,10 +533,22 @@ fn preview_matches_export() {
     let n = |i: usize| u32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
     let mut png = steps.as_array().unwrap().clone();
     png.push(json!({"op":"encode","format":"png"}));
-    a.job(json!([f]), json!(png), json!({"destination":{"grant":a.folder()},"pattern":"text.png"}));
-    let full = image::open(a.path("out/text.png")).unwrap().resize_exact(n(0), n(1), image::imageops::FilterType::Triangle).into_rgba8();
+    a.job(
+        json!([f]),
+        json!(png),
+        json!({"destination":{"grant":a.folder()},"pattern":"text.png"}),
+    );
+    let full = image::open(a.path("out/text.png"))
+        .unwrap()
+        .resize_exact(n(0), n(1), image::imageops::FilterType::Triangle)
+        .into_rgba8();
     let shown = &p[20 + n(4) as usize..];
-    let off = full.as_raw().iter().zip(shown).filter(|(x, y)| x.abs_diff(**y) > 60).count();
+    let off = full
+        .as_raw()
+        .iter()
+        .zip(shown)
+        .filter(|(x, y)| x.abs_diff(**y) > 60)
+        .count();
     assert!(off < shown.len() / 200, "{off} of {} values differ", shown.len());
 }
 
@@ -274,18 +556,30 @@ fn preview_matches_export() {
 fn settings_recipes_folders_and_paste() {
     let a = app();
     let mut s = a.call(json!({"do":"settings"})).unwrap();
-    assert_eq!((s["keepRecents"].as_bool(), s["author"].as_str()), (Some(false), Some("Reviewer")));
+    assert_eq!(
+        (s["keepRecents"].as_bool(), s["author"].as_str()),
+        (Some(false), Some("Reviewer"))
+    );
     s["theme"] = json!("dark");
     a.call(json!({"do":"setSettings","settings":s})).unwrap();
     assert_eq!(a.call(json!({"do":"settings"})).unwrap()["theme"], "dark");
     let recipe = json!({"version":1,"input":"image","steps":[{"op":"resize","longest":64},{"op":"encode","format":"png"}],"output":{"name":"{stem}-small.{ext}"}});
-    a.call(json!({"do":"saveRecipe","name":"Tiny","recipe":recipe})).unwrap();
-    for n in ["../x", "a/b", "", "CON", "a.b"] { assert!(a.call(json!({"do":"saveRecipe","name":n,"recipe":recipe})).is_err(), "{n}"); }
+    a.call(json!({"do":"saveRecipe","name":"Tiny","recipe":recipe}))
+        .unwrap();
+    for n in ["../x", "a/b", "", "CON", "a.b"] {
+        assert!(
+            a.call(json!({"do":"saveRecipe","name":n,"recipe":recipe})).is_err(),
+            "{n}"
+        );
+    }
     assert_eq!(a.call(json!({"do":"recipes"})).unwrap()["recipes"][0]["name"], "Tiny");
 
     std::fs::create_dir(a.path("in")).unwrap();
     std::fs::write(a.path("in/old.jpg"), photo(200, 100)).unwrap();
-    let grant = |p: &str| { *a.shell.folder.lock().unwrap() = Some(a.path(p)); a.folder() };
+    let grant = |p: &str| {
+        *a.shell.folder.lock().unwrap() = Some(a.path(p));
+        a.folder()
+    };
     let (i, o) = (grant("in"), grant("out"));
     let rule = |s: &str, t: &str| json!({"do":"saveWatch","rule":{"id":"","name":"r","recipe":"Tiny","enabled":true,"source":s,"target":t}});
     assert!(a.call(rule(&i, &i)).is_err(), "results may not feed the same rule");
@@ -293,7 +587,9 @@ fn settings_recipes_folders_and_paste() {
     std::thread::sleep(Duration::from_secs(5));
     std::fs::write(a.path("in/new.jpg"), photo(200, 100)).unwrap();
     let t = Instant::now();
-    while a.out().is_empty() && t.elapsed() < Duration::from_secs(25) { std::thread::sleep(Duration::from_millis(100)); }
+    while a.out().is_empty() && t.elapsed() < Duration::from_secs(25) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(a.out(), ["new-small.png"], "only arrivals are processed, once");
 
@@ -311,38 +607,92 @@ fn sign_check_and_archive() {
     let a = app();
     let pdf = a.file("deed.pdf", &document(2));
     let d = a.dir.path();
-    let ssl = |args: &[&str]| { let o = std::process::Command::new("openssl").args(args).current_dir(d).output().unwrap(); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); };
-    ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "k.pem", "-out", "c.pem", "-days", "9", "-subj", "/CN=Ada Example"]);
-    ssl(&["pkcs12", "-export", "-inkey", "k.pem", "-in", "c.pem", "-out", "id.p12", "-passout", "pass:synthetic"]);
+    let ssl = |args: &[&str]| {
+        let o = std::process::Command::new("openssl")
+            .args(args)
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    ssl(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "k.pem",
+        "-out",
+        "c.pem",
+        "-days",
+        "9",
+        "-subj",
+        "/CN=Ada Example",
+    ]);
+    ssl(&[
+        "pkcs12",
+        "-export",
+        "-inkey",
+        "k.pem",
+        "-in",
+        "c.pem",
+        "-out",
+        "id.p12",
+        "-passout",
+        "pass:synthetic",
+    ]);
     let id = a.pick(&[a.path("id.p12")]);
     let step = |p: &str| json!([{"op":"sign-pdf","certificate":1,"password":p,"reason":"Agreed","page":1,"area":{"x":50.0,"y":500.0,"w":200.0,"h":60.0}}]);
     let bad = a.job(json!([pdf, id]), step("wrong"), json!({"combine":true}));
     assert!(matches!(bad.items[0].error, Some(FfError::WrongPassword)), "{bad:?}");
-    let s = a.job(json!([pdf, id]), step("synthetic"), json!({"combine":true,"pattern":"{stem}-signed.pdf","destination":{"grant":a.folder()}}));
+    let s = a.job(
+        json!([pdf, id]),
+        step("synthetic"),
+        json!({"combine":true,"pattern":"{stem}-signed.pdf","destination":{"grant":a.folder()}}),
+    );
     assert_eq!(s.state, JobState::Completed, "{s:?}");
     let signed = a.pick(&[a.path("out/deed-signed.pdf")]);
     let c = a.call(json!({"do":"check","handle":signed["handle"]})).unwrap();
-    assert_eq!((&c["signatures"][0]["signer"], &c["signatures"][0]["integrity"]), (&json!("Ada Example"), &json!("intact")));
+    assert_eq!(
+        (&c["signatures"][0]["signer"], &c["signatures"][0]["integrity"]),
+        (&json!("Ada Example"), &json!("intact"))
+    );
     // Neither the password nor the key reaches a recipe or the private folder.
     assert!(a.call(json!({"do":"saveRecipe","name":"x","recipe":{"version":1,"input":"pdf","steps":step("synthetic"),"output":{"name":"{stem}.pdf","conflict":"number"}}})).is_err());
 
     let s = a.job(json!([pdf]), json!([{"op":"archive-pdf"}]), json!({}));
     assert_eq!(s.state, JobState::Completed, "{s:?}");
-    assert!(s.items[0].outputs[0].facts.warnings.iter().any(|w| w.code.starts_with("archive-")));
+    assert!(s.items[0].outputs[0]
+        .facts
+        .warnings
+        .iter()
+        .any(|w| w.code.starts_with("archive-")));
 }
 
 #[test]
 fn several_results_in_one_archive() {
     let a = app();
     let f = a.file("Lease.pdf", &document(3));
-    let s = a.job(json!([f]), json!([{"op":"split","rule":{"by":"every","pages":1}}]), json!({}));
+    let s = a.job(
+        json!([f]),
+        json!([{"op":"split","rule":{"by":"every","pages":1}}]),
+        json!({}),
+    );
     let handles: Vec<_> = s.items[0].outputs.iter().map(|o| o.handle.clone()).collect();
     *a.shell.save.lock().unwrap() = Some(a.path("out/Lease.zip"));
     let g = a.call(json!({"do":"pickSave","name":"Lease.zip"})).unwrap();
-    a.call(json!({"do":"zipDrafts","handles":handles,"grant":g["grant"]})).unwrap();
+    a.call(json!({"do":"zipDrafts","handles":handles,"grant":g["grant"]}))
+        .unwrap();
     let mut z = zip::ZipArchive::new(std::fs::File::open(a.path("out/Lease.zip")).unwrap()).unwrap();
     assert_eq!(z.len(), 3);
-    for i in 0..3 { let mut e = z.by_index(i).unwrap(); assert!(e.name().unwrap().starts_with("Lease")); let mut b = vec![]; std::io::Read::read_to_end(&mut e, &mut b).unwrap(); assert_eq!(ff_pdf::Doc::open(&b, None).unwrap().page_ids().len(), 1); }
+    for i in 0..3 {
+        let mut e = z.by_index(i).unwrap();
+        assert!(e.name().unwrap().starts_with("Lease"));
+        let mut b = vec![];
+        std::io::Read::read_to_end(&mut e, &mut b).unwrap();
+        assert_eq!(ff_pdf::Doc::open(&b, None).unwrap().page_ids().len(), 1);
+    }
     assert_eq!(a.out(), ["Lease.zip"]);
 }
 
@@ -350,11 +700,22 @@ fn several_results_in_one_archive() {
 #[test]
 fn background_removal_is_local() {
     let a = app();
-    let img = image::RgbImage::from_fn(640, 480, |x, y| { let (dx, dy) = (x as f32 - 320.0, y as f32 - 250.0); if (dx / 130.0).powi(2) + (dy / 160.0).powi(2) < 1.0 { image::Rgb([200, 60 + (y / 8) as u8, 40]) } else { image::Rgb([205 + (y / 24) as u8, 225, 235]) } });
+    let img = image::RgbImage::from_fn(640, 480, |x, y| {
+        let (dx, dy) = (x as f32 - 320.0, y as f32 - 250.0);
+        if (dx / 130.0).powi(2) + (dy / 160.0).powi(2) < 1.0 {
+            image::Rgb([200, 60 + (y / 8) as u8, 40])
+        } else {
+            image::Rgb([205 + (y / 24) as u8, 225, 235])
+        }
+    });
     let mut c = std::io::Cursor::new(vec![]);
     img.write_to(&mut c, image::ImageFormat::Png).unwrap();
     let f = a.file("vase.png", c.get_ref());
-    let s = a.job(json!([f]), json!([{"op":"remove-background"},{"op":"encode","format":"png"}]), json!({"pattern":"{stem}.{ext}","destination":{"grant":a.folder()}}));
+    let s = a.job(
+        json!([f]),
+        json!([{"op":"remove-background"},{"op":"encode","format":"png"}]),
+        json!({"pattern":"{stem}.{ext}","destination":{"grant":a.folder()}}),
+    );
     assert_eq!(s.state, JobState::Completed, "{s:?}");
     let r = image::open(a.path("out/vase.png")).unwrap().to_rgba8();
     assert!(r.get_pixel(320, 250)[3] > 240 && r.get_pixel(15, 15)[3] < 15 && r.get_pixel(620, 460)[3] < 15);

@@ -16,7 +16,20 @@ export type Tab =
   | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[] }
   | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile; mode: string };
 
-const defaults: Settings = { theme: 'system', motion: 'system', language: 'en', units: 'mm', resource: 'balanced', conflict: 'number', keepRecents: false, favourites: [], author: 'Reviewer', shortcuts: {}, sidebarCollapsed: false, ocrLanguages: ['eng'] };
+const defaults: Settings = {
+  theme: 'system',
+  motion: 'system',
+  language: 'en',
+  units: 'mm',
+  resource: 'balanced',
+  conflict: 'number',
+  keepRecents: false,
+  favourites: [],
+  author: 'Reviewer',
+  shortcuts: {},
+  sidebarCollapsed: false,
+  ocrLanguages: ['eng'],
+};
 export const settings = reactive<Settings>({ ...defaults });
 export const capabilities = ref<Capabilities | null>(null);
 
@@ -26,7 +39,13 @@ export const activeId = ref('home');
 export const active = computed<Tab>(() => tabs.find((t) => t.id === activeId.value) ?? home);
 export const documents = computed(() => tabs.filter((t): t is Extract<Tab, { kind: 'document' }> => t.kind === 'document'));
 
-export interface Notice { id: number; title: string; text: string; tone: 'info' | 'error'; action?: { label: string; run: () => void } }
+export interface Notice {
+  id: number;
+  title: string;
+  text: string;
+  tone: 'info' | 'error';
+  action?: { label: string; run: () => void };
+}
 export const notices = reactive<Notice[]>([]);
 let count = 0;
 export function notify(title: string, text = '', tone: Notice['tone'] = 'info', action?: Notice['action']): void {
@@ -35,25 +54,46 @@ export function notify(title: string, text = '', tone: Notice['tone'] = 'info', 
   if (notices.length > 4) notices.shift();
   setTimeout(() => dismiss(id), tone === 'error' ? 12000 : 5000);
 }
-export function dismiss(id: number): void { const i = notices.findIndex((n) => n.id === id); if (i >= 0) notices.splice(i, 1); }
-export function report(e: unknown): void { const info = asError(e); if (info.code === 'cancelled') return; const x = explain(info); notify(x.title, x.next, 'error'); }
+export function dismiss(id: number): void {
+  const i = notices.findIndex((n) => n.id === id);
+  if (i >= 0) notices.splice(i, 1);
+}
+export function report(e: unknown): void {
+  const info = asError(e);
+  if (info.code === 'cancelled') return;
+  const x = explain(info);
+  notify(x.title, x.next, 'error');
+}
 
 export function show(kind: 'tools' | 'batch' | 'settings' | 'home'): void {
-  if (!tabs.some((t) => t.id === kind)) tabs.push({ id: kind, kind, title: { tools: 'All tools', batch: 'Batch', settings: 'Settings', home: 'Home' }[kind] });
+  if (!tabs.some((t) => t.id === kind))
+    tabs.push({ id: kind, kind, title: { tools: 'All tools', batch: 'Batch', settings: 'Settings', home: 'Home' }[kind] });
   activeId.value = kind;
 }
 let next = 0;
 export function openTool(tool: string, files: OpenedFile[] = []): void {
   const t = toolById(tool);
   if (!t) return;
-  if (t.view === 'batch') { show('batch'); return; }
+  if (t.view === 'batch') {
+    show('batch');
+    return;
+  }
   if (t.view === 'document' || t.view === 'image') {
     const mode = t.view === 'document' ? t.mode : t.panel;
-    void (async () => { try { await openFiles(files.length ? files : await call('pickFiles', { many: true, kinds: t.kinds }), mode); } catch (e) { report(e); } })();
+    void (async () => {
+      try {
+        await openFiles(files.length ? files : await call('pickFiles', { many: true, kinds: t.kinds }), mode);
+      } catch (e) {
+        report(e);
+      }
+    })();
     return;
   }
   const same = tabs.find((x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length);
-  if (same) { activeId.value = same.id; return; }
+  if (same) {
+    activeId.value = same.id;
+    return;
+  }
   const id = `tool-${++next}`;
   tabs.push({ id, kind: 'tool', title: t.name, tool, files });
   activeId.value = id;
@@ -67,7 +107,9 @@ export async function identify(f: OpenedFile): Promise<OpenedFile> {
   let r = await call('inspect', { handle: f.handle });
   while (r.error?.code === 'passwordRequired' || r.error?.code === 'wrongPassword') {
     const error = r.error;
-    const answer = await new Promise<OpenedFile | null>((done) => { locked.value = { file: r, error, done }; });
+    const answer = await new Promise<OpenedFile | null>((done) => {
+      locked.value = { file: r, error, done };
+    });
     locked.value = null;
     if (!answer) break;
     r = answer;
@@ -80,10 +122,27 @@ export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
   for (const raw of files) {
     try {
       const f = await identify(raw);
-      if (f.error) { const x = explain(f.error); if (f.error.code !== 'passwordRequired') notify(`${f.name}: ${x.title}`, x.next, 'error', f.error.code === 'damaged' && /\.pdf$/i.test(f.name) ? { label: 'Repair', run: () => openTool('repair-pdf', [raw]) } : undefined); continue; }
-      if (f.info?.type === 'document') { documents.push(f); continue; }
+      if (f.error) {
+        const x = explain(f.error);
+        if (f.error.code !== 'passwordRequired')
+          notify(
+            `${f.name}: ${x.title}`,
+            x.next,
+            'error',
+            f.error.code === 'damaged' && /\.pdf$/i.test(f.name)
+              ? { label: 'Repair', run: () => openTool('repair-pdf', [raw]) }
+              : undefined,
+          );
+        continue;
+      }
+      if (f.info?.type === 'document') {
+        documents.push(f);
+        continue;
+      }
       await openDocument(f, mode);
-    } catch (e) { report(e); }
+    } catch (e) {
+      report(e);
+    }
   }
   // Office and text files have no editor here; the useful next step is a PDF.
   if (documents.length) openTool('office-to-pdf', documents);
@@ -95,14 +154,25 @@ export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {
   activeId.value = id;
   void refreshRecents();
 }
-export async function pickAndOpen(): Promise<void> { try { await openFiles(await call('pickFiles', { many: true, kinds: [] })); } catch (e) { report(e); } }
+export async function pickAndOpen(): Promise<void> {
+  try {
+    await openFiles(await call('pickFiles', { many: true, kinds: [] }));
+  } catch (e) {
+    report(e);
+  }
+}
 
 export const closing = ref<Tab | null>(null);
 export async function closeTab(id: string, sure = false): Promise<void> {
-  const i = tabs.findIndex((t) => t.id === id), t = tabs[i];
+  const i = tabs.findIndex((t) => t.id === id),
+    t = tabs[i];
   if (!t || t.id === 'home') return;
   if (t.kind === 'document') {
-    if (t.session.dirty && !sure) { activeId.value = id; closing.value = t; return; }
+    if (t.session.dirty && !sure) {
+      activeId.value = id;
+      closing.value = t;
+      return;
+    }
     await call('close', { session: t.session.session }).catch(report);
   }
   tabs.splice(i, 1);
@@ -110,7 +180,9 @@ export async function closeTab(id: string, sure = false): Promise<void> {
 }
 
 export const recents = ref<OpenedFile[]>([]);
-export async function refreshRecents(): Promise<void> { recents.value = settings.keepRecents ? await call('recents').catch(() => []) : []; }
+export async function refreshRecents(): Promise<void> {
+  recents.value = settings.keepRecents ? await call('recents').catch(() => []) : [];
+}
 
 /** Live state of every job started in this window, updated from events. */
 export const jobs = shallowReactive(new Map<string, JobSnapshot>());
@@ -137,8 +209,12 @@ export const palette = ref(false);
 /** Closing the window: at once when nothing would be lost, otherwise after a question. */
 export const leaving = ref<{ unsaved: string[]; working: boolean } | null>(null);
 function leave() {
-  const unsaved = tabs.flatMap((t) => (t.kind === 'document' && t.session.dirty ? [t.title] : [])), working = [...jobs.values()].some((j) => !ended(j.state));
-  if (!unsaved.length && !working) { void windowDo('leave'); return; }
+  const unsaved = tabs.flatMap((t) => (t.kind === 'document' && t.session.dirty ? [t.title] : [])),
+    working = [...jobs.values()].some((j) => !ended(j.state));
+  if (!unsaved.length && !working) {
+    void windowDo('leave');
+    return;
+  }
   leaving.value = { unsaved, working };
   void windowDo('stay');
 }
@@ -146,14 +222,25 @@ function leave() {
 export async function start(): Promise<void> {
   const listening = listen((e) => {
     if (e.type === 'job') {
-      const { job, index, item, state, sequence } = e.data, old = jobs.get(job);
+      const { job, index, item, state, sequence } = e.data,
+        old = jobs.get(job);
       if ((seen.get(job) ?? 0) > sequence) return;
       seen.set(job, sequence);
       if (old) jobs.set(job, { job, state, items: old.items.map((x, i) => (i === index ? item : x)) });
-      if (ended(state)) { waiting.get(job)?.forEach((f) => f()); waiting.delete(job); }
-    } else if (e.type === 'opened') { if (dropped.value) dropped.value(e.data); else void openFiles(e.data); } else Object.assign(settings, e.data);
+      if (ended(state)) {
+        waiting.get(job)?.forEach((f) => f());
+        waiting.delete(job);
+      }
+    } else if (e.type === 'opened') {
+      if (dropped.value) dropped.value(e.data);
+      else void openFiles(e.data);
+    } else Object.assign(settings, e.data);
   }, leave);
-  try { Object.assign(settings, await call('settings')); } catch (e) { report(e); }
+  try {
+    Object.assign(settings, await call('settings'));
+  } catch (e) {
+    report(e);
+  }
   watchEffect(() => {
     const r = document.documentElement;
     r.dataset.theme = settings.theme;
@@ -167,7 +254,12 @@ export async function start(): Promise<void> {
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   const old = { ...settings };
   Object.assign(settings, patch);
-  try { await call('setSettings', { settings: { ...settings } }); } catch (e) { Object.assign(settings, old); report(e); }
+  try {
+    await call('setSettings', { settings: { ...settings } });
+  } catch (e) {
+    Object.assign(settings, old);
+    report(e);
+  }
 }
 
 /** Steps prepared elsewhere for the batch view to pick up. */

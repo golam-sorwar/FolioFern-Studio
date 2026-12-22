@@ -10,70 +10,320 @@ import { bytes } from '@/lib/format';
 import { combo, commands, label, pressed, type CommandName } from '@/lib/shortcuts';
 import { capabilities, notify, refreshRecents, report, saveSettings, settings } from '@/lib/store';
 import { forgetAll } from '@/lib/tiles';
-const sections = ['General', 'Privacy', 'Shortcuts', 'Components', 'About'] as const, section = ref<(typeof sections)[number]>('General'), cache = ref(0), author = ref(settings.author);
-const set = <K extends keyof Settings>(k: K) => computed({ get: () => settings[k], set: (v: Settings[K]) => { void saveSettings({ [k]: v } as Partial<Settings>); } });
-const theme = set('theme'), motion = set('motion'), units = set('units'), resource = set('resource'), conflict = set('conflict'), recents = computed({ get: () => settings.keepRecents, set: (v: boolean) => { void saveSettings({ keepRecents: v }).then(refreshRecents); } });
-const measure = () => call('cacheBytes').then((n) => { cache.value = n; }, report);
-async function clear() { try { const was = cache.value, n = was - (await call('clearCache')); forgetAll(); notify('Temporary files cleared', `${bytes(Math.max(0, n))} freed. Results you hadn’t saved were removed.`); await measure(); } catch (e) { report(e); } }
-async function release() { try { await call('releaseMemory'); forgetAll(); notify('Memory released', 'Open documents reload when you return to them.'); } catch (e) { report(e); } }
-onMounted(() => { void measure(); author.value = settings.author; });
+const sections = ['General', 'Privacy', 'Shortcuts', 'Components', 'About'] as const,
+  section = ref<(typeof sections)[number]>('General'),
+  cache = ref(0),
+  author = ref(settings.author);
+const set = <K extends keyof Settings>(k: K) =>
+  computed({
+    get: () => settings[k],
+    set: (v: Settings[K]) => {
+      void saveSettings({ [k]: v } as Partial<Settings>);
+    },
+  });
+const theme = set('theme'),
+  motion = set('motion'),
+  units = set('units'),
+  resource = set('resource'),
+  conflict = set('conflict'),
+  recents = computed({
+    get: () => settings.keepRecents,
+    set: (v: boolean) => {
+      void saveSettings({ keepRecents: v }).then(refreshRecents);
+    },
+  });
+const measure = () =>
+  call('cacheBytes').then((n) => {
+    cache.value = n;
+  }, report);
+async function clear() {
+  try {
+    const was = cache.value,
+      n = was - (await call('clearCache'));
+    forgetAll();
+    notify('Temporary files cleared', `${bytes(Math.max(0, n))} freed. Results you hadn’t saved were removed.`);
+    await measure();
+  } catch (e) {
+    report(e);
+  }
+}
+async function release() {
+  try {
+    await call('releaseMemory');
+    forgetAll();
+    notify('Memory released', 'Open documents reload when you return to them.');
+  } catch (e) {
+    report(e);
+  }
+}
+onMounted(() => {
+  void measure();
+  author.value = settings.author;
+});
 const taking = ref<CommandName | null>(null);
 function take(e: KeyboardEvent, c: CommandName) {
   if (taking.value !== c || ['Control', 'Shift', 'Alt', 'Meta', 'Tab'].includes(e.key)) return;
-  e.preventDefault(); e.stopPropagation();
-  if (e.key === 'Escape') { taking.value = null; return; }
-  const p = pressed(e), clash = (Object.keys(commands) as CommandName[]).find((x) => x !== c && combo(x) === p);
-  if (!/^(Mod|Alt)\+/.test(p) && !/^(F\d+|Delete)$/.test(p)) { notify('Add Ctrl or Command', 'Single letters would get in the way of typing.', 'error'); return; }
-  if (clash) { notify('Already in use', `${label(p)} belongs to ${commands[clash][0]}.`, 'error'); return; }
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    taking.value = null;
+    return;
+  }
+  const p = pressed(e),
+    clash = (Object.keys(commands) as CommandName[]).find((x) => x !== c && combo(x) === p);
+  if (!/^(Mod|Alt)\+/.test(p) && !/^(F\d+|Delete)$/.test(p)) {
+    notify('Add Ctrl or Command', 'Single letters would get in the way of typing.', 'error');
+    return;
+  }
+  if (clash) {
+    notify('Already in use', `${label(p)} belongs to ${commands[clash][0]}.`, 'error');
+    return;
+  }
   const next = { ...settings.shortcuts };
-  if (p === commands[c][1]) delete next[c]; else next[c] = p;
+  if (p === commands[c][1]) delete next[c];
+  else next[c] = p;
   taking.value = null;
   void saveSettings({ shortcuts: next });
 }
 const languages: Record<string, string> = { eng: 'English', por: 'Portuguese', spa: 'Spanish', ben: 'Bengali' };
-const parts = computed(() => { const c = capabilities.value; return c ? [
-  { name: 'PDF engine', ok: c.pdf, text: c.pdf ? 'Ready' : 'Missing. Reinstall the application.' }, { name: 'HEIC and HEIF photos', ok: c.heic, text: c.heic ? 'Ready' : 'Not included in this build.' },
-  { name: 'Word, Excel and PowerPoint to PDF', ok: c.office, text: c.office ? 'Uses the LibreOffice already on this computer, kept offline and with macros off.' : 'Install LibreOffice from its official website, then restart this app.' },
-  { name: 'Text recognition', ok: c.ocrLanguages.length > 0, text: c.ocrLanguages.length ? `Languages: ${c.ocrLanguages.map((l) => languages[l] ?? l).join(', ')}` : 'Install Tesseract with the languages you need, then restart this app.' },
-  { name: 'Background removal', ok: c.background, text: c.background ? 'Ready. Pictures are processed on this computer.' : 'Not included in this build.' },
-  { name: 'Archive validation', ok: c.archiveCheck, text: c.archiveCheck ? 'Archive copies are confirmed with the veraPDF on this computer.' : 'Optional. Install veraPDF to have archive copies independently confirmed.' },
-] : []; });
-const credits = [['PDFium', 'BSD 3-Clause'], ['lopdf', 'MIT'], ['mozjpeg', 'BSD and IJG'], ['oxipng', 'MIT'], ['libwebp', 'BSD 3-Clause'], ['rav1e', 'BSD 2-Clause'], ['libheif', 'LGPL 3.0'], ['resvg', 'Apache 2.0 or MIT'], ['Liberation Fonts', 'SIL OFL 1.1'], ['Noto Fonts', 'SIL OFL 1.1'], ['U²-Net', 'Apache 2.0'], ['tract', 'Apache 2.0 or MIT'], ['Tauri', 'Apache 2.0 or MIT'], ['Vue', 'MIT']];
+const parts = computed(() => {
+  const c = capabilities.value;
+  return c
+    ? [
+        { name: 'PDF engine', ok: c.pdf, text: c.pdf ? 'Ready' : 'Missing. Reinstall the application.' },
+        { name: 'HEIC and HEIF photos', ok: c.heic, text: c.heic ? 'Ready' : 'Not included in this build.' },
+        {
+          name: 'Word, Excel and PowerPoint to PDF',
+          ok: c.office,
+          text: c.office
+            ? 'Uses the LibreOffice already on this computer, kept offline and with macros off.'
+            : 'Install LibreOffice from its official website, then restart this app.',
+        },
+        {
+          name: 'Text recognition',
+          ok: c.ocrLanguages.length > 0,
+          text: c.ocrLanguages.length
+            ? `Languages: ${c.ocrLanguages.map((l) => languages[l] ?? l).join(', ')}`
+            : 'Install Tesseract with the languages you need, then restart this app.',
+        },
+        {
+          name: 'Background removal',
+          ok: c.background,
+          text: c.background ? 'Ready. Pictures are processed on this computer.' : 'Not included in this build.',
+        },
+        {
+          name: 'Archive validation',
+          ok: c.archiveCheck,
+          text: c.archiveCheck
+            ? 'Archive copies are confirmed with the veraPDF on this computer.'
+            : 'Optional. Install veraPDF to have archive copies independently confirmed.',
+        },
+      ]
+    : [];
+});
+const credits = [
+  ['PDFium', 'BSD 3-Clause'],
+  ['lopdf', 'MIT'],
+  ['mozjpeg', 'BSD and IJG'],
+  ['oxipng', 'MIT'],
+  ['libwebp', 'BSD 3-Clause'],
+  ['rav1e', 'BSD 2-Clause'],
+  ['libheif', 'LGPL 3.0'],
+  ['resvg', 'Apache 2.0 or MIT'],
+  ['Liberation Fonts', 'SIL OFL 1.1'],
+  ['Noto Fonts', 'SIL OFL 1.1'],
+  ['U²-Net', 'Apache 2.0'],
+  ['tract', 'Apache 2.0 or MIT'],
+  ['Tauri', 'Apache 2.0 or MIT'],
+  ['Vue', 'MIT'],
+];
 </script>
 <template>
   <div class="settings scroll">
     <div class="wrap">
       <h1>Settings</h1>
       <div class="cols">
-        <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Sections"><button v-for="s in sections" :key="s" type="button" role="tab" :aria-selected="section === s" @click="section = s">{{ s }}</button></div>
+        <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Sections">
+          <button v-for="s in sections" :key="s" type="button" role="tab" :aria-selected="section === s" @click="section = s">
+            {{ s }}
+          </button>
+        </div>
         <div class="body" role="tabpanel" :aria-label="section">
           <template v-if="section === 'General'">
-            <div class="item"><div><h3>Appearance</h3><p>High contrast also follows your system’s forced colours.</p></div><SegmentedControl v-model="theme" label="Appearance" :options="[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }, { value: 'contrast', label: 'High contrast' }]" /></div>
-            <div class="item"><div><h3>Motion</h3><p>Reduces movement in panels and progress.</p></div><SegmentedControl v-model="motion" label="Motion" :options="[{ value: 'system', label: 'System' }, { value: 'reduced', label: 'Reduced' }, { value: 'full', label: 'Full' }]" /></div>
-            <div class="item"><div><h3>Paper measurements</h3></div><SegmentedControl v-model="units" label="Paper measurements" :options="[{ value: 'mm', label: 'mm' }, { value: 'cm', label: 'cm' }, { value: 'in', label: 'inches' }]" /></div>
-            <div class="item"><div><h3>Processing speed</h3><p>Eco runs one task at a time and keeps the computer cooler.</p></div><SegmentedControl v-model="resource" label="Processing speed" :options="[{ value: 'eco', label: 'Eco' }, { value: 'balanced', label: 'Balanced' }, { value: 'fast', label: 'Fast' }]" /></div>
-            <div class="item"><div><h3>When a file name is taken</h3><p>The starting choice for new batches.</p></div><select v-model="conflict" class="select pick" aria-label="When a file name is taken"><option value="number">Keep both</option><option value="skip">Skip the file</option><option value="ask">Ask me</option></select></div>
-            <div class="item"><div><h3>Name on new comments</h3><p>Written into PDFs you comment on. It’s never taken from your computer account.</p></div><input v-model="author" class="input pick" maxlength="60" aria-label="Name on new comments" @change="saveSettings({ author: author.trim() || 'Reviewer' })" /></div>
-            <div class="item"><div><h3>Language</h3><p>The interface is available in English. Documents can use any language.</p></div><span class="muted">English</span></div>
+            <div class="item">
+              <div>
+                <h3>Appearance</h3>
+                <p>High contrast also follows your system’s forced colours.</p>
+              </div>
+              <SegmentedControl
+                v-model="theme"
+                label="Appearance"
+                :options="[
+                  { value: 'system', label: 'System' },
+                  { value: 'light', label: 'Light' },
+                  { value: 'dark', label: 'Dark' },
+                  { value: 'contrast', label: 'High contrast' },
+                ]"
+              />
+            </div>
+            <div class="item">
+              <div>
+                <h3>Motion</h3>
+                <p>Reduces movement in panels and progress.</p>
+              </div>
+              <SegmentedControl
+                v-model="motion"
+                label="Motion"
+                :options="[
+                  { value: 'system', label: 'System' },
+                  { value: 'reduced', label: 'Reduced' },
+                  { value: 'full', label: 'Full' },
+                ]"
+              />
+            </div>
+            <div class="item">
+              <div><h3>Paper measurements</h3></div>
+              <SegmentedControl
+                v-model="units"
+                label="Paper measurements"
+                :options="[
+                  { value: 'mm', label: 'mm' },
+                  { value: 'cm', label: 'cm' },
+                  { value: 'in', label: 'inches' },
+                ]"
+              />
+            </div>
+            <div class="item">
+              <div>
+                <h3>Processing speed</h3>
+                <p>Eco runs one task at a time and keeps the computer cooler.</p>
+              </div>
+              <SegmentedControl
+                v-model="resource"
+                label="Processing speed"
+                :options="[
+                  { value: 'eco', label: 'Eco' },
+                  { value: 'balanced', label: 'Balanced' },
+                  { value: 'fast', label: 'Fast' },
+                ]"
+              />
+            </div>
+            <div class="item">
+              <div>
+                <h3>When a file name is taken</h3>
+                <p>The starting choice for new batches.</p>
+              </div>
+              <select v-model="conflict" class="select pick" aria-label="When a file name is taken">
+                <option value="number">Keep both</option>
+                <option value="skip">Skip the file</option>
+                <option value="ask">Ask me</option>
+              </select>
+            </div>
+            <div class="item">
+              <div>
+                <h3>Name on new comments</h3>
+                <p>Written into PDFs you comment on. It’s never taken from your computer account.</p>
+              </div>
+              <input
+                v-model="author"
+                class="input pick"
+                maxlength="60"
+                aria-label="Name on new comments"
+                @change="saveSettings({ author: author.trim() || 'Reviewer' })"
+              />
+            </div>
+            <div class="item">
+              <div>
+                <h3>Language</h3>
+                <p>The interface is available in English. Documents can use any language.</p>
+              </div>
+              <span class="muted">English</span>
+            </div>
           </template>
           <template v-else-if="section === 'Privacy'">
-            <div class="note good"><AppIcon name="shield" :size="18" />Your files are processed on this computer. There are no accounts, usage reports, advertisements or online services, and processing parts can’t open network connections where the system allows that to be enforced.</div>
-            <ToggleSwitch v-model="recents" label="Show recent files on Home" hint="Off by default. Turning this off deletes the list." />
-            <div class="item"><div><h3>Temporary files</h3><p>Previews and results waiting to be saved use {{ bytes(cache) }}. They’re deleted when the app closes.</p></div><button type="button" class="btn" @click="clear">Clear now</button></div>
-            <div class="item"><div><h3>Memory</h3><p>Closes idle helper processes. Unsaved edits are kept.</p></div><button type="button" class="btn" @click="release">Release memory</button></div>
+            <div class="note good">
+              <AppIcon name="shield" :size="18" />Your files are processed on this computer. There are no accounts, usage reports,
+              advertisements or online services, and processing parts can’t open network connections where the system allows that
+              to be enforced.
+            </div>
+            <ToggleSwitch
+              v-model="recents"
+              label="Show recent files on Home"
+              hint="Off by default. Turning this off deletes the list."
+            />
+            <div class="item">
+              <div>
+                <h3>Temporary files</h3>
+                <p>Previews and results waiting to be saved use {{ bytes(cache) }}. They’re deleted when the app closes.</p>
+              </div>
+              <button type="button" class="btn" @click="clear">Clear now</button>
+            </div>
+            <div class="item">
+              <div>
+                <h3>Memory</h3>
+                <p>Closes idle helper processes. Unsaved edits are kept.</p>
+              </div>
+              <button type="button" class="btn" @click="release">Release memory</button>
+            </div>
           </template>
           <template v-else-if="section === 'Shortcuts'">
             <p class="muted">Choose a shortcut, then press the new keys. Escape cancels.</p>
-            <div v-for="[id, c] in (Object.entries(commands) as [CommandName, readonly [string, string]][])" :key="id" class="key"><span class="grow">{{ c[0] }}</span><button v-if="settings.shortcuts[id]" type="button" class="link" @click="(() => { const n = { ...settings.shortcuts }; delete n[id]; void saveSettings({ shortcuts: n }); })()">Reset</button><button type="button" class="combo num" :class="{ on: taking === id }" :aria-label="`Change shortcut for ${c[0]}`" @click="taking = id" @keydown="take($event, id)" @blur="taking = null">{{ taking === id ? 'Press keys' : label(combo(id)) }}</button></div>
+            <div v-for="[id, c] in Object.entries(commands) as [CommandName, readonly [string, string]][]" :key="id" class="key">
+              <span class="grow">{{ c[0] }}</span
+              ><button
+                v-if="settings.shortcuts[id]"
+                type="button"
+                class="link"
+                @click="
+                  (() => {
+                    const n = { ...settings.shortcuts };
+                    delete n[id];
+                    void saveSettings({ shortcuts: n });
+                  })()
+                "
+              >
+                Reset</button
+              ><button
+                type="button"
+                class="combo num"
+                :class="{ on: taking === id }"
+                :aria-label="`Change shortcut for ${c[0]}`"
+                @click="taking = id"
+                @keydown="take($event, id)"
+                @blur="taking = null"
+              >
+                {{ taking === id ? 'Press keys' : label(combo(id)) }}
+              </button>
+            </div>
           </template>
           <template v-else-if="section === 'Components'">
             <p class="muted">Optional parts found on this computer. Nothing is downloaded by the app.</p>
-            <div v-for="p in parts" :key="p.name" class="item"><div><h3>{{ p.name }}</h3><p>{{ p.text }}</p></div><span class="badge" :class="p.ok ? 'good' : 'warn'">{{ p.ok ? 'Ready' : 'Not available' }}</span></div>
+            <div v-for="p in parts" :key="p.name" class="item">
+              <div>
+                <h3>{{ p.name }}</h3>
+                <p>{{ p.text }}</p>
+              </div>
+              <span class="badge" :class="p.ok ? 'good' : 'warn'">{{ p.ok ? 'Ready' : 'Not available' }}</span>
+            </div>
           </template>
           <template v-else>
-            <div class="about"><BrandMark :size="64" /><div><h2>FolioFern Studio</h2><p class="muted num">Version {{ capabilities?.version }}</p><p class="muted">Free PDF and image tools that work offline.</p></div></div>
+            <div class="about">
+              <BrandMark :size="64" />
+              <div>
+                <h2>FolioFern Studio</h2>
+                <p class="muted num">Version {{ capabilities?.version }}</p>
+                <p class="muted">Free PDF and image tools that work offline.</p>
+              </div>
+            </div>
             <p>© 2026 Golam Sorwar. Licensed under the Apache License 2.0.</p>
-            <h3>Built with</h3><dl><template v-for="[n, l] in credits" :key="n"><dt>{{ n }}</dt><dd>{{ l }}</dd></template></dl><p class="hint">Full notices are included with the application in THIRD_PARTY_NOTICES.</p>
+            <h3>Built with</h3>
+            <dl>
+              <template v-for="[n, l] in credits" :key="n"
+                ><dt>{{ n }}</dt>
+                <dd>{{ l }}</dd></template
+              >
+            </dl>
+            <p class="hint">Full notices are included with the application in THIRD_PARTY_NOTICES.</p>
           </template>
         </div>
       </div>
@@ -81,10 +331,107 @@ const credits = [['PDFium', 'BSD 3-Clause'], ['lopdf', 'MIT'], ['mozjpeg', 'BSD 
   </div>
 </template>
 <style scoped>
-.settings { height: 100%; padding: 28px clamp(20px, 3.5vw, 48px) 40px; } .wrap { max-width: 860px; margin: 0 auto; display: grid; gap: 22px; } .cols { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 36px; }
-.tabs { display: grid; gap: 2px; align-content: start; } .tabs button { text-align: left; min-height: 36px; padding: 0 12px; border-radius: var(--r); color: var(--muted); font-weight: 550; } .tabs button:hover { background: var(--panel); } .tabs [aria-selected='true'] { background: var(--tint); color: var(--tint-ink); }
-.body { display: grid; gap: 22px; align-content: start; } .item { display: flex; align-items: center; justify-content: space-between; gap: 24px; } .item p { color: var(--muted); font-size: 13px; max-width: 46ch; } .item > :last-child { flex: none; } .pick { width: 200px; }
-.body .seg { min-width: 200px; } .key { display: flex; align-items: center; gap: 12px; margin: -9px 0; min-height: 36px; } .combo { min-width: 120px; min-height: 30px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); font-size: 13px; } .combo.on { border-color: var(--action); background: var(--tint); }
-.about { display: flex; gap: 18px; align-items: center; } dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 24px; font-size: 13px; } dd { color: var(--muted); }
-@media (max-width: 1100px) { .cols { grid-template-columns: 1fr; gap: 18px; } .tabs { grid-auto-flow: column; justify-content: start; } }
+.settings {
+  height: 100%;
+  padding: 28px clamp(20px, 3.5vw, 48px) 40px;
+}
+.wrap {
+  max-width: 860px;
+  margin: 0 auto;
+  display: grid;
+  gap: 22px;
+}
+.cols {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 36px;
+}
+.tabs {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+.tabs button {
+  text-align: left;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--r);
+  color: var(--muted);
+  font-weight: 550;
+}
+.tabs button:hover {
+  background: var(--panel);
+}
+.tabs [aria-selected='true'] {
+  background: var(--tint);
+  color: var(--tint-ink);
+}
+.body {
+  display: grid;
+  gap: 22px;
+  align-content: start;
+}
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+.item p {
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 46ch;
+}
+.item > :last-child {
+  flex: none;
+}
+.pick {
+  width: 200px;
+}
+.body .seg {
+  min-width: 200px;
+}
+.key {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -9px 0;
+  min-height: 36px;
+}
+.combo {
+  min-width: 120px;
+  min-height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  font-size: 13px;
+}
+.combo.on {
+  border-color: var(--action);
+  background: var(--tint);
+}
+.about {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 24px;
+  font-size: 13px;
+}
+dd {
+  color: var(--muted);
+}
+@media (max-width: 1100px) {
+  .cols {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .tabs {
+    grid-auto-flow: column;
+    justify-content: start;
+  }
+}
 </style>

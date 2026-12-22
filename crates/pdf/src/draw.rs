@@ -1,60 +1,115 @@
 //! Building blocks for new page content: text, shapes, images and stamps.
-use crate::{doc::{add_named, name, Doc}, font::{Fonts, Style}, geom::Matrix};
+use crate::{
+    doc::{add_named, name, Doc},
+    font::{Fonts, Style},
+    geom::Matrix,
+};
 use ff_core::{Anchor, Area, FfError, NumberStyle, Point, Result, ShapeKind};
 use lopdf::{Dictionary, Object, ObjectId};
 use std::fmt::Write;
 
 pub fn rgb(c: &str) -> Result<String> {
     let c = ff_imaging::geometry::colour(c)?;
-    Ok(format!("{:.4} {:.4} {:.4}", c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0))
+    Ok(format!(
+        "{:.4} {:.4} {:.4}",
+        c[0] as f32 / 255.0,
+        c[1] as f32 / 255.0,
+        c[2] as f32 / 255.0
+    ))
 }
 
 /// Accumulates commands and the resources they name.
 #[derive(Default)]
-pub struct Canvas { pub ops: String, pub fonts: Dictionary, pub states: Dictionary, pub images: Dictionary }
+pub struct Canvas {
+    pub ops: String,
+    pub fonts: Dictionary,
+    pub states: Dictionary,
+    pub images: Dictionary,
+}
 
 impl Canvas {
     pub fn alpha(&mut self, a: f32) {
         if a < 0.999 {
             let a = Object::Real(a.clamp(0.0, 1.0) as f64);
-            let n = add_named(&mut self.states, "Gx", Object::Dictionary(Dictionary::from_iter([("ca", a.clone()), ("CA", a)])));
+            let n = add_named(
+                &mut self.states,
+                "Gx",
+                Object::Dictionary(Dictionary::from_iter([("ca", a.clone()), ("CA", a)])),
+            );
             let _ = writeln!(self.ops, "/{n} gs");
         }
     }
     /// One line with its baseline origin at the matrix origin.
-    pub fn line(&mut self, doc: &mut Doc, fonts: &mut Fonts, text: &str, style: Style, size: f64, colour: &str, m: Matrix) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(
+        &mut self,
+        doc: &mut Doc,
+        fonts: &mut Fonts,
+        text: &str,
+        style: Style,
+        size: f64,
+        colour: &str,
+        m: Matrix,
+    ) -> Result<()> {
         let glyphs = fonts.shape(text, style)?;
-        if glyphs.is_empty() { return Ok(()); }
+        if glyphs.is_empty() {
+            return Ok(());
+        }
         let _ = write!(self.ops, "BT {colour} rg {} Tm", m.ops());
         let (mut face, mut open, mut rise) = (usize::MAX, false, 0.0);
         for g in &glyphs {
             if g.face != face || (g.dy - rise).abs() > 0.5 {
-                if open { self.ops += "] TJ"; }
+                if open {
+                    self.ops += "] TJ";
+                }
                 if g.face != face {
                     let id = fonts.object(doc, g.face);
-                    let n = self.fonts.iter().find(|(_, v)| v.as_reference().is_ok_and(|r| r == id)).map(|(k, _)| String::from_utf8_lossy(k).into_owned())
+                    let n = self
+                        .fonts
+                        .iter()
+                        .find(|(_, v)| v.as_reference().is_ok_and(|r| r == id))
+                        .map(|(k, _)| String::from_utf8_lossy(k).into_owned())
                         .unwrap_or_else(|| add_named(&mut self.fonts, "Tx", id.into()));
                     let _ = write!(self.ops, " /{n} {size:.3} Tf");
                     face = g.face;
                 }
-                if (g.dy - rise).abs() > 0.5 { let _ = write!(self.ops, " {:.3} Ts", g.dy * size / 1000.0); rise = g.dy; }
+                if (g.dy - rise).abs() > 0.5 {
+                    let _ = write!(self.ops, " {:.3} Ts", g.dy * size / 1000.0);
+                    rise = g.dy;
+                }
                 self.ops += " [";
                 open = true;
             }
             let natural = fonts.natural(g);
-            if g.dx.abs() > 0.5 { let _ = write!(self.ops, "{:.1} ", -g.dx); }
+            if g.dx.abs() > 0.5 {
+                let _ = write!(self.ops, "{:.1} ", -g.dx);
+            }
             let _ = write!(self.ops, "<{:04X}>", g.cid);
             let after = natural + g.dx - g.advance;
-            if after.abs() > 0.5 { let _ = write!(self.ops, " {after:.1} "); }
+            if after.abs() > 0.5 {
+                let _ = write!(self.ops, " {after:.1} ");
+            }
         }
-        if open { self.ops += "] TJ"; }
-        if rise != 0.0 { self.ops += " 0 Ts"; }
+        if open {
+            self.ops += "] TJ";
+        }
+        if rise != 0.0 {
+            self.ops += " 0 Ts";
+        }
         self.ops += " ET\n";
         Ok(())
     }
     pub fn resources(&self) -> Dictionary {
         let mut r = Dictionary::new();
-        for (k, d) in [("Font", &self.fonts), ("ExtGState", &self.states), ("XObject", &self.images)] { if !d.is_empty() { r.set(k, d.clone()); } }
+        for (k, d) in [
+            ("Font", &self.fonts),
+            ("ExtGState", &self.states),
+            ("XObject", &self.images),
+        ] {
+            if !d.is_empty() {
+                r.set(k, d.clone());
+            }
+        }
         r
     }
     /// Paints onto a page through a form object, which keeps resource names separate.
@@ -66,7 +121,15 @@ impl Canvas {
     }
     pub fn form(self, doc: &mut Doc, bbox: [f64; 4]) -> ObjectId {
         let res = self.resources();
-        doc.add_stream(Dictionary::from_iter([("Type", name("XObject")), ("Subtype", name("Form")), ("BBox", crate::doc::rect(bbox)), ("Resources", Object::Dictionary(res))]), self.ops.into_bytes())
+        doc.add_stream(
+            Dictionary::from_iter([
+                ("Type", name("XObject")),
+                ("Subtype", name("Form")),
+                ("BBox", crate::doc::rect(bbox)),
+                ("Resources", Object::Dictionary(res)),
+            ]),
+            self.ops.into_bytes(),
+        )
     }
 }
 
@@ -76,8 +139,16 @@ pub fn wrap(fonts: &mut Fonts, text: &str, style: Style, size: f64, width: f64) 
     for para in text.split('\n') {
         let mut line = String::new();
         for word in para.split(' ') {
-            let cand = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if !line.is_empty() && fonts.width(&cand, style)? * size > width { out.push(std::mem::replace(&mut line, word.to_owned())); } else { line = cand; }
+            let cand = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && fonts.width(&cand, style)? * size > width {
+                out.push(std::mem::replace(&mut line, word.to_owned()));
+            } else {
+                line = cand;
+            }
         }
         out.push(line);
     }
@@ -86,26 +157,56 @@ pub fn wrap(fonts: &mut Fonts, text: &str, style: Style, size: f64, width: f64) 
 
 /// Adds wrapped text inside a display-space box. Overflow is reported, never cut.
 pub fn add_text(doc: &mut Doc, page: usize, a: &Area, text: &str, size: f64, colour: &str, bold: bool) -> Result<()> {
-    if text.trim().is_empty() { return Err(FfError::invalid("enter some text")); }
-    if !(1.0..=1000.0).contains(&size) { return Err(FfError::invalid("the text size is out of range")); }
+    if text.trim().is_empty() {
+        return Err(FfError::invalid("enter some text"));
+    }
+    if !(1.0..=1000.0).contains(&size) {
+        return Err(FfError::invalid("the text size is out of range"));
+    }
     let id = doc.page(page)?;
     let h = doc.geo(id)?.size().1;
     let (mut f, st, col) = (Fonts::default(), Style::bold(bold), rgb(colour)?);
     let mut c = Canvas::default();
     let lines = wrap(&mut f, text, st, size, a.w as f64)?;
     for (i, l) in lines.iter().enumerate() {
-        c.line(doc, &mut f, l, st, size, &col, Matrix::translate(a.x as f64, h - a.y as f64 - size * (0.9 + 1.2 * i as f64)))?;
+        c.line(
+            doc,
+            &mut f,
+            l,
+            st,
+            size,
+            &col,
+            Matrix::translate(a.x as f64, h - a.y as f64 - size * (0.9 + 1.2 * i as f64)),
+        )?;
     }
-    if lines.len() as f64 * size * 1.2 > a.h as f64 + size { doc.warn("text-overflow", "the text is taller than its box"); }
+    if lines.len() as f64 * size * 1.2 > a.h as f64 + size {
+        doc.warn("text-overflow", "the text is taller than its box");
+    }
     f.finish(doc)?;
     c.place(doc, id, false)
 }
 
-pub struct Stamp<'a> { pub text: &'a str, pub position: Anchor, pub size: f64, pub margin: f64, pub colour: &'a str, pub opacity: f32, pub angle: f64, pub tile: bool, pub start: i64, pub style: NumberStyle, pub digits: usize }
+pub struct Stamp<'a> {
+    pub text: &'a str,
+    pub position: Anchor,
+    pub size: f64,
+    pub margin: f64,
+    pub colour: &'a str,
+    pub opacity: f32,
+    pub angle: f64,
+    pub tile: bool,
+    pub start: i64,
+    pub style: NumberStyle,
+    pub digits: usize,
+}
 
 pub fn stamp(doc: &mut Doc, pages: &[usize], s: &Stamp) -> Result<()> {
-    if s.text.trim().is_empty() { return Err(FfError::invalid("enter the text to stamp")); }
-    if !(1.0..=1000.0).contains(&s.size) { return Err(FfError::invalid("the text size is out of range")); }
+    if s.text.trim().is_empty() {
+        return Err(FfError::invalid("enter the text to stamp"));
+    }
+    if !(1.0..=1000.0).contains(&s.size) {
+        return Err(FfError::invalid("the text size is out of range"));
+    }
     let ids = doc.page_ids();
     let (total, col, mut f) = (pages.len(), rgb(s.colour)?, Fonts::default());
     let number = |n: i64| match s.style {
@@ -117,23 +218,57 @@ pub fn stamp(doc: &mut Doc, pages: &[usize], s: &Stamp) -> Result<()> {
         let id = *ids.get(p).ok_or_else(|| FfError::invalid("that page does not exist"))?;
         let (w, h) = doc.geo(id)?.size();
         let n = number(s.start + i as i64);
-        let t = s.text.replace("{page}", &n).replace("{bates}", &n).replace("{total}", &(s.start - 1 + total as i64).max(total as i64).to_string());
+        let t = s
+            .text
+            .replace("{page}", &n)
+            .replace("{bates}", &n)
+            .replace("{total}", &(s.start - 1 + total as i64).max(total as i64).to_string());
         let mut c = Canvas::default();
         c.alpha(s.opacity);
         let tw = f.width(&t, Style::default())? * s.size;
         let rot = Matrix::rotate(s.angle);
-        let mut at = |doc: &mut Doc, c: &mut Canvas, cx: f64, cy: f64| c.line(doc, &mut f, &t, Style::default(), s.size, &col, Matrix::translate(-tw / 2.0, -s.size * 0.35).then(rot).then(Matrix::translate(cx, cy)));
+        let mut at = |doc: &mut Doc, c: &mut Canvas, cx: f64, cy: f64| {
+            c.line(
+                doc,
+                &mut f,
+                &t,
+                Style::default(),
+                s.size,
+                &col,
+                Matrix::translate(-tw / 2.0, -s.size * 0.35)
+                    .then(rot)
+                    .then(Matrix::translate(cx, cy)),
+            )
+        };
         if s.tile {
             let (sx, sy) = ((tw + s.size * 3.0).max(20.0), (s.size * 4.0).max(20.0));
-            if (w / sx) * (h / sy) > 4000.0 { return Err(FfError::invalid("the repeated text is too small")); }
+            if (w / sx) * (h / sy) > 4000.0 {
+                return Err(FfError::invalid("the repeated text is too small"));
+            }
             let (mut y, mut row) = (sy / 2.0, 0);
-            while y < h + sy { let mut x = if row % 2 == 0 { 0.0 } else { sx / 2.0 }; while x < w + sx { at(doc, &mut c, x, y)?; x += sx; } y += sy; row += 1; }
+            while y < h + sy {
+                let mut x = if row % 2 == 0 { 0.0 } else { sx / 2.0 };
+                while x < w + sx {
+                    at(doc, &mut c, x, y)?;
+                    x += sx;
+                }
+                y += sy;
+                row += 1;
+            }
         } else {
             use Anchor::*;
             let (l, r) = (s.margin + tw / 2.0, w - s.margin - tw / 2.0);
             let (b, t) = (s.margin + s.size / 2.0, h - s.margin - s.size / 2.0);
-            let x = match s.position { TopLeft | Left | BottomLeft => l, TopRight | Right | BottomRight => r, _ => w / 2.0 };
-            let y = match s.position { TopLeft | Top | TopRight => t, BottomLeft | Bottom | BottomRight => b, _ => h / 2.0 };
+            let x = match s.position {
+                TopLeft | Left | BottomLeft => l,
+                TopRight | Right | BottomRight => r,
+                _ => w / 2.0,
+            };
+            let y = match s.position {
+                TopLeft | Top | TopRight => t,
+                BottomLeft | Bottom | BottomRight => b,
+                _ => h / 2.0,
+            };
             at(doc, &mut c, x, y)?;
         }
         c.place(doc, id, false)?;
@@ -142,22 +277,51 @@ pub fn stamp(doc: &mut Doc, pages: &[usize], s: &Stamp) -> Result<()> {
 }
 
 pub fn path(kind: ShapeKind, p: &[(f64, f64)], breaks: &[usize], width: f64) -> Result<String> {
-    if p.len() < 2 { return Err(FfError::invalid("draw a longer shape")); }
+    if p.len() < 2 {
+        return Err(FfError::invalid("draw a longer shape"));
+    }
     let ((x0, y0), (x1, y1)) = (p[0], p[1]);
     let mut s = String::new();
     match kind {
-        ShapeKind::Rectangle => { let _ = write!(s, "{:.2} {:.2} {:.2} {:.2} re", x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()); }
+        ShapeKind::Rectangle => {
+            let _ = write!(
+                s,
+                "{:.2} {:.2} {:.2} {:.2} re",
+                x0.min(x1),
+                y0.min(y1),
+                (x1 - x0).abs(),
+                (y1 - y0).abs()
+            );
+        }
         ShapeKind::Ellipse => {
-            let (cx, cy, rx, ry) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0).abs() / 2.0, (y1 - y0).abs() / 2.0);
+            let (cx, cy, rx, ry) = (
+                (x0 + x1) / 2.0,
+                (y0 + y1) / 2.0,
+                (x1 - x0).abs() / 2.0,
+                (y1 - y0).abs() / 2.0,
+            );
             let (kx, ky) = (rx * 0.5523, ry * 0.5523);
             let _ = write!(s, "{:.2} {cy:.2} m {:.2} {:.2} {:.2} {:.2} {cx:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {cy:.2} c {:.2} {:.2} {:.2} {:.2} {cx:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {cy:.2} c h",
                 cx + rx, cx + rx, cy + ky, cx + kx, cy + ry, cy + ry, cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cx - rx, cy - ky, cx - kx, cy - ry, cy - ry, cx + kx, cy - ry, cx + rx, cy - ky, cx + rx);
         }
         _ => {
-            for (i, (x, y)) in p.iter().enumerate() { let _ = write!(s, "{x:.2} {y:.2} {} ", if i == 0 || breaks.contains(&i) { "m" } else { "l" }); }
+            for (i, (x, y)) in p.iter().enumerate() {
+                let _ = write!(
+                    s,
+                    "{x:.2} {y:.2} {} ",
+                    if i == 0 || breaks.contains(&i) { "m" } else { "l" }
+                );
+            }
             if kind == ShapeKind::Arrow {
                 let (a, l) = ((y1 - y0).atan2(x1 - x0), (width * 4.0).max(8.0));
-                for d in [2.6f64, -2.6] { let _ = write!(s, "{x1:.2} {y1:.2} m {:.2} {:.2} l ", x1 + l * (a + d).cos(), y1 + l * (a + d).sin()); }
+                for d in [2.6f64, -2.6] {
+                    let _ = write!(
+                        s,
+                        "{x1:.2} {y1:.2} m {:.2} {:.2} l ",
+                        x1 + l * (a + d).cos(),
+                        y1 + l * (a + d).sin()
+                    );
+                }
             }
         }
     }
@@ -165,8 +329,20 @@ pub fn path(kind: ShapeKind, p: &[(f64, f64)], breaks: &[usize], width: f64) -> 
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn add_shape(doc: &mut Doc, page: usize, kind: ShapeKind, points: &[Point], breaks: &[usize], stroke: &str, width: f64, fill: Option<&str>, opacity: f32) -> Result<()> {
-    if !(0.1..=200.0).contains(&width) { return Err(FfError::invalid("the line width is out of range")); }
+pub fn add_shape(
+    doc: &mut Doc,
+    page: usize,
+    kind: ShapeKind,
+    points: &[Point],
+    breaks: &[usize],
+    stroke: &str,
+    width: f64,
+    fill: Option<&str>,
+    opacity: f32,
+) -> Result<()> {
+    if !(0.1..=200.0).contains(&width) {
+        return Err(FfError::invalid("the line width is out of range"));
+    }
     let id = doc.page(page)?;
     let h = doc.geo(id)?.size().1;
     let p: Vec<_> = points.iter().map(|p| (p.x as f64, h - p.y as f64)).collect();
@@ -174,7 +350,13 @@ pub fn add_shape(doc: &mut Doc, page: usize, kind: ShapeKind, points: &[Point], 
     c.alpha(opacity);
     let body = path(kind, &p, breaks, width)?;
     let closed = matches!(kind, ShapeKind::Rectangle | ShapeKind::Ellipse);
-    let paint = match fill { Some(f) if closed => { let _ = writeln!(c.ops, "{} rg", rgb(f)?); "B" } _ => "S" };
+    let paint = match fill {
+        Some(f) if closed => {
+            let _ = writeln!(c.ops, "{} rg", rgb(f)?);
+            "B"
+        }
+        _ => "S",
+    };
     let _ = write!(c.ops, "{} RG {width:.2} w 1 J 1 j {body} {paint}", rgb(stroke)?);
     c.place(doc, id, false)
 }
@@ -185,9 +367,14 @@ pub fn add_image(doc: &mut Doc, page: usize, a: &Area, bytes: &[u8], opacity: f3
     let id = doc.page(page)?;
     let ph = doc.geo(id)?.size().1;
     let k = (a.w as f64 / w as f64).min(a.h as f64 / h as f64);
-    if !(k.is_finite() && k > 0.0) { return Err(FfError::invalid("the image area is empty")); }
+    if !(k.is_finite() && k > 0.0) {
+        return Err(FfError::invalid("the image area is empty"));
+    }
     let (dw, dh) = (w as f64 * k, h as f64 * k);
-    let (x, y) = (a.x as f64 + (a.w as f64 - dw) / 2.0, ph - a.y as f64 - (a.h as f64 + dh) / 2.0);
+    let (x, y) = (
+        a.x as f64 + (a.w as f64 - dw) / 2.0,
+        ph - a.y as f64 - (a.h as f64 + dh) / 2.0,
+    );
     let mut c = Canvas::default();
     c.alpha(opacity);
     let n = add_named(&mut c.images, "Im", xo.into());

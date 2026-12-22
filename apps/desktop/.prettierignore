@@ -1,0 +1,4 @@
+dist
+src/bindings
+src-tauri
+pnpm-lock.yaml

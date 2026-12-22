@@ -27,4 +27,9 @@ pub trait Shell: Send + Sync {
 }
 
 /// Fixed locations chosen by the application, not by the interface.
-pub struct Places { pub worker: PathBuf, pub config: PathBuf, pub cache: PathBuf, pub version: String }
+pub struct Places {
+    pub worker: PathBuf,
+    pub config: PathBuf,
+    pub cache: PathBuf,
+    pub version: String,
+}

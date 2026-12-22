@@ -23,7 +23,12 @@ pub enum FfError {
     #[error("the document permissions do not allow this change")]
     PermissionDenied,
     #[error("the smallest result at {width} x {height} is {smallest_bytes} bytes; the limit is {max_bytes}")]
-    SizeUnreachable { max_bytes: u64, smallest_bytes: u64, width: u32, height: u32 },
+    SizeUnreachable {
+        max_bytes: u64,
+        smallest_bytes: u64,
+        width: u32,
+        height: u32,
+    },
     #[error("not enough free disk space")]
     DiskFull,
     #[error("the input changed after it was opened")]
@@ -76,6 +81,8 @@ impl From<std::io::Error> for FfError {
         {
             return Self::DiskFull;
         }
-        Self::Io { detail: e.kind().to_string() }
+        Self::Io {
+            detail: e.kind().to_string(),
+        }
     }
 }

@@ -2,60 +2,128 @@
 use crate::names::numbered;
 use ff_core::{recipe::Conflict, FfError, Result};
 use sha2::{Digest, Sha256};
-use std::{fs::{self, File, OpenOptions}, io::{Read, Write}, path::{Path, PathBuf}, time::SystemTime};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 /// Detects a file that was edited or swapped after the user opened it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Identity { pub len: u64, modified: Option<SystemTime>, unique: (u64, u64) }
+pub struct Identity {
+    pub len: u64,
+    modified: Option<SystemTime>,
+    unique: (u64, u64),
+}
 impl Identity {
     pub fn of(p: &Path) -> Result<Self> {
         let m = fs::metadata(p)?;
-        if !m.is_file() { return Err(FfError::unsupported("not a regular file")); }
+        if !m.is_file() {
+            return Err(FfError::unsupported("not a regular file"));
+        }
         #[cfg(unix)]
-        let unique = { use std::os::unix::fs::MetadataExt; (m.dev(), m.ino()) };
+        let unique = {
+            use std::os::unix::fs::MetadataExt;
+            (m.dev(), m.ino())
+        };
         #[cfg(not(unix))]
         let unique = (0, 0);
-        Ok(Self { len: m.len(), modified: m.modified().ok(), unique })
+        Ok(Self {
+            len: m.len(),
+            modified: m.modified().ok(),
+            unique,
+        })
     }
-    pub fn check(&self, p: &Path) -> Result<()> { if Self::of(p).ok().as_ref() == Some(self) { Ok(()) } else { Err(FfError::InputChanged) } }
+    pub fn check(&self, p: &Path) -> Result<()> {
+        if Self::of(p).ok().as_ref() == Some(self) {
+            Ok(())
+        } else {
+            Err(FfError::InputChanged)
+        }
+    }
     /// Whether both describe one physical file, including through links.
-    pub fn same_file(&self, o: &Self) -> bool { self.unique != (0, 0) && self.unique == o.unique }
+    pub fn same_file(&self, o: &Self) -> bool {
+        self.unique != (0, 0) && self.unique == o.unique
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Outcome { Saved(PathBuf), Skipped }
+pub enum Outcome {
+    Saved(PathBuf),
+    Skipped,
+}
 
 fn digest(mut f: File) -> Result<([u8; 32], u64)> {
     let (mut h, mut n, mut buf) = (Sha256::new(), 0, vec![0u8; 1 << 18]);
-    loop { let k = f.read(&mut buf)?; if k == 0 { return Ok((h.finalize().into(), n)); } h.update(&buf[..k]); n += k as u64; }
+    loop {
+        let k = f.read(&mut buf)?;
+        if k == 0 {
+            return Ok((h.finalize().into(), n));
+        }
+        h.update(&buf[..k]);
+        n += k as u64;
+    }
 }
 
 /// Owned temporary file, removed unless it was renamed into place.
 struct Staged(PathBuf);
-impl Drop for Staged { fn drop(&mut self) { let _ = fs::remove_file(&self.0); } }
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 
 /// Copies a finished result next to its destination, verifies it, then moves it into place.
 /// `sources` are the inputs of the job; they are only ever replaced when `Replace` was chosen and they are unchanged.
-pub fn publish(result: &Path, dir: &Path, name: &str, conflict: Conflict, sources: &[(PathBuf, Identity)]) -> Result<Outcome> {
+pub fn publish(
+    result: &Path,
+    dir: &Path,
+    name: &str,
+    conflict: Conflict,
+    sources: &[(PathBuf, Identity)],
+) -> Result<Outcome> {
     let want = dir.join(name);
-    if want.parent() != Some(dir) || name.is_empty() { return Err(FfError::invalid("the output name must be a plain file name")); }
-    if conflict == Conflict::Skip && want.symlink_metadata().is_ok() { return Ok(Outcome::Skipped); }
-    if conflict == Conflict::Ask && want.symlink_metadata().is_ok() { return Err(FfError::DestinationExists); }
+    if want.parent() != Some(dir) || name.is_empty() {
+        return Err(FfError::invalid("the output name must be a plain file name"));
+    }
+    if conflict == Conflict::Skip && want.symlink_metadata().is_ok() {
+        return Ok(Outcome::Skipped);
+    }
+    if conflict == Conflict::Ask && want.symlink_metadata().is_ok() {
+        return Err(FfError::DestinationExists);
+    }
     let staged = Staged(dir.join(format!(".{:032x}.tmp", rand::random::<u128>())));
     let mut out = OpenOptions::new().write(true).create_new(true).open(&staged.0)?;
     let mut input = File::open(result)?;
     let (mut h, mut n, mut buf) = (Sha256::new(), 0u64, vec![0u8; 1 << 18]);
-    loop { let k = input.read(&mut buf)?; if k == 0 { break; } out.write_all(&buf[..k])?; h.update(&buf[..k]); n += k as u64; }
-    if n == 0 { return Err(FfError::verify("the result is empty")); }
+    loop {
+        let k = input.read(&mut buf)?;
+        if k == 0 {
+            break;
+        }
+        out.write_all(&buf[..k])?;
+        h.update(&buf[..k]);
+        n += k as u64;
+    }
+    if n == 0 {
+        return Err(FfError::verify("the result is empty"));
+    }
     out.sync_all()?;
     drop(out);
     let expect: [u8; 32] = h.finalize().into();
-    if digest(File::open(&staged.0)?)? != (expect, n) { return Err(FfError::verify("the saved bytes differ from the result")); }
-    for (p, id) in sources { id.check(p)?; }
+    if digest(File::open(&staged.0)?)? != (expect, n) {
+        return Err(FfError::verify("the saved bytes differ from the result"));
+    }
+    for (p, id) in sources {
+        id.check(p)?;
+    }
 
     if conflict == Conflict::Replace {
         if let Ok(m) = want.symlink_metadata() {
-            if !m.is_file() { return Err(FfError::invalid("only a regular file can be replaced")); }
+            if !m.is_file() {
+                return Err(FfError::invalid("only a regular file can be replaced"));
+            }
             let _ = fs::set_permissions(&staged.0, m.permissions());
         }
         fs::rename(&staged.0, &want)?;
@@ -63,35 +131,69 @@ pub fn publish(result: &Path, dir: &Path, name: &str, conflict: Conflict, source
         return Ok(Outcome::Saved(want));
     }
     for k in 1..100_000 {
-        let target = if k == 1 { want.clone() } else { dir.join(numbered(name, k)) };
+        let target = if k == 1 {
+            want.clone()
+        } else {
+            dir.join(numbered(name, k))
+        };
         match move_new(&staged.0, &target) {
-            Ok(()) => { sync_dir(dir); return Ok(Outcome::Saved(target)); }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match conflict { Conflict::Skip => return Ok(Outcome::Skipped), Conflict::Ask => return Err(FfError::DestinationExists), _ => {} },
+            Ok(()) => {
+                sync_dir(dir);
+                return Ok(Outcome::Saved(target));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match conflict {
+                Conflict::Skip => return Ok(Outcome::Skipped),
+                Conflict::Ask => return Err(FfError::DestinationExists),
+                _ => {}
+            },
             Err(e) => return Err(e.into()),
         }
     }
     Err(FfError::DestinationExists)
 }
 
-fn sync_dir(_dir: &Path) { #[cfg(unix)] if let Ok(d) = File::open(_dir) { let _ = d.sync_all(); } }
+fn sync_dir(_dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = File::open(_dir) {
+        let _ = d.sync_all();
+    }
+}
 
 /// Atomic rename that never overwrites.
 #[cfg(unix)]
 fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let c = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+    };
     let (a, b) = (c(from)?, c(to)?);
     // SAFETY: both paths are valid NUL-terminated strings that outlive the call.
     #[cfg(target_os = "linux")]
-    let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } as i32;
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            a.as_ptr(),
+            libc::AT_FDCWD,
+            b.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    } as i32;
     #[cfg(target_os = "macos")]
     let r = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let r = { let _ = (a, b); return link_new(from, to); };
-    if r == 0 { return Ok(()); }
+    let r = {
+        let _ = (a, b);
+        return link_new(from, to);
+    };
+    if r == 0 {
+        return Ok(());
+    }
     let e = std::io::Error::last_os_error();
     // Some network and removable file systems lack exclusive rename.
-    if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) { return link_new(from, to); }
+    if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) {
+        return link_new(from, to);
+    }
     Err(e)
 }
 #[cfg(unix)]
@@ -100,7 +202,12 @@ fn link_new(from: &Path, to: &Path) -> std::io::Result<()> {
         Ok(()) => fs::remove_file(from),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
         // Last resort without links: reserve the name exclusively, then rename over our own empty file.
-        Err(_) => { OpenOptions::new().write(true).create_new(true).open(to)?; fs::rename(from, to).inspect_err(|_| { let _ = fs::remove_file(to); }) }
+        Err(_) => {
+            OpenOptions::new().write(true).create_new(true).open(to)?;
+            fs::rename(from, to).inspect_err(|_| {
+                let _ = fs::remove_file(to);
+            })
+        }
     }
 }
 #[cfg(windows)]
@@ -109,13 +216,31 @@ fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     let w = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
     let (a, b) = (w(from), w(to));
     // SAFETY: both buffers are NUL-terminated and outlive the call. Without REPLACE_EXISTING an existing target fails.
-    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(a.as_ptr(), b.as_ptr(), windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    if unsafe {
+        windows_sys::Win32::Storage::FileSystem::MoveFileExW(
+            a.as_ptr(),
+            b.as_ptr(),
+            windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH,
+        )
+    } != 0
+    {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn names(d: &Path) -> Vec<String> { let mut v: Vec<_> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); v.sort(); v }
+    fn names(d: &Path) -> Vec<String> {
+        let mut v: Vec<_> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    }
 
     #[test]
     fn collisions_replacement_and_cleanup() {
@@ -142,15 +267,30 @@ mod tests {
         fs::write(&input, b"one").unwrap();
         let id = Identity::of(&input).unwrap();
         fs::write(&input, b"changed").unwrap();
-        assert_eq!(publish(&src, t.path(), "o", Conflict::Number, &[(input, id)]), Err(FfError::InputChanged));
+        assert_eq!(
+            publish(&src, t.path(), "o", Conflict::Number, &[(input, id)]),
+            Err(FfError::InputChanged)
+        );
         assert_eq!(names(t.path()), ["in", "r"]);
     }
     #[test]
     fn simultaneous_saves_never_overwrite() {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
-        std::thread::scope(|s| for i in 0..12 { s.spawn(move || { let r = d.join(format!("r{i}")); fs::write(&r, [i as u8 + 1]).unwrap(); publish(&r, d, "x.bin", Conflict::Number, &[]).unwrap(); }); });
-        let mut all: Vec<u8> = names(d).iter().filter(|n| n.starts_with('x')).map(|n| fs::read(d.join(n)).unwrap()[0]).collect();
+        std::thread::scope(|s| {
+            for i in 0..12 {
+                s.spawn(move || {
+                    let r = d.join(format!("r{i}"));
+                    fs::write(&r, [i as u8 + 1]).unwrap();
+                    publish(&r, d, "x.bin", Conflict::Number, &[]).unwrap();
+                });
+            }
+        });
+        let mut all: Vec<u8> = names(d)
+            .iter()
+            .filter(|n| n.starts_with('x'))
+            .map(|n| fs::read(d.join(n)).unwrap()[0])
+            .collect();
         all.sort();
         assert_eq!(all, (1..=12).collect::<Vec<u8>>());
     }

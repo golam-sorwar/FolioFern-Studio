@@ -1,25 +1,54 @@
 //! Messages between the broker and its workers. Everything travels over standard input and
 //! output, so file names and passwords never appear on a command line.
-use crate::{FfError, Operation, OutputFacts, PageContent, PageDifference, SearchHit, Secret, Inspection, Warning};
+use crate::{FfError, Inspection, Operation, OutputFacts, PageContent, PageDifference, SearchHit, Secret, Warning};
 use serde::{Deserialize, Serialize};
-use std::{io::{Read, Write}, path::PathBuf};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct Input { pub path: PathBuf, pub name: String, #[serde(default)] pub password: Secret }
+pub struct Input {
+    pub path: PathBuf,
+    pub name: String,
+    #[serde(default)]
+    pub password: Secret,
+}
 
 /// One unit of heavy work, run by a process of its own.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Work { pub inputs: Vec<Input>, pub steps: Vec<Operation>, pub out: PathBuf }
+pub struct Work {
+    pub inputs: Vec<Input>,
+    pub steps: Vec<Operation>,
+    pub out: PathBuf,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Produced { pub file: PathBuf, pub part: String, pub ext: String, pub page: Option<usize>, pub facts: OutputFacts }
+pub struct Produced {
+    pub file: PathBuf,
+    pub part: String,
+    pub ext: String,
+    pub page: Option<usize>,
+    pub facts: OutputFacts,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Report { Progress { phase: String, done: u32, total: Option<u32> }, Done(Vec<Produced>), Failed(FfError) }
+pub enum Report {
+    Progress {
+        phase: String,
+        done: u32,
+        total: Option<u32>,
+    },
+    Done(Vec<Produced>),
+    Failed(FfError),
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Edit { pub op: Operation, pub extras: Vec<Input> }
+pub struct Edit {
+    pub op: Operation,
+    pub extras: Vec<Input>,
+}
 
 /// Requests to the long-lived viewing worker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,22 +56,68 @@ pub struct Edit { pub op: Operation, pub extras: Vec<Input> }
 pub enum Ask {
     Capabilities,
     /// Facts about a file, without keeping it open.
-    Inspect { input: Input },
-    Thumb { input: Input, max: u32 },
+    Inspect {
+        input: Input,
+    },
+    Thumb {
+        input: Input,
+        max: u32,
+    },
     /// Opens a document and replays the first `at` edits.
-    Open { id: String, input: Input, edits: Vec<Edit>, at: usize },
-    Close { id: String },
-    Edit { id: String, edit: Edit },
-    Goto { id: String, at: usize },
-    Page { id: String, page: usize },
-    Tile { id: String, page: usize, scale: f32, x: u32, y: u32, w: u32, h: u32 },
-    Search { id: String, text: String, case: bool, whole: bool },
+    Open {
+        id: String,
+        input: Input,
+        edits: Vec<Edit>,
+        at: usize,
+    },
+    Close {
+        id: String,
+    },
+    Edit {
+        id: String,
+        edit: Edit,
+    },
+    Goto {
+        id: String,
+        at: usize,
+    },
+    Page {
+        id: String,
+        page: usize,
+    },
+    Tile {
+        id: String,
+        page: usize,
+        scale: f32,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    },
+    Search {
+        id: String,
+        text: String,
+        case: bool,
+        whole: bool,
+    },
     /// Renders image steps on a reduced copy.
-    Preview { id: String, steps: Vec<Operation>, max: u32 },
-    Compare { left: Input, right: Input },
-    Check { input: Input },
+    Preview {
+        id: String,
+        steps: Vec<Operation>,
+        max: u32,
+    },
+    Compare {
+        left: Input,
+        right: Input,
+    },
+    Check {
+        input: Input,
+    },
     /// Writes the current state to a private file.
-    Save { id: String, to: PathBuf },
+    Save {
+        id: String,
+        to: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,13 +125,21 @@ pub enum Ask {
 pub enum Answer {
     Done,
     Capabilities(crate::Capabilities),
-    Info { info: Inspection, warnings: Vec<Warning> },
+    Info {
+        info: Inspection,
+        warnings: Vec<Warning>,
+    },
     Page(PageContent),
     Hits(Vec<SearchHit>),
     Differences(Vec<PageDifference>),
     Checked(crate::DocumentCheck),
     /// RGBA pixels follow. `full` is the true result size for previews.
-    Pixels { width: u32, height: u32, full: (u32, u32), warnings: Vec<Warning> },
+    Pixels {
+        width: u32,
+        height: u32,
+        full: (u32, u32),
+        warnings: Vec<Warning>,
+    },
     Failed(FfError),
 }
 
@@ -73,10 +156,23 @@ pub fn send(w: &mut impl Write, json: &impl Serialize, data: &[u8]) -> std::io::
 pub fn receive<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> std::io::Result<(T, Vec<u8>)> {
     let mut n = [0u8; 8];
     r.read_exact(&mut n)?;
-    let (j, d) = (u32::from_le_bytes([n[0], n[1], n[2], n[3]]), u32::from_le_bytes([n[4], n[5], n[6], n[7]]));
-    if j > 64 << 20 || d > LIMIT { return Err(std::io::ErrorKind::InvalidData.into()); }
+    let (j, d) = (
+        u32::from_le_bytes([n[0], n[1], n[2], n[3]]),
+        u32::from_le_bytes([n[4], n[5], n[6], n[7]]),
+    );
+    if j > 64 << 20 || d > LIMIT {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     // Grow with the data that actually arrives rather than trusting the announced length.
-    let mut take = |n: u32| -> std::io::Result<Vec<u8>> { let mut v = vec![]; r.by_ref().take(n as u64).read_to_end(&mut v)?; if v.len() == n as usize { Ok(v) } else { Err(std::io::ErrorKind::UnexpectedEof.into()) } };
+    let mut take = |n: u32| -> std::io::Result<Vec<u8>> {
+        let mut v = vec![];
+        r.by_ref().take(n as u64).read_to_end(&mut v)?;
+        if v.len() == n as usize {
+            Ok(v)
+        } else {
+            Err(std::io::ErrorKind::UnexpectedEof.into())
+        }
+    };
     let json = take(j)?;
     let data = take(d)?;
     Ok((serde_json::from_slice(&json)?, data))

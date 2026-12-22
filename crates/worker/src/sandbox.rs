@@ -9,10 +9,19 @@ pub fn enter(limit_memory: bool) {
     // SAFETY: plain system calls with valid arguments; failures leave the process less limited but working.
     unsafe {
         libc::setpgid(0, 0);
-        let core = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let core = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         libc::setrlimit(libc::RLIMIT_CORE, &core);
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
-        if limit_memory { let a = libc::rlimit { rlim_cur: ADDRESS_SPACE, rlim_max: ADDRESS_SPACE }; libc::setrlimit(libc::RLIMIT_AS, &a); }
+        if limit_memory {
+            let a = libc::rlimit {
+                rlim_cur: ADDRESS_SPACE,
+                rlim_max: ADDRESS_SPACE,
+            };
+            libc::setrlimit(libc::RLIMIT_AS, &a);
+        }
         libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
         no_network();
     }
@@ -35,7 +44,10 @@ unsafe fn no_network() {
         f(RET, 0, 0, DENY),
         f(RET, 0, 0, ALLOW),
     ];
-    let prog = libc::sock_fprog { len: p.len() as u16, filter: p.as_mut_ptr() };
+    let prog = libc::sock_fprog {
+        len: p.len() as u16,
+        filter: p.as_mut_ptr(),
+    };
     libc::prctl(libc::PR_SET_SECCOMP, 2, &prog as *const _, 0, 0);
 }
 
@@ -45,7 +57,10 @@ pub fn enter(_limit_memory: bool) {
     // SAFETY: plain system calls with valid arguments.
     unsafe {
         libc::setpgid(0, 0);
-        let core = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let core = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         libc::setrlimit(libc::RLIMIT_CORE, &core);
     }
 }
@@ -59,10 +74,18 @@ mod tests {
     fn network_is_denied_but_files_work() {
         std::thread::spawn(|| {
             // Seccomp applies to this thread only, so other tests are unaffected.
-            unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); super::no_network(); }
-            assert_eq!(std::net::TcpStream::connect("127.0.0.1:9").unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+            unsafe {
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                super::no_network();
+            }
+            assert_eq!(
+                std::net::TcpStream::connect("127.0.0.1:9").unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
             assert!(std::net::UdpSocket::bind("0.0.0.0:0").is_err());
             assert!(std::os::unix::net::UnixStream::pair().is_ok() && std::fs::read("/proc/self/stat").is_ok());
-        }).join().unwrap();
+        })
+        .join()
+        .unwrap();
     }
 }

@@ -75,26 +75,49 @@ pub struct TextRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct Word { pub text: String, pub area: Area, pub line: u32 }
+pub struct Word {
+    pub text: String,
+    pub area: Area,
+    pub line: u32,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct ImageObject { pub index: usize, pub area: Area, pub width: u32, pub height: u32, pub shared: bool }
+pub struct ImageObject {
+    pub index: usize,
+    pub area: Area,
+    pub width: u32,
+    pub height: u32,
+    pub shared: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AnnotationInfo {
-    pub page: usize, pub index: usize, pub kind: String, pub area: Area, pub contents: String, pub author: String,
+    pub page: usize,
+    pub index: usize,
+    pub kind: String,
+    pub area: Area,
+    pub contents: String,
+    pub author: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct FormField {
-    pub name: String, pub label: String, pub kind: Option<FieldKind>, pub type_name: String, pub value: String,
-    pub options: Vec<String>, pub page: Option<usize>, pub area: Area, pub required: bool, pub read_only: bool,
+    pub name: String,
+    pub label: String,
+    pub kind: Option<FieldKind>,
+    pub type_name: String,
+    pub value: String,
+    pub options: Vec<String>,
+    pub page: Option<usize>,
+    pub area: Area,
+    pub required: bool,
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
@@ -111,21 +134,39 @@ pub struct PageContent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct SearchHit { pub page: usize, pub areas: Vec<Area>, pub context: String }
+pub struct SearchHit {
+    pub page: usize,
+    pub areas: Vec<Area>,
+    pub context: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct PageDifference { pub left: Option<usize>, pub right: Option<usize>, pub regions: Vec<Area>, pub added: Vec<String>, pub removed: Vec<String> }
+pub struct PageDifference {
+    pub left: Option<usize>,
+    pub right: Option<usize>,
+    pub regions: Vec<Area>,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(export)]
-pub enum Inspection { Image(ImageInfo), Pdf(PdfInfo), Document { format: String } }
+pub enum Inspection {
+    Image(ImageInfo),
+    Pdf(PdfInfo),
+    Document { format: String },
+}
 
 impl Inspection {
     pub fn kind(&self) -> Kind {
-        match self { Self::Image(_) => Kind::Image, Self::Pdf(_) => Kind::Pdf, Self::Document { .. } => Kind::Document }
+        match self {
+            Self::Image(_) => Kind::Image,
+            Self::Pdf(_) => Kind::Pdf,
+            Self::Document { .. } => Kind::Document,
+        }
     }
 }
 
@@ -134,26 +175,49 @@ impl Inspection {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct OpenedFile {
-    pub handle: String, pub revision: String, pub name: String, pub bytes: u64,
-    pub info: Option<Inspection>, pub error: Option<FfError>,
+    pub handle: String,
+    pub revision: String,
+    pub name: String,
+    pub bytes: u64,
+    pub info: Option<Inspection>,
+    pub error: Option<FfError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub enum JobState { Queued, Running, Paused, Verifying, Committing, Completed, Failed, Cancelled }
+pub enum JobState {
+    Queued,
+    Running,
+    Paused,
+    Verifying,
+    Committing,
+    Completed,
+    Failed,
+    Cancelled,
+}
 impl JobState {
-    pub fn finished(self) -> bool { matches!(self, Self::Completed | Self::Failed | Self::Cancelled) }
+    pub fn finished(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
-pub enum Resource { Eco, #[default] Balanced, Fast }
+pub enum Resource {
+    Eco,
+    #[default]
+    Balanced,
+    Fast,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct JobInput { pub handle: String, pub revision: String }
+pub struct JobInput {
+    pub handle: String,
+    pub revision: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -206,41 +270,76 @@ pub struct OutputFacts {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct Warning { pub code: String, pub detail: String }
+pub struct Warning {
+    pub code: String,
+    pub detail: String,
+}
 impl Warning {
-    pub fn new(code: &str, detail: impl Into<String>) -> Self { Self { code: code.into(), detail: detail.into() } }
+    pub fn new(code: &str, detail: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            detail: detail.into(),
+        }
+    }
 }
 
 /// A committed file. `handle` allows Open and Reveal without exposing a path.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct OutputFile { pub handle: String, pub name: String, pub saved: bool, pub facts: OutputFacts }
+pub struct OutputFile {
+    pub handle: String,
+    pub name: String,
+    pub saved: bool,
+    pub facts: OutputFacts,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct JobItem {
-    pub name: String, pub input_bytes: u64, pub state: JobState, pub phase: String,
-    pub done: u32, pub total: Option<u32>, pub outputs: Vec<OutputFile>, pub error: Option<FfError>,
+    pub name: String,
+    pub input_bytes: u64,
+    pub state: JobState,
+    pub phase: String,
+    pub done: u32,
+    pub total: Option<u32>,
+    pub outputs: Vec<OutputFile>,
+    pub error: Option<FfError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct JobEvent { pub job: String, #[ts(type = "number")] pub sequence: u64, pub index: usize, pub item: JobItem, pub state: JobState }
+pub struct JobEvent {
+    pub job: String,
+    #[ts(type = "number")]
+    pub sequence: u64,
+    pub index: usize,
+    pub item: JobItem,
+    pub state: JobState,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct JobSnapshot { pub job: String, pub state: JobState, pub items: Vec<JobItem> }
+pub struct JobSnapshot {
+    pub job: String,
+    pub state: JobState,
+    pub items: Vec<JobItem>,
+}
 
 /// What the interface knows about an open document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Session {
-    pub session: String, pub name: String, pub bytes: u64, pub info: Inspection,
+    pub session: String,
+    pub name: String,
+    pub bytes: u64,
+    pub info: Inspection,
     /// Increases with every edit, undo and redo; views use it to drop stale tiles.
     pub version: u32,
-    pub undo: Option<String>, pub redo: Option<String>, pub dirty: bool,
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+    pub dirty: bool,
     pub warnings: Vec<Warning>,
 }
 
@@ -249,10 +348,16 @@ pub struct Session {
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct Capabilities {
-    pub pdf: bool, pub office: bool, pub ocr_languages: Vec<String>, pub heic: bool,
+    pub pdf: bool,
+    pub office: bool,
+    pub ocr_languages: Vec<String>,
+    pub heic: bool,
     /// The local subject separation model, and an independent PDF/A validator.
-    pub background: bool, pub archive_check: bool,
-    pub encoders: Vec<ImageFormat>, pub version: String, pub platform: String,
+    pub background: bool,
+    pub archive_check: bool,
+    pub encoders: Vec<ImageFormat>,
+    pub version: String,
+    pub platform: String,
 }
 
 pub const DEFAULT_POLICY: MetadataPolicy = MetadataPolicy::Preserve;
@@ -272,10 +377,14 @@ pub enum Integrity {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SignatureInfo {
-    pub signer: String, pub issuer: String, pub self_signed: bool,
+    pub signer: String,
+    pub issuer: String,
+    pub self_signed: bool,
     /// Claimed by the signer's computer, as `2026-01-31 09:30 UTC`.
     pub signed_at: Option<String>,
-    pub valid_until: Option<String>, pub in_date: bool, pub reason: String,
+    pub valid_until: Option<String>,
+    pub in_date: bool,
+    pub reason: String,
     pub integrity: Integrity,
     /// Content was added to the file after this signature.
     pub later_changes: bool,
@@ -284,15 +393,33 @@ pub struct SignatureInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub enum CheckArea { Reading, Printing, Privacy }
+pub enum CheckArea {
+    Reading,
+    Printing,
+    Privacy,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub enum Level { Good, Info, Warning, Problem }
+pub enum Level {
+    Good,
+    Info,
+    Warning,
+    Problem,
+}
 /// One automatic observation. Pages count from zero; none means the whole document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct Finding { pub area: CheckArea, pub level: Level, pub code: String, pub detail: String, pub pages: Vec<usize> }
+pub struct Finding {
+    pub area: CheckArea,
+    pub level: Level,
+    pub code: String,
+    pub detail: String,
+    pub pages: Vec<usize>,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct DocumentCheck { pub findings: Vec<Finding>, pub signatures: Vec<SignatureInfo> }
+pub struct DocumentCheck {
+    pub findings: Vec<Finding>,
+    pub signatures: Vec<SignatureInfo>,
+}

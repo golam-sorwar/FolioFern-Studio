@@ -1,8 +1,17 @@
 //! Collecting input files from selections and folders.
-use std::{cmp::Ordering, collections::HashSet, fs, path::{Path, PathBuf}};
+use std::{
+    cmp::Ordering,
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
-pub const IMAGES: [&str; 14] = ["jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp", "gif", "ico", "svg", "jfif"];
-pub const DOCUMENTS: [&str; 15] = ["docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp", "html", "htm", "md", "txt"];
+pub const IMAGES: [&str; 14] = [
+    "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp", "gif", "ico", "svg", "jfif",
+];
+pub const DOCUMENTS: [&str; 15] = [
+    "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp", "html", "htm", "md", "txt",
+];
 const MOST: usize = 20_000;
 
 /// Orders `page2` before `page10`.
@@ -14,12 +23,27 @@ pub fn natural(a: &str, b: &str) -> Ordering {
             (None, _) => return Ordering::Less,
             (_, None) => return Ordering::Greater,
             (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
-                let take = |i: &mut std::iter::Peekable<std::str::Chars>| { let mut s = String::new(); while let Some(c) = i.next_if(char::is_ascii_digit) { s.push(c); } s.trim_start_matches('0').to_owned() };
+                let take = |i: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = i.next_if(char::is_ascii_digit) {
+                        s.push(c);
+                    }
+                    s.trim_start_matches('0').to_owned()
+                };
                 let (m, n) = (take(&mut x), take(&mut y));
                 let o = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
-                if o != Ordering::Equal { return o; }
+                if o != Ordering::Equal {
+                    return o;
+                }
             }
-            (Some(p), Some(q)) => { let o = p.to_lowercase().cmp(q.to_lowercase()); if o != Ordering::Equal { return o; } x.next(); y.next(); }
+            (Some(p), Some(q)) => {
+                let o = p.to_lowercase().cmp(q.to_lowercase());
+                if o != Ordering::Equal {
+                    return o;
+                }
+                x.next();
+                y.next();
+            }
         }
     }
 }
@@ -28,7 +52,10 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 pub const CERTIFICATES: [&str; 2] = ["p12", "pfx"];
 
 pub fn supported(p: &Path) -> bool {
-    let e = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let e = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
     e == "pdf" || IMAGES.contains(&e.as_str()) || DOCUMENTS.contains(&e.as_str())
 }
 
@@ -37,13 +64,25 @@ pub fn collect(root: &Path, recursive: bool) -> Vec<PathBuf> {
     let (mut out, mut seen, mut todo) = (vec![], HashSet::new(), vec![root.to_path_buf()]);
     while let Some(d) = todo.pop() {
         let Ok(real) = fs::canonicalize(&d) else { continue };
-        if !seen.insert(real) { continue; }
+        if !seen.insert(real) {
+            continue;
+        }
         for e in fs::read_dir(&d).into_iter().flatten().flatten() {
             let p = e.path();
-            if e.file_name().to_string_lossy().starts_with('.') { continue; }
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let Ok(m) = fs::metadata(&p) else { continue };
-            if m.is_dir() { if recursive { todo.push(p); } } else if m.is_file() && supported(&p) { out.push(p); }
-            if out.len() >= MOST { return out; }
+            if m.is_dir() {
+                if recursive {
+                    todo.push(p);
+                }
+            } else if m.is_file() && supported(&p) {
+                out.push(p);
+            }
+            if out.len() >= MOST {
+                return out;
+            }
         }
     }
     out.sort_by(|a, b| natural(&a.to_string_lossy(), &b.to_string_lossy()));

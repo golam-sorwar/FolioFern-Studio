@@ -7,12 +7,24 @@ use std::io::Cursor;
 fn photo(w: u32, h: u32) -> RgbImage {
     RgbImage::from_fn(w, h, |x, y| {
         let n = ((x.wrapping_mul(7919) ^ y.wrapping_mul(104729)) % 23) as u8;
-        Rgb([(x * 200 / w) as u8 + n, (y * 200 / h) as u8 + n, ((x + y) * 180 / (w + h)) as u8 + n])
+        Rgb([
+            (x * 200 / w) as u8 + n,
+            (y * 200 / h) as u8 + n,
+            ((x + y) * 180 / (w + h)) as u8 + n,
+        ])
     })
 }
 fn noise(w: u32, h: u32) -> RgbImage {
     let mut s = 0x2545F491u32;
-    RgbImage::from_fn(w, h, |_, _| { let mut n = || { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s as u8 }; Rgb([n(), n(), n()]) })
+    RgbImage::from_fn(w, h, |_, _| {
+        let mut n = || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s as u8
+        };
+        Rgb([n(), n(), n()])
+    })
 }
 fn save(img: impl Into<DynamicImage>, f: image::ImageFormat) -> Vec<u8> {
     let mut c = Cursor::new(vec![]);
@@ -23,10 +35,30 @@ fn with_exif(jpg: Vec<u8>, orientation: u16) -> Vec<u8> {
     use exif::{experimental::Writer, Field, In, Rational, Tag, Value};
     use img_parts::ImageEXIF;
     let f = [
-        Field { tag: Tag::Orientation, ifd_num: In::PRIMARY, value: Value::Short(vec![orientation]) },
-        Field { tag: Tag::Make, ifd_num: In::PRIMARY, value: Value::Ascii(vec![b"SynthCam".to_vec()]) },
-        Field { tag: Tag::Artist, ifd_num: In::PRIMARY, value: Value::Ascii(vec![b"Test Author".to_vec()]) },
-        Field { tag: Tag::GPSLatitude, ifd_num: In::PRIMARY, value: Value::Rational(vec![Rational { num: 53, denom: 1 }, Rational { num: 20, denom: 1 }, Rational { num: 0, denom: 1 }]) },
+        Field {
+            tag: Tag::Orientation,
+            ifd_num: In::PRIMARY,
+            value: Value::Short(vec![orientation]),
+        },
+        Field {
+            tag: Tag::Make,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"SynthCam".to_vec()]),
+        },
+        Field {
+            tag: Tag::Artist,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"Test Author".to_vec()]),
+        },
+        Field {
+            tag: Tag::GPSLatitude,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![
+                Rational { num: 53, denom: 1 },
+                Rational { num: 20, denom: 1 },
+                Rational { num: 0, denom: 1 },
+            ]),
+        },
     ];
     let mut w = Writer::new();
     f.iter().for_each(|x| w.push_field(x));
@@ -36,25 +68,41 @@ fn with_exif(jpg: Vec<u8>, orientation: u16) -> Vec<u8> {
     j.set_exif(Some(c.into_inner().into()));
     j.encoder().bytes().to_vec()
 }
-fn steps(json: &str) -> Vec<Operation> { serde_json::from_str(json).unwrap() }
+fn steps(json: &str) -> Vec<Operation> {
+    serde_json::from_str(json).unwrap()
+}
 fn run(src: &[u8], json: &str) -> Result<Encoded> {
     let ops = steps(json);
     let mut p = decode(src, None)?;
     let (enc, rest) = ops.split_last().unwrap();
-    for o in rest { apply(&mut p, o)?; }
+    for o in rest {
+        apply(&mut p, o)?;
+    }
     solve::encode(p, src, enc, &|| false)
 }
-fn size(e: &Encoded) -> (u32, u32) { let p = decode(&e.bytes, None).unwrap(); p.size() }
+fn size(e: &Encoded) -> (u32, u32) {
+    let p = decode(&e.bytes, None).unwrap();
+    p.size()
+}
 const NO_BRAND: [&str; 4] = ["foliofern", "folio fern", "sorwar", "img_parts"];
-fn unbranded(b: &[u8]) { let t = String::from_utf8_lossy(b).to_lowercase(); for n in NO_BRAND { assert!(!t.contains(n), "{n}"); } }
+fn unbranded(b: &[u8]) {
+    let t = String::from_utf8_lossy(b).to_lowercase();
+    for n in NO_BRAND {
+        assert!(!t.contains(n), "{n}");
+    }
+}
 
 #[test]
 fn id_photo_flow() {
     let src = with_exif(save(photo(4032, 3024), image::ImageFormat::Jpeg), 1);
     assert!(decode::inspect(&src, "a.jpg").unwrap().has_gps);
-    let e = run(&src, r##"[{"op":"orient","mode":"auto"},{"op":"resize","width":600,"height":600,"mode":"cover"},
+    let e = run(
+        &src,
+        r##"[{"op":"orient","mode":"auto"},{"op":"resize","width":600,"height":600,"mode":"cover"},
         {"op":"metadata","policy":"remove-personal","colour":"srgb"},
-        {"op":"encode","format":"jpeg","maxBytes":199999,"minQuality":75}]"##).unwrap();
+        {"op":"encode","format":"jpeg","maxBytes":199999,"minQuality":75}]"##,
+    )
+    .unwrap();
     assert_eq!(size(&e), (600, 600));
     assert!(e.bytes.len() <= 199_999 && e.facts.quality.unwrap() >= 75);
     let i = decode::inspect(&e.bytes, "a.jpg").unwrap();
@@ -64,7 +112,14 @@ fn id_photo_flow() {
 
 #[test]
 fn specification_geometry() {
-    let plan = |m: &str| ff_imaging::geometry::plan(4032, 3024, &steps(&format!(r#"[{{"op":"resize","width":600,"height":600,"mode":"{m}"}}]"#))[0]).unwrap();
+    let plan = |m: &str| {
+        ff_imaging::geometry::plan(
+            4032,
+            3024,
+            &steps(&format!(r#"[{{"op":"resize","width":600,"height":600,"mode":"{m}"}}]"#))[0],
+        )
+        .unwrap()
+    };
     assert_eq!(plan("fit").canvas, (600, 450));
     let p = plan("pad");
     assert_eq!((p.scaled, p.canvas, p.offset), ((600, 450), (600, 600), (0, 75)));
@@ -74,38 +129,79 @@ fn specification_geometry() {
 
 #[test]
 fn all_orientations_become_upright() {
-    let base = RgbImage::from_fn(64, 32, |x, y| match (x < 32, y < 16) { (true, true) => Rgb([255, 0, 0]), (false, true) => Rgb([0, 255, 0]), (true, false) => Rgb([0, 0, 255]), _ => Rgb([255, 255, 255]) });
+    let base = RgbImage::from_fn(64, 32, |x, y| match (x < 32, y < 16) {
+        (true, true) => Rgb([255, 0, 0]),
+        (false, true) => Rgb([0, 255, 0]),
+        (true, false) => Rgb([0, 0, 255]),
+        _ => Rgb([255, 255, 255]),
+    });
     let up = DynamicImage::ImageRgb8(base);
     for o in 1..=8u16 {
         // The stored pixels are the inverse transform of the upright picture.
-        let stored = match o { 1 => up.clone(), 2 => up.fliph(), 3 => up.rotate180(), 4 => up.flipv(), 5 => up.fliph().rotate270(), 6 => up.rotate270(), 7 => up.fliph().rotate90(), _ => up.rotate90() };
+        let stored = match o {
+            1 => up.clone(),
+            2 => up.fliph(),
+            3 => up.rotate180(),
+            4 => up.flipv(),
+            5 => up.fliph().rotate270(),
+            6 => up.rotate270(),
+            7 => up.fliph().rotate90(),
+            _ => up.rotate90(),
+        };
         let src = with_exif(save(stored, image::ImageFormat::Jpeg), o);
         let i = decode::inspect(&src, "x.jpg").unwrap();
         assert_eq!((i.width, i.height), (64, 32), "orientation {o}");
-        let e = run(&src, r#"[{"op":"orient","mode":"auto"},{"op":"encode","format":"png"}]"#).unwrap();
+        let e = run(
+            &src,
+            r#"[{"op":"orient","mode":"auto"},{"op":"encode","format":"png"}]"#,
+        )
+        .unwrap();
         let p = decode(&e.bytes, None).unwrap();
         assert_eq!((p.size(), p.orientation), ((64, 32), 1));
         let px = p.image().to_rgb8();
-        assert!(px.get_pixel(4, 4)[0] > 200 && px.get_pixel(4, 4)[1] < 60, "orientation {o}");
-        assert!(px.get_pixel(60, 4)[1] > 200 && px.get_pixel(60, 4)[0] < 60, "orientation {o}");
-        assert!(px.get_pixel(4, 28)[2] > 200 && px.get_pixel(4, 28)[0] < 60, "orientation {o}");
+        assert!(
+            px.get_pixel(4, 4)[0] > 200 && px.get_pixel(4, 4)[1] < 60,
+            "orientation {o}"
+        );
+        assert!(
+            px.get_pixel(60, 4)[1] > 200 && px.get_pixel(60, 4)[0] < 60,
+            "orientation {o}"
+        );
+        assert!(
+            px.get_pixel(4, 28)[2] > 200 && px.get_pixel(4, 28)[0] < 60,
+            "orientation {o}"
+        );
     }
 }
 
 #[test]
 fn lossless_keeps_every_pixel() {
-    for (f, n, ext) in [(image::ImageFormat::Jpeg, "jpeg", "jpg"), (image::ImageFormat::Png, "png", "png"), (image::ImageFormat::WebP, "webp", "webp")] {
+    for (f, n, ext) in [
+        (image::ImageFormat::Jpeg, "jpeg", "jpg"),
+        (image::ImageFormat::Png, "png", "png"),
+        (image::ImageFormat::WebP, "webp", "webp"),
+    ] {
         let src = save(photo(400, 300), f);
         let e = run(&src, &format!(r#"[{{"op":"encode","format":"{n}","lossless":true}}]"#)).unwrap();
         assert_eq!(e.ext, ext);
         assert!(e.bytes.len() <= src.len(), "{n}: {} > {}", e.bytes.len(), src.len());
-        assert_eq!(decode(&src, None).unwrap().image(), decode(&e.bytes, None).unwrap().image(), "{n}");
+        assert_eq!(
+            decode(&src, None).unwrap().image(),
+            decode(&e.bytes, None).unwrap().image(),
+            "{n}"
+        );
         // A second pass finds nothing smaller and returns the same file.
-        let again = run(&e.bytes, &format!(r#"[{{"op":"encode","format":"{n}","lossless":true}}]"#)).unwrap();
+        let again = run(
+            &e.bytes,
+            &format!(r#"[{{"op":"encode","format":"{n}","lossless":true}}]"#),
+        )
+        .unwrap();
         assert!(again.bytes.len() <= e.bytes.len());
     }
     // Colour hidden under transparent pixels survives lossless WebP and PNG.
-    let img = RgbaImage::from_fn(32, 32, |x, y| Rgba([x as u8 * 8, y as u8 * 8, 77, if x < 16 { 0 } else { 255 }]));
+    let img = RgbaImage::from_fn(32, 32, |x, y| {
+        Rgba([x as u8 * 8, y as u8 * 8, 77, if x < 16 { 0 } else { 255 }])
+    });
     let src = save(img.clone(), image::ImageFormat::Png);
     for n in ["png", "webp"] {
         let e = run(&src, &format!(r#"[{{"op":"encode","format":"{n}","lossless":true}}]"#)).unwrap();
@@ -116,27 +212,57 @@ fn lossless_keeps_every_pixel() {
 #[test]
 fn lossless_jpeg_removes_gps_but_keeps_rotation() {
     let src = with_exif(save(photo(300, 200), image::ImageFormat::Jpeg), 6);
-    let e = run(&src, r#"[{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","lossless":true}]"#).unwrap();
+    let e = run(
+        &src,
+        r#"[{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","lossless":true}]"#,
+    )
+    .unwrap();
     let i = decode::inspect(&e.bytes, "x.jpg").unwrap();
     assert_eq!((i.width, i.height, i.orientation, i.has_gps), (200, 300, 6, false));
     assert!(!String::from_utf8_lossy(&e.bytes).contains("SynthCam"));
     let kept = run(&src, r#"[{"op":"encode","format":"jpeg","lossless":true}]"#).unwrap();
-    assert!(String::from_utf8_lossy(&kept.bytes).contains("Test Author"), "source authorship is preserved by default");
+    assert!(
+        String::from_utf8_lossy(&kept.bytes).contains("Test Author"),
+        "source authorship is preserved by default"
+    );
 }
 
 #[test]
 fn byte_limits_are_strict() {
     let src = save(noise(800, 800), image::ImageFormat::Png);
     for (f, max) in [("jpeg", 199_999), ("webp", 260_000)] {
-        let e = run(&src, &format!(r#"[{{"op":"encode","format":"{f}","maxBytes":{max},"minQuality":10}}]"#)).unwrap();
-        assert!(e.bytes.len() <= max && e.bytes.len() > max * 7 / 10, "{f} {}", e.bytes.len());
+        let e = run(
+            &src,
+            &format!(r#"[{{"op":"encode","format":"{f}","maxBytes":{max},"minQuality":10}}]"#),
+        )
+        .unwrap();
+        assert!(
+            e.bytes.len() <= max && e.bytes.len() > max * 7 / 10,
+            "{f} {}",
+            e.bytes.len()
+        );
         assert_eq!(size(&e), (800, 800));
     }
-    match run(&src, r#"[{"op":"encode","format":"jpeg","maxBytes":20000,"minQuality":75}]"#).err().unwrap() {
-        FfError::SizeUnreachable { max_bytes: 20000, smallest_bytes, width: 800, height: 800 } => assert!(smallest_bytes > 20000),
+    match run(
+        &src,
+        r#"[{"op":"encode","format":"jpeg","maxBytes":20000,"minQuality":75}]"#,
+    )
+    .err()
+    .unwrap()
+    {
+        FfError::SizeUnreachable {
+            max_bytes: 20000,
+            smallest_bytes,
+            width: 800,
+            height: 800,
+        } => assert!(smallest_bytes > 20000),
         e => panic!("{e:?}"),
     }
-    let e = run(&src, r#"[{"op":"encode","format":"jpeg","maxBytes":20000,"minQuality":75,"allowResize":true}]"#).unwrap();
+    let e = run(
+        &src,
+        r#"[{"op":"encode","format":"jpeg","maxBytes":20000,"minQuality":75,"allowResize":true}]"#,
+    )
+    .unwrap();
     assert!(e.bytes.len() <= 20_000 && size(&e).0 < 800);
     assert!(e.facts.warnings.iter().any(|w| w.code == "dimensions-reduced"));
 }
@@ -148,7 +274,11 @@ fn already_small_file_is_returned_unchanged() {
     assert!(e.facts.unchanged && e.bytes == src);
     // A privacy policy must not take that shortcut.
     let tagged = with_exif(src, 1);
-    let e = run(&tagged, r#"[{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","maxBytes":500000}]"#).unwrap();
+    let e = run(
+        &tagged,
+        r#"[{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","maxBytes":500000}]"#,
+    )
+    .unwrap();
     assert!(!e.facts.unchanged && !decode::inspect(&e.bytes, "").unwrap().has_gps);
 }
 
@@ -156,19 +286,32 @@ fn already_small_file_is_returned_unchanged() {
 fn alpha_depth_and_density() {
     let img = RgbaImage::from_fn(100, 100, |x, _| Rgba([255, 0, 0, if x < 50 { 0 } else { 255 }]));
     let src = save(img, image::ImageFormat::Png);
-    let e = run(&src, r##"[{"op":"encode","format":"jpeg","background":"#00ff00","quality":95}]"##).unwrap();
+    let e = run(
+        &src,
+        r##"[{"op":"encode","format":"jpeg","background":"#00ff00","quality":95}]"##,
+    )
+    .unwrap();
     assert!(e.facts.warnings.iter().any(|w| w.code == "alpha-flattened"));
     let p = decode(&e.bytes, None).unwrap().image().to_rgb8();
     assert!(p.get_pixel(5, 50)[1] > 240 && p.get_pixel(95, 50)[0] > 240);
     // No dark fringe where opaque meets transparent.
-    let e = run(&src, r#"[{"op":"resize","width":33,"height":33},{"op":"density","ppi":300},{"op":"encode","format":"png"}]"#).unwrap();
+    let e = run(
+        &src,
+        r#"[{"op":"resize","width":33,"height":33},{"op":"density","ppi":300},{"op":"encode","format":"png"}]"#,
+    )
+    .unwrap();
     let r = decode(&e.bytes, None).unwrap();
     assert!((r.ppi.unwrap() - 300.0).abs() < 0.1);
     assert!(r.image().to_rgba8().pixels().filter(|p| p[3] > 0).all(|p| p[0] > 250));
 
-    let deep: image::ImageBuffer<Rgb<u16>, Vec<u16>> = image::ImageBuffer::from_fn(64, 64, |x, y| Rgb([(x * 1021) as u16, (y * 1021) as u16, 12345]));
+    let deep: image::ImageBuffer<Rgb<u16>, Vec<u16>> =
+        image::ImageBuffer::from_fn(64, 64, |x, y| Rgb([(x * 1021) as u16, (y * 1021) as u16, 12345]));
     let src = save(DynamicImage::ImageRgb16(deep), image::ImageFormat::Png);
-    let e = run(&src, r#"[{"op":"flip","axis":"horizontal"},{"op":"encode","format":"png"}]"#).unwrap();
+    let e = run(
+        &src,
+        r#"[{"op":"flip","axis":"horizontal"},{"op":"encode","format":"png"}]"#,
+    )
+    .unwrap();
     assert_eq!(decode::inspect(&e.bytes, "").unwrap().bit_depth, 16);
     let e = run(&src, r#"[{"op":"encode","format":"jpeg"}]"#).unwrap();
     assert!(e.facts.warnings.iter().any(|w| w.code == "depth-reduced"));
@@ -179,11 +322,23 @@ fn animation_is_kept_or_reported() {
     let mut src = vec![];
     {
         let mut e = image::codecs::gif::GifEncoder::new(&mut src);
-        for i in 0..5u8 { e.encode_frame(image::Frame::from_parts(RgbaImage::from_pixel(80, 60, Rgba([i * 50, 0, 0, 255])), 0, 0, image::Delay::from_numer_denom_ms(120, 1))).unwrap(); }
+        for i in 0..5u8 {
+            e.encode_frame(image::Frame::from_parts(
+                RgbaImage::from_pixel(80, 60, Rgba([i * 50, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(120, 1),
+            ))
+            .unwrap();
+        }
     }
     assert_eq!(decode::inspect(&src, "a.gif").unwrap().frames, 5);
     for f in ["gif", "png", "webp"] {
-        let e = run(&src, &format!(r#"[{{"op":"resize","width":40}},{{"op":"encode","format":"{f}"}}]"#)).unwrap();
+        let e = run(
+            &src,
+            &format!(r#"[{{"op":"resize","width":40}},{{"op":"encode","format":"{f}"}}]"#),
+        )
+        .unwrap();
         let p = decode(&e.bytes, None).unwrap();
         assert_eq!((p.frames.len(), p.size()), (5, (40, 30)), "{f}");
         assert_eq!(p.frames[1].delay_ms, 120, "{f}");
@@ -195,19 +350,40 @@ fn animation_is_kept_or_reported() {
 #[test]
 fn hostile_inputs_fail_cleanly() {
     let src = save(photo(100, 80), image::ImageFormat::Jpeg);
-    for n in [0, 1, 3, 20, 200, src.len() / 3] { let _ = decode(&src[..n], None); }
-    assert!(matches!(decode(b"not an image at all", None), Err(FfError::UnsupportedFormat { .. })));
+    for n in [0, 1, 3, 20, 200, src.len() / 3] {
+        let _ = decode(&src[..n], None);
+    }
+    assert!(matches!(
+        decode(b"not an image at all", None),
+        Err(FfError::UnsupportedFormat { .. })
+    ));
     // A PNG header claiming 60000 x 60000 is refused before allocation.
     let mut png = save(photo(8, 8), image::ImageFormat::Png);
     png[16..20].copy_from_slice(&60_000u32.to_be_bytes());
     png[20..24].copy_from_slice(&60_000u32.to_be_bytes());
-    let crc = { let mut c = 0xFFFF_FFFFu32; for b in &png[12..29] { c ^= *b as u32; for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }; } } !c };
+    let crc = {
+        let mut c = 0xFFFF_FFFFu32;
+        for b in &png[12..29] {
+            c ^= *b as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+        }
+        !c
+    };
     png[29..33].copy_from_slice(&crc.to_be_bytes());
-    assert!(matches!(decode(&png, None), Err(FfError::MemoryBudget { .. })), "{:?}", decode(&png, None).err());
+    assert!(
+        matches!(decode(&png, None), Err(FfError::MemoryBudget { .. })),
+        "{:?}",
+        decode(&png, None).err()
+    );
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="50" height="50"><script>x</script><image xlink:href="file:///etc/passwd" width="9" height="9"/><rect width="50" height="50" fill="red"/></svg>"#;
     let p = decode(svg, Some(200)).unwrap();
     assert_eq!(p.size(), (200, 200));
-    assert!(p.warnings.iter().any(|w| w.code == "scripts-ignored") && p.warnings.iter().any(|w| w.code == "external-blocked"));
+    assert!(
+        p.warnings.iter().any(|w| w.code == "scripts-ignored")
+            && p.warnings.iter().any(|w| w.code == "external-blocked")
+    );
 }
 
 #[test]
@@ -217,17 +393,39 @@ fn edits_overlay_and_obscure() {
         {"op":"text-overlay","text":"Copy","x":0.5,"y":0.5,"size":0.2,"colour":"#ff0000","bold":true},
         {"op":"obscure","areas":[{"x":0,"y":0,"w":50,"h":50}],"mode":"opaque"},{"op":"encode","format":"png"}]"##).unwrap();
     let p = decode(&e.bytes, None).unwrap().image().to_rgb8();
-    assert!(p.enumerate_pixels().filter(|(x, y, _)| *x < 50 && *y < 50).all(|(_, _, p)| p.0 == [0, 0, 0]));
-    assert!(p.pixels().filter(|p| p[0] > 230 && p[1] < 40 && p[2] < 40).count() > 100, "text is painted");
-    let neutral = run(&src, r#"[{"op":"adjust","settings":{}},{"op":"encode","format":"png"}]"#).unwrap();
-    assert_eq!(decode(&neutral.bytes, None).unwrap().image(), decode(&src, None).unwrap().image());
+    assert!(p
+        .enumerate_pixels()
+        .filter(|(x, y, _)| *x < 50 && *y < 50)
+        .all(|(_, _, p)| p.0 == [0, 0, 0]));
+    assert!(
+        p.pixels().filter(|p| p[0] > 230 && p[1] < 40 && p[2] < 40).count() > 100,
+        "text is painted"
+    );
+    let neutral = run(
+        &src,
+        r#"[{"op":"adjust","settings":{}},{"op":"encode","format":"png"}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        decode(&neutral.bytes, None).unwrap().image(),
+        decode(&src, None).unwrap().image()
+    );
 }
 
 #[test]
 fn cancellation_and_cmyk() {
     let src = save(noise(200, 200), image::ImageFormat::Png);
     let p = decode(&src, None).unwrap();
-    assert_eq!(solve::encode(p, &src, &steps(r#"[{"op":"encode","format":"jpeg","maxBytes":5000}]"#)[0], &|| true).err(), Some(FfError::Cancelled));
+    assert_eq!(
+        solve::encode(
+            p,
+            &src,
+            &steps(r#"[{"op":"encode","format":"jpeg","maxBytes":5000}]"#)[0],
+            &|| true
+        )
+        .err(),
+        Some(FfError::Cancelled)
+    );
     let mut c = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_CMYK);
     c.set_size(16, 16);
     c.set_quality(100.0);
@@ -245,7 +443,14 @@ fn heic_input() {
     let dir = tempfile::tempdir().unwrap();
     let (png, heic) = (dir.path().join("a.png"), dir.path().join("a.heic"));
     std::fs::write(&png, save(photo(640, 480), image::ImageFormat::Png)).unwrap();
-    let ok = std::process::Command::new("heif-enc").arg("-q").arg("90").arg(&png).arg("-o").arg(&heic).output().is_ok_and(|o| o.status.success());
+    let ok = std::process::Command::new("heif-enc")
+        .arg("-q")
+        .arg("90")
+        .arg(&png)
+        .arg("-o")
+        .arg(&heic)
+        .output()
+        .is_ok_and(|o| o.status.success());
     assert!(ok, "heif-enc is needed for this fixture");
     let b = std::fs::read(&heic).unwrap();
     assert_eq!(decode::inspect(&b, "a.heic").unwrap().format, "heic");
@@ -258,12 +463,27 @@ fn heic_input() {
 /// A partial download must never become a half-grey picture.
 #[test]
 fn incomplete_files_are_refused() {
-    let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 90])));
-    for f in [image::ImageFormat::Jpeg, image::ImageFormat::Png, image::ImageFormat::WebP, image::ImageFormat::Gif, image::ImageFormat::Tiff, image::ImageFormat::Bmp] {
+    let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(300, 200, |x, y| {
+        image::Rgb([x as u8, y as u8, 90])
+    }));
+    for f in [
+        image::ImageFormat::Jpeg,
+        image::ImageFormat::Png,
+        image::ImageFormat::WebP,
+        image::ImageFormat::Gif,
+        image::ImageFormat::Tiff,
+        image::ImageFormat::Bmp,
+    ] {
         let mut b = std::io::Cursor::new(vec![]);
         img.write_to(&mut b, f).unwrap();
         let b = b.into_inner();
         assert!(ff_imaging::decode::decode(&b, None).is_ok(), "{f:?}");
-        for part in [b.len() / 3, b.len() * 9 / 10] { assert!(ff_imaging::decode::decode(&b[..part], None).is_err(), "{f:?} accepted {part} of {} bytes", b.len()); }
+        for part in [b.len() / 3, b.len() * 9 / 10] {
+            assert!(
+                ff_imaging::decode::decode(&b[..part], None).is_err(),
+                "{f:?} accepted {part} of {} bytes",
+                b.len()
+            );
+        }
     }
 }

@@ -4,13 +4,22 @@ use image::DynamicImage;
 
 /// Number of components in the first frame header.
 pub fn components(b: &[u8]) -> Option<u8> {
-    if !b.starts_with(&[0xFF, 0xD8]) { return None; }
+    if !b.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
     let mut i = 2;
     while i + 9 < b.len() {
-        if b[i] != 0xFF { return None; }
+        if b[i] != 0xFF {
+            return None;
+        }
         let m = b[i + 1];
-        if m == 0xFF { i += 1; continue; }
-        if (0xC0..=0xCF).contains(&m) && ![0xC4, 0xC8, 0xCC].contains(&m) { return Some(b[i + 9]); }
+        if m == 0xFF {
+            i += 1;
+            continue;
+        }
+        if (0xC0..=0xCF).contains(&m) && ![0xC4, 0xC8, 0xCC].contains(&m) {
+            return Some(b[i + 9]);
+        }
         i += 2 + u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
     }
     None
@@ -18,12 +27,16 @@ pub fn components(b: &[u8]) -> Option<u8> {
 
 fn guard<T>(what: &str, f: impl FnOnce() -> std::io::Result<T> + std::panic::UnwindSafe) -> Result<T> {
     // libjpeg reports fatal errors by unwinding.
-    std::panic::catch_unwind(f).map_err(|_| FfError::damaged(what))?.map_err(|_| FfError::damaged(what))
+    std::panic::catch_unwind(f)
+        .map_err(|_| FfError::damaged(what))?
+        .map_err(|_| FfError::damaged(what))
 }
 
 pub fn decode_cmyk(b: &[u8]) -> Result<(DynamicImage, bool)> {
     use img_parts::ImageICC;
-    let icc = img_parts::jpeg::Jpeg::from_bytes(b.to_vec().into()).ok().and_then(|j| j.icc_profile());
+    let icc = img_parts::jpeg::Jpeg::from_bytes(b.to_vec().into())
+        .ok()
+        .and_then(|j| j.icc_profile());
     let (w, h, mut px) = guard("CMYK JPEG", || {
         let d = mozjpeg::Decompress::new_mem(b)?;
         let mut s = d.to_colorspace(mozjpeg::ColorSpace::JCS_CMYK)?;
@@ -34,18 +47,32 @@ pub fn decode_cmyk(b: &[u8]) -> Result<(DynamicImage, bool)> {
     })?;
     // Adobe writers store inverted ink values; the APP14 marker identifies them.
     let inverted = b.windows(5).take(1 << 20).any(|w| w == b"Adobe");
-    if inverted { px.iter_mut().flatten().for_each(|v| *v = 255 - *v); }
+    if inverted {
+        px.iter_mut().flatten().for_each(|v| *v = 255 - *v);
+    }
     let mut out = vec![0u8; px.len() * 4];
-    let done = icc.as_deref().and_then(|p| {
-        use moxcms::{ColorProfile, Layout, TransformOptions};
-        let src = ColorProfile::new_from_slice(p).ok()?;
-        let t = src.create_transform_8bit(Layout::Rgba, &ColorProfile::new_srgb(), Layout::Rgba, TransformOptions::default()).ok()?;
-        t.transform(px.as_flattened(), &mut out).ok()
-    }).is_some();
+    let done = icc
+        .as_deref()
+        .and_then(|p| {
+            use moxcms::{ColorProfile, Layout, TransformOptions};
+            let src = ColorProfile::new_from_slice(p).ok()?;
+            let t = src
+                .create_transform_8bit(
+                    Layout::Rgba,
+                    &ColorProfile::new_srgb(),
+                    Layout::Rgba,
+                    TransformOptions::default(),
+                )
+                .ok()?;
+            t.transform(px.as_flattened(), &mut out).ok()
+        })
+        .is_some();
     if !done {
         for (o, p) in out.chunks_exact_mut(4).zip(&px) {
             let k = 255 - p[3] as u32;
-            for c in 0..3 { o[c] = ((255 - p[c] as u32) * k / 255) as u8; }
+            for c in 0..3 {
+                o[c] = ((255 - p[c] as u32) * k / 255) as u8;
+            }
         }
     }
     out.chunks_exact_mut(4).for_each(|p| p[3] = 255);
@@ -59,7 +86,9 @@ pub fn optimise(b: &[u8]) -> Result<Vec<u8>> {
     use std::{mem, ptr};
     guard("JPEG structure", || unsafe {
         // The error handler unwinds; both structs are leaked in that case, inside a short-lived worker.
-        extern "C-unwind" fn fail(_: &mut jpeg_common_struct) { std::panic::resume_unwind(Box::new(())) }
+        extern "C-unwind" fn fail(_: &mut jpeg_common_struct) {
+            std::panic::resume_unwind(Box::new(()))
+        }
         extern "C-unwind" fn quiet(_: &mut jpeg_common_struct, _: std::os::raw::c_int) {}
         let mut err: jpeg_error_mgr = mem::zeroed();
         jpeg_std_error(&mut err);
@@ -89,4 +118,7 @@ pub fn optimise(b: &[u8]) -> Result<Vec<u8>> {
         Ok(out)
     })
 }
-extern "C" { #[link_name = "free"] fn libc_free(p: *mut u8); }
+extern "C" {
+    #[link_name = "free"]
+    fn libc_free(p: *mut u8);
+}

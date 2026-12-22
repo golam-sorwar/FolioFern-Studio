@@ -4,41 +4,82 @@ import { settings } from './store';
 
 export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const commands = {
-  open: ['Open files', 'Mod+O'], save: ['Save', 'Mod+S'], 'save-as': ['Save a copy', 'Mod+Shift+S'], print: ['Print', 'Mod+P'], find: ['Find', 'Mod+F'], undo: ['Undo', 'Mod+Z'],
-  redo: ['Redo', mac ? 'Mod+Shift+Z' : 'Mod+Y'], palette: ['Find a tool', 'Mod+K'], close: ['Close tab', 'Mod+W'], 'zoom-in': ['Zoom in', 'Mod+='], 'zoom-out': ['Zoom out', 'Mod+-'], 'zoom-fit': ['Fit to window', 'Mod+0'],
-  delete: ['Delete selection', 'Delete'], settings: ['Settings', 'Mod+,'],
+  open: ['Open files', 'Mod+O'],
+  save: ['Save', 'Mod+S'],
+  'save-as': ['Save a copy', 'Mod+Shift+S'],
+  print: ['Print', 'Mod+P'],
+  find: ['Find', 'Mod+F'],
+  undo: ['Undo', 'Mod+Z'],
+  redo: ['Redo', mac ? 'Mod+Shift+Z' : 'Mod+Y'],
+  palette: ['Find a tool', 'Mod+K'],
+  close: ['Close tab', 'Mod+W'],
+  'zoom-in': ['Zoom in', 'Mod+='],
+  'zoom-out': ['Zoom out', 'Mod+-'],
+  'zoom-fit': ['Fit to window', 'Mod+0'],
+  delete: ['Delete selection', 'Delete'],
+  settings: ['Settings', 'Mod+,'],
 } as const;
 export type CommandName = keyof typeof commands;
-const aliases: Partial<Record<CommandName, string[]>> = { redo: ['Mod+Shift+Z'], 'zoom-in': ['Mod++', 'Mod+Shift++'], delete: ['Backspace'] };
+const aliases: Partial<Record<CommandName, string[]>> = {
+  redo: ['Mod+Shift+Z'],
+  'zoom-in': ['Mod++', 'Mod+Shift++'],
+  delete: ['Backspace'],
+};
 export const combo = (c: CommandName): string => settings.shortcuts[c] ?? commands[c][1];
 export function pressed(e: KeyboardEvent): string {
   const k = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
   return [(mac ? e.metaKey : e.ctrlKey) && 'Mod', e.altKey && 'Alt', e.shiftKey && 'Shift', k].filter(Boolean).join('+');
 }
-export const label = (s: string): string => (mac ? s.replace('Mod+', '⌘').replace('Shift+', '⇧').replace('Alt+', '⌥') : s.replace('Mod', 'Ctrl'));
+export const label = (s: string): string =>
+  mac ? s.replace('Mod+', '⌘').replace('Shift+', '⇧').replace('Alt+', '⌥') : s.replace('Mod', 'Ctrl');
 export const hint = (c: CommandName): string => `${commands[c][0]} (${label(combo(c))})`;
-export const typing = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'color', 'button'].includes(t.type)));
+export const typing = (t: EventTarget | null): boolean =>
+  t instanceof HTMLElement &&
+  (t.isContentEditable ||
+    t instanceof HTMLTextAreaElement ||
+    t instanceof HTMLSelectElement ||
+    (t instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'color', 'button'].includes(t.type)));
 
 /** Whether the surrounding tab is the visible one. */
 export const tabVisible: InjectionKey<ComputedRef<boolean>> = Symbol('tab');
-export const useVisible = (): ComputedRef<boolean> => inject(tabVisible, computed(() => true));
+export const useVisible = (): ComputedRef<boolean> =>
+  inject(
+    tabVisible,
+    computed(() => true),
+  );
 
 /** Later registrations win, so an open document handles Save before the window does. */
 type Handlers = Partial<Record<CommandName, () => void>>;
 const stack: { on: ComputedRef<boolean>; h: Handlers }[] = [];
 function onKey(e: KeyboardEvent): void {
   if (e.defaultPrevented) return;
-  const p = pressed(e), text = typing(e.target);
+  const p = pressed(e),
+    text = typing(e.target);
   for (const name of Object.keys(commands) as CommandName[]) {
     const base = combo(name);
     if (p !== base && !(settings.shortcuts[name] === undefined && aliases[name]?.includes(p))) continue;
     // Text boxes keep their own undo, deletion and plain keys.
     if (text && (!p.startsWith('Mod+') || name === 'undo' || name === 'redo')) return;
-    for (let i = stack.length - 1; i >= 0; i--) { const entry = stack[i], h = entry?.on.value ? entry.h[name] : undefined; if (h) { e.preventDefault(); h(); return; } }
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const entry = stack[i],
+        h = entry?.on.value ? entry.h[name] : undefined;
+      if (h) {
+        e.preventDefault();
+        h();
+        return;
+      }
+    }
   }
 }
 export function useShortcuts(h: Handlers): void {
   const entry = { on: useVisible(), h };
-  onMounted(() => { if (!stack.length) window.addEventListener('keydown', onKey); stack.push(entry); });
-  onUnmounted(() => { const i = stack.indexOf(entry); if (i >= 0) stack.splice(i, 1); if (!stack.length) window.removeEventListener('keydown', onKey); });
+  onMounted(() => {
+    if (!stack.length) window.addEventListener('keydown', onKey);
+    stack.push(entry);
+  });
+  onUnmounted(() => {
+    const i = stack.indexOf(entry);
+    if (i >= 0) stack.splice(i, 1);
+    if (!stack.length) window.removeEventListener('keydown', onKey);
+  });
 }

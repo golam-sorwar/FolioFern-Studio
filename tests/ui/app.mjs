@@ -1,33 +1,91 @@
 /** Starts the real application core behind a local page and drives it in Chromium. */
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createRequire } from 'node:module';
-const { chromium } = createRequire(import.meta.url)('playwright');
-export const root = resolve(import.meta.dirname, '../..');
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+const { chromium } = createRequire(import.meta.url)("playwright");
+export const root = resolve(import.meta.dirname, "../..");
 
-export async function launch({ port = 4801, width = 1280, height = 800, scale = 1, theme = 'light', settings = {} } = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'ff-ui-')), fx = process.env.FF_FIXTURES ?? join(home, 'files'), out = join(home, 'out');
+export async function launch({
+  port = 4801,
+  width = 1280,
+  height = 800,
+  scale = 1,
+  theme = "light",
+  settings = {},
+} = {}) {
+  const home = mkdtempSync(join(tmpdir(), "ff-ui-")),
+    fx = process.env.FF_FIXTURES ?? join(home, "files"),
+    out = join(home, "out");
   mkdirSync(out);
-  if (!existsSync(join(fx, 'survey.pdf'))) execFileSync('python3', [join(root, 'tests/fixtures/make.py'), fx]);
-  const server = spawn(join(root, 'target', process.env.FF_PROFILE ?? 'debug', 'ff-harness'), [join(root, 'apps/desktop/dist'), join(home, 'state'), String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((ok, no) => { server.stdout.once('data', ok); server.once('exit', () => no(new Error('the harness stopped'))); });
-  const url = `http://127.0.0.1:${port}`, post = async (p, b) => (await fetch(url + p, { method: 'POST', body: JSON.stringify(b) })).json();
-  const now = await post('/call', { do: 'settings' });
-  await post('/call', { do: 'setSettings', settings: { ...now, theme, ...settings } });
-  const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale }), page = await ctx.newPage(), errors = [], remote = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error' && !/400/.test(m.text())) errors.push(m.text()); });
-  page.on('request', (r) => { if (!r.url().startsWith(url) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) remote.push(r.url()); });
+  if (!existsSync(join(fx, "survey.pdf")))
+    execFileSync("python3", [join(root, "tests/fixtures/make.py"), fx]);
+  const server = spawn(
+    join(root, "target", process.env.FF_PROFILE ?? "debug", "ff-harness"),
+    [join(root, "apps/desktop/dist"), join(home, "state"), String(port)],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  await new Promise((ok, no) => {
+    server.stdout.once("data", ok);
+    server.once("exit", () => no(new Error("the harness stopped")));
+  });
+  const url = `http://127.0.0.1:${port}`,
+    post = async (p, b) =>
+      (
+        await fetch(url + p, { method: "POST", body: JSON.stringify(b) })
+      ).json();
+  const now = await post("/call", { do: "settings" });
+  await post("/call", {
+    do: "setSettings",
+    settings: { ...now, theme, ...settings },
+  });
+  const browser = await chromium.launch(),
+    ctx = await browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: scale,
+    }),
+    page = await ctx.newPage(),
+    errors = [],
+    remote = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/400/.test(m.text())) errors.push(m.text());
+  });
+  page.on("request", (r) => {
+    if (
+      !r.url().startsWith(url) &&
+      !r.url().startsWith("data:") &&
+      !r.url().startsWith("blob:")
+    )
+      remote.push(r.url());
+  });
   await page.goto(url);
-  await page.getByRole('heading', { level: 1 }).waitFor();
+  await page.getByRole("heading", { level: 1 }).waitFor();
   return {
-    page, errors, remote, out, fx, post, home,
+    page,
+    errors,
+    remote,
+    out,
+    fx,
+    post,
+    home,
     /** Queues the answer to the next native dialog. */
-    answer: (...files) => post('/shell', files.map((f) => (f.startsWith('/') ? f : join(fx, f)))),
-    drop: (...files) => post('/drop', files.map((f) => (f.startsWith('/') ? f : join(fx, f)))),
-    log: () => post('/log', null),
-    close: async () => { await browser.close(); server.kill(); rmSync(home, { recursive: true, force: true }); },
+    answer: (...files) =>
+      post(
+        "/shell",
+        files.map((f) => (f.startsWith("/") ? f : join(fx, f))),
+      ),
+    drop: (...files) =>
+      post(
+        "/drop",
+        files.map((f) => (f.startsWith("/") ? f : join(fx, f))),
+      ),
+    log: () => post("/log", null),
+    close: async () => {
+      await browser.close();
+      server.kill();
+      rmSync(home, { recursive: true, force: true });
+    },
   };
 }

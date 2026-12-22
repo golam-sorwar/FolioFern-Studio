@@ -1,7 +1,15 @@
 //! Starts workers with a clean environment and platform limits, and ends whole process trees.
-use std::{io, path::Path, process::{Child, Command, Stdio}};
+use std::{
+    io,
+    path::Path,
+    process::{Child, Command, Stdio},
+};
 
-pub struct Worker { pub child: Child, #[cfg(windows)] _job: windows::Job }
+pub struct Worker {
+    pub child: Child,
+    #[cfg(windows)]
+    _job: windows::Job,
+}
 
 /// Denies networking to the worker and everything it starts.
 #[cfg(target_os = "macos")]
@@ -9,34 +17,68 @@ const PROFILE: &str = "(version 1)(allow default)(deny network*)(allow network* 
 
 pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
     #[cfg(target_os = "macos")]
-    let mut c = { let mut c = Command::new("/usr/bin/sandbox-exec"); c.args(["-p", PROFILE]).arg(exe); c };
+    let mut c = {
+        let mut c = Command::new("/usr/bin/sandbox-exec");
+        c.args(["-p", PROFILE]).arg(exe);
+        c
+    };
     #[cfg(not(target_os = "macos"))]
     let mut c = Command::new(exe);
-    c.arg(mode).current_dir(scratch).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).env_clear();
-    c.env("TMPDIR", scratch).env("TMP", scratch).env("TEMP", scratch).env("HOME", scratch).env("LANG", "C.UTF-8");
+    c.arg(mode)
+        .current_dir(scratch)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .env_clear();
+    c.env("TMPDIR", scratch)
+        .env("TMP", scratch)
+        .env("TEMP", scratch)
+        .env("HOME", scratch)
+        .env("LANG", "C.UTF-8");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        for k in ["SystemRoot", "SystemDrive", "windir"] { if let Some(v) = std::env::var_os(k) { c.env(k, v); } }
+        for k in ["SystemRoot", "SystemDrive", "windir"] {
+            if let Some(v) = std::env::var_os(k) {
+                c.env(k, v);
+            }
+        }
         c.creation_flags(0x0800_0000 | 0x0000_4000); // no console window, below-normal priority
     }
     let child = c.spawn()?;
     #[cfg(windows)]
     let _job = windows::Job::hold(&child)?;
-    Ok(Worker { child, #[cfg(windows)] _job })
+    Ok(Worker {
+        child,
+        #[cfg(windows)]
+        _job,
+    })
 }
 
 impl Worker {
     /// Ends the worker and any engine it started.
-    pub fn kill(&mut self) { stop(self.child.id()); let _ = self.child.kill(); let _ = self.child.wait(); }
+    pub fn kill(&mut self) {
+        stop(self.child.id());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
-impl Drop for Worker { fn drop(&mut self) { if !matches!(self.child.try_wait(), Ok(Some(_))) { self.kill(); } } }
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.kill();
+        }
+    }
+}
 
 /// Signals a worker's process group; the worker leads a group named after itself.
 pub fn stop(_pid: u32) {
     #[cfg(unix)]
     // SAFETY: the group exists only if the worker created it; otherwise the call fails harmlessly.
-    unsafe { libc::kill(-(_pid as i32), libc::SIGKILL); libc::kill(_pid as i32, libc::SIGKILL); }
+    unsafe {
+        libc::kill(-(_pid as i32), libc::SIGKILL);
+        libc::kill(_pid as i32, libc::SIGKILL);
+    }
     #[cfg(windows)]
     windows::terminate(_pid);
 }
@@ -44,7 +86,13 @@ pub fn stop(_pid: u32) {
 #[cfg(windows)]
 mod windows {
     use std::{io, os::windows::io::AsRawHandle, process::Child};
-    use windows_sys::Win32::{Foundation::{CloseHandle, HANDLE}, System::{JobObjects::*, Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE}}};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::{
+            JobObjects::*,
+            Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE},
+        },
+    };
     /// Closing the last handle ends every process inside.
     pub struct Job(HANDLE);
     unsafe impl Send for Job {}
@@ -54,16 +102,43 @@ mod windows {
             // SAFETY: the structure is zero-initialised as documented and outlives the calls.
             unsafe {
                 let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-                if h.is_null() { return Err(io::Error::last_os_error()); }
+                if h.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
                 let job = Self(h);
                 let mut l: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+                l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                    | JOB_OBJECT_LIMIT_JOB_MEMORY
+                    | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
                 l.JobMemoryLimit = MEMORY;
-                if SetInformationJobObject(h, JobObjectExtendedLimitInformation, (&raw const l).cast(), std::mem::size_of_val(&l) as u32) == 0 || AssignProcessToJobObject(h, c.as_raw_handle()) == 0 { return Err(io::Error::last_os_error()); }
+                if SetInformationJobObject(
+                    h,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const l).cast(),
+                    std::mem::size_of_val(&l) as u32,
+                ) == 0
+                    || AssignProcessToJobObject(h, c.as_raw_handle()) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
                 Ok(job)
             }
         }
     }
-    impl Drop for Job { fn drop(&mut self) { unsafe { CloseHandle(self.0); } } }
-    pub fn terminate(pid: u32) { unsafe { let h = OpenProcess(PROCESS_TERMINATE, 0, pid); if !h.is_null() { TerminateProcess(h, 1); CloseHandle(h); } } }
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+    pub fn terminate(pid: u32) {
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !h.is_null() {
+                TerminateProcess(h, 1);
+                CloseHandle(h);
+            }
+        }
+    }
 }

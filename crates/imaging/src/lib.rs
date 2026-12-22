@@ -38,8 +38,12 @@ pub struct Picture {
 }
 
 impl Picture {
-    pub fn image(&self) -> &DynamicImage { &self.frames[0].image }
-    pub fn size(&self) -> (u32, u32) { (self.image().width(), self.image().height()) }
+    pub fn image(&self) -> &DynamicImage {
+        &self.frames[0].image
+    }
+    pub fn size(&self) -> (u32, u32) {
+        (self.image().width(), self.image().height())
+    }
     pub fn has_alpha(&self) -> bool {
         self.frames.iter().any(|f| match &f.image {
             DynamicImage::ImageRgba8(i) => i.pixels().any(|p| p[3] != 255),
@@ -61,20 +65,38 @@ impl Picture {
     }
 }
 
-pub struct Encoded { pub bytes: Vec<u8>, pub ext: &'static str, pub facts: OutputFacts }
+pub struct Encoded {
+    pub bytes: Vec<u8>,
+    pub ext: &'static str,
+    pub facts: OutputFacts,
+}
 
 /// Applies one non-encoding step.
 pub fn apply(pic: &mut Picture, op: &Operation) -> Result<()> {
     // Geometry and pixel edits always see upright pixels, once.
-    if !matches!(op, Operation::Orient { .. } | Operation::Metadata { .. } | Operation::Density { .. }) {
+    if !matches!(
+        op,
+        Operation::Orient { .. } | Operation::Metadata { .. } | Operation::Density { .. }
+    ) {
         geometry::orient(pic)?;
     }
     match op {
         Operation::Orient { mode: OrientMode::Auto } => geometry::orient(pic),
-        Operation::Orient { mode: OrientMode::Ignore } => { pic.orientation = 1; pic.touched = true; Ok(()) }
+        Operation::Orient {
+            mode: OrientMode::Ignore,
+        } => {
+            pic.orientation = 1;
+            pic.touched = true;
+            Ok(())
+        }
         Operation::Crop { x, y, width, height } => geometry::crop(pic, *x, *y, *width, *height),
         Operation::Resize { .. } => geometry::resize(pic, op),
-        Operation::Canvas { width, height, anchor, background } => geometry::canvas(pic, *width, *height, *anchor, background.as_deref()),
+        Operation::Canvas {
+            width,
+            height,
+            anchor,
+            background,
+        } => geometry::canvas(pic, *width, *height, *anchor, background.as_deref()),
         Operation::Rotate { degrees, background } => geometry::rotate(pic, *degrees, background.as_deref()),
         Operation::Flip { axis } => {
             let h = *axis == ff_core::Axis::Horizontal;
@@ -84,15 +106,22 @@ pub fn apply(pic: &mut Picture, op: &Operation) -> Result<()> {
         Operation::Obscure { areas, mode, colour } => adjust::obscure(pic, areas, *mode, colour.as_deref()),
         Operation::TextOverlay { .. } => overlay::text(pic, op),
         Operation::Density { ppi } => {
-            if !(1.0..=10_000.0).contains(ppi) { return Err(ff_core::FfError::invalid("print resolution must be 1 to 10000 PPI")); }
+            if !(1.0..=10_000.0).contains(ppi) {
+                return Err(ff_core::FfError::invalid("print resolution must be 1 to 10000 PPI"));
+            }
             pic.ppi = Some(*ppi);
             Ok(())
         }
         Operation::Metadata { policy, colour } => {
             pic.policy = *policy;
-            if *colour == ColourPolicy::Srgb || *policy == MetadataPolicy::Strip { metadata::to_srgb(pic)?; }
+            if *colour == ColourPolicy::Srgb || *policy == MetadataPolicy::Strip {
+                metadata::to_srgb(pic)?;
+            }
             Ok(())
         }
-        other => Err(ff_core::FfError::invalid(format!("{} is not an image step", other.name()))),
+        other => Err(ff_core::FfError::invalid(format!(
+            "{} is not an image step",
+            other.name()
+        ))),
     }
 }

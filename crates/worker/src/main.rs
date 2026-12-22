@@ -7,43 +7,84 @@ fn main() {
     // Panic messages can quote document content, so they are not printed.
     std::panic::set_hook(Box::new(|_| {}));
     match std::env::args().nth(1).as_deref() {
-        Some("view") => { sandbox::enter(true); view() }
+        Some("view") => {
+            sandbox::enter(true);
+            view()
+        }
         Some("job") => job(),
-        _ => { eprintln!("This helper is started by the application."); std::process::exit(2) }
+        _ => {
+            eprintln!("This helper is started by the application.");
+            std::process::exit(2)
+        }
     }
 }
 
 fn guarded<T>(f: impl FnOnce() -> ff_core::Result<T>) -> ff_core::Result<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err(FfError::damaged("the file could not be processed safely")))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(FfError::damaged("the file could not be processed safely")))
 }
 
 fn view() {
-    let (mut v, mut input, mut out) = (Viewer::default(), stdin().lock(), std::io::BufWriter::new(stdout().lock()));
+    let (mut v, mut input, mut out) = (
+        Viewer::default(),
+        stdin().lock(),
+        std::io::BufWriter::new(stdout().lock()),
+    );
     while let Ok((ask, _)) = receive::<Ask>(&mut input) {
         let (a, data) = guarded(|| Ok(v.answer(ask))).unwrap_or_else(|e| (Answer::Failed(e), vec![]));
-        if send(&mut out, &a, &data).is_err() { return; }
+        if send(&mut out, &a, &data).is_err() {
+            return;
+        }
     }
 }
 
 fn job() {
-    let Ok((work, _)) = receive::<Work>(&mut stdin().lock()) else { return };
+    let Ok((work, _)) = receive::<Work>(&mut stdin().lock()) else {
+        return;
+    };
     // External engines reserve far more address space than they use.
-    let external = work.steps.iter().any(|s| matches!(s, Operation::OfficeToPdf {} | Operation::MarkupToPdf { .. } | Operation::Ocr { .. }));
+    let external = work.steps.iter().any(|s| {
+        matches!(
+            s,
+            Operation::OfficeToPdf {} | Operation::MarkupToPdf { .. } | Operation::Ocr { .. }
+        )
+    });
     sandbox::enter(!external);
     // The parent keeps our input open; when it closes, the parent is gone and so should we be.
-    std::thread::spawn(|| { let _ = stdin().lock().read(&mut [0u8; 1]); stop_group() });
+    std::thread::spawn(|| {
+        let _ = stdin().lock().read(&mut [0u8; 1]);
+        stop_group()
+    });
     let out = std::sync::Mutex::new(stdout());
-    let say = |r: &Report| { if let Ok(mut o) = out.lock() { if send(&mut *o, r, &[]).is_err() { stop_group() } } };
-    let last = std::sync::Mutex::new((std::time::Instant::now() - std::time::Duration::from_secs(1), String::new()));
+    let say = |r: &Report| {
+        if let Ok(mut o) = out.lock() {
+            if send(&mut *o, r, &[]).is_err() {
+                stop_group()
+            }
+        }
+    };
+    let last = std::sync::Mutex::new((
+        std::time::Instant::now() - std::time::Duration::from_secs(1),
+        String::new(),
+    ));
     // At most ten updates a second, but never miss a change of phase.
     let progress = |phase: &str, done: u32, total: Option<u32>| {
         let Ok(mut l) = last.lock() else { return };
-        if l.1 == phase && l.0.elapsed().as_millis() < 100 { return; }
+        if l.1 == phase && l.0.elapsed().as_millis() < 100 {
+            return;
+        }
         *l = (std::time::Instant::now(), phase.to_owned());
-        say(&Report::Progress { phase: phase.into(), done, total });
+        say(&Report::Progress {
+            phase: phase.into(),
+            done,
+            total,
+        });
     };
     let r = guarded(|| pipeline::run(&work, &progress));
-    say(&match r { Ok(p) => Report::Done(p), Err(e) => Report::Failed(e) });
+    say(&match r {
+        Ok(p) => Report::Done(p),
+        Err(e) => Report::Failed(e),
+    });
     let _ = stdout().flush();
 }
 
@@ -51,6 +92,10 @@ fn job() {
 fn stop_group() -> ! {
     #[cfg(unix)]
     // SAFETY: signals a process group only when it is the one this process created at start-up.
-    unsafe { if libc::getpgrp() == libc::getpid() { libc::kill(0, libc::SIGKILL); } }
+    unsafe {
+        if libc::getpgrp() == libc::getpid() {
+            libc::kill(0, libc::SIGKILL);
+        }
+    }
     std::process::exit(1)
 }

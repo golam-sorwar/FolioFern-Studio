@@ -7,7 +7,11 @@ export default defineConfig({
   plugins: [vue()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   clearScreen: false,
-  server: { port: 1420, strictPort: true, proxy: Object.fromEntries(['/call', '/events', '/shell', '/drop', '/log'].map((p) => [p, harness])) },
+  server: {
+    port: 1420,
+    strictPort: true,
+    proxy: Object.fromEntries(['/call', '/events', '/shell', '/drop', '/log'].map((p) => [p, harness])),
+  },
   build: { target: ['chrome105', 'safari15'], modulePreload: false, assetsInlineLimit: 0 },
   test: { environment: 'happy-dom', include: ['tests/**/*.test.ts'] },
 });

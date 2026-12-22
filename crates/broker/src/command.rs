@@ -1,63 +1,176 @@
 //! The complete interface surface. Every request is one of these typed values.
 use crate::{SavedRecipe, Settings, WatchRule};
-use ff_core::{recipe::{Conflict, Recipe}, *};
+use ff_core::{
+    recipe::{Conflict, Recipe},
+    *,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Deserialize, TS)]
-#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "do",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export, optional_fields)]
 pub enum Command {
     Capabilities,
-    PickFiles { #[serde(default)] many: bool, #[serde(default)] kinds: Vec<Kind> },
-    PickInputFolder { #[serde(default)] recursive: bool },
+    PickFiles {
+        #[serde(default)]
+        many: bool,
+        #[serde(default)]
+        kinds: Vec<Kind>,
+    },
+    PickInputFolder {
+        #[serde(default)]
+        recursive: bool,
+    },
     PickFolder,
-    PickSave { name: String },
+    PickSave {
+        name: String,
+    },
     PasteImage,
-    Inspect { handle: String, password: Option<Secret> },
-    Forget { handles: Vec<String> },
-    Thumb { handle: String, max: u32 },
+    Inspect {
+        handle: String,
+        password: Option<Secret>,
+    },
+    Forget {
+        handles: Vec<String>,
+    },
+    Thumb {
+        handle: String,
+        max: u32,
+    },
 
-    Open { handle: String },
-    Close { session: String },
-    Edit { session: String, op: Operation, #[serde(default)] extras: Vec<String> },
-    Undo { session: String },
-    Redo { session: String },
-    Page { session: String, page: usize },
-    Tile { session: String, page: usize, scale: f32, x: u32, y: u32, w: u32, h: u32 },
-    Search { session: String, text: String, #[serde(default)] match_case: bool, #[serde(default)] whole_word: bool },
-    Preview { session: String, steps: Vec<Operation>, max: u32 },
-    Compare { left: String, right: String },
+    Open {
+        handle: String,
+    },
+    Close {
+        session: String,
+    },
+    Edit {
+        session: String,
+        op: Operation,
+        #[serde(default)]
+        extras: Vec<String>,
+    },
+    Undo {
+        session: String,
+    },
+    Redo {
+        session: String,
+    },
+    Page {
+        session: String,
+        page: usize,
+    },
+    Tile {
+        session: String,
+        page: usize,
+        scale: f32,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    },
+    Search {
+        session: String,
+        text: String,
+        #[serde(default)]
+        match_case: bool,
+        #[serde(default)]
+        whole_word: bool,
+    },
+    Preview {
+        session: String,
+        steps: Vec<Operation>,
+        max: u32,
+    },
+    Compare {
+        left: String,
+        right: String,
+    },
     /// Observations and signatures of a file or open session.
-    Check { handle: String },
+    Check {
+        handle: String,
+    },
     /// Writes the edited document to an exact file grant.
-    SaveSession { session: String, grant: String, #[serde(default)] replace_original: bool },
+    SaveSession {
+        session: String,
+        grant: String,
+        #[serde(default)]
+        replace_original: bool,
+    },
 
-    Start { request: JobRequest },
-    Snapshot { job: String },
-    Cancel { job: String, item: Option<usize> },
-    Pause { job: String, on: bool },
-    Retry { job: String, conflict: Option<Conflict> },
-    ForgetJob { job: String },
+    Start {
+        request: JobRequest,
+    },
+    Snapshot {
+        job: String,
+    },
+    Cancel {
+        job: String,
+        item: Option<usize>,
+    },
+    Pause {
+        job: String,
+        on: bool,
+    },
+    Retry {
+        job: String,
+        conflict: Option<Conflict>,
+    },
+    ForgetJob {
+        job: String,
+    },
     /// Saves drafts into a folder grant, or a single draft to an exact file grant.
-    SaveDrafts { handles: Vec<String>, grant: String, #[serde(default)] conflict: Conflict },
+    SaveDrafts {
+        handles: Vec<String>,
+        grant: String,
+        #[serde(default)]
+        conflict: Conflict,
+    },
     /// Packs drafts into one new archive at an exact file grant.
-    ZipDrafts { handles: Vec<String>, grant: String },
-    OpenOutput { handle: String },
-    RevealOutput { handle: String },
+    ZipDrafts {
+        handles: Vec<String>,
+        grant: String,
+    },
+    OpenOutput {
+        handle: String,
+    },
+    RevealOutput {
+        handle: String,
+    },
     /// Makes a result available as an input, for comparison or further work.
-    UseOutput { handle: String },
+    UseOutput {
+        handle: String,
+    },
 
     Settings,
-    SetSettings { settings: Settings },
+    SetSettings {
+        settings: Settings,
+    },
     Recipes,
-    SaveRecipe { name: String, recipe: Recipe },
-    DeleteRecipe { name: String },
+    SaveRecipe {
+        name: String,
+        recipe: Recipe,
+    },
+    DeleteRecipe {
+        name: String,
+    },
     ImportRecipe,
-    ExportRecipe { name: String },
+    ExportRecipe {
+        name: String,
+    },
     Watches,
-    SaveWatch { rule: WatchRule },
-    DeleteWatch { id: String },
+    SaveWatch {
+        rule: WatchRule,
+    },
+    DeleteWatch {
+        id: String,
+    },
     Recents,
     ClearRecents,
     CacheBytes,
@@ -67,21 +180,40 @@ pub enum Command {
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export)]
-pub struct Saved { pub handle: String, pub file: Option<OutputFile>, pub error: Option<FfError> }
+pub struct Saved {
+    pub handle: String,
+    pub file: Option<OutputFile>,
+    pub error: Option<FfError>,
+}
 
 /// JSON for most commands; pictures travel as raw bytes with a small header.
-pub enum Reply { Json(serde_json::Value), Pixels(Vec<u8>) }
+pub enum Reply {
+    Json(serde_json::Value),
+    Pixels(Vec<u8>),
+}
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 #[ts(export)]
-pub enum Event { Job(JobEvent), Opened(Vec<OpenedFile>), SettingsChanged(Settings) }
+pub enum Event {
+    Job(JobEvent),
+    Opened(Vec<OpenedFile>),
+    SettingsChanged(Settings),
+}
 
 /// A folder or file the user chose in a dialog.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
-pub struct Grant { pub grant: String, pub name: String, pub folder: bool }
+pub struct Grant {
+    pub grant: String,
+    pub name: String,
+    pub folder: bool,
+}
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
-pub struct RecipeList { pub recipes: Vec<SavedRecipe>, /** Files that could not be read. */ pub damaged: Vec<String> }
+pub struct RecipeList {
+    pub recipes: Vec<SavedRecipe>,
+    /** Files that could not be read. */
+    pub damaged: Vec<String>,
+}

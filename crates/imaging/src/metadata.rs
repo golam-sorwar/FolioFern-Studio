@@ -8,14 +8,23 @@ use std::io::Cursor;
 
 /// TIFF-structured EXIF block, without the `Exif\0\0` prefix.
 pub fn raw_exif(b: &[u8]) -> Option<Vec<u8>> {
-    if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") { return None; }
-    let v = img_parts::DynImage::from_bytes(Bytes::copy_from_slice(b)).ok()??.exif()?;
+    if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") {
+        return None;
+    }
+    let v = img_parts::DynImage::from_bytes(Bytes::copy_from_slice(b))
+        .ok()??
+        .exif()?;
     Some(v.strip_prefix(b"Exif\0\0").unwrap_or(&v).to_vec())
 }
-fn parse(raw: &[u8]) -> Option<exif::Exif> { Reader::new().read_raw(raw.to_vec()).ok() }
+fn parse(raw: &[u8]) -> Option<exif::Exif> {
+    Reader::new().read_raw(raw.to_vec()).ok()
+}
 
 pub fn orientation(raw: &[u8]) -> Option<u8> {
-    let v = parse(raw)?.get_field(Tag::Orientation, In::PRIMARY)?.value.get_uint(0)?;
+    let v = parse(raw)?
+        .get_field(Tag::Orientation, In::PRIMARY)?
+        .value
+        .get_uint(0)?;
     (1..=8).contains(&v).then_some(v as u8)
 }
 pub fn has_gps(raw: &[u8]) -> bool {
@@ -23,25 +32,40 @@ pub fn has_gps(raw: &[u8]) -> bool {
 }
 pub fn exif_ppi(raw: &[u8]) -> Option<f32> {
     let e = parse(raw)?;
-    let Value::Rational(r) = &e.get_field(Tag::XResolution, In::PRIMARY)?.value else { return None };
+    let Value::Rational(r) = &e.get_field(Tag::XResolution, In::PRIMARY)?.value else {
+        return None;
+    };
     let v = r.first()?.to_f32();
-    let cm = e.get_field(Tag::ResolutionUnit, In::PRIMARY).and_then(|f| f.value.get_uint(0)) == Some(3);
+    let cm = e
+        .get_field(Tag::ResolutionUnit, In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        == Some(3);
     (v.is_finite() && v > 0.0).then_some(if cm { v * 2.54 } else { v })
 }
 pub fn ppi(b: &[u8], exif: Option<&[u8]>) -> Option<f32> {
     if b.len() > 18 && b.starts_with(&[0xFF, 0xD8, 0xFF, 0xE0]) && &b[6..10] == b"JFIF" {
         let x = u16::from_be_bytes([b[14], b[15]]) as f32;
-        match b[13] { 1 if x > 1.0 => return Some(x), 2 if x > 0.0 => return Some(x * 2.54), _ => {} }
+        match b[13] {
+            1 if x > 1.0 => return Some(x),
+            2 if x > 0.0 => return Some(x * 2.54),
+            _ => {}
+        }
     }
     if let Some(c) = png_chunk(b, b"pHYs").filter(|c| c.len() == 9 && c[8] == 1) {
         return Some((u32::from_be_bytes([c[0], c[1], c[2], c[3]]) as f32 * 0.0254 * 100.0).round() / 100.0);
     }
-    if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") { return exif_ppi(b); }
+    if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") {
+        return exif_ppi(b);
+    }
     exif.and_then(exif_ppi)
 }
 
 fn png_chunks(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
-    let mut i = if b.starts_with(b"\x89PNG\r\n\x1a\n") { 8 } else { b.len() };
+    let mut i = if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        8
+    } else {
+        b.len()
+    };
     std::iter::from_fn(move || {
         let n = u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize;
         let r = (b.get(i + 4..i + 8)?, b.get(i + 8..i.checked_add(8)?.checked_add(n)?)?);
@@ -49,10 +73,16 @@ fn png_chunks(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
         Some(r)
     })
 }
-fn png_chunk<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> { png_chunks(b).find(|c| c.0 == kind).map(|c| c.1) }
+fn png_chunk<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    png_chunks(b).find(|c| c.0 == kind).map(|c| c.1)
+}
 
 fn riff_chunks(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
-    let mut i = if b.len() > 12 && &b[8..12] == b"WEBP" { 12 } else { b.len() };
+    let mut i = if b.len() > 12 && &b[8..12] == b"WEBP" {
+        12
+    } else {
+        b.len()
+    };
     std::iter::from_fn(move || {
         let n = u32::from_le_bytes(b.get(i + 4..i + 8)?.try_into().ok()?) as usize;
         let r = (b.get(i..i + 4)?, b.get(i + 8..i.checked_add(8)?.checked_add(n)?)?);
@@ -63,11 +93,15 @@ fn riff_chunks(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 
 pub fn frame_count(b: &[u8], f: image::ImageFormat) -> u32 {
     match f {
-        image::ImageFormat::Png => png_chunk(b, b"acTL").and_then(|c| c.get(..4)?.try_into().ok()).map_or(1, u32::from_be_bytes),
+        image::ImageFormat::Png => png_chunk(b, b"acTL")
+            .and_then(|c| c.get(..4)?.try_into().ok())
+            .map_or(1, u32::from_be_bytes),
         image::ImageFormat::WebP => (riff_chunks(b).filter(|c| c.0 == b"ANMF").count() as u32).max(1),
         image::ImageFormat::Gif => {
             use image::AnimationDecoder;
-            image::codecs::gif::GifDecoder::new(Cursor::new(b)).map_or(1, |d| d.into_frames().take(10_000).filter(|f| f.is_ok()).count() as u32).max(1)
+            image::codecs::gif::GifDecoder::new(Cursor::new(b))
+                .map_or(1, |d| d.into_frames().take(10_000).filter(|f| f.is_ok()).count() as u32)
+                .max(1)
         }
         _ => 1,
     }
@@ -76,8 +110,25 @@ pub fn frame_count(b: &[u8], f: image::ImageFormat) -> u32 {
 /// Follows the directory chain; stops at cycles.
 pub fn tiff_pages(b: &[u8]) -> u32 {
     let le = b.starts_with(b"II");
-    let u16_ = |i: usize| b.get(i..i + 2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) });
-    let u32_ = |i: usize| b.get(i..i + 4).map(|c| { let a = [c[0], c[1], c[2], c[3]]; if le { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) } });
+    let u16_ = |i: usize| {
+        b.get(i..i + 2).map(|c| {
+            if le {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        })
+    };
+    let u32_ = |i: usize| {
+        b.get(i..i + 4).map(|c| {
+            let a = [c[0], c[1], c[2], c[3]];
+            if le {
+                u32::from_le_bytes(a)
+            } else {
+                u32::from_be_bytes(a)
+            }
+        })
+    };
     let (mut n, mut at, mut seen) = (0, u32_(4).unwrap_or(0) as usize, vec![]);
     while at != 0 && !seen.contains(&at) && n < 100_000 {
         seen.push(at);
@@ -91,7 +142,11 @@ pub fn tiff_pages(b: &[u8]) -> u32 {
 /// Names of the metadata blocks present, for the inspector and verification.
 pub fn list(b: &[u8], exif: Option<&[u8]>) -> Vec<String> {
     let mut v = Vec::new();
-    let mut add = |c: bool, n: &str| if c && !v.iter().any(|x: &String| x == n) { v.push(n.to_owned()) };
+    let mut add = |c: bool, n: &str| {
+        if c && !v.iter().any(|x: &String| x == n) {
+            v.push(n.to_owned())
+        }
+    };
     if let Some(e) = exif {
         add(true, "EXIF");
         add(has_gps(e), "GPS position");
@@ -118,7 +173,18 @@ pub fn list(b: &[u8], exif: Option<&[u8]>) -> Vec<String> {
     } else if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") {
         if let Some(e) = parse(b) {
             let any = |t: &[Tag]| t.iter().any(|t| e.get_field(*t, In::PRIMARY).is_some());
-            add(any(&[Tag::Artist, Tag::Software, Tag::Copyright, Tag::DateTime, Tag::ImageDescription, Tag::Make, Tag::Model]), "TIFF tags");
+            add(
+                any(&[
+                    Tag::Artist,
+                    Tag::Software,
+                    Tag::Copyright,
+                    Tag::DateTime,
+                    Tag::ImageDescription,
+                    Tag::Make,
+                    Tag::Model,
+                ]),
+                "TIFF tags",
+            );
         }
         add(has(b"<x:xmpmeta"), "XMP");
     }
@@ -131,7 +197,10 @@ pub fn profile_name(icc: &[u8]) -> String {
         moxcms::ProfileText::PlainString(s) => Some(s),
         moxcms::ProfileText::Localizable(l) => l.first().map(|x| x.value.clone()),
         moxcms::ProfileText::Description(d) => Some(d.ascii_string),
-    }).map(|s| s.trim_matches(char::from(0)).to_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Embedded profile".into())
+    })
+    .map(|s| s.trim_matches(char::from(0)).to_owned())
+    .filter(|s| !s.is_empty())
+    .unwrap_or_else(|| "Embedded profile".into())
 }
 
 /// Colour-manages to sRGB and drops the profile.
@@ -140,10 +209,18 @@ pub fn to_srgb(pic: &mut Picture) -> Result<()> {
     let Some(icc) = pic.icc.take() else { return Ok(()) };
     let src = match ColorProfile::new_from_slice(&icc) {
         Ok(p) if p.color_space == moxcms::DataColorSpace::Rgb => p,
-        Ok(_) => { pic.warn("profile-ignored", "the embedded profile does not describe RGB data"); return Ok(()); }
-        Err(_) => { pic.warn("profile-ignored", "the embedded colour profile is damaged"); return Ok(()); }
+        Ok(_) => {
+            pic.warn("profile-ignored", "the embedded profile does not describe RGB data");
+            return Ok(());
+        }
+        Err(_) => {
+            pic.warn("profile-ignored", "the embedded colour profile is damaged");
+            return Ok(());
+        }
     };
-    if profile_name(&icc).to_ascii_lowercase().contains("srgb") { return Ok(()); }
+    if profile_name(&icc).to_ascii_lowercase().contains("srgb") {
+        return Ok(());
+    }
     let dst = ColorProfile::new_srgb();
     let o = TransformOptions::default();
     let fail = |_| FfError::damaged("colour profile");
@@ -151,14 +228,24 @@ pub fn to_srgb(pic: &mut Picture) -> Result<()> {
         let w = f.image.width() as usize;
         match &mut f.image {
             DynamicImage::ImageRgba8(i) => {
-                let t = src.create_transform_8bit(Layout::Rgba, &dst, Layout::Rgba, o).map_err(fail)?;
+                let t = src
+                    .create_transform_8bit(Layout::Rgba, &dst, Layout::Rgba, o)
+                    .map_err(fail)?;
                 let mut row = vec![0; w * 4];
-                for r in i.chunks_exact_mut(w * 4) { t.transform(r, &mut row).map_err(fail)?; r.copy_from_slice(&row); }
+                for r in i.chunks_exact_mut(w * 4) {
+                    t.transform(r, &mut row).map_err(fail)?;
+                    r.copy_from_slice(&row);
+                }
             }
             DynamicImage::ImageRgba16(i) => {
-                let t = src.create_transform_16bit(Layout::Rgba, &dst, Layout::Rgba, o).map_err(fail)?;
+                let t = src
+                    .create_transform_16bit(Layout::Rgba, &dst, Layout::Rgba, o)
+                    .map_err(fail)?;
                 let mut row = vec![0; w * 4];
-                for r in i.chunks_exact_mut(w * 4) { t.transform(r, &mut row).map_err(fail)?; r.copy_from_slice(&row); }
+                for r in i.chunks_exact_mut(w * 4) {
+                    t.transform(r, &mut row).map_err(fail)?;
+                    r.copy_from_slice(&row);
+                }
             }
             _ => {}
         }
@@ -170,20 +257,44 @@ pub fn to_srgb(pic: &mut Picture) -> Result<()> {
 /// Copies the camera fields of a source, without preview images, vendor blobs or stale geometry.
 fn clean_exif(raw: &[u8], orientation: u8) -> Option<Vec<u8>> {
     let e = parse(raw)?;
-    let skip = [Tag::Orientation, Tag::MakerNote, Tag::PixelXDimension, Tag::PixelYDimension, Tag::ImageWidth, Tag::ImageLength,
-        Tag::XResolution, Tag::YResolution, Tag::ResolutionUnit];
-    let fields: Vec<_> = e.fields().filter(|f| f.ifd_num == In::PRIMARY && !skip.contains(&f.tag)).collect();
-    let o = exif::Field { tag: Tag::Orientation, ifd_num: In::PRIMARY, value: Value::Short(vec![orientation as u16]) };
+    let skip = [
+        Tag::Orientation,
+        Tag::MakerNote,
+        Tag::PixelXDimension,
+        Tag::PixelYDimension,
+        Tag::ImageWidth,
+        Tag::ImageLength,
+        Tag::XResolution,
+        Tag::YResolution,
+        Tag::ResolutionUnit,
+    ];
+    let fields: Vec<_> = e
+        .fields()
+        .filter(|f| f.ifd_num == In::PRIMARY && !skip.contains(&f.tag))
+        .collect();
+    let o = exif::Field {
+        tag: Tag::Orientation,
+        ifd_num: In::PRIMARY,
+        value: Value::Short(vec![orientation as u16]),
+    };
     let mut w = exif::experimental::Writer::new();
     fields.iter().for_each(|f| w.push_field(f));
-    if orientation != 1 { w.push_field(&o); } else if fields.is_empty() { return None; }
+    if orientation != 1 {
+        w.push_field(&o);
+    } else if fields.is_empty() {
+        return None;
+    }
     let mut out = Cursor::new(Vec::new());
     w.write(&mut out, false).ok()?;
     Some(out.into_inner())
 }
 
 /// What will be embedded, given the policy.
-pub struct Embed { pub icc: Option<Vec<u8>>, pub exif: Option<Vec<u8>>, pub ppi: Option<f32> }
+pub struct Embed {
+    pub icc: Option<Vec<u8>>,
+    pub exif: Option<Vec<u8>>,
+    pub ppi: Option<f32>,
+}
 pub fn plan(pic: &Picture) -> Embed {
     let exif = match pic.policy {
         MetadataPolicy::Preserve => pic.exif.as_deref().and_then(|e| clean_exif(e, pic.orientation)),
@@ -191,7 +302,11 @@ pub fn plan(pic: &Picture) -> Embed {
         _ if pic.orientation != 1 => clean_exif(EMPTY_TIFF, pic.orientation),
         _ => None,
     };
-    Embed { icc: pic.icc.clone(), exif, ppi: pic.ppi }
+    Embed {
+        icc: pic.icc.clone(),
+        exif,
+        ppi: pic.ppi,
+    }
 }
 const EMPTY_TIFF: &[u8] = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x01\0\0\0\0\0\0";
 
@@ -205,7 +320,8 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
             j.segments_mut().retain(|s| {
                 let app = (0xE1..=0xEF).contains(&s.marker()) && s.marker() != 0xEE || s.marker() == 0xFE;
                 let thumb = s.marker() == 0xE0 && !s.contents().starts_with(b"JFIF\0");
-                let text = s.marker() == 0xED || s.marker() == 0xFE || s.contents().starts_with(b"http://ns.adobe.com/x");
+                let text =
+                    s.marker() == 0xED || s.marker() == 0xFE || s.contents().starts_with(b"http://ns.adobe.com/x");
                 !(thumb || app && !(keep_text && text))
             });
             j.set_exif(m.exif.clone().map(Bytes::from));
@@ -228,7 +344,8 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
             if let Some(ppi) = m.ppi {
                 let d = ((ppi / 0.0254).round() as u32).to_be_bytes();
                 let body = [&d[..], &d[..], &[1]].concat();
-                p.chunks_mut().insert(1, img_parts::png::PngChunk::new(*b"pHYs", body.into()));
+                p.chunks_mut()
+                    .insert(1, img_parts::png::PngChunk::new(*b"pHYs", body.into()));
             }
             p.set_icc_profile(m.icc.clone().map(Bytes::from));
             p.set_exif(m.exif.clone().map(Bytes::from));
@@ -236,7 +353,9 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
         }
         ImageFormat::Webp => {
             let mut w = img_parts::webp::WebP::from_bytes(bytes.into()).map_err(bad)?;
-            if !keep_text { w.remove_chunks_by_id(*b"XMP "); }
+            if !keep_text {
+                w.remove_chunks_by_id(*b"XMP ");
+            }
             w.set_icc_profile(m.icc.clone().map(Bytes::from));
             w.set_exif(m.exif.clone().map(Bytes::from));
             Ok(w.encoder().bytes().to_vec())
@@ -246,4 +365,8 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
 }
 
 /// The standard sRGB profile, for files that must name their colour space.
-pub fn srgb_profile() -> Result<Vec<u8>> { moxcms::ColorProfile::new_srgb().encode().map_err(|_| FfError::damaged("colour profile")) }
+pub fn srgb_profile() -> Result<Vec<u8>> {
+    moxcms::ColorProfile::new_srgb()
+        .encode()
+        .map_err(|_| FfError::damaged("colour profile"))
+}

@@ -10,17 +10,87 @@ import type { ResizeMode } from '@/bindings/ResizeMode';
 
 export type Panel = 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export';
 export type SizeUnit = 'px' | '%' | 'mm' | 'cm' | 'in';
-export interface Label { text: string; x: number; y: number; size: number; colour: string; opacity: number; angle: number; tile: boolean; bold: boolean }
-export interface Studio {
-  turn: number; straighten: number; flipH: boolean; flipV: boolean; crop: Area | null; adjust: Required<Adjust>; hide: { areas: Area[]; mode: ObscureMode }; labels: Label[];
-  /** Pixels; null keeps the size after cropping. */
-  size: { w: number; h: number } | null; locked: boolean; mode: ResizeMode; anchor: Anchor; upscale: boolean; ppi: number | null; background: string;
-  format: ImageFormat; quality: number; lossless: boolean; limit: number | null; policy: MetadataPolicy;
+export interface Label {
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+  colour: string;
+  opacity: number;
+  angle: number;
+  tile: boolean;
+  bold: boolean;
 }
-export const neutral: Required<Adjust> = { exposure: 0, brightness: 0, contrast: 0, saturation: 0, vibrance: 0, temperature: 0, tint: 0, black: 0, white: 255, gamma: 1, grayscale: false, blur: 0, sharpen: 0, denoise: 0 };
-const own: Partial<Record<string, ImageFormat>> = { jpeg: 'jpeg', png: 'png', webp: 'webp', avif: 'avif', tiff: 'tiff', gif: 'gif' };
+export interface Studio {
+  turn: number;
+  straighten: number;
+  flipH: boolean;
+  flipV: boolean;
+  crop: Area | null;
+  adjust: Required<Adjust>;
+  hide: { areas: Area[]; mode: ObscureMode };
+  labels: Label[];
+  /** Pixels; null keeps the size after cropping. */
+  size: { w: number; h: number } | null;
+  locked: boolean;
+  mode: ResizeMode;
+  anchor: Anchor;
+  upscale: boolean;
+  ppi: number | null;
+  background: string;
+  format: ImageFormat;
+  quality: number;
+  lossless: boolean;
+  limit: number | null;
+  policy: MetadataPolicy;
+}
+export const neutral: Required<Adjust> = {
+  exposure: 0,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  vibrance: 0,
+  temperature: 0,
+  tint: 0,
+  black: 0,
+  white: 255,
+  gamma: 1,
+  grayscale: false,
+  blur: 0,
+  sharpen: 0,
+  denoise: 0,
+};
+const own: Partial<Record<string, ImageFormat>> = {
+  jpeg: 'jpeg',
+  png: 'png',
+  webp: 'webp',
+  avif: 'avif',
+  tiff: 'tiff',
+  gif: 'gif',
+};
 export function fresh(source: string, alpha: boolean): Studio {
-  return { turn: 0, straighten: 0, flipH: false, flipV: false, crop: null, adjust: { ...neutral }, hide: { areas: [], mode: 'opaque' }, labels: [], size: null, locked: true, mode: 'fit', anchor: 'centre', upscale: true, ppi: null, background: '#ffffff', format: own[source] ?? (alpha ? 'png' : 'jpeg'), quality: 90, lossless: false, limit: null, policy: 'remove-personal' };
+  return {
+    turn: 0,
+    straighten: 0,
+    flipH: false,
+    flipV: false,
+    crop: null,
+    adjust: { ...neutral },
+    hide: { areas: [], mode: 'opaque' },
+    labels: [],
+    size: null,
+    locked: true,
+    mode: 'fit',
+    anchor: 'centre',
+    upscale: true,
+    ppi: null,
+    background: '#ffffff',
+    format: own[source] ?? (alpha ? 'png' : 'jpeg'),
+    quality: 90,
+    lossless: false,
+    limit: null,
+    policy: 'remove-personal',
+  };
 }
 export const angle = (s: Studio) => (((s.turn + s.straighten) % 360) + 360) % 360;
 /** Size after turning, matching the native calculation exactly. */
@@ -28,17 +98,27 @@ export function turned(w: number, h: number, s: Studio): [number, number] {
   const d = angle(s);
   if (d % 180 === 0) return [w, h];
   if (d % 90 === 0) return [h, w];
-  const r = (d * Math.PI) / 180, sn = Math.abs(Math.sin(r)), cs = Math.abs(Math.cos(r));
+  const r = (d * Math.PI) / 180,
+    sn = Math.abs(Math.sin(r)),
+    cs = Math.abs(Math.cos(r));
   return [Math.ceil(w * cs + h * sn - 1e-6), Math.ceil(w * sn + h * cs - 1e-6)];
 }
 /** Largest upright rectangle of the original shape inside the straightened picture. */
 export function inscribed(w: number, h: number, s: Studio): Area | null {
   if (!s.straighten) return null;
-  const [W, H] = turned(w, h, s), side = s.turn % 180 !== 0, a = side ? h : w, b = side ? w : h, r = (Math.abs(s.straighten) * Math.PI) / 180;
-  const k = Math.min(a / (a * Math.cos(r) + b * Math.sin(r)), b / (a * Math.sin(r) + b * Math.cos(r))), cw = Math.max(1, Math.floor(a * k) - 2), ch = Math.max(1, Math.floor(b * k) - 2);
+  const [W, H] = turned(w, h, s),
+    side = s.turn % 180 !== 0,
+    a = side ? h : w,
+    b = side ? w : h,
+    r = (Math.abs(s.straighten) * Math.PI) / 180;
+  const k = Math.min(a / (a * Math.cos(r) + b * Math.sin(r)), b / (a * Math.sin(r) + b * Math.cos(r))),
+    cw = Math.max(1, Math.floor(a * k) - 2),
+    ch = Math.max(1, Math.floor(b * k) - 2);
   return { x: Math.round((W - cw) / 2), y: Math.round((H - ch) / 2), w: cw, h: ch };
 }
-export function cropped(w: number, h: number, s: Studio): [number, number] { return s.crop ? [s.crop.w, s.crop.h] : turned(w, h, s); }
+export function cropped(w: number, h: number, s: Studio): [number, number] {
+  return s.crop ? [s.crop.w, s.crop.h] : turned(w, h, s);
+}
 /** Output size, before the encoder. Mirrors the native plan for each fit. */
 export function output(w: number, h: number, s: Studio): [number, number] {
   const [a, b] = cropped(w, h, s);
@@ -50,27 +130,63 @@ export function output(w: number, h: number, s: Studio): [number, number] {
   return [Math.max(1, Math.round(a * k)), Math.max(1, Math.round(b * k))];
 }
 export function geometry(s: Studio): Operation[] {
-  const out: Operation[] = [{ op: 'orient', mode: 'auto' }], d = angle(s);
+  const out: Operation[] = [{ op: 'orient', mode: 'auto' }],
+    d = angle(s);
   if (d) out.push({ op: 'rotate', degrees: d });
   if (s.flipH) out.push({ op: 'flip', axis: 'horizontal' });
   if (s.flipV) out.push({ op: 'flip', axis: 'vertical' });
   return out;
 }
-export const adjusted = (s: Studio): Operation[] => (JSON.stringify(s.adjust) === JSON.stringify(neutral) ? [] : [{ op: 'adjust', settings: { ...s.adjust } }]);
+export const adjusted = (s: Studio): Operation[] =>
+  JSON.stringify(s.adjust) === JSON.stringify(neutral) ? [] : [{ op: 'adjust', settings: { ...s.adjust } }];
 export function marks(s: Studio): Operation[] {
   const out: Operation[] = [];
   if (s.hide.areas.length) out.push({ op: 'obscure', areas: s.hide.areas, mode: s.hide.mode });
   for (const l of s.labels) if (l.text.trim()) out.push({ op: 'text-overlay', ...l });
   return out;
 }
-export function resizing(s: Studio): Operation[] { return s.size ? [{ op: 'resize', width: s.size.w, height: s.size.h, mode: s.mode, anchor: s.anchor, background: s.mode === 'pad' ? s.background : undefined, neverUpscale: !s.upscale }] : []; }
-export const crop = (s: Studio): Operation[] => (s.crop ? [{ op: 'crop', x: s.crop.x, y: s.crop.y, width: s.crop.w, height: s.crop.h }] : []);
+export function resizing(s: Studio): Operation[] {
+  return s.size
+    ? [
+        {
+          op: 'resize',
+          width: s.size.w,
+          height: s.size.h,
+          mode: s.mode,
+          anchor: s.anchor,
+          background: s.mode === 'pad' ? s.background : undefined,
+          neverUpscale: !s.upscale,
+        },
+      ]
+    : [];
+}
+export const crop = (s: Studio): Operation[] =>
+  s.crop ? [{ op: 'crop', x: s.crop.x, y: s.crop.y, width: s.crop.w, height: s.crop.h }] : [];
 export function operations(s: Studio): Operation[] {
-  return [...geometry(s), ...crop(s), ...adjusted(s), ...marks(s), ...resizing(s), ...(s.ppi ? [{ op: 'density', ppi: s.ppi } satisfies Operation] : []), { op: 'metadata', policy: s.policy },
-    { op: 'encode', format: s.format, background: s.background, ...(s.lossless ? { lossless: true } : s.limit ? { maxBytes: s.limit, minQuality: 40 } : { quality: s.quality }) }];
+  return [
+    ...geometry(s),
+    ...crop(s),
+    ...adjusted(s),
+    ...marks(s),
+    ...resizing(s),
+    ...(s.ppi ? [{ op: 'density', ppi: s.ppi } satisfies Operation] : []),
+    { op: 'metadata', policy: s.policy },
+    {
+      op: 'encode',
+      format: s.format,
+      background: s.background,
+      ...(s.lossless ? { lossless: true } : s.limit ? { maxBytes: s.limit, minQuality: 40 } : { quality: s.quality }),
+    },
+  ];
 }
 export const pattern = (s: Studio) => (s.size ? '{stem}-{width}x{height}.{ext}' : '{stem}-edited.{ext}');
-export const fromPx = (px: number, u: SizeUnit, ppi: number, whole: number) => (u === 'px' ? px : u === '%' ? (px / whole) * 100 : (px / ppi) * { in: 1, cm: 2.54, mm: 25.4 }[u]);
-export const toPx = (v: number, u: SizeUnit, ppi: number, whole: number) => Math.max(1, Math.round(u === 'px' ? v : u === '%' ? (v / 100) * whole : (v / { in: 1, cm: 2.54, mm: 25.4 }[u]) * ppi));
+export const fromPx = (px: number, u: SizeUnit, ppi: number, whole: number) =>
+  u === 'px' ? px : u === '%' ? (px / whole) * 100 : (px / ppi) * { in: 1, cm: 2.54, mm: 25.4 }[u];
+export const toPx = (v: number, u: SizeUnit, ppi: number, whole: number) =>
+  Math.max(1, Math.round(u === 'px' ? v : u === '%' ? (v / 100) * whole : (v / { in: 1, cm: 2.54, mm: 25.4 }[u]) * ppi));
 /** Keeps an area inside the picture, whole pixels only. */
-export function clamp(a: Area, W: number, H: number): Area { const w = Math.max(1, Math.min(W, Math.round(a.w))), h = Math.max(1, Math.min(H, Math.round(a.h))); return { x: Math.round(Math.min(W - w, Math.max(0, a.x))), y: Math.round(Math.min(H - h, Math.max(0, a.y))), w, h }; }
+export function clamp(a: Area, W: number, H: number): Area {
+  const w = Math.max(1, Math.min(W, Math.round(a.w))),
+    h = Math.max(1, Math.min(H, Math.round(a.h)));
+  return { x: Math.round(Math.min(W - w, Math.max(0, a.x))), y: Math.round(Math.min(H - h, Math.max(0, a.y))), w, h };
+}

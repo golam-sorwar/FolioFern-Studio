@@ -6,7 +6,13 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
-pub enum Conflict { #[default] Number, Skip, Ask, Replace }
+pub enum Conflict {
+    #[default]
+    Number,
+    Skip,
+    Ask,
+    Replace,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +43,9 @@ pub fn validate_pattern(p: &str) -> Result<()> {
     let mut rest = p;
     while let Some(i) = rest.find(['{', '}']) {
         let tail = &rest[i..];
-        let end = tail.find('}').filter(|_| tail.starts_with('{'))
+        let end = tail
+            .find('}')
+            .filter(|_| tail.starts_with('{'))
             .ok_or_else(|| FfError::invalid("the name pattern has an unmatched brace"))?;
         if !TOKENS.contains(&&tail[1..end]) {
             return Err(FfError::invalid(format!("unknown name token {}", &tail[..=end])));
@@ -58,13 +66,19 @@ pub fn validate_steps(input: Kind, steps: &[Operation]) -> Result<Kind> {
         // Assembly accepts images and PDFs alike.
         let ok = want == kind || matches!(s, Operation::Assemble { .. }) && kind == Kind::Image;
         if !ok {
-            return Err(FfError::invalid(format!("step {} ({}) cannot follow the previous step", i + 1, s.name())));
+            return Err(FfError::invalid(format!(
+                "step {} ({}) cannot follow the previous step",
+                i + 1,
+                s.name()
+            )));
         }
         if s.is_terminal() && i + 1 != steps.len() {
             return Err(FfError::invalid(format!("{} must be the last step", s.name())));
         }
         if matches!(s, Operation::Redact { .. })
-            && steps[i + 1..].iter().any(|n| matches!(n, Operation::InsertFrom { .. } | Operation::AddImage { .. }))
+            && steps[i + 1..]
+                .iter()
+                .any(|n| matches!(n, Operation::InsertFrom { .. } | Operation::AddImage { .. }))
         {
             return Err(FfError::invalid("content cannot be added after redaction"));
         }
@@ -84,7 +98,10 @@ impl Recipe {
     }
     pub fn validate(&self) -> Result<()> {
         if self.version != 1 {
-            return Err(FfError::invalid(format!("recipe version {} is not supported", self.version)));
+            return Err(FfError::invalid(format!(
+                "recipe version {} is not supported",
+                self.version
+            )));
         }
         if self.steps.iter().any(Operation::holds_secret) {
             return Err(FfError::invalid("recipes cannot store passwords"));
@@ -128,7 +145,11 @@ mod tests {
     }
     #[test]
     fn secrets_are_masked() {
-        let op = Operation::Protect { user: crate::Secret("hunter2".into()), owner: Default::default(), allow: Default::default() };
+        let op = Operation::Protect {
+            user: crate::Secret("hunter2".into()),
+            owner: Default::default(),
+            allow: Default::default(),
+        };
         assert!(!format!("{op:?}").contains("hunter2"));
     }
 }

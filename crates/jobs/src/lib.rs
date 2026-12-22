@@ -5,4 +5,6 @@ pub mod viewer;
 pub use queue::{Item, Queue, Target};
 pub use viewer::Viewer;
 
-pub fn id() -> String { format!("{:032x}", rand::random::<u128>()) }
+pub fn id() -> String {
+    format!("{:032x}", rand::random::<u128>())
+}

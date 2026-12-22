@@ -3,16 +3,24 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-fn yes() -> bool { true }
-fn all() -> String { "all".into() }
-fn one() -> f32 { 1.0 }
+fn yes() -> bool {
+    true
+}
+fn all() -> String {
+    "all".into()
+}
+fn one() -> f32 {
+    1.0
+}
 
 /// Password text. Debug output is masked, and recipes reject operations holding one.
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[ts(export, type = "string")]
 pub struct Secret(pub String);
 impl std::fmt::Debug for Secret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("***") }
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
 }
 
 macro_rules! choice {
@@ -25,51 +33,133 @@ macro_rules! choice {
 }
 
 choice!(OrientMode { Auto, Ignore });
-choice!(ResizeMode { Fit, Cover, Pad, Stretch });
-choice!(Anchor { Centre, TopLeft, Top, TopRight, Left, Right, BottomLeft, Bottom, BottomRight });
-choice!(Filter { Lanczos, Bicubic, Nearest });
+choice!(ResizeMode {
+    Fit,
+    Cover,
+    Pad,
+    Stretch
+});
+choice!(Anchor {
+    Centre,
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight
+});
+choice!(Filter {
+    Lanczos,
+    Bicubic,
+    Nearest
+});
 choice!(Axis { Horizontal, Vertical });
-choice!(MetadataPolicy { Preserve, RemovePersonal, Strip });
+choice!(MetadataPolicy {
+    Preserve,
+    RemovePersonal,
+    Strip
+});
 choice!(ColourPolicy { Keep, Srgb });
 choice!(ObscureMode { Opaque, Blur, Pixelate });
 choice!(PageFit { Fit, Fill, Centre });
-choice!(NumberStyle { Arabic, RomanLower, RomanUpper });
-choice!(Preset { Print, Screen, Smallest, Lossless });
+choice!(NumberStyle {
+    Arabic,
+    RomanLower,
+    RomanUpper
+});
+choice!(Preset {
+    Print,
+    Screen,
+    Smallest,
+    Lossless
+});
 choice!(OcrMode { Missing, Replace });
 choice!(OcrFormat { Text, Hocr, Tsv });
-choice!(AnnotKind { Highlight, Underline, Squiggly, StrikeOut, Note, FreeText, Ink });
-choice!(FieldKind { Text, Multiline, Checkbox, Dropdown });
-choice!(ShapeKind { Rectangle, Ellipse, Line, Arrow, Polyline });
+choice!(AnnotKind {
+    Highlight,
+    Underline,
+    Squiggly,
+    StrikeOut,
+    Note,
+    FreeText,
+    Ink
+});
+choice!(FieldKind {
+    Text,
+    Multiline,
+    Checkbox,
+    Dropdown
+});
+choice!(ShapeKind {
+    Rectangle,
+    Ellipse,
+    Line,
+    Arrow,
+    Polyline
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
-pub enum ImageFormat { Jpeg, Png, Webp, Avif, Tiff, Bmp, Gif, Ico }
+pub enum ImageFormat {
+    Jpeg,
+    Png,
+    Webp,
+    Avif,
+    Tiff,
+    Bmp,
+    Gif,
+    Ico,
+}
 
 impl ImageFormat {
     pub fn ext(self) -> &'static str {
         match self {
-            Self::Jpeg => "jpg", Self::Png => "png", Self::Webp => "webp", Self::Avif => "avif",
-            Self::Tiff => "tiff", Self::Bmp => "bmp", Self::Gif => "gif", Self::Ico => "ico",
+            Self::Jpeg => "jpg",
+            Self::Png => "png",
+            Self::Webp => "webp",
+            Self::Avif => "avif",
+            Self::Tiff => "tiff",
+            Self::Bmp => "bmp",
+            Self::Gif => "gif",
+            Self::Ico => "ico",
         }
     }
-    pub fn has_alpha(self) -> bool { !matches!(self, Self::Jpeg | Self::Bmp) }
-    pub fn has_quality(self) -> bool { matches!(self, Self::Jpeg | Self::Webp | Self::Avif) }
+    pub fn has_alpha(self) -> bool {
+        !matches!(self, Self::Jpeg | Self::Bmp)
+    }
+    pub fn has_quality(self) -> bool {
+        matches!(self, Self::Jpeg | Self::Webp | Self::Avif)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct Point { pub x: f32, pub y: f32 }
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
 
 /// Page rectangle in points measured from the top-left of the page as displayed.
 /// For images the same shape holds pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct Area { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub struct Area {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
 
 impl Area {
-    pub fn right(&self) -> f32 { self.x + self.w }
-    pub fn bottom(&self) -> f32 { self.y + self.h }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
     pub fn intersects(&self, o: &Area) -> bool {
         self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
     }
@@ -147,28 +237,56 @@ pub struct OutlineItem {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct FieldValue { pub name: String, pub value: String }
+pub struct FieldValue {
+    pub name: String,
+    pub value: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct RedactMark { pub page: usize, pub area: Area }
+pub struct RedactMark {
+    pub page: usize,
+    pub area: Area,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
-pub struct Permissions { pub print: bool, pub copy: bool, pub edit: bool }
+pub struct Permissions {
+    pub print: bool,
+    pub copy: bool,
+    pub edit: bool,
+}
 impl Default for Permissions {
-    fn default() -> Self { Self { print: true, copy: true, edit: true } }
+    fn default() -> Self {
+        Self {
+            print: true,
+            copy: true,
+            edit: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "op",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export, optional_fields)]
 pub enum Operation {
     // ---- images ----
-    Orient { mode: OrientMode },
-    Crop { x: u32, y: u32, width: u32, height: u32 },
+    Orient {
+        mode: OrientMode,
+    },
+    Crop {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
     Resize {
         width: Option<u32>,
         height: Option<u32>,
@@ -176,99 +294,252 @@ pub enum Operation {
         /// Longest or shortest edge in pixels; an alternative to width/height.
         longest: Option<u32>,
         shortest: Option<u32>,
-        #[serde(default)] #[ts(as = "Option<_>")] mode: ResizeMode,
-        #[serde(default)] #[ts(as = "Option<_>")] anchor: Anchor,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        mode: ResizeMode,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        anchor: Anchor,
         /// Focal point as 0..1 fractions; overrides the anchor for cover.
         focus: Option<Point>,
         background: Option<String>,
-        #[serde(default)] #[ts(as = "Option<_>")] filter: Filter,
-        #[serde(default)] #[ts(as = "Option<_>")] never_upscale: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] auto_swap: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        filter: Filter,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        never_upscale: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        auto_swap: bool,
     },
     Canvas {
-        width: u32, height: u32,
-        #[serde(default)] #[ts(as = "Option<_>")] anchor: Anchor,
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        anchor: Anchor,
         background: Option<String>,
     },
-    Rotate { degrees: f32, background: Option<String> },
-    Flip { axis: Axis },
-    Adjust { settings: Adjust },
-    Obscure { areas: Vec<Area>, mode: ObscureMode, colour: Option<String> },
-    TextOverlay {
-        text: String, x: f32, y: f32, size: f32, colour: String,
-        #[serde(default = "one")] #[ts(as = "Option<_>")] opacity: f32,
-        #[serde(default)] #[ts(as = "Option<_>")] angle: f32,
-        #[serde(default)] #[ts(as = "Option<_>")] tile: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] bold: bool,
+    Rotate {
+        degrees: f32,
+        background: Option<String>,
     },
-    Density { ppi: f32 },
+    Flip {
+        axis: Axis,
+    },
+    Adjust {
+        settings: Adjust,
+    },
+    Obscure {
+        areas: Vec<Area>,
+        mode: ObscureMode,
+        colour: Option<String>,
+    },
+    TextOverlay {
+        text: String,
+        x: f32,
+        y: f32,
+        size: f32,
+        colour: String,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        angle: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tile: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        bold: bool,
+    },
+    Density {
+        ppi: f32,
+    },
     /// Separates the main subject with a local model. `background` fills what is removed.
-    RemoveBackground { background: Option<String> },
+    RemoveBackground {
+        background: Option<String>,
+    },
     Metadata {
         policy: MetadataPolicy,
-        #[serde(default)] #[ts(as = "Option<_>")] colour: ColourPolicy,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        colour: ColourPolicy,
     },
     Encode {
         format: ImageFormat,
         /// Codec-specific 1..100. Ignored when `lossless` or `maxBytes` applies.
         quality: Option<u8>,
-        #[serde(default)] #[ts(as = "Option<_>")] lossless: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        lossless: bool,
         max_bytes: Option<u64>,
         min_quality: Option<u8>,
-        #[serde(default)] #[ts(as = "Option<_>")] allow_resize: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        allow_resize: bool,
         min_width: Option<u32>,
         background: Option<String>,
-        #[serde(default = "yes")] #[ts(as = "Option<_>")] progressive: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] full_chroma: bool,
+        #[serde(default = "yes")]
+        #[ts(as = "Option<_>")]
+        progressive: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        full_chroma: bool,
     },
 
     // ---- PDF structure ----
     Assemble {
         items: Vec<AssembleItem>,
-        #[serde(default)] #[ts(as = "Option<_>")] outline_per_source: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] pad_to_even: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        outline_per_source: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        pad_to_even: bool,
         /// Page size in points for image inputs; none keeps the image's print size.
         image_page: Option<[f32; 2]>,
-        #[serde(default)] #[ts(as = "Option<_>")] image_margin: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        image_margin: f32,
     },
     Interleave {
         group: usize,
-        #[serde(default)] #[ts(as = "Option<_>")] reverse_others: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] pad_missing: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        reverse_others: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        pad_missing: bool,
     },
-    BlankDocument { width: f32, height: f32, pages: usize, grid: Option<f32> },
-    DeletePages { pages: String },
-    KeepPages { pages: String },
+    BlankDocument {
+        width: f32,
+        height: f32,
+        pages: usize,
+        grid: Option<f32>,
+    },
+    DeletePages {
+        pages: String,
+    },
+    KeepPages {
+        pages: String,
+    },
     /// Every page exactly once, in the new order.
-    ReorderPages { order: Vec<usize> },
-    DuplicatePages { pages: String },
-    RotatePages { pages: String, degrees: i32 },
-    InsertBlank { after: usize, count: usize, width: Option<f32>, height: Option<f32> },
-    InsertFrom { input: usize, pages: String, after: usize },
-    CropPages { pages: String, left: f32, top: f32, right: f32, bottom: f32 },
-    AutoTrim { pages: String, margin: f32 },
-    ResizePages { pages: String, width: f32, height: f32, fit: PageFit },
-    Split { rule: SplitBy },
-    NUp { columns: u32, rows: u32, width: f32, height: f32, gap: f32 },
-    Booklet { width: f32, height: f32, #[serde(default)] #[ts(as = "Option<_>")] right_to_left: bool },
-    Poster { columns: u32, rows: u32, width: f32, height: f32, overlap: f32, cut_marks: bool },
+    ReorderPages {
+        order: Vec<usize>,
+    },
+    DuplicatePages {
+        pages: String,
+    },
+    RotatePages {
+        pages: String,
+        degrees: i32,
+    },
+    InsertBlank {
+        after: usize,
+        count: usize,
+        width: Option<f32>,
+        height: Option<f32>,
+    },
+    InsertFrom {
+        input: usize,
+        pages: String,
+        after: usize,
+    },
+    CropPages {
+        pages: String,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    },
+    AutoTrim {
+        pages: String,
+        margin: f32,
+    },
+    ResizePages {
+        pages: String,
+        width: f32,
+        height: f32,
+        fit: PageFit,
+    },
+    Split {
+        rule: SplitBy,
+    },
+    NUp {
+        columns: u32,
+        rows: u32,
+        width: f32,
+        height: f32,
+        gap: f32,
+    },
+    Booklet {
+        width: f32,
+        height: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        right_to_left: bool,
+    },
+    Poster {
+        columns: u32,
+        rows: u32,
+        width: f32,
+        height: f32,
+        overlap: f32,
+        cut_marks: bool,
+    },
     /// `{page}`, `{total}`, `{bates}` are replaced in the text.
     Stamp {
-        #[serde(default = "all")] #[ts(as = "Option<_>")] pages: String,
-        text: String, position: Anchor, size: f32, margin: f32, colour: String,
-        #[serde(default = "one")] #[ts(as = "Option<_>")] opacity: f32,
-        #[serde(default)] #[ts(as = "Option<_>")] angle: f32,
-        #[serde(default)] #[ts(as = "Option<_>")] tile: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] start: i64,
-        #[serde(default)] #[ts(as = "Option<_>")] style: NumberStyle,
-        #[serde(default)] #[ts(as = "Option<_>")] digits: usize,
+        #[serde(default = "all")]
+        #[ts(as = "Option<_>")]
+        pages: String,
+        text: String,
+        position: Anchor,
+        size: f32,
+        margin: f32,
+        colour: String,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        angle: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tile: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        start: i64,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        style: NumberStyle,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        digits: usize,
     },
-    SetOutline { items: Vec<OutlineItem> },
-    SetPageLabels { from: usize, style: NumberStyle, prefix: String, start: u32 },
-    AddLink { page: usize, area: Area, url: Option<String>, to_page: Option<usize> },
+    SetOutline {
+        items: Vec<OutlineItem>,
+    },
+    SetPageLabels {
+        from: usize,
+        style: NumberStyle,
+        prefix: String,
+        start: u32,
+    },
+    AddLink {
+        page: usize,
+        area: Area,
+        url: Option<String>,
+        to_page: Option<usize>,
+    },
     PdfInfo {
-        title: Option<String>, author: Option<String>, subject: Option<String>,
-        keywords: Option<String>, language: Option<String>,
+        title: Option<String>,
+        author: Option<String>,
+        subject: Option<String>,
+        keywords: Option<String>,
+        language: Option<String>,
     },
     CompressPdf {
         preset: Preset,
@@ -279,84 +550,183 @@ pub enum Operation {
     GrayscalePdf {},
     RepairPdf {},
     Protect {
-        user: Secret, owner: Secret,
-        #[serde(default)] #[ts(as = "Option<_>")] allow: Permissions,
+        user: Secret,
+        owner: Secret,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        allow: Permissions,
     },
     Unlock {},
     /// Adds a certificate signature. `certificate` is the input holding a PKCS #12 file.
     SignPdf {
-        certificate: usize, password: Secret,
-        #[serde(default)] #[ts(as = "Option<_>")] reason: String,
-        #[serde(default)] #[ts(as = "Option<_>")] location: String,
+        certificate: usize,
+        password: Secret,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        reason: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        location: String,
         /// Where the visible note goes; none keeps the signature invisible.
-        page: Option<usize>, area: Option<Area>,
+        page: Option<usize>,
+        area: Option<Area>,
     },
     /// PDF/A-2b for long-term storage.
     ArchivePdf {
         /// Embed metric-compatible faces for standard fonts missing from the file.
-        #[serde(default)] #[ts(as = "Option<_>")] allow_substitute: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        allow_substitute: bool,
     },
 
     // ---- PDF editing ----
     ReplaceText {
-        page: usize, run: usize, old: String, text: String,
+        page: usize,
+        run: usize,
+        old: String,
+        text: String,
         /// Use an embedded substitute when the original font lacks a character.
-        #[serde(default)] #[ts(as = "Option<_>")] allow_substitute: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        allow_substitute: bool,
         /// Horizontally condense a longer replacement to the original width.
-        #[serde(default)] #[ts(as = "Option<_>")] fit_width: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        fit_width: bool,
     },
     FindReplace {
-        find: String, replace: String,
-        #[serde(default = "all")] #[ts(as = "Option<_>")] pages: String,
-        #[serde(default)] #[ts(as = "Option<_>")] match_case: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] whole_word: bool,
-        #[serde(default)] #[ts(as = "Option<_>")] allow_substitute: bool,
+        find: String,
+        replace: String,
+        #[serde(default = "all")]
+        #[ts(as = "Option<_>")]
+        pages: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        match_case: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        whole_word: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        allow_substitute: bool,
     },
     AddText {
-        page: usize, area: Area, text: String, size: f32, colour: String,
-        #[serde(default)] #[ts(as = "Option<_>")] bold: bool,
+        page: usize,
+        area: Area,
+        text: String,
+        size: f32,
+        colour: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        bold: bool,
     },
     AddImage {
-        page: usize, area: Area, input: usize,
-        #[serde(default = "one")] #[ts(as = "Option<_>")] opacity: f32,
+        page: usize,
+        area: Area,
+        input: usize,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
     },
     AddShape {
-        page: usize, kind: ShapeKind, points: Vec<Point>, stroke: String, width: f32,
+        page: usize,
+        kind: ShapeKind,
+        points: Vec<Point>,
+        stroke: String,
+        width: f32,
         /// Indexes where the pen was lifted, for drawings such as signatures.
-        #[serde(default)] #[ts(as = "Option<_>")] breaks: Vec<usize>,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        breaks: Vec<usize>,
         fill: Option<String>,
-        #[serde(default = "one")] #[ts(as = "Option<_>")] opacity: f32,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
     },
-    ReplaceImage { page: usize, object: usize, input: usize, every_occurrence: bool },
-    DeleteImage { page: usize, object: usize },
+    ReplaceImage {
+        page: usize,
+        object: usize,
+        input: usize,
+        every_occurrence: bool,
+    },
+    DeleteImage {
+        page: usize,
+        object: usize,
+    },
     Annotate {
-        page: usize, kind: AnnotKind, areas: Vec<Area>, #[serde(default)] points: Vec<Point>,
-        colour: String, contents: String,
-        #[serde(default)] #[ts(as = "Option<_>")] author: String,
+        page: usize,
+        kind: AnnotKind,
+        areas: Vec<Area>,
+        #[serde(default)]
+        points: Vec<Point>,
+        colour: String,
+        contents: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        author: String,
     },
-    EditAnnotation { page: usize, index: usize, contents: String },
-    DeleteAnnotation { page: usize, index: Option<usize> },
-    Flatten { annotations: bool, forms: bool },
-    FillForm { values: Vec<FieldValue> },
+    EditAnnotation {
+        page: usize,
+        index: usize,
+        contents: String,
+    },
+    DeleteAnnotation {
+        page: usize,
+        index: Option<usize>,
+    },
+    Flatten {
+        annotations: bool,
+        forms: bool,
+    },
+    FillForm {
+        values: Vec<FieldValue>,
+    },
     AddField {
-        page: usize, area: Area, kind: FieldKind, name: String, #[serde(default)] options: Vec<String>,
-        #[serde(default)] required: bool, #[serde(default)] tooltip: String,
+        page: usize,
+        area: Area,
+        kind: FieldKind,
+        name: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default)]
+        required: bool,
+        #[serde(default)]
+        tooltip: String,
     },
     /// Rebuilds the document from cleaned pixels only.
     Redact {
-        marks: Vec<RedactMark>, dpi: f32, colour: String,
+        marks: Vec<RedactMark>,
+        dpi: f32,
+        colour: String,
         /// Text that must not survive anywhere in the result.
-        #[serde(default)] #[ts(as = "Option<_>")] must_not_contain: Vec<String>,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        must_not_contain: Vec<String>,
     },
     Sanitise {},
 
     // ---- conversion ----
-    Ocr { languages: Vec<String>, mode: OcrMode },
+    Ocr {
+        languages: Vec<String>,
+        mode: OcrMode,
+    },
     /// Recognised words of pictures or pages, as plain text or with positions.
-    OcrData { languages: Vec<String>, format: OcrFormat },
+    OcrData {
+        languages: Vec<String>,
+        format: OcrFormat,
+    },
     /// The sentences most typical of the whole text, quoted with their page numbers.
-    KeySentences { count: usize },
-    RenderPages { #[serde(default = "all")] #[ts(as = "Option<_>")] pages: String, dpi: f32, format: ImageFormat, quality: Option<u8> },
+    KeySentences {
+        count: usize,
+    },
+    RenderPages {
+        #[serde(default = "all")]
+        #[ts(as = "Option<_>")]
+        pages: String,
+        dpi: f32,
+        format: ImageFormat,
+        quality: Option<u8>,
+    },
     ExtractImages {},
     PdfToText {},
     PdfToMarkdown {},
@@ -366,32 +736,71 @@ pub enum Operation {
     PdfToCsv {},
     PdfToPptx {},
     OfficeToPdf {},
-    MarkupToPdf { width: f32, height: f32, margin: f32 },
+    MarkupToPdf {
+        width: f32,
+        height: f32,
+        margin: f32,
+    },
 }
 
 /// What a step consumes or produces, used to validate recipes before running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub enum Kind { Image, Pdf, Document, File }
+pub enum Kind {
+    Image,
+    Pdf,
+    Document,
+    File,
+}
 
 impl Operation {
     /// Results that must always be a new file, so an earlier version is never lost or silently exposed.
-    pub fn sensitive(&self) -> bool { matches!(self, Self::Redact { .. } | Self::Sanitise {} | Self::Protect { .. } | Self::Unlock {} | Self::SignPdf { .. } | Self::RepairPdf {}) }
+    pub fn sensitive(&self) -> bool {
+        matches!(
+            self,
+            Self::Redact { .. }
+                | Self::Sanitise {}
+                | Self::Protect { .. }
+                | Self::Unlock {}
+                | Self::SignPdf { .. }
+                | Self::RepairPdf {}
+        )
+    }
 
     pub fn name(&self) -> String {
-        serde_json::to_value(self).ok()
-            .and_then(|v| v["op"].as_str().map(str::to_owned)).unwrap_or_default()
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v["op"].as_str().map(str::to_owned))
+            .unwrap_or_default()
     }
     /// (accepted input, produced output)
     pub fn kinds(&self) -> (Kind, Kind) {
         use Operation::*;
         match self {
-            Orient { .. } | Crop { .. } | Resize { .. } | Canvas { .. } | Rotate { .. } | Flip { .. }
-            | Adjust { .. } | Obscure { .. } | TextOverlay { .. } | Density { .. } | RemoveBackground { .. } | Metadata { .. }
+            Orient { .. }
+            | Crop { .. }
+            | Resize { .. }
+            | Canvas { .. }
+            | Rotate { .. }
+            | Flip { .. }
+            | Adjust { .. }
+            | Obscure { .. }
+            | TextOverlay { .. }
+            | Density { .. }
+            | RemoveBackground { .. }
+            | Metadata { .. }
             | Encode { .. } => (Kind::Image, Kind::Image),
-            RenderPages { .. } | ExtractImages {} | PdfToText {} | PdfToMarkdown {} | PdfToHtml {}
-            | PdfToDocx {} | PdfToXlsx {} | PdfToCsv {} | PdfToPptx {} | KeySentences { .. } => (Kind::Pdf, Kind::File),
+            RenderPages { .. }
+            | ExtractImages {}
+            | PdfToText {}
+            | PdfToMarkdown {}
+            | PdfToHtml {}
+            | PdfToDocx {}
+            | PdfToXlsx {}
+            | PdfToCsv {}
+            | PdfToPptx {}
+            | KeySentences { .. } => (Kind::Pdf, Kind::File),
             OcrData { .. } => (Kind::File, Kind::File),
             OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
             _ => (Kind::Pdf, Kind::Pdf),
@@ -400,9 +809,14 @@ impl Operation {
     /// Steps nothing may follow, because later changes would undo their guarantee.
     pub fn is_terminal(&self) -> bool {
         use Operation::*;
-        matches!(self, Encode { .. } | Protect { .. } | Split { .. } | SignPdf { .. } | ArchivePdf { .. }) || self.kinds().1 == Kind::File
+        matches!(
+            self,
+            Encode { .. } | Protect { .. } | Split { .. } | SignPdf { .. } | ArchivePdf { .. }
+        ) || self.kinds().1 == Kind::File
     }
-    pub fn holds_secret(&self) -> bool { matches!(self, Self::Protect { .. } | Self::SignPdf { .. }) }
+    pub fn holds_secret(&self) -> bool {
+        matches!(self, Self::Protect { .. } | Self::SignPdf { .. })
+    }
     /// Whether the step may load a document the author restricted against editing.
     pub fn needs_edit_permission(&self) -> bool {
         !matches!(self.kinds(), (Kind::Image, _)) && !matches!(self, Self::RenderPages { .. } | Self::OcrData { .. })
