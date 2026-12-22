@@ -570,7 +570,7 @@ const flows = {
   },
 
   /** Names and collisions are shown before a run, single files can differ, and results can go into one ZIP file. */
-  async foresee({ page, answer, shot, out, view }) {
+  async foresee({ page, answer, shot, out, view, fx }) {
     writeFileSync(join(out, 'hills.jpg'), 'older');
     await page.getByRole('button', { name: 'Batch', exact: true }).click();
     await answer('hills.jpg', 'valley.png', 'mark.png');
@@ -579,7 +579,7 @@ const flows = {
     await view().getByRole('switch', { name: 'Treat some files differently' }).click();
     await view().getByLabel('Steps for mark.png').selectOption('skip');
     await answer(out);
-    await page.getByRole('button', { name: 'Show the results first, without running' }).click();
+    await page.getByRole('button', { name: 'Preview without running' }).click();
     const list = page.getByRole('list', { name: 'Expected names' });
     await list.waitFor();
     assert.match(await list.innerText(), /hills\.jpg\s+hills\.jpg\s+Exists\s+valley\.png\s+valley\.jpg\s+mark\.png\s+Left out/);
@@ -596,6 +596,58 @@ const flows = {
     await page.getByRole('button', { name: /^Run on 3 files/ }).click();
     await page.getByText('saved in all.zip').waitFor({ timeout: 30000 });
     assert.match(execFileSync('unzip', ['-Z1', join(out, 'all.zip')]).toString(), /hills\.jpg\nvalley\.jpg/);
+
+    // A large folder with folders inside: rows appear while scrolling, and earlier results are left out.
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await view().getByRole('button', { name: 'Clear', exact: true }).click();
+    const many = join(out, 'many'),
+      results = join(many, 'results');
+    mkdirSync(join(many, 'inner'), { recursive: true });
+    mkdirSync(results);
+    const tiny = readFileSync(join(fx, 'mark.png'));
+    for (let i = 0; i < 400; i++) writeFileSync(join(many, i % 2 ? 'inner' : '.', `p${i}.png`), tiny);
+    writeFileSync(join(results, 'p0.jpg'), readFileSync(join(fx, 'portrait.jpg')));
+    await answer(many);
+    await view().getByRole('button', { name: 'Choose a folder' }).click();
+    await view().getByRole('heading', { name: '401 files' }).waitFor({ timeout: 30000 });
+    assert.ok((await view().locator('.files li').count()) < 200, 'long lists are drawn in portions');
+    await view().locator('.files li').last().scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelectorAll('.files li').length > 200);
+    await view().getByRole('radio', { name: 'Files in a folder' }).click();
+    await answer(results);
+    await view().locator('.dest').click();
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    await page.getByText('1 earlier result in that folder will be left out').waitFor();
+    assert.match(await page.getByRole('dialog').innerText(), /400 files for “results”/);
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await view().getByRole('combobox', { name: 'Names' }).selectOption('neutral');
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    await list.getByText('file-2.jpg', { exact: true }).waitFor();
+  },
+
+  /** Saving into a folder where names are taken asks once, and nothing is overwritten unasked. */
+  async collide({ page, tool, choose, press, answer, view, shot, out }) {
+    writeFileSync(join(out, 'survey-compressed.pdf'), 'older');
+    await tool('Compress PDF');
+    await choose('survey.pdf', 'survey-revised.pdf');
+    await press('Compress');
+    const save = async (choice) => {
+      await answer(out);
+      await view()
+        .getByRole('button', { name: /^Save (as|2 files)…$/ })
+        .click();
+      if (choice) await page.getByRole('dialog').getByRole('button', { name: choice }).click();
+    };
+    await view().getByText('Ready to save').waitFor({ timeout: 60000 });
+    await save();
+    await page.getByRole('heading', { name: '1 name already in out' }).waitFor();
+    await shot('collide');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    assert.deepEqual(readdirSync(out), ['survey-compressed.pdf'], 'nothing is saved after Cancel');
+    await save('Skip these');
+    await page.waitForFunction(() => /Save as/.test(document.querySelector('.host:not([style*="none"])')?.textContent ?? ''));
+    assert.deepEqual(readdirSync(out).sort(), ['survey-compressed.pdf', 'survey-revised-compressed.pdf']);
+    assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
   },
 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */

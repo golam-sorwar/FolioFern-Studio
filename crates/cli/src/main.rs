@@ -38,7 +38,7 @@ struct Common {
     /// Folder for the results
     #[arg(short, long)]
     out: PathBuf,
-    /// Output name: {stem} {ext} {n} {page} {width} {height} {part}
+    /// Output name, such as "{stem}-small.{ext}". Parts: stem, ext, n, page, width, height, part
     #[arg(long)]
     name: Option<String>,
     /// When a file exists: number, skip, ask (report an error) or replace

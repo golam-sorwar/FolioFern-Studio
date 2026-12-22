@@ -151,6 +151,9 @@ async function choose() {
 /** Files treated differently: left out, or given the steps of a recipe. */
 const differing = ref(false),
   own = reactive(new Map<string, string>());
+/** Neutral names say nothing about where a file came from. */
+const nameStyle = ref<'own' | 'neutral'>('own');
+const patternFor = (p: string) => (nameStyle.value === 'own' ? p : `file-{n}${p.includes('{part}') ? '-{part}' : ''}.{ext}`);
 const place = computed(() => (pack.value === 'zip' ? archive.value : target.value));
 function request(p: { steps: Operation[]; pattern: string }, leave: Set<number>): JobRequest {
   const exceptions: Exception[] = [];
@@ -166,7 +169,7 @@ function request(p: { steps: Operation[]; pattern: string }, leave: Set<number>)
     schema: 1,
     inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
     steps: JSON.parse(JSON.stringify(p.steps)) as Operation[],
-    pattern: p.pattern,
+    pattern: patternFor(p.pattern),
     exceptions: JSON.parse(JSON.stringify(exceptions)) as Exception[],
     destination: pack.value === 'folder' && target.value ? { grant: target.value.grant, conflict: conflict.value } : undefined,
     resource: settings.resource,
@@ -594,6 +597,13 @@ watch(
               }}</span>
             </button>
           </div>
+          <label class="field"
+            ><span class="label">Names</span
+            ><select v-model="nameStyle" class="select">
+              <option value="own">Like the original file</option>
+              <option value="neutral">Neutral, such as file-12</option>
+            </select></label
+          >
           <label v-if="pack === 'folder'" class="field"
             ><span class="label">If a name is taken</span
             ><select v-model="conflict" class="select">
@@ -681,15 +691,15 @@ watch(
           {{ files.length ? `Run on ${plural(files.length, 'file')}` : 'Run' }}
         </button>
         <button type="button" class="btn quiet wide" :disabled="!files.length || !plan || !!job" @click="tryOut">
-          Show the results first, without running
+          Preview without running
         </button>
       </footer>
     </aside>
     <ModalDialog v-if="trial" title="What a run would make" class="trial" @close="trial = null">
       <p>
-        {{ plural(trial.rows.filter((e) => !e.skip).length, 'file') }} for {{ place?.name }}.
+        {{ plural(trial.rows.filter((e) => !e.skip).length, 'file') }} for “{{ place?.name }}”.
         <template v-if="trial.taken"
-          >{{ plural(trial.taken, 'name') }} already exist there and will be
+          >{{ plural(trial.taken, 'name') }} {{ trial.taken === 1 ? 'is' : 'are' }} already taken there and will be
           {{
             {
               number: 'saved with a number',
@@ -800,7 +810,7 @@ watch(
 }
 .expected li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 120px;
   gap: 12px;
   padding: 5px 0;
   font-size: 13px;
@@ -813,6 +823,7 @@ watch(
 }
 footer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 16px 20px 20px;
   border-top: 1px solid var(--line);

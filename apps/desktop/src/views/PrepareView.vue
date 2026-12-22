@@ -321,7 +321,7 @@ function cropped(a: Area | null) {
               <div class="grow">
                 <strong
                   >{{ checkNames[l.check] ?? l.check
-                  }}<span class="sr-only">{{
+                  }}<span class="sr">{{
                     { passed: ', passed', failed: ', failed', review: ', needs review' }[l.state]
                   }}</span></strong
                 >
