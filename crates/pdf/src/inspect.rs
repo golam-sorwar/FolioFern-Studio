@@ -159,6 +159,11 @@ fn kind(c: &walk::Contents, g: &crate::geom::PageGeo) -> PageKind {
         PageKind::Graphics
     }
 }
+/// Several paragraphs of a page described as one text.
+pub fn linked(doc: &Doc, i: usize, which: &[usize]) -> Result<ff_core::TextBlock> {
+    let id = doc.page(i)?;
+    crate::block::describe_linked(&walk::walk(doc, id)?, &doc.geo(id)?, which)
+}
 pub fn page_content(doc: &Doc, i: usize) -> Result<PageContent> {
     let id = doc.page(i)?;
     let (g, c) = (doc.geo(id)?, walk::walk(doc, id)?);

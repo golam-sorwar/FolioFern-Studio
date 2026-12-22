@@ -71,7 +71,11 @@ allowSubstitute?: boolean,
 /**
  * Horizontally condense a longer replacement to the original width.
  */
-fitWidth?: boolean, } | { "op": "edit-text", page: number, block: number, old: string, text: string, styles?: Array<TextStyle>, align?: TextAlign, 
+fitWidth?: boolean, } | { "op": "edit-text", page: number, block: number, 
+/**
+ * Further paragraphs that hold the same text, which flows from one to the next.
+ */
+linked?: Array<number>, old: string, text: string, styles?: Array<TextStyle>, align?: TextAlign, 
 /**
  * Distance between baselines in points.
  */

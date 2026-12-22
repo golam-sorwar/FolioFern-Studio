@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch } from './app.mjs';
+import { launch, root } from './app.mjs';
 
 const shots = process.env.FF_SHOTS;
 const digest = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
@@ -138,7 +138,7 @@ const flows = {
     await typing.waitFor({ state: 'detached' });
 
     await radio('Type');
-    await page.getByRole('switch', { name: 'Make room below' }).click();
+    await radio('Flexible');
     const para = page.getByRole('button', { name: /^Edit paragraph: Fern cover/ });
     const low = page.getByRole('button', { name: /^Edit paragraph: Contact the survey/ });
     const before = await low.boundingBox();
@@ -248,6 +248,35 @@ const flows = {
     await crash();
     await page.waitForTimeout(300);
     assert.equal(await page.getByRole('heading', { name: 'Changes that weren’t saved' }).count(), 0);
+  },
+
+  /** Columns edited as one text. */
+  async columns({ page, answer, shot, out }) {
+    await answer(join(root, 'crates/pdf/tests/made/columns.pdf'));
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    const text = (start) => page.getByRole('button', { name: new RegExp(`^Text: ${start}`) });
+    // Chosen in any order; they are read by column.
+    await text('northern').click();
+    await text('The valley').click({ modifiers: ['Shift'] });
+    await text('full data').click({ modifiers: ['Shift'] });
+    await page.getByRole('button', { name: 'Edit as one text' }).click();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.waitFor();
+    await page.locator('.edit .sel').first().waitFor();
+    await typing.press('Control+Home');
+    await page.keyboard.type('After a long and rather wet winter, the surveyors returned. ');
+    await page.waitForTimeout(700);
+    await shot('columns');
+    await page.locator('.inspector').getByRole('button', { name: 'Apply', exact: true }).click();
+    await typing.waitFor({ state: 'detached' });
+    await text('After a long').waitFor();
+    await answer(join(out, 'columns.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(join(out, 'columns.pdf')), 'the copy is saved');
+    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-']).toString().replace(/\s+/g, ' ');
+    assert.ok(words.includes('surveyors returned. The valley survey covered') && words.includes('read at the office.'), words);
   },
 
   async objects({ page, answer, shot, out }) {

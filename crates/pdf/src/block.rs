@@ -4,7 +4,7 @@ use crate::{
     geom::{Matrix, PageGeo},
     walk::{Contents, Shape, Show},
 };
-use ff_core::{FontUse, Script, ShapeObject, TextAlign, TextBlock, TextSpan};
+use ff_core::{FfError, FontUse, Result, Script, ShapeObject, TextAlign, TextBlock, TextSpan};
 use std::rc::Rc;
 
 /// One glyph, or a gap that reads as a space.
@@ -98,6 +98,10 @@ pub struct Block {
     pub right: f64,
     pub leading: f64,
     pub blocked: String,
+    /// Where each box of a linked text begins, as row numbers; nothing for a plain paragraph.
+    pub boxes: Vec<usize>,
+    /// Rows that begin a paragraph of their own inside a linked text.
+    breaks: Vec<usize>,
 }
 
 pub fn turn(angle: f64) -> Matrix {
@@ -172,8 +176,22 @@ impl Block {
             right,
             home: self.home.clone(),
             blocked: self.blocked.clone(),
+            boxes: self.boxes.clone(),
+            breaks: self.breaks.clone(),
             ..*self
         })
+    }
+    /// What stands between a row and the one before it when the text is read.
+    pub fn joint(&self, rows: &[Row], k: usize) -> &'static str {
+        if k == 0 {
+            ""
+        } else if self.breaks.contains(&k) {
+            "\n"
+        } else if joins_without_space(&rows[k - 1]) {
+            ""
+        } else {
+            " "
+        }
     }
     /// Where a part of the text stands, one box for each line, in user space. Offsets count UTF-16 units.
     pub fn areas(&self, from: usize, to: usize) -> Vec<[f64; 4]> {
@@ -181,7 +199,7 @@ impl Block {
         let back = turn(self.angle);
         let (mut at, mut out) = (0, vec![]);
         for (k, r) in rows.iter().enumerate() {
-            at += (k > 0 && !joins_without_space(&rows[k - 1])) as usize;
+            at += self.joint(rows, k).len();
             let mut b = [f64::MAX, r.y - 0.2 * r.size, f64::MIN, r.y + 0.8 * r.size];
             for i in &r.items {
                 let n = i.text.encode_utf16().count();
@@ -205,9 +223,7 @@ impl Block {
         let mut t = String::new();
         let rows = self.flow.as_ref().unwrap_or(&self.rows);
         for (i, r) in rows.iter().enumerate() {
-            if i > 0 && !joins_without_space(&rows[i - 1]) {
-                t.push(' ');
-            }
+            t += self.joint(rows, i);
             t += &r.text();
         }
         t
@@ -723,6 +739,8 @@ pub fn blocks(c: &Contents, geo: &PageGeo) -> Vec<Block> {
                 },
                 rows,
                 blocked,
+                boxes: vec![],
+                breaks: vec![],
             });
         }
     }
@@ -764,82 +782,136 @@ pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
     blocks(c, geo)
         .iter()
         .enumerate()
-        .map(|(index, b)| {
-            let mut spans: Vec<TextSpan> = vec![];
-            let mut at = 0;
-            let rows = b.flow.as_ref().unwrap_or(&b.rows);
-            for (k, r) in rows.iter().enumerate() {
-                if k > 0 && !joins_without_space(&rows[k - 1]) {
-                    at += 1;
-                    if let Some(l) = spans.last_mut() {
-                        l.to = at;
-                    }
-                }
-                for i in &r.items {
-                    let s = &c.shows[i.show];
-                    let n = i.text.encode_utf16().count();
-                    let t = TextSpan {
-                        from: at,
-                        to: at + n,
-                        font: s.font.name.clone(),
-                        size: ((em(s).abs() * geo.unit * 100.0).round() / 100.0) as f32,
-                        colour: s.at.fill.to_string(),
-                        bold: s.font.style.bold,
-                        italic: s.font.style.italic,
-                        underline: i.under.is_some(),
-                        strike: i.strike.is_some(),
-                        spacing: across(s, s.char_space, geo),
-                        words: if s.font.is_wide() {
-                            0.0
-                        } else {
-                            across(s, s.word_space, geo)
-                        },
-                        stretch: (s.stretch * 1000.0).round() as f32 / 10.0,
-                        script: script(r, s, b.angle),
-                    };
-                    at += n;
-                    match spans.last_mut() {
-                        Some(l)
-                            if (TextSpan {
-                                from: t.from,
-                                to: t.to,
-                                ..l.clone()
-                            }) == t =>
-                        {
-                            l.to = t.to
-                        }
-                        _ => spans.push(t),
-                    }
-                }
-            }
-            TextBlock {
-                index,
-                text: b.text(),
-                area: geo.user_to_area(b.user_bounds()),
-                lines: b.rows.len(),
-                align: b.align,
-                leading: (b.leading * geo.unit) as f32,
-                indent: (b.straight().map_or(b.first - b.left, |s| s.first - s.left) * geo.unit) as f32,
-                angle: angle(b, geo),
-                fonts: {
-                    let mut v: Vec<FontUse> = vec![];
-                    for i in b.rows.iter().flat_map(|r| &r.items) {
-                        let f = &c.shows[i.show].font;
-                        if !v.iter().any(|u| u.name == f.name && u.embedded == f.embedded) {
-                            v.push(FontUse {
-                                name: f.name.clone(),
-                                embedded: f.embedded,
-                                subset: f.subset,
-                            });
-                        }
-                    }
-                    v
-                },
-                spans,
-                blocked: b.blocked.clone(),
-            }
-        })
+        .map(|(index, b)| describe_one(c, geo, index, b))
         .collect()
+}
+/// Paragraphs that are read as one text, in the order given.
+pub fn describe_linked(c: &Contents, geo: &PageGeo, which: &[usize]) -> Result<TextBlock> {
+    let b = link(&blocks(c, geo), which)?;
+    Ok(TextBlock {
+        linked: which[1..].to_vec(),
+        ..describe_one(c, geo, which[0], &b)
+    })
+}
+/// Several paragraphs as one, whose text flows from each box to the next.
+pub fn link(all: &[Block], which: &[usize]) -> Result<Block> {
+    let gone = || FfError::invalid("the text has changed; choose it again");
+    let parts: Vec<&Block> = which
+        .iter()
+        .map(|k| all.get(*k).ok_or_else(gone))
+        .collect::<Result<_>>()?;
+    let first = *parts.first().ok_or_else(gone)?;
+    if let Some(b) = parts.iter().find(|b| !b.blocked.is_empty()) {
+        return Err(FfError::edit(b.blocked.clone()));
+    }
+    if which.iter().enumerate().any(|(i, k)| which[..i].contains(k)) {
+        return Err(gone());
+    }
+    let same = |b: &&Block| same_angle(b.angle, first.angle) && b.home == first.home && b.rtl == first.rtl;
+    if !parts.iter().all(same) {
+        return Err(FfError::edit(
+            "these texts have different directions or belong to different groups",
+        ));
+    }
+    let (mut rows, mut flow, mut boxes, mut breaks) = (vec![], vec![], vec![], vec![]);
+    for (n, b) in parts.iter().enumerate() {
+        if n > 0 {
+            // Text that stopped early ended a paragraph there.
+            let (p, last) = (parts[n - 1], &parts[n - 1].rows[parts[n - 1].rows.len() - 1]);
+            let room = p.bounds()[2] - p.bounds()[0] - (last.right() - last.left());
+            if p.rows.len() > 1 && b.rows[0].first_word() + 0.6 * last.size < room {
+                breaks.push(rows.len());
+            }
+        }
+        boxes.push(rows.len());
+        rows.extend(b.rows.iter().cloned());
+        flow.extend(b.flow.as_ref().unwrap_or(&b.rows).iter().cloned());
+    }
+    Ok(Block {
+        flow: parts.iter().any(|b| b.flow.is_some()).then_some(flow),
+        rows,
+        boxes,
+        breaks,
+        home: first.home.clone(),
+        blocked: String::new(),
+        ..*first
+    })
+}
+fn describe_one(c: &Contents, geo: &PageGeo, index: usize, b: &Block) -> TextBlock {
+    let mut spans: Vec<TextSpan> = vec![];
+    let mut at = 0;
+    let rows = b.flow.as_ref().unwrap_or(&b.rows);
+    for (k, r) in rows.iter().enumerate() {
+        if !b.joint(rows, k).is_empty() {
+            at += 1;
+            if let Some(l) = spans.last_mut() {
+                l.to = at;
+            }
+        }
+        for i in &r.items {
+            let s = &c.shows[i.show];
+            let n = i.text.encode_utf16().count();
+            let t = TextSpan {
+                from: at,
+                to: at + n,
+                font: s.font.name.clone(),
+                size: ((em(s).abs() * geo.unit * 100.0).round() / 100.0) as f32,
+                colour: s.at.fill.to_string(),
+                bold: s.font.style.bold,
+                italic: s.font.style.italic,
+                underline: i.under.is_some(),
+                strike: i.strike.is_some(),
+                spacing: across(s, s.char_space, geo),
+                words: if s.font.is_wide() {
+                    0.0
+                } else {
+                    across(s, s.word_space, geo)
+                },
+                stretch: (s.stretch * 1000.0).round() as f32 / 10.0,
+                script: script(r, s, b.angle),
+            };
+            at += n;
+            match spans.last_mut() {
+                Some(l)
+                    if (TextSpan {
+                        from: t.from,
+                        to: t.to,
+                        ..l.clone()
+                    }) == t =>
+                {
+                    l.to = t.to
+                }
+                _ => spans.push(t),
+            }
+        }
+    }
+    TextBlock {
+        index,
+        text: b.text(),
+        area: geo.user_to_area(b.user_bounds()),
+        lines: b.rows.len(),
+        align: b.align,
+        leading: (b.leading * geo.unit) as f32,
+        indent: (b.straight().map_or(b.first - b.left, |s| s.first - s.left) * geo.unit) as f32,
+        angle: angle(b, geo),
+        fonts: {
+            let mut v: Vec<FontUse> = vec![];
+            for i in b.rows.iter().flat_map(|r| &r.items) {
+                let f = &c.shows[i.show].font;
+                if !v.iter().any(|u| u.name == f.name && u.embedded == f.embedded) {
+                    v.push(FontUse {
+                        name: f.name.clone(),
+                        embedded: f.embedded,
+                        subset: f.subset,
+                    });
+                }
+            }
+            v
+        },
+        spans,
+        blocked: b.blocked.clone(),
+        linked: vec![],
+    }
 }
 
 /// Pages with more drawn parts than this are illustrations; their parts are not offered one by one.

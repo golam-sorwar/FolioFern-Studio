@@ -61,6 +61,11 @@ async function clear() {
   await ed.edit({ op: 'delete-objects', page: at, items: [{ kind: 'text', index: b.index, area: b.area }] });
 }
 
+const layouts = [
+  { value: 'keep' as const, label: 'Preserve' },
+  { value: 'flexible' as const, label: 'Flexible' },
+];
+
 // Things
 const things = computed(() => {
   const t = ed.things.value,
@@ -307,7 +312,22 @@ const run = computed(() => {
       <button type="button" class="link start" :disabled="ed.busy.value" @click="clear">Delete this paragraph</button>
     </template>
     <hr class="rule" />
-    <ToggleSwitch v-model="style.push" label="Make room below" hint="Moves what follows when a paragraph grows" />
+    <div class="field">
+      <span class="label">Layout</span>
+      <SegmentedControl
+        :model-value="style.push ? 'flexible' : 'keep'"
+        label="Layout"
+        :options="layouts"
+        @update:model-value="style.push = $event === 'flexible'"
+      />
+      <p class="hint">
+        {{
+          style.push
+            ? 'When text grows, what follows in the same column moves down.'
+            : 'Everything around the text stays exactly where it is. You’re told when longer text meets it.'
+        }}
+      </p>
+    </div>
     <ToggleSwitch
       v-model="style.substitute"
       label="Use a similar font without asking"
@@ -377,6 +397,16 @@ const run = computed(() => {
           <AppIcon :name="locked ? 'unlock' : 'lock'" :size="18" />{{ locked ? 'Unlock' : 'Lock' }}
         </button>
       </div>
+      <button
+        v-if="things.words > 1 && things.words === things.items.length"
+        type="button"
+        class="btn"
+        title="Text moves from each box to the next as it grows or shrinks"
+        :disabled="ed.busy.value"
+        @click="ed.link()"
+      >
+        <AppIcon name="link" :size="18" />Edit as one text
+      </button>
       <ToggleSwitch v-if="things.shapes.length < things.items.length" v-model="style.ratio" label="Keep proportions" />
       <div class="row">
         <div class="marks grow" role="group" aria-label="Turn and flip">

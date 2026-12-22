@@ -686,6 +686,7 @@ pub fn find_replace(doc: &mut Doc, pages: &[usize], q: &Replace) -> Result<Repla
                 &crate::reflow::Request {
                     page: p,
                     block: k,
+                    linked: &[],
                     old: &old,
                     text: &t,
                     styles: &[],

@@ -455,6 +455,9 @@ impl Viewer {
                 c.words = words;
                 just(Answer::Page(c))
             }
+            Ask::Linked { id, page, blocks } => {
+                just(Answer::Block(inspect::linked(self.pdf(&id)?.model()?, page, &blocks)?))
+            }
             Ask::Tile {
                 id,
                 page,

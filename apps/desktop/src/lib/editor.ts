@@ -194,7 +194,27 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     /** Phrases whose matches were marked; each must be gone afterwards. */
     secrets = ref<string[]>([]),
     /** Finishes text being typed on a page. */
-    pendingText = shallowRef<(() => Promise<boolean>) | null>(null);
+    pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
+    /** A text that should be opened for typing; the page it stands on takes it from here. */
+    typeIn = shallowRef<{ page: number; block: TextBlock } | null>(null);
+  /** Opens the chosen paragraphs as one text that flows from each to the next. */
+  async function link(): Promise<void> {
+    const t = things.value;
+    if (!t) return;
+    // Read by column: from the left, and from the top within a column.
+    const list = t.items
+      .filter((i) => i.kind === 'text')
+      .sort((a, b) => {
+        const beside = a.area.x + a.area.w < b.area.x + 1 || b.area.x + b.area.w < a.area.x + 1;
+        return beside ? a.area.x - b.area.x : a.area.y - b.area.y;
+      });
+    try {
+      const block = await call('linked', { session: tab.session.session, page: t.page, blocks: list.map((i) => i.index) });
+      typeIn.value = { page: t.page, block };
+    } catch (e) {
+      failure.value = asError(e);
+    }
+  }
 
   function load(page: number): Promise<PageContent | null> {
     const have = contents.get(page);
@@ -478,6 +498,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     locks,
     guides,
     comparing,
+    typeIn,
+    link,
     cropping,
     crop,
     isLocked,

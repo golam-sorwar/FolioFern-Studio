@@ -16,6 +16,7 @@ import type { Replacement } from '@/bindings/Replacement';
 import type { SearchHit } from '@/bindings/SearchHit';
 import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
+import type { TextBlock } from '@/bindings/TextBlock';
 import type { TextDraft } from '@/bindings/TextDraft';
 import type { Unsaved } from '@/bindings/Unsaved';
 import type { Warning } from '@/bindings/Warning';
@@ -39,6 +40,7 @@ interface Results {
   undo: Session;
   redo: Session;
   page: PageContent;
+  linked: TextBlock;
   draft: TextDraft | null;
   search: SearchHit[];
   findPage: Point[] | null;

@@ -16,6 +16,7 @@ use std::{collections::HashMap, rc::Rc};
 pub struct Request<'a> {
     pub page: usize,
     pub block: usize,
+    pub linked: &'a [usize],
     pub old: &'a str,
     pub text: &'a str,
     pub styles: &'a [TextStyle],
@@ -32,6 +33,7 @@ impl<'a> Request<'a> {
         let ff_core::Operation::EditText {
             page,
             block,
+            linked,
             old,
             text,
             styles,
@@ -48,6 +50,7 @@ impl<'a> Request<'a> {
         Some(Self {
             page: *page,
             block: *block,
+            linked,
             old,
             text,
             styles,
@@ -175,6 +178,8 @@ struct Line {
     real: Vec<f64>,
     against: Vec<bool>,
     size: f64,
+    /// How wide the line may be.
+    room: f64,
 }
 
 fn stale() -> FfError {
@@ -758,9 +763,8 @@ impl Editor<'_> {
         }
     }
     /// Splits the word after line `r` when a part of it fits on that line.
-    fn split(&mut self, doc: &Doc, g: &mut Vec<Glyph>, lines: &[Line], r: usize, edges: (f64, f64, f64)) -> bool {
+    fn split(&mut self, doc: &Doc, g: &mut Vec<Glyph>, lines: &[Line], r: usize) -> bool {
         let (l, next) = (&lines[r], &lines[r + 1]);
-        let (left, right, indent) = edges;
         let from = next.glyphs.start;
         let ended = |l: &Line| l.glyphs.end > 0 && g[l.glyphs.end - 1].text.is_empty();
         // Never three split words in a row, and nothing where a break was typed.
@@ -769,7 +773,7 @@ impl Editor<'_> {
             return false;
         }
         let used: f64 = l.glyphs.clone().map(|k| g[k].advance).sum::<f64>() + g[from - 1].advance;
-        let room = right - left - if r == 0 { indent } else { 0.0 } - used;
+        let room = l.room - used;
         let to = (from..g.len())
             .find(|k| g[*k].space() || g[*k].text == "\n")
             .unwrap_or(g.len());
@@ -808,14 +812,14 @@ impl Editor<'_> {
             return false;
         };
         let (mut pen, mut count, mut best) = (g[from..a].iter().map(|x| x.advance).sum::<f64>(), 0, None);
-        for k in a..z {
+        for (k, q) in g.iter().enumerate().take(z).skip(a) {
             if points.contains(&count) && pen + dash.advance <= room {
                 best = Some(k);
             }
-            if g[k].advance > 0.0 {
-                count += g[k].text.chars().count();
+            if q.advance > 0.0 {
+                count += q.text.chars().count();
             }
-            pen += g[k].advance;
+            pen += q.advance;
         }
         let Some(k) = best else { return false };
         (dash.text, dash.at) = (String::new(), g[k].at);
@@ -996,14 +1000,21 @@ fn column(c: &Contents, all: &[Block], k: usize, b: &Block, crop: [f64; 4]) -> C
 
 /// Breaks glyphs into lines. Rows that did not change are recognised and kept.
 #[allow(clippy::too_many_arguments)]
+/// A box text is set in, in the turned frame.
+#[derive(Clone, Copy)]
+struct Frame {
+    left: f64,
+    right: f64,
+    /// Baselines of the first line and of the last one the box had.
+    top: f64,
+    last: f64,
+}
 fn lay_out(
     ed: &Editor,
     g: &[Glyph],
     align: TextAlign,
-    left: f64,
-    right: f64,
+    frames: &[Frame],
     indent: f64,
-    top: f64,
     leading: Option<f64>,
     keep: bool,
 ) -> Vec<Line> {
@@ -1014,9 +1025,19 @@ fn lay_out(
     let mut fresh = true;
     let squeezes = ed.squeezes();
     let even = align == TextAlign::Justify || b.align == TextAlign::Justify;
-    let width = |r: usize| right - left - if r == 0 { indent } else { 0.0 };
+    let mut inside = 0;
     loop {
         let r = out.len();
+        // Text goes on in the next box once the lines of this one are used up.
+        let mut begins = r == 0;
+        if let (Some(p), true) = (out.last(), inside + 1 < frames.len()) {
+            let lead = leading.unwrap_or(b.leading);
+            if p.y - lead < frames[inside].last - 0.3 * lead {
+                (inside, begins) = (inside + 1, true);
+            }
+        }
+        let Frame { left, right, top, .. } = frames[inside];
+        let width = |r: usize| right - left - if r == 0 { indent } else { 0.0 };
         // Unchanged row in its own place, reached after an equally unchanged start.
         let start = at;
         let mut kept = None;
@@ -1083,13 +1104,12 @@ fn lay_out(
                     if align == TextAlign::Justify && squeezes {
                         give += w / 3.0;
                     }
-                } else if g[i].text.is_empty() {
-                    chance = Some(i + 1);
-                } else if (g[i].text == "-" && w > 0.0 || g[i].text == "\u{AD}" || ideograph(&g[i].text))
-                    && i > start
-                    && i + 1 < g.len()
-                    && !g[i - 1].space()
-                    && !g[i + 1].space()
+                } else if g[i].text.is_empty()
+                    || (g[i].text == "-" && w > 0.0 || g[i].text == "\u{AD}" || ideograph(&g[i].text))
+                        && i > start
+                        && i + 1 < g.len()
+                        && !g[i - 1].space()
+                        && !g[i + 1].space()
                 {
                     chance = Some(i + 1);
                 }
@@ -1130,10 +1150,11 @@ fn lay_out(
         let size = if size > 0.0 { size } else { old };
         // Rows keep their distance; new ones follow the paragraph's rhythm.
         let y = match out.last() {
+            _ if begins => top,
             None => top,
             Some(p) => {
                 let natural = match (b.rows.get(r - 1), b.rows.get(r)) {
-                    (Some(p), Some(q)) => p.y - q.y,
+                    (Some(p), Some(q)) if p.y > q.y && !b.boxes.contains(&r) => p.y - q.y,
                     _ => b.leading,
                 };
                 let grown = size.max(p.size) / old;
@@ -1155,6 +1176,7 @@ fn lay_out(
             against: vec![],
             x,
             size,
+            room: width(r),
         });
         at = end;
         fresh = g.get(at).is_some_and(|q| q.text == "\n");
@@ -1433,7 +1455,17 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     let geo = doc.geo(page)?;
     let c = walk::walk(doc, page)?;
     let all = block::blocks(&c, &geo);
-    let whole = all.get(q.block).filter(|b| b.text() == q.old).ok_or_else(stale)?;
+    let which: Vec<usize> = std::iter::once(q.block).chain(q.linked.iter().copied()).collect();
+    let joined = if q.linked.is_empty() {
+        None
+    } else {
+        Some(block::link(&all, &which)?)
+    };
+    let whole = joined
+        .as_ref()
+        .or(all.get(q.block))
+        .filter(|b| b.text() == q.old)
+        .ok_or_else(stale)?;
     // Everything up to the finished lines happens in reading order.
     let straight = whole.straight();
     let b = straight.as_ref().unwrap_or(whole);
@@ -1447,7 +1479,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         .map(|c| if c == '\t' || c == '\r' { ' ' } else { c })
         .collect();
     if text.trim().is_empty() {
-        let v = [crate::object::Item::Text(q.block)];
+        let v: Vec<_> = which.iter().map(|k| crate::object::Item::Text(*k)).collect();
         return crate::object::delete(doc, q.page, &v).map(|_| TextDraft::default());
     }
     if text.chars().count() > 100_000 {
@@ -1470,8 +1502,8 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     // Old characters with the glyph each belongs to; None is a space between rows.
     let mut old: Vec<(char, Option<(usize, usize)>)> = vec![];
     for (r, row) in b.rows.iter().enumerate() {
-        if r > 0 && !joins_without_space(&b.rows[r - 1]) {
-            old.push((' ', None));
+        if let Some(c) = b.joint(&b.rows, r).chars().next() {
+            old.push((c, None));
         }
         for (k, i) in row.items.iter().enumerate() {
             old.extend(i.text.chars().map(|ch| (ch, Some((r, k)))));
@@ -1719,7 +1751,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         }
     }
     let mut moved = false;
-    if let Some(a) = &q.area {
+    if let Some(a) = q.area.as_ref().filter(|_| joined.is_none()) {
         let r = side(frame.bounds(geo.area_to_user(a)));
         let o = b.bounds();
         if (r[2] - r[0]) < 0.5 * b.size() {
@@ -1757,7 +1789,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         None => None,
     };
     let keep = !moved && align == b.align;
-    if q.fit == TextFit::Extend {
+    if q.fit == TextFit::Extend && joined.is_none() {
         // Only breaks that were typed remain, as far as the page goes.
         let page = side(frame.bounds(geo.crop));
         let far = match align {
@@ -1769,12 +1801,35 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     if q.fit == TextFit::Hyphenate {
         ed.forget_hyphens(&mut g, language(doc), keep);
     }
-    let mut lines = lay_out(&ed, &g, align, left, right, indent, top, leading, keep);
+    let mut frames = vec![Frame {
+        left,
+        right,
+        top,
+        last: b.rows[b.boxes.get(1).map_or(b.rows.len(), |n| *n) - 1].y,
+    }];
+    for (n, &from) in b.boxes.iter().enumerate().skip(1) {
+        let rows = &b.rows[from..b.boxes.get(n + 1).copied().unwrap_or(b.rows.len())];
+        let start = rows.iter().map(Row::left).fold(f64::MAX, f64::min);
+        let end = rows.iter().map(Row::right).fold(f64::MIN, f64::max);
+        // Boxes of one text are usually equally wide, though their lines may not show it.
+        let alike = end - start < right - left && right - left < 1.35 * (end - start);
+        frames.push(Frame {
+            left: start,
+            right: if alike || rows.len() == 1 {
+                start + right - left
+            } else {
+                end
+            },
+            top: rows[0].y,
+            last: rows[rows.len() - 1].y,
+        });
+    }
+    let mut lines = lay_out(&ed, &g, align, &frames, indent, leading, keep);
     if q.fit == TextFit::Hyphenate {
         let mut r = 0;
         while r + 1 < lines.len() && r < 500 {
-            if ed.split(doc, &mut g, &lines, r, (left, right, indent)) {
-                lines = lay_out(&ed, &g, align, left, right, indent, top, leading, keep);
+            if ed.split(doc, &mut g, &lines, r) {
+                lines = lay_out(&ed, &g, align, &frames, indent, leading, keep);
             }
             r += 1;
         }
@@ -1791,7 +1846,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
                 (1.0, by)
             };
             let g2 = ed.glyphs(&cells, even)?;
-            let l2 = lay_out(&ed, &g2, align, left, right, indent, top, leading, keep);
+            let l2 = lay_out(&ed, &g2, align, &frames, indent, leading, keep);
             let fits = l2.len() <= b.rows.len();
             if fits || step == 0 {
                 (g, lines) = (g2, l2);
@@ -1960,7 +2015,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     // A box made narrower or wider in its place makes room as well; one that went elsewhere does not.
     let same_place = (top - b.rows[0].y).abs() < 0.05;
     if q.push && same_place && grown > 0.01 {
-        follow = crate::object::make_room(&c, &all, q.block, &geo, grown);
+        follow = crate::object::make_room(&c, &all, which[which.len() - 1], &geo, grown);
     }
     let mut clash = false;
     if !lines.is_empty() {
@@ -1981,7 +2036,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
                 let z = o.user_bounds();
                 r[0] < z[2] - 0.5 && r[2] > z[0] + 0.5 && r[1] < z[3] - 0.25 * o.size() && r[3] > z[1] + 0.3 * o.size()
             };
-            k != q.block && follow.as_ref().is_none_or(|f| !f.blocks.contains(&k)) && h(me) && !h(was)
+            !which.contains(&k) && follow.as_ref().is_none_or(|f| !f.blocks.contains(&k)) && h(me) && !h(was)
         });
     }
     let links = link_moves(doc, page, &ed, &g, &lines);

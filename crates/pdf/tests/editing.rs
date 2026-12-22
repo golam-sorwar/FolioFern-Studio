@@ -47,6 +47,7 @@ fn write(d: &mut Doc, b: &TextBlock, text: &str, a: &Ask) -> Result<()> {
         &reflow::Request {
             page: 0,
             block: b.index,
+            linked: &[],
             old: &b.text,
             text,
             styles: a.styles,
@@ -708,4 +709,65 @@ fn long_words_are_split_on_request() {
     let again = block(&d, "Second paragraph");
     assert_eq!(again.text.replace('-', ""), text.replace('-', ""));
     assert!(again.text.matches('-').count() < hyphens, "{}", again.text);
+}
+
+/// Columns that hold one text: words move from each to the next, and back.
+#[test]
+fn linked_columns_share_their_text() {
+    let src: &[u8] = include_bytes!("made/columns.pdf");
+    let mut d = Doc::open(src, None).unwrap();
+    let all = inspect::page_content(&d, 0).unwrap().blocks;
+    let which: Vec<usize> = all.iter().filter(|b| b.lines > 1).map(|b| b.index).collect();
+    assert_eq!(which.len(), 3, "{all:#?}");
+    let one = inspect::linked(&d, 0, &which).unwrap();
+    assert!(one.text.starts_with("The valley") && one.text.ends_with("at the office.") && !one.text.contains('\n'));
+    let edit = |d: &mut Doc, b: &TextBlock, text: &str| {
+        reflow::edit_text(
+            d,
+            &reflow::Request {
+                page: 0,
+                block: b.index,
+                linked: &b.linked,
+                old: &b.text,
+                text,
+                styles: &[],
+                align: None,
+                leading: None,
+                area: None,
+                substitute: false,
+                push: false,
+                fit: ff_core::TextFit::Wrap,
+            },
+        )
+        .unwrap()
+    };
+    let longer = one
+        .text
+        .replace("Teams counted", "In every one of them the teams carefully counted");
+    let t = edit(&mut d, &one, &longer);
+    assert!(t.missing.is_empty(), "{t:?}");
+    let made = d.save().unwrap();
+    let d = Doc::open(&made, None).unwrap();
+    let now = inspect::page_content(&d, 0).unwrap().blocks;
+    assert_eq!(now.len(), all.len());
+    for k in &which {
+        // The columns stay where they are; the first ones keep their number of lines.
+        assert!((now[*k].area.x - all[*k].area.x).abs() < 0.1 && (now[*k].area.y - all[*k].area.y).abs() < 0.1);
+        if *k != which[2] {
+            assert_eq!(now[*k].lines, all[*k].lines);
+        }
+    }
+    let again = inspect::linked(&d, 0, &which).unwrap();
+    assert_eq!(again.text, longer);
+    // The way back gives the very same places.
+    let mut d = d;
+    edit(&mut d, &again, &one.text);
+    let back = inspect::page_content(&Doc::open(&d.save().unwrap(), None).unwrap(), 0).unwrap();
+    for (a, b) in all.iter().zip(&back.blocks) {
+        assert_eq!(a.text, b.text);
+        assert!(
+            (a.area.x - b.area.x).abs() < 0.1 && (a.area.w - b.area.w).abs() < 0.3,
+            "{a:?} {b:?}"
+        );
+    }
 }

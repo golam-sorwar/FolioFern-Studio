@@ -27,4 +27,8 @@ spans: Array<TextSpan>,
 /**
  * Empty when the block can be rewritten; otherwise the reason it cannot.
  */
-blocked: string, fonts: Array<FontUse>, };
+blocked: string, fonts: Array<FontUse>, 
+/**
+ * Further paragraphs this text flows on into, when several are edited as one.
+ */
+linked: Array<number>, };

@@ -171,6 +171,16 @@ const line = (pts: Point[], breaks: number[] = []) =>
   pts.map((p, i) => `${i === 0 || breaks.includes(i) ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('');
 
 // Paragraphs of the document
+/** Whether typing has changed this part of the page, so its frame no longer shows where the text is. */
+const stale = (b: TextBlock) => {
+  const a = state.value?.area;
+  return (
+    !!paragraph.value &&
+    !!a &&
+    (b.index === paragraph.value.index ||
+      (a.x < b.area.x + b.area.w && a.x + a.w > b.area.x && a.y < b.area.y + b.area.h && a.y + a.h > b.area.y))
+  );
+};
 const paragraph = ref<TextBlock | null>(null),
   /** Where the caret goes first; without a point the whole text is selected. */
   aim = ref<Point | null>(null),
@@ -210,6 +220,11 @@ async function open(b: TextBlock, e?: MouseEvent) {
   }
 }
 watch(() => ed.tab.session.version, leave);
+watch(ed.typeIn, (t) => {
+  if (t?.page !== props.page) return;
+  ed.typeIn.value = null;
+  void open(t.block);
+});
 
 // Single lines
 const typing = ref<{ run: TextRun; text: string } | null>(null),
@@ -314,7 +329,7 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
             :key="`b${b.index}`"
             type="button"
             class="spot run"
-            :class="{ blocked: b.blocked }"
+            :class="{ blocked: b.blocked, stale: stale(b) }"
             :style="at(b.area)"
             :title="b.blocked && `This text can’t be rewritten: ${b.blocked}`"
             :aria-label="`Edit paragraph: ${b.text}`"
@@ -562,6 +577,9 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
 .spot {
   position: absolute;
   border-radius: 2px;
+}
+.run.stale {
+  visibility: hidden;
 }
 .run {
   cursor: text;

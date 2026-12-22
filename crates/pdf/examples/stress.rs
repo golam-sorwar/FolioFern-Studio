@@ -117,6 +117,7 @@ fn main() {
                 &reflow::Request {
                     page: p,
                     block: b.index,
+                    linked: &[],
                     old: &b.text,
                     text: &text,
                     styles: &styles,

@@ -21,6 +21,7 @@ fn request<'a>(b: &'a TextBlock, text: &'a str) -> reflow::Request<'a> {
     reflow::Request {
         page: 0,
         block: b.index,
+        linked: &[],
         old: &b.text,
         text,
         styles: &[],

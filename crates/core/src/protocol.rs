@@ -103,6 +103,12 @@ pub enum Ask {
         #[serde(default)]
         before: bool,
     },
+    /// Describes several paragraphs as one text.
+    Linked {
+        id: String,
+        page: usize,
+        blocks: Vec<usize>,
+    },
     /// Lays out a paragraph that is still being typed, on a copy of its page. None forgets the copy.
     Draft {
         id: String,
@@ -159,6 +165,7 @@ pub enum Answer {
         warnings: Vec<Warning>,
     },
     Page(PageContent),
+    Block(crate::TextBlock),
     Draft(TextDraft),
     Replacements(Vec<Replacement>),
     Hits(Vec<SearchHit>),

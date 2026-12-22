@@ -33,6 +33,7 @@ fn edit(d: &mut Doc, page: usize, b: &TextBlock, text: &str) -> Result<TextDraft
     let q = reflow::Request {
         page,
         block: b.index,
+        linked: &[],
         old: &b.text,
         text,
         styles: &[],

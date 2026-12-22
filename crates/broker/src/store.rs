@@ -1015,6 +1015,21 @@ impl Broker {
                 Answer::Page(p) => to_json(p),
                 _ => Err(FfError::WorkerCrashed),
             },
+            Command::Linked { session, page, blocks } => match self
+                .viewer
+                .ask(
+                    Some(&self.doc(&session)?),
+                    Ask::Linked {
+                        id: session,
+                        page,
+                        blocks,
+                    },
+                )?
+                .0
+            {
+                Answer::Block(b) => to_json(b),
+                _ => Err(FfError::WorkerCrashed),
+            },
             Command::Tile {
                 session,
                 page,

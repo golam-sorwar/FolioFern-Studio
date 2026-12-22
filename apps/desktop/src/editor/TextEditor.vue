@@ -191,6 +191,7 @@ function what(plain = false): Operation {
     op: 'edit-text',
     page: props.page,
     block: block.index,
+    linked: block.linked.length ? block.linked : undefined,
     old: block.text,
     text: text.value,
     styles: changes(list.value, spans),
@@ -607,7 +608,7 @@ const upright = computed(() => Math.abs((drawn.value?.angle ?? block.angle) % 36
       @focus="focused = true"
       @blur="focused = false"
     />
-    <template v-if="upright">
+    <template v-if="upright && !block.linked.length">
       <span
         class="side"
         title="Drag to change the text width"

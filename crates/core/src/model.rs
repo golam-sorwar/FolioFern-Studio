@@ -93,6 +93,8 @@ pub struct TextBlock {
     /// Empty when the block can be rewritten; otherwise the reason it cannot.
     pub blocked: String,
     pub fonts: Vec<FontUse>,
+    /// Further paragraphs this text flows on into, when several are edited as one.
+    pub linked: Vec<usize>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -92,6 +92,12 @@ pub enum Command {
         #[ts(as = "Option<_>")]
         before: bool,
     },
+    /// Describes several paragraphs as one text that flows from each to the next.
+    Linked {
+        session: String,
+        page: usize,
+        blocks: Vec<usize>,
+    },
     /// Lays out a paragraph that is still being typed. Without a change the typing has ended.
     Draft {
         session: String,

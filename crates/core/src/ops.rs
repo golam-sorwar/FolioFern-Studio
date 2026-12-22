@@ -695,6 +695,10 @@ pub enum Operation {
     EditText {
         page: usize,
         block: usize,
+        /// Further paragraphs that hold the same text, which flows from one to the next.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        linked: Vec<usize>,
         old: String,
         text: String,
         #[serde(default)]
