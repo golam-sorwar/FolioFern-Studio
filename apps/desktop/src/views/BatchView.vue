@@ -103,19 +103,21 @@ const kinds = computed<Kind[]>(() =>
         : ['image', 'pdf', 'document'],
 );
 const inputOf = (s: Operation[]): Kind =>
-  s.some((o) => ['encode', 'resize', 'orient', 'adjust', 'crop', 'metadata', 'straighten-page', 'clean-page'].includes(o.op))
-    ? 'image'
-    : s.some((o) => ['office-to-pdf', 'markup-to-pdf'].includes(o.op))
-      ? 'document'
-      : 'pdf';
+  s[0]?.op === 'media'
+    ? 'media'
+    : s.some((o) => ['encode', 'resize', 'orient', 'adjust', 'crop', 'metadata', 'straighten-page', 'clean-page'].includes(o.op))
+      ? 'image'
+      : s.some((o) => ['office-to-pdf', 'markup-to-pdf'].includes(o.op))
+        ? 'document'
+        : 'pdf';
 
 const target = ref<Grant | null>(null),
   conflict = ref<Conflict>(settings.conflict),
   job = ref(''),
   filter = ref<'all' | 'failed'>('all'),
-  paused = ref(false),
   starting = ref(false);
 const snap = computed(() => jobs.get(job.value)),
+  paused = computed(() => snap.value?.state === 'paused'),
   items = computed(() => snap.value?.items ?? []),
   over = computed(() => !!snap.value && ended(snap.value.state));
 const count = (st: string) => items.value.filter((i) => i.state === st).length;
@@ -158,7 +160,7 @@ async function run() {
     });
     await track(id);
     filter.value = 'all';
-    paused.value = false;
+
     job.value = id;
     starting.value = false;
     await finished(id);
@@ -176,9 +178,7 @@ async function run() {
 }
 const act = (p: Promise<unknown>) => void p.catch(report);
 async function pause() {
-  await call('pause', { job: job.value, on: !paused.value }).then(() => {
-    paused.value = !paused.value;
-  }, report);
+  await call('pause', { job: job.value, on: !paused.value }).catch(report);
 }
 async function retry(c?: Conflict) {
   try {

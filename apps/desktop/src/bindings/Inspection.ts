@@ -2,4 +2,4 @@
 import type { ImageInfo } from "./ImageInfo";
 import type { PdfInfo } from "./PdfInfo";
 
-export type Inspection = { "type": "image" } & ImageInfo | { "type": "pdf" } & PdfInfo | { "type": "document", format: string, };
+export type Inspection = { "type": "image" } & ImageInfo | { "type": "pdf" } & PdfInfo | { "type": "document", format: string, } | { "type": "media", details: {duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number}, };

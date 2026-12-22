@@ -33,3 +33,5 @@ pub struct Places {
     pub cache: PathBuf,
     pub version: String,
 }
+mod preview;
+pub use preview::Preview;

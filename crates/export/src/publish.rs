@@ -43,6 +43,9 @@ impl Identity {
         }
     }
     /// Whether both describe one physical file, including through links.
+    pub fn file_key(&self) -> Option<(u64, u64)> {
+        (self.unique != (0, 0)).then_some(self.unique)
+    }
     pub fn same_file(&self, o: &Self) -> bool {
         self.unique != (0, 0) && self.unique == o.unique
     }

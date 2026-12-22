@@ -188,12 +188,18 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
                 .into_frames(),
         ),
         F::WebP => {
-            let d = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
-            d.has_animation().then(|| d.into_frames())
+            let mut d = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
+            if d.has_animation() {
+                pic.icc = d.icc_profile().ok().flatten();
+                Some(d.into_frames())
+            } else {
+                None
+            }
         }
         F::Png => {
-            let d = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(bad)?;
+            let mut d = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(bad)?;
             if d.is_apng().map_err(bad)? {
+                pic.icc = d.icc_profile().ok().flatten();
                 Some(d.apng().map_err(bad)?.into_frames())
             } else {
                 None
@@ -240,32 +246,50 @@ fn heif(bytes: &[u8], pic: &mut Picture) -> Result<()> {
     let ctx = HeifContext::read_from_bytes(bytes).map_err(bad)?;
     let h = ctx.primary_image_handle().map_err(bad)?;
     let (w, hh) = (h.width(), h.height());
-    check_budget(w, hh, 4, 3)?;
     let deep = h.luma_bits_per_pixel() > 8;
+    check_budget(w, hh, if deep { 8 } else { 4 }, 3)?;
     let chroma = if deep { RgbChroma::HdrRgbaLe } else { RgbChroma::Rgba };
     let img = LibHeif::new().decode(&h, ColorSpace::Rgb(chroma), None).map_err(bad)?;
     let planes = img.planes();
     let p = planes.interleaved.ok_or_else(|| FfError::damaged("no colour plane"))?;
     let (w, hh) = (p.width, p.height);
-    let row = w as usize * if deep { 8 } else { 4 };
-    let mut out = Vec::with_capacity(row * hh as usize);
-    for y in 0..hh as usize {
-        out.extend_from_slice(&p.data[y * p.stride..y * p.stride + row]);
+    let bytes_per_pixel = if deep { 8 } else { 4 };
+    check_budget(w, hh, bytes_per_pixel, 3)?;
+    let row = w as usize * bytes_per_pixel as usize;
+    if p.stride < row || p.stride == 0 || p.data.len() / p.stride < hh as usize {
+        return Err(FfError::damaged("incomplete HEIF pixel plane"));
     }
+    let rows = p.data.chunks_exact(p.stride).take(hh as usize).map(|r| &r[..row]);
     let image = if deep {
         let bits = p.bits_per_pixel.clamp(9, 16) as u32;
         let max = (1u32 << bits) - 1;
-        let v = out
-            .chunks_exact(2)
-            .map(|c| (u16::from_le_bytes([c[0], c[1]]) as u32 * 65535 / max).min(65535) as u16)
-            .collect();
+        let mut v = Vec::with_capacity(row / 2 * hh as usize);
+        for pixels in rows {
+            v.extend(
+                pixels
+                    .chunks_exact(2)
+                    .map(|c| (u16::from_le_bytes([c[0], c[1]]) as u32 * 65535 / max).min(65535) as u16),
+            );
+        }
         DynamicImage::ImageRgba16(image::ImageBuffer::from_raw(w, hh, v).ok_or_else(|| FfError::damaged("short data"))?)
     } else {
+        let mut out = Vec::with_capacity(row * hh as usize);
+        for pixels in rows {
+            out.extend_from_slice(pixels);
+        }
         DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, hh, out).ok_or_else(|| FfError::damaged("short data"))?)
     };
     pic.icc = h.color_profile_raw().map(|p| p.data);
     if let Some(n) = h.color_profile_nclx() {
-        use libheif_rs::TransferCharacteristics as T;
+        use libheif_rs::{ColorPrimaries, TransferCharacteristics as T};
+        // Display P3 photographs often specify their gamut only through NCLX.
+        // RGB conversion in libheif removes YUV encoding, not the wide gamut.
+        if pic.icc.is_none()
+            && n.color_primaries() == ColorPrimaries::SMPTE_EG_432_1
+            && n.transfer_characteristics() == T::IEC_61966_2_1
+        {
+            pic.icc = Some(moxcms::ColorProfile::new_display_p3().encode().map_err(bad)?);
+        }
         if matches!(
             n.transfer_characteristics(),
             T::ITU_R_BT_2100_0_PQ | T::ITU_R_BT_2100_0_HLG
@@ -279,9 +303,9 @@ fn heif(bytes: &[u8], pic: &mut Picture) -> Result<()> {
         .into_iter()
         .find(|m| &m.item_type.to_string() == "Exif")
         .and_then(|m| {
-            m.raw_data
-                .get(4..)
-                .map(|d| d.strip_prefix(b"Exif\0\0").unwrap_or(d).to_vec())
+            let offset = u32::from_be_bytes(m.raw_data.get(..4)?.try_into().ok()?) as usize;
+            let data = m.raw_data.get(4..)?.get(offset..)?;
+            Some(data.strip_prefix(b"Exif\0\0").unwrap_or(data).to_vec())
         });
     pic.ppi = pic.exif.as_deref().and_then(metadata::exif_ppi);
     if ctx.image_ids().len() > 1 {

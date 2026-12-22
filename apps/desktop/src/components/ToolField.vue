@@ -52,7 +52,7 @@ function flip(l: string) {
     v-if="field.type === 'toggle'"
     :model-value="model === true"
     :label="field.label"
-    :hint="field.hint"
+    :hint="problem || field.hint"
     @update:model-value="model = $event"
   />
   <div v-else class="field">

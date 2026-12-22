@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The desktop window. Everything it can do goes through the broker's typed commands.
+mod preview;
 mod shell;
 use ff_broker::{Broker, Command, Places, Reply};
 use ff_core::FfError;
@@ -96,6 +97,10 @@ fn main() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
     let app = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("ffmedia", |ctx, req, responder| {
+            let broker = ctx.app_handle().state::<Arc<Broker>>().inner().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(preview::serve(&broker, req)));
+        })
         .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();

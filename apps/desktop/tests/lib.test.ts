@@ -236,3 +236,13 @@ describe('things on a page', () => {
     expect(inside(box(15, 1), box(0, 0, 20, 20))).toBe(false);
   });
 });
+
+it('passes PDF quality controls through target searches and requires reconstruction consent', () => {
+  const t = toolById('compress-pdf');
+  if (t?.view !== 'form') throw Error('missing compression tool');
+  const v = { ...start(t.fields), preset: 'target', dpi: 110, quality: 64, limit: 500000 };
+  expect(t.build(v, []).steps[0]).toMatchObject({ preset: 'screen', maxBytes: 500000, dpi: 110, quality: 64 });
+  expect(problems(t.fields, { ...v, limit: null })).toHaveProperty('limit');
+  expect(problems(t.fields, { ...v, preset: 'reconstruct' })).toHaveProperty('approve');
+  expect(byteLimit(1.25, 'GB')).toBe(1250000000);
+});

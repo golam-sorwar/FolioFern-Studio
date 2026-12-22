@@ -18,7 +18,13 @@ const emit = defineEmits<{ added: [OpenedFile[]] }>();
 const over = ref(false),
   drag = ref(-1),
   loading = ref(0);
-const words: Record<Kind, string> = { pdf: 'PDFs', image: 'images', document: 'documents', file: 'files' };
+const words: Record<Kind, string> = {
+  pdf: 'PDFs',
+  image: 'images',
+  document: 'documents',
+  file: 'files',
+  media: 'video or audio',
+};
 const what = computed(() => props.kinds.map((k) => words[k]).join(' or ') || 'files');
 const type = (f: OpenedFile): Kind | null => (f.info ? f.info.type : null);
 
@@ -79,6 +85,15 @@ function facts(f: OpenedFile) {
   const i = f.info,
     size = bytes(f.bytes);
   if (i?.type === 'pdf') return `${plural(i.pages.length, 'page')}, ${size}`;
+  if (i?.type === 'media')
+    return [
+      i.details.codec.toUpperCase(),
+      i.details.width ? i.details.width + ' × ' + i.details.height : '',
+      Math.round(i.details.duration) + ' s',
+      size,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   if (i?.type === 'image') return `${i.width} × ${i.height}, ${size}`;
   return size;
 }

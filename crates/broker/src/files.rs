@@ -12,7 +12,6 @@ pub const IMAGES: [&str; 14] = [
 pub const DOCUMENTS: [&str; 15] = [
     "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp", "html", "htm", "md", "txt",
 ];
-const MOST: usize = 20_000;
 
 /// Orders `page2` before `page10`.
 pub fn natural(a: &str, b: &str) -> Ordering {
@@ -56,7 +55,10 @@ pub fn supported(p: &Path) -> bool {
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    e == "pdf" || IMAGES.contains(&e.as_str()) || DOCUMENTS.contains(&e.as_str())
+    e == "pdf"
+        || IMAGES.contains(&e.as_str())
+        || ff_core::MEDIA_EXTENSIONS.contains(&e.as_str())
+        || DOCUMENTS.contains(&e.as_str())
 }
 
 /// Files in a folder. Each real folder is visited once, so links cannot cause a loop.
@@ -81,9 +83,6 @@ pub fn collect(root: &Path, recursive: bool) -> std::io::Result<Vec<PathBuf>> {
                 }
             } else if m.is_file() && supported(&p) {
                 out.push(p);
-            }
-            if out.len() >= MOST {
-                return Ok(out);
             }
         }
     }

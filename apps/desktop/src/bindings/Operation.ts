@@ -33,7 +33,7 @@ import type { SplitBy } from "./SplitBy";
 import type { TextAlign } from "./TextAlign";
 import type { TextStyle } from "./TextStyle";
 
-export type Operation = { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "resize", width?: number, height?: number, percent?: number, 
+export type Operation = { "op": "media", format: string, settings: Record<string, unknown>, } | { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "resize", width?: number, height?: number, percent?: number, 
 /**
  * Longest or shortest edge in pixels; an alternative to width/height.
  */

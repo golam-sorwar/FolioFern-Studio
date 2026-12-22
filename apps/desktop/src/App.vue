@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import JobsPanel from '@/components/JobsPanel.vue';
+import { jobs, ended, openTool } from '@/lib/store';
+const showJobs = ref(false);
+const busy = computed(() => [...jobs.values()].filter((j) => !ended(j.state)).length);
 import AppIcon from '@/components/AppIcon.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import CommandPalette from '@/components/CommandPalette.vue';
@@ -96,6 +100,16 @@ useShortcuts({
             <AppIcon :name="n.icon" /><span v-if="!collapsed">{{ n.label }}</span>
           </button>
         </li>
+        <li v-for="n in ['video', 'audio'] as const" :key="n">
+          <button type="button" :aria-label="n === 'video' ? 'Video Tools' : 'Audio Tools'" @click="openTool('convert-' + n)">
+            <AppIcon :name="n" /><span v-if="!collapsed">{{ n === 'video' ? 'Video Tools' : 'Audio Tools' }}</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" :aria-label="'Background jobs, ' + busy + ' active'" @click="showJobs = true">
+            <AppIcon name="batch" /><span v-if="!collapsed">Jobs</span><strong v-if="busy">{{ busy }}</strong>
+          </button>
+        </li>
       </ul>
       <div class="grow" />
       <ul>
@@ -150,6 +164,7 @@ useShortcuts({
         <TabHost v-for="t in kept" v-show="t.id === activeId" :key="t.id" :tab="t" />
       </main>
     </div>
+    <JobsPanel v-if="showJobs" @close="showJobs = false" />
     <TransitionGroup tag="div" name="fade" class="notices" role="status" aria-live="polite">
       <div v-for="n in notices" :key="n.id" class="notice" :class="n.tone">
         <AppIcon :name="n.tone === 'error' ? 'warning' : 'check'" :size="18" />

@@ -3,6 +3,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import AppIcon from '@/components/AppIcon.vue';
+import ClipPreview from '@/components/ClipPreview.vue';
 import FileList from '@/components/FileList.vue';
 import ResultPreview from '@/components/ResultPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
@@ -21,6 +22,13 @@ const files = ref<OpenedFile[]>([...props.files]),
 if ('languages' in values.value)
   values.value.languages = settings.ocrLanguages.filter((l) => capabilities.value?.ocrLanguages.includes(l));
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
+const media = computed(() => props.tool.id === 'convert-video' || props.tool.id === 'convert-audio');
+const index = ref(0);
+const current = computed(() => usable.value[index.value]);
+const clipResult = computed(() => (job.value && !stale.value ? jobs.get(job.value)?.items[index.value]?.outputs[0] : undefined));
+watch(files, () => {
+  index.value = 0;
+});
 const wrong = computed(() => problems(props.tool.fields, values.value));
 const need = computed(() =>
   props.tool.blank
@@ -101,7 +109,7 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="tool">
-    <div class="work">
+    <div class="work" :class="{ 'scroll with-media': media && current }">
       <header>
         <h1>{{ tool.name }}</h1>
         <p class="muted">{{ tool.summary }}</p>
@@ -110,7 +118,24 @@ onUnmounted(() => {
       <div v-else-if="!outputs.length" class="sheetart" aria-hidden="true">
         <i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" />
       </div>
-      <ResultPreview v-if="outputs.length" :key="job" :outputs="outputs" />
+      <template v-if="media && current">
+        <label v-if="usable.length > 1" class="row"
+          >Preview
+          <select class="select grow" v-model="index">
+            <option v-for="(item, i) in usable" :key="item.handle" :value="i">{{ item.name }}</option>
+          </select>
+        </label>
+        <ClipPreview
+          v-model="values"
+          :key="current.handle"
+          :file="current"
+          :output="clipResult"
+          :video="tool.id === 'convert-video'"
+          :locked="!!job || starting"
+          :batch="usable.length > 1"
+        />
+      </template>
+      <ResultPreview v-else-if="outputs.length" :key="job" :outputs="outputs" />
     </div>
     <aside class="inspector scroll" aria-label="Settings">
       <p v-if="stale" class="hint" role="status">
@@ -160,6 +185,11 @@ onUnmounted(() => {
   gap: 20px;
   min-height: 0;
   padding: 28px 32px 32px;
+}
+.with-media :deep(.files) {
+  min-height: 154px;
+  max-height: 240px;
+  flex-shrink: 0;
 }
 header {
   display: grid;

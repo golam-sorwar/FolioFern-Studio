@@ -53,7 +53,7 @@ fn job() {
     let external = work.steps.iter().any(|s| {
         matches!(
             s,
-            Operation::OfficeToPdf {} | Operation::MarkupToPdf { .. } | Operation::Ocr { .. }
+            Operation::Media { .. } | Operation::OfficeToPdf {} | Operation::MarkupToPdf { .. } | Operation::Ocr { .. }
         )
     });
     sandbox::enter(!external);

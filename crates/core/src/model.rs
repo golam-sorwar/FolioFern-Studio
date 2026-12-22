@@ -207,7 +207,15 @@ pub struct PageDifference {
 pub enum Inspection {
     Image(ImageInfo),
     Pdf(PdfInfo),
-    Document { format: String },
+    Document {
+        format: String,
+    },
+    Media {
+        #[ts(
+            type = "{duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number}"
+        )]
+        details: serde_json::Value,
+    },
 }
 
 impl Inspection {
@@ -215,6 +223,7 @@ impl Inspection {
         match self {
             Self::Image(_) => Kind::Image,
             Self::Pdf(_) => Kind::Pdf,
+            Self::Media { .. } => Kind::Media,
             Self::Document { .. } => Kind::Document,
         }
     }

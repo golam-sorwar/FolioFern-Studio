@@ -1,3 +1,4 @@
+import { mediaTool } from './media';
 /** Every tool in the catalogue. Form tools describe their settings and the operations they build. */
 import type { Anchor } from '@/bindings/Anchor';
 import type { ImageFormat } from '@/bindings/ImageFormat';
@@ -50,7 +51,8 @@ export interface Plan {
   pattern: string;
   combine?: boolean;
 }
-export type Group = 'Edit PDF' | 'Organise pages' | 'Convert' | 'Images' | 'Protect and review' | 'Automate';
+export type Group =
+  'Edit PDF' | 'Organise pages' | 'Convert' | 'Images' | 'Video Tools' | 'Audio Tools' | 'Protect and review' | 'Automate';
 export type Mode = 'view' | 'edit' | 'add' | 'annotate' | 'form' | 'redact' | 'pages';
 interface Common {
   id: string;
@@ -225,6 +227,8 @@ const office = (id: string, name: string, icon: IconName, aliases: string): Tool
   });
 
 export const tools: Tool[] = [
+  mediaTool(true),
+  mediaTool(false),
   {
     id: 'edit-pdf',
     view: 'document',
@@ -930,14 +934,17 @@ export const tools: Tool[] = [
     fields: [
       {
         key: 'preset',
-        label: 'Best for',
+        label: 'Compression',
         type: 'select',
         value: 'screen',
         options: [
-          ['lossless', 'No quality loss'],
-          ['print', 'Printing, 300 DPI'],
-          ['screen', 'Email and screens, 150 DPI'],
-          ['smallest', 'Smallest file, 96 DPI'],
+          ['lossless', 'Lossless'],
+          ['print', 'High quality · 300 DPI'],
+          ['screen', 'Recommended · 150 DPI'],
+          ['smallest', 'Strong · 96 DPI'],
+          ['extreme', 'Extreme · 60 DPI'],
+          ['target', 'Custom target size'],
+          ['reconstruct', 'Rebuild as page images'],
         ],
       },
       {
@@ -945,11 +952,56 @@ export const tools: Tool[] = [
         label: 'Size limit',
         type: 'limit',
         value: null,
-        hint: 'Optional. The clearest version under the limit is chosen',
+        hint: 'Choose the clearest tested result within this size. Optional except in custom target mode.',
+      },
+      {
+        key: 'approve',
+        label: 'I agree to turn pages into images',
+        type: 'toggle',
+        value: false,
+        when: (v) => v.preset === 'reconstruct',
+        hint: 'Searchable text, links, forms and bookmarks will be lost. Small print may blur. Keep the original.',
+      },
+      {
+        key: 'dpi',
+        type: 'number',
+        label: 'Image resolution',
+        unit: 'DPI',
+        value: null,
+        optional: true,
+        advanced: true,
+        min: 36,
+        max: 1200,
+        when: (v) => v.preset !== 'lossless',
+        hint: 'Leave blank to use the preset.',
+      },
+      {
+        key: 'quality',
+        type: 'number',
+        label: 'JPEG quality',
+        value: null,
+        min: 1,
+        max: 100,
+        optional: true,
+        advanced: true,
+        when: (v) => v.preset !== 'lossless',
+        hint: 'Higher values keep more detail. A target may require less.',
       },
     ],
     build: (v) => ({
-      steps: [{ op: 'compress-pdf', preset: s(v, 'preset') as Preset, maxBytes: some(v, 'limit') }],
+      steps: [
+        {
+          op: 'compress-pdf',
+          preset: (v.preset === 'extreme' ? 'smallest' : v.preset === 'target' ? 'screen' : s(v, 'preset')) as Preset,
+          maxBytes: some(v, 'limit'),
+          ...(v.preset === 'lossless'
+            ? {}
+            : {
+                dpi: some(v, 'dpi') ?? (v.preset === 'extreme' ? 60 : undefined),
+                quality: some(v, 'quality') ?? (v.preset === 'extreme' ? 32 : undefined),
+              }),
+        },
+      ],
       pattern: '{stem}-compressed.pdf',
     }),
   }),
@@ -1560,7 +1612,16 @@ export const tools: Tool[] = [
     many: true,
   },
 ];
-export const groups: Group[] = ['Edit PDF', 'Organise pages', 'Convert', 'Images', 'Protect and review', 'Automate'];
+export const groups: Group[] = [
+  'Edit PDF',
+  'Organise pages',
+  'Convert',
+  'Images',
+  'Video Tools',
+  'Audio Tools',
+  'Protect and review',
+  'Automate',
+];
 const byId = new Map(tools.map((t) => [t.id, t]));
 export const toolById = (id: string): Tool | undefined => byId.get(id);
 export const start = (fields: Field[]): Values => Object.fromEntries(fields.map((f) => [f.key, f.value]));
@@ -1601,6 +1662,9 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
   for (const f of fields) {
     if (f.when && !f.when(v)) continue;
     const x = v[f.key];
+    if (f.key === 'limit' && v.preset === 'target' && !x) out[f.key] = 'Enter a target size';
+    if (f.key === 'approve' && v.preset === 'reconstruct' && x !== true)
+      out[f.key] = 'Approve the loss of interactive content to proceed';
     if (f.type === 'number' || f.type === 'length') {
       if (x === null || x === '') {
         if (f.type === 'length' || !f.optional) out[f.key] = 'Enter a number';

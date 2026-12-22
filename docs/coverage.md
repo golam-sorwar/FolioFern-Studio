@@ -151,3 +151,13 @@ Every requirement of the brief, checked on 22 December 2026 against the tests in
 | T13 UX and performance | Partial | Automatic checks of names, order and small windows. No people, VoiceOver or NVDA |
 | T14 Untrusted inputs | Done | hostile_inputs_fail_cleanly, damaged_and_hostile_files, html_is_defused |
 | T15 AI | Not built | There is no language model to test |
+
+## Advanced engine work in progress
+
+| Area | Coverage and remaining work |
+| --- | --- |
+| PDF | Adaptive search, Decode arrays, additional image decoders and optional raster output. Test broader colour profiles, masks, forms and signed document derivatives. |
+| Pictures | Target-size, animation timing, lossless and HEIC regressions. All-platform HEIC packaging and manual cutout correction remain open. |
+| Video and audio | Local FFmpeg conversion, target encoding, audio extraction, trim, speed, crop and rotation. Multi-clip editing, subtitle editing, moving backgrounds and device testing remain open. |
+| Queue | Priority ordering, pause between files and retry. In-flight suspension, recovery, transfers, tray controls and battery-aware scheduling remain open. |
+| Validation | [Synthetic fixtures and limits](benchmarks.md). Large-file performance, accessibility and full packaged validation remain open. |

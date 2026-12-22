@@ -120,6 +120,9 @@ impl Context<'_> {
 }
 
 pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Result<Vec<Produced>> {
+    if let [Operation::Media { format, settings }] = work.steps.as_slice() {
+        return crate::media::run(work, format, settings, progress);
+    }
     let mut c = Context {
         inputs: &work.inputs,
         out: Some(&work.out),
@@ -542,6 +545,29 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
     }
     c.notes = d.warnings.clone();
     match op {
+        // Save the exact measured candidate. Serialising it again can invalidate the size limit.
+        CompressPdf {
+            preset,
+            max_bytes,
+            dpi,
+            quality,
+        } if c.only => {
+            let count = d.page_ids().len();
+            let original = if d.was_encrypted || d.recovered || inspect::is_signed(&d) {
+                inspect::strip_signatures(&mut d)?;
+                if d.was_encrypted {
+                    unprotect(&mut d);
+                }
+                d.save()?
+            } else {
+                read(c.input(0)?)?
+            };
+            let mut warnings = std::mem::take(&mut d.warnings);
+            drop(d);
+            let (b, w) = compress::compress(&original, *preset, *max_bytes, *dpi, *quality, &|| false)?;
+            warnings.extend(w);
+            c.emit_pdf("", &b, count, None, warnings)?;
+        }
         Split { rule } => {
             inspect::strip_signatures(&mut d)?;
             let made = split::split(&mut d, rule)?;
@@ -1150,19 +1176,9 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             dpi,
             quality,
         } => {
-            let original = d.save()?;
-            // Compare against the file the user supplied, not our own rewrite of it.
-            let given = c
-                .inputs
-                .first()
-                .and_then(|i| std::fs::metadata(&i.path).ok())
-                .map_or(u64::MAX, |m| m.len());
-            let (b, w) = compress::compress(&original, *preset, *max_bytes, *dpi, *quality, &|| false)?;
+            let (b, w) = compress::compress(&d.save()?, *preset, *max_bytes, *dpi, *quality, &|| false)?;
             let mut warnings = d.warnings;
-            warnings.extend(
-                w.into_iter()
-                    .filter(|w| w.code != "already-small" || original.len() as u64 >= given),
-            );
+            warnings.extend(w);
             d = Doc::open(&b, None)?;
             d.warnings = warnings;
         }

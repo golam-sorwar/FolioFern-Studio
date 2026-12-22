@@ -1,5 +1,7 @@
 /** One drawn icon family: 24 px grid, 1.6 px round strokes. */
 export const icons = {
+  video: 'M3 5h12v14H3zM15 10l6-4v12l-6-4z',
+  audio: 'M9 17V6l11-3v12M9 17a3 3 0 1 1-3-3h3M20 15a3 3 0 1 1-3-3h3',
   home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z',
   apps: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM16.5 13.8v5.4M13.8 16.5h5.4',
   batch: 'M4 7.5h11M4 12h11M4 16.5h7M18 6.5v6M15.5 10l2.5 2.5 2.5-2.5M14.5 17l1.7 1.7 3.8-3.7',

@@ -17,6 +17,7 @@ pub fn byte_limit(value: f64, unit: &str, strict: bool) -> Option<u64> {
         "B" => 1.0,
         "KB" => 1e3,
         "MB" => 1e6,
+        "GB" => 1e9,
         "KiB" => 1024.0,
         "MiB" => 1024.0 * 1024.0,
         _ => return None,
@@ -43,6 +44,6 @@ mod tests {
         assert_eq!(byte_limit(1.5, "KiB", true), Some(1535));
         assert_eq!(byte_limit(2.0, "MiB", false), Some(2_097_152));
         assert_eq!(byte_limit(0.0, "KB", false), None);
-        assert_eq!(byte_limit(1.0, "GB", false), None);
+        assert_eq!(byte_limit(1.0, "GB", false), Some(1_000_000_000));
     }
 }

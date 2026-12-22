@@ -118,6 +118,10 @@ pub enum Command {
         job: String,
         item: Option<usize>,
     },
+    Prioritize {
+        job: String,
+        first: bool,
+    },
     Pause {
         job: String,
         on: bool,

@@ -63,6 +63,7 @@ export function describe(o: Operation): string {
     case 'metadata':
       return o.policy === 'preserve' ? 'Keep photo details' : 'Remove personal details';
     case 'compress-pdf':
+      if (o.preset === 'reconstruct') return 'Rebuild pages as images (removes searchable text and links)';
       return o.maxBytes
         ? `Compress to ${bytes(o.maxBytes)}`
         : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss' }[o.preset]}`;

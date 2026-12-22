@@ -177,7 +177,7 @@ impl Broker {
     /// Registers files the user chose, dropped or passed on start-up.
     pub fn add(&self, paths: Vec<PathBuf>) -> Vec<OpenedFile> {
         let mut out: Vec<OpenedFile> = vec![];
-        let mut seen: Vec<Identity> = vec![];
+        let mut seen = HashSet::new();
         for p in paths {
             if p.is_dir() {
                 out.extend(self.add(files::collect(&p, true).unwrap_or_default()));
@@ -189,7 +189,7 @@ impl Broker {
             match Identity::of(&p) {
                 Ok(i) => {
                     // The same file selected twice, or through a link, is one input.
-                    if seen.iter().any(|s| s.same_file(&i)) {
+                    if i.file_key().is_some_and(|key| !seen.insert(key)) {
                         continue;
                     }
                     let handle = id();
@@ -201,7 +201,7 @@ impl Broker {
                         info: None,
                         error: None,
                     });
-                    seen.push(i.clone());
+
                     self.lock().files.insert(
                         handle,
                         FileRef {
@@ -746,6 +746,9 @@ impl Broker {
                 if kinds.is_empty() || kinds.contains(&Kind::Document) {
                     e.extend(files::DOCUMENTS);
                 }
+                if kinds.is_empty() || kinds.contains(&Kind::Media) {
+                    e.extend(ff_core::MEDIA_EXTENSIONS);
+                }
                 if kinds.contains(&Kind::File) {
                     e.extend(files::CERTIFICATES);
                 }
@@ -974,6 +977,10 @@ impl Broker {
                 self.queue.cancel(&job, item)?;
                 done()
             }
+            Command::Prioritize { job, first } => {
+                self.queue.prioritize(&job, first)?;
+                done()
+            }
             Command::Pause { job, on } => {
                 self.queue.pause(&job, on)?;
                 done()
@@ -1188,5 +1195,13 @@ impl Broker {
         self.viewer.end();
         self.thumbs.end();
         let _ = fs::remove_dir_all(&self.scratch);
+    }
+}
+
+impl Broker {
+    pub(crate) fn media_grant(&self, h: &str) -> Option<(PathBuf, String)> {
+        let f = self.file(h).ok()?;
+        f.identity.check(&f.path).ok()?;
+        Some((f.path, f.name))
     }
 }
