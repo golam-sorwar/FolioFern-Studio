@@ -539,11 +539,21 @@ fn recognised_text(c: &mut Context, o: &ocr::Options, format: OcrFormat, pages: 
     let wide = pages.to_string().len().max(3);
     let ext = ocr_ext(format);
     let mut read = vec![];
+    let mut found = false;
     for i in 0..pages {
         c.say("recognising", i, Some(pages));
         let (img, dpi) = at(i)?;
         if matches!(format, OcrFormat::Text | OcrFormat::Hocr | OcrFormat::Tsv) {
-            let r = ocr::report(&img, o, format)?;
+            let mut r = ocr::report(&img, o, format)?;
+            let blank = format == OcrFormat::Text && r.iter().all(|b| b.is_ascii_whitespace());
+            found |= !blank;
+            if blank {
+                if i + 1 == pages && !found {
+                    return Err(FfError::invalid("no text was found"));
+                }
+                // An empty page among others still gets its file, so the numbers stay complete.
+                r = b"\n".to_vec();
+            }
             let part = if pages == 1 {
                 String::new()
             } else {

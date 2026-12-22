@@ -99,6 +99,20 @@ fn a_typed_page_number_does_not_hide_the_scan_below_it() {
 }
 
 #[test]
+fn a_shadow_across_the_page_hides_no_words() {
+    let mut img = picture(&[WORDS, WORDS, WORDS].join("\n\n")).to_luma8();
+    let (w, h) = img.dimensions();
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let along = (x as f32 / w as f32 * 0.8 + y as f32 / h as f32 * 0.2 - 0.3).clamp(0.0, 0.5) * 2.0;
+        p[0] = (f32::from(p[0]) * (1.0 - 0.6 * along)) as u8;
+    }
+    let r = ocr::read(&img.into(), &english(), None, 200.0).unwrap();
+    let s = ocr::plain(&r);
+    assert_eq!(s.matches("near the river bank").count(), 3, "{s}");
+    assert_eq!(s.matches("quick brown fox").count(), 3, "{s}");
+}
+
+#[test]
 fn a_small_scan_on_a_typed_page_is_read_and_the_typed_text_stays() {
     let mut d = Doc::open(
         &markup::to_pdf("Typed heading that stays as it is", false, 595.0, 842.0, 56.0)

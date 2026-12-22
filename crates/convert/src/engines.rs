@@ -164,7 +164,8 @@ pub fn ask(program: &Path, args: &[&std::ffi::OsStr], scratch: &Path, limit: Dur
         .env("LANG", "C.UTF-8")
         .env("http_proxy", "http://127.0.0.1:9")
         .env("https_proxy", "http://127.0.0.1:9")
-        .env("OMP_THREAD_LIMIT", "2");
+        // Its threads wait for each other by spinning, which costs far more than it gains on a busy computer.
+        .env("OMP_THREAD_LIMIT", "1");
     #[cfg(windows)]
     for k in ["SystemRoot", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
         c.env(k, std::env::var_os(k).unwrap_or_default());

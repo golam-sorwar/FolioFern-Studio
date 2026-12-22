@@ -61,7 +61,14 @@ fn write(img: &GrayImage, dir: &Path) -> Result<PathBuf> {
     Ok(f)
 }
 /// One run of the engine with exactly the chosen languages.
-fn run(img: &GrayImage, languages: &[String], o: &Options, dpi: f32, kind: OcrFormat) -> Result<Vec<u8>> {
+fn run(
+    img: &GrayImage,
+    languages: &[String],
+    o: &Options,
+    dpi: f32,
+    one_block: bool,
+    kind: OcrFormat,
+) -> Result<Vec<u8>> {
     let exe = engines::tesseract().ok_or(FfError::PackMissing { pack: "ocr".into() })?;
     let t = tempfile::Builder::new().prefix("oc").tempdir()?;
     let m = models::choose(o.models.as_deref(), languages, o.profile, t.path())?;
@@ -84,7 +91,7 @@ fn run(img: &GrayImage, languages: &[String], o: &Options, dpi: f32, kind: OcrFo
         "--dpi".as_ref(),
         d.as_ref(),
         "--psm".as_ref(),
-        "3".as_ref(),
+        if one_block { "6" } else { "3" }.as_ref(),
         "-c".as_ref(),
         make.as_ref(),
     ];
@@ -301,6 +308,134 @@ fn words(hocr: &[u8], tall_script: bool) -> Result<(Vec<OcrWord>, bool)> {
     Ok((out, tall > upright))
 }
 
+/// Brightness of the paper in each part of a picture.
+struct Paper {
+    cell: u32,
+    wide: u32,
+    light: Vec<u8>,
+}
+impl Paper {
+    fn of(img: &GrayImage) -> Self {
+        let cell = (img.width().max(img.height()) / 24).max(16);
+        let (wide, high) = (img.width().div_ceil(cell), img.height().div_ceil(cell));
+        let mut count = vec![[0u32; 256]; (wide * high) as usize];
+        for (x, y, p) in img.enumerate_pixels() {
+            count[(y / cell * wide + x / cell) as usize][p[0] as usize] += 1;
+        }
+        let light = count
+            .iter()
+            .map(|c| {
+                // Letters cover far less than a third of any part, so the brighter pixels are paper.
+                let mut left = c.iter().sum::<u32>() / 5;
+                (0..=255u8)
+                    .rev()
+                    .find(|v| {
+                        let n = c[*v as usize];
+                        let here = n > left;
+                        left = left.saturating_sub(n);
+                        here
+                    })
+                    .unwrap_or(255)
+            })
+            .collect();
+        Self { cell, wide, light }
+    }
+    fn uneven(&self) -> bool {
+        // Very dark parts are pictures or the edge of a scan.
+        let paper = || self.light.iter().filter(|l| **l > 80);
+        paper().max().zip(paper().min()).is_some_and(|(a, b)| a - b > 40)
+    }
+    /// The picture as if the light had been even.
+    fn flattened(&self, img: &GrayImage) -> GrayImage {
+        let high = self.light.len() as u32 / self.wide;
+        let at = |x: u32, y: u32| {
+            f32::from(self.light[(y.min(high - 1) * self.wide + x.min(self.wide - 1)) as usize].max(60))
+        };
+        // Between the middles of four parts the paper changes smoothly.
+        let place = |v: u32| {
+            let p = ((v as f32 + 0.5) / self.cell as f32 - 0.5).max(0.0);
+            (p as u32, p.fract())
+        };
+        let mut out = img.clone();
+        for (x, y, p) in out.enumerate_pixels_mut() {
+            let ((i, a), (j, b)) = (place(x), place(y));
+            let paper = (at(i, j) * (1.0 - a) + at(i + 1, j) * a) * (1.0 - b)
+                + (at(i, j + 1) * (1.0 - a) + at(i + 1, j + 1) * a) * b;
+            p[0] = (f32::from(p[0]) / paper * 245.0).min(255.0) as u8;
+        }
+        out
+    }
+    /// The part of all ink that lies inside words read with confidence.
+    fn explained(&self, img: &GrayImage, words: &[OcrWord]) -> f32 {
+        let (w, h) = img.dimensions();
+        let mut inside = vec![false; (w * h) as usize];
+        for a in words.iter().filter(|w| w.confidence >= UNSURE).map(|w| &w.area) {
+            let end = |v: f32, m: u32| (v.max(0.0) as u32).min(m);
+            for y in end(a.y - 2.0, h)..end(a.bottom() + 2.0, h) {
+                let row = (y * w) as usize;
+                inside[row + end(a.x - 2.0, w) as usize..row + end(a.right() + 2.0, w) as usize].fill(true);
+            }
+        }
+        let (mut ink, mut read) = (0u64, 0u64);
+        for ((x, y, p), known) in img.enumerate_pixels().zip(inside) {
+            let paper = self.light[(y / self.cell * self.wide + x / self.cell) as usize];
+            if u16::from(p[0]) * 10 < u16::from(paper) * 8 {
+                ink += 1;
+                read += u64::from(known);
+            }
+        }
+        if ink == 0 {
+            1.0
+        } else {
+            read as f32 / ink as f32
+        }
+    }
+}
+
+/// What was read from an upright picture, and how.
+struct Reading {
+    /// In pixels of the picture.
+    words: Vec<OcrWord>,
+    down: bool,
+    img: GrayImage,
+    one_block: bool,
+}
+/// The engine sometimes misses most of a page. When the light is uneven or much of the ink stays
+/// unread, other ways are tried, and one is used only when it reads clearly more.
+fn upright(img: GrayImage, languages: &[String], o: &Options, dpi: f32) -> Result<Reading> {
+    let tall = languages.iter().any(|l| l.ends_with("_vert"));
+    let go = |img: GrayImage, one_block: bool| -> Result<Reading> {
+        let (words, down) = words(&run(&img, languages, o, dpi, one_block, OcrFormat::Hocr)?, tall)?;
+        Ok(Reading {
+            words,
+            down,
+            img,
+            one_block,
+        })
+    };
+    let worth = |r: &Reading| -> f32 {
+        let sure = r.words.iter().filter(|w| w.confidence >= UNSURE);
+        sure.map(|w| w.text.chars().count() as f32).sum()
+    };
+    let paper = Paper::of(&img);
+    let even = paper.uneven().then(|| paper.flattened(&img));
+    let mut best = go(img, false)?;
+    if let Some(even) = even {
+        let other = go(even, false)?;
+        if worth(&other) >= worth(&best) {
+            best = other;
+        }
+    }
+    // Columns would run into each other in a single block, so this has to gain a lot.
+    if !tall && Paper::of(&best.img).explained(&best.img, &best.words) < 0.7 {
+        let other = go(best.img.clone(), true)?;
+        if worth(&other) > worth(&best) * 1.3 {
+            best = other;
+        }
+    }
+    Ok(best)
+}
+
 /// Recognises a picture. Boxes are in units of `unit` pixels each, relative to the picture as it is given.
 pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Result<OcrPage> {
     let gray = img.to_luma8();
@@ -310,8 +445,11 @@ pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Res
     let languages = ordered(&o.languages, &script);
     let gray = turned(gray, turn);
     let (w, h) = (gray.width() as f32, gray.height() as f32);
-    let r = run(&gray, &languages, o, dpi, OcrFormat::Hocr)?;
-    let (mut words, vertical) = words(&r, languages.iter().any(|l| l.ends_with("_vert")))?;
+    let Reading {
+        mut words,
+        down: vertical,
+        ..
+    } = upright(gray, &languages, o, dpi)?;
     let k = 72.0 / dpi;
     for w1 in &mut words {
         let a = back(&w1.area, turn, w, h);
@@ -338,7 +476,9 @@ pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Res
 pub fn report(img: &DynamicImage, o: &Options, kind: OcrFormat) -> Result<Vec<u8>> {
     let gray = img.to_luma8();
     let (turn, script) = if o.detect { orientation(&gray, o) } else { None }.unwrap_or_default();
-    run(&turned(gray, turn), &ordered(&o.languages, &script), o, DPI, kind)
+    let (gray, languages) = (turned(gray, turn), ordered(&o.languages, &script));
+    let r = upright(gray, &languages, o, DPI)?;
+    run(&r.img, &languages, o, DPI, r.one_block, kind)
 }
 
 /// Direction, writing system and the installed languages that read a sample of the page best.
@@ -375,7 +515,7 @@ pub fn guess(img: &DynamicImage, prefer: &[String], models_at: Option<PathBuf>) 
     let mut ranked = vec![];
     for id in ids {
         o.languages = vec![id.clone()];
-        let r = run(&part, &o.languages, &o, DPI, OcrFormat::Hocr)?;
+        let r = run(&part, &o.languages, &o, DPI, false, OcrFormat::Hocr)?;
         let (v, _) = words(&r, false)?;
         let n: usize = v.iter().map(|w| w.text.chars().count()).sum();
         let sum: f32 = v.iter().map(|w| w.confidence * w.text.chars().count() as f32).sum();

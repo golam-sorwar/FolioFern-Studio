@@ -77,7 +77,7 @@ impl Layer {
     fn run(&mut self, doc: &mut Doc, c: &mut Canvas, r: &Run, high: f64) -> bool {
         let a = &r.area;
         let clusters = clusters(&r.text);
-        let upright = r.turn % 180 == 0;
+        let upright = r.turn.is_multiple_of(180);
         let (long, thick) = if upright { (a.w, a.h) } else { (a.h, a.w) };
         let (long, thick) = (long as f64, thick as f64);
         if clusters.is_empty() || !(long > 0.0 && thick > 0.0 && long.is_finite() && thick.is_finite()) {

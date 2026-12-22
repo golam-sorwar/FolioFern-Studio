@@ -95,8 +95,11 @@ function edits(a, b) {
   return row.at(-1);
 }
 const share = (truth, got) => (truth.length ? edits(truth, got) / truth.length : 0);
+const tag = (id) =>
+  /jpn|Japanese/.test(id) ? 'ja' : /kor|Hangul/.test(id) ? 'ko' : /chi_sim|HanS/.test(id) ? 'zh-Hans' : /chi_tra|HanT/.test(id) ? 'zh-Hant' : id.replace(/^script\/.*/, '');
+const face = (id) => (/jpn|Japanese/.test(id) ? 'IPAGothic,' : /kor|Hangul/.test(id) ? 'WenQuanYi Zen Hei,' : /Fraktur|_latf|_frak/.test(id) ? 'UnifrakturMaguntia,' : '');
 /** Spaces do not count for writing that has none between words. */
-const loose = (id) => /^(jpn|chi_|tha|lao|khm|mya|bod|dzo|script\/(Japanese|Han|Thai|Lao|Khmer|Myanmar|Tibetan))/.test(id);
+const loose = (id) => /^(jpn|chi_|kor_vert|tha|lao|khm|mya|bod|dzo|script\/(Japanese|Han[ST]|Hangul_vert|Thai|Lao|Khmer|Myanmar|Tibetan))/.test(id);
 const letters = (id, s) => [...(loose(id) ? tidy(s).replace(/ /g, '') : tidy(s))];
 
 async function attempt(folder, table) {
@@ -114,7 +117,7 @@ async function attempt(folder, table) {
     const added = JSON.parse((await run('languages', 'add', resolve(folder), '--json')).out).files;
     const listed = JSON.parse((await run('languages', '--installed', '--json')).out).languages.installed.filter((i) => i.ours);
     const known = new Map(lines('tests/fixtures/languages.tsv'));
-    const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: 1300, height: 900 }, deviceScaleFactor: 1 });
     const unseen = new Map();
     const drawable = (text) =>
       [...new Set(text)].every((c) => {
@@ -126,19 +129,27 @@ async function attempt(folder, table) {
     let n = 0;
     /** Reads one generated picture and compares it with what was drawn. */
     const read = async (id, texts, style = '', only = id) => {
-      const upright = /_vert$/.test(id),
-        file = join(home, `${++n}.png`),
+      const file = join(home, `${++n}.png`),
         out = join(home, `out-${n}`);
-      const rows = texts.map((t) => `<p dir="auto" lang="${id.slice(0, 2)}">${t.replace(/[&<]/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`);
+      // A paragraph of a few lines, about as large as ten points at 300 dots per inch.
+      const truth = texts.map((t) => Array(3).fill(t).join(loose(id) && !/^(tha|lao|khm|mya|bod|dzo)/.test(id) ? '' : ' ')).join(' ');
+      const safe = (t) => t.replace(/[&<]/g, (c) => `&#${c.charCodeAt(0)};`);
+      const down = /(chi_.*|Han[ST])_vert$/.test(id);
+      // Chinese stands in a grid, because the fonts at hand hold no measures for vertical writing.
+      const body = down
+        ? `<div class="down">${[...truth.replace(/\s/g, '')].map((c) => `<span>${c}</span>`).join('')}</div>`
+        : `<p dir="auto" lang="${tag(id)}">${safe(truth)}</p>`;
       await page.setContent(
-        `<style>body{margin:0;background:#fff}main{padding:60px 70px;color:#000;font:46px/1.7 ${/Fraktur|_latf|_frak/.test(id) ? 'UnifrakturMaguntia,' : ''}serif;${upright ? 'writing-mode:vertical-rl;height:760px;' : ''}${style}}p{margin:0 0 26px}</style><main>${rows.join('')}</main>`,
+        `<style>body{margin:0;background:#fff}main{padding:60px 70px;color:#000;font:40px/1.7 ${face(id)}serif;${down || !/_vert$/.test(id) ? '' : 'writing-mode:vertical-rl;height:760px;'}min-height:780px;${style}}p{margin:0}
+        .down{display:grid;grid-auto-flow:column;direction:rtl;grid-template-rows:repeat(17,44px);grid-auto-columns:70px;justify-content:start;line-height:44px}</style><main>${body}</main>`,
       );
       await page.screenshot({ path: file, fullPage: true });
       const r = await run('recognise', file, '-l', only, '--to', 'text', '-o', out);
+      if (r.failed) console.error(`${only}: ${r.err.trim()}`);
       const got = r.failed ? '' : execFileSync('sh', ['-c', 'cat "$1"/*', '-', out]).toString();
+      if (process.env.FF_KEEP) copyFileSync(file, join(process.env.FF_KEEP, `${only.replace(/\W/g, "-")}-${n}.png`));
       rmSync(file, { force: true });
       rmSync(out, { recursive: true, force: true });
-      const truth = texts.join(' ');
       return {
         failed: r.failed ? r.err.trim() : '',
         ms: r.ms,
@@ -192,7 +203,7 @@ async function attempt(folder, table) {
         `| --- |${' ---: |'.repeat(names.length + 2)}`,
         ...rates,
         '',
-        '| Language | Identifier | Loads | Letters wrong in one clean line |',
+        '| Language | Identifier | Loads | Letters wrong in a clean paragraph |',
         '| --- | --- | --- | ---: |',
         ...load,
         '',
