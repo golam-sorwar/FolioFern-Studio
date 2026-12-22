@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, heif: true }
-          - { os: macos-14, heif: true }
+          - { os: macos-15, heif: true }
           - { os: windows-2022, heif: false }
     runs-on: ${{ matrix.os }}
     env:
@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-14, macos-13, windows-2022]
+        os: [ubuntu-24.04, macos-15, macos-15-intel, windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
