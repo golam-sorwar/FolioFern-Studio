@@ -65,6 +65,14 @@ if (process.argv[2] === '--message') {
     if (v !== version) wrong.push(`docs/release-notes.md links to version ${v}, not ${version}.`);
 }
 
+if (process.argv[2] !== '--message') {
+  try {
+    execFileSync(process.execPath, [join(root, 'scripts/coverage.mjs'), '--check'], { encoding: 'utf8', stdio: 'pipe' });
+  } catch (e) {
+    wrong.push(...String(e.stderr).trim().replace(/^- /gm, '').split('\n'));
+  }
+}
+
 for (const w of new Set(wrong)) console.error(`- ${w}`);
 if (wrong.length) {
   console.error('\nThe rules are in AGENTS.md.');

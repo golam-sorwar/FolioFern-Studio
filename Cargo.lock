@@ -1861,6 +1861,7 @@ dependencies = [
  "ff-export",
  "libc",
  "rand 0.9.5",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 

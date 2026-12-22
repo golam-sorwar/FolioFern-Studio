@@ -1,7 +1,7 @@
 //! One queue for the whole application. Each item runs in its own process and is published only
 //! after the worker verified it.
 use crate::{
-    id,
+    id, memory,
     process::{start, stop, Program},
 };
 use ff_core::{
@@ -65,9 +65,23 @@ struct State {
     order: VecDeque<(String, usize)>,
     running: usize,
     limit: usize,
+    /// Memory that running tasks are expected to take, and may take together, in MiB.
+    held: u64,
+    budget: u64,
     sequence: u64,
     outputs: HashMap<String, Output>,
     closed: bool,
+}
+impl Slot {
+    fn need(&self) -> u64 {
+        memory::need(&self.item.steps, self.view.input_bytes)
+    }
+}
+impl State {
+    fn need(&self, k: usize) -> u64 {
+        let (job, i) = &self.order[k];
+        self.jobs.get(job).map_or(0, |j| j.slots[*i].need())
+    }
 }
 type Listener = Box<dyn Fn(JobEvent) + Send + Sync>;
 struct Inner {
@@ -94,6 +108,7 @@ impl Queue {
         let q = Self(Arc::new(Inner {
             state: Mutex::new(State {
                 limit: permits(Resource::Balanced),
+                budget: memory::budget(Resource::Balanced, memory::total()),
                 ..Default::default()
             }),
             wake: Condvar::new(),
@@ -106,7 +121,9 @@ impl Queue {
         q
     }
     pub fn set_limit(&self, r: Resource) {
-        self.0.lock().limit = permits(r);
+        let mut s = self.0.lock();
+        (s.limit, s.budget) = (permits(r), memory::budget(r, memory::total()));
+        drop(s);
         self.0.wake.notify_all();
     }
 
@@ -360,13 +377,17 @@ impl Inner {
                 } else {
                     None
                 };
+                // The next task waits its turn rather than being overtaken; one alone may always run.
+                let ready = ready.filter(|k| s.running == 0 || s.held + s.need(*k) <= s.budget);
                 if let Some(k) = ready {
                     break s.order.remove(k);
                 }
                 s = self.wake.wait(s).unwrap_or_else(|e| e.into_inner());
             };
             let Some((job, i)) = next else { continue };
+            let need = s.jobs.get(&job).map_or(0, |j| j.slots[i].need());
             s.running += 1;
+            s.held += need;
             drop(s);
             let me = self.clone();
             std::thread::spawn(move || {
@@ -386,7 +407,10 @@ impl Inner {
                         x.view.error = Some(e);
                     }
                 });
-                me.lock().running -= 1;
+                let mut s = me.lock();
+                s.running -= 1;
+                s.held -= need;
+                drop(s);
                 me.wake.notify_all();
             });
         }

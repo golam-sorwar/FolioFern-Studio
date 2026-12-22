@@ -1,4 +1,5 @@
 //! Worker processes, the global job queue and the viewing worker's client.
+pub mod memory;
 pub mod process;
 pub mod queue;
 pub mod viewer;
