@@ -5,6 +5,7 @@ pub mod decode;
 pub mod geometry;
 mod jpeg;
 pub mod metadata;
+pub mod network;
 pub mod overlay;
 pub mod scan;
 pub mod solve;

@@ -151,6 +151,53 @@ enum Cmd {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// Translate the text of PDFs, text and Markdown files with models on this computer
+    Translate {
+        /// Language of the document, such as en, de or bn; see the components command
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        /// text, markdown, bilingual (a web page) or bilingual-docx
+        #[arg(long = "as", default_value = "markdown")]
+        format: String,
+        #[command(flatten)]
+        c: Common,
+    },
+    /// Find the passages of PDFs that share the most with a question, with their pages
+    Ask {
+        #[arg(long)]
+        question: String,
+        /// Most passages for each document
+        #[arg(long, default_value_t = 5)]
+        count: usize,
+        #[command(flatten)]
+        c: Common,
+    },
+    /// Enlarge pictures 2 or 4 times, or clean them at their own size, with a model that invents detail
+    Enlarge {
+        /// 1, 2 or 4
+        #[arg(long, default_value_t = 2)]
+        scale: u8,
+        /// Keep more of the grain
+        #[arg(long)]
+        gentle: bool,
+        #[command(flatten)]
+        c: Common,
+    },
+    /// List, add, check or remove models for translation and pictures
+    Components {
+        #[command(subcommand)]
+        action: Option<ComponentCmd>,
+        /// Only those with this in the name or identifier
+        #[arg(long)]
+        search: Option<String>,
+        /// Only those on this computer
+        #[arg(long)]
+        installed: bool,
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Run a recipe file
     Run {
         #[arg(long)]
@@ -175,6 +222,19 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+}
+
+#[derive(Subcommand)]
+enum ComponentCmd {
+    /// Add model files, or folders that hold them, such as one made by scripts/models.mjs
+    Add {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Remove a component that was added here
+    Remove { id: String },
+    /// Compare every component with its published digests and try it
+    Check,
 }
 
 #[derive(Subcommand)]
@@ -280,11 +340,12 @@ fn scratch() -> Result<Scratch> {
 fn worker() -> Result<Program> {
     Ok(Program {
         exe: std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)),
-        languages: shared_languages(),
+        languages: shared("languages"),
+        components: shared("components"),
     })
 }
-/// The folder the application keeps added languages in, so both use the same ones.
-fn shared_languages() -> Option<PathBuf> {
+/// A folder the application keeps added models in, so both use the same ones.
+fn shared(what: &str) -> Option<PathBuf> {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let config = if cfg!(windows) {
         var("APPDATA")
@@ -293,7 +354,7 @@ fn shared_languages() -> Option<PathBuf> {
     } else {
         var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
     };
-    config.map(|c| c.join("studio.foliofern.desktop").join("languages"))
+    config.map(|c| c.join("studio.foliofern.desktop").join(what))
 }
 
 /// Puts the files of folders in the place of the folders, without earlier results.
@@ -320,6 +381,9 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     | Cmd::Merge { c }
     | Cmd::Protect { c }
     | Cmd::Sign { c, .. }
+    | Cmd::Translate { c, .. }
+    | Cmd::Ask { c, .. }
+    | Cmd::Enlarge { c, .. }
     | Cmd::Run { c, .. }
     | Cmd::Prepare { c, .. }
     | Cmd::Do { c, .. } = &mut cmd
@@ -348,6 +412,29 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             installed,
             json,
         } => return languages(action, search.unwrap_or_default(), installed, json),
+        Cmd::Components {
+            action,
+            search,
+            installed,
+            json,
+        } => return components(action, search.unwrap_or_default(), installed, json),
+        Cmd::Translate { from, to, format, c } => {
+            let name = format!("{{stem}}-{to}.{{ext}}");
+            let op = Operation::Translate {
+                from,
+                to,
+                format: parse(&format, "format")?,
+            };
+            (c, vec![vec![op]], false, name)
+        }
+        Cmd::Ask { question, count, c } => {
+            let op = Operation::FindPassages { question, count };
+            (c, vec![vec![op]], false, "{stem}-passages.{ext}".into())
+        }
+        Cmd::Enlarge { scale, gentle, c } => {
+            let op = Operation::Restore { scale, gentle };
+            (c, vec![vec![op]], false, "{stem}-{width}x{height}.{ext}".into())
+        }
         Cmd::Recognise {
             languages,
             to,
@@ -758,6 +845,93 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     }
     q.close();
     Ok(r.state == JobState::Completed && met)
+}
+
+fn components(action: Option<ComponentCmd>, search: String, only: bool, as_json: bool) -> Result<bool> {
+    let s = scratch()?;
+    let v = Viewer::new(worker()?, s.0.clone());
+    let put = |x: serde_json::Value| println!("{}", serde_json::to_string_pretty(&x).unwrap_or_default());
+    let ask = |a| match v.ask(None, a)?.0 {
+        Answer::Components(c) => Ok(c),
+        _ => Err(FfError::WorkerCrashed),
+    };
+    match action {
+        None => {
+            let mut c = ask(Ask::Components)?;
+            let search = search.to_lowercase();
+            let has = |id: &str| c.installed.iter().any(|i| i.id == id);
+            let keep: Vec<_> = c
+                .known
+                .iter()
+                .filter(|k| (!only || has(&k.id)) && format!("{} {}", k.id, k.name).to_lowercase().contains(&search))
+                .cloned()
+                .collect();
+            c.known = keep;
+            c.installed.retain(|i| c.known.iter().any(|k| k.id == i.id));
+            if as_json {
+                put(json!({"version": 1, "components": c}));
+                return Ok(true);
+            }
+            for k in &c.known {
+                let state = match c.installed.iter().find(|i| i.id == k.id) {
+                    None => "not installed",
+                    Some(i) if i.problem.is_empty() => "installed",
+                    Some(i) => &i.problem,
+                };
+                let size: u64 = k.files.iter().map(|f| f.bytes).sum();
+                println!(
+                    "{:16} {:36} {:5} MB  {:13} {state}",
+                    k.id,
+                    k.name,
+                    size.div_ceil(1_000_000),
+                    k.licence
+                );
+            }
+            Ok(true)
+        }
+        Some(ComponentCmd::Add { files }) => {
+            let paths = files
+                .iter()
+                .map(|f| {
+                    std::fs::canonicalize(f).map_err(|_| FfError::invalid(format!("{} cannot be read", f.display())))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let Answer::Added(a) = v.ask(None, Ask::AddComponents { paths })?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            let good = a.iter().all(|x| x.error.is_none());
+            if as_json {
+                put(json!({ "files": a }));
+            } else {
+                for x in a {
+                    match (&x.error, &x.id) {
+                        (None, Some(id)) => println!("{} -> {id}", x.file),
+                        (e, _) => eprintln!("{}: {}", x.file, e.as_ref().map_or_else(String::new, |e| e.to_string())),
+                    }
+                }
+            }
+            Ok(good)
+        }
+        Some(ComponentCmd::Remove { id }) => {
+            v.ask(None, Ask::RemoveComponent { id })?;
+            Ok(true)
+        }
+        Some(ComponentCmd::Check) => {
+            let c = ask(Ask::CheckComponents)?;
+            if as_json {
+                put(json!({ "installed": c.installed }));
+            } else {
+                for i in &c.installed {
+                    println!(
+                        "{:16} {}",
+                        i.id,
+                        if i.problem.is_empty() { "works" } else { &i.problem }
+                    );
+                }
+            }
+            Ok(c.installed.iter().all(|i| i.problem.is_empty()))
+        }
+    }
 }
 
 fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: bool) -> Result<bool> {

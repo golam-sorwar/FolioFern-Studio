@@ -2388,6 +2388,17 @@
   },
   {
    "type": "library",
+   "name": "hypher",
+   "version": "0.1.8",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/hypher@0.1.8"
+  },
+  {
+   "type": "library",
    "name": "ico",
    "version": "0.6.0",
    "licenses": [

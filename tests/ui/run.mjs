@@ -957,6 +957,58 @@ const flows = {
     await shot('settings-languages');
   },
 
+  /** A missing model leads to the place where it is added, and is used after that. FF_COMPONENT_TESTS names a bundle. */
+  async models({ page, answer, shot, out, tool, choose, press, saveAs, view }) {
+    const real = process.env.FF_COMPONENT_TESTS;
+    writeFileSync(
+      join(out, 'notice.md'),
+      '# Notice\n\nThe contract ends on 31 March 2027. The rent is 1,250.50 euro.\n\n- Pay by bank transfer\n',
+    );
+    await tool('Ask a document');
+    await choose('survey.pdf');
+    await view().getByRole('textbox', { name: 'Question' }).fill('How was the survey made?');
+    await shot('ask');
+    await press('Find passages');
+    assert.match(readFileSync(await saveAs('passages.md'), 'utf8'), /^> .+\n>\n> — page \d/m);
+
+    await tool('Enlarge and restore');
+    await view().getByText('This needs a picture model that isn’t installed.').waitFor();
+    await shot('restore-missing');
+    await press('Add models from this computer');
+    await page.getByRole('tab', { name: 'Components', selected: true }).waitFor();
+
+    await tool('Translate');
+    await choose(join(out, 'notice.md'));
+    await view().getByText('Not installed: English to German').waitFor();
+    await shot('translate-missing');
+    await press('Translate');
+    await view().getByText('The translation model en to de isn’t installed').waitFor();
+    await press('Back to settings');
+    await press('Add models from this computer');
+    const dialog = page.getByRole('dialog', { name: 'Local models' });
+    writeFileSync(join(out, 'model.bin'), 'this is no model');
+    await answer(join(out, 'model.bin'));
+    await dialog.getByRole('button', { name: 'Add model files…' }).click();
+    await dialog.getByText('model.bin wasn’t added').waitFor();
+    await shot('models-dialog');
+    if (!real) return;
+    await answer(real);
+    await dialog.getByRole('button', { name: 'Add a model folder…' }).click();
+    await dialog.getByRole('button', { name: 'Remove English to German' }).waitFor({ timeout: 60000 });
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await shot('translate-ready');
+    await press('Translate');
+    const html = readFileSync(await saveAs('notice-de.html'), 'utf8');
+    assert.match(html, /31\. März 2027/);
+    await shot('translate-done');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Components' }).click();
+    await page.getByRole('searchbox', { name: 'Search models' }).scrollIntoViewIfNeeded();
+    await shot('settings-models');
+    await page.getByRole('button', { name: 'Check models' }).click();
+    await page.getByText('Every model works').waitFor({ timeout: 60000 });
+  },
+
   /** Uncertain words are shown with their picture, and what was typed is what the PDF says. */
   async review({ page, shot, tool, choose, press, saveAs, view }) {
     await tool('Check recognised text');

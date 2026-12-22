@@ -12,6 +12,7 @@ import type { Preset } from '@/bindings/Preset';
 import type { ScanLook } from '@/bindings/ScanLook';
 import type { FormDataFormat } from '@/bindings/FormDataFormat';
 import type { SplitBy } from '@/bindings/SplitBy';
+import type { TranslationFormat } from '@/bindings/TranslationFormat';
 import type { IconName } from './icons';
 import { choices, profiles, readChoice } from './languages';
 
@@ -47,6 +48,7 @@ export type Field = Base &
     | { type: 'limit'; value: null }
     | { type: 'languages'; value: string[]; optional?: boolean }
     | { type: 'page-languages'; value: string[] }
+    | { type: 'translation'; value: string[] }
   );
 export interface Plan {
   steps: Operation[];
@@ -1096,8 +1098,82 @@ export const tools: Tool[] = [
     many: true,
     button: 'Find key sentences',
     caution: 'These are exact quotes chosen by shared wording, not a written summary. Check the document before relying on them.',
-    fields: [{ key: 'count', label: 'Sentences', type: 'number', value: 8, min: 1 }],
-    build: (v) => ({ steps: [{ op: 'key-sentences', count: n(v, 'count') }], pattern: '{stem}-key-sentences.md' }),
+    fields: [
+      { key: 'count', label: 'Sentences', type: 'number', value: 8, min: 1 },
+      {
+        key: 'parts',
+        label: 'This many for every part',
+        type: 'toggle',
+        value: false,
+        hint: 'A longer overview, under the headings of the document or for every five pages',
+      },
+    ],
+    build: (v) => ({
+      steps: [{ op: 'key-sentences', count: n(v, 'count'), byPart: b(v, 'parts') }],
+      pattern: '{stem}-key-sentences.md',
+    }),
+  }),
+  form({
+    id: 'ask-pdf',
+    name: 'Ask a document',
+    summary: 'Passages that share the most with a question',
+    icon: 'search',
+    group: 'Convert',
+    aliases: 'question answer find passage quote research where',
+    many: true,
+    button: 'Find passages',
+    caution: 'You get exact quotes with their pages, ranked by shared words. Nothing is written or answered for you.',
+    fields: [
+      {
+        key: 'question',
+        label: 'Question',
+        type: 'text',
+        value: '',
+        lines: 3,
+        placeholder: 'When does the contract end?',
+        hint: 'Use the language and the words of the document',
+      },
+      { key: 'count', label: 'Passages', type: 'number', value: 5, min: 1 },
+    ],
+    build: (v) => ({
+      steps: [{ op: 'find-passages', question: s(v, 'question'), count: n(v, 'count') }],
+      pattern: '{stem}-passages.md',
+    }),
+  }),
+  form({
+    id: 'translate',
+    name: 'Translate',
+    summary: 'PDF, text and Markdown, translated on this computer',
+    icon: 'convert',
+    group: 'Convert',
+    aliases: 'translation language bilingual english german french spanish bengali arabic chinese',
+    kinds: ['pdf', 'document'],
+    many: true,
+    button: 'Translate',
+    caution: 'Small local models make mistakes. Have somebody who reads both languages check contracts, forms and medical texts.',
+    fields: [
+      { key: 'pair', label: 'Languages', type: 'translation', value: ['en', 'de'] },
+      {
+        key: 'format',
+        label: 'Result',
+        type: 'select',
+        value: 'bilingual',
+        options: [
+          ['bilingual', 'Side by side, web page'],
+          ['bilingual-docx', 'Side by side, Word document'],
+          ['markdown', 'Markdown'],
+          ['text', 'Plain text'],
+        ],
+        hint: 'Side by side marks sentences that need a look',
+      },
+    ],
+    build: (v) => {
+      const [from = '', to = ''] = v.pair as string[];
+      return {
+        steps: [{ op: 'translate', from, to, format: s(v, 'format') as TranslationFormat }],
+        pattern: `{stem}-${to}.{ext}`,
+      };
+    },
   }),
   form({
     id: 'images-to-pdf',
@@ -1392,6 +1468,40 @@ export const tools: Tool[] = [
     }),
   }),
   form({
+    id: 'restore',
+    name: 'Enlarge and restore',
+    summary: 'Two or four times larger, or cleaner at the same size',
+    icon: 'brush',
+    group: 'Images',
+    aliases: 'upscale super resolution enlarge denoise sharpen old photo bigger quality',
+    kinds: I,
+    many: true,
+    button: 'Enlarge',
+    caution:
+      'Fine detail is made up by a local model. Don’t use the result as evidence, for reading faces or for identity photos.',
+    fields: [
+      {
+        key: 'scale',
+        label: 'Size',
+        type: 'choice',
+        value: '2',
+        options: [
+          ['1', 'Same'],
+          ['2', '2×'],
+          ['4', '4×'],
+        ],
+      },
+      { key: 'gentle', label: 'Keep the grain', type: 'toggle', value: false, hint: 'Cleans less and looks less smooth' },
+    ],
+    build: (v) => ({
+      steps: [
+        { op: 'restore', scale: n(v, 'scale'), gentle: b(v, 'gentle') },
+        { op: 'encode', format: 'png' },
+      ],
+      pattern: '{stem}-{width}x{height}.png',
+    }),
+  }),
+  form({
     id: 'contact-sheet',
     name: 'Contact sheet',
     summary: 'Many pictures on each page',
@@ -1668,6 +1778,7 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
       if (c.some((r) => !r.pages.trim() || !(r.languages.length || r.turn)))
         out[f.key] = 'Enter the pages and what differs on them';
     } else if (f.type === 'languages' && !f.optional && !(x as string[]).length) out[f.key] = 'Choose at least one language';
+    else if (f.type === 'translation' && (x as string[])[0] === (x as string[])[1]) out[f.key] = 'Choose two different languages';
   }
   return out;
 }

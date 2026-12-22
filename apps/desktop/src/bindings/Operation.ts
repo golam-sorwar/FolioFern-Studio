@@ -39,6 +39,7 @@ import type { SplitBy } from "./SplitBy";
 import type { TextAlign } from "./TextAlign";
 import type { TextFit } from "./TextFit";
 import type { TextStyle } from "./TextStyle";
+import type { TranslationFormat } from "./TranslationFormat";
 
 export type Operation = { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "crop-to-ratio", width: number, height: number, anchor?: Anchor, } | { "op": "resize", width?: number, height?: number, percent?: number, 
 /**
@@ -48,7 +49,11 @@ longest?: number, shortest?: number, mode?: ResizeMode, anchor?: Anchor,
 /**
  * Focal point as 0..1 fractions; overrides the anchor for cover.
  */
-focus?: Point, background?: string, filter?: Filter, neverUpscale?: boolean, autoSwap?: boolean, } | { "op": "canvas", width: number, height: number, anchor?: Anchor, background?: string, } | { "op": "rotate", degrees: number, background?: string, } | { "op": "flip", axis: Axis, } | { "op": "adjust", settings: Adjust, } | { "op": "obscure", areas: Array<Area>, mode: ObscureMode, colour?: string, } | { "op": "text-overlay", text: string, x: number, y: number, size: number, colour: string, opacity?: number, angle?: number, tile?: boolean, bold?: boolean, } | { "op": "shape-overlay", kind: ShapeKind, points: Array<Point>, colour: string, width: number, fill?: string, opacity?: number, } | { "op": "straighten-page", corners?: Array<Point>, } | { "op": "clean-page", look: ScanLook, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, } | { "op": "metadata", policy: MetadataPolicy, colour?: ColourPolicy, } | { "op": "encode", format: ImageFormat, 
+focus?: Point, background?: string, filter?: Filter, neverUpscale?: boolean, autoSwap?: boolean, } | { "op": "canvas", width: number, height: number, anchor?: Anchor, background?: string, } | { "op": "rotate", degrees: number, background?: string, } | { "op": "flip", axis: Axis, } | { "op": "adjust", settings: Adjust, } | { "op": "obscure", areas: Array<Area>, mode: ObscureMode, colour?: string, } | { "op": "text-overlay", text: string, x: number, y: number, size: number, colour: string, opacity?: number, angle?: number, tile?: boolean, bold?: boolean, } | { "op": "shape-overlay", kind: ShapeKind, points: Array<Point>, colour: string, width: number, fill?: string, opacity?: number, } | { "op": "straighten-page", corners?: Array<Point>, } | { "op": "clean-page", look: ScanLook, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, } | { "op": "restore", scale: number, 
+/**
+ * Keeps more of the grain that is there.
+ */
+gentle?: boolean, } | { "op": "metadata", policy: MetadataPolicy, colour?: ColourPolicy, } | { "op": "encode", format: ImageFormat, 
 /**
  * Codec-specific 1..100. Ignored when `lossless` or `maxBytes` applies.
  */
@@ -156,4 +161,8 @@ pages?: Array<OcrChoice>,
 /**
  * Pages whose words somebody has read and corrected. They are written as they are.
  */
-reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };
+reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, 
+/**
+ * This many for every part of the document, under the headings of the parts.
+ */
+byPart?: boolean, } | { "op": "find-passages", question: string, count?: number, } | { "op": "translate", from: string, to: string, format: TranslationFormat, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };

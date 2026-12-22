@@ -88,7 +88,7 @@ pub fn docx(pages: &[PageLayout], picture: &mut dyn FnMut(usize) -> Result<Vec<u
                         .map(|e| format!("<w:{e} w:val=\"single\" w:sz=\"4\" w:color=\"999999\"/>"))
                         .concat();
                     format!("<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders>{edge}</w:tblBorders></w:tblPr><w:tblGrid>{}</w:tblGrid>{}</w:tbl><w:p/>", format!("<w:gridCol w:w=\"{}\"/>", 9000 / n).repeat(n),
-                        rows.iter().map(|r| format!("<w:tr>{}</w:tr>", r.iter().map(|c| format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/></w:tcPr><w:p>{}</w:p></w:tc>", 9000 / n, run(c, false, false, *size))).collect::<String>())).collect::<String>())
+                        rows.iter().map(|r| format!("<w:tr>{}</w:tr>", r.iter().map(|c| format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/></w:tcPr><w:p>{}{}</w:p></w:tc>", 9000 / n, if crate::text::rtl(c) { "<w:pPr><w:bidi/></w:pPr>" } else { "" }, run(c, false, false, *size))).collect::<String>())).collect::<String>())
                 }
             };
         }

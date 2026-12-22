@@ -185,6 +185,18 @@ pub enum Command {
     },
     /// Compares every model with its published digest and tries it.
     CheckLanguages,
+    /// Known models for translation and pictures, and which of them are on this computer.
+    Components,
+    /// Asks for the files of components, or for a folder that holds them, and keeps those that are known.
+    AddComponents {
+        #[serde(default)]
+        folder: bool,
+    },
+    RemoveComponent {
+        id: String,
+    },
+    /// Compares every component with its published digests and tries it.
+    CheckComponents,
     /// Words of one page, for review.
     Recognise {
         handle: String,

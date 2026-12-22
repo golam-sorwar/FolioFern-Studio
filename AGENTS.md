@@ -20,6 +20,7 @@ FolioFern Studio is a desktop application for PDFs and pictures. Three promises 
 | `crates/imaging` | Pictures: decoding, geometry, colour, encoding | The same |
 | `crates/resize` | Resampling pictures. Kept apart because it takes long to compile | Depend on other crates here |
 | `crates/convert` | Conversion between formats | The same |
+| `crates/translate` | The translation engine: reads a model and its vocabulary, and turns sentences into sentences | Depend on anything, or know about files |
 | `crates/export` | Naming results and saving them safely | Write to an input in place |
 | `crates/worker` | The process that opens untrusted files. `pipeline.rs` runs every operation | Use the network |
 | `crates/jobs` | Worker processes and the queue | Parse documents |
@@ -30,7 +31,7 @@ FolioFern Studio is a desktop application for PDFs and pictures. Three promises 
 | `apps/desktop/src/bindings` | Types generated from Rust | Be edited by hand |
 | `apps/desktop/src-tauri` | The window, menus and packaging | Have document logic |
 | `tests/ui` | Complete workflows in a browser | |
-| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `measure`, `rules`, `collect`, `try-package` | |
+| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `models`, `measure`, `rules`, `collect`, `try-package` | |
 
 Do not add a crate, a top-level folder or a dependency when an existing one will do. A new dependency needs a permissive licence, must work offline, and is followed by `node scripts/notices.mjs`.
 

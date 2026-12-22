@@ -8,6 +8,7 @@ import ResultPreview from '@/components/ResultPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
+import { settingsAt } from '@/lib/components';
 import { describe } from '@/lib/describe';
 import {
   capabilities,
@@ -20,6 +21,7 @@ import {
   rememberLanguages,
   report,
   settings,
+  show,
   track,
   unsaved,
 } from '@/lib/store';
@@ -66,9 +68,17 @@ const missing = computed(() =>
   props.tool.id === 'office-to-pdf' && capabilities.value && !capabilities.value.office
     ? 'Word, Excel and PowerPoint files need LibreOffice on this computer. Text and Markdown files work without it.'
     : props.tool.id === 'remove-background' && capabilities.value && !capabilities.value.background
-      ? 'The background model isn’t included in this build.'
-      : '',
+      ? 'The background model isn’t installed.'
+      : props.tool.id === 'restore' &&
+          capabilities.value &&
+          !capabilities.value.components.includes(values.value.gentle ? 'restore-gentle' : 'restore')
+        ? 'This needs a picture model that isn’t installed.'
+        : '',
 );
+function addModels() {
+  settingsAt.value = 'Components';
+  show('settings');
+}
 async function run() {
   tried.value = true;
   if (need.value || Object.keys(wrong.value).length) return;
@@ -165,6 +175,9 @@ onUnmounted(() => {
         <p v-else-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
         <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
+        <button v-if="missing && tool.id !== 'office-to-pdf'" type="button" class="link start" @click="addModels">
+          Add models from this computer
+        </button>
         <button type="submit" class="btn primary big wide" :disabled="starting || !!need">{{ tool.button }}</button>
         <button
           v-if="tool.id === 'ocr' && usable.length === 1"

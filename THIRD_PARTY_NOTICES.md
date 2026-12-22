@@ -222,6 +222,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [html5ever](https://github.com/servo/html5ever) | 0.40.1 | MIT OR Apache-2.0 |
 | [http](https://github.com/hyperium/http) | 1.6.0 | MIT OR Apache-2.0 |
 | [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | MIT OR Apache-2.0 |
+| [hypher](https://github.com/typst/hypher) | 0.1.8 | MIT OR Apache-2.0 |
 | [ico](https://github.com/mdsteele/rust-ico) | 0.6.0 | MIT |
 | [icu_collections](https://github.com/unicode-org/icu4x) | 2.4.0 | Unicode-3.0 |
 | [icu_locale_core](https://github.com/unicode-org/icu4x) | 2.4.0 | Unicode-3.0 |
@@ -2157,7 +2158,7 @@ Apache License
    limitations under the License.
 ~~~
 
-### anyhow 1.0.105, constant_time_eq 0.6.2, dtoa 1.0.11, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.12, inventory 0.3.27, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde-untagged 0.1.9, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8parse 0.2.2
+### anyhow 1.0.105, constant_time_eq 0.6.2, dtoa 1.0.11, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.12, hypher 0.1.8, inventory 0.3.27, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde-untagged 0.1.9, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8parse 0.2.2
 
 ~~~text
 Apache License
@@ -9496,7 +9497,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-### half 2.7.1, ident_case 1.0.1, simdutf8 0.1.5, subsetter 0.2.6
+### half 2.7.1, hypher 0.1.8, ident_case 1.0.1, simdutf8 0.1.5, subsetter 0.2.6
 
 ~~~text
 MIT License

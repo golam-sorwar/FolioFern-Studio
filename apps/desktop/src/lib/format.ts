@@ -108,6 +108,12 @@ function recognition(p: string): string {
   return id ? `Text recognition for ${languageName(id)}${kind ? ` (${kind})` : ''}` : 'The text recognition engine';
 }
 export const packName = (p: string) =>
+  p.startsWith('translate-')
+    ? `The translation model ${p.slice(10).replace('-', ' to ')}`
+    : p.startsWith('restore')
+      ? 'The picture model'
+      : otherPack(p);
+const otherPack = (p: string) =>
   p === 'office'
     ? 'The Office converter'
     : p.startsWith('ocr')
@@ -155,6 +161,9 @@ const notes: Record<string, string> = {
   'archive-validated': 'An independent check confirmed PDF/A-2b',
   'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it',
   'past-edge': 'Part of it is now past the edge of the page',
+  'machine-translation': 'Made by a small local model. Have somebody who reads both languages check it',
+  'translated-twice': 'Translated by way of English, which loses more than a direct model',
+  'detail-invented': 'Fine detail was made up by a local model. Not for evidence or identity photos',
   'check-edges': 'Look closely at hair, glass and fine edges',
   'no-scanned-pages': 'Every page already contains text',
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
@@ -170,6 +179,13 @@ export function note(w: Warning): string {
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
   if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
+  if (w.code === 'numbers-differ') return `Numbers differ in ${w.detail}`;
+  if (w.code === 'references-differ') return `A reference or address differs in ${w.detail}`;
+  if (w.code === 'translation-short') return `Something may be missing in ${w.detail}`;
+  if (w.code === 'translation-unsure') return `Uncertain wording in ${w.detail}`;
+  if (w.code === 'not-translated') return `Not translated completely: ${w.detail}`;
+  if (w.code === 'kept-original') return `Left as it was: ${w.detail}`;
+  if (w.code === 'words-absent') return `Not in this document: ${w.detail}`;
   if (w.code === 'recognised' || w.code === 'ocr-omitted') return capital(w.detail);
   return notes[w.code] ?? capital(w.detail);
 }

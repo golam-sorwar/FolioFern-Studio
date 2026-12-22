@@ -7,7 +7,11 @@ pub fn esc(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
-fn md(s: &str) -> String {
+/// Words of a person as one safe line of Markdown.
+pub fn plain_line(s: &str) -> String {
+    md(&s.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+pub(crate) fn md(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|') {
@@ -39,6 +43,12 @@ fn styled(spans: &[Span], f: impl Fn(&str) -> String, b: (&str, &str), i: (&str,
         .collect()
 }
 
+/// Whether the first letter with a direction runs from right to left.
+pub fn rtl(s: &str) -> bool {
+    s.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| matches!(c, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}'))
+}
 pub fn plain(p: &[PageLayout]) -> String {
     p.iter()
         .map(|p| p.blocks.iter().map(Block::text).collect::<Vec<_>>().join("\n\n"))

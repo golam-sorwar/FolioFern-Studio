@@ -2,5 +2,6 @@
 pub mod cutout;
 pub mod pipeline;
 pub mod ready;
+pub mod restore;
 pub mod sandbox;
 pub mod view;

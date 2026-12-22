@@ -1,6 +1,6 @@
 //! The long-lived worker behind the viewer: open documents, tiles, search and reversible edits.
 use crate::pipeline::{self, Context};
-use ff_convert::{models, ocr};
+use ff_convert::{components, models, ocr};
 use ff_core::protocol::{Answer, Ask, Edit, Input};
 use ff_core::*;
 use ff_imaging::{decode, geometry, metadata, scan, Picture};
@@ -326,6 +326,9 @@ fn px(v: u32, k: f32) -> u32 {
     ((v as f32 * k).round() as u32).max(1)
 }
 
+fn own_components() -> Result<std::path::PathBuf> {
+    components::root().ok_or_else(|| FfError::invalid("there is no folder for components"))
+}
 fn own_models() -> Result<std::path::PathBuf> {
     models::root().ok_or_else(|| FfError::invalid("there is no folder for languages"))
 }
@@ -386,7 +389,8 @@ impl Viewer {
                 office: ff_convert::engines::office().is_some(),
                 ocr_languages: models::ready(models::root().as_deref()),
                 heic: cfg!(feature = "heif"),
-                background: ff_convert::engines::model(crate::cutout::MODEL).is_some(),
+                background: components::ready(components::root().as_deref()).contains(&"background".into()),
+                components: components::ready(components::root().as_deref()),
                 archive_check: ff_convert::engines::verapdf().is_some(),
                 encoders: vec![
                     ImageFormat::Jpeg,
@@ -596,6 +600,22 @@ impl Viewer {
                 just(Answer::Done)
             }
             Ask::CheckModels => just(Answer::Models(models::check(models::root().as_deref(), &|_, _| {}))),
+            Ask::Components => just(Answer::Components(components::components(
+                components::root().as_deref(),
+            ))),
+            Ask::AddComponents { paths } => just(Answer::Added(components::add(
+                &own_components()?,
+                &paths,
+                &crate::restore::attempt,
+            )?)),
+            Ask::RemoveComponent { id } => {
+                components::remove(&own_components()?, &id)?;
+                just(Answer::Done)
+            }
+            Ask::CheckComponents => just(Answer::Components(components::check(
+                components::root().as_deref(),
+                &crate::restore::attempt,
+            ))),
             Ask::Recognise {
                 input,
                 page,

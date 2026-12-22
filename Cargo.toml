@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/resize", "crates/imaging", "crates/pdf", "crates/convert", "crates/export", "crates/worker", "crates/jobs", "crates/broker", "crates/cli", "crates/harness", "apps/desktop/src-tauri"]
+members = ["crates/core", "crates/resize", "crates/translate", "crates/imaging", "crates/pdf", "crates/convert", "crates/export", "crates/worker", "crates/jobs", "crates/broker", "crates/cli", "crates/harness", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -26,6 +26,8 @@ debug = false
 opt-level = 1
 [profile.dev.package.ff-imaging]
 opt-level = 2
+[profile.dev.package.ff-translate]
+opt-level = 3
 [profile.dev.package.ff-resize]
 opt-level = 2
 

@@ -612,6 +612,76 @@ fn languages_are_added_used_and_removed() {
         .is_err());
 }
 
+/// Missing models are named before any work, added from a folder, and used only by the operations that ask for them.
+#[test]
+fn local_models_are_added_used_and_removed() {
+    let a = app();
+    let known = a.call(json!({"do":"components"})).unwrap();
+    assert!(known["known"].as_array().unwrap().len() > 100);
+    let text = a.file("note.md", b"# Notice\n\nThe contract ends on 31 March 2027.\n");
+    let pdf = a.file("a.pdf", &document(1));
+    let picture = a.file("p.png", &photo(40, 30));
+    let run = |f: &Value, op: Value| {
+        let to = json!({"destination":{"grant":a.folder()},"pattern":"{stem}-new.{ext}"});
+        let s = a.job(json!([f]), json!([op]), to);
+        s.items[0].error.clone()
+    };
+    let german = json!({"op":"translate","from":"en","to":"de","format":"markdown"});
+    let larger = json!({"op":"restore","scale":2});
+    for (f, op, pack) in [
+        (&text, &german, "translate-en-de"),
+        (&pdf, &german, "translate-en-de"),
+        (&picture, &larger, "restore"),
+    ] {
+        assert_eq!(run(f, op.clone()), Some(FfError::PackMissing { pack: pack.into() }));
+    }
+    assert!(a.out().is_empty());
+    assert_eq!(
+        run(&pdf, json!({"op":"find-passages","question":"What does page 1 say?"})),
+        None
+    );
+    assert!(run(&pdf, json!({"op":"find-passages","question":"zebra"})).is_some());
+    assert!(a.call(json!({"do":"removeComponent","id":"../a"})).is_err());
+
+    let Some(models) = std::env::var_os("FF_COMPONENT_TESTS").map(PathBuf::from) else {
+        return;
+    };
+    let stick = a.path("stick");
+    std::fs::create_dir(&stick).unwrap();
+    for (from, to) in [
+        ("en-de/model.bin", "m"),
+        ("en-de/vocab.spm", "v"),
+        ("restore/realesr-general-x4v3.onnx", "p"),
+    ] {
+        std::fs::copy(models.join(from), stick.join(to)).unwrap();
+    }
+    std::fs::write(stick.join("other.bin"), b"no model").unwrap();
+    *a.shell.folder.lock().unwrap() = Some(stick);
+    let added = a.call(json!({"do":"addComponents","folder":true})).unwrap();
+    *a.shell.folder.lock().unwrap() = Some(a.path("out"));
+    let bad: Vec<_> = added
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| !x["error"].is_null())
+        .collect();
+    assert_eq!((bad.len(), &bad[0]["file"]), (1, &json!("other.bin")));
+    let ready = a.call(json!({"do":"capabilities"})).unwrap()["components"].clone();
+    for id in ["translate-en-de", "restore"] {
+        let id = id.trim_start_matches("translate-");
+        assert!(ready.as_array().unwrap().contains(&json!(id)), "{ready}");
+    }
+    for (f, op) in [(&text, &german), (&pdf, &german), (&picture, &larger)] {
+        assert_eq!(run(f, op.clone()), None);
+    }
+    let out = a.path("out");
+    let s = std::fs::read_to_string(out.join("note-new.md")).unwrap();
+    assert!(s.contains("Der Vertrag endet am 31. März 2027."), "{s}");
+    assert_eq!(image::image_dimensions(out.join("p-new.jpg")).unwrap(), (80, 60));
+    a.call(json!({"do":"removeComponent","id":"en-de"})).unwrap();
+    assert!(run(&text, german).is_some());
+}
+
 /// Preview geometry equals the real export.
 #[test]
 fn preview_matches_export() {

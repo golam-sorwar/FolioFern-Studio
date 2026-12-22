@@ -4,6 +4,9 @@ use crate::{OcrPage, OcrProfile, RebuiltLine};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+fn five() -> usize {
+    5
+}
 fn yes() -> bool {
     true
 }
@@ -87,6 +90,13 @@ choice!(OcrFormat {
     Markdown,
     Html,
     Docx
+});
+// Bilingual results show original and translation side by side, as a web page or a Word document.
+choice!(TranslationFormat {
+    Text,
+    Markdown,
+    Bilingual,
+    BilingualDocx
 });
 choice!(AnnotKind {
     Highlight,
@@ -470,6 +480,14 @@ pub enum Operation {
     /// Separates the main subject with a local model. `background` fills what is removed.
     RemoveBackground {
         background: Option<String>,
+    },
+    /// Enlarges 2 or 4 times, or only cleans at 1, with a local model that invents fine detail.
+    Restore {
+        scale: u8,
+        /// Keeps more of the grain that is there.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        gentle: bool,
     },
     Metadata {
         policy: MetadataPolicy,
@@ -961,6 +979,23 @@ pub enum Operation {
     /// The sentences most typical of the whole text, quoted with their page numbers.
     KeySentences {
         count: usize,
+        /// This many for every part of the document, under the headings of the parts.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        by_part: bool,
+    },
+    /// Passages that share the most with a question, quoted with their page numbers.
+    FindPassages {
+        question: String,
+        #[serde(default = "five")]
+        #[ts(as = "Option<_>")]
+        count: usize,
+    },
+    /// Translates the text of a document with local models. Languages are codes such as `en` and `zh_hant`.
+    Translate {
+        from: String,
+        to: String,
+        format: TranslationFormat,
     },
     RenderPages {
         #[serde(default = "all")]
@@ -1071,6 +1106,7 @@ impl Operation {
             | CleanPage { .. }
             | Density { .. }
             | RemoveBackground { .. }
+            | Restore { .. }
             | Metadata { .. }
             | Encode { .. } => (Kind::Image, Kind::Image),
             RenderPages { .. }
@@ -1083,8 +1119,9 @@ impl Operation {
             | PdfToCsv {}
             | PdfToPptx {}
             | FormData { .. }
+            | FindPassages { .. }
             | KeySentences { .. } => (Kind::Pdf, Kind::File),
-            OcrData { .. } => (Kind::File, Kind::File),
+            OcrData { .. } | Translate { .. } => (Kind::File, Kind::File),
             OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
             _ => (Kind::Pdf, Kind::Pdf),
         }
@@ -1102,6 +1139,10 @@ impl Operation {
     }
     /// Whether the step may load a document the author restricted against editing.
     pub fn needs_edit_permission(&self) -> bool {
-        !matches!(self.kinds(), (Kind::Image, _)) && !matches!(self, Self::RenderPages { .. } | Self::OcrData { .. })
+        !matches!(self.kinds(), (Kind::Image, _))
+            && !matches!(
+                self,
+                Self::RenderPages { .. } | Self::OcrData { .. } | Self::Translate { .. } | Self::FindPassages { .. }
+            )
     }
 }
