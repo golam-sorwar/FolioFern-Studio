@@ -181,7 +181,7 @@ const notes: Record<string, string> = {
   'blank-pages-kept': 'Empty pages were not trimmed',
   'skipped-existing': 'A file with this name already exists, so this one was skipped',
   'archive-validated': 'An independent check confirmed PDF/A-2b',
-  'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it',
+  'archive-checked': 'Checked against the main rules of PDF/A-2b',
   'past-edge': 'Part of it is now past the edge of the page',
   'layers-merged': 'The finished picture stored in the file was used, not its layers',
   'machine-translation': 'Made by a small local model. Have somebody who reads both languages check it',

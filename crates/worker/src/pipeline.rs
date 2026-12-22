@@ -975,13 +975,23 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             let b = d.save()?;
             let mut w = d.warnings.clone();
             c.say("validating", 0, None);
+            let faults = archive::faults(&b)?;
+            if !faults.is_empty() {
+                return Err(FfError::verify(format!(
+                    "the archive copy did not meet PDF/A-2b: {}",
+                    faults.join(", ")
+                )));
+            }
             match ff_convert::engines::archive_valid(&b)? {
                 Some(true) => w.push(Warning::new(
                     "archive-validated",
                     "an independent check confirmed PDF/A-2b",
                 )),
                 Some(false) => return Err(FfError::verify("the archive copy did not meet PDF/A-2b")),
-                None => w.push(Warning::new("archive-unchecked", "no PDF/A validator is installed")),
+                None => w.push(Warning::new(
+                    "archive-checked",
+                    "the main rules of PDF/A-2b were checked",
+                )),
             }
             c.emit_pdf("", &b, n, None, w)?;
         }

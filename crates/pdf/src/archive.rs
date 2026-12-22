@@ -1,7 +1,8 @@
 //! PDF/A-2b: everything needed to show the pages travels inside the file.
 //!
 //! The rewrite removes or completes what the standard rules out and refuses what it cannot fix
-//! honestly. An independent validator has the final word where one is installed.
+//! honestly. The finished copy is looked at again before it is given out, and an independent validator
+//! has the final word where one is installed.
 use crate::{
     doc::{name, num, read_text, text, Doc},
     font, forms, inspect, walk,
@@ -399,4 +400,112 @@ fn description(doc: &mut Doc) -> Result<()> {
         *doc.info_mut()? = Dictionary::from_iter(keep.iter().map(|(k, v)| (*k, text(v))));
     }
     inspect::write_xmp_with(doc, true)
+}
+
+/// Looks at a finished archive copy the way a reader gets it and names every rule of PDF/A-2b that it finds
+/// broken. It covers what can be told from the structure of the file; it is not a certificate.
+pub fn faults(bytes: &[u8]) -> Result<Vec<String>> {
+    let doc = Doc::open(bytes, None)?;
+    let mut out: Vec<String> = vec![];
+    let mut must = |good: bool, what: &str| {
+        if !good && !out.iter().any(|o| o == what) {
+            out.push(what.into());
+        }
+    };
+    let mark = bytes
+        .split(|b| matches!(b, b'\n' | b'\r'))
+        .filter(|l| !l.is_empty())
+        .nth(1);
+    must(bytes.starts_with(b"%PDF-1."), "version");
+    must(
+        mark.is_some_and(|l| l[0] == b'%' && l.len() > 4 && l[1..5].iter().all(|b| *b > 127)),
+        "binary mark after the first line",
+    );
+    must(doc.d.trailer.has(b"ID"), "identifier");
+    must(!doc.d.trailer.has(b"Encrypt"), "encryption");
+    let c = doc.catalog()?;
+    let intent = doc
+        .key(c, "OutputIntents")
+        .and_then(|o| o.as_array().ok())
+        .is_some_and(|l| {
+            l.iter().any(|o| {
+                let Ok(d) = doc.get(o).as_dict() else { return false };
+                let profile = doc.key(d, "DestOutputProfile").and_then(|p| p.as_stream().ok());
+                let icc = profile.and_then(|s| doc.stream_data(s).ok());
+                is(d, b"S", b"GTS_PDFA1") && icc.is_some_and(|b| b.get(36..40) == Some(b"acsp"))
+            })
+        });
+    must(intent, "colour profile");
+    let xmp = doc.key(c, "Metadata").and_then(|m| m.as_stream().ok());
+    let says = xmp.filter(|s| !s.dict.has(b"Filter")).is_some_and(|s| {
+        let t = String::from_utf8_lossy(&s.content);
+        let has =
+            |k: &str, v: &str| t.contains(&format!("pdfaid:{k}>{v}<")) || t.contains(&format!("pdfaid:{k}=\"{v}\""));
+        has("part", "2") && has("conformance", "B")
+    });
+    must(says, "description of the format");
+    must(!uses_cmyk(&doc), "print colour without a profile");
+    must(missing_fonts(&doc).is_empty(), "fonts");
+    must(!c.has(b"AA"), "actions");
+    if let Some(n) = doc.sub(c, "Names") {
+        must(!n.has(b"JavaScript"), "scripts");
+        must(!n.has(b"EmbeddedFiles"), "attachments");
+    }
+    if let Some(f) = doc.sub(c, "AcroForm") {
+        let own = doc.key(f, "NeedAppearances").and_then(|v| v.as_bool().ok());
+        must(!f.has(b"XFA") && own != Some(true), "form");
+    }
+    for o in doc.d.objects.values() {
+        let (d, stream) = match o {
+            Object::Dictionary(d) => (d, false),
+            Object::Stream(s) => {
+                let bad = s
+                    .filters()
+                    .is_ok_and(|f| f.contains(&&b"LZWDecode"[..]) || f.contains(&&b"Crypt"[..]));
+                must(!bad, "compression");
+                (&s.dict, true)
+            }
+            _ => continue,
+        };
+        must(!d.has(b"AA"), "actions");
+        for a in ["A", "OpenAction"]
+            .iter()
+            .filter_map(|k| doc.sub(d, k))
+            .filter(|a| a.has(b"S"))
+        {
+            let kind = sub_name(&doc, a, "S");
+            must(
+                matches!(kind, b"GoTo" | b"GoToR" | b"URI" | b"Named" | b"Thread" | b"SubmitForm"),
+                "actions",
+            );
+        }
+        if stream {
+            must(!d.has(b"F") || d.has_type(b"EmbeddedFile"), "content in another file");
+            must(!is(d, b"Subtype", b"PS"), "PostScript");
+            if is(d, b"Subtype", b"Image") || is(d, b"Subtype", b"Form") {
+                let smooth = doc.key(d, "Interpolate").and_then(|v| v.as_bool().ok());
+                must(smooth != Some(true), "smoothed pictures");
+                must(
+                    !["Alternates", "OPI", "Ref", "PS"].iter().any(|k| d.has(k.as_bytes())),
+                    "replaced content",
+                );
+            }
+        }
+        if d.has_type(b"ExtGState") {
+            must(!d.has(b"TR") && !d.has(b"HTP"), "transfer curves");
+        }
+    }
+    for p in doc.page_ids() {
+        let list = doc.key(doc.dict(p)?, "Annots").and_then(|a| a.as_array().ok());
+        for d in list.into_iter().flatten().filter_map(|o| doc.get(o).as_dict().ok()) {
+            let kind = sub_name(&doc, d, "Subtype");
+            let media: &[&[u8]] = &[b"Movie", b"Sound", b"Screen", b"3D", b"RichMedia", b"FileAttachment"];
+            must(!media.contains(&kind), "media");
+            if kind != b"Popup" {
+                let f = doc.key(d, "F").and_then(num).unwrap_or(0.0) as i64;
+                must(f & 4 != 0 && f & (1 | 2 | 32 | 256) == 0, "hidden comments");
+            }
+        }
+    }
+    Ok(out)
 }

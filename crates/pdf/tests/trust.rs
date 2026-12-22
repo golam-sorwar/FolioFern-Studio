@@ -193,6 +193,16 @@ fn archive_copies_are_complete() {
         a.warnings.iter().any(|w| w.code == "archive-removed")
             && a.warnings.iter().any(|w| w.code == "font-substituted")
     );
+    assert_eq!(archive::faults(&out).unwrap(), Vec::<String>::new());
+    let plain = archive::faults(&src).unwrap();
+    for f in ["colour profile", "description of the format", "fonts", "actions"] {
+        assert!(plain.iter().any(|p| p == f), "{f}: {plain:?}");
+    }
+    // A copy that was changed afterwards no longer passes.
+    let mut spoilt = Doc::open(&out, None).unwrap();
+    let root = spoilt.root_id().unwrap();
+    spoilt.dict_mut(root).unwrap().remove(b"OutputIntents");
+    assert_eq!(archive::faults(&spoilt.save().unwrap()).unwrap(), ["colour profile"]);
     let back = Doc::open(&out, None).unwrap();
     assert!(archive::missing_fonts(&back).is_empty() && !back.catalog().unwrap().has(b"OpenAction"));
     let v = ff_pdf::Pdfium::get().unwrap().open(out, None).unwrap();
