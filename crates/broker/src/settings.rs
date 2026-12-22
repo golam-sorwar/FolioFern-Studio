@@ -64,7 +64,7 @@ pub struct Settings {
     pub units: LengthUnit,
     pub resource: Resource,
     pub conflict: Conflict,
-    /// Off by default: a list of opened files is private information.
+    /// The list of opened and saved files stays on this computer and can be cleared at any time.
     pub keep_recents: bool,
     /// Keeps the list of unsaved edits until a document is saved or closed, so a crash loses nothing.
     pub keep_unsaved: bool,
@@ -91,7 +91,7 @@ impl Default for Settings {
             units: LengthUnit::Mm,
             resource: Resource::Balanced,
             conflict: Conflict::Number,
-            keep_recents: false,
+            keep_recents: true,
             keep_unsaved: true,
             favourites: [
                 "edit-pdf",

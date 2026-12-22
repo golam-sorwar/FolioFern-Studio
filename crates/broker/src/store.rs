@@ -1,6 +1,7 @@
 //! State behind the interface and the handling of every command.
 use crate::{
     command::{Command, Event, Grant, RecipeList, Reply, Saved},
+    history::{self, History, Visit},
     recovery::Recovery,
     settings::{self, read, write, Settings},
     watch, Places, Shell,
@@ -62,6 +63,7 @@ pub struct Broker {
     shell: Arc<dyn Shell>,
     places: Places,
     scratch: PathBuf,
+    history: Arc<History>,
     recovery: Recovery,
     _lock: fs::File,
     state: Mutex<State>,
@@ -152,9 +154,13 @@ impl Broker {
             Box::new(move |e| out.emit(Event::Job(e))),
         );
         queue.set_limit(settings.resource);
+        let history = Arc::new(History::new(&places.config, &scratch, settings.keep_recents));
+        let saved = history.clone();
+        queue.on_saved(move |p| saved.add(p, Visit::Saved));
         let viewer = |s: &Path| Viewer::new(program.clone(), s.to_path_buf());
         let run = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let b = Arc::new(Self {
+            history,
             recovery: Recovery::new(&places.cache, &run),
             viewer: viewer(&scratch),
             thumbs: viewer(&scratch),
@@ -463,7 +469,7 @@ impl Broker {
                 at,
             },
         )?;
-        self.remember(&f.path);
+        self.history.add(std::slice::from_ref(&f.path), Visit::Opened);
         self.lock().sessions.insert(
             s.clone(),
             Sess {
@@ -917,7 +923,7 @@ impl Broker {
         };
         match r {
             Outcome::Saved(p) if o.saved => {
-                let _ = p;
+                self.history.add(&[p], Visit::Saved);
                 Ok(OutputFile {
                     handle: h.into(),
                     name: o.name,
@@ -957,7 +963,11 @@ impl Broker {
             )
         });
         let _ = fs::remove_file(&tmp);
-        r.map(|_| ())
+        r.map(|o| {
+            if let Outcome::Saved(p) = o {
+                self.history.add(&[p], Visit::Saved);
+            }
+        })
     }
     fn save_session(&self, s: &str, g: &str, replace: bool) -> Result<Reply> {
         {
@@ -1054,23 +1064,8 @@ impl Broker {
             x.saved_at = x.at;
         }
         self.keep(s);
-        self.remember(&to);
+        self.history.add(&[to], Visit::Saved);
         self.show(s, a)
-    }
-
-    // ---- recents ----
-    fn recents_file(&self) -> PathBuf {
-        self.config().join("recents.json")
-    }
-    fn remember(&self, p: &Path) {
-        if !self.lock().settings.keep_recents || p.starts_with(&self.scratch) {
-            return;
-        }
-        let mut v: Vec<PathBuf> = read(&self.recents_file()).unwrap_or_default();
-        v.retain(|x| x != p);
-        v.insert(0, p.into());
-        v.truncate(20);
-        let _ = write(&self.recents_file(), &v);
     }
 
     fn pixels(&self, r: (Answer, Vec<u8>)) -> Result<Reply> {
@@ -1766,9 +1761,7 @@ impl Broker {
                 if !settings.keep_unsaved {
                     self.recovery.end();
                 }
-                if !settings.keep_recents {
-                    let _ = fs::remove_file(self.recents_file());
-                }
+                self.history.keep(settings.keep_recents);
                 self.lock().settings = settings.clone();
                 self.shell.emit(Event::SettingsChanged(settings));
                 done()
@@ -1821,16 +1814,31 @@ impl Broker {
                 self.delete_watch(&id)?;
                 done()
             }
-            Command::Recents => {
-                let v: Vec<PathBuf> = if self.lock().settings.keep_recents {
-                    read(&self.recents_file()).unwrap_or_default()
-                } else {
-                    vec![]
-                };
-                to_json(self.add(v.into_iter().filter(|p| p.is_file()).collect()))
+            Command::History => to_json(self.history.list(|p| self.add(vec![p]).pop())),
+            Command::ForgetHistory { id } => {
+                self.history.forget(&id);
+                done()
             }
-            Command::ClearRecents => {
-                let _ = fs::remove_file(self.recents_file());
+            Command::ClearHistory => {
+                self.history.clear();
+                done()
+            }
+            Command::OpenFile { handle } => {
+                let f = self.file(&handle)?;
+                let kind = f.path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+                // Only kinds that hold content, so nothing that runs can be started from here.
+                if f.copy || !f.path.is_file() || !history::CONTENT.contains(&kind.as_str()) {
+                    return Err(FfError::unsupported("opening this file from here"));
+                }
+                self.shell.open(&f.path)?;
+                done()
+            }
+            Command::RevealFile { handle } => {
+                let f = self.file(&handle)?;
+                if f.copy || !f.path.is_file() {
+                    return Err(missing("file"));
+                }
+                self.shell.reveal(&f.path)?;
                 done()
             }
             Command::CacheBytes => to_json(self.cache_bytes()),

@@ -84,12 +84,14 @@ impl State {
     }
 }
 type Listener = Box<dyn Fn(JobEvent) + Send + Sync>;
+type Saved = Box<dyn Fn(&[PathBuf]) + Send + Sync>;
 struct Inner {
     state: Mutex<State>,
     wake: Condvar,
     exe: Program,
     scratch: PathBuf,
     listen: Listener,
+    saved: std::sync::OnceLock<Saved>,
 }
 #[derive(Clone)]
 pub struct Queue(Arc<Inner>);
@@ -115,10 +117,15 @@ impl Queue {
             exe: exe.into(),
             scratch,
             listen,
+            saved: Default::default(),
         }));
         let i = q.0.clone();
         std::thread::spawn(move || i.dispatch());
         q
+    }
+    /// Called once with the places of files that have just been saved.
+    pub fn on_saved(&self, f: impl Fn(&[PathBuf]) + Send + Sync + 'static) {
+        let _ = self.0.saved.set(Box::new(f));
     }
     pub fn set_limit(&self, r: Resource) {
         let mut s = self.0.lock();
@@ -318,6 +325,7 @@ impl Queue {
             .collect()
     }
     pub fn mark_saved(&self, handle: &str, path: PathBuf) -> Option<OutputFile> {
+        self.0.tell(std::slice::from_ref(&path));
         let mut s = self.0.lock();
         let o = s.outputs.get_mut(handle)?;
         if !o.saved {
@@ -659,7 +667,13 @@ impl Inner {
                 facts,
             });
         }
+        self.tell(&saved);
         Ok(out)
+    }
+    fn tell(&self, saved: &[PathBuf]) {
+        if let Some(f) = self.saved.get().filter(|_| !saved.is_empty()) {
+            f(saved);
+        }
     }
     /// A set of files is all or nothing, except where existing files were deliberately replaced.
     fn undo(&self, saved: &[PathBuf], t: &Target) {
@@ -682,6 +696,7 @@ mod tests {
             exe: PathBuf::new().into(),
             scratch: PathBuf::new(),
             listen: Box::new(|_| {}),
+            saved: Default::default(),
         }))
     }
     fn input() -> Item {

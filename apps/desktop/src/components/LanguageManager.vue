@@ -136,8 +136,8 @@ onMounted(() => {
       <span class="hint" role="status">{{ busy ? `${busy}…` : `${plural(count, 'model')} ready` }}</span>
     </div>
     <p class="hint">
-      Languages are .traineddata files from the Tesseract collections. This app never downloads them. Copy them from another
-      computer or from the offline language bundle. Each file is tried before it’s kept.
+      The most used languages are included. A rarer one can be added as a .traineddata file from the Tesseract collections. Each
+      file is tried before it’s kept.
     </p>
     <ul v-if="failed.length" class="failed" aria-label="Files that weren’t added">
       <li v-for="a in failed" :key="a.file">

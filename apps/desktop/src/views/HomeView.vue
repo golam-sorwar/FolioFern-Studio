@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import FileThumb from '@/components/FileThumb.vue';
 import FernArt from '@/components/FernArt.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
-import type { OpenedFile } from '@/bindings/OpenedFile';
 import { call } from '@/lib/bridge';
 import { bytes } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
@@ -15,9 +14,10 @@ import {
   leftovers,
   openTool,
   pickAndOpen,
-  recents,
   recover,
-  refreshRecents,
+  history,
+  refreshHistory,
+  reopen,
   report,
   saveSettings,
   settings,
@@ -54,7 +54,8 @@ async function done() {
   editing.value = false;
   await saveSettings({ favourites: picked.value });
 }
-const open = (f: OpenedFile) => void openFiles([f]);
+const recent = computed(() => history.value.filter((h) => h.file).slice(0, 6));
+onMounted(refreshHistory);
 </script>
 <template>
   <div class="home scroll">
@@ -122,19 +123,17 @@ const open = (f: OpenedFile) => void openFiles([f]);
     <section v-if="settings.keepRecents" aria-labelledby="rec">
       <header class="row">
         <h2 id="rec" class="grow">Recent files</h2>
-        <button v-if="recents.length" type="button" class="link" @click="call('clearRecents').then(refreshRecents, report)">
-          Clear
-        </button>
+        <button v-if="history.length" type="button" class="link" @click="show('history')">Full history</button>
       </header>
-      <ul v-if="recents.length" class="recent">
-        <li v-for="f in recents" :key="f.handle">
-          <button type="button" @click="open(f)">
-            <FileThumb :handle="f.handle" :name="f.name" :size="40" /><span class="grow clip">{{ f.name }}</span
-            ><span class="muted num">{{ bytes(f.bytes) }}</span>
+      <ul v-if="recent.length" class="recent">
+        <li v-for="h in recent" :key="h.id">
+          <button type="button" @click="reopen(h)">
+            <FileThumb :handle="h.file!.handle" :name="h.name" :size="40" /><span class="grow clip">{{ h.name }}</span
+            ><span class="muted num">{{ bytes(h.file!.bytes) }}</span>
           </button>
         </li>
       </ul>
-      <p v-else class="muted">Files you open will appear here.</p>
+      <p v-else class="muted">Files you open and save will appear here.</p>
     </section>
     <ModalDialog v-if="editing" title="Choose favourites" @close="editing = false">
       <p class="muted">Pick the tools you want on Home. {{ picked.length }} chosen.</p>

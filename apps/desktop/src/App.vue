@@ -31,15 +31,17 @@ import {
   type Tab,
 } from '@/lib/store';
 import { toolById } from '@/lib/tools';
+import HistoryView from '@/views/HistoryView.vue';
 import HomeView from '@/views/HomeView.vue';
 import TabHost from '@/views/TabHost.vue';
 import SettingsView from '@/views/SettingsView.vue';
 import ToolsView from '@/views/ToolsView.vue';
 
-const nav: { id: 'home' | 'tools' | 'batch' | 'settings'; label: string; icon: IconName }[] = [
+const nav: { id: 'home' | 'tools' | 'batch' | 'history' | 'settings'; label: string; icon: IconName }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'tools', label: 'All tools', icon: 'apps' },
   { id: 'batch', label: 'Batch', icon: 'batch' },
+  { id: 'history', label: 'History', icon: 'history' },
 ];
 const narrow = ref(false),
   collapsed = computed(() => settings.sidebarCollapsed || narrow.value);
@@ -191,6 +193,7 @@ useShortcuts({
       <main id="main" tabindex="-1">
         <HomeView v-if="active.kind === 'home'" />
         <ToolsView v-else-if="active.kind === 'tools'" />
+        <HistoryView v-else-if="active.kind === 'history'" />
         <SettingsView v-else-if="active.kind === 'settings'" />
         <TabHost v-for="t in kept" v-show="t.id === activeId" :key="t.id" :tab="t" />
       </main>

@@ -156,6 +156,37 @@ const flows = {
     assert.equal(b.readUInt32BE(16), 600, 'the file has the chosen width');
   },
 
+  async history({ page, answer, shot, out, home, tool, choose, press, saveAs }) {
+    const past = page.locator('.past');
+    const visit = () => page.getByRole('button', { name: 'History', exact: true }).click();
+    await visit();
+    await past.getByText('Nothing here yet').waitFor();
+    await answer('survey.pdf');
+    await past.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.getByRole('button', { name: /^Close survey/ }).click();
+    await tool('PDF to Excel', /PDF to Excel/);
+    const pdf = join(home, 'ledger.pdf');
+    execFileSync('python3', [join(root, 'tests/fixtures/ledger.py'), pdf]);
+    await choose(pdf);
+    await press('Convert');
+    await saveAs('ledger.xlsx');
+    await visit();
+    await past.getByRole('region', { name: 'Today' }).waitFor();
+    assert.deepEqual(await past.locator('li strong').allTextContents(), ['ledger.xlsx', 'survey.pdf']);
+    await shot('history');
+    await past.getByRole('radio', { name: 'Opened' }).click();
+    await past.getByRole('button', { name: /^survey\.pdf/ }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await visit();
+    await past.getByRole('button', { name: 'Remove ledger.xlsx from the history' }).click();
+    await until(async () => (await past.locator('li').count()) === 1, 'one entry is left');
+    await past.getByRole('button', { name: 'Clear history' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Clear history' }).click();
+    await past.getByText('Nothing here yet').waitFor();
+    assert.ok(existsSync(join(out, 'ledger.xlsx')), 'files stay when the list is cleared');
+  },
+
   async document({ page, answer, shot, out }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');

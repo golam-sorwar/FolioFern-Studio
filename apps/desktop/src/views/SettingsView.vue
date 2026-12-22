@@ -14,7 +14,7 @@ import { settingsAt } from '@/lib/components';
 import { bytes, plural } from '@/lib/format';
 import { languages, refreshLanguages } from '@/lib/languages';
 import { combo, commands, label, pressed, type CommandName } from '@/lib/shortcuts';
-import { capabilities, notify, refreshRecents, report, saveSettings, settings } from '@/lib/store';
+import { capabilities, notify, refreshHistory, report, saveSettings, settings } from '@/lib/store';
 import { forgetAll } from '@/lib/tiles';
 const sections = ['General', 'Privacy', 'Shortcuts', 'Text recognition', 'Components', 'About'] as const,
   section = ref<(typeof sections)[number]>('General'),
@@ -45,7 +45,7 @@ const theme = set('theme'),
   recents = computed({
     get: () => settings.keepRecents,
     set: (v: boolean) => {
-      void saveSettings({ keepRecents: v }).then(refreshRecents);
+      void saveSettings({ keepRecents: v }).then(refreshHistory);
     },
   });
 const measure = () =>
@@ -125,7 +125,7 @@ const parts = computed(() => {
           name: 'Text recognition',
           ok: c.ocrLanguages.length > 0 && !!languages.value?.engine,
           text: !languages.value?.engine
-            ? 'Install Tesseract, then restart this app.'
+            ? 'Missing. Reinstall the application.'
             : c.ocrLanguages.length
               ? `Tesseract ${languages.value.engine} with ${plural(c.ocrLanguages.length, 'model')}. See Text recognition.`
               : 'The engine is here, but it has no languages. Add them under Text recognition.',
@@ -137,31 +137,14 @@ const parts = computed(() => {
         },
         {
           name: 'Archive validation',
-          ok: c.archiveCheck,
+          ok: c.pdf,
           text: c.archiveCheck
-            ? 'Archive copies are confirmed with the veraPDF on this computer.'
-            : 'Optional. Install veraPDF to have archive copies independently confirmed.',
+            ? 'Archive copies are checked here, and once more by the veraPDF on this computer.'
+            : 'Ready. Archive copies are checked against the main PDF/A rules before they are saved.',
         },
       ]
     : [];
 });
-const credits = [
-  ['PDFium', 'BSD 3-Clause'],
-  ['lopdf', 'MIT'],
-  ['mozjpeg', 'BSD and IJG'],
-  ['oxipng', 'MIT'],
-  ['libwebp', 'BSD 3-Clause'],
-  ['rav1e', 'BSD 2-Clause'],
-  ['rav1d', 'BSD 2-Clause'],
-  ['libheif, on Linux', 'LGPL 3.0'],
-  ['resvg', 'Apache 2.0 or MIT'],
-  ['Liberation Fonts', 'SIL OFL 1.1'],
-  ['Noto Fonts', 'SIL OFL 1.1'],
-  ['U²-Net', 'Apache 2.0'],
-  ['tract', 'Apache 2.0 or MIT'],
-  ['Tauri', 'Apache 2.0 or MIT'],
-  ['Vue', 'MIT'],
-];
 </script>
 <template>
   <div class="settings scroll">
@@ -273,8 +256,8 @@ const credits = [
             </div>
             <ToggleSwitch
               v-model="recents"
-              label="Show recent files on Home"
-              hint="Off by default. Turning this off deletes the list."
+              label="Keep a history of opened and saved files"
+              hint="Names, places and times, only on this computer. Turning this off deletes the list."
             />
             <ToggleSwitch
               v-model="unsavedKept"
@@ -334,7 +317,7 @@ const credits = [
             <LanguageManager />
           </template>
           <template v-else-if="section === 'Components'">
-            <p class="muted">Optional parts found on this computer. Nothing is downloaded by the app.</p>
+            <p class="muted">What this app works with. Nothing needs to be installed, and nothing is downloaded.</p>
             <div v-for="p in parts" :key="p.name" class="item">
               <div>
                 <h3>{{ p.name }}</h3>
@@ -356,13 +339,6 @@ const credits = [
               </div>
             </div>
             <p>© 2026 Golam Sorwar. Licensed under the Apache License 2.0.</p>
-            <h3>Built with</h3>
-            <dl>
-              <template v-for="[n, l] in credits" :key="n"
-                ><dt>{{ n }}</dt>
-                <dd>{{ l }}</dd></template
-              >
-            </dl>
             <p class="hint">Full notices are included with the application in THIRD_PARTY_NOTICES.</p>
           </template>
         </div>
@@ -454,15 +430,6 @@ const credits = [
   display: flex;
   gap: 18px;
   align-items: center;
-}
-dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px 24px;
-  font-size: 13px;
-}
-dd {
-  color: var(--muted);
 }
 @media (max-width: 1100px) {
   .cols {

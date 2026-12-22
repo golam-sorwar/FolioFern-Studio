@@ -748,7 +748,7 @@ fn settings_recipes_folders_and_paste() {
     let mut s = a.call(json!({"do":"settings"})).unwrap();
     assert_eq!(
         (s["keepRecents"].as_bool(), s["author"].as_str()),
-        (Some(false), Some("Reviewer"))
+        (Some(true), Some("Reviewer"))
     );
     s["theme"] = json!("dark");
     a.call(json!({"do":"setSettings","settings":s})).unwrap();
@@ -789,6 +789,58 @@ fn settings_recipes_folders_and_paste() {
     assert!(serde_json::from_value::<Command>(json!({"do":"readFile","path":"/etc/passwd"})).is_err());
     assert!(serde_json::from_value::<Command>(json!({"do":"open","handle":"x","path":"/etc/passwd"})).is_err());
     assert!(a.call(json!({"do":"open","handle":"/etc/passwd"})).is_err());
+}
+
+#[test]
+fn the_history_can_be_seen_opened_and_cleared() {
+    let a = app();
+    let list = || a.call(json!({"do":"history"})).unwrap().as_array().unwrap().clone();
+    assert!(list().is_empty());
+    let f = a.file("p.jpg", &photo(200, 100));
+    a.call(json!({"do":"open","handle":f["handle"]})).unwrap();
+    a.job(
+        json!([f]),
+        json!([{"op":"encode","format":"png"}]),
+        json!({"destination":{"grant":a.folder()},"pattern":"made.png"}),
+    );
+    let l = list();
+    let names: Vec<_> = l
+        .iter()
+        .map(|h| (h["name"].as_str().unwrap(), h["what"].as_str().unwrap()))
+        .collect();
+    assert_eq!(names, [("made.png", "saved"), ("p.jpg", "opened")]);
+    assert_eq!(l[0]["folder"], "out");
+    assert!(l[0]["at"].as_u64().unwrap() > 1_700_000_000);
+    // The interface learns names, never whole places.
+    assert!(!json!(l).to_string().contains(a.dir.path().to_str().unwrap()));
+    let made = l[0]["file"]["handle"].clone();
+    for what in ["open", "openFile", "revealFile"] {
+        a.call(json!({"do":what,"handle":made})).unwrap();
+    }
+    let script = a.file("run.sh", b"#!/bin/sh");
+    assert!(a.call(json!({"do":"openFile","handle":script["handle"]})).is_err());
+
+    // It lasts until the next start, and a file that has gone is still named.
+    std::fs::remove_file(a.path("p.jpg")).unwrap();
+    let later = start(a.shell.clone(), a.dir.path());
+    let Reply::Json(v) = later
+        .run(serde_json::from_value(json!({"do":"history"})).unwrap())
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((v[1]["name"].as_str(), v[1]["file"].is_null()), (Some("p.jpg"), true));
+    drop(later);
+
+    a.call(json!({"do":"forgetHistory","id":l[1]["id"]})).unwrap();
+    assert_eq!(list().len(), 1);
+    a.call(json!({"do":"clearHistory"})).unwrap();
+    assert!(list().is_empty() && a.path("out/made.png").is_file());
+    let mut s = a.call(json!({"do":"settings"})).unwrap();
+    s["keepRecents"] = json!(false);
+    a.call(json!({"do":"setSettings","settings":s})).unwrap();
+    a.call(json!({"do":"open","handle":made})).unwrap();
+    assert!(list().is_empty() && !a.path("config/history.json").exists());
 }
 
 /// T04 signatures and T11 archive copies through the whole application.

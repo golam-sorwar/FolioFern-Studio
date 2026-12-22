@@ -9,7 +9,7 @@ import type { Theme } from "./Theme";
 
 export type Settings = { theme: Theme, motion: Motion, language: string, units: LengthUnit, resource: Resource, conflict: Conflict, 
 /**
- * Off by default: a list of opened files is private information.
+ * The list of opened and saved files stays on this computer and can be cleared at any time.
  */
 keepRecents: boolean, 
 /**

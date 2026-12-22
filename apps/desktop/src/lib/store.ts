@@ -1,6 +1,7 @@
 /** Application state shared by the views. Documents and results stay on the native side. */
 import type { Capabilities } from '@/bindings/Capabilities';
 import type { FfError } from '@/bindings/FfError';
+import type { HistoryItem } from '@/bindings/HistoryItem';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
@@ -14,7 +15,7 @@ import { remembered } from './languages';
 import { start as first, toolById, type Field, type Values } from './tools';
 
 export type Tab =
-  | { id: string; kind: 'home' | 'tools' | 'batch' | 'settings'; title: string }
+  | { id: string; kind: 'home' | 'tools' | 'batch' | 'history' | 'settings'; title: string }
   | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[]; values?: Values }
   | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile; mode: string };
 
@@ -25,7 +26,7 @@ const defaults: Settings = {
   units: 'mm',
   resource: 'balanced',
   conflict: 'number',
-  keepRecents: false,
+  keepRecents: true,
   keepUnsaved: true,
   favourites: [],
   author: 'Reviewer',
@@ -72,9 +73,9 @@ export function report(e: unknown): void {
   notify(x.title, x.next, 'error');
 }
 
-export function show(kind: 'tools' | 'batch' | 'settings' | 'home'): void {
-  if (!tabs.some((t) => t.id === kind))
-    tabs.push({ id: kind, kind, title: { tools: 'All tools', batch: 'Batch', settings: 'Settings', home: 'Home' }[kind] });
+export function show(kind: 'tools' | 'batch' | 'history' | 'settings' | 'home'): void {
+  const title = { tools: 'All tools', batch: 'Batch', history: 'History', settings: 'Settings', home: 'Home' }[kind];
+  if (!tabs.some((t) => t.id === kind)) tabs.push({ id: kind, kind, title });
   activeId.value = kind;
 }
 let next = 0;
@@ -193,7 +194,7 @@ function adopt(f: OpenedFile, session: Session, mode = ''): void {
   tabs.push({ id, kind: 'document', title: f.name, session, file: f, mode });
   activeId.value = id;
   if (session.warnings.length) notify(f.name, session.warnings.map(note).join('. '), 'error');
-  void refreshRecents();
+  void refreshHistory();
 }
 /** Documents whose changes were not saved when the application last ended unexpectedly. */
 export const leftovers = ref<Unsaved[]>([]);
@@ -239,9 +240,16 @@ export function closeTab(id: string, sure = false): void {
   if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
 }
 
-export const recents = ref<OpenedFile[]>([]);
-export async function refreshRecents(): Promise<void> {
-  recents.value = settings.keepRecents ? await call('recents').catch(() => []) : [];
+/** Files that were opened and saved, from the newest. */
+export const history = ref<HistoryItem[]>([]);
+export async function refreshHistory(): Promise<void> {
+  history.value = settings.keepRecents ? await call('history').catch(() => []) : [];
+}
+/** Shows a file of the history: here when there is an editor for it, otherwise in the computer's own program. */
+export async function reopen(h: HistoryItem): Promise<void> {
+  if (!h.file) return;
+  if (/\.(pdf|jpe?g|png|webp|avif|hei[cf]|tiff?|bmp|gif|ico)$/i.test(h.name)) await openFiles([h.file]);
+  else await call('openFile', { handle: h.file.handle }).catch(report);
 }
 
 /** Live state of every job started in this window, updated from events. */
@@ -352,7 +360,7 @@ export async function start(): Promise<void> {
   });
   await listening;
   void windowDo('ready');
-  void refreshRecents();
+  void refreshHistory();
   leftovers.value = await call('unsaved').catch(() => []);
   capabilities.value = await call('capabilities').catch(() => null);
 }

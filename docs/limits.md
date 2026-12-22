@@ -44,7 +44,7 @@ There are no quotas. Nothing is counted, sold or unlocked, and every copy can do
 | Settings and folder rules: 4 MB | safety measure | `crates/broker/src/settings.rs` `read_up_to(path, 4 << 20)` | A damaged file can't stop the start |
 | Recipe name: 80 bytes | format limit | `crates/broker/src/settings.rs` `n.len() > 80` | It becomes a file name |
 | Rows of a list drawn at first: 150 | display | `apps/desktop/src/lib/some.ts` `const PORTION = 150` | More are drawn while scrolling, and every file is worked on |
-| Recent files: 20 | display | `crates/broker/src/store.rs` `v.truncate(20)` | A private list, off by default |
+| History: 200 files | display | `crates/broker/src/history.rs` `MOST` | A private list that can be cleared or turned off |
 
 ## PDF
 

@@ -373,8 +373,20 @@ pub enum Command {
     DeleteWatch {
         id: String,
     },
-    Recents,
-    ClearRecents,
+    /// Files that were opened and saved, from the newest.
+    History,
+    ForgetHistory {
+        id: String,
+    },
+    ClearHistory,
+    /// Opens a file of the history with the program the computer uses for it.
+    OpenFile {
+        handle: String,
+    },
+    /// Shows an opened file in its folder.
+    RevealFile {
+        handle: String,
+    },
     CacheBytes,
     ClearCache,
     ReleaseMemory,

@@ -110,8 +110,8 @@ onMounted(() => {
       <span class="hint" role="status">{{ busy ? `${busy}…` : '' }}</span>
     </div>
     <p class="hint">
-      This app never downloads models. Prepare a folder on a connected computer with <code>scripts/models.mjs</code> from the
-      source code, copy it here and add it. Every file is compared with its published digest and tried before it’s kept.
+      Removing backgrounds and enlarging pictures are included. Translation models are optional extras of 19 to 62 MB for each
+      direction, too large to include them all. If you have one as a file, add it here. It’s checked and tried before it’s kept.
     </p>
     <ul v-if="failed.length" class="failed" aria-label="Files that weren’t added">
       <li v-for="a in failed" :key="a.file">
