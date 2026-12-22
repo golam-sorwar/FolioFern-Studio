@@ -764,7 +764,16 @@ useShortcuts({
   <div class="studio">
     <div class="strip" role="toolbar" aria-label="Image tools">
       <div class="seg" role="tablist" aria-label="Tools">
-        <button v-for="p in panels" :key="p.id" type="button" role="tab" :aria-selected="panel === p.id" @click="panel = p.id">
+        <button
+          v-for="p in panels"
+          :key="p.id"
+          type="button"
+          role="tab"
+          :title="p.label"
+          :aria-label="p.label"
+          :aria-selected="panel === p.id"
+          @click="panel = p.id"
+        >
           <AppIcon :name="p.icon" :size="18" /><span>{{ p.label }}</span>
         </button>
       </div>
