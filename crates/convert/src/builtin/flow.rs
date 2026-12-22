@@ -61,6 +61,8 @@ pub struct Table {
     pub align: Align,
     pub fixed: bool,
     pub width: Option<f64>,
+    /// Width as a share of the room, for a table without one in points.
+    pub share: Option<f64>,
     pub rtl: bool,
     /// Distance between cells that have borders of their own.
     pub spacing: f64,
@@ -647,7 +649,7 @@ impl<'a> Press<'a> {
                     fit = lines.len();
                 }
                 if !fits || lines.len() > 100_000 {
-                    break false;
+                    break stop;
                 }
                 if stop {
                     break true;
@@ -669,6 +671,8 @@ impl<'a> Press<'a> {
                     take = 1;
                 }
             }
+            // The last line may be there although it is taller than the page.
+            let whole = whole || ended && take == lines.len();
             if take == 0 {
                 area.zones.truncate(undo.0);
                 area.behind.truncate(undo.1);
@@ -1083,7 +1087,11 @@ impl<'a> Press<'a> {
             })
             .collect();
         let (a, z): (f64, f64) = set.iter().fold((0.0, 0.0), |s, w| (s.0 + w.0, s.1 + w.1));
-        let want = t.width.unwrap_or(z.min(room)).max(a.min(room));
+        let want = t
+            .width
+            .or(t.share.map(|s| s * room))
+            .unwrap_or(z.min(room))
+            .max(a.min(room));
         Ok(if want <= a {
             set.iter().map(|w| w.0 * want / a.max(0.01)).collect()
         } else if want <= z {
@@ -1207,6 +1215,7 @@ impl<'a> Press<'a> {
             total,
         };
         let mut open: Vec<Open> = vec![];
+        let mut one_page = true;
         for (i, row) in t.rows.iter().enumerate() {
             let mut h = laid[i].1;
             let fresh: Vec<Open> = laid[i]
@@ -1257,6 +1266,7 @@ impl<'a> Press<'a> {
                         area.y = area.bottom;
                         area.fresh = false;
                         self.next(area, b, true)?;
+                        one_page &= i == 0 && fresh.is_some();
                     } else if area.fresh || h > full && area.y <= b.top + tall + 1.0 {
                         // Taller than any page and not divisible: it is cut by the page.
                         if h > full && !row.exact {
@@ -1271,6 +1281,7 @@ impl<'a> Press<'a> {
                             sheet.segment(o, area, area.y, false);
                         }
                         self.next(area, b, true)?;
+                        one_page &= i == 0 && fresh.is_some();
                     }
                     sheet.x = place(area);
                     if i >= heads && heads > 0 && tall < (b.floor - b.top) * 0.5 {
@@ -1311,7 +1322,7 @@ impl<'a> Press<'a> {
             }
             open = stay;
         }
-        if t.frame.iter().any(Option::is_some) && t.spacing > 0.0 {
+        if one_page && t.frame.iter().any(Option::is_some) && t.spacing > 0.0 {
             // Only a table on one page has a frame of its own that is complete.
             let h: f64 = laid.iter().map(|r| r.1).sum();
             let mut ops = vec![];

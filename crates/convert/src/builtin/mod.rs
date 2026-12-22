@@ -2,9 +2,11 @@
 //!
 //! Every format becomes one of three simple models: running text, sheets or slides. These are laid out into
 //! drawing operations and written as a PDF. Nothing is loaded from outside the file.
+pub mod css;
 pub mod docx;
 pub mod drawing;
 pub mod flow;
+pub mod html;
 pub mod ink;
 pub mod lines;
 pub mod numbers;
@@ -21,6 +23,13 @@ use ff_pdf::Doc;
 /// Whether a format can be read here. The old binary ones can't.
 pub fn reads(kind: &str) -> bool {
     matches!(kind, "docx" | "xlsx" | "csv" | "pptx")
+}
+/// Lays out a web page that was made harmless. `paper` is width, height and margin.
+pub fn page(src: &str, paper: Option<[f64; 3]>) -> Result<(Doc, Vec<Warning>)> {
+    let mut ink = ink::Ink::new();
+    let story = html::read(src, paper, &mut ink)?;
+    let pages = flow::Press::story(&mut ink, &story)?;
+    ink.finish(pages)
 }
 /// Converts a document whose archive was already checked.
 pub fn to_pdf(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Doc, Vec<Warning>)> {

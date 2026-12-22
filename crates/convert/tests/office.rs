@@ -1,5 +1,5 @@
 //! Office files converted without another program. The pages are checked with PDFium.
-use ff_convert::{office, ooxml::package};
+use ff_convert::{markup, office, ooxml::package};
 use ff_core::{FfError, OfficeOptions, Warning, Word};
 use ff_pdf::{Doc, Pdfium};
 use std::process::Command;
@@ -29,6 +29,13 @@ struct Pages {
 impl Pages {
     fn new(b: &[u8], kind: &str, o: &OfficeOptions) -> Self {
         let (pdf, notes) = office::built_in(b, kind, o).unwrap();
+        Self::of(pdf, notes)
+    }
+    fn web(t: &str, paper: Option<[f64; 3]>) -> Self {
+        let (pdf, notes) = markup::html_built_in(t.as_bytes(), paper, Default::default()).unwrap();
+        Self::of(pdf, notes)
+    }
+    fn of(pdf: Vec<u8>, notes: Vec<Warning>) -> Self {
         let v = Pdfium::get().unwrap().open(pdf.clone(), None).unwrap();
         let n = Doc::open(&pdf, None).unwrap().page_ids().len();
         Self {
@@ -231,7 +238,7 @@ fn text_from_the_right_columns_and_merged_cells_stand_where_they_belong() {
         cell("", "one"),
         cell("<w:vMerge/>", ""),
         cell("", "two"),
-        format!("<w:p><w:r><w:br w:type=\"column\"/><w:t>second</w:t></w:r></w:p>"),
+        "<w:p><w:r><w:br w:type=\"column\"/><w:t>second</w:t></w:r></w:p>",
     );
     let r = Pages::new(&word(&body, &[]), "docx", &Default::default());
     let t = r.text(0);
@@ -375,6 +382,89 @@ p.save(sys.argv[1])
 }
 
 #[test]
+fn a_saved_web_page_keeps_its_boxes_lists_tables_and_links() {
+    let mut png = std::io::Cursor::new(vec![]);
+    let red = image::RgbImage::from_pixel(80, 40, image::Rgb([200, 30, 30]));
+    red.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let rows: String = (0..70).map(|i| format!("<tr><td>row{i}<td class=n>{i}.5")).collect();
+    let page = format!(
+        "<!DOCTYPE html><title>Name</title><style>body{{font-family:Arial}} .box{{background:#102030;color:#fff;padding:10px}}\
+         .n{{text-align:right}} table{{width:100%}} .two{{display:grid;grid-template-columns:1fr 1fr}} @media screen{{p{{display:none}}}}</style>\
+         <h1 id=top>Survey</h1><p>Caf&eacute; &amp; more on <a href='https://example.org/w'>site</a> and <a href='#end'>end</a>.</p>\
+         <div class=box>boxed</div><div class=two><div>left</div><div>right</div></div>\
+         <ol start=3><li>three<li>four</ol><img src='data:image/png;base64,{}' width=100><script>alert(1)</script>\
+         <table><thead><tr><th>Head<th>Sum</thead>{rows}</table><p id=end>Last words</p>",
+        ff_convert::text::base64(png.get_ref())
+    );
+    let r = Pages::web(&page, Some([612.0, 792.0, 72.0]));
+    assert!(r.words.len() >= 2);
+    assert_eq!(r.sizes[0], (612.0, 792.0));
+    let t = r.text(0);
+    for w in ["Survey", "Café & more", "3. three", "4. four"] {
+        assert!(t.contains(w), "{w}: {t}");
+    }
+    assert!(!t.contains("Name") && !t.contains("alert"), "{t}");
+    let b = r.word(0, "boxed").area;
+    assert_eq!(
+        r.colour(0, 500.0, b.y + b.h / 2.0),
+        [0x10, 0x20, 0x30],
+        "the box is as wide as the page"
+    );
+    let (left, right) = (r.word(0, "left"), r.word(0, "right"));
+    near(left.area.y, right.area.y, 0.5);
+    near(right.area.x, 306.0, 1.0);
+    let four = r.word(0, "four").area;
+    assert_eq!(r.colour(0, 100.0, four.y + four.h + 30.0), [200, 30, 30]);
+    let all: String = (0..r.words.len()).map(|i| r.text(i) + " ").collect();
+    for i in 0..70 {
+        assert_eq!(all.split(' ').filter(|w| *w == format!("row{i}")).count(), 1, "row{i}");
+    }
+    assert!(r.text(1).starts_with("Head Sum"), "{}", r.text(1));
+    let end = r.word(0, "1.5").area;
+    near(end.x + end.w, 540.0, 3.0);
+    assert_eq!(r.links(), ["https://example.org/w"]);
+    assert!(r.note("active-content-removed").is_some());
+    // The page's own wish counts when nobody chose a size of paper.
+    let r = Pages::web("<style>@page{size:A5 landscape}</style>x", None);
+    near(r.sizes[0].0, 595.3, 1.0);
+}
+
+#[test]
+fn odd_web_pages_end_in_a_page() {
+    let deep = "<div style='border:1px solid'>".repeat(3000) + "x";
+    let tables = "<table><tr><td>".repeat(300) + "x";
+    let many = format!("<style>{}</style><p>x", "a b c d e{color:red}".repeat(3000));
+    let list = [
+        "",
+        "<",
+        "<a",
+        "</",
+        "<!--",
+        "<p style='",
+        "<table><td colspan=99999 rowspan=99999>x",
+        "<li>x",
+        "&#xFFFFFFFF;x",
+        "<style>*{margin:-9999px;width:0;font-size:9999em;line-height:-1}</style><p>x",
+        "<style>:root{--a:var(--b)var(--b);--b:var(--a)var(--a)}p{color:var(--a)}</style><p>x",
+        "<img src='data:image/png;base64,AAAA' alt=gone>",
+        "<table></table>",
+        "<style>{</style>",
+        "<ol><li></ol>",
+        "é<ü ß=ö>",
+        "<style>p{width:-5%;padding:1e300px;border:9e9px solid red}</style><p>x",
+        "<div style='display:grid;grid-template-columns:repeat(99999,1px)'><p>x</div>",
+        &deep,
+        &tables,
+        &many,
+    ];
+    for t in list {
+        let (pdf, _) = markup::html_built_in(t.as_bytes(), None, Default::default())
+            .unwrap_or_else(|e| panic!("{}: {e}", &t[..t.len().min(80)]));
+        assert!(!Doc::open(&pdf, None).unwrap().page_ids().is_empty());
+    }
+}
+
+#[test]
 fn files_name_no_program_and_old_formats_say_what_to_do() {
     let r = Pages::new(&word(&p("Text"), &[]), "docx", &Default::default());
     let raw = String::from_utf8_lossy(&r.pdf);
@@ -401,6 +491,9 @@ fn damaged_and_hostile_files_end_in_an_error_or_a_page() {
     ] {
         let _ = office::built_in(&word(body, &[]), "docx", &Default::default());
     }
+    // A letter taller than the page is on one page, not on all of them.
+    let tall = "<w:p><w:r><w:rPr><w:sz w:val=\"1600\"/></w:rPr><w:t>I</w:t></w:r></w:p>";
+    assert_eq!(Pages::new(&word(tall, &[]), "docx", &Default::default()).words.len(), 1);
     // A style that is based on itself, and a list that points to itself.
     let styles = "<w:styles @><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"A\"><w:basedOn w:val=\"B\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"B\"><w:basedOn w:val=\"A\"/></w:style></w:styles>";
     let r = Pages::new(
