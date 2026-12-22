@@ -35,7 +35,8 @@ pub fn pages(bytes: &[u8]) -> Result<Vec<PageLayout>> {
         let c = walk::walk(&doc, id)?;
         let mut segs: Vec<Seg> = walk::runs(&c, &g).into_iter().filter(|r| !r.text.contains('\u{FFFD}')).map(|r| {
             let f = r.font.to_ascii_lowercase();
-            Seg { text: r.text.trim().to_owned(), area: r.area, size: r.size, bold: f.contains("bold") || f.contains("black"), italic: f.contains("italic") || f.contains("oblique") }
+            // A trailing space marks a word break that the box alone would hide.
+            Seg { text: r.text.trim().to_owned() + if r.text.ends_with(' ') { " " } else { "" }, area: r.area, size: r.size, bold: f.contains("bold") || f.contains("black"), italic: f.contains("italic") || f.contains("oblique") }
         }).collect();
         if segs.is_empty() {
             // Fonts without usable maps: fall back to the renderer's own text recovery.
@@ -69,6 +70,7 @@ fn rows(mut segs: Vec<Seg>) -> Vec<Row> {
                 _ => j.push(s),
             }
         }
+        j.iter_mut().for_each(|s| s.text.truncate(s.text.trim_end().len()));
         r.segs = j;
     }
     out

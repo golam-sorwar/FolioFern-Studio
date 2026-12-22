@@ -1,0 +1,70 @@
+<script setup lang="ts">
+/** Any form tool: files on the left, settings and the result on the right. */
+import { computed, onUnmounted, ref, watch } from 'vue';
+import type { OpenedFile } from '@/bindings/OpenedFile';
+import AppIcon from '@/components/AppIcon.vue';
+import FileList from '@/components/FileList.vue';
+import ResultPanel from '@/components/ResultPanel.vue';
+import ToolField from '@/components/ToolField.vue';
+import { call } from '@/lib/bridge';
+import { capabilities, finished, report, settings, track } from '@/lib/store';
+import { problems, start, type Tool } from '@/lib/tools';
+const props = defineProps<{ tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[] }>();
+const files = ref<OpenedFile[]>([...props.files]), values = ref(start(props.tool.fields)), job = ref(''), tried = ref(false), starting = ref(false), advanced = ref(false);
+if ('languages' in values.value) values.value.languages = settings.ocrLanguages.filter((l) => capabilities.value?.ocrLanguages.includes(l));
+const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
+const wrong = computed(() => problems(props.tool.fields, values.value));
+const need = computed(() => (props.tool.blank ? '' : usable.value.length < (props.tool.min ?? 1) ? (props.tool.min ? `Add at least ${props.tool.min} files` : 'Add a file to begin') : ''));
+const visible = computed(() => props.tool.fields.filter((f) => !f.when || f.when(values.value)));
+const missing = computed(() => (props.tool.id === 'office-to-pdf' && capabilities.value && !capabilities.value.office ? 'Word, Excel and PowerPoint files need LibreOffice on this computer. Text and Markdown files work without it.' : ''));
+async function run() {
+  tried.value = true;
+  if (need.value || Object.keys(wrong.value).length) return;
+  starting.value = true;
+  try {
+    const p = props.tool.build(values.value, usable.value);
+    const id = await call('start', { request: { schema: 1, inputs: usable.value.map((f) => ({ handle: f.handle, revision: f.revision })), steps: p.steps, destination: null, pattern: p.pattern, combine: p.combine, resource: settings.resource } });
+    await track(id);
+    job.value = id;
+    void finished(id).catch(report);
+  } catch (e) { report(e); } finally { starting.value = false; }
+}
+function again() { if (job.value) void call('forgetJob', { job: job.value }); job.value = ''; }
+watch(files, () => { if (job.value) again(); });
+onUnmounted(() => { if (job.value) { const j = job.value; void call('cancel', { job: j }).then(() => call('forgetJob', { job: j })).catch(() => undefined); } });
+</script>
+<template>
+  <div class="tool">
+    <div class="work">
+      <header><h1>{{ tool.name }}</h1><p class="muted">{{ tool.summary }}</p></header>
+      <FileList v-if="!tool.blank" v-model="files" :kinds="tool.kinds" :many="tool.many" :ordered="tool.ordered" />
+      <div v-else class="sheetart" aria-hidden="true"><i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" /></div>
+    </div>
+    <aside class="inspector scroll" aria-label="Settings">
+      <ResultPanel v-if="job" :job="job" @again="again" />
+      <form v-else class="stack form" @submit.prevent="run">
+        <template v-for="f in visible" :key="f.key"><ToolField v-if="!f.advanced || advanced" v-model="values[f.key]!" :field="f" :problem="tried ? wrong[f.key] : undefined" /></template>
+        <button v-if="tool.fields.some((f) => f.advanced)" type="button" class="link start" :aria-expanded="advanced" @click="advanced = !advanced">{{ advanced ? 'Fewer options' : 'More options' }}</button>
+        <p v-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
+        <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
+        <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
+        <button type="submit" class="btn primary big wide" :disabled="starting || !!need">{{ tool.button }}</button>
+        <p class="hint centre">{{ need || 'Runs on this computer. Your originals stay unchanged.' }}</p>
+      </form>
+    </aside>
+  </div>
+</template>
+<style scoped>
+.tool { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
+.work { display: flex; flex-direction: column; gap: 20px; min-height: 0; padding: 28px 32px 32px; }
+header { display: grid; gap: 4px; }
+.inspector { padding: 28px 20px; background: var(--panel); border-left: 1px solid var(--line); }
+.form { gap: 18px; }
+.start { justify-self: start; }
+.centre { text-align: center; }
+.sheetart { flex: 1; display: grid; place-items: center; min-height: 0; border-radius: var(--r-l); background: var(--stage); }
+.sheetart i { height: 72%; aspect-ratio: 1 / 1.414; background: #fff; box-shadow: var(--shadow-2); transition: aspect-ratio var(--slow); }
+.sheetart i.wide { height: 52%; aspect-ratio: 1.414; }
+.sheetart i.grid { background-image: linear-gradient(#d5ddd9 1px, transparent 1px), linear-gradient(90deg, #d5ddd9 1px, transparent 1px); background-size: 14px 14px; }
+@media (max-width: 1100px) { .tool { grid-template-columns: minmax(0, 1fr) 288px; } .work { padding: 20px; gap: 16px; } .inspector { padding: 20px 16px; } }
+</style>

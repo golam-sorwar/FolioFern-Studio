@@ -1,0 +1,11 @@
+[package]
+name = "ff-harness"
+description = "Test-only loopback bridge that serves the real interface and broker to a browser. Never packaged."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[dependencies]
+ff-broker = { path = "../broker" }
+serde_json.workspace = true
+tiny_http = "0.12"

@@ -160,7 +160,6 @@ pub struct JobInput { pub handle: String, pub revision: String }
 pub struct Destination {
     /// A folder or exact-file grant issued by the save dialog.
     pub grant: String,
-    pub pattern: String,
     #[serde(default)]
     pub conflict: Conflict,
 }
@@ -171,8 +170,17 @@ pub struct Destination {
 pub struct JobRequest {
     pub schema: u32,
     pub inputs: Vec<JobInput>,
+    /// Files every item needs besides its own input, such as a watermark picture.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub extras: Vec<JobInput>,
     pub steps: Vec<Operation>,
-    pub destination: Destination,
+    /// Name pattern such as `{stem}-{width}x{height}.{ext}`.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub pattern: String,
+    /// Without one, results stay as private drafts until they are saved.
+    pub destination: Option<Destination>,
     #[serde(default)]
     #[ts(as = "Option<_>")]
     pub resource: Resource,
@@ -206,7 +214,7 @@ impl Warning {
 /// A committed file. `handle` allows Open and Reveal without exposing a path.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct OutputFile { pub handle: String, pub name: String, pub facts: OutputFacts }
+pub struct OutputFile { pub handle: String, pub name: String, pub saved: bool, pub facts: OutputFacts }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -218,11 +226,23 @@ pub struct JobItem {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct JobEvent { pub job: String, pub sequence: u64, pub index: usize, pub item: JobItem, pub state: JobState }
+pub struct JobEvent { pub job: String, #[ts(type = "number")] pub sequence: u64, pub index: usize, pub item: JobItem, pub state: JobState }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct JobSnapshot { pub job: String, pub state: JobState, pub items: Vec<JobItem> }
+
+/// What the interface knows about an open document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Session {
+    pub session: String, pub name: String, pub bytes: u64, pub info: Inspection,
+    /// Increases with every edit, undo and redo; views use it to drop stale tiles.
+    pub version: u32,
+    pub undo: Option<String>, pub redo: Option<String>, pub dirty: bool,
+    pub warnings: Vec<Warning>,
+}
 
 /// Optional parts present on this machine.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]

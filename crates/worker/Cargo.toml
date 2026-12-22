@@ -1,0 +1,26 @@
+[package]
+name = "ff-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[lib]
+name = "ff_worker"
+[[bin]]
+name = "folio-worker"
+path = "src/main.rs"
+[features]
+heif = ["ff-imaging/heif"]
+[dependencies]
+ff-core = { path = "../core" }
+ff-imaging = { path = "../imaging" }
+ff-pdf = { path = "../pdf" }
+ff-convert = { path = "../convert" }
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+lopdf = { version = "0.48", default-features = false }
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[dev-dependencies]
+tempfile.workspace = true

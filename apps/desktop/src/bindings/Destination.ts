@@ -5,4 +5,4 @@ export type Destination = {
 /**
  * A folder or exact-file grant issued by the save dialog.
  */
-grant: string, pattern: string, conflict: Conflict, };
+grant: string, conflict: Conflict, };

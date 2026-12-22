@@ -1,0 +1,105 @@
+//! Settings, recipes and folder rules as small private JSON files.
+use ff_core::{recipe::{Conflict, Recipe}, FfError, Resource, Result};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, io::Write, path::{Path, PathBuf}};
+use ts_rs::TS;
+
+macro_rules! choice { ($n:ident { $f:ident $(, $r:ident)* }) => {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+    #[serde(rename_all = "lowercase")]
+    #[ts(export)]
+    pub enum $n { #[default] $f $(, $r)* }
+}; }
+choice!(Theme { System, Light, Dark, Contrast });
+choice!(Motion { System, Reduced, Full });
+choice!(LengthUnit { Mm, Cm, In });
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Settings {
+    pub theme: Theme,
+    pub motion: Motion,
+    pub language: String,
+    pub units: LengthUnit,
+    pub resource: Resource,
+    pub conflict: Conflict,
+    /// Off by default: a list of opened files is private information.
+    pub keep_recents: bool,
+    pub favourites: Vec<String>,
+    /// Name written on new comments.
+    pub author: String,
+    /// Command name to key combination, only for changed shortcuts.
+    pub shortcuts: BTreeMap<String, String>,
+    pub sidebar_collapsed: bool,
+    pub ocr_languages: Vec<String>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self { theme: Theme::System, motion: Motion::System, language: "en".into(), units: LengthUnit::Mm, resource: Resource::Balanced, conflict: Conflict::Number, keep_recents: false,
+            favourites: ["edit-pdf", "merge", "compress-pdf", "resize-image", "compress-image", "convert"].map(String::from).to_vec(), author: "Reviewer".into(), shortcuts: BTreeMap::new(), sidebar_collapsed: false, ocr_languages: vec!["eng".into()] }
+    }
+}
+impl Settings {
+    pub fn check(&self) -> Result<()> {
+        let ok = self.author.len() <= 80 && !self.author.chars().any(char::is_control) && self.favourites.len() <= 12 && self.shortcuts.len() <= 100 && self.language.len() <= 12;
+        if ok { Ok(()) } else { Err(FfError::invalid("a setting is out of range")) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SavedRecipe { pub name: String, pub recipe: Recipe }
+
+/// Applies a recipe to files that appear in a folder. Always off until switched on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WatchRule {
+    /// Empty for a new rule.
+    pub id: String,
+    pub name: String,
+    pub recipe: String,
+    pub enabled: bool,
+    /// Folder grants when saving; display names when listing.
+    pub source: String,
+    pub target: String,
+}
+
+/// Replaces a file completely or not at all.
+pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
+    let dir = path.parent().ok_or_else(|| FfError::invalid("settings folder"))?;
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".{}.tmp", ff_jobs::id()));
+    let r = (|| -> Result<()> {
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
+        let mut f = o.open(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(value).map_err(|_| FfError::invalid("settings"))?)?;
+        f.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if r.is_err() { let _ = fs::remove_file(&tmp); }
+    r
+}
+pub fn read<T: DeserializeOwned>(path: &Path) -> Option<T> { let m = fs::metadata(path).ok()?; if m.len() > 4 << 20 { return None; } serde_json::from_slice(&fs::read(path).ok()?).ok() }
+
+/// Recipe names become file names, so only plain portable ones are allowed.
+pub fn recipe_path(config: &Path, name: &str) -> Result<PathBuf> {
+    let n = name.trim();
+    if n.is_empty() || n.len() > 80 || ff_export::sanitise(n) != n || n.contains('.') { return Err(FfError::invalid("use a short name without special characters")); }
+    Ok(config.join("recipes").join(format!("{n}.json")))
+}
+pub fn recipes(config: &Path) -> (Vec<SavedRecipe>, Vec<String>) {
+    let (mut good, mut bad) = (vec![], vec![]);
+    for e in fs::read_dir(config.join("recipes")).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "json") { continue; }
+        let name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        match fs::read_to_string(&p).ok().and_then(|s| Recipe::parse(&s).ok()) { Some(recipe) => good.push(SavedRecipe { name, recipe }), None => bad.push(name) }
+    }
+    good.sort_by(|a, b| crate::natural(&a.name, &b.name));
+    (good, bad)
+}

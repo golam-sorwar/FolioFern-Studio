@@ -1,0 +1,154 @@
+/** Application state shared by the views. Documents and results stay on the native side. */
+import type { Capabilities } from '@/bindings/Capabilities';
+import type { FfError } from '@/bindings/FfError';
+import type { JobSnapshot } from '@/bindings/JobSnapshot';
+import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { Session } from '@/bindings/Session';
+import type { Settings } from '@/bindings/Settings';
+import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
+import { asError, call, listen } from './bridge';
+import { explain } from './format';
+import { toolById } from './tools';
+
+export type Tab =
+  | { id: string; kind: 'home' | 'tools' | 'batch' | 'settings'; title: string }
+  | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[] }
+  | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile };
+
+const defaults: Settings = { theme: 'system', motion: 'system', language: 'en', units: 'mm', resource: 'balanced', conflict: 'number', keepRecents: false, favourites: [], author: 'Reviewer', shortcuts: {}, sidebarCollapsed: false, ocrLanguages: ['eng'] };
+export const settings = reactive<Settings>({ ...defaults });
+export const capabilities = ref<Capabilities | null>(null);
+
+const home: Tab = { id: 'home', kind: 'home', title: 'Home' };
+export const tabs = reactive<Tab[]>([home]);
+export const activeId = ref('home');
+export const active = computed<Tab>(() => tabs.find((t) => t.id === activeId.value) ?? home);
+export const documents = computed(() => tabs.filter((t): t is Extract<Tab, { kind: 'document' }> => t.kind === 'document'));
+
+export interface Notice { id: number; title: string; text: string; tone: 'info' | 'error'; action?: { label: string; run: () => void } }
+export const notices = reactive<Notice[]>([]);
+let count = 0;
+export function notify(title: string, text = '', tone: Notice['tone'] = 'info', action?: Notice['action']): void {
+  const id = ++count;
+  notices.push({ id, title, text, tone, action });
+  if (notices.length > 4) notices.shift();
+  setTimeout(() => dismiss(id), tone === 'error' ? 12000 : 5000);
+}
+export function dismiss(id: number): void { const i = notices.findIndex((n) => n.id === id); if (i >= 0) notices.splice(i, 1); }
+export function report(e: unknown): void { const info = asError(e); if (info.code === 'cancelled') return; const x = explain(info); notify(x.title, x.next, 'error'); }
+
+export function show(kind: 'tools' | 'batch' | 'settings' | 'home'): void {
+  if (!tabs.some((t) => t.id === kind)) tabs.push({ id: kind, kind, title: { tools: 'All tools', batch: 'Batch', settings: 'Settings', home: 'Home' }[kind] });
+  activeId.value = kind;
+}
+let next = 0;
+export function openTool(tool: string, files: OpenedFile[] = []): void {
+  const t = toolById(tool);
+  if (!t) return;
+  if (t.view === 'batch') { show('batch'); return; }
+  const same = tabs.find((x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length);
+  if (same) { activeId.value = same.id; return; }
+  const id = `tool-${++next}`;
+  tabs.push({ id, kind: 'tool', title: t.name, tool, files });
+  activeId.value = id;
+}
+
+/** Files waiting for a password, resolved one at a time by the password dialog. */
+export const locked = ref<{ file: OpenedFile; error: FfError; done: (f: OpenedFile | null) => void } | null>(null);
+/** Reads facts about a file, asking for its password when needed. */
+export async function identify(f: OpenedFile): Promise<OpenedFile> {
+  if (!f.handle || f.info) return f;
+  let r = await call('inspect', { handle: f.handle });
+  while (r.error?.code === 'passwordRequired' || r.error?.code === 'wrongPassword') {
+    const error = r.error;
+    const answer = await new Promise<OpenedFile | null>((done) => { locked.value = { file: r, error, done }; });
+    locked.value = null;
+    if (!answer) break;
+    r = answer;
+  }
+  return r;
+}
+
+export async function openFiles(files: OpenedFile[]): Promise<void> {
+  const documents: OpenedFile[] = [];
+  for (const raw of files) {
+    try {
+      const f = await identify(raw);
+      if (f.error) { const x = explain(f.error); if (f.error.code !== 'passwordRequired') notify(`${f.name}: ${x.title}`, x.next, 'error', f.error.code === 'damaged' && /\.pdf$/i.test(f.name) ? { label: 'Repair', run: () => openTool('repair-pdf', [raw]) } : undefined); continue; }
+      if (f.info?.type === 'document') { documents.push(f); continue; }
+      await openDocument(f);
+    } catch (e) { report(e); }
+  }
+  // Office and text files have no editor here; the useful next step is a PDF.
+  if (documents.length) openTool('office-to-pdf', documents);
+}
+export async function openDocument(f: OpenedFile): Promise<void> {
+  const session = await call('open', { handle: f.handle });
+  const id = `doc-${session.session}`;
+  tabs.push({ id, kind: 'document', title: f.name, session, file: f });
+  activeId.value = id;
+  void refreshRecents();
+}
+export async function pickAndOpen(): Promise<void> { try { await openFiles(await call('pickFiles', { many: true })); } catch (e) { report(e); } }
+
+export const closing = ref<Tab | null>(null);
+export async function closeTab(id: string, sure = false): Promise<void> {
+  const i = tabs.findIndex((t) => t.id === id), t = tabs[i];
+  if (!t || t.id === 'home') return;
+  if (t.kind === 'document') {
+    if (t.session.dirty && !sure) { activeId.value = id; closing.value = t; return; }
+    await call('close', { session: t.session.session }).catch(report);
+  }
+  tabs.splice(i, 1);
+  if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
+}
+
+export const recents = ref<OpenedFile[]>([]);
+export async function refreshRecents(): Promise<void> { recents.value = settings.keepRecents ? await call('recents').catch(() => []) : []; }
+
+/** Live state of every job started in this window, updated from events. */
+export const jobs = shallowReactive(new Map<string, JobSnapshot>());
+const seen = new Map<string, number>();
+export async function track(job: string): Promise<JobSnapshot> {
+  const s = await call('snapshot', { job });
+  if (!jobs.has(job)) jobs.set(job, s);
+  return s;
+}
+const waiting = new Map<string, (() => void)[]>();
+export const ended = (s: string) => s === 'completed' || s === 'failed' || s === 'cancelled';
+/** Resolves when a job has stopped, whatever the outcome. */
+export async function finished(job: string): Promise<JobSnapshot> {
+  const s = await track(job);
+  if (!ended(s.state)) await new Promise<void>((r) => waiting.set(job, [...(waiting.get(job) ?? []), r]));
+  const last = await call('snapshot', { job });
+  jobs.set(job, last);
+  return last;
+}
+
+export const dropped = ref<((f: OpenedFile[]) => void) | null>(null);
+export const palette = ref(false);
+
+export async function start(): Promise<void> {
+  listen((e) => {
+    if (e.type === 'job') {
+      const { job, index, item, state, sequence } = e.data, old = jobs.get(job);
+      if ((seen.get(job) ?? 0) > sequence) return;
+      seen.set(job, sequence);
+      if (old) jobs.set(job, { job, state, items: old.items.map((x, i) => (i === index ? item : x)) });
+      if (ended(state)) { waiting.get(job)?.forEach((f) => f()); waiting.delete(job); }
+    } else if (e.type === 'opened') { if (dropped.value) dropped.value(e.data); else void openFiles(e.data); } else Object.assign(settings, e.data);
+  });
+  try { Object.assign(settings, await call('settings')); } catch (e) { report(e); }
+  watchEffect(() => {
+    const r = document.documentElement;
+    r.dataset.theme = settings.theme;
+    r.dataset.motion = settings.motion;
+  });
+  void refreshRecents();
+  capabilities.value = await call('capabilities').catch(() => null);
+}
+export async function saveSettings(patch: Partial<Settings>): Promise<void> {
+  const old = { ...settings };
+  Object.assign(settings, patch);
+  try { await call('setSettings', { settings: { ...settings } }); } catch (e) { Object.assign(settings, old); report(e); }
+}

@@ -1,0 +1,76 @@
+/** The only door to the native side. It carries typed commands and opaque handles, never paths. */
+import type { Capabilities } from '@/bindings/Capabilities';
+import type { Command } from '@/bindings/Command';
+import type { Event as AppEvent } from '@/bindings/Event';
+import type { FfError } from '@/bindings/FfError';
+import type { Grant } from '@/bindings/Grant';
+import type { JobSnapshot } from '@/bindings/JobSnapshot';
+import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { PageContent } from '@/bindings/PageContent';
+import type { PageDifference } from '@/bindings/PageDifference';
+import type { RecipeList } from '@/bindings/RecipeList';
+import type { Saved } from '@/bindings/Saved';
+import type { SearchHit } from '@/bindings/SearchHit';
+import type { Session } from '@/bindings/Session';
+import type { Settings } from '@/bindings/Settings';
+import type { Warning } from '@/bindings/Warning';
+import type { WatchRule } from '@/bindings/WatchRule';
+
+interface Results {
+  capabilities: Capabilities; pickFiles: OpenedFile[]; pickInputFolder: OpenedFile[]; pickFolder: Grant | null; pickSave: Grant | null; pasteImage: OpenedFile[];
+  inspect: OpenedFile; forget: null; open: Session; close: null; edit: Session; undo: Session; redo: Session; page: PageContent; search: SearchHit[];
+  compare: PageDifference[]; saveSession: Session; start: string; snapshot: JobSnapshot; cancel: null; pause: null; retry: number; forgetJob: null; saveDrafts: Saved[];
+  openOutput: null; revealOutput: null; useOutput: OpenedFile; settings: Settings; setSettings: null; recipes: RecipeList; saveRecipe: null; deleteRecipe: null;
+  importRecipe: string | null; exportRecipe: null; watches: WatchRule[]; saveWatch: null; deleteWatch: null; recents: OpenedFile[]; clearRecents: null;
+  cacheBytes: number; clearCache: number; releaseMemory: null;
+}
+type Args<K extends Command['do']> = Omit<Extract<Command, { do: K }>, 'do'>;
+type Drawn = 'thumb' | 'tile' | 'preview';
+export interface Pixels { width: number; height: number; full: [number, number]; warnings: Warning[]; data: Uint8ClampedArray<ArrayBuffer> }
+
+export const native = '__TAURI_INTERNALS__' in window;
+
+/** Failure reported by the application, always one of the typed codes. */
+export class AppError extends Error {
+  constructor(readonly info: FfError) { super(info.code); }
+}
+export function asError(e: unknown): FfError {
+  if (e instanceof AppError) return e.info;
+  if (typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string') return e as FfError;
+  return { code: 'workerCrashed' };
+}
+
+async function send(command: object, binary: boolean): Promise<unknown> {
+  if (native) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    try { return await invoke(binary ? 'pixels' : 'call', { command }); } catch (e) { throw new AppError(asError(e)); }
+  }
+  const r = await fetch('/call', { method: 'POST', body: JSON.stringify(command) });
+  if (!r.ok) throw new AppError((await r.json()) as FfError);
+  return binary ? r.arrayBuffer() : r.json();
+}
+
+export async function call<K extends Exclude<Command['do'], Drawn>>(name: K, ...args: object extends Args<K> ? [Args<K>?] : [Args<K>]): Promise<Results[K]> {
+  return (await send({ do: name, ...args[0] }, false)) as Results[K];
+}
+export async function draw<K extends Drawn>(name: K, args: Args<K>): Promise<Pixels> {
+  return unpack((await send({ do: name, ...args }, true)) as ArrayBuffer);
+}
+export function unpack(b: ArrayBuffer): Pixels {
+  const v = new DataView(b), n = (i: number) => v.getUint32(i * 4, true), w = n(4);
+  return { width: n(0), height: n(1), full: [n(2), n(3)], warnings: JSON.parse(new TextDecoder().decode(new Uint8Array(b, 20, w))) as Warning[], data: new Uint8ClampedArray(b, 20 + w) };
+}
+
+export function listen(heard: (e: AppEvent) => void): void {
+  if (native) { void import('@tauri-apps/api/event').then(({ listen: on }) => on<AppEvent>('app', (e) => heard(e.payload))); return; }
+  void (async () => {
+    let at = 0;
+    for (;;) {
+      try {
+        const list = (await (await fetch('/events', { method: 'POST', body: String(at) })).json()) as AppEvent[];
+        at += list.length;
+        list.forEach(heard);
+      } catch { await new Promise((r) => setTimeout(r, 1000)); }
+    }
+  })();
+}

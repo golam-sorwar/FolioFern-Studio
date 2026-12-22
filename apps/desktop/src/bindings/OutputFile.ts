@@ -4,4 +4,4 @@ import type { OutputFacts } from "./OutputFacts";
 /**
  * A committed file. `handle` allows Open and Reveal without exposing a path.
  */
-export type OutputFile = { handle: string, name: string, facts: OutputFacts, };
+export type OutputFile = { handle: string, name: string, saved: boolean, facts: OutputFacts, };

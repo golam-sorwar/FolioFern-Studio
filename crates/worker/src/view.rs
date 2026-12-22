@@ -1,0 +1,242 @@
+//! The long-lived worker behind the viewer: open documents, tiles, search and reversible edits.
+use crate::pipeline::{self, Context};
+use ff_core::protocol::{Answer, Ask, Edit, Input};
+use ff_core::*;
+use ff_imaging::{decode, geometry, metadata, Picture};
+use ff_pdf::{inspect, render::View, Doc, Pdfium};
+use image::DynamicImage;
+use std::{collections::HashMap, sync::Arc};
+
+/// Earlier states kept ready for instant undo; older ones are rebuilt from the original.
+const SNAPSHOTS: usize = 6;
+const SNAPSHOT_BYTES: usize = 192 << 20;
+
+struct PdfDoc { input: Input, source: Arc<Vec<u8>>, edits: Vec<Edit>, at: usize, states: Vec<(usize, Arc<Vec<u8>>, Vec<Warning>)>, view: View, model: Option<Doc> }
+struct ImageDoc { source: Vec<u8>, info: ImageInfo, proxy: Option<(Picture, f32, (u32, u32))>, full: Option<DynamicImage> }
+enum Open { Pdf(Box<PdfDoc>), Image(Box<ImageDoc>) }
+
+#[derive(Default)]
+pub struct Viewer { docs: HashMap<String, Open> }
+
+fn quiet(_: &str, _: u32, _: Option<u32>) {}
+
+pub fn inspect(i: &Input) -> Result<Inspection> {
+    let b = pipeline::read(i)?;
+    if pipeline::is_pdf(&b) {
+        let pw = (!i.password.0.is_empty()).then_some(i.password.0.as_str());
+        return Ok(Inspection::Pdf(inspect::info(&Doc::open(&b, pw)?)?));
+    }
+    if decode::sniff(&b).is_some() { return Ok(Inspection::Image(decode::inspect(&b, &i.name)?)); }
+    ff_convert::office::sniff(&b, &i.name).map(|f| Inspection::Document { format: f.into() }).ok_or_else(|| FfError::unsupported("this file type"))
+}
+
+impl PdfDoc {
+    fn open(input: Input, bytes: Vec<u8>, edits: Vec<Edit>, at: usize) -> Result<Self> {
+        let mut d = pipeline_open(&input, &bytes)?;
+        // An encrypted file is decrypted once here; PDFium then renders the plain working copy.
+        let source = Arc::new(if d.was_encrypted || d.recovered { d.save()? } else { bytes });
+        let view = Pdfium::get()?.open(source.to_vec(), None)?;
+        let mut p = Self { input, source, edits, at: 0, states: vec![], view, model: None };
+        if at > 0 { p.goto(at)?; }
+        Ok(p)
+    }
+    fn current(&self) -> Arc<Vec<u8>> { if self.at == 0 { self.source.clone() } else { self.states.iter().find(|s| s.0 == self.at).map_or(self.source.clone(), |s| s.1.clone()) } }
+    fn model(&mut self) -> Result<&Doc> {
+        if self.model.is_none() { let mut d = if self.at == 0 { pipeline_open(&self.input, &pipeline::read(&self.input)?)? } else { Doc::open(&self.current(), None)? }; d.warnings.clear(); self.model = Some(d); }
+        self.model.as_ref().ok_or(FfError::WorkerCrashed)
+    }
+    fn warnings(&self) -> Vec<Warning> { self.states.iter().find(|s| s.0 == self.at).map(|s| s.2.clone()).unwrap_or_default() }
+    fn goto(&mut self, at: usize) -> Result<()> {
+        if at > self.edits.len() { return Err(FfError::invalid("there is nothing to redo")); }
+        // Start from the closest earlier state still held.
+        let start = self.states.iter().filter(|s| s.0 <= at).map(|s| s.0).max().unwrap_or(0);
+        let mut bytes = if start == 0 { self.source.clone() } else { self.states.iter().find(|s| s.0 == start).map(|s| s.1.clone()).unwrap_or(self.source.clone()) };
+        for n in start..at {
+            let e = &self.edits[n];
+            let mut d = if n == 0 { pipeline_open(&self.input, &pipeline::read(&self.input)?)? } else { Doc::open(&bytes, None)? };
+            d.warnings.clear();
+            let mut inputs = vec![self.input.clone()];
+            inputs.extend(e.extras.clone());
+            let mut d = pipeline::edit_doc(&Context { inputs: &inputs, out: None, progress: &quiet, made: vec![] }, d, &e.op)?;
+            bytes = Arc::new(d.save()?);
+            self.states.retain(|s| s.0 != n + 1);
+            self.states.push((n + 1, bytes.clone(), std::mem::take(&mut d.warnings)));
+            while self.states.len() > 1 && (self.states.len() > SNAPSHOTS || self.states.iter().map(|s| s.1.len()).sum::<usize>() > SNAPSHOT_BYTES) { self.states.remove(0); }
+        }
+        let view = Pdfium::get()?.open(bytes.to_vec(), None).map_err(|_| FfError::verify("the edited document could not be reopened"))?;
+        (self.view, self.at, self.model) = (view, at, None);
+        Ok(())
+    }
+}
+fn pipeline_open(i: &Input, b: &[u8]) -> Result<Doc> { Doc::open(b, (!i.password.0.is_empty()).then_some(i.password.0.as_str())) }
+
+impl ImageDoc {
+    fn full(&mut self) -> Result<&DynamicImage> {
+        if self.full.is_none() {
+            let mut p = decode::decode(&self.source, None)?;
+            geometry::orient(&mut p)?;
+            metadata::to_srgb(&mut p)?;
+            self.full = Some(DynamicImage::ImageRgba8(p.frames.swap_remove(0).image.into_rgba8()));
+        }
+        self.full.as_ref().ok_or(FfError::WorkerCrashed)
+    }
+    /// Shows steps on a reduced picture, scaling every pixel measure so the result matches the export.
+    fn preview(&mut self, steps: &[Operation], max: u32) -> Result<(DynamicImage, (u32, u32), Vec<Warning>)> {
+        let max = max.clamp(64, 4096);
+        if self.proxy.as_ref().is_none_or(|p| p.0.size().0.max(p.0.size().1) < max && p.1 < 1.0) {
+            let mut p = decode::decode(&self.source, Some(self.info.width.max(self.info.height)))?;
+            p.frames.truncate(1);
+            geometry::orient(&mut p)?;
+            let (w, h) = p.size();
+            let k = (max as f32 / w.max(h) as f32).min(1.0);
+            if k < 1.0 { p.map(|i| geometry::scale(i, (0, 0, w, h), px(w, k), px(h, k), Filter::Lanczos))?; }
+            self.proxy = Some((p, k, (w, h)));
+        }
+        let Some((p, k, size)) = &self.proxy else { return Err(FfError::WorkerCrashed) };
+        let (mut p, mut k, mut full) = (p.clone(), *k, *size);
+        for s in steps {
+            let mut s = s.clone();
+            match &mut s {
+                Operation::Encode { .. } | Operation::Orient { .. } | Operation::Density { .. } => continue,
+                Operation::Crop { x, y, width, height } => {
+                    if *width == 0 || *height == 0 || x.checked_add(*width).is_none_or(|v| v > full.0) || y.checked_add(*height).is_none_or(|v| v > full.1) { return Err(FfError::invalid("the crop lies outside the picture")); }
+                    full = (*width, *height);
+                    let (pw, ph) = p.size();
+                    (*x, *y) = (((*x as f32 * k) as u32).min(pw - 1), ((*y as f32 * k) as u32).min(ph - 1));
+                    (*width, *height) = (px(*width, k).min(pw - *x), px(*height, k).min(ph - *y));
+                }
+                Operation::Resize { .. } => {
+                    let c = geometry::plan(full.0, full.1, &s)?.canvas;
+                    let Operation::Resize { width, height, percent, longest, shortest, never_upscale, auto_swap, .. } = &mut s else { continue };
+                    k = (max as f32 / c.0.max(c.1) as f32).min(1.0);
+                    (*width, *height, *percent, *longest, *shortest, *never_upscale, *auto_swap) = (Some(px(c.0, k)), Some(px(c.1, k)), None, None, None, false, false);
+                    full = c;
+                }
+                Operation::Canvas { width, height, .. } => { full = (*width, *height); (*width, *height) = (px(*width, k), px(*height, k)); }
+                Operation::Obscure { areas, .. } => areas.iter_mut().for_each(|a| (a.x, a.y, a.w, a.h) = (a.x * k, a.y * k, a.w * k, a.h * k)),
+                Operation::TextOverlay { x, y, size, .. } => (*x, *y, *size) = (*x * k, *y * k, *size * k),
+                Operation::Adjust { settings } => { settings.blur *= k; }
+                _ => {}
+            }
+            let before = p.size();
+            ff_imaging::apply(&mut p, &s)?;
+            if matches!(s, Operation::Rotate { .. }) {
+                let now = p.size();
+                full = if now == (before.1, before.0) { (full.1, full.0) } else { ((now.0 as f32 / k).round() as u32, (now.1 as f32 / k).round() as u32) };
+            }
+        }
+        metadata::to_srgb(&mut p)?;
+        let w = std::mem::take(&mut p.warnings);
+        Ok((p.frames.swap_remove(0).image, full, w))
+    }
+}
+fn px(v: u32, k: f32) -> u32 { ((v as f32 * k).round() as u32).max(1) }
+
+impl Viewer {
+    fn pdf(&mut self, id: &str) -> Result<&mut PdfDoc> { match self.docs.get_mut(id) { Some(Open::Pdf(p)) => Ok(p), Some(_) => Err(FfError::invalid("this is not a PDF")), None => Err(FfError::invalid("the document is not open")) } }
+    fn state(p: &mut PdfDoc) -> Result<Answer> { let info = Inspection::Pdf(inspect::info(p.model()?)?); Ok(Answer::Info { info, warnings: p.warnings() }) }
+
+    pub fn answer(&mut self, ask: Ask) -> (Answer, Vec<u8>) { self.go(ask).unwrap_or_else(|e| (Answer::Failed(e), vec![])) }
+
+    fn go(&mut self, ask: Ask) -> Result<(Answer, Vec<u8>)> {
+        let just = |a| Ok((a, vec![]));
+        let pixels = |i: DynamicImage, full, warnings| { let i = i.into_rgba8(); (Answer::Pixels { width: i.width(), height: i.height(), full, warnings }, i.into_raw()) };
+        match ask {
+            Ask::Capabilities => just(Answer::Capabilities(Capabilities {
+                pdf: Pdfium::available(), office: ff_convert::engines::office().is_some(), ocr_languages: ff_convert::engines::ocr_languages(), heic: cfg!(feature = "heif"),
+                encoders: vec![ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::Webp, ImageFormat::Avif, ImageFormat::Tiff, ImageFormat::Bmp, ImageFormat::Gif, ImageFormat::Ico], ..Default::default()
+            })),
+            Ask::Inspect { input } => just(Answer::Info { info: inspect(&input)?, warnings: vec![] }),
+            Ask::Thumb { input, max } => {
+                let max = max.clamp(16, 1024);
+                let b = pipeline::read(&input)?;
+                if pipeline::is_pdf(&b) {
+                    let v = Pdfium::get()?.open(b, (!input.password.0.is_empty()).then_some(input.password.0.as_str()))?;
+                    let (w, h) = v.size(0)?;
+                    let i = v.render(0, 72.0 * max as f32 / w.max(h))?;
+                    return Ok(pixels(DynamicImage::ImageRgba8(i), (w as u32, h as u32), vec![]));
+                }
+                let mut d = ImageDoc { info: decode::inspect(&b, "")?, source: b, proxy: None, full: None };
+                let (i, full, w) = d.preview(&[], max)?;
+                Ok(pixels(i, full, w))
+            }
+            Ask::Open { id, input, edits, at } => {
+                let b = pipeline::read(&input)?;
+                if pipeline::is_pdf(&b) {
+                    let mut p = PdfDoc::open(input, b, edits, at)?;
+                    let a = Self::state(&mut p)?;
+                    self.docs.insert(id, Open::Pdf(Box::new(p)));
+                    just(a)
+                } else {
+                    let info = decode::inspect(&b, &input.name)?;
+                    self.docs.insert(id, Open::Image(Box::new(ImageDoc { source: b, info: info.clone(), proxy: None, full: None })));
+                    just(Answer::Info { info: Inspection::Image(info), warnings: vec![] })
+                }
+            }
+            Ask::Close { id } => { self.docs.remove(&id); just(Answer::Done) }
+            Ask::Edit { id, edit } => {
+                let p = self.pdf(&id)?;
+                let (at, redo) = (p.at, p.edits.split_off(p.at));
+                let held = p.states.clone();
+                p.states.retain(|s| s.0 <= at);
+                p.edits.push(edit);
+                if let Err(e) = p.goto(at + 1) {
+                    // A refused edit leaves everything, including redo, as it was.
+                    p.edits.truncate(at);
+                    p.edits.extend(redo);
+                    p.states = held;
+                    return Err(e);
+                }
+                just(Self::state(p)?)
+            }
+            Ask::Goto { id, at } => { let p = self.pdf(&id)?; p.goto(at)?; just(Self::state(p)?) }
+            Ask::Page { id, page } => {
+                let p = self.pdf(&id)?;
+                let words = p.view.text(page)?.words();
+                let mut c = inspect::page_content(p.model()?, page)?;
+                c.words = words;
+                just(Answer::Page(c))
+            }
+            Ask::Tile { id, page, scale, x, y, w, h } => {
+                if w == 0 || h == 0 || w > 4096 || h > 4096 || !(scale > 0.0 && scale <= 64.0) { return Err(FfError::invalid("the requested view is too large")); }
+                match self.docs.get_mut(&id) {
+                    Some(Open::Pdf(p)) => { let i = p.view.tile(page, scale, x, y, w, h, true)?; Ok(pixels(DynamicImage::ImageRgba8(i), (w, h), vec![])) }
+                    Some(Open::Image(d)) => {
+                        let i = d.full()?;
+                        let at = |v: u32, max: u32| ((v as f32 / scale).floor() as u32).min(max);
+                        let (sx, sy) = (at(x, i.width() - 1), at(y, i.height() - 1));
+                        let src = (sx, sy, (at(x + w, i.width())).saturating_sub(sx).max(1), (at(y + h, i.height())).saturating_sub(sy).max(1));
+                        let t = geometry::scale(i, src, w, h, if scale >= 2.0 { Filter::Nearest } else { Filter::Bicubic })?;
+                        Ok(pixels(t, (w, h), vec![]))
+                    }
+                    None => Err(FfError::invalid("the document is not open")),
+                }
+            }
+            Ask::Search { id, text, case, whole } => {
+                let p = self.pdf(&id)?;
+                let mut out = vec![];
+                for page in 0..p.view.pages {
+                    out.extend(p.view.text(page)?.find(&text, case, whole).into_iter().map(|(areas, context)| SearchHit { page, areas, context }));
+                    if out.len() >= 5000 { break; }
+                }
+                just(Answer::Hits(out))
+            }
+            Ask::Preview { id, steps, max } => match self.docs.get_mut(&id) {
+                Some(Open::Image(d)) => { let (i, full, w) = d.preview(&steps, max)?; Ok(pixels(i, full, w)) }
+                _ => Err(FfError::invalid("this is not an image")),
+            },
+            Ask::Compare { left, right } => {
+                let plain = |i: &Input| -> Result<Vec<u8>> { pipeline::open_pdf(i)?.save() };
+                just(Answer::Differences(ff_pdf::compare::compare(plain(&left)?, plain(&right)?, 0.0, 24)?))
+            }
+            Ask::Save { id, to } => {
+                match self.docs.get_mut(&id) {
+                    Some(Open::Pdf(p)) => std::fs::write(&to, if p.at == 0 { pipeline::read(&p.input)? } else { p.current().to_vec() })?,
+                    Some(Open::Image(d)) => std::fs::write(&to, &d.source)?,
+                    None => return Err(FfError::invalid("the document is not open")),
+                }
+                just(Answer::Done)
+            }
+        }
+    }
+}

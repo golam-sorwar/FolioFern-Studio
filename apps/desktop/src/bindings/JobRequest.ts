@@ -4,7 +4,19 @@ import type { JobInput } from "./JobInput";
 import type { Operation } from "./Operation";
 import type { Resource } from "./Resource";
 
-export type JobRequest = { schema: number, inputs: Array<JobInput>, steps: Array<Operation>, destination: Destination, resource?: Resource, 
+export type JobRequest = { schema: number, inputs: Array<JobInput>, 
+/**
+ * Files every item needs besides its own input, such as a watermark picture.
+ */
+extras?: Array<JobInput>, steps: Array<Operation>, 
+/**
+ * Name pattern such as `{stem}-{width}x{height}.{ext}`.
+ */
+pattern?: string, 
+/**
+ * Without one, results stay as private drafts until they are saved.
+ */
+destination?: Destination, resource?: Resource, 
 /**
  * Treat all inputs as one item (merge) instead of one item per input.
  */
