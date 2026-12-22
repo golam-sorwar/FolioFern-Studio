@@ -106,7 +106,7 @@ fn join(dir: &str, to: &str) -> String {
 /// Text of a part, whichever Unicode form it is stored in.
 pub fn decoded(b: &[u8]) -> String {
     let wide = |b: &[u8], f: fn([u8; 2]) -> u16| {
-        let v: Vec<u16> = b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect();
+        let v: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| f(*c)).collect();
         let s = String::from_utf16_lossy(&v);
         // The declaration would contradict the text it now stands in.
         match (s.starts_with("<?xml"), s.find("?>")) {

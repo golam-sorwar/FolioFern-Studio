@@ -286,6 +286,11 @@ pub struct Ink {
     notes: Vec<Warning>,
 }
 
+impl Default for Ink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Ink {
     pub fn new() -> Self {
         Self {
@@ -396,7 +401,9 @@ impl Ink {
             let joins =
                 matches!(c, ' ' | '\u{A0}' | '\u{200B}'..='\u{200F}' | '\u{300}'..='\u{36F}' | '\u{64B}'..='\u{65F}');
             let q = match out.last() {
-                Some(l) if joins && (c == ' ' || c >= '\u{200B}' && c <= '\u{200F}' || self.has(l.0.face, c)) => l.0,
+                Some(l) if joins && (c == ' ' || ('\u{200B}'..='\u{200F}').contains(&c) || self.has(l.0.face, c)) => {
+                    l.0
+                }
                 _ if self.has(p.face, c) || joins && !matches!(c, '\u{300}'..='\u{65F}') => p,
                 _ => {
                     let foreign = |c: &char| !c.is_ascii() && !c.is_whitespace();

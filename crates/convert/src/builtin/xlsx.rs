@@ -21,6 +21,8 @@ struct Font {
     look: Look,
     set: [bool; 5],
 }
+/// Lines around a cell and across it.
+type Lines = ([Option<Edge>; 4], [Option<Edge>; 2]);
 /// What a conditional rule changes.
 #[derive(Debug, Clone, Default)]
 struct Change {
@@ -32,7 +34,7 @@ struct Change {
 struct Styles {
     fonts: Vec<Font>,
     fills: Vec<Option<Fill>>,
-    edges: Vec<([Option<Edge>; 4], [Option<Edge>; 2])>,
+    edges: Vec<Lines>,
     codes: HashMap<i64, String>,
     /// Finished formats with the code of their numbers.
     formats: Vec<(Rc<Format>, Rc<str>)>,
@@ -114,8 +116,8 @@ impl Styles {
                 "folHlink",
             ];
             self.palette.named(n.get(i as usize)?)?
-        } else if let Some(i) = e.whole("indexed") {
-            match i {
+        } else {
+            match e.whole("indexed")? {
                 64 => [0; 3],
                 65 => [255; 3],
                 i => {
@@ -126,8 +128,6 @@ impl Styles {
                     }
                 }
             }
-        } else {
-            return None;
         };
         let by = e.number("tint").unwrap_or(0.0);
         Some(if by == 0.0 { c } else { lighter(c, by.clamp(-1.0, 1.0)) })

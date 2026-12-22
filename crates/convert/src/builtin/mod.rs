@@ -9,6 +9,7 @@ pub mod ink;
 pub mod lines;
 pub mod numbers;
 pub mod pack;
+pub mod pptx;
 pub mod shapes;
 pub mod sheet;
 pub mod symbols;
@@ -19,11 +20,10 @@ use ff_pdf::Doc;
 
 /// Whether a format can be read here. The old binary ones can't.
 pub fn reads(kind: &str) -> bool {
-    matches!(kind, "docx" | "xlsx" | "csv")
+    matches!(kind, "docx" | "xlsx" | "csv" | "pptx")
 }
 /// Converts a document whose archive was already checked.
 pub fn to_pdf(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Doc, Vec<Warning>)> {
-    let _ = o;
     let mut ink = ink::Ink::new();
     let pages = match kind {
         "docx" => {
@@ -38,6 +38,7 @@ pub fn to_pdf(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Doc, Vec<Warni
             let sheets = xlsx::csv(b, &mut ink)?;
             sheet::print(&mut ink, &sheets)?
         }
+        "pptx" => pptx::read(b, o, &mut ink)?,
         _ => return Err(FfError::unsupported("this file type")),
     };
     ink.finish(pages)

@@ -733,7 +733,7 @@ impl Scene<'_, '_> {
             None => own,
         }
     }
-    fn one(&mut self, c: El, find: &dyn Fn(El) -> Option<Held>, depth: usize) -> Result<Vec<Op>> {
+    pub fn one(&mut self, c: El, find: &dyn Fn(El) -> Option<Held>, depth: usize) -> Result<Vec<Op>> {
         let hidden = c
             .children()
             .filter(|n| n.is_element())
@@ -810,7 +810,7 @@ impl Scene<'_, '_> {
                         },
                         "oleObj" | "AlternateContent" => {
                             // An embedded document brings a picture of itself.
-                            if let Some(p) = g.descendants().filter(|d| d.is("pic")).last() {
+                            if let Some(p) = g.descendants().filter(|d| d.is("pic")).fold(None, |_, d| Some(d)) {
                                 let q = p.path("blipFill/blip").and_then(|b| b.rel("embed"));
                                 let part = q
                                     .and_then(|q| self.rels.get(q))

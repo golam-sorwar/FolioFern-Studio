@@ -488,6 +488,8 @@ pub struct Shape {
     pub paths: Option<Vec<Outline>>,
     pub paint: Option<Paint>,
     pub pen: Pen,
+    /// It has a shadow, a glow or the like, which is not drawn.
+    pub effects: bool,
 }
 #[derive(Debug, Clone, Default)]
 pub struct Outline {
@@ -549,10 +551,30 @@ impl Shape {
         if let Some(p) = Paint::read(pr) {
             s.paint = Some(p);
         }
+        s.effects = pr.kid("effectLst").is_some_and(|e| e.first_element_child().is_some());
         if let Some(l) = pr.kid("ln") {
             s.pen = std::mem::take(&mut s.pen).over(Pen::read(l));
         }
         s
+    }
+    /// The fill of a page, from its own description or the theme's list.
+    pub fn back(bg: El, p: &mut Palette) -> Option<Shape> {
+        let mut s = Shape::default();
+        if let Some(own) = bg.kid("bgPr") {
+            s.paint = Paint::read(own);
+        } else {
+            let r = bg.kid("bgRef")?;
+            let i = r.whole("idx").and_then(|i| usize::try_from(i).ok())?;
+            p.open = Tint::read(r).map(|t| p.colour(&t));
+            let t = &p.theme;
+            let list = if i > 1000 {
+                t.backs.get(i - 1001)
+            } else {
+                t.fills.get(i.checked_sub(1)?)
+            };
+            s.paint = list.cloned();
+        }
+        s.paint.is_some().then_some(s)
     }
     /// Draws the shape into a box of a size that starts at zero.
     pub fn draw(&self, ink: &mut Ink, pack: &mut Pack, rels: &Rels, p: &Palette, w: f64, h: f64) -> Vec<Op> {
@@ -575,6 +597,9 @@ impl Shape {
                 vec![Outline::whole(super::ink::oblong(0.0, 0.0, w, h))]
             }),
         };
+        if self.effects {
+            ink.miss("shadows and other effects");
+        }
         let area = [0.0, 0.0, w, h];
         let stroke = self.pen.stroke(p);
         for o in &paths {
@@ -667,7 +692,7 @@ impl Shape {
                     [0.0, 0.0, w, h]
                 }
             }
-            "rightArrow" | "leftArrow" | "leftRightArrow" => {
+            "rightArrow" | "leftArrow" | "leftRightArrow" | "notchedRightArrow" => {
                 let d = h * (1.0 - adj("adj1", 50_000.0).clamp(0.0, 1.0)) / 2.0;
                 [0.0, d, w, h - d]
             }
@@ -675,6 +700,15 @@ impl Shape {
                 let d = w * (1.0 - adj("adj1", 50_000.0).clamp(0.0, 1.0)) / 2.0;
                 [d, 0.0, w - d, h]
             }
+            "star5" | "star6" | "star8" | "star4" | "star7" | "star10" | "star12" | "sun" => {
+                [w * 0.3, h * 0.35, w * 0.7, h * 0.75]
+            }
+            "donut" | "smileyFace" | "blockArc" => [w * 0.1464, h * 0.1464, w * 0.8536, h * 0.8536],
+            "heart" => [w * 0.17, h * 0.23, w * 0.83, h * 0.66],
+            "leftBrace" | "leftBracket" => [w * 0.5, 0.0, w, h],
+            "rightBrace" | "rightBracket" => [0.0, 0.0, w * 0.5, h],
+            "flowChartDocument" => [0.0, 0.0, w, h * 0.8],
+            "parallelogram" | "trapezoid" | "flowChartInputOutput" => [w * 0.2, h * 0.1, w * 0.8, h * 0.9],
             "can" | "flowChartMagneticDisk" => [0.0, h * 0.25, w, h * 0.92],
             _ => [0.0, 0.0, w, h],
         }
@@ -1226,6 +1260,16 @@ fn outline(name: &str, w: f64, h: f64, adjust: &HashMap<String, f64>) -> Option<
         "star16" => whole(star(16, adj("adj", 37_500.0) * 2.0)),
         "star24" => whole(star(24, adj("adj", 37_500.0) * 2.0)),
         "star32" => whole(star(32, adj("adj", 37_500.0) * 2.0)),
+        "smileyFace" => {
+            let mut mouth = vec![Seg::M(w * 0.22, h * 0.72)];
+            mouth.push(Seg::C(w * 0.38, h * 0.88, w * 0.62, h * 0.88, w * 0.78, h * 0.72));
+            let line = Outline {
+                fill: false,
+                ..Outline::whole(mouth)
+            };
+            let eye = |x: f64| Outline::whole(ellipse(w * x, h * 0.31, w * 0.09, h * 0.09));
+            Some(vec![Outline::whole(ellipse(0.0, 0.0, w, h)), eye(0.31), eye(0.6), line])
+        }
         "donut" => {
             let d = s * one("adj", 25_000.0);
             let mut v = ellipse(0.0, 0.0, w, h);

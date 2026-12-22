@@ -903,7 +903,7 @@ impl Reader<'_, '_> {
         for (k, lower) in c.iter_mut().enumerate().skip(i + 1) {
             // A level starts again after a higher one, unless it says otherwise.
             let again = self.list_level(list, k).and_then(|l| l.restart);
-            if again.is_none_or(|r| r > 0 && i as i64 + 1 <= r) {
+            if again.is_none_or(|r| r > 0 && (i as i64) < r) {
                 *lower = l.starts.get(&k).map(|s| s - 1);
             }
         }
@@ -2465,10 +2465,20 @@ fn floating(f: Float) -> Block {
         ..Default::default()
     }))
 }
+/// Empty room between paragraphs.
+pub fn gap(h: f64) -> Block {
+    Block::Para(Rc::new(Para {
+        line: Spacing::Exactly(h),
+        ..Default::default()
+    }))
+}
 /// A quiet frame where something could not be drawn.
 pub fn outline(w: f64, h: f64) -> Op {
+    outline_at(0.0, 0.0, w, h)
+}
+pub fn outline_at(x: f64, y: f64, w: f64, h: f64) -> Op {
     Op::Path {
-        path: super::ink::oblong(0.0, 0.0, w, h),
+        path: super::ink::oblong(x, y, w, h),
         fill: None,
         stroke: Some(Stroke {
             colour: [190; 3],
@@ -2564,7 +2574,7 @@ pub fn math(e: El, depth: usize) -> String {
         "sSub" => format!("{}_{}", part("e"), tight(part("sub"))),
         "sSubSup" => format!("{}_{}^{}", part("e"), tight(part("sub")), tight(part("sup"))),
         "rad" => format!("{}√{}", part("deg"), tight(part("e"))),
-        "d" => format!("({})", e.kids("e").map(|k| all(k)).collect::<Vec<_>>().join(", ")),
+        "d" => format!("({})", e.kids("e").map(all).collect::<Vec<_>>().join(", ")),
         "nary" => {
             let sign = e.path("naryPr/chr").and_then(|c| c.at("val")).unwrap_or("∫");
             let (a, b) = (part("sub"), part("sup"));
