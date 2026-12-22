@@ -1,0 +1,19 @@
+/** Plain words for the steps of a recipe. */
+import type { Operation } from '@/bindings/Operation';
+import { bytes } from './format';
+const names: Partial<Record<Operation['op'], string>> = { orient: 'Turn upright', density: 'Set print resolution', obscure: 'Hide areas', flip: 'Mirror', canvas: 'Set canvas', 'extract-images': 'Extract pictures', assemble: 'Merge', 'pdf-to-text': 'Convert to text', 'pdf-to-docx': 'Convert to Word', 'pdf-to-xlsx': 'Convert to Excel', 'pdf-to-csv': 'Convert to CSV', 'pdf-to-pptx': 'Convert to PowerPoint', 'pdf-to-html': 'Convert to HTML', 'pdf-to-markdown': 'Convert to Markdown', 'office-to-pdf': 'Convert to PDF', 'markup-to-pdf': 'Convert to PDF', 'grayscale-pdf': 'Make greyscale', sanitise: 'Remove hidden data', 'repair-pdf': 'Repair', ocr: 'Recognise text', 'pdf-info': 'Set details' };
+export const formatName: Record<string, string> = { jpeg: 'JPG', png: 'PNG', webp: 'WebP', avif: 'AVIF', tiff: 'TIFF', bmp: 'BMP', gif: 'GIF', ico: 'ICO' };
+export function describe(o: Operation): string {
+  switch (o.op) {
+    case 'resize': return o.percent ? `Resize to ${o.percent}%` : o.longest ? `Longest side ${o.longest} px` : o.width && o.height ? `Resize to ${o.width} × ${o.height} px` : `Resize to ${o.width ? `${o.width} px wide` : `${o.height} px high`}`;
+    case 'encode': return `Save as ${formatName[o.format] ?? o.format}${o.lossless ? ', lossless' : o.maxBytes ? `, at most ${bytes(o.maxBytes)}` : o.quality ? `, quality ${o.quality}` : ''}`;
+    case 'rotate': return `Rotate ${o.degrees}°`;
+    case 'adjust': return 'Adjust light and colour';
+    case 'text-overlay': return `Add “${o.text}”`;
+    case 'metadata': return o.policy === 'preserve' ? 'Keep photo details' : 'Remove personal details';
+    case 'compress-pdf': return o.maxBytes ? `Compress to ${bytes(o.maxBytes)}` : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss' }[o.preset]}`;
+    case 'render-pages': return `Pages to ${formatName[o.format] ?? o.format}, ${o.dpi} DPI`;
+    case 'stamp': return `Add “${o.text}”`;
+    default: { const n = names[o.op] ?? o.op.replaceAll('-', ' '); return n.charAt(0).toUpperCase() + n.slice(1); }
+  }
+}

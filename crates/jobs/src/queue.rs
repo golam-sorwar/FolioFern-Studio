@@ -28,9 +28,6 @@ pub fn permits(r: Resource) -> usize {
     match r { Resource::Eco => 1, Resource::Balanced => 2.min(cores), Resource::Fast => (cores / 2).clamp(2, 6) }
 }
 
-/// Results of these steps never overwrite anything, whatever rule was chosen.
-fn sensitive(s: &[Operation]) -> bool { s.iter().any(|s| matches!(s, Operation::Redact { .. } | Operation::Sanitise {} | Operation::Protect { .. } | Operation::Unlock {} | Operation::RepairPdf {})) }
-
 impl Queue {
     pub fn new(exe: PathBuf, scratch: PathBuf, listen: Listener) -> Self {
         let q = Self(Arc::new(Inner { state: Mutex::new(State { limit: permits(Resource::Balanced), ..Default::default() }), wake: Condvar::new(), exe, scratch, listen }));
@@ -221,7 +218,7 @@ impl Inner {
             let mut facts = p.facts;
             let (path, done) = match &item.target {
                 Target::Draft => { let to = self.scratch.join(id()); std::fs::rename(&p.file, &to)?; (to, false) }
-                Target::Folder(d, c) => match publish(&p.file, d, &name, if *c == Conflict::Replace && sensitive(&item.steps) { Conflict::Number } else { *c }, &item.guards) {
+                Target::Folder(d, c) => match publish(&p.file, d, &name, if *c == Conflict::Replace && item.steps.iter().any(Operation::sensitive) { Conflict::Number } else { *c }, &item.guards) {
                     Ok(Outcome::Saved(f)) => (f, true),
                     Ok(Outcome::Skipped) => { facts.warnings.push(Warning::new("skipped-existing", name.clone())); (d.join(&name), true) }
                     Err(e) => { self.undo(&saved, &item.target); return Err(e); }

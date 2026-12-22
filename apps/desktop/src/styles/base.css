@@ -57,7 +57,7 @@ canvas, svg, img { display: block; }
 .muted { color: var(--muted); }
 .num { font-variant-numeric: tabular-nums; }
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.stack { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.stack { display: grid; grid-auto-rows: max-content; gap: 12px; align-content: start; min-width: 0; }
 .grow { flex: 1; min-width: 0; }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; overscroll-behavior: contain; }

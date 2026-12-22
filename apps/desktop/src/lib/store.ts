@@ -3,6 +3,7 @@ import type { Capabilities } from '@/bindings/Capabilities';
 import type { FfError } from '@/bindings/FfError';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
@@ -13,7 +14,7 @@ import { toolById } from './tools';
 export type Tab =
   | { id: string; kind: 'home' | 'tools' | 'batch' | 'settings'; title: string }
   | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[] }
-  | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile };
+  | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile; mode: string };
 
 const defaults: Settings = { theme: 'system', motion: 'system', language: 'en', units: 'mm', resource: 'balanced', conflict: 'number', keepRecents: false, favourites: [], author: 'Reviewer', shortcuts: {}, sidebarCollapsed: false, ocrLanguages: ['eng'] };
 export const settings = reactive<Settings>({ ...defaults });
@@ -46,6 +47,11 @@ export function openTool(tool: string, files: OpenedFile[] = []): void {
   const t = toolById(tool);
   if (!t) return;
   if (t.view === 'batch') { show('batch'); return; }
+  if (t.view === 'document' || t.view === 'image') {
+    const mode = t.view === 'document' ? t.mode : t.panel;
+    void (async () => { try { await openFiles(files.length ? files : await call('pickFiles', { many: true, kinds: t.kinds }), mode); } catch (e) { report(e); } })();
+    return;
+  }
   const same = tabs.find((x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length);
   if (same) { activeId.value = same.id; return; }
   const id = `tool-${++next}`;
@@ -69,27 +75,27 @@ export async function identify(f: OpenedFile): Promise<OpenedFile> {
   return r;
 }
 
-export async function openFiles(files: OpenedFile[]): Promise<void> {
+export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
   const documents: OpenedFile[] = [];
   for (const raw of files) {
     try {
       const f = await identify(raw);
       if (f.error) { const x = explain(f.error); if (f.error.code !== 'passwordRequired') notify(`${f.name}: ${x.title}`, x.next, 'error', f.error.code === 'damaged' && /\.pdf$/i.test(f.name) ? { label: 'Repair', run: () => openTool('repair-pdf', [raw]) } : undefined); continue; }
       if (f.info?.type === 'document') { documents.push(f); continue; }
-      await openDocument(f);
+      await openDocument(f, mode);
     } catch (e) { report(e); }
   }
   // Office and text files have no editor here; the useful next step is a PDF.
   if (documents.length) openTool('office-to-pdf', documents);
 }
-export async function openDocument(f: OpenedFile): Promise<void> {
+export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {
   const session = await call('open', { handle: f.handle });
   const id = `doc-${session.session}`;
-  tabs.push({ id, kind: 'document', title: f.name, session, file: f });
+  tabs.push({ id, kind: 'document', title: f.name, session, file: f, mode });
   activeId.value = id;
   void refreshRecents();
 }
-export async function pickAndOpen(): Promise<void> { try { await openFiles(await call('pickFiles', { many: true })); } catch (e) { report(e); } }
+export async function pickAndOpen(): Promise<void> { try { await openFiles(await call('pickFiles', { many: true, kinds: [] })); } catch (e) { report(e); } }
 
 export const closing = ref<Tab | null>(null);
 export async function closeTab(id: string, sure = false): Promise<void> {
@@ -152,3 +158,6 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   Object.assign(settings, patch);
   try { await call('setSettings', { settings: { ...settings } }); } catch (e) { Object.assign(settings, old); report(e); }
 }
+
+/** Steps prepared elsewhere for the batch view to pick up. */
+export const handoff = ref<{ steps: Operation[]; pattern: string; files: OpenedFile[] } | null>(null);

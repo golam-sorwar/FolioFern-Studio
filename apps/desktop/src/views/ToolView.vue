@@ -23,7 +23,7 @@ async function run() {
   starting.value = true;
   try {
     const p = props.tool.build(values.value, usable.value);
-    const id = await call('start', { request: { schema: 1, inputs: usable.value.map((f) => ({ handle: f.handle, revision: f.revision })), steps: p.steps, destination: null, pattern: p.pattern, combine: p.combine, resource: settings.resource } });
+    const id = await call('start', { request: { schema: 1, inputs: usable.value.map((f) => ({ handle: f.handle, revision: f.revision })), steps: p.steps, pattern: p.pattern, combine: p.combine, resource: settings.resource } });
     await track(id);
     job.value = id;
     void finished(id).catch(report);

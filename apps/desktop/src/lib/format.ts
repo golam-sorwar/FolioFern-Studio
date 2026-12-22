@@ -14,7 +14,7 @@ export const exact = (n: number) => `${n.toLocaleString()} bytes`;
 export function change(before: number, after: number): string {
   if (!before || before === after) return 'Same size';
   const p = Math.abs(1 - after / before) * 100;
-  return `${p < 1 ? digits(p, 1) : Math.round(p)}% ${after < before ? 'smaller' : 'larger'}`;
+  return `${p < 1 || (after < before && p > 99) ? digits(Math.min(99.9, p), 1) : Math.round(p)}% ${after < before ? 'smaller' : 'larger'}`;
 }
 /** Conversion from points. */
 export const perPoint: Record<LengthUnit, number> = { mm: 25.4 / 72, cm: 2.54 / 72, in: 1 / 72 };

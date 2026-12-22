@@ -35,8 +35,9 @@ pub fn pages(bytes: &[u8]) -> Result<Vec<PageLayout>> {
         let c = walk::walk(&doc, id)?;
         let mut segs: Vec<Seg> = walk::runs(&c, &g).into_iter().filter(|r| !r.text.contains('\u{FFFD}')).map(|r| {
             let f = r.font.to_ascii_lowercase();
-            // A trailing space marks a word break that the box alone would hide.
-            Seg { text: r.text.trim().to_owned() + if r.text.ends_with(' ') { " " } else { "" }, area: r.area, size: r.size, bold: f.contains("bold") || f.contains("black"), italic: f.contains("italic") || f.contains("oblique") }
+            // Spaces at either end mark word breaks that the box alone would hide.
+            let edge = |yes: bool| if yes { " " } else { "" };
+            Seg { text: format!("{}{}{}", edge(r.text.starts_with(' ')), r.text.trim(), edge(r.text.ends_with(' '))), area: r.area, size: r.size, bold: f.contains("bold") || f.contains("black"), italic: f.contains("italic") || f.contains("oblique") }
         }).collect();
         if segs.is_empty() {
             // Fonts without usable maps: fall back to the renderer's own text recovery.
@@ -66,11 +67,11 @@ fn rows(mut segs: Vec<Seg>) -> Vec<Row> {
         let mut j: Vec<Seg> = vec![];
         for s in r.segs.drain(..) {
             match j.last_mut() {
-                Some(l) if s.area.x - l.area.right() < s.size * 0.45 && l.bold == s.bold && l.italic == s.italic => { if s.area.x - l.area.right() > s.size * 0.12 && !l.text.ends_with(' ') { l.text.push(' '); } l.text += &s.text; l.area = union(&l.area, &s.area); }
+                Some(l) if s.area.x - l.area.right() < s.size * 0.45 && l.bold == s.bold && l.italic == s.italic => { if s.area.x - l.area.right() > s.size * 0.12 && !l.text.ends_with(' ') && !s.text.starts_with(' ') { l.text.push(' '); } l.text += &s.text; l.area = union(&l.area, &s.area); }
                 _ => j.push(s),
             }
         }
-        j.iter_mut().for_each(|s| s.text.truncate(s.text.trim_end().len()));
+        j.iter_mut().for_each(|s| s.text = s.text.trim().to_owned());
         r.segs = j;
     }
     out

@@ -114,7 +114,6 @@ impl ImageDoc {
                 }
                 Operation::Canvas { width, height, .. } => { full = (*width, *height); (*width, *height) = (px(*width, k), px(*height, k)); }
                 Operation::Obscure { areas, .. } => areas.iter_mut().for_each(|a| (a.x, a.y, a.w, a.h) = (a.x * k, a.y * k, a.w * k, a.h * k)),
-                Operation::TextOverlay { x, y, size, .. } => (*x, *y, *size) = (*x * k, *y * k, *size * k),
                 Operation::Adjust { settings } => { settings.blur *= k; }
                 _ => {}
             }

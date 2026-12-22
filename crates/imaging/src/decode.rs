@@ -75,7 +75,25 @@ pub fn decode(bytes: &[u8], at_least: Option<u32>) -> Result<Picture> {
     Ok(pic)
 }
 
+/// Decoders fill the missing part of a cut-off JPEG with grey. The end marker tells a whole file from a partial one;
+/// it is searched after the first scan so an embedded thumbnail does not count.
+fn complete_jpeg(b: &[u8]) -> Result<()> {
+    let mut i = 2;
+    while i + 4 <= b.len() {
+        if b[i] != 0xFF { i += 1; continue; }
+        match b[i + 1] {
+            0xDA if b[i..].windows(2).any(|w| w == [0xFF, 0xD9]) => return Ok(()),
+            0xDA => break,
+            0xFF => i += 1,
+            0x01 | 0xD0..=0xD9 => i += 2,
+            _ => i += 2 + u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize,
+        }
+    }
+    Err(FfError::damaged("part of the picture is missing"))
+}
+
 fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
+    if f == F::Jpeg { complete_jpeg(bytes)?; }
     let (w, h) = ImageReader::with_format(Cursor::new(bytes), f).into_dimensions().map_err(bad)?;
     check_budget(w, h, 4, 3)?;
     pic.exif = metadata::raw_exif(bytes);
@@ -177,6 +195,7 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
     };
     let icc;
     if let Source::Raster(f) = src {
+        if f == F::Jpeg { complete_jpeg(bytes)?; }
         let mut d = ImageReader::with_format(Cursor::new(bytes), f).into_decoder().map_err(bad)?;
         (i.width, i.height) = d.dimensions();
         let c = d.color_type();

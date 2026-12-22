@@ -182,6 +182,7 @@ impl Broker {
         let (a, _) = self.viewer.ask(Some(&d), Ask::Goto { id: s.into(), at: d.at })?;
         if same {
             if !replace { return Err(FfError::DestinationExists); }
+            if d.edits[..d.at].iter().any(|e| e.op.sensitive()) { return Err(FfError::invalid("redacted or protected versions are always saved as a new file")); }
             // A signed original is evidence and is never overwritten.
             if matches!(self.thumbs.ask(None, Ask::Inspect { input: d.input.clone() })?.0, Answer::Info { info: Inspection::Pdf(PdfInfo { signed: true, .. }), .. }) { return Err(FfError::SignedDocument); }
         }

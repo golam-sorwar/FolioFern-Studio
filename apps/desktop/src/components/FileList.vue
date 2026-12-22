@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /** The input files of a tool: add, reorder, remove, and see problems inline. */
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onUnmounted, ref, watch } from 'vue';
 import type { Kind } from '@/bindings/Kind';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import { call } from '@/lib/bridge';
+import { useVisible } from '@/lib/shortcuts';
 import { bytes, explain, plural } from '@/lib/format';
 import { dropped, identify, notify, report } from '@/lib/store';
 import AppIcon from './AppIcon.vue';
@@ -43,8 +44,9 @@ function facts(f: OpenedFile) {
   if (i?.type === 'image') return `${i.width} × ${i.height}, ${size}`;
   return size;
 }
-onMounted(() => { dropped.value = add; });
-onUnmounted(() => { if (dropped.value === add) dropped.value = null; });
+const leave = () => { if (dropped.value === add) dropped.value = null; };
+watch(useVisible(), (on) => { if (on) dropped.value = add; else leave(); }, { immediate: true });
+onUnmounted(leave);
 defineExpose({ add, pick });
 </script>
 <template>

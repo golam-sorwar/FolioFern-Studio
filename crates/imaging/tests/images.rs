@@ -254,3 +254,16 @@ fn heic_input() {
     let a = run(&b, r#"[{"op":"encode","format":"avif","quality":70}]"#).unwrap();
     assert_eq!(size(&a), (640, 480));
 }
+
+/// A partial download must never become a half-grey picture.
+#[test]
+fn incomplete_files_are_refused() {
+    let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 90])));
+    for f in [image::ImageFormat::Jpeg, image::ImageFormat::Png, image::ImageFormat::WebP, image::ImageFormat::Gif, image::ImageFormat::Tiff, image::ImageFormat::Bmp] {
+        let mut b = std::io::Cursor::new(vec![]);
+        img.write_to(&mut b, f).unwrap();
+        let b = b.into_inner();
+        assert!(ff_imaging::decode::decode(&b, None).is_ok(), "{f:?}");
+        for part in [b.len() / 3, b.len() * 9 / 10] { assert!(ff_imaging::decode::decode(&b[..part], None).is_err(), "{f:?} accepted {part} of {} bytes", b.len()); }
+    }
+}

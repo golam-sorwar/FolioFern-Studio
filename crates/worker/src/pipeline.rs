@@ -376,7 +376,7 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
         }
         AddText { page, area, text, size, colour, bold } => draw::add_text(&mut d, *page, area, text, *size as f64, colour, *bold)?,
         AddImage { page, area, input, opacity } => { let b = read(c.input(*input)?)?; draw::add_image(&mut d, *page, area, &b, *opacity)? }
-        AddShape { page, kind, points, stroke, width, fill, opacity } => draw::add_shape(&mut d, *page, *kind, points, stroke, *width as f64, fill.as_deref(), *opacity)?,
+        AddShape { page, kind, points, breaks, stroke, width, fill, opacity } => draw::add_shape(&mut d, *page, *kind, points, breaks, stroke, *width as f64, fill.as_deref(), *opacity)?,
         ReplaceImage { page, object, input, every_occurrence } => { let b = read(c.input(*input)?)?; edit::replace_image(&mut d, *page, *object, &b, *every_occurrence)? }
         DeleteImage { page, object } => edit::delete_image(&mut d, *page, *object)?,
         Annotate { page, kind, areas, points, colour, contents, author } => annot::add(&mut d, *page, *kind, areas, points, colour, contents, if author.is_empty() { "Reviewer" } else { author })?,

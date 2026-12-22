@@ -257,6 +257,17 @@ fn preview_matches_export() {
         assert!(near(n(2), x.width) && near(n(3), x.height), "{steps}: {} x {} vs {x:?}", n(2), n(3));
         assert!(((n(0) as f64 / n(1) as f64) / (n(2) as f64 / n(3) as f64) - 1.0).abs() < 0.01);
     }
+    // Text and hidden areas land in the same place at preview size as in the file.
+    let steps = json!([{"op":"crop","x":100,"y":100,"width":2000,"height":1500},{"op":"obscure","areas":[{"x":200,"y":200,"w":600,"h":400}],"mode":"opaque"},{"op":"text-overlay","text":"Label","x":0.7,"y":0.8,"size":0.15,"colour":"#ffffff"}]);
+    let p = a.raw(json!({"do":"preview","session":s,"steps":steps,"max":900}));
+    let n = |i: usize| u32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
+    let mut png = steps.as_array().unwrap().clone();
+    png.push(json!({"op":"encode","format":"png"}));
+    a.job(json!([f]), json!(png), json!({"destination":{"grant":a.folder()},"pattern":"text.png"}));
+    let full = image::open(a.path("out/text.png")).unwrap().resize_exact(n(0), n(1), image::imageops::FilterType::Triangle).into_rgba8();
+    let shown = &p[20 + n(4) as usize..];
+    let off = full.as_raw().iter().zip(shown).filter(|(x, y)| x.abs_diff(**y) > 60).count();
+    assert!(off < shown.len() / 200, "{off} of {} values differ", shown.len());
 }
 
 #[test]

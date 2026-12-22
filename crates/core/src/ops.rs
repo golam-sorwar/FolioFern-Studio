@@ -306,6 +306,8 @@ pub enum Operation {
     },
     AddShape {
         page: usize, kind: ShapeKind, points: Vec<Point>, stroke: String, width: f32,
+        /// Indexes where the pen was lifted, for drawings such as signatures.
+        #[serde(default)] #[ts(as = "Option<_>")] breaks: Vec<usize>,
         fill: Option<String>,
         #[serde(default = "one")] #[ts(as = "Option<_>")] opacity: f32,
     },
@@ -354,6 +356,9 @@ pub enum Operation {
 pub enum Kind { Image, Pdf, Document, File }
 
 impl Operation {
+    /// Results that must always be a new file, so an earlier version is never lost or silently exposed.
+    pub fn sensitive(&self) -> bool { matches!(self, Self::Redact { .. } | Self::Sanitise {} | Self::Protect { .. } | Self::Unlock {} | Self::RepairPdf {}) }
+
     pub fn name(&self) -> String {
         serde_json::to_value(self).ok()
             .and_then(|v| v["op"].as_str().map(str::to_owned)).unwrap_or_default()

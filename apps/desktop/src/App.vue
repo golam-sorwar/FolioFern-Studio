@@ -1,0 +1,100 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import AppIcon from '@/components/AppIcon.vue';
+import BrandMark from '@/components/BrandMark.vue';
+import CommandPalette from '@/components/CommandPalette.vue';
+import ModalDialog from '@/components/ModalDialog.vue';
+import PasswordDialog from '@/components/PasswordDialog.vue';
+import type { IconName } from '@/lib/icons';
+import { hint, useShortcuts } from '@/lib/shortcuts';
+import { active, activeId, closeTab, closing, dismiss, notices, palette, pickAndOpen, saveSettings, settings, show, tabs, type Tab } from '@/lib/store';
+import { toolById } from '@/lib/tools';
+import HomeView from '@/views/HomeView.vue';
+import TabHost from '@/views/TabHost.vue';
+import SettingsView from '@/views/SettingsView.vue';
+import ToolsView from '@/views/ToolsView.vue';
+
+const nav: { id: 'home' | 'tools' | 'batch' | 'settings'; label: string; icon: IconName }[] = [{ id: 'home', label: 'Home', icon: 'home' }, { id: 'tools', label: 'All tools', icon: 'apps' }, { id: 'batch', label: 'Batch', icon: 'batch' }];
+const narrow = ref(false), collapsed = computed(() => settings.sidebarCollapsed || narrow.value);
+const query = matchMedia('(max-width: 1100px)'), measure = () => { narrow.value = query.matches; };
+const files = computed(() => tabs.filter((t) => t.kind === 'document' || t.kind === 'tool'));
+const icon = (t: Tab): IconName => (t.kind === 'tool' ? toolById(t.tool)?.icon ?? 'apps' : t.kind === 'document' ? (t.session.info.type === 'pdf' ? 'page' : 'image') : 'home');
+const kept = computed(() => tabs.filter((t) => t.kind === 'document' || t.kind === 'tool' || t.kind === 'batch'));
+// Other files dropped on the window would otherwise replace the page.
+const block = (e: DragEvent) => { e.preventDefault(); };
+onMounted(() => { measure(); query.addEventListener('change', measure); window.addEventListener('dragover', block); window.addEventListener('drop', block); });
+onUnmounted(() => { query.removeEventListener('change', measure); window.removeEventListener('dragover', block); window.removeEventListener('drop', block); });
+useShortcuts({ open: () => void pickAndOpen(), palette: () => { palette.value = true; }, close: () => void closeTab(activeId.value), settings: () => show('settings') });
+</script>
+<template>
+  <div class="app" :class="{ collapsed }">
+    <a class="skip" href="#main">Skip to content</a>
+    <nav class="side" aria-label="Main">
+      <div class="brand"><BrandMark :size="28" /><span v-if="!collapsed">FolioFern Studio</span></div>
+      <button type="button" class="find" :title="hint('palette')" aria-label="Find a tool" @click="palette = true"><AppIcon name="search" :size="18" /><span v-if="!collapsed">Find a tool</span></button>
+      <ul>
+        <li v-for="n in nav" :key="n.id"><button type="button" :class="{ on: activeId === n.id }" :aria-current="activeId === n.id ? 'page' : undefined" :title="collapsed ? n.label : undefined" :aria-label="n.label" @click="show(n.id)"><AppIcon :name="n.icon" /><span v-if="!collapsed">{{ n.label }}</span></button></li>
+      </ul>
+      <div class="grow" />
+      <ul>
+        <li><button type="button" :class="{ on: activeId === 'settings' }" :aria-current="activeId === 'settings' ? 'page' : undefined" aria-label="Settings" :title="hint('settings')" @click="show('settings')"><AppIcon name="settings" /><span v-if="!collapsed">Settings</span></button></li>
+        <li v-if="!narrow"><button type="button" :aria-label="collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'" :title="collapsed ? 'Expand' : undefined" @click="saveSettings({ sidebarCollapsed: !settings.sidebarCollapsed })"><AppIcon name="sidebar" /><span v-if="!collapsed">Collapse</span></button></li>
+      </ul>
+    </nav>
+    <div class="main">
+      <div v-if="files.length" class="tabs scroll" role="tablist" aria-label="Open work">
+        <div v-for="t in files" :key="t.id" class="tab" :class="{ on: t.id === activeId }" @mousedown.middle.prevent="closeTab(t.id)">
+          <button type="button" role="tab" :aria-selected="t.id === activeId" :title="t.title" @click="activeId = t.id"><AppIcon :name="icon(t)" :size="16" /><span class="clip">{{ t.title }}</span><i v-if="t.kind === 'document' && t.session.dirty" class="dot" title="Unsaved changes"><span class="sr">, unsaved changes</span></i></button>
+          <button type="button" class="x" :aria-label="`Close ${t.title}`" @click="closeTab(t.id)"><AppIcon name="close" :size="14" /></button>
+        </div>
+      </div>
+      <main id="main" tabindex="-1">
+        <HomeView v-if="active.kind === 'home'" />
+        <ToolsView v-else-if="active.kind === 'tools'" />
+        <SettingsView v-else-if="active.kind === 'settings'" />
+        <TabHost v-for="t in kept" v-show="t.id === activeId" :key="t.id" :tab="t" />
+      </main>
+    </div>
+    <TransitionGroup tag="div" name="fade" class="notices" role="status" aria-live="polite">
+      <div v-for="n in notices" :key="n.id" class="notice" :class="n.tone"><AppIcon :name="n.tone === 'error' ? 'warning' : 'check'" :size="18" /><div class="grow"><strong>{{ n.title }}</strong><p v-if="n.text">{{ n.text }}</p><button v-if="n.action" type="button" class="link" @click="n.action.run(); dismiss(n.id)">{{ n.action.label }}</button></div><button type="button" class="x" aria-label="Dismiss" @click="dismiss(n.id)"><AppIcon name="close" :size="15" /></button></div>
+    </TransitionGroup>
+    <CommandPalette v-if="palette" />
+    <PasswordDialog />
+    <ModalDialog v-if="closing" title="Close without saving?" @close="closing = null">
+      <p class="muted">Your changes to <strong>{{ closing.title }}</strong> haven’t been saved. The file on disk stays as it is.</p>
+      <div class="actions"><button type="button" class="btn danger" @click="closeTab(closing.id, true); closing = null">Discard changes</button><button type="button" class="btn primary" autofocus @click="closing = null">Keep editing</button></div>
+    </ModalDialog>
+  </div>
+</template>
+<style scoped>
+.app { height: 100%; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
+.app.collapsed { grid-template-columns: 60px minmax(0, 1fr); }
+.skip { position: absolute; left: 8px; top: -60px; z-index: 99; padding: 8px 14px; background: var(--raised); border-radius: var(--r); box-shadow: var(--shadow-2); }
+.skip:focus { top: 8px; }
+.side { display: flex; flex-direction: column; gap: 4px; padding: 14px 10px 12px; background: var(--panel); border-right: 1px solid var(--line); min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 6px; margin-bottom: 12px; font: 600 15px/1 var(--display); letter-spacing: -0.01em; white-space: nowrap; }
+.side button { display: flex; align-items: center; gap: 11px; width: 100%; height: 36px; padding: 0 10px; border-radius: var(--r); color: var(--muted); font-weight: 550; white-space: nowrap; transition: background var(--fast), color var(--fast); }
+.side button:hover { background: var(--sunken); color: var(--ink); }
+.side button.on { background: var(--tint); color: var(--tint-ink); }
+.side ul { display: grid; gap: 2px; }
+.side .find { margin-bottom: 10px; border: 1px solid var(--line); background: var(--canvas); font-weight: 450; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+main { flex: 1; min-height: 0; outline: none; }
+.tabs { display: flex; gap: 2px; flex: none; padding: 6px 8px 0; background: var(--sunken); border-bottom: 1px solid var(--line); overflow-y: hidden; }
+.tab { display: flex; align-items: center; max-width: 230px; min-width: 110px; height: 34px; padding-right: 5px; border-radius: 9px 9px 0 0; color: var(--muted); }
+.tab:hover { background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.tab.on { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); clip-path: inset(-2px -2px 0 -2px); }
+.tab > button:first-child { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 100%; padding: 0 6px 0 11px; font-size: 13px; font-weight: 550; }
+.tab > button:first-child svg { flex: none; }
+.x { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; flex: none; color: var(--muted); }
+.x:hover { background: var(--line); color: var(--ink); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--action); flex: none; }
+.notices { position: fixed; left: 226px; bottom: 44px; z-index: 80; display: grid; gap: 8px; width: min(370px, calc(100vw - 36px)); }
+.collapsed .notices { left: 78px; }
+.notice { display: flex; gap: 10px; padding: 12px 10px 12px 14px; border-radius: var(--r-l); background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow-2); }
+.notice > svg { color: var(--action); flex: none; margin-top: 1px; }
+.notice.error > svg { color: var(--danger); }
+.notice p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.notice strong { overflow-wrap: anywhere; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+</style>

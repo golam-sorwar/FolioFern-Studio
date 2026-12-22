@@ -141,7 +141,7 @@ pub fn stamp(doc: &mut Doc, pages: &[usize], s: &Stamp) -> Result<()> {
     f.finish(doc)
 }
 
-pub fn path(kind: ShapeKind, p: &[(f64, f64)], width: f64) -> Result<String> {
+pub fn path(kind: ShapeKind, p: &[(f64, f64)], breaks: &[usize], width: f64) -> Result<String> {
     if p.len() < 2 { return Err(FfError::invalid("draw a longer shape")); }
     let ((x0, y0), (x1, y1)) = (p[0], p[1]);
     let mut s = String::new();
@@ -154,7 +154,7 @@ pub fn path(kind: ShapeKind, p: &[(f64, f64)], width: f64) -> Result<String> {
                 cx + rx, cx + rx, cy + ky, cx + kx, cy + ry, cy + ry, cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cx - rx, cy - ky, cx - kx, cy - ry, cy - ry, cx + kx, cy - ry, cx + rx, cy - ky, cx + rx);
         }
         _ => {
-            for (i, (x, y)) in p.iter().enumerate() { let _ = write!(s, "{x:.2} {y:.2} {} ", if i == 0 { "m" } else { "l" }); }
+            for (i, (x, y)) in p.iter().enumerate() { let _ = write!(s, "{x:.2} {y:.2} {} ", if i == 0 || breaks.contains(&i) { "m" } else { "l" }); }
             if kind == ShapeKind::Arrow {
                 let (a, l) = ((y1 - y0).atan2(x1 - x0), (width * 4.0).max(8.0));
                 for d in [2.6f64, -2.6] { let _ = write!(s, "{x1:.2} {y1:.2} m {:.2} {:.2} l ", x1 + l * (a + d).cos(), y1 + l * (a + d).sin()); }
@@ -165,14 +165,14 @@ pub fn path(kind: ShapeKind, p: &[(f64, f64)], width: f64) -> Result<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn add_shape(doc: &mut Doc, page: usize, kind: ShapeKind, points: &[Point], stroke: &str, width: f64, fill: Option<&str>, opacity: f32) -> Result<()> {
+pub fn add_shape(doc: &mut Doc, page: usize, kind: ShapeKind, points: &[Point], breaks: &[usize], stroke: &str, width: f64, fill: Option<&str>, opacity: f32) -> Result<()> {
     if !(0.1..=200.0).contains(&width) { return Err(FfError::invalid("the line width is out of range")); }
     let id = doc.page(page)?;
     let h = doc.geo(id)?.size().1;
     let p: Vec<_> = points.iter().map(|p| (p.x as f64, h - p.y as f64)).collect();
     let mut c = Canvas::default();
     c.alpha(opacity);
-    let body = path(kind, &p, width)?;
+    let body = path(kind, &p, breaks, width)?;
     let closed = matches!(kind, ShapeKind::Rectangle | ShapeKind::Ellipse);
     let paint = match fill { Some(f) if closed => { let _ = writeln!(c.ops, "{} rg", rgb(f)?); "B" } _ => "S" };
     let _ = write!(c.ops, "{} RG {width:.2} w 1 J 1 j {body} {paint}", rgb(stroke)?);

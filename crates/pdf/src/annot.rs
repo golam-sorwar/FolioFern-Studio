@@ -91,7 +91,7 @@ pub fn add(doc: &mut Doc, page: usize, k: AnnotKind, areas: &[Area], points: &[P
             let p: Vec<(f64, f64)> = points.iter().map(|p| (p.x as f64, h - p.y as f64)).collect();
             bb = p.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b.0), a[1].min(b.1), a[2].max(b.0), a[3].max(b.1)]);
             bb = [bb[0] - 2.0, bb[1] - 2.0, bb[2] + 2.0, bb[3] + 2.0];
-            let _ = write!(c.ops, "{col} RG 2 w 1 J 1 j {} S", draw::path(ff_core::ShapeKind::Polyline, &p, 2.0)?);
+            let _ = write!(c.ops, "{col} RG 2 w 1 J 1 j {} S", draw::path(ff_core::ShapeKind::Polyline, &p, &[], 2.0)?);
             let m = g.from_upright();
             d.set("InkList", Object::Array(vec![Object::Array(p.iter().flat_map(|p| { let (x, y) = m.apply(p.0, p.1); [Object::Real(x), Object::Real(y)] }).collect())]));
             "Ink"
