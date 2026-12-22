@@ -28,6 +28,8 @@ Pausing the queue holds pending items. An active encode can continue. Interrupte
 | Redaction | Redacted pages become pictures. Words can be recognised again in the finished pictures, so nothing hidden returns |
 | Accessibility | A reading structure is made from the layout, so check it before relying on it |
 | Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures |
+| Office to PDF, built in | Lines can break in other places than in Office. Charts become an empty frame, equations plain text, and tracked changes are shown as accepted. Embedded objects, Windows drawings (EMF, WMF), shadows and some fills are left out. RTF and OpenDocument lose drawings, and RTF shows a table inside a table as text. Every result names what it lost |
+| Web pages to PDF | Free positions, background pictures and drawings are left out. Boxes beside each other are kept in simple cases |
 | PDF to Office | Spacing differs in the version for writing on. The version that looks the same keeps every line where it was, so its text doesn't reflow. Results were opened in LibreOffice, not in Microsoft Office |
 | Tables from a PDF | Columns can be moved, rows can't. Doubtful cells and totals are named, never corrected. Bank statements were tried with seven made-up layouts, not with every bank's; headings in other languages than the common European ones and Bengali are not recognised |
 | Scanners | Tried with a simulated scanner only. Scanners in the network are not searched for |

@@ -97,6 +97,8 @@ pub struct Installed {
 pub struct Fonts {
     used: HashMap<usize, Used>,
     extra: Vec<Installed>,
+    /// Letters stand side by side without pair adjustments or ligatures, as office programs set them.
+    pub plain: bool,
 }
 
 impl Fonts {
@@ -117,6 +119,28 @@ impl Fonts {
         });
         FACES.len() + i
     }
+    /// Whether a face has an outline for a character.
+    pub fn has(&self, face: usize, c: char) -> bool {
+        let (_, data, i) = self.face(face);
+        ttf_parser::Face::parse(data, i).is_ok_and(|f| {
+            let t = f.tables();
+            (t.glyf.is_some() || t.cff.is_some()) && f.glyph_index(c).is_some_and(|g| g.0 != 0)
+        })
+    }
+    /// Whether a face can be reduced to the letters that are used.
+    pub fn usable(&self, face: usize) -> bool {
+        let (_, data, i) = self.face(face);
+        rustybuzz::Face::from_slice(data, i).is_some()
+            && subsetter::subset(data, i, &subsetter::GlyphRemapper::new()).is_ok()
+    }
+    /// Height above and below the baseline and the gap between lines, in units of the font size.
+    pub fn measures(&self, face: usize) -> [f64; 3] {
+        let (_, data, i) = self.face(face);
+        ttf_parser::Face::parse(data, i).map_or([0.9, 0.22, 0.03], |f| {
+            let k = f.units_per_em() as f64;
+            [f.ascender(), -f.descender(), f.line_gap()].map(|v| (v as f64 / k).clamp(0.0, 4.0))
+        })
+    }
     pub fn shape(&mut self, text: &str, style: Style) -> Result<Vec<Glyph>> {
         self.shape_parts(itemise(text, style)?)
     }
@@ -126,6 +150,12 @@ impl Fonts {
     }
     fn shape_parts(&mut self, parts: Vec<(usize, String)>) -> Result<Vec<Glyph>> {
         let mut out = Vec::new();
+        let off = |t: &[u8; 4]| rustybuzz::Feature::new(ttf_parser::Tag::from_bytes(t), 0, ..);
+        let features = if self.plain {
+            vec![off(b"kern"), off(b"liga"), off(b"clig")]
+        } else {
+            vec![]
+        };
         for (face, part) in parts {
             let own = face.checked_sub(FACES.len()).map(|i| self.extra[i].clone());
             let (data, index) = own
@@ -142,7 +172,8 @@ impl Fonts {
                 } else {
                     rustybuzz::Direction::LeftToRight
                 });
-                let s = rustybuzz::shape(&f, &[], b);
+                // Switched-off pair adjustments make the shaper return some fonts' Hebrew in the wrong order.
+                let s = rustybuzz::shape(&f, if back { &[] } else { &features }, b);
                 let mut v: Vec<_> = s
                     .glyph_infos()
                     .iter()

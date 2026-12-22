@@ -306,7 +306,9 @@ fn clean(src: &str, beside: &mut Beside) -> (String, bool) {
         ]
         .iter()
         .any(|k| low.contains(k));
-        if name == "img" && !low.contains("src=\"data:") {
+        let own =
+            attribute(tag, "src").is_some_and(|a| a.get(..11).is_some_and(|a| a.eq_ignore_ascii_case("data:image/")));
+        if name == "img" && !own {
             if let Some(d) = attribute(tag, "src").and_then(|a| beside.picture(&unescape(a))) {
                 out += &format!("<img src=\"{d}\"");
                 for k in ["alt", "width", "height"] {
@@ -327,7 +329,7 @@ fn clean(src: &str, beside: &mut Beside) -> (String, bool) {
             }
         }
         // Embedded pictures are kept; every other loading or active attribute goes with its tag's attributes.
-        if risky && !(name == "img" && low.contains("src=\"data:image/") && !low.contains(" on")) {
+        if risky && !(name == "img" && own && !low.contains(" on")) {
             changed = true;
             out += &format!("<{}{name}>", if tag.starts_with('/') { "/" } else { "" });
         } else {
@@ -386,15 +388,29 @@ fn decoded(b: &[u8]) -> String {
     }
 }
 /// `paper` is width, height and margin; without it the page keeps the size it asks for.
-pub fn html_to_pdf(src: &[u8], paper: Option<[f64; 3]>, mut beside: Beside) -> Result<(Vec<u8>, Vec<Warning>)> {
+pub fn html_to_pdf(src: &[u8], paper: Option<[f64; 3]>, beside: Beside) -> Result<(Vec<u8>, Vec<Warning>)> {
+    web_page(src, paper, beside, crate::engines::office().is_none())
+}
+/// The same without another program.
+pub fn html_built_in(src: &[u8], paper: Option<[f64; 3]>, beside: Beside) -> Result<(Vec<u8>, Vec<Warning>)> {
+    web_page(src, paper, beside, true)
+}
+fn web_page(src: &[u8], paper: Option<[f64; 3]>, mut beside: Beside, own: bool) -> Result<(Vec<u8>, Vec<Warning>)> {
     let (mut h, changed) = clean(&decoded(src), &mut beside);
     if let Some([w, t, m]) = paper {
         if w - 2.0 * m < 72.0 || t - 2.0 * m < 72.0 {
             return Err(FfError::invalid("the margins leave no room for text"));
         }
-        h = format!("<style>@page{{size:{w:.2}pt {t:.2}pt;margin:{m:.2}pt}}</style>{h}");
+        if !own {
+            h = format!("<style>@page{{size:{w:.2}pt {t:.2}pt;margin:{m:.2}pt}}</style>{h}");
+        }
     }
-    let (b, mut w) = crate::office::to_pdf(h.as_bytes(), "html", &Default::default())?;
+    let (b, mut w) = if own {
+        let (mut d, w) = crate::builtin::page(&h, paper)?;
+        (d.save()?, w)
+    } else {
+        crate::office::to_pdf(h.as_bytes(), "html", &Default::default())?
+    };
     let left: Vec<String> = beside.missing.iter().take(12).cloned().collect();
     if !left.is_empty() {
         w.push(Warning::new("files-not-chosen", left.join(", ")));

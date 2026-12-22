@@ -28,11 +28,11 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 | HEIC | libheif, linked dynamically | Reading only. LGPL, and HEVC patents need a decision by the owner, so it is off in macOS and Windows packages |
 | Colour | moxcms | Pure Rust profile conversion |
 | SVG and text on pictures | resvg | No scripts, no external files |
-| Office to PDF | LibreOffice, if installed | Best available fidelity. Runs with a fresh private profile and macros disabled |
+| Office and web pages to PDF | Our own reader and layout in `crates/convert/src/builtin`, or LibreOffice, if installed | Nothing to install. LibreOffice keeps more of the layout; it runs with a fresh private profile and macros disabled |
 | Text recognition | A small build of Tesseract, compiled by `scripts/tesseract.mjs` | Comes with the languages listed in `packaging/engines.json`; more are files. The system's Tesseract is used when there is no bundled one |
 | Video and sound | FFmpeg as two separate programs, compiled by `scripts/ffmpeg.mjs` | LGPL parts only, no network code, and only the formats that are offered or commonly read. H.264 comes from the system on macOS and Windows and from OpenH264 on Linux. FFmpeg on the computer is used only when ours is missing |
 | Background removal | U²-Net (small) through tract | 4.4 MiB model, runs on the processor |
-| Archive check | veraPDF, if installed | Independent of the code that writes PDF/A |
+| Archive check | The main PDF/A-2b rules in `crates/pdf/src/archive.rs`, and veraPDF, if installed | The built-in check needs nothing; veraPDF is complete and independent |
 | Signatures | RustCrypto (CMS, PKCS#12, RSA, ECDSA) | Maintained, no system dependency |
 
 ## Decisions worth knowing

@@ -1,6 +1,5 @@
-//! Office documents to PDF through an isolated local LibreOffice.
-use crate::engines;
-use crate::sheets;
+//! Office documents to PDF, through an isolated local LibreOffice or the reader built in here.
+use crate::{builtin, engines, sheets};
 use ff_core::{FfError, OfficeOptions, OfficeParts, Result, Warning};
 use ff_pdf::{font, Doc};
 use std::{io::Read, time::Duration};
@@ -173,8 +172,13 @@ pub fn parts(b: &[u8], kind: &str) -> OfficeParts {
         }
         _ => {}
     }
+    p.missing_fonts = missing(fonts);
+    p
+}
+/// Fonts that are not on this computer, each with the one shown instead.
+pub(crate) fn missing(fonts: Vec<String>) -> Vec<String> {
     let have: std::collections::HashSet<String> = font::families().iter().map(|f| f.to_lowercase()).collect();
-    p.missing_fonts = fonts
+    fonts
         .into_iter()
         .filter(|f| !have.contains(&f.to_lowercase()))
         .map(|f| match font::twin(&f, false, false, "a") {
@@ -186,8 +190,7 @@ pub fn parts(b: &[u8], kind: &str) -> OfficeParts {
             None => f,
         })
         .take(40)
-        .collect();
-    p
+        .collect()
 }
 
 fn convert(b: &[u8], kind: &str, to: &str) -> Result<Vec<u8>> {
@@ -225,9 +228,10 @@ fn convert(b: &[u8], kind: &str, to: &str) -> Result<Vec<u8>> {
         .map_err(|_| FfError::damaged("the converter produced no document"))
 }
 
+/// Converts with LibreOffice where it is installed, and with the built-in reader everywhere else.
 pub fn to_pdf(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec<Warning>)> {
     if engines::office().is_none() {
-        return Err(FfError::PackMissing { pack: "office".into() });
+        return built_in(b, kind, o);
     }
     let mut warnings = vec![];
     if check_archive(b)? {
@@ -270,6 +274,47 @@ pub fn to_pdf(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec<W
     if d.page_ids().is_empty() {
         return Err(FfError::damaged("the converter produced no pages"));
     }
+    neutralise(&mut d)?;
+    Ok((d.save()?, warnings))
+}
+
+/// Converts without another program.
+pub fn built_in(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec<Warning>)> {
+    if let "doc" | "xls" | "ppt" = kind {
+        return Err(FfError::unsupported(format!(
+            "the old .{kind} format; save the file as .{kind}x first"
+        )));
+    }
+    if kind == "odp" {
+        return Err(FfError::unsupported(
+            "OpenDocument presentations; save the file as .pptx first",
+        ));
+    }
+    if !builtin::reads(kind) {
+        return Err(FfError::unsupported("this file type"));
+    }
+    let mut warnings = vec![];
+    if check_archive(b)? {
+        warnings.push(Warning::new("macros-ignored", "macros in the document were not run"));
+    }
+    let found = parts(b, kind);
+    let own;
+    let mut b = b;
+    if kind == "xlsx" && sheets::wanted(o) {
+        own = sheets::arrange(b, o)?;
+        b = &own;
+    } else if found.sheets.iter().any(|s| s.1) {
+        let n: Vec<&str> = found.sheets.iter().filter(|s| s.1).map(|s| s.0.as_str()).collect();
+        warnings.push(Warning::new("sheets-hidden", n.join(", ")));
+    }
+    if found.hidden_slides > 0 && !o.hidden_slides {
+        warnings.push(Warning::new("slides-hidden", found.hidden_slides.to_string()));
+    }
+    if !found.missing_fonts.is_empty() {
+        warnings.push(Warning::new("fonts-missing", found.missing_fonts.join(", ")));
+    }
+    let (mut d, more) = builtin::to_pdf(b, kind, o)?;
+    warnings.extend(more);
     neutralise(&mut d)?;
     Ok((d.save()?, warnings))
 }

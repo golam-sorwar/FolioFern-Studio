@@ -15,7 +15,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 ## The original 85 entries
 
 <!-- totals -->
-85 entries: 72 done, 13 partial.
+85 entries: 69 done, 16 partial.
 
 | No. | Entry | Requirement | Status | What works, and what is missing | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -29,15 +29,15 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
-| 11 | Word to PDF | C02 | Done | Needs LibreOffice | office_round_trip_and_reconstruction |
-| 12 | PowerPoint to PDF | C02 | Done | Needs LibreOffice | office_round_trip… |
-| 13 | Excel to PDF | C02 | Done | Needs LibreOffice. Sheets, cells, width, repeated rows, direction | print_settings_of_a_workbook_are_followed |
+| 11 | Word to PDF | C02 | Partial | Built in; charts and some drawings are named as left out | office_round_trip_and_reconstruction |
+| 12 | PowerPoint to PDF | C02 | Partial | Built in; charts and some effects are named as left out | office_round_trip… |
+| 13 | Excel to PDF | C02 | Partial | Built in; charts are named as left out. Sheets, cells, width, repeated rows, direction | print_settings_of_a_workbook_are_followed |
 | 14 | HTML to PDF | C02 | Partial | Saved pages only; no web address | html_is_defused |
 | 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
 | 16 | PDF to Word | C02 | Partial | Lists, tables, links, or every line where it was printed. Spacing differs | word_files_hold_real_lists_merged_cells_and_links |
 | 17 | PDF to PowerPoint | C02 | Partial | Text, shapes and pictures apart. Opened in LibreOffice only | slides_keep_pictures_shapes_and_text_apart |
 | 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns moved, cells to check named | a_statement_with_the_date_once_a_day_becomes_one_table, tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
-| 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, confirmed by veraPDF | archive_copies_are_complete, sign_check_and_archive |
+| 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, checked built in, and by veraPDF in development | archive_copies_are_complete, sign_check_and_archive |
 | 20 | Rotate PDF | P04 | Done | – | page_operations… |
 | 21 | Page numbers | P08 | Done | Arabic, Roman, Bates, start value | imposition_and_stamps |
 | 22 | Watermark PDF | P08 | Done | Text and pictures | imposition_and_stamps, picture_watermarks_are_stored_once |
