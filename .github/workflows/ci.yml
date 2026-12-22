@@ -56,20 +56,26 @@ jobs:
       - name: Python packages the tests use
         run: python3 -m pip install --break-system-packages python-docx python-pptx openpyxl pillow numpy
       - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+      - uses: Swatinem/rust-cache@v2
       - run: node scripts/setup.mjs
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - run: pnpm build && pnpm test && pnpm format:check
         working-directory: apps/desktop
+      # Later checks still run after a failure, so one run shows everything that is wrong.
       - run: cargo fmt --check
+        if: ${{ !cancelled() }}
       - run: cargo clippy --workspace --all-targets $FEATURES -- -D warnings
+        if: ${{ !cancelled() }}
       - run: cargo build --workspace $FEATURES
-      - run: cargo test --workspace $FEATURES
+        if: ${{ !cancelled() }}
+      - run: cargo test --workspace --no-fail-fast $FEATURES
+        if: ${{ !cancelled() }}
       - name: Complete workflows in a browser
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           npm install --global playwright
           npx playwright install --with-deps chromium
           NODE_PATH="$(npm root --global)" node tests/ui/run.mjs
       - run: node scripts/notices.mjs --check
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}

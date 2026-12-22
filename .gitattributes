@@ -1,0 +1,11 @@
+# The same bytes on every system, so checks and fixtures behave alike.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.woff2 binary
+*.p12 binary
