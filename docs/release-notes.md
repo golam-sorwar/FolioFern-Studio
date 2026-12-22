@@ -1,7 +1,38 @@
-Free PDF and picture tools that work entirely on your computer.
+Free PDF and picture tools that work entirely on your computer. No account, no uploads, no tracking.
 
-**Which file?** Windows: `windows-x64-setup.exe`. Mac with an M1 or later: `macos-apple-silicon.dmg`. Older Mac: `macos-intel.dmg`. Ubuntu 24.04 or Debian 13 and later: `linux-x64.deb`. Other Linux: `linux-x64.AppImage`.
+## Download
 
-The installers are not signed, so Windows and macOS ask you to confirm the first start. The [install guide](https://github.com/golam-sorwar/FolioFern-Studio#install) shows how. `SHA256SUMS.txt` lets you check a download.
+| Your computer | Download | Then |
+| --- | --- | --- |
+| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-windows-x64-setup.exe) | Open the file |
+| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
+| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
 
-This is an early version, tested most on Linux. On Windows and macOS each installer was installed, used for a conversion and opened by an automatic check, but not used by hand. HEIC pictures can be opened on Linux only. See the [known limits](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/docs/limitations.md).
+Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon.
+
+## The first start
+
+The installers are not signed, so your computer asks you to confirm once.
+
+- **Windows:** at *Windows protected your PC*, choose **More info**, then **Run anyway**.
+- **Mac:** open the application once and choose **Done**. Then choose **System Settings → Privacy & Security → Open Anyway**.
+
+Something else? See the [install guide](https://github.com/golam-sorwar/FolioFern-Studio#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/SHA256SUMS.txt).
+
+## What it does
+
+- **Edit PDFs:** rewrite paragraphs in their own fonts, and move, resize, restyle or delete text, pictures and shapes
+- **Work with PDFs:** comment, fill forms, redact, merge, split, compress, protect, sign and compare
+- **Pictures:** resize, compress to an exact size, crop, adjust, remove backgrounds and convert
+- **Documents:** Office, web and Markdown files to PDF, and PDF to Office formats
+- **Many files at once:** batches, recipes and a command line
+
+Converting Office files needs [LibreOffice](https://www.libreoffice.org/download/). Recognising text in scans needs [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html).
+
+## Good to know
+
+This is an early version, tested most on Linux. On Windows and Mac, an automatic check installs it, converts files and opens it, but nobody has used it there by hand yet. HEIC pictures open on Linux only. Keep copies of important files, and see the [known limits](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/docs/limitations.md).
+
+[Help](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/docs/help.md) · [Changes](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/CHANGELOG.md) · [Report a problem](https://github.com/golam-sorwar/FolioFern-Studio/issues/new/choose)

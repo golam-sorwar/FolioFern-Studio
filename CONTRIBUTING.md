@@ -37,7 +37,7 @@ cd apps/desktop && pnpm install && cd ../..
 
 ## Publish a version
 
-1. Update the version in `apps/desktop/package.json` and `Cargo.toml`, `CHANGELOG.md` and `docs/release-notes.md`.
+1. Update the version in `apps/desktop/package.json` and `Cargo.toml`, `CHANGELOG.md` and `docs/release-notes.md`, including the version in its download links.
 2. Run the **release** workflow by hand on GitHub. It builds, installs and tries every installer without publishing.
 3. Push a tag such as `v0.2.0`. The same workflow then publishes the installers with their checksums.
 
