@@ -51,9 +51,12 @@ impl Row {
         self.items.last().map_or(0.0, |i| i.x + i.advance)
     }
     fn wide_gap(&self) -> bool {
-        self.items
-            .iter()
-            .any(|i| i.code.is_none() && i.advance > 1.6 * self.size)
+        let wide = |i: &Item| i.code.is_none() && i.advance > 1.6 * self.size;
+        self.items.iter().any(wide) && !self.stretched()
+    }
+    /// Words set apart by exactly the same distance, as in a narrow justified line. Columns never are.
+    fn stretched(&self) -> bool {
+        even_gaps(&self.items, self.size).is_some_and(|g| g.1 > 1) && !digits(&self.items)
     }
     pub fn first_word(&self) -> f64 {
         let end = self.items.iter().find(|i| i.space()).map_or(self.right(), |i| i.x);
@@ -223,6 +226,22 @@ impl Block {
         turn(self.angle).bounds(self.bounds())
     }
 }
+fn digits(items: &[Item]) -> bool {
+    items.iter().any(|i| i.text.chars().any(|c| c.is_ascii_digit()))
+}
+/// The distance between words and how many there are, when all are the same.
+fn even_gaps(items: &[Item], size: f64) -> Option<(f64, usize)> {
+    let (mut low, mut high, mut n) = (f64::MAX, 0.0f64, 0);
+    let mut end = items.first()?.x;
+    for i in items.iter().filter(|i| !i.space()) {
+        let gap = i.x - end;
+        if gap > 0.15 * size {
+            (low, high, n) = (low.min(gap), high.max(gap), n + 1);
+        }
+        end = i.x + i.advance;
+    }
+    (n > 0 && high - low < 0.02 * size).then_some((high, n))
+}
 /// A word split over two rows keeps its hyphen and gains no space.
 pub fn joins_without_space(r: &Row) -> bool {
     let n = r.items.len();
@@ -347,6 +366,20 @@ fn rows(c: &Contents) -> Vec<Open> {
             let near = if raised { 0.35 * r.size } else { 0.9 * big };
             let clip = c.shows[r.shows[0]].at.clip;
             let near = if clip != s.at.clip { near.min(0.6 * big) } else { near };
+            // A justified line has the same wide space everywhere, also where its font changes.
+            let end = r
+                .items
+                .iter()
+                .rev()
+                .find(|i| !i.space())
+                .map_or(r.right(), |i| i.x + i.advance);
+            let same = |g: Option<(f64, usize)>| g.is_some_and(|g| (g.0 - (x0 - end)).abs() < 0.02 * big);
+            let even = level
+                && x0 - end < 4.0 * big
+                && (same(even_gaps(&p.items, big)) || same(even_gaps(&r.items, big)))
+                && !digits(&p.items)
+                && !digits(&r.items);
+            let near = if even { 4.0 * big } else { near };
             let after = (-0.35 * small..near).contains(&(x0 - r.right()));
             let before = level && (-0.1 * small..near).contains(&(r.left() - x1));
             if !after && !before {

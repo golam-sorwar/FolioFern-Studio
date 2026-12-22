@@ -307,6 +307,7 @@ pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
         may_edit: true,
         was_encrypted: false,
         recovered: false,
+        repacked: false,
     };
     let pages: Vec<ObjectId> = doc.d.get_pages().into_values().collect();
     let at = note.place.map_or(0, |p| p.0);

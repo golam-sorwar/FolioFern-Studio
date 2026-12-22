@@ -130,6 +130,7 @@ async function replace() {
         <summary>When the new text is longer</summary>
         <select v-model="fit" class="input" aria-label="When the new text is longer">
           <option value="wrap">Continue on a new line</option>
+          <option value="hyphenate">Continue on a new line and split long words</option>
           <option value="extend">Make the box wider</option>
           <option value="tighten">Tighten the letters slightly</option>
           <option value="shrink">Make the text smaller</option>

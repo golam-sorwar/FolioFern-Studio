@@ -15,6 +15,8 @@ pub struct Doc {
     pub was_encrypted: bool,
     /// The cross-reference table had to be rebuilt.
     pub recovered: bool,
+    /// Held data in a new packing that few programs know, and was given the usual one.
+    pub repacked: bool,
 }
 
 pub fn err(e: lopdf::Error) -> FfError {
@@ -130,10 +132,12 @@ impl Doc {
             may_edit,
             was_encrypted,
             recovered,
+            repacked: false,
         };
         if doc.d.catalog().is_err() {
             return Err(FfError::damaged("the document catalogue is missing"));
         }
+        doc.repack();
         doc.normalise()?;
         Ok(doc)
     }
@@ -156,6 +160,7 @@ impl Doc {
             may_edit: true,
             was_encrypted: false,
             recovered: false,
+            repacked: false,
         }
     }
 
@@ -222,6 +227,24 @@ impl Doc {
     }
 
     /// Flattens the page tree and copies inherited attributes onto each page, so later code sees one shape.
+    /// Brotli came to the format late; the page renderer and most readers show nothing for it.
+    fn repack(&mut self) {
+        for o in self.d.objects.values_mut() {
+            let Object::Stream(s) = o else { continue };
+            let new = s.filters().is_ok_and(|f| f.contains(&&b"BrotliDecode"[..]));
+            if !new {
+                continue;
+            }
+            // Further packings, such as a photograph's own, are beyond this and stay as they are.
+            if let Ok(plain) = s.decompressed_content_with_limit(STREAM_LIMIT) {
+                s.dict.remove(b"DecodeParms");
+                s.dict.remove(b"Filter");
+                s.set_content(plain);
+                let _ = s.compress();
+                self.repacked = true;
+            }
+        }
+    }
     fn normalise(&mut self) -> Result<()> {
         let root = self
             .catalog()?
@@ -457,6 +480,7 @@ impl Doc {
             may_edit: self.may_edit,
             was_encrypted: self.was_encrypted,
             recovered: self.recovered,
+            repacked: self.repacked,
         }
     }
 

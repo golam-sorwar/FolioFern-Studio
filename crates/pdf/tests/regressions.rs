@@ -371,3 +371,47 @@ fn odd_numbers_and_empty_ranges_are_handled() {
         assert!(l.iter().flatten().all(|l| l.len() < 200));
     }
 }
+
+/// The newest packing for streams, which the page renderer does not know.
+#[test]
+fn brotli_streams_are_unpacked_on_opening() {
+    use lopdf::{Dictionary, Object, Stream};
+    let name = |n: &str| Object::Name(n.as_bytes().to_vec());
+    let mut d = Doc::blank();
+    let p = ff_pdf::pages::blank_page(&mut d, 300.0, 150.0, None).unwrap();
+    d.set_pages(&[p]).unwrap();
+    let font = Dictionary::from_iter([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Helvetica")),
+    ]);
+    let packed = vec![
+        139, 20, 128, 66, 84, 32, 47, 70, 49, 32, 52, 48, 32, 84, 102, 32, 51, 48, 32, 54, 48, 32, 84, 100, 32, 40, 78,
+        101, 119, 108, 121, 32, 112, 97, 99, 107, 101, 100, 41, 32, 84, 106, 32, 69, 84, 3,
+    ];
+    let c = d.d.add_object(Stream::new(
+        Dictionary::from_iter([("Filter", name("BrotliDecode"))]),
+        packed,
+    ));
+    let page = d.d.get_object_mut(p).unwrap().as_dict_mut().unwrap();
+    page.set("Contents", c);
+    let fonts = Dictionary::from_iter([("F1", Object::Dictionary(font))]);
+    page.set(
+        "Resources",
+        Dictionary::from_iter([("Font", Object::Dictionary(fonts))]),
+    );
+    let mut raw = vec![];
+    d.d.save_to(&mut raw).unwrap();
+    assert!(String::from_utf8_lossy(&raw).contains("BrotliDecode"));
+    let mut d = Doc::open(&raw, None).unwrap();
+    assert!(d.repacked);
+    let plain = d.save().unwrap();
+    assert!(!String::from_utf8_lossy(&plain).contains("BrotliDecode"));
+    let page = Pdfium::get()
+        .unwrap()
+        .open(plain, None)
+        .unwrap()
+        .render(0, 72.0)
+        .unwrap();
+    assert!(page.pixels().any(|p| p.0[0] < 100), "the text shows");
+}

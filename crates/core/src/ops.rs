@@ -126,6 +126,7 @@ choice!(Script {
 // What to do with text that has become too long for its place.
 choice!(TextFit {
     Wrap,
+    Hyphenate,
     Extend,
     Tighten,
     Shrink

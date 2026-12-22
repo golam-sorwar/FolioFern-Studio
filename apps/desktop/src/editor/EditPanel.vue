@@ -283,6 +283,7 @@ const run = computed(() => {
           @change="text.shape({ fit: ($event.target as HTMLSelectElement).value as TextFit })"
         >
           <option value="wrap">Continue on a new line</option>
+          <option value="hyphenate">Continue on a new line and split long words</option>
           <option value="extend">Make the box wider</option>
           <option value="tighten">Tighten the letters slightly</option>
           <option value="shrink">Make the text smaller</option>

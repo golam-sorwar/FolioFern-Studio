@@ -68,7 +68,7 @@ impl PdfDoc {
         let mut d = pipeline_open(&input, &bytes)?;
         let found = std::mem::take(&mut d.warnings);
         // An encrypted file is decrypted once here; PDFium then renders the plain working copy.
-        let source = Arc::new(if d.was_encrypted || d.recovered {
+        let source = Arc::new(if d.was_encrypted || d.recovered || d.repacked {
             d.save()?
         } else {
             bytes

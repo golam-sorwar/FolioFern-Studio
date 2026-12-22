@@ -702,6 +702,128 @@ impl Editor<'_> {
     }
 }
 
+/// The language a document says it is written in, or English.
+fn language(doc: &Doc) -> hypher::Lang {
+    let said = doc
+        .d
+        .catalog()
+        .ok()
+        .and_then(|c| doc.key(c, "Lang"))
+        .and_then(|l| l.as_str().ok().map(<[u8]>::to_ascii_lowercase));
+    said.filter(|l| l.len() > 1)
+        .and_then(|l| hypher::Lang::from_iso([l[0], l[1]]))
+        .unwrap_or(hypher::Lang::English)
+}
+/// Character counts after which a word may be split.
+fn splits(word: &str, lang: hypher::Lang) -> Vec<usize> {
+    let mut at = 0;
+    let mut v: Vec<usize> = hypher::hyphenate(word, lang)
+        .map(|s| {
+            at += s.chars().count();
+            at
+        })
+        .collect();
+    v.pop();
+    v
+}
+
+impl Editor<'_> {
+    /// Hyphens at the end of a row that only split a word there are taken out of sight, to be set again where needed.
+    fn forget_hyphens(&self, g: &mut [Glyph], lang: hypher::Lang, keep: bool) {
+        // Rows before the first change stay as they are.
+        let mut r = 0;
+        let mut at = 0;
+        while let Some(e) = self.repeats(g, at, r).filter(|_| keep) {
+            (r, at) = (r + 1, e + g[e..].iter().take_while(|x| x.space()).count());
+        }
+        for k in at + 1..g.len().saturating_sub(1) {
+            let last = g[k]
+                .from
+                .is_some_and(|(r, i)| i + 1 == self.b.rows[r].items.len() && r + 1 < self.b.rows.len());
+            if g[k].text != "-" || !last {
+                continue;
+            }
+            let letters = |x: &&Glyph| x.text.chars().all(char::is_alphabetic) && !x.text.is_empty();
+            let head: Vec<&str> = g[..k]
+                .iter()
+                .rev()
+                .take_while(letters)
+                .map(|x| x.text.as_str())
+                .collect();
+            let head: String = head.into_iter().rev().collect();
+            let tail: String = g[k + 1..].iter().take_while(letters).map(|x| x.text.as_str()).collect();
+            if splits(&format!("{head}{tail}"), lang).contains(&head.chars().count()) {
+                (g[k].ink, g[k].advance, g[k].from) = (Ink::None, 0.0, None);
+            }
+        }
+    }
+    /// Splits the word after line `r` when a part of it fits on that line.
+    fn split(&mut self, doc: &Doc, g: &mut Vec<Glyph>, lines: &[Line], r: usize, edges: (f64, f64, f64)) -> bool {
+        let (l, next) = (&lines[r], &lines[r + 1]);
+        let (left, right, indent) = edges;
+        let from = next.glyphs.start;
+        let ended = |l: &Line| l.glyphs.end > 0 && g[l.glyphs.end - 1].text.is_empty();
+        // Never three split words in a row, and nothing where a break was typed.
+        let ladder = r > 0 && ended(l) && ended(&lines[r - 1]);
+        if l.kept.is_some() || ladder || from == 0 || !g[from - 1].space() {
+            return false;
+        }
+        let used: f64 = l.glyphs.clone().map(|k| g[k].advance).sum::<f64>() + g[from - 1].advance;
+        let room = right - left - if r == 0 { indent } else { 0.0 } - used;
+        let to = (from..g.len())
+            .find(|k| g[*k].space() || g[*k].text == "\n")
+            .unwrap_or(g.len());
+        // Half a word makes a poor last line.
+        if to == g.len() || g[to].text == "\n" {
+            return false;
+        }
+        let letters = |x: &Glyph| x.text.chars().any(char::is_alphabetic) || x.text.is_empty();
+        let Some(a) = (from..to).find(|k| letters(&g[*k])) else {
+            return false;
+        };
+        let z = (a..to).find(|k| !letters(&g[*k]) && g[*k].advance > 0.0).unwrap_or(to);
+        let word: String = g[a..z]
+            .iter()
+            .filter(|x| x.advance > 0.0)
+            .map(|x| x.text.as_str())
+            .collect();
+        let points = splits(&word, language(doc));
+        if points.is_empty() {
+            return false;
+        }
+        let mut dash = [Cell {
+            text: "-".into(),
+            look: g[a].look,
+            from: None,
+            face: None,
+            at: 0,
+            code: None,
+            unshaped: false,
+        }];
+        // Without a hyphen in the font the word stays whole.
+        if self.choose(doc, &mut dash, false).is_err() {
+            return false;
+        }
+        let Some(mut dash) = self.glyphs(&dash, false).ok().and_then(|mut v| v.pop()) else {
+            return false;
+        };
+        let (mut pen, mut count, mut best) = (g[from..a].iter().map(|x| x.advance).sum::<f64>(), 0, None);
+        for k in a..z {
+            if points.contains(&count) && pen + dash.advance <= room {
+                best = Some(k);
+            }
+            if g[k].advance > 0.0 {
+                count += g[k].text.chars().count();
+            }
+            pen += g[k].advance;
+        }
+        let Some(k) = best else { return false };
+        (dash.text, dash.at) = (String::new(), g[k].at);
+        g.insert(k, dash);
+        true
+    }
+}
+
 impl Editor<'_> {
     /// Finds the right shape for letters that join, among those the page already uses.
     fn join(&self, all: &[Block], cells: &mut [Cell]) {
@@ -939,7 +1061,7 @@ fn lay_out(
                 if let (Some(c), Some((q, 0))) = (chance, g[i].from) {
                     let word = g[i..]
                         .iter()
-                        .take_while(|x| !x.space() && x.text != "\n")
+                        .take_while(|x| !x.space() && x.text != "\n" && !x.text.is_empty())
                         .map(|x| x.advance)
                         .sum::<f64>();
                     let had = b.right - left - if r == 0 { indent } else { 0.0 };
@@ -961,7 +1083,9 @@ fn lay_out(
                     if align == TextAlign::Justify && squeezes {
                         give += w / 3.0;
                     }
-                } else if (g[i].text == "-" || g[i].text == "\u{AD}" || ideograph(&g[i].text))
+                } else if g[i].text.is_empty() {
+                    chance = Some(i + 1);
+                } else if (g[i].text == "-" && w > 0.0 || g[i].text == "\u{AD}" || ideograph(&g[i].text))
                     && i > start
                     && i + 1 < g.len()
                     && !g[i - 1].space()
@@ -1642,7 +1766,19 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         };
         right = if single { far.max(right) } else { col.right.max(right) };
     }
+    if q.fit == TextFit::Hyphenate {
+        ed.forget_hyphens(&mut g, language(doc), keep);
+    }
     let mut lines = lay_out(&ed, &g, align, left, right, indent, top, leading, keep);
+    if q.fit == TextFit::Hyphenate {
+        let mut r = 0;
+        while r + 1 < lines.len() && r < 500 {
+            if ed.split(doc, &mut g, &lines, r, (left, right, indent)) {
+                lines = lay_out(&ed, &g, align, left, right, indent, top, leading, keep);
+            }
+            r += 1;
+        }
+    }
     if matches!(q.fit, TextFit::Tighten | TextFit::Shrink) && lines.len() > b.rows.len() {
         // The least change that brings the text back to the lines it had.
         let most = if q.fit == TextFit::Shrink { 0.5 } else { 0.05 };
@@ -1821,7 +1957,9 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     let old_bottom = b.rows[b.rows.len() - 1].y;
     let grown = old_bottom - lines.last().map_or(old_bottom, |l| l.y);
     let mut follow = None;
-    if q.push && !moved && grown > 0.01 {
+    // A box made narrower or wider in its place makes room as well; one that went elsewhere does not.
+    let same_place = (top - b.rows[0].y).abs() < 0.05;
+    if q.push && same_place && grown > 0.01 {
         follow = crate::object::make_room(&c, &all, q.block, &geo, grown);
     }
     let mut clash = false;

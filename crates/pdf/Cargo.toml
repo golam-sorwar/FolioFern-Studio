@@ -10,6 +10,7 @@ ff-imaging = { path = "../imaging" }
 image.workspace = true
 lopdf = { version = "0.48", default-features = false, features = ["rayon"] }
 libloading = "0.8"
+hypher = "0.1"
 rustybuzz = "0.20"
 unicode-normalization = "0.1"
 subsetter = "0.2"

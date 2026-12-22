@@ -653,3 +653,59 @@ fn replacing_reaches_across_lines() {
         assert_eq!(plain(&mut d), was.replace("offer first coffee", "offer coffee"), "{n}");
     }
 }
+
+/// Long words are split where the language allows it, and joined again when the lines change.
+#[test]
+fn long_words_are_split_on_request() {
+    let mut d = made("browser");
+    let b = block(&d, "Second paragraph");
+    let narrow = Area {
+        w: b.area.w * 0.45,
+        ..b.area
+    };
+    let text = b
+        .text
+        .replace("rainfall", "meteorological international documentation considerations");
+    let ask = Ask {
+        area: Some(narrow),
+        fit: TextFit::Hyphenate,
+        ..PLAIN
+    };
+    write(&mut d, &b, &text, &ask).unwrap();
+    let split = block(&d, "Second paragraph");
+    let hyphens = split.text.matches('-').count();
+    assert!(
+        hyphens > 0 && split.text.replace('-', "") == text.replace('-', ""),
+        "{}",
+        split.text
+    );
+    let whole = {
+        let mut d = made("browser");
+        write(
+            &mut d,
+            &b,
+            &text,
+            &Ask {
+                fit: TextFit::Wrap,
+                ..ask
+            },
+        )
+        .unwrap();
+        block(&d, "Second paragraph")
+    };
+    assert_eq!(whole.text, text);
+    assert!(split.lines <= whole.lines);
+    assert!(split.area.w <= narrow.w + 0.5);
+    // Wider again: the hyphens go with the splits they were made for.
+    let wide = Ask {
+        area: Some(Area {
+            w: b.area.w,
+            ..split.area
+        }),
+        ..ask
+    };
+    write(&mut d, &split, &split.text, &wide).unwrap();
+    let again = block(&d, "Second paragraph");
+    assert_eq!(again.text.replace('-', ""), text.replace('-', ""));
+    assert!(again.text.matches('-').count() < hyphens, "{}", again.text);
+}
