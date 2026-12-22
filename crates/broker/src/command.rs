@@ -1,27 +1,12 @@
 //! The complete interface surface. Every request is one of these typed values.
 use crate::{SavedRecipe, Settings, WatchRule};
 use ff_core::{
+    ready::{Needs, Source},
     recipe::{Conflict, Recipe},
     *,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-#[derive(Debug, Clone, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct NameWish {
-    pub handle: String,
-    /// Expected size of the result, if known.
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-}
-/// What a result would be called. No name means that it would not be saved.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[ts(export)]
-pub struct NamePlan {
-    pub wanted: String,
-    pub name: Option<String>,
-}
 
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(
@@ -66,6 +51,15 @@ pub enum Command {
     Close {
         session: String,
     },
+    /// Documents with changes that an unexpected end has left unsaved.
+    Unsaved,
+    /// Opens such a document again, with its changes.
+    Recover {
+        id: String,
+    },
+    ForgetUnsaved {
+        id: String,
+    },
     Edit {
         session: String,
         op: Operation,
@@ -94,6 +88,22 @@ pub enum Command {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         draft: bool,
+        /// Shows the page as it was when the document was opened.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        before: bool,
+    },
+    /// Reads the words of a scanned page as it looks now, after every edit.
+    ReadScan {
+        session: String,
+        page: usize,
+        languages: Vec<String>,
+    },
+    /// Describes several paragraphs as one text that flows from each to the next.
+    Linked {
+        session: String,
+        page: usize,
+        blocks: Vec<usize>,
     },
     /// Lays out a paragraph that is still being typed. Without a change the typing has ended.
     Draft {
@@ -108,6 +118,11 @@ pub enum Command {
         #[serde(default)]
         whole_word: bool,
     },
+    /// Tells what a find and replace would do to each match, without changing anything.
+    Replacements {
+        session: String,
+        op: Operation,
+    },
     Preview {
         session: String,
         steps: Vec<Operation>,
@@ -116,27 +131,118 @@ pub enum Command {
         #[serde(default)]
         extras: Vec<String>,
     },
-    /// The names a batch would give its results, before anything is made.
-    Names {
-        files: Vec<NameWish>,
-        pattern: String,
-        ext: String,
-        /// The folder to look in for names already taken.
-        grant: Option<String>,
-        #[serde(default)]
-        conflict: Conflict,
-    },
     FindPage {
         session: String,
     },
     Fonts,
+    /// Asks for a font file and keeps a copy for this application only. Gives the names in it, or nothing.
+    AddFont,
+    /// File names of the fonts that were added.
+    AddedFonts,
+    RemoveFont {
+        name: String,
+    },
     Compare {
         left: String,
         right: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        options: CompareOptions,
+    },
+    /// Comments, fonts, layers and other facts about an open document.
+    Details {
+        session: String,
+        what: DetailKind,
+    },
+    /// The files splitting would make, before anything is written.
+    SplitPlan {
+        handle: String,
+        rule: SplitBy,
+    },
+    /// Printers that take a finished PDF as it is. None where only the system dialog can print.
+    Printers,
+    /// Sends a finished PDF to a printer without turning it into pictures.
+    PrintFile {
+        handle: String,
+        printer: String,
+        copies: u32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        sides: Sides,
     },
     /// Observations and signatures of a file or open session.
     Check {
         handle: String,
+    },
+    /// Gives up a check that is running or waiting.
+    CancelCheck {
+        handle: String,
+    },
+    /// Names the results of a request would get. Nothing is read or written.
+    Forecast {
+        request: JobRequest,
+    },
+    /// Names of results that already exist in a folder.
+    Taken {
+        handles: Vec<String>,
+        grant: String,
+    },
+    /// Steps that meet requirements, and what stands in the way. Reads no files.
+    PlanNeeds {
+        needs: Needs,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        sources: Vec<Source>,
+    },
+    /// Compares a result, saved or not, with what was asked for.
+    Verify {
+        handle: String,
+        needs: Needs,
+    },
+    /// Known recognition models, and which of them are on this computer.
+    Languages,
+    /// Asks for model files, or for a folder that holds them, and keeps a copy of each that works.
+    AddLanguages {
+        #[serde(default)]
+        folder: bool,
+    },
+    RemoveLanguage {
+        id: String,
+        tier: Tier,
+    },
+    /// Compares every model with its published digest and tries it.
+    CheckLanguages,
+    /// Words of one page, for review.
+    /// Finds the tables that an export would write, or reads those that were marked.
+    Tables {
+        handle: String,
+        #[serde(default)]
+        options: TableOptions,
+    },
+    Scanners,
+    ScannerAbilities {
+        device: String,
+    },
+    /// Scans until the paper ends. Each page arrives as an event.
+    Scan {
+        order: ScanOrder,
+    },
+    CancelScan,
+    Recognise {
+        handle: String,
+        page: usize,
+        languages: Vec<String>,
+        #[serde(default)]
+        profile: OcrProfile,
+        #[serde(default)]
+        detect: bool,
+        turn: Option<u16>,
+    },
+    /// Installed languages that read a sample of the page best.
+    GuessLanguage {
+        handle: String,
+        page: usize,
+        prefer: Vec<String>,
     },
     /// Writes the edited document to an exact file grant.
     SaveSession {
@@ -155,6 +261,10 @@ pub enum Command {
     Cancel {
         job: String,
         item: Option<usize>,
+    },
+    Prioritize {
+        job: String,
+        first: bool,
     },
     Pause {
         job: String,
@@ -185,6 +295,8 @@ pub enum Command {
     RevealOutput {
         handle: String,
     },
+    /// Opens the author's website in the default browser. There is deliberately no address to pass.
+    OpenWebsite,
     /// Makes a result available as an input, for comparison or further work.
     UseOutput {
         handle: String,
@@ -224,6 +336,21 @@ pub enum Command {
     ReleaseMemory,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum Sides {
+    #[default]
+    One,
+    LongEdge,
+    ShortEdge,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct Printer {
+    pub name: String,
+    pub usual: bool,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export)]
 pub struct Saved {
@@ -245,6 +372,7 @@ pub enum Event {
     Job(JobEvent),
     Opened(Vec<OpenedFile>),
     SettingsChanged(Settings),
+    Scanned { file: Box<OpenedFile>, blank: bool },
 }
 
 /// A folder or file the user chose in a dialog.

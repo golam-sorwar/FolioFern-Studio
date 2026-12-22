@@ -5,6 +5,9 @@ use std::ffi::{c_char, c_double, c_int, c_uint, c_ulong, c_void, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+/// The most memory one drawn page may take, which allows A4 at more than 2000 DPI.
+const PIXELS_MIB: u64 = 1536;
+
 type P = *mut c_void;
 macro_rules! api {
     ($($n:ident($($a:ty),*) $(-> $r:ty)?;)*) => {
@@ -226,7 +229,10 @@ impl View {
     }
     /// Full rights are reported as every permission bit set; the two lowest bits are reserved.
     pub fn owner(&self) -> bool {
-        unsafe { (self.api().FPDF_GetDocPermissions)(self.h) as u32 | 3 == u32::MAX }
+        // PDFium exposes a 32-bit mask through C unsigned long, whose width varies by ABI.
+        const RIGHTS: c_ulong = 0xffff_fffc;
+        let permissions = unsafe { (self.api().FPDF_GetDocPermissions)(self.h) };
+        permissions & RIGHTS == RIGHTS
     }
     pub fn size(&self, i: usize) -> Result<(f32, f32)> {
         let a = self.api();
@@ -254,8 +260,17 @@ impl View {
         }
         let (pw, ph) = unsafe { ((a.FPDF_GetPageWidthF)(p.h), (a.FPDF_GetPageHeightF)(p.h)) };
         let (fw, fh) = ((pw * scale).round().max(1.0), (ph * scale).round().max(1.0));
-        if !(fw < 1e6 && fh < 1e6) || w == 0 || h == 0 || w > 16384 || h > 16384 {
-            return Err(FfError::invalid("the requested view is too large"));
+        if !(fw < 1e6 && fh < 1e6) || w == 0 || h == 0 || w > 1 << 20 || h > 1 << 20 {
+            return Err(FfError::invalid(
+                "the page would be more than a million pixels wide or high",
+            ));
+        }
+        let need = (w as u64 * h as u64 * 4) >> 20;
+        if need > PIXELS_MIB {
+            return Err(FfError::MemoryBudget {
+                needed_mib: need,
+                budget_mib: PIXELS_MIB,
+            });
         }
         let mut buf = vec![0u8; w as usize * h as usize * 4];
         unsafe {
@@ -288,6 +303,29 @@ impl View {
         buf.chunks_exact_mut(4).for_each(|p| p[3] = 255);
         image::RgbaImage::from_raw(w, h, buf).ok_or_else(|| FfError::invalid("the requested view is too large"))
     }
+    /// Decode an isolated, unmasked image on transparent paper. A failed
+    /// decoder paints nothing, which must never become a valid white image.
+    pub(crate) fn opaque_image(&self, w: u32, h: u32) -> Result<Option<image::DynamicImage>> {
+        ff_imaging::decode::check_budget(w, h, 4, 3)?;
+        let a = self.api();
+        let p = self.page(&a, 0)?;
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
+        // SAFETY: the budget check bounds the stride and dimensions. PDFium
+        // borrows the entire BGRA buffer until Destroy. Flag 0x10 returns RGBA.
+        unsafe {
+            let b = (a.FPDFBitmap_CreateEx)(w as c_int, h as c_int, 4, buf.as_mut_ptr().cast(), w as c_int * 4);
+            if b.is_null() {
+                return Ok(None);
+            }
+            (a.FPDF_RenderPageBitmap)(b, p.h, 0, 0, w as c_int, h as c_int, 0, 0x10);
+            (a.FPDFBitmap_Destroy)(b);
+        }
+        if buf.chunks_exact(4).any(|p| p[3] != 255) {
+            return Ok(None);
+        }
+        Ok(image::RgbaImage::from_raw(w, h, buf).map(image::DynamicImage::ImageRgba8))
+    }
+
     pub fn render(&self, i: usize, dpi: f32) -> Result<image::RgbaImage> {
         let (w, h) = self.size(i)?;
         let s = dpi / 72.0;
@@ -324,7 +362,25 @@ impl View {
                 (dx as f32 / K, dy as f32 / K)
             };
             for n in 0..(a.FPDFText_CountChars)(t).max(0) {
-                let c = char::from_u32((a.FPDFText_GetUnicode)(t, n)).unwrap_or('\u{FFFD}');
+                let unit = (a.FPDFText_GetUnicode)(t, n);
+                // Rare characters arrive as two halves.
+                let c = match unit {
+                    0xDC00..=0xDFFF if n > 0 => {
+                        let high = (a.FPDFText_GetUnicode)(t, n - 1);
+                        if (0xD800..0xDC00).contains(&high) {
+                            continue;
+                        }
+                        None
+                    }
+                    0xD800..0xDC00 => {
+                        let low = (a.FPDFText_GetUnicode)(t, n + 1);
+                        char::decode_utf16([unit as u16, low as u16])
+                            .next()
+                            .and_then(|c| c.ok())
+                    }
+                    u => char::from_u32(u),
+                }
+                .unwrap_or('\u{FFFD}');
                 // left, top, right, bottom in page space
                 let mut r = [0f32; 4];
                 (a.FPDFText_GetLooseCharBox)(t, n, &mut r);
@@ -436,7 +492,12 @@ impl PageText {
                     }
                     let a = self.chars[*k].1;
                     match areas.last_mut() {
-                        Some(l) if (l.y - a.y).abs() < l.h * 0.6 && a.x >= l.x - 1.0 => *l = union(l, &a),
+                        // Text from right to left continues on the other side.
+                        Some(l)
+                            if (l.y - a.y).abs() < l.h * 0.6 && (a.x >= l.x - 1.0 || (l.x - a.right()).abs() < l.h) =>
+                        {
+                            *l = union(l, &a)
+                        }
                         _ => areas.push(a),
                     }
                 }

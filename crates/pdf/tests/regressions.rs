@@ -371,3 +371,194 @@ fn odd_numbers_and_empty_ranges_are_handled() {
         assert!(l.iter().flatten().all(|l| l.len() < 200));
     }
 }
+
+/// The newest packing for streams, which the page renderer does not know.
+#[test]
+fn brotli_streams_are_unpacked_on_opening() {
+    use lopdf::{Dictionary, Object, Stream};
+    let name = |n: &str| Object::Name(n.as_bytes().to_vec());
+    let mut d = Doc::blank();
+    let p = ff_pdf::pages::blank_page(&mut d, 300.0, 150.0, None).unwrap();
+    d.set_pages(&[p]).unwrap();
+    let font = Dictionary::from_iter([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Helvetica")),
+    ]);
+    let packed = vec![
+        139, 20, 128, 66, 84, 32, 47, 70, 49, 32, 52, 48, 32, 84, 102, 32, 51, 48, 32, 54, 48, 32, 84, 100, 32, 40, 78,
+        101, 119, 108, 121, 32, 112, 97, 99, 107, 101, 100, 41, 32, 84, 106, 32, 69, 84, 3,
+    ];
+    let c = d.d.add_object(Stream::new(
+        Dictionary::from_iter([("Filter", name("BrotliDecode"))]),
+        packed,
+    ));
+    let page = d.d.get_object_mut(p).unwrap().as_dict_mut().unwrap();
+    page.set("Contents", c);
+    let fonts = Dictionary::from_iter([("F1", Object::Dictionary(font))]);
+    page.set(
+        "Resources",
+        Dictionary::from_iter([("Font", Object::Dictionary(fonts))]),
+    );
+    let mut raw = vec![];
+    d.d.save_to(&mut raw).unwrap();
+    assert!(String::from_utf8_lossy(&raw).contains("BrotliDecode"));
+    let mut d = Doc::open(&raw, None).unwrap();
+    assert!(d.repacked);
+    let plain = d.save().unwrap();
+    assert!(!String::from_utf8_lossy(&plain).contains("BrotliDecode"));
+    let page = Pdfium::get()
+        .unwrap()
+        .open(plain, None)
+        .unwrap()
+        .render(0, 72.0)
+        .unwrap();
+    assert!(page.pixels().any(|p| p.0[0] < 100), "the text shows");
+}
+
+#[test]
+fn compression_respects_decode_arrays_and_target_controls() {
+    // Inversion is applied to samples once, identity is a no-op. Both must be eligible.
+    for values in [[1, 0], [0, 1]] {
+        let decode = Object::Array(values.into_iter().map(Object::from).collect());
+        let mut d = scan(name("DeviceGray"), Some(("Decode", decode)));
+        let src = d.save().unwrap();
+        // With a limit these values are the lowest accepted, so it is left out here to have them used as given.
+        let (out, _) = compress::compress(&src, Preset::Screen, None, Some(72.0), Some(45), &|| false).unwrap();
+        let doc = Doc::open(&out, None).unwrap();
+        let image = doc
+            .d
+            .objects
+            .values()
+            .find_map(|v| v.as_stream().ok().filter(|s| s.dict.has(b"Width")))
+            .unwrap();
+        assert!(image.dict.get(b"Width").unwrap().as_i64().unwrap() <= 200);
+        assert!(!image.dict.has(b"Decode"));
+        for x in [60.0, 170.0] {
+            let a = area(x, 110.0, 60.0, 180.0);
+            assert!((ink(&src, 0, a) - ink(&out, 0, a)).abs() < 0.1);
+        }
+    }
+}
+
+#[test]
+fn compression_scales_packed_gray_and_rejects_malformed_samples() {
+    let d = Doc::blank();
+    let mut image = Stream::new(
+        dict([
+            ("Width", 3.into()),
+            ("Height", 1.into()),
+            ("BitsPerComponent", 2.into()),
+            ("ColorSpace", name("DeviceGray")),
+            ("Decode", Object::Array(vec![1.into(), 0.into()])),
+        ]),
+        vec![0b00_01_11_00],
+    );
+    let gray = images::pixels(&d, &image).unwrap().unwrap().to_luma8();
+    assert_eq!(gray.as_raw(), &[255, 170, 0]);
+    image.dict.set("BitsPerComponent", 3);
+    image.dict.set("Width", 4);
+    image.content = vec![0xff; 2];
+    assert!(images::pixels(&d, &image).unwrap().is_none());
+    image.dict.set("BitsPerComponent", 2);
+    image.dict.set("Decode", Object::Array(vec![1.into()]));
+    assert!(images::pixels(&d, &image).unwrap().is_none());
+}
+
+fn image_sheet(space: &str, bits: i64, filter: Option<&str>, width: u32, height: u32, data: Vec<u8>) -> Vec<u8> {
+    let mut d = blank(1);
+    let mut image = dict([
+        ("Type", name("XObject")),
+        ("Subtype", name("Image")),
+        ("ColorSpace", name(space)),
+        ("Width", width.into()),
+        ("Height", height.into()),
+        ("BitsPerComponent", bits.into()),
+    ]);
+    if let Some(f) = filter {
+        image.set("Filter", name(f));
+    }
+    let id = d.d.add_object(Stream::new(image, data).with_compression(false));
+    let page = d.page(0).unwrap();
+    let key = d.add_resource(page, "XObject", "S", id.into()).unwrap();
+    d.set_page_content(page, format!("q 128 0 0 128 0 0 cm /{key} Do Q").into_bytes())
+        .unwrap();
+    d.save().unwrap()
+}
+
+#[test]
+fn compression_opaque_jpx_and_device_cmyk_reopen_in_pdfium() {
+    // Synthetic lossless JP2, RGB(x*2, y*2, x*y % 251), 128 x 128.
+    let jpx = include_bytes!("made/gradient.jp2");
+    let cmyk: Vec<u8> = (0..128)
+        .flat_map(|y| (0..128).flat_map(move |x| [(x * 2) as u8, (y * 2) as u8, 0, 20]))
+        .collect();
+    for src in [
+        image_sheet("DeviceRGB", 8, Some("JPXDecode"), 128, 128, jpx.to_vec()),
+        image_sheet("DeviceCMYK", 8, None, 128, 128, cmyk),
+    ] {
+        let (out, w) = compress::compress(&src, Preset::Screen, None, None, None, &|| false).unwrap();
+        assert!(out.len() < src.len());
+        assert!(w.iter().any(|w| w.code == "converted-rgb"));
+        let before = view(&src).render(0, 72.).unwrap();
+        let after = view(&out).render(0, 72.).unwrap();
+        let mut delta = 0u64;
+        for y in 272..400 {
+            for x in 0..128 {
+                for (a, b) in before[(x, y)].0.iter().zip(after[(x, y)].0) {
+                    delta += a.abs_diff(b) as u64;
+                }
+            }
+        }
+        assert!(delta < 128 * 128 * 3 * 30, "colour drift {delta}");
+    }
+}
+
+#[test]
+fn compression_bitonal_odd_rows_are_lossless() {
+    let data: Vec<u8> = (0u32..127 * 128)
+        .map(|v| if (v * v) % 61 < 30 { 255 } else { 0 })
+        .collect();
+    let src = image_sheet("DeviceGray", 8, None, 127, 128, data);
+    let (out, _) = compress::compress(&src, Preset::Lossless, None, None, None, &|| false).unwrap();
+    assert!(out.len() < src.len());
+    let doc = Doc::open(&out, None).unwrap();
+    assert!(doc.d.objects.values().any(|v| v.as_stream().is_ok_and(|s| s
+        .dict
+        .get(b"BitsPerComponent")
+        .and_then(Object::as_i64)
+        .ok()
+        == Some(1))));
+    assert_eq!(
+        view(&src).render(0, 72.).unwrap().as_raw(),
+        view(&out).render(0, 72.).unwrap().as_raw()
+    );
+}
+
+#[test]
+fn compression_reconstruct_only_by_explicit_request() {
+    let mut doc = blank(1);
+    draw::add_text(
+        &mut doc,
+        0,
+        &area(30., 65., 230., 40.),
+        "Searchable text",
+        16.,
+        "#000000",
+        false,
+    )
+    .unwrap();
+    let src = doc.save().unwrap();
+    assert!(matches!(
+        compress::compress(&src, Preset::Smallest, Some(12), None, None, &|| false),
+        Err(FfError::SizeUnreachable { .. })
+    ));
+    let (out, warnings) = compress::compress(&src, Preset::Reconstruct, None, Some(120.), Some(80), &|| false).unwrap();
+    assert!(warnings.iter().any(|w| w.code == "reconstructed"));
+    assert!(view(&out).text(0).unwrap().plain().trim().is_empty());
+    assert!(ink(&out, 0, area(30., 65., 230., 40.)) > 0.005);
+    assert!(matches!(
+        compress::compress(&src, Preset::Reconstruct, None, None, None, &|| true),
+        Err(FfError::Cancelled)
+    ));
+}

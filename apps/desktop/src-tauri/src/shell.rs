@@ -49,6 +49,12 @@ impl Shell for Desktop {
     fn reveal(&self, p: &Path) -> std::io::Result<()> {
         self.0.opener().reveal_item_in_dir(p).map_err(std::io::Error::other)
     }
+    fn open_website(&self) -> std::io::Result<()> {
+        self.0
+            .opener()
+            .open_url(ff_broker::WEBSITE, None::<&str>)
+            .map_err(std::io::Error::other)
+    }
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> {
         let i = arboard::Clipboard::new().ok()?.get_image().ok()?;
         Some((

@@ -1,5 +1,6 @@
 //! Rewrites a paragraph: new words, looks and widths, with the document's own fonts wherever possible.
 use crate::{
+    bidi,
     block::{self, em, joins_without_space, turn, Block, Row, Rule},
     doc::Doc,
     edit::{apply, Patch},
@@ -15,6 +16,7 @@ use std::{collections::HashMap, rc::Rc};
 pub struct Request<'a> {
     pub page: usize,
     pub block: usize,
+    pub linked: &'a [usize],
     pub old: &'a str,
     pub text: &'a str,
     pub styles: &'a [TextStyle],
@@ -31,6 +33,7 @@ impl<'a> Request<'a> {
         let ff_core::Operation::EditText {
             page,
             block,
+            linked,
             old,
             text,
             styles,
@@ -47,6 +50,7 @@ impl<'a> Request<'a> {
         Some(Self {
             page: *page,
             block: *block,
+            linked,
             old,
             text,
             styles,
@@ -111,6 +115,10 @@ struct Cell {
     face: Option<Source>,
     /// First character in the new text.
     at: usize,
+    /// Code of the shape a joined letter needs, when the document already uses it.
+    code: Option<u32>,
+    /// The original font has no code for this shape.
+    unshaped: bool,
 }
 /// Where the glyphs of a cell come from.
 #[derive(Clone)]
@@ -166,7 +174,12 @@ struct Line {
     kept: Option<usize>,
     y: f64,
     x: Vec<f64>,
+    /// Left edges on the page, which differ from `x` in lines that are not simply read from the left.
+    real: Vec<f64>,
+    against: Vec<bool>,
     size: f64,
+    /// How wide the line may be.
+    room: f64,
 }
 
 fn stale() -> FfError {
@@ -352,7 +365,7 @@ impl Editor<'_> {
     }
 
     /// The same font, or the asked-for weight of it, from elsewhere in the document or from this computer.
-    fn exact(&mut self, doc: &Doc, l: &Look, text: &str) -> Option<Source> {
+    fn exact(&mut self, doc: &Doc, l: &Look, text: &str, joined: bool) -> Option<Source> {
         let (name, bold, italic) = self.wanted(l);
         let fam = font::family(&name);
         if self.known.is_none() {
@@ -376,6 +389,8 @@ impl Editor<'_> {
         let known = self.known.take().unwrap_or_default();
         let hit = known
             .iter()
+            // Which code holds which shape of a joined letter is not known for text elsewhere.
+            .filter(|_| !joined)
             .find(|(id, f)| {
                 font::family(&f.name) == fam
                     && f.style.bold == bold
@@ -393,7 +408,26 @@ impl Editor<'_> {
         if let Some(f) = self.faces.get(&key) {
             return f.map(Source::Face);
         }
-        let f = font::installed(&name, bold, italic, text).map(|f| self.fonts.install(f));
+        // The application carries some of the very fonts documents are set in.
+        let own = || {
+            let faces = self
+                .fonts
+                .faces(
+                    text,
+                    Face {
+                        bold,
+                        italic,
+                        ..Face::like(&name)
+                    },
+                )
+                .ok()?;
+            let f = *faces.first()?;
+            (faces.iter().all(|x| *x == f) && font::family(&self.fonts.name(f)) == fam).then_some(f)
+        };
+        let f = match own() {
+            Some(f) => Some(f),
+            None => font::installed(&name, bold, italic, text).map(|f| self.fonts.install(f)),
+        };
         self.faces.insert(key, f);
         f.map(Source::Face)
     }
@@ -412,18 +446,27 @@ impl Editor<'_> {
                 j += 1;
             }
             let l = self.looks[cells[i].look].clone();
-            let need: Vec<usize> = (i..j)
+            let mut need: Vec<usize> = (i..j)
                 .filter(|&k| {
                     let c = &cells[k];
-                    l.new_font() || c.from.is_none() && !c.text.chars().all(|ch| self.own(doc, &l, ch))
+                    l.new_font()
+                        || c.unshaped
+                        || c.from.is_none() && c.code.is_none() && !c.text.chars().all(|ch| self.own(doc, &l, ch))
                 })
                 .collect();
+            // Letters that join have to come from one font.
+            let joined = need
+                .iter()
+                .any(|k| bidi::is_joining(&cells[*k].text) || cells[*k].text.chars().any(bidi::is_mark));
+            if joined {
+                need = (i..j).collect();
+            }
             for c in cells[i..j].iter_mut() {
                 c.face = Some(Source::Own);
             }
             if !need.is_empty() {
                 let text: String = need.iter().map(|&k| cells[k].text.as_str()).collect();
-                if let Some(s) = self.exact(doc, &l, &text) {
+                if let Some(s) = self.exact(doc, &l, &text, joined) {
                     for k in need {
                         cells[k].face = Some(s.clone());
                     }
@@ -446,11 +489,32 @@ impl Editor<'_> {
                     };
                     let st = Face { bold, italic, ..base };
                     let word: String = cells[i..j].iter().map(|c| c.text.as_str()).collect();
-                    // Fails here, before anything is changed, when no font has a character.
-                    let faces = self.fonts.faces(&word, st)?;
+                    // A font with the same measurements, the bundled faces, then whatever this computer has.
+                    let others = font::covering(&text, st);
+                    let offers: Vec<String> = others.iter().map(|o| o.0.clone()).collect();
+                    let mut whole = true;
+                    let faces = match font::twin(&name, bold, italic, &word) {
+                        Some(f) => vec![self.fonts.install(f)],
+                        None => match self.fonts.faces(&word, st) {
+                            Ok(f) => f,
+                            // Fails here, before anything is changed, when no font has a character.
+                            Err(e) => {
+                                let all = font::covering(&word, st).into_iter().next();
+                                whole = all.is_some();
+                                let Some(o) = all.or(others.into_iter().next()) else {
+                                    return Err(e);
+                                };
+                                vec![self.fonts.install(o.1)]
+                            }
+                        },
+                    };
                     let used = self.fonts.name(faces[0]);
                     let mut at = 0;
-                    for c in cells[i..j].iter_mut() {
+                    for (k, c) in cells.iter_mut().enumerate().take(j).skip(i) {
+                        // A font with only the missing characters leaves the rest of the word alone.
+                        if !whole && !need.contains(&k) {
+                            continue;
+                        }
                         c.face = Some(Source::Face(faces[at.min(faces.len() - 1)]));
                         at += c.text.chars().count();
                     }
@@ -467,7 +531,7 @@ impl Editor<'_> {
                             font: name,
                             text,
                             used,
-                            offers: vec![],
+                            offers,
                         }),
                         None => {}
                     }
@@ -531,7 +595,7 @@ impl Editor<'_> {
             match c.face.clone().unwrap_or(Source::Own) {
                 Source::Own => {
                     let kept = c.from.map(|(r, k)| &self.b.rows[r].items[k]);
-                    match kept.and_then(|k| k.code) {
+                    match c.code.or(kept.and_then(|k| k.code)) {
                         Some(code) => put(c.text.clone(), Ink::Code { font: None, code }, wide(s.font.width(code))),
                         None => {
                             for ch in c.text.chars() {
@@ -643,7 +707,165 @@ impl Editor<'_> {
     }
 }
 
+/// The language a document says it is written in, or English.
+fn language(doc: &Doc) -> hypher::Lang {
+    let said = doc
+        .d
+        .catalog()
+        .ok()
+        .and_then(|c| doc.key(c, "Lang"))
+        .and_then(|l| l.as_str().ok().map(<[u8]>::to_ascii_lowercase));
+    said.filter(|l| l.len() > 1)
+        .and_then(|l| hypher::Lang::from_iso([l[0], l[1]]))
+        .unwrap_or(hypher::Lang::English)
+}
+/// Character counts after which a word may be split.
+fn splits(word: &str, lang: hypher::Lang) -> Vec<usize> {
+    let mut at = 0;
+    let mut v: Vec<usize> = hypher::hyphenate(word, lang)
+        .map(|s| {
+            at += s.chars().count();
+            at
+        })
+        .collect();
+    v.pop();
+    v
+}
+
 impl Editor<'_> {
+    /// Hyphens at the end of a row that only split a word there are taken out of sight, to be set again where needed.
+    fn forget_hyphens(&self, g: &mut [Glyph], lang: hypher::Lang, keep: bool) {
+        // Rows before the first change stay as they are.
+        let mut r = 0;
+        let mut at = 0;
+        while let Some(e) = self.repeats(g, at, r).filter(|_| keep) {
+            (r, at) = (r + 1, e + g[e..].iter().take_while(|x| x.space()).count());
+        }
+        for k in at + 1..g.len().saturating_sub(1) {
+            let last = g[k]
+                .from
+                .is_some_and(|(r, i)| i + 1 == self.b.rows[r].items.len() && r + 1 < self.b.rows.len());
+            if g[k].text != "-" || !last {
+                continue;
+            }
+            let letters = |x: &&Glyph| x.text.chars().all(char::is_alphabetic) && !x.text.is_empty();
+            let head: Vec<&str> = g[..k]
+                .iter()
+                .rev()
+                .take_while(letters)
+                .map(|x| x.text.as_str())
+                .collect();
+            let head: String = head.into_iter().rev().collect();
+            let tail: String = g[k + 1..].iter().take_while(letters).map(|x| x.text.as_str()).collect();
+            if splits(&format!("{head}{tail}"), lang).contains(&head.chars().count()) {
+                (g[k].ink, g[k].advance, g[k].from) = (Ink::None, 0.0, None);
+            }
+        }
+    }
+    /// Splits the word after line `r` when a part of it fits on that line.
+    fn split(&mut self, doc: &Doc, g: &mut Vec<Glyph>, lines: &[Line], r: usize) -> bool {
+        let (l, next) = (&lines[r], &lines[r + 1]);
+        let from = next.glyphs.start;
+        let ended = |l: &Line| l.glyphs.end > 0 && g[l.glyphs.end - 1].text.is_empty();
+        // Never three split words in a row, and nothing where a break was typed.
+        let ladder = r > 0 && ended(l) && ended(&lines[r - 1]);
+        if l.kept.is_some() || ladder || from == 0 || !g[from - 1].space() {
+            return false;
+        }
+        let used: f64 = l.glyphs.clone().map(|k| g[k].advance).sum::<f64>() + g[from - 1].advance;
+        let room = l.room - used;
+        let to = (from..g.len())
+            .find(|k| g[*k].space() || g[*k].text == "\n")
+            .unwrap_or(g.len());
+        // Half a word makes a poor last line.
+        if to == g.len() || g[to].text == "\n" {
+            return false;
+        }
+        let letters = |x: &Glyph| x.text.chars().any(char::is_alphabetic) || x.text.is_empty();
+        let Some(a) = (from..to).find(|k| letters(&g[*k])) else {
+            return false;
+        };
+        let z = (a..to).find(|k| !letters(&g[*k]) && g[*k].advance > 0.0).unwrap_or(to);
+        let word: String = g[a..z]
+            .iter()
+            .filter(|x| x.advance > 0.0)
+            .map(|x| x.text.as_str())
+            .collect();
+        let points = splits(&word, language(doc));
+        if points.is_empty() {
+            return false;
+        }
+        let mut dash = [Cell {
+            text: "-".into(),
+            look: g[a].look,
+            from: None,
+            face: None,
+            at: 0,
+            code: None,
+            unshaped: false,
+        }];
+        // Without a hyphen in the font the word stays whole.
+        if self.choose(doc, &mut dash, false).is_err() {
+            return false;
+        }
+        let Some(mut dash) = self.glyphs(&dash, false).ok().and_then(|mut v| v.pop()) else {
+            return false;
+        };
+        let (mut pen, mut count, mut best) = (g[from..a].iter().map(|x| x.advance).sum::<f64>(), 0, None);
+        for (k, q) in g.iter().enumerate().take(z).skip(a) {
+            if points.contains(&count) && pen + dash.advance <= room {
+                best = Some(k);
+            }
+            if q.advance > 0.0 {
+                count += q.text.chars().count();
+            }
+            pen += q.advance;
+        }
+        let Some(k) = best else { return false };
+        (dash.text, dash.at) = (String::new(), g[k].at);
+        g.insert(k, dash);
+        true
+    }
+}
+
+impl Editor<'_> {
+    /// Finds the right shape for letters that join, among those the page already uses.
+    fn join(&self, all: &[Block], cells: &mut [Cell]) {
+        let font = |show: usize| {
+            let f = &self.c.shows[show].font;
+            (f.id, f.name.clone())
+        };
+        let mut known = HashMap::new();
+        for b in all.iter().filter_map(Block::straight) {
+            for r in &b.rows {
+                let texts: Vec<&str> = r.items.iter().map(|i| i.text.as_str()).collect();
+                for (i, shape) in r.items.iter().zip(bidi::shapes(&texts)) {
+                    if let Some(code) = i.code.filter(|_| i.text.chars().any(|c| !c.is_whitespace())) {
+                        known.entry((font(i.show), i.text.clone(), shape)).or_insert(code);
+                    }
+                }
+            }
+        }
+        let old: Vec<Vec<u8>> = self
+            .b
+            .rows
+            .iter()
+            .map(|r| bidi::shapes(&r.items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>()))
+            .collect();
+        let texts: Vec<String> = cells.iter().map(|c| c.text.clone()).collect();
+        let shapes = bidi::shapes(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+        for (c, shape) in cells.iter_mut().zip(shapes) {
+            let l = &self.looks[c.look];
+            let joins = bidi::is_joining(&c.text);
+            let special = joins || c.text.chars().any(|c| bidi::is_mark(c) || "()[]{}«»<>".contains(c));
+            if l.new_font() || !special || c.from.is_some_and(|(r, k)| !joins || old[r][k] == shape) {
+                continue;
+            }
+            c.from = None;
+            c.code = known.get(&(font(l.show), c.text.clone(), shape)).copied();
+            c.unshaped = c.code.is_none() && (joins || self.b.rtl);
+        }
+    }
     /// Whether the program that made the paragraph narrowed spaces to fit a line.
     fn squeezes(&self) -> bool {
         self.b.rows.iter().any(|r| {
@@ -721,16 +943,20 @@ fn plain_match(name: &str, _: Face) -> bool {
     f.starts_with("liberation") || f.starts_with("notosansbengali")
 }
 
+/// A box seen from the other side.
+fn flip(r: [f64; 4]) -> [f64; 4] {
+    [-r[2], r[1], -r[0], r[3]]
+}
 struct Column {
     left: f64,
     right: f64,
 }
 /// Room for text to grow before it meets the page margin, a drawn line or other text.
-fn column(c: &Contents, all: &[Block], k: usize, crop: [f64; 4]) -> Column {
-    let b = &all[k];
+fn column(c: &Contents, all: &[Block], k: usize, b: &Block, crop: [f64; 4]) -> Column {
+    let side = |r| if b.rtl { flip(r) } else { r };
     let e = b.size();
     let me = b.bounds();
-    let page = turn(-b.angle).bounds(crop);
+    let page = side(turn(-b.angle).bounds(crop));
     let margin = |part: f64| page[2] - part * (me[0] - page[0]).min(0.15 * (page[2] - page[0])).max(0.5 * e);
     let mut right = f64::MAX;
     let mut peers = f64::MIN;
@@ -738,8 +964,9 @@ fn column(c: &Contents, all: &[Block], k: usize, crop: [f64; 4]) -> Column {
         if i == k || (o.angle - b.angle).abs() > 0.002 {
             continue;
         }
-        let q = o.bounds();
-        if (o.left - b.left).abs() < 0.5 * e || (o.first - b.left).abs() < 0.5 * e {
+        let q = side(o.bounds());
+        let (left, first) = if b.rtl { (q[0], q[0]) } else { (o.left, o.first) };
+        if (left - b.left).abs() < 0.5 * e || (first - b.left).abs() < 0.5 * e {
             peers = peers.max(q[2]);
         }
         if q[0] > me[2] - 0.2 * e && q[1] < me[3] - 0.2 * e && q[3] > me[1] + 0.2 * e {
@@ -752,7 +979,7 @@ fn column(c: &Contents, all: &[Block], k: usize, crop: [f64; 4]) -> Column {
         right = peers;
     }
     for e2 in &c.edges {
-        let q = turn(-b.angle).bounds(*e2);
+        let q = side(turn(-b.angle).bounds(*e2));
         if q[2] - q[0] > 0.5 {
             continue;
         }
@@ -773,14 +1000,21 @@ fn column(c: &Contents, all: &[Block], k: usize, crop: [f64; 4]) -> Column {
 
 /// Breaks glyphs into lines. Rows that did not change are recognised and kept.
 #[allow(clippy::too_many_arguments)]
+/// A box text is set in, in the turned frame.
+#[derive(Clone, Copy)]
+struct Frame {
+    left: f64,
+    right: f64,
+    /// Baselines of the first line and of the last one the box had.
+    top: f64,
+    last: f64,
+}
 fn lay_out(
     ed: &Editor,
     g: &[Glyph],
     align: TextAlign,
-    left: f64,
-    right: f64,
+    frames: &[Frame],
     indent: f64,
-    top: f64,
     leading: Option<f64>,
     keep: bool,
 ) -> Vec<Line> {
@@ -791,9 +1025,19 @@ fn lay_out(
     let mut fresh = true;
     let squeezes = ed.squeezes();
     let even = align == TextAlign::Justify || b.align == TextAlign::Justify;
-    let width = |r: usize| right - left - if r == 0 { indent } else { 0.0 };
+    let mut inside = 0;
     loop {
         let r = out.len();
+        // Text goes on in the next box once the lines of this one are used up.
+        let mut begins = r == 0;
+        if let (Some(p), true) = (out.last(), inside + 1 < frames.len()) {
+            let lead = leading.unwrap_or(b.leading);
+            if p.y - lead < frames[inside].last - 0.3 * lead {
+                (inside, begins) = (inside + 1, true);
+            }
+        }
+        let Frame { left, right, top, .. } = frames[inside];
+        let width = |r: usize| right - left - if r == 0 { indent } else { 0.0 };
         // Unchanged row in its own place, reached after an equally unchanged start.
         let start = at;
         let mut kept = None;
@@ -838,7 +1082,7 @@ fn lay_out(
                 if let (Some(c), Some((q, 0))) = (chance, g[i].from) {
                     let word = g[i..]
                         .iter()
-                        .take_while(|x| !x.space() && x.text != "\n")
+                        .take_while(|x| !x.space() && x.text != "\n" && !x.text.is_empty())
                         .map(|x| x.advance)
                         .sum::<f64>();
                     let had = b.right - left - if r == 0 { indent } else { 0.0 };
@@ -860,11 +1104,12 @@ fn lay_out(
                     if align == TextAlign::Justify && squeezes {
                         give += w / 3.0;
                     }
-                } else if (g[i].text == "-" || g[i].text == "\u{AD}" || ideograph(&g[i].text))
-                    && i > start
-                    && i + 1 < g.len()
-                    && !g[i - 1].space()
-                    && !g[i + 1].space()
+                } else if g[i].text.is_empty()
+                    || (g[i].text == "-" && w > 0.0 || g[i].text == "\u{AD}" || ideograph(&g[i].text))
+                        && i > start
+                        && i + 1 < g.len()
+                        && !g[i - 1].space()
+                        && !g[i + 1].space()
                 {
                     chance = Some(i + 1);
                 }
@@ -905,10 +1150,11 @@ fn lay_out(
         let size = if size > 0.0 { size } else { old };
         // Rows keep their distance; new ones follow the paragraph's rhythm.
         let y = match out.last() {
+            _ if begins => top,
             None => top,
             Some(p) => {
                 let natural = match (b.rows.get(r - 1), b.rows.get(r)) {
-                    (Some(p), Some(q)) => p.y - q.y,
+                    (Some(p), Some(q)) if p.y > q.y && !b.boxes.contains(&r) => p.y - q.y,
                     _ => b.leading,
                 };
                 let grown = size.max(p.size) / old;
@@ -926,8 +1172,11 @@ fn lay_out(
             glyphs: shown,
             kept,
             y,
+            real: vec![],
+            against: vec![],
             x,
             size,
+            room: width(r),
         });
         at = end;
         fresh = g.get(at).is_some_and(|q| q.text == "\n");
@@ -1206,7 +1455,20 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     let geo = doc.geo(page)?;
     let c = walk::walk(doc, page)?;
     let all = block::blocks(&c, &geo);
-    let b = all.get(q.block).filter(|b| b.text() == q.old).ok_or_else(stale)?;
+    let which: Vec<usize> = std::iter::once(q.block).chain(q.linked.iter().copied()).collect();
+    let joined = if q.linked.is_empty() {
+        None
+    } else {
+        Some(block::link(&all, &which)?)
+    };
+    let whole = joined
+        .as_ref()
+        .or(all.get(q.block))
+        .filter(|b| b.text() == q.old)
+        .ok_or_else(stale)?;
+    // Everything up to the finished lines happens in reading order.
+    let straight = whole.straight();
+    let b = straight.as_ref().unwrap_or(whole);
     if !b.blocked.is_empty() {
         return Err(FfError::edit(b.blocked.clone()));
     }
@@ -1217,7 +1479,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         .map(|c| if c == '\t' || c == '\r' { ' ' } else { c })
         .collect();
     if text.trim().is_empty() {
-        let v = [crate::object::Item::Text(q.block)];
+        let v: Vec<_> = which.iter().map(|k| crate::object::Item::Text(*k)).collect();
         return crate::object::delete(doc, q.page, &v).map(|_| TextDraft::default());
     }
     if text.chars().count() > 100_000 {
@@ -1240,8 +1502,8 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     // Old characters with the glyph each belongs to; None is a space between rows.
     let mut old: Vec<(char, Option<(usize, usize)>)> = vec![];
     for (r, row) in b.rows.iter().enumerate() {
-        if r > 0 && !joins_without_space(&b.rows[r - 1]) {
-            old.push((' ', None));
+        if let Some(c) = b.joint(&b.rows, r).chars().next() {
+            old.push((c, None));
         }
         for (k, i) in row.items.iter().enumerate() {
             old.extend(i.text.chars().map(|ch| (ch, Some((r, k)))));
@@ -1407,18 +1669,24 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
                     from: Some(at),
                     face: None,
                     at: k,
+                    code: None,
+                    unshaped: false,
                 });
                 k += m.max(1);
             }
             None => {
+                let two = n.get(k + 1).is_some_and(|c| bidi::one_letter(n[k], *c)) && looks[k] == looks[k + 1];
+                let m = 1 + two as usize;
                 cells.push(Cell {
-                    text: n[k].into(),
+                    text: n[k..k + m].iter().collect(),
                     look,
                     from: None,
                     face: None,
                     at: k,
+                    code: None,
+                    unshaped: false,
                 });
-                k += 1;
+                k += m;
             }
         }
     }
@@ -1428,14 +1696,18 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
             cell.from = None;
         }
     }
+    if straight.is_some() {
+        ed.join(&all, &mut cells);
+    }
     ed.choose(doc, &mut cells, q.substitute)?;
-    let align = q.align.unwrap_or(b.align);
+    let align = q.align.map_or(b.align, |a| block::seen(a, b.rtl));
     let even = align == TextAlign::Justify || b.align == TextAlign::Justify;
     let mut g = ed.glyphs(&cells, even)?;
 
     // The box the text flows in.
     let frame = turn(-b.angle);
-    let col = column(&c, &all, q.block, geo.crop);
+    let col = column(&c, &all, q.block, b, geo.crop);
+    let side = |r| if b.rtl { flip(r) } else { r };
     let single = b.rows.len() == 1;
     let (mut left, mut right) = (b.left.min(if single { b.first } else { b.left }), b.right);
     let most = |f: &dyn Fn(&Row) -> f64| {
@@ -1479,8 +1751,8 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         }
     }
     let mut moved = false;
-    if let Some(a) = &q.area {
-        let r = frame.bounds(geo.area_to_user(a));
+    if let Some(a) = q.area.as_ref().filter(|_| joined.is_none()) {
+        let r = side(frame.bounds(geo.area_to_user(a)));
         let o = b.bounds();
         if (r[2] - r[0]) < 0.5 * b.size() {
             return Err(FfError::invalid("the text box is too narrow"));
@@ -1517,16 +1789,51 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         None => None,
     };
     let keep = !moved && align == b.align;
-    if q.fit == TextFit::Extend {
+    if q.fit == TextFit::Extend && joined.is_none() {
         // Only breaks that were typed remain, as far as the page goes.
-        let page = frame.bounds(geo.crop);
+        let page = side(frame.bounds(geo.crop));
         let far = match align {
             TextAlign::Left | TextAlign::Justify => page[2] - 0.2 * b.size(),
             _ => right,
         };
         right = if single { far.max(right) } else { col.right.max(right) };
     }
-    let mut lines = lay_out(&ed, &g, align, left, right, indent, top, leading, keep);
+    if q.fit == TextFit::Hyphenate {
+        ed.forget_hyphens(&mut g, language(doc), keep);
+    }
+    let mut frames = vec![Frame {
+        left,
+        right,
+        top,
+        last: b.rows[b.boxes.get(1).map_or(b.rows.len(), |n| *n) - 1].y,
+    }];
+    for (n, &from) in b.boxes.iter().enumerate().skip(1) {
+        let rows = &b.rows[from..b.boxes.get(n + 1).copied().unwrap_or(b.rows.len())];
+        let start = rows.iter().map(Row::left).fold(f64::MAX, f64::min);
+        let end = rows.iter().map(Row::right).fold(f64::MIN, f64::max);
+        // Boxes of one text are usually equally wide, though their lines may not show it.
+        let alike = end - start < right - left && right - left < 1.35 * (end - start);
+        frames.push(Frame {
+            left: start,
+            right: if alike || rows.len() == 1 {
+                start + right - left
+            } else {
+                end
+            },
+            top: rows[0].y,
+            last: rows[rows.len() - 1].y,
+        });
+    }
+    let mut lines = lay_out(&ed, &g, align, &frames, indent, leading, keep);
+    if q.fit == TextFit::Hyphenate {
+        let mut r = 0;
+        while r + 1 < lines.len() && r < 500 {
+            if ed.split(doc, &mut g, &lines, r) {
+                lines = lay_out(&ed, &g, align, &frames, indent, leading, keep);
+            }
+            r += 1;
+        }
+    }
     if matches!(q.fit, TextFit::Tighten | TextFit::Shrink) && lines.len() > b.rows.len() {
         // The least change that brings the text back to the lines it had.
         let most = if q.fit == TextFit::Shrink { 0.5 } else { 0.05 };
@@ -1539,7 +1846,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
                 (1.0, by)
             };
             let g2 = ed.glyphs(&cells, even)?;
-            let l2 = lay_out(&ed, &g2, align, left, right, indent, top, leading, keep);
+            let l2 = lay_out(&ed, &g2, align, &frames, indent, leading, keep);
             let fits = l2.len() <= b.rows.len();
             if fits || step == 0 {
                 (g, lines) = (g2, l2);
@@ -1559,10 +1866,11 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
             (1.0, by)
         };
     }
-    let was = b.user_bounds();
+    place(b, &g, &mut lines);
+    let was = whole.user_bounds();
     let mut draft = TextDraft {
         lines: carets(b, &geo, &g, &lines, &places),
-        angle: block::angle(b, &geo),
+        angle: block::angle(whole, &geo),
         area: drawn(b, &geo, &g, &lines),
         changed: geo.user_to_area(was),
         ..Default::default()
@@ -1610,18 +1918,25 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         };
         let s = &c.shows[host];
         let gs = &g[l.glyphs.clone()];
-        let end = l.x.last().copied().unwrap_or(0.0) + gs.last().map_or(0.0, |g| g.advance);
-        let area = to_user.bounds([l.x[0], l.y - 0.2 * l.size, end, l.y + 0.75 * l.size]);
+        let (from, end) = reach(&l.real, gs);
+        let area = to_user.bounds([from, l.y - 0.2 * l.size, end, l.y + 0.75 * l.size]);
+        // Painted from left to right, whatever way it is read.
+        let mut order: Vec<usize> = (0..gs.len()).collect();
+        if straight.is_some() {
+            order.sort_by(|a, b| l.real[*a].total_cmp(&l.real[*b]));
+        }
+        let ink: Vec<Glyph> = order.iter().map(|k| gs[*k].clone()).collect();
+        let pens: Vec<f64> = order.iter().map(|k| l.real[*k]).collect();
         let fits = |k: [f64; 4]| {
             area[0] >= k[0] - 0.5 && area[1] >= k[1] - 0.5 && area[2] <= k[2] + 0.5 && area[3] <= k[3] + 0.5
         };
         outside |= !fits(geo.crop);
         if s.at.clip.is_none_or(fits) {
-            let ops = ed.paint(doc, gs, &l.x, l.y, s.at.ctm, &format!("={host}"))?;
+            let ops = ed.paint(doc, &ink, &pens, l.y, s.at.ctm, &format!("={host}"))?;
             heads.entry(host).or_default().extend(ops);
         } else if b.home.is_empty() {
             // The place it was painted in is cut off here, so paint it after everything else.
-            let ops = ed.paint(doc, gs, &l.x, l.y, Matrix::ID, "")?;
+            let ops = ed.paint(doc, &ink, &pens, l.y, Matrix::ID, "")?;
             tail.push(op("q", vec![]));
             tail.extend(s.at.look.states.clone());
             tail.extend(s.at.look.lines.clone());
@@ -1645,7 +1960,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
                 while j < gs.len() && pick(&ed.looks[gs[j].look]) == Some(d) {
                     j += 1;
                 }
-                let (x0, x1) = (l.x[i], l.x[j - 1] + gs[j - 1].advance);
+                let (x0, x1) = reach(&l.real[i..j], &gs[i..j]);
                 let hex = match (c.shapes.get(d.shape), &look.colour) {
                     (_, Some(h)) => h.clone(),
                     (Some(s), _) => {
@@ -1697,29 +2012,31 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     let old_bottom = b.rows[b.rows.len() - 1].y;
     let grown = old_bottom - lines.last().map_or(old_bottom, |l| l.y);
     let mut follow = None;
-    if q.push && !moved && grown > 0.01 {
-        follow = crate::object::make_room(&c, &all, q.block, &geo, grown);
+    // A box made narrower or wider in its place makes room as well; one that went elsewhere does not.
+    let same_place = (top - b.rows[0].y).abs() < 0.05;
+    if q.push && same_place && grown > 0.01 {
+        follow = crate::object::make_room(&c, &all, which[which.len() - 1], &geo, grown);
     }
     let mut clash = false;
     if !lines.is_empty() {
         let mut me = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         for l in lines.iter().filter(|l| l.kept.is_none() && !l.glyphs.is_empty()) {
-            let end = l.x.last().copied().unwrap_or(0.0) + g[l.glyphs.end - 1].advance;
+            let (from, end) = reach(&l.real, &g[l.glyphs.clone()]);
             me = [
-                me[0].min(l.x[0]),
+                me[0].min(from),
                 me[1].min(l.y - 0.1 * l.size),
                 me[2].max(end),
                 me[3].max(l.y + 0.6 * l.size),
             ];
         }
         let me = to_user.bounds(me);
-        let was = b.user_bounds();
+        let was = whole.user_bounds();
         clash = all.iter().enumerate().any(|(k, o)| {
             let h = |r: [f64; 4]| {
                 let z = o.user_bounds();
                 r[0] < z[2] - 0.5 && r[2] > z[0] + 0.5 && r[1] < z[3] - 0.25 * o.size() && r[3] > z[1] + 0.3 * o.size()
             };
-            k != q.block && follow.as_ref().is_none_or(|f| !f.blocks.contains(&k)) && h(me) && !h(was)
+            !which.contains(&k) && follow.as_ref().is_none_or(|f| !f.blocks.contains(&k)) && h(me) && !h(was)
         });
     }
     let links = link_moves(doc, page, &ed, &g, &lines);
@@ -1758,6 +2075,34 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     }
     Ok(draft)
 }
+/// Left and right end of some glyphs on the page.
+fn reach(real: &[f64], g: &[Glyph]) -> (f64, f64) {
+    real.iter().zip(g).fold((f64::MAX, f64::MIN), |(a, b), (x, g)| {
+        (a.min(*x), if g.space() { b.max(*x) } else { b.max(x + g.advance) })
+    })
+}
+/// Finds the real place of every glyph.
+fn place(b: &Block, g: &[Glyph], lines: &mut [Line]) {
+    for l in lines {
+        if let Some(r) = l.kept {
+            l.real = b.rows[r].items.iter().map(|i| i.real).collect();
+        }
+        let gs = &g[l.glyphs.clone()];
+        let texts: Vec<&str> = gs.iter().map(|g| g.text.as_str()).collect();
+        if !b.rtl && !texts.iter().any(|t| t.chars().any(bidi::is_rtl)) {
+            if l.kept.is_none() {
+                l.real = l.x.clone();
+            }
+            continue;
+        }
+        l.against = bidi::against(&texts, b.rtl);
+        if l.kept.is_none() {
+            let mut v: Vec<[f64; 2]> = l.x.iter().zip(gs).map(|(x, g)| [*x, x + g.advance]).collect();
+            bidi::mirror(&mut v, &l.against, b.rtl, true);
+            l.real = v.iter().map(|v| v[0]).collect();
+        }
+    }
+}
 /// Where a glyph of a line starts, and the end of the line's last visible glyph.
 fn starts(b: &Block, g: &[Glyph], l: &Line) -> (Vec<f64>, f64) {
     let x: Vec<f64> = match l.kept {
@@ -1785,20 +2130,27 @@ fn carets(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line], places: &[usize
             // Glyphs with text, and where each begins; what follows the visible part trails after it.
             let mut spots: Vec<(usize, f64)> = vec![];
             let mut pen = end;
-            for k in l.glyphs.start..stop {
-                let at = x.get(k - l.glyphs.start).copied().unwrap_or(pen);
-                if k - l.glyphs.start >= x.len() {
-                    pen = at + g[k].advance;
+            for (i, q) in g[l.glyphs.start..stop].iter().enumerate() {
+                let at = x.get(i).copied().unwrap_or(pen);
+                if i >= x.len() {
+                    pen = at + q.advance;
                 }
-                if !g[k].text.is_empty() {
-                    spots.push((k, at));
+                if !q.text.is_empty() {
+                    spots.push((l.glyphs.start + i, at));
                 }
             }
-            let zero = spots.first().map_or(end, |s| s.1);
+            let origin = spots.first().map_or(end, |s| s.1) * if b.rtl { -1.0 } else { 1.0 };
             let (from, to) = (
                 g.get(l.glyphs.start).map_or(total, |q| unit(q.at)),
                 g.get(stop).map_or(total, |q| unit(q.at)),
             );
+            // In reading order first; the real place follows from the direction of each part.
+            let texts: Vec<&str> = spots.iter().map(|s| g[s.0].text.as_str()).collect();
+            let turned = if b.rtl || l.against.contains(&true) {
+                bidi::against(&texts, b.rtl)
+            } else {
+                vec![false; spots.len()]
+            };
             let mut chars = Vec::with_capacity(to - from);
             for (i, (k, at)) in spots.iter().enumerate() {
                 let visible = k - l.glyphs.start < x.len();
@@ -1808,15 +2160,29 @@ fn carets(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line], places: &[usize
                     None => pen.max(if visible { end } else { *at }),
                 };
                 let m = g[*k].text.chars().count();
+                let place = |x: f64| {
+                    let mut x = x;
+                    if turned[i] {
+                        let s = (0..i).rev().find(|j| !turned[*j]).map_or(0, |j| j + 1);
+                        let e = (i..spots.len()).find(|j| !turned[*j]).unwrap_or(spots.len());
+                        x = spots[s].1 + spots.get(e).map_or(end, |s| s.1) - x;
+                    }
+                    if b.rtl {
+                        -x
+                    } else {
+                        x
+                    }
+                };
                 for c in 0..m {
-                    let part = |c: usize| ((at + (after - at) * c as f64 / m as f64 - zero) * geo.unit) as f32;
+                    let x = |c: usize| place(at + (after - at) * c as f64 / m as f64);
+                    let part = |c: usize| ((x(c) - origin) * geo.unit) as f32;
                     chars.push([part(c), part(c + 1)]);
                     // The second half of a pair of units has no width of its own.
                     let u = unit(g[*k].at + c + 1) - unit(g[*k].at + c);
                     chars.extend((1..u).map(|_| [part(c + 1); 2]));
                 }
             }
-            let (ux, uy) = to_user.apply(zero, l.y);
+            let (ux, uy) = to_user.apply(origin, l.y);
             let (px, py) = down.apply(ux, uy);
             TextLine {
                 from,
@@ -1834,8 +2200,12 @@ fn carets(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line], places: &[usize
 fn drawn(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line]) -> Area {
     let mut r = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for l in lines {
-        let (x, end) = starts(b, g, l);
-        let from = x.first().copied().unwrap_or(end);
+        let (from, end) = if l.real.is_empty() {
+            let x = if b.rtl { -b.left } else { b.left };
+            (x, x)
+        } else {
+            reach(&l.real, &g[l.glyphs.clone()])
+        };
         r = [
             r[0].min(from),
             r[1].min(l.y - 0.22 * l.size),
@@ -1865,7 +2235,7 @@ fn link_moves(doc: &Doc, page: ObjectId, ed: &Editor, g: &[Glyph], lines: &[Line
         let areas = link_areas(doc, d);
         let inside = |at: (usize, usize)| {
             let (row, i) = (&ed.b.rows[at.0], &ed.b.rows[at.0].items[at.1]);
-            let (x, y) = to_user.apply(i.x + i.advance / 2.0, row.y + 0.3 * row.size);
+            let (x, y) = to_user.apply(i.real + i.advance / 2.0, row.y + 0.3 * row.size);
             areas.iter().any(|r| x > r[0] && x < r[2] && y > r[1] && y < r[3])
         };
         let held: Vec<usize> = (0..g.len()).filter(|k| g[*k].from.is_some_and(inside)).collect();
@@ -1885,16 +2255,8 @@ fn link_moves(doc: &Doc, page: ObjectId, ed: &Editor, g: &[Glyph], lines: &[Line
                 if s >= e {
                     return None;
                 }
-                let at = |k: usize| match l.kept {
-                    Some(r) => ed.b.rows[r].items[k - l.glyphs.start].x,
-                    None => l.x[k - l.glyphs.start],
-                };
-                Some(to_user.bounds([
-                    at(s),
-                    l.y - 0.2 * l.size,
-                    at(e - 1) + g[e - 1].advance,
-                    l.y + 0.9 * l.size,
-                ]))
+                let (x0, x1) = reach(&l.real[s - l.glyphs.start..e - l.glyphs.start], &g[s..e]);
+                Some(to_user.bounds([x0, l.y - 0.2 * l.size, x1, l.y + 0.9 * l.size]))
             })
             .collect::<Vec<_>>();
         if !boxes.is_empty() {

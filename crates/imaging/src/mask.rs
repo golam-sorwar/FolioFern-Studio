@@ -1,10 +1,12 @@
 //! Turns a rough guess of the subject into a clean cut: detail from the picture, a settled edge, and brush strokes.
 use crate::{decode::check_budget, geometry, overlay, Picture};
 use ff_core::{FfError, MaskEdge, MaskStroke, Result};
-use image::{imageops::FilterType, DynamicImage, GrayImage};
+use image::{imageops::FilterType, DynamicImage, GrayImage, RgbaImage};
 
 /// Longest side at which the edge is matched with the picture; finer structure comes from the picture itself.
 const GUIDE: u32 = 1024;
+/// The guess comes from a picture of this size, so its edge is off by a part of one of its pixels.
+const SIDE: u32 = 320;
 
 /// Average over a square window, by running sums.
 fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
@@ -76,6 +78,75 @@ fn follow(img: &DynamicImage, mask: &GrayImage) -> Result<GrayImage> {
     }))
 }
 
+/// Refine the uncertain band of the upscaled mask against full-resolution colours.
+/// Delay writes by one radius so every sample comes from the original mask.
+fn refine(img: &RgbaImage, mask: &mut GrayImage) {
+    let (w, h) = img.dimensions();
+    let r = (w.min(h) / SIDE).clamp(3, 16);
+    let stride = w as usize;
+    let mut rows = vec![0u8; stride * (r + 1) as usize];
+    let row = |y: u32| (y % (r + 1)) as usize * stride;
+    for y in 0..h {
+        for x in 0..w {
+            let k = mask[(x, y)][0];
+            rows[row(y) + x as usize] = if (16..=239).contains(&k) && img[(x, y)][3] != 0 {
+                guided_alpha(img, mask, x, y, r, k)
+            } else {
+                k
+            };
+        }
+        if y >= r {
+            let start = (y - r) as usize * stride;
+            let source = row(y - r);
+            mask.as_mut()[start..start + stride].copy_from_slice(&rows[source..source + stride]);
+        }
+    }
+    for y in h.saturating_sub(r)..h {
+        let start = y as usize * stride;
+        let source = row(y);
+        mask.as_mut()[start..start + stride].copy_from_slice(&rows[source..source + stride]);
+    }
+}
+
+/// Estimate alpha by projecting onto a local background-to-foreground colour line.
+/// Ignore edges without confident samples on both sides, low contrast and colours
+/// outside the line (e.g. a patterned shirt) rather than inventing detail.
+fn guided_alpha(img: &RgbaImage, mask: &GrayImage, x: u32, y: u32, r: u32, k: u8) -> u8 {
+    let rgb = |x, y| {
+        let [a, b, c, _] = img[(x, y)].0;
+        [a as f32, b as f32, c as f32]
+    };
+    let mut fg = None;
+    let mut bg = None;
+    for yy in [y.saturating_sub(r), y, (y + r).min(img.height() - 1)] {
+        for xx in [x.saturating_sub(r), x, (x + r).min(img.width() - 1)] {
+            if img[(xx, yy)][3] < 224 {
+                continue;
+            }
+            let confidence = mask[(xx, yy)][0];
+            if confidence >= 240 {
+                fg = Some(rgb(xx, yy));
+            }
+            if confidence <= 15 {
+                bg = Some(rgb(xx, yy));
+            }
+        }
+    }
+    let (Some(fg), Some(bg)) = (fg, bg) else { return k };
+    let diff = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let line = diff(fg, bg);
+    let delta = diff(rgb(x, y), bg);
+    let contrast = dot(line, line);
+    if contrast < 48. * 48. {
+        return k;
+    }
+    let alpha = (dot(delta, line) / contrast).clamp(0., 1.);
+    let residual = diff(delta, line.map(|v| v * alpha));
+    let trust = 0.72 * (1. - dot(residual, residual) / (40. * 40.)).max(0.);
+    (k as f32 * (1. - trust) + 255. * alpha * trust).round() as u8
+}
+
 /// What belongs to the subject, from 0 to 255 for every pixel of `img`. `guess` may have any size.
 pub fn settle(img: &DynamicImage, guess: &GrayImage, edge: &MaskEdge, strokes: &[MaskStroke]) -> Result<GrayImage> {
     if !(0.0..=100.0).contains(&edge.soft) || !(-100.0..=100.0).contains(&edge.grow) {
@@ -88,6 +159,10 @@ pub fn settle(img: &DynamicImage, guess: &GrayImage, edge: &MaskEdge, strokes: &
     } else {
         image::imageops::resize(guess, w, h, FilterType::CatmullRom)
     };
+    match img {
+        DynamicImage::ImageRgba8(i) => refine(i, &mut m),
+        i => refine(&i.to_rgba8(), &mut m),
+    }
     // A gentle curve settles nearly solid and nearly empty areas without hardening the edge.
     let (centre, half) = (
         0.5 - edge.grow / 100.0 * 0.42,
@@ -156,17 +231,93 @@ pub fn cut(pic: &mut Picture, mask: &GrayImage, fill: Option<[u8; 4]>) -> Result
         let mut img = i.to_rgba8();
         for (px, k) in img.pixels_mut().zip(mask.pixels()) {
             let a = px[3] as f32 * k[0] as f32 / 255.0;
-            match fill {
-                None => px[3] = a.round() as u8,
-                Some(c) => {
-                    let a = a / 255.0;
-                    for i in 0..3 {
-                        px[i] = (px[i] as f32 * a + c[i] as f32 * (1.0 - a)).round() as u8;
-                    }
-                    px[3] = 255;
+            let Some(c) = fill else {
+                px[3] = a.round() as u8;
+                continue;
+            };
+            // The picture lies over a background that may itself let something through.
+            let b = c[3] as f32 * (1.0 - a / 255.0);
+            if a + b > 0.0 {
+                for i in 0..3 {
+                    px[i] = ((px[i] as f32 * a + c[i] as f32 * b) / (a + b)).round() as u8;
                 }
             }
+            px[3] = (a + b).round() as u8;
         }
         Ok(DynamicImage::ImageRgba8(img))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Luma, Rgba};
+
+    fn composite(img: &mut RgbaImage, mask: &mut GrayImage, fill: Option<[u8; 4]>) {
+        refine(img, mask);
+        let mut p = crate::empty("png");
+        p.frames.push(crate::Frame {
+            image: DynamicImage::ImageRgba8(img.clone()),
+            delay_ms: 0,
+        });
+        cut(&mut p, mask, fill).unwrap();
+        *img = p.image().to_rgba8();
+    }
+
+    #[test]
+    fn resolves_a_one_pixel_strand_without_erasing_soft_edges() {
+        let mut img = RgbaImage::from_fn(11, 5, |x, _| {
+            let v = match x {
+                0..=3 | 6 => 220,
+                4 => 120,
+                _ => 20,
+            };
+            Rgba([v, v, v, 255])
+        });
+        let mut mask = GrayImage::from_fn(11, 5, |x, _| {
+            Luma([match x {
+                0..=3 => 255,
+                4..=6 => 128,
+                _ => 0,
+            }])
+        });
+        composite(&mut img, &mut mask, None);
+        for y in 0..5 {
+            assert!(img[(6, y)][3] > 210);
+            assert!(img[(5, y)][3] < 45);
+            assert!(img[(4, y)][3].abs_diff(128) <= 2);
+        }
+    }
+
+    #[test]
+    fn translucent_fill_and_existing_alpha_are_respected() {
+        let mut img = RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 128]));
+        let mut mask = GrayImage::from_pixel(1, 1, Luma([255]));
+        composite(&mut img, &mut mask, Some([0, 0, 255, 128]));
+        assert_eq!(img[(0, 0)], Rgba([170, 0, 85, 192]));
+        let mut transparent = RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 0]));
+        composite(&mut transparent, &mut mask, None);
+        assert_eq!(transparent[(0, 0)][3], 0);
+    }
+
+    #[test]
+    fn flat_colour_and_unrelated_texture_leave_the_mask_unchanged() {
+        for colour in [[180, 0, 0, 255], [0, 0, 0, 255]] {
+            let mut img = RgbaImage::from_pixel(9, 1, Rgba([0, 0, 0, 255]));
+            img[(4, 0)] = Rgba([0, 255, 0, 255]);
+            img[(6, 0)] = Rgba(colour);
+            let mut mask = GrayImage::from_fn(9, 1, |x, _| {
+                Luma([if x == 4 {
+                    128
+                } else if x < 4 {
+                    0
+                } else {
+                    255
+                }])
+            });
+            let old = mask.clone();
+            refine(&img, &mut mask);
+            assert_eq!(mask, old);
+        }
+    }
 }

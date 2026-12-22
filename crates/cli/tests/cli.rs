@@ -152,13 +152,45 @@ fn dry_runs_write_nothing_and_bad_requests_exit_with_2() {
     ] {
         assert_eq!(run(t.path(), &bad).status.code(), Some(2), "{bad:?}");
     }
-    // A password prompt needs a terminal and never falls back to something weaker.
-    assert_eq!(
-        run(t.path(), &["protect", "photo.jpg", "-o", "out"]).status.code(),
-        Some(2)
-    );
+    assert!(!t.path().join("out").exists());
 }
 
+#[test]
+fn password_commands_fail_promptly_without_a_terminal() {
+    use std::time::{Duration, Instant};
+    let t = folder();
+    for input in [Stdio::null, Stdio::piped] {
+        for args in [
+            &["protect", "photo.jpg", "-o", "out"][..],
+            &["sign", "--certificate", "key.p12", "photo.jpg", "-o", "out"],
+            &["resize", "--password", "--width", "100", "photo.jpg", "-o", "out"],
+        ] {
+            // Exercise both null input and an open pipe without letting a prompt hang CI.
+            let mut child = Command::new(env!("CARGO_BIN_EXE_foliofern"))
+                .args(args)
+                .current_dir(t.path())
+                .stdin(input())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if start.elapsed() > Duration::from_secs(10) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("{} waited for a terminal", args[0]);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let output = child.wait_with_output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("needs a terminal"), "{error}");
+            assert!(!t.path().join("out").exists());
+        }
+    }
+}
 #[test]
 fn recipes_merge_and_conflicts() {
     let t = folder();
@@ -177,4 +209,81 @@ fn recipes_merge_and_conflicts() {
     assert_eq!(json(&o)["items"][0]["outputs"][0]["facts"]["pages"], 2);
     let i = run(t.path(), &["inspect", "out/photo-merged.pdf", "--json"]);
     assert_eq!(json(&i)["files"][0]["info"]["pages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn folders_requirements_and_archives_work_without_the_window() {
+    let t = folder();
+    let at = |p: &str| t.path().join(p);
+    std::fs::create_dir_all(at("photos/more")).unwrap();
+    std::fs::rename(at("photo.jpg"), at("photos/photo.jpg")).unwrap();
+    std::fs::rename(at("chart.png"), at("photos/more/chart.png")).unwrap();
+    std::fs::write(
+        at("needs.json"),
+        r##"{"format":"jpeg","width":300,"height":300,"maxBytes":40000,"background":"#ffffff"}"##,
+    )
+    .unwrap();
+    let base = [
+        "prepare",
+        "--needs",
+        "needs.json",
+        "photos",
+        "--recursive",
+        "--name",
+        "p-{n}.{ext}",
+        "--json",
+    ];
+    let with = |more: &[&str]| run(t.path(), &[&base[..], more].concat());
+
+    let plan = with(&["-o", "photos/done", "--dry-run"]);
+    let names: Vec<_> = json(&plan)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].clone())
+        .collect();
+    assert_eq!(names, ["p-1.jpg", "p-2.jpg"]);
+    assert!(!at("photos/done").exists());
+
+    let o = with(&["-o", "photos/done"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let checks = json(&o)["items"][0]["outputs"][0]["checks"].clone();
+    assert!(
+        checks.as_array().unwrap().len() > 5 && !checks.to_string().contains("failed"),
+        "{checks}"
+    );
+    // The results folder lies inside the input folder and is left out the next time.
+    let again = json(&with(&["-o", "photos/done", "--dry-run"]));
+    assert_eq!(again["items"].as_array().unwrap().len(), 2);
+    assert_eq!(again["items"][0]["exists"], true);
+
+    let o = with(&["-o", "packed", "--zip", "photos"]);
+    assert_eq!(o.status.code(), Some(0));
+    let b = std::fs::read(at("packed/photos.zip")).unwrap();
+    assert!(b.starts_with(b"PK") && b.windows(7).any(|w| w == b"p-2.jpg"));
+    assert_eq!(std::fs::read_dir(at("packed")).unwrap().count(), 1);
+
+    std::fs::write(at("needs.json"), r#"{"format":"png","minQuality":80}"#).unwrap();
+    let o = with(&["-o", "never"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("full quality") && !at("never").exists());
+}
+
+#[test]
+fn languages_are_listed_and_missing_ones_are_named() {
+    let t = folder();
+    let o = run(t.path(), &["languages", "--search", "bangla", "--json"]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = json(&o);
+    assert_eq!(v["languages"]["models"][0]["id"], "ben");
+    assert_eq!(v["languages"]["models"].as_array().unwrap().len(), 1);
+    assert_eq!(v["sources"].as_array().unwrap().len(), 3);
+    let o = run(
+        t.path(),
+        &["recognise", "chart.png", "-l", "eng,cym", "--to", "text", "-o", "out"],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("ocr-cym"));
+    let o = run(t.path(), &["recognise", "chart.png", "-l", "../eng", "-o", "out"]);
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
 }

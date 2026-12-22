@@ -16,7 +16,10 @@ import { editorKey, moved, ranges, type AddTool, type NoteTool } from '@/lib/edi
 import { bytes, explain, fromPt, plural, stem } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { openTool, report, settings } from '@/lib/store';
+import CommentPanel from './CommentPanel.vue';
+import DocumentPanel from './DocumentPanel.vue';
 import EditPanel from './EditPanel.vue';
+import PageTools from './PageTools.vue';
 import SignaturePad from './SignaturePad.vue';
 const ed = inject(editorKey)!,
   { mode, style, info } = ed;
@@ -155,6 +158,7 @@ async function annotate() {
       kind,
       areas: marking.value ? s!.areas : [d!.area],
       points: kind === 'ink' ? d!.points : [],
+      breaks: kind === 'ink' ? d!.breaks : [],
       colour: style.mark,
       contents: kind === 'free-text' ? style.text : comment.value,
       author: ed.author(),
@@ -279,7 +283,11 @@ const checks = computed(() => {
   return [
     [!!i.title, 'Has a title', 'Add a title so readers and screen readers can name the document'],
     [!!i.language, 'Has a language', 'Set the language so text is read aloud correctly'],
-    [i.tagged, 'Has reading structure (tags)', 'Not tagged. Reading order can’t be guaranteed, and this app doesn’t add tags'],
+    [
+      i.tagged,
+      'Has reading structure (tags)',
+      'Not tagged, so the reading order can’t be guaranteed. Reading structure below can make one',
+    ],
     [i.pages.length < 10 || i.outline.length > 0, 'Has bookmarks', 'Add bookmarks to help people move around a long document'],
   ] as [boolean, string, string][];
 });
@@ -345,7 +353,7 @@ const openWith = async (tool: string) => {
         </li>
       </ul>
       <p class="hint">Automatic checks only. They don’t replace testing with assistive technology.</p>
-      <hr class="rule" />
+      <DocumentPanel />
       <h3>Use this document in</h3>
       <div class="tiles">
         <button
@@ -369,7 +377,7 @@ const openWith = async (tool: string) => {
       </div>
     </template>
 
-    <EditPanel v-else-if="mode === 'edit'" @find="openWith('find-replace')" />
+    <EditPanel v-else-if="mode === 'edit'" @find="openWith('find-replace')" @recognise="openWith('ocr')" />
 
     <template v-else-if="mode === 'add'">
       <h2>Add content</h2>
@@ -498,9 +506,10 @@ const openWith = async (tool: string) => {
           ><span class="label">Comment, optional</span><textarea v-model="comment" class="input" rows="3" />
         </label>
         <button type="button" class="btn primary" :disabled="ed.busy.value || !canNote" @click="annotate">Add</button>
-        <p class="hint">New comments are signed “{{ ed.author() }}”. You can change this in Settings.</p>
       </template>
       <p v-else class="muted">Click a comment to read, change or delete it.</p>
+      <hr class="rule" />
+      <CommentPanel />
     </template>
 
     <template v-else-if="mode === 'form'">
@@ -681,6 +690,7 @@ const openWith = async (tool: string) => {
           Empty page</button
         ><button type="button" class="btn" :disabled="ed.busy.value" @click="insertFile">From a file…</button>
       </div>
+      <PageTools />
     </template>
     <SignaturePad
       v-if="pad"

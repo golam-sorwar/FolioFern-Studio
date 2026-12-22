@@ -2,7 +2,11 @@
 use crate::{geometry::colour, Frame, Picture};
 use ff_core::{FfError, ImageFormat, Result};
 use image::{DynamicImage, ExtendedColorType, ImageEncoder, RgbImage};
-use std::io::Cursor;
+use std::{borrow::Cow, io::Cursor};
+
+fn rgba8(img: &DynamicImage) -> Cow<'_, image::RgbaImage> {
+    img.as_rgba8().map_or_else(|| Cow::Owned(img.to_rgba8()), Cow::Borrowed)
+}
 
 pub struct Settings {
     pub quality: u8,
@@ -22,7 +26,7 @@ pub fn background(s: Option<&str>) -> Result<[u8; 4]> {
 
 /// Composites over an opaque colour for formats without transparency.
 pub fn flatten(img: &DynamicImage, bg: [u8; 4]) -> RgbImage {
-    let rgba = img.to_rgba8();
+    let rgba = rgba8(img);
     RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
         let p = rgba.get_pixel(x, y).0;
         let a = p[3] as u32;
@@ -47,13 +51,14 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
             webp(img, s)
         }
         ImageFormat::Avif => {
-            let px = img.to_rgba8();
-            let buf: Vec<rgb::RGBA8> = px.pixels().map(|p| rgb::RGBA8::new(p[0], p[1], p[2], p[3])).collect();
+            use rgb::FromSlice;
+            let px = rgba8(img);
+            let buf = px.as_raw().as_rgba();
             let e = ravif::Encoder::new()
                 .with_quality(s.quality as f32)
-                .with_alpha_quality(s.quality as f32)
+                .with_alpha_quality(100.0)
                 .with_speed(6);
-            Ok(e.encode_rgba(ravif::Img::new(&buf, w as usize, h as usize))
+            Ok(e.encode_rgba(ravif::Img::new(buf, w as usize, h as usize))
                 .map_err(fail)?
                 .avif_file)
         }
@@ -124,13 +129,15 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
 }
 
 /// Drops an unused alpha channel.
-fn compact(img: &DynamicImage) -> DynamicImage {
+fn compact(img: &DynamicImage) -> Cow<'_, DynamicImage> {
     match img {
-        DynamicImage::ImageRgba8(i) if i.pixels().all(|p| p[3] == 255) => DynamicImage::ImageRgb8(img.to_rgb8()),
-        DynamicImage::ImageRgba16(i) if i.pixels().all(|p| p[3] == u16::MAX) => {
-            DynamicImage::ImageRgb16(img.to_rgb16())
+        DynamicImage::ImageRgba8(i) if i.pixels().all(|p| p[3] == 255) => {
+            Cow::Owned(DynamicImage::ImageRgb8(img.to_rgb8()))
         }
-        _ => img.clone(),
+        DynamicImage::ImageRgba16(i) if i.pixels().all(|p| p[3] == u16::MAX) => {
+            Cow::Owned(DynamicImage::ImageRgb16(img.to_rgb16()))
+        }
+        _ => Cow::Borrowed(img),
     }
 }
 
@@ -144,6 +151,9 @@ fn jpeg(img: &RgbImage, s: &Settings) -> Result<Vec<u8>> {
         c.set_quality(s.quality as f32);
         if s.progressive {
             c.set_progressive_mode();
+        } else {
+            // MozJPEG defaults to progressive even when no mode was set.
+            c.set_optimize_scans(false);
         }
         if s.full_chroma || s.quality >= 95 {
             c.set_chroma_sampling_pixel_sizes((1, 1), (1, 1));
@@ -209,8 +219,16 @@ fn apng(frames: &[Frame], plays: u32) -> Result<Vec<u8>> {
     e.set_animated(frames.len() as u32, plays).map_err(fail)?;
     let mut w = e.write_header().map_err(fail)?;
     for f in frames {
-        w.set_frame_delay(f.delay_ms.min(65535) as u16, 1000).map_err(fail)?;
-        w.write_image_data(&f.image.to_rgba8()).map_err(fail)?;
+        // APNG uses a pair of 16-bit integers. Reduce the fraction before
+        // encoding so long frame holds (e.g. 71 seconds) are not clipped.
+        let (mut n, mut d) = (f.delay_ms, 1000);
+        while d != 0 {
+            (n, d) = (d, n % d);
+        }
+        let ticks = u16::try_from(f.delay_ms / n)
+            .map_err(|_| FfError::invalid("this frame delay cannot be represented exactly in APNG"))?;
+        w.set_frame_delay(ticks, (1000 / n) as u16).map_err(fail)?;
+        w.write_image_data(&rgba8(&f.image)).map_err(fail)?;
     }
     w.finish().map_err(fail)?;
     Ok(out)
@@ -227,50 +245,93 @@ fn webp_config(s: &Settings) -> Result<webp::WebPConfig> {
 }
 fn webp(img: &DynamicImage, s: &Settings) -> Result<Vec<u8>> {
     let c = webp_config(s)?;
-    let r = match &DynamicImage::ImageRgba8(img.to_rgba8()) {
-        i if i.to_rgba8().pixels().all(|p| p[3] == 255) => {
-            let b = i.to_rgb8();
-            webp::Encoder::from_rgb(&b, b.width(), b.height()).encode_advanced(&c)
-        }
-        i => {
-            let b = i.to_rgba8();
-            webp::Encoder::from_rgba(&b, b.width(), b.height()).encode_advanced(&c)
-        }
-    };
+    let pixels = rgba8(img);
+    let r = webp::Encoder::from_rgba(&pixels, pixels.width(), pixels.height()).encode_advanced(&c);
     Ok(r.map_err(|e| fail(format!("{e:?}")))?.to_vec())
 }
-/// The library guesses how long the final frame stays from the gap before it. The file is corrected so that the
-/// whole animation lasts `end` milliseconds.
-fn last_frame_until(b: &mut [u8], end: u32) {
-    let (mut at, mut before, mut last) = (12, 0u32, None);
-    while let Some(h) = b.get(at..at + 8) {
-        let n = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as usize;
-        if &h[..4] == b"ANMF" {
-            let d = at + 8 + 12;
-            let Some(v) = b.get(d..d + 3) else { return };
-            let v = u32::from_le_bytes([v[0], v[1], v[2], 0]);
-            if let Some((_, w)) = last.replace((d, v)) {
-                before += w;
+
+// Keep explicit frame durations, including still holds and the final frame.
+// The libwebp animation wrapper infers the final delay and coalesces identical
+// frames. Mux individual compressed rectangles instead, one frame in memory.
+fn webp_animation(frames: &[Frame], plays: u32, s: &Settings) -> Result<Vec<u8>> {
+    use img_parts::riff::{RiffChunk, RiffContent};
+    let (w, h) = (frames[0].image.width(), frames[0].image.height());
+    let mut header = vec![2, 0, 0, 0]; // animation
+    header.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
+    header.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
+    let chunk = |id, data: Vec<u8>| RiffChunk::new(id, RiffContent::Data(data.into()));
+    let mut whole = vec![0; 4]; // background colour, then how often it plays
+    whole.extend_from_slice(&(plays.min(65_535) as u16).to_le_bytes());
+    let mut chunks = vec![chunk(*b"VP8X", header), chunk(*b"ANIM", whole)];
+    let mut alpha = false;
+    for (i, frame) in frames.iter().enumerate() {
+        if frame.delay_ms > 0x00ff_ffff {
+            return Err(FfError::invalid(
+                "the frame duration exceeds WebP's 24-bit millisecond range",
+            ));
+        }
+        let image = &frame.image;
+        let (x, y, width, height) = if i == 0 {
+            (0, 0, w, h)
+        } else {
+            changes(&frames[i - 1].image, image)
+        };
+        if width > 16383 || height > 16383 {
+            return Err(FfError::invalid("WebP frames can be at most 16383 pixels on each side"));
+        }
+        let crop;
+        let rect = if (width, height) == (w, h) {
+            image
+        } else {
+            crop = image.crop_imm(x, y, width, height);
+            &crop
+        };
+        alpha |= rgba8(rect).pixels().any(|p| p[3] != 255);
+        let still = img_parts::webp::WebP::from_bytes(webp(rect, s)?.into()).map_err(fail)?;
+        let mut data = Vec::new();
+        for n in [x / 2, y / 2, width - 1, height - 1, frame.delay_ms] {
+            data.extend_from_slice(&n.to_le_bytes()[..3]);
+        }
+        data.push(2); // Replace this rectangle, even where it is transparent.
+        for part in still.chunks() {
+            if matches!(&part.id(), b"ALPH" | b"VP8 " | b"VP8L") {
+                data.extend_from_slice(&part.clone().encoder().bytes());
             }
         }
-        at = at.saturating_add(8 + n + n % 2);
+        chunks.push(chunk(*b"ANMF", data));
     }
-    if let Some((d, _)) = last {
-        let v = end.saturating_sub(before).min(0xFF_FFFF).to_le_bytes();
-        b[d..d + 3].copy_from_slice(&v[..3]);
+    let file = RiffChunk::new(
+        *b"RIFF",
+        RiffContent::List {
+            kind: Some(*b"WEBP"),
+            subchunks: chunks,
+        },
+    );
+    let mut out = file.encoder().bytes().to_vec();
+    if alpha {
+        out[20] |= 0x10;
     }
+    Ok(out)
 }
-fn webp_animation(frames: &[Frame], plays: u32, s: &Settings) -> Result<Vec<u8>> {
-    let c = webp_config(s)?;
-    let bufs: Vec<_> = frames.iter().map(|f| f.image.to_rgba8()).collect();
-    let mut e = webp::AnimEncoder::new(bufs[0].width(), bufs[0].height(), &c);
-    e.set_loop_count(plays.min(65_535) as i32);
-    let mut t = 0;
-    for (b, f) in bufs.iter().zip(frames) {
-        e.add_frame(webp::AnimFrame::from_rgba(b, b.width(), b.height(), t));
-        t += f.delay_ms.max(10) as i32;
+
+// WebP frame origins are specified in units of two pixels.
+fn changes(prev: &DynamicImage, next: &DynamicImage) -> (u32, u32, u32, u32) {
+    let (w, h) = (next.width(), next.height());
+    let (Some(a), Some(b)) = (prev.as_rgba8(), next.as_rgba8()) else {
+        return (0, 0, w, h);
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for ((x, y, p), q) in a.enumerate_pixels().zip(b.pixels()) {
+        if p != q {
+            x0 = x0.min(x & !1);
+            y0 = y0.min(y & !1);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
     }
-    let mut b = e.try_encode().map_err(|e| fail(format!("{e:?}")))?.to_vec();
-    last_frame_until(&mut b, t as u32);
-    Ok(b)
+    if x1 == 0 {
+        (0, 0, 1, 1)
+    } else {
+        (x0, y0, x1 - x0, y1 - y0)
+    }
 }

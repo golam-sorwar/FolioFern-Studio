@@ -20,6 +20,15 @@ export function loadFonts(again = false): void {
     },
   );
 }
+/** Lets the person choose a font file; gives the name of the font, or nothing. */
+export async function addFont(): Promise<string | null> {
+  const names = await call('addFont').catch((e: unknown) => {
+    report(e);
+    return null;
+  });
+  if (names) loadFonts(true);
+  return names?.[0] ?? null;
+}
 /** A document font name without subset marks and joined words. */
 export const nice = (n: string): string =>
   n

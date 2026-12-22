@@ -1,28 +1,54 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { openTool, palette } from '@/lib/store';
-import { findTools } from '@/lib/tools';
+import { noun, understand, type Command } from '@/lib/commands';
+import { active, capabilities, openCommand, openTool, palette, settings } from '@/lib/store';
+import { findTools, type Tool } from '@/lib/tools';
 import AppIcon from './AppIcon.vue';
 import ModalDialog from './ModalDialog.vue';
 const query = ref(''),
   at = ref(0);
-const found = computed(() => findTools(query.value).slice(0, 9));
+const reading = computed(() => understand(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
+type Row = { key: string; command: Command; option: number } | { key: string; tool: Tool };
+/** A tool whose name is being typed comes first, then what the words ask for. */
+const found = computed<Row[]>(() => {
+  const list: Row[] = findTools(query.value).map((tool) => ({ key: tool.id, tool })),
+    asked: Row[] = reading.value.commands.map((command, option) => ({ key: `ask-${option}`, command, option }));
+  const typed = query.value.trim().toLowerCase(),
+    first = list[0];
+  const named = !!first && 'tool' in first && first.tool.name.toLowerCase().startsWith(typed);
+  return (named ? [...list, ...asked] : [...asked, ...list]).slice(0, 9);
+});
+/** The document in front is what a request about it means, with its unsaved changes. */
+const present = computed(() => {
+  const t = active.value;
+  return t.kind === 'document'
+    ? [{ handle: t.session.session, revision: '', name: t.file.name, bytes: t.session.bytes, info: t.session.info, error: null }]
+    : t.kind === 'tool'
+      ? t.files
+      : [];
+});
+const filesFor = (c: Command) => present.value.filter((f) => f.info?.type === c.kind);
+const scope = (c: Command) => {
+  const f = filesFor(c);
+  return f.length ? (f.length === 1 ? f[0]!.name : `${f.length} files`) : `${noun[c.kind]} you choose next`;
+};
 watch(query, () => {
   at.value = 0;
 });
-function go(id?: string) {
-  if (!id) return;
+function go(r?: Row) {
+  if (!r) return;
   palette.value = false;
-  openTool(id);
+  if ('tool' in r) openTool(r.tool.id);
+  else openCommand(query.value, r.option, filesFor(r.command));
 }
 </script>
 <template>
-  <ModalDialog title="Find a tool" class="palette" @close="palette = false">
+  <ModalDialog title="Find a tool or say what to do" class="palette" @close="palette = false">
     <input
       v-model="query"
       class="input big"
       autofocus
-      placeholder="Try “under 200 KB”, “join” or “HEIC”"
+      placeholder="Try “extract pages 5-12” or “HEIC”"
       role="combobox"
       aria-expanded="true"
       aria-controls="palette-list"
@@ -30,25 +56,37 @@ function go(id?: string) {
       :aria-activedescendant="`pal-${at}`"
       @keydown.down.prevent="at = Math.min(found.length - 1, at + 1)"
       @keydown.up.prevent="at = Math.max(0, at - 1)"
-      @keydown.enter.prevent="go(found[at]?.id)"
+      @keydown.enter.prevent="go(found[at])"
     />
     <ul id="palette-list" role="listbox" aria-label="Tools">
       <li
-        v-for="(t, i) in found"
+        v-for="(r, i) in found"
         :id="`pal-${i}`"
-        :key="t.id"
+        :key="r.key"
         role="option"
         :aria-selected="i === at"
         @pointermove="at = i"
-        @click="go(t.id)"
+        @click="go(r)"
       >
-        <AppIcon :name="t.icon" /><span class="grow"
-          ><strong>{{ t.name }}</strong
-          ><span class="muted clip">{{ t.summary }}</span></span
+        <template v-if="'tool' in r"
+          ><AppIcon :name="r.tool.icon" /><span class="grow"
+            ><strong>{{ r.tool.name }}</strong
+            ><span class="muted clip">{{ r.tool.summary }}</span></span
+          ></template
+        ><template v-else
+          ><AppIcon name="play" /><span class="grow"
+            ><strong>{{ r.command.title }}</strong
+            ><span class="muted">{{ r.command.steps.join(', then ') }}</span
+            ><span class="muted clip">{{ scope(r.command) }}. {{ r.command.output }}.</span></span
+          ></template
         >
       </li>
     </ul>
-    <p v-if="!found.length" class="muted">No tool matches. Try a simpler word, such as “crop” or “sign”.</p>
+    <p v-if="reading.missed" class="muted" role="status">
+      “{{ reading.missed }}” isn’t something this box understands. Name the pages, size, format or language, for example “compress
+      below 2 MB”.
+    </p>
+    <p v-if="!found.length && !reading.missed" class="muted">No tool matches. Try a simpler word, such as “crop” or “sign”.</p>
   </ModalDialog>
 </template>
 <style scoped>

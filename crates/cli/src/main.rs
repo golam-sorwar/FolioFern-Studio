@@ -4,11 +4,12 @@
 use clap::{Args, Parser, Subcommand};
 use ff_core::{
     protocol::{Answer, Ask, Input},
+    ready::{self, Needs, Source},
     recipe::{validate_pattern, validate_steps, Conflict, Recipe},
     *,
 };
-use ff_export::Identity;
-use ff_jobs::{Item, Queue, Target, Viewer};
+use ff_export::{files::collect, names::forecast, publish, Identity, Outcome};
+use ff_jobs::{Item, Program, Queue, Target, Viewer};
 use serde_json::json;
 use std::{io::Read, path::PathBuf, process::ExitCode, sync::mpsc};
 
@@ -25,13 +26,19 @@ struct Cli {
 
 #[derive(Args)]
 struct Common {
-    /// Input files
+    /// Input files or folders
     #[arg(required = true)]
     files: Vec<PathBuf>,
+    /// Also take files from folders inside the given folders
+    #[arg(long)]
+    recursive: bool,
+    /// Pack all results into one ZIP file with this name in the results folder
+    #[arg(long)]
+    zip: Option<String>,
     /// Folder for the results
     #[arg(short, long)]
     out: PathBuf,
-    /// Output name: {stem} {ext} {n} {page} {width} {height} {part}
+    /// Output name, such as "{stem}-small.{ext}". Parts: stem, ext, n, page, width, height, part
     #[arg(long)]
     name: Option<String>,
     /// When a file exists: number, skip, ask (report an error) or replace
@@ -40,7 +47,7 @@ struct Common {
     /// eco, balanced or fast
     #[arg(long, default_value = "balanced")]
     speed: String,
-    /// Check everything and list the work without doing it
+    /// Check everything and list the results without making them
     #[arg(long)]
     dry_run: bool,
     /// Print one JSON document instead of text
@@ -124,10 +131,51 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+    /// Recognise the text of scans: searchable PDFs, or text in another format
+    Recognise {
+        /// Model identifiers in order of importance, such as eng,ben; see the languages command
+        #[arg(short, long, value_delimiter = ',', default_value = "eng")]
+        languages: Vec<String>,
+        /// pdf, text, hocr, tsv, json, markdown, html or docx
+        #[arg(long, default_value = "pdf")]
+        to: String,
+        /// Which files to use: any, fast, accurate or own
+        #[arg(long, default_value = "any")]
+        profile: String,
+        /// Find out which way up each page is
+        #[arg(long)]
+        detect: bool,
+        /// Read pages again that already have recognised text
+        #[arg(long)]
+        again: bool,
+        #[command(flatten)]
+        c: Common,
+    },
+    /// List, add, check or remove recognition languages
+    Languages {
+        #[command(subcommand)]
+        action: Option<LanguageCmd>,
+        /// Only those with this in a name, tag or identifier
+        #[arg(long)]
+        search: Option<String>,
+        /// Only those on this computer
+        #[arg(long)]
+        installed: bool,
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Run a recipe file
     Run {
         #[arg(long)]
         recipe: PathBuf,
+        #[command(flatten)]
+        c: Common,
+    },
+    /// Meet written requirements and check every result against them
+    Prepare {
+        /// JSON file with the requirements, or a preset exported from the application
+        #[arg(long)]
+        needs: PathBuf,
         #[command(flatten)]
         c: Common,
     },
@@ -140,6 +188,24 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+}
+
+#[derive(Subcommand)]
+enum LanguageCmd {
+    /// Add .traineddata files, or folders that hold them
+    Add {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Remove a language that was added here
+    Remove {
+        id: String,
+        /// fast, accurate, standard or own
+        #[arg(long)]
+        kind: String,
+    },
+    /// Compare every model with its published digest and try it
+    Check,
 }
 
 fn parse<T: serde::de::DeserializeOwned>(v: &str, what: &str) -> Result<T> {
@@ -168,7 +234,19 @@ fn is_pdf(p: &PathBuf) -> bool {
         f.take(1024).read_to_end(&mut b).is_ok() && b.windows(5).any(|w| w == b"%PDF-")
     })
 }
+/// Enough to plan with: whether the file brings pages of its own.
+fn source(p: &PathBuf) -> Source {
+    Source {
+        pages: is_pdf(p) as u32,
+        ..Default::default()
+    }
+}
 fn secret(prompt: &str) -> Result<Secret> {
+    use std::io::IsTerminal;
+    // A console can exist even when the caller supplied a closed or redirected stdin.
+    if !std::io::stdin().is_terminal() {
+        return Err(FfError::invalid("a password prompt needs a terminal"));
+    }
     rpassword::prompt_password(prompt)
         .map(Secret)
         .map_err(|_| FfError::invalid("a password prompt needs a terminal"))
@@ -218,11 +296,56 @@ fn scratch() -> Result<Scratch> {
     std::fs::rename(made, d.join("lock"))?;
     Ok(Scratch(d, lock))
 }
-fn worker() -> Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)))
+fn worker() -> Result<Program> {
+    Ok(Program {
+        exe: std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)),
+        languages: shared_languages(),
+    })
+}
+/// The folder the application keeps added languages in, so both use the same ones.
+fn shared_languages() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let config = if cfg!(windows) {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
+    };
+    config.map(|c| c.join("studio.foliofern.desktop").join("languages"))
 }
 
-fn run(cmd: Cmd) -> Result<bool> {
+/// Puts the files of folders in the place of the folders, without earlier results.
+fn expand_folders(c: &mut Common) -> Result<()> {
+    let mut all = vec![];
+    for f in std::mem::take(&mut c.files) {
+        if f.is_dir() {
+            all.extend(collect(&f, c.recursive, Some(&c.out))?);
+        } else {
+            all.push(f);
+        }
+    }
+    if all.is_empty() {
+        return Err(FfError::invalid("the folders hold no files that can be used"));
+    }
+    c.files = all;
+    Ok(())
+}
+
+fn run(mut cmd: Cmd) -> Result<bool> {
+    if let Cmd::Resize { c, .. }
+    | Cmd::Compress { c, .. }
+    | Cmd::Convert { c, .. }
+    | Cmd::Merge { c }
+    | Cmd::Protect { c }
+    | Cmd::Sign { c, .. }
+    | Cmd::Run { c, .. }
+    | Cmd::Prepare { c, .. }
+    | Cmd::Do { c, .. } = &mut cmd
+    {
+        expand_folders(c)?;
+    }
+    let mut needs = None;
     let encode = |format, quality, lossless, max_bytes| Operation::Encode {
         format,
         quality,
@@ -238,6 +361,44 @@ fn run(cmd: Cmd) -> Result<bool> {
     let mut certificate = None;
     let (c, steps, combine, pattern): (Common, Vec<Vec<Operation>>, bool, String) = match cmd {
         Cmd::Inspect { files, json } => return inspect(files, json),
+        Cmd::Languages {
+            action,
+            search,
+            installed,
+            json,
+        } => return languages(action, search.unwrap_or_default(), installed, json),
+        Cmd::Recognise {
+            languages,
+            to,
+            profile,
+            detect,
+            again,
+            c,
+        } => {
+            if let Some(l) = languages.iter().find(|l| !languages::valid_id(l)) {
+                return Err(FfError::invalid(format!("{l} is not a recognition language")));
+            }
+            let profile = parse(&profile, "profile")?;
+            if to == "pdf" {
+                let op = Operation::Ocr {
+                    languages,
+                    mode: if again { OcrMode::Replace } else { OcrMode::Missing },
+                    profile,
+                    detect,
+                    pages: vec![],
+                    reviewed: vec![],
+                };
+                (c, vec![vec![op]], false, "{stem}-searchable.{ext}".into())
+            } else {
+                let op = Operation::OcrData {
+                    languages,
+                    format: parse(&to, "format")?,
+                    profile,
+                    detect,
+                };
+                (c, vec![vec![op]], false, "{stem}.{ext}".into())
+            }
+        }
         Cmd::Resize {
             width,
             height,
@@ -368,7 +529,9 @@ fn run(cmd: Cmd) -> Result<bool> {
                                 look: Default::default(),
                             }]
                         } else {
-                            vec![Operation::OfficeToPdf {}]
+                            vec![Operation::OfficeToPdf {
+                                office: Default::default(),
+                            }]
                         }
                     }
                 })
@@ -437,7 +600,29 @@ fn run(cmd: Cmd) -> Result<bool> {
         }
         Cmd::Run { recipe, c } => {
             let r = Recipe::parse(&std::fs::read_to_string(recipe)?)?;
-            (c, vec![r.steps], false, r.output.name)
+            let sources: Vec<_> = c.files.iter().map(source).collect();
+            let p = r.plan(&sources)?;
+            needs = r.needs;
+            (c, vec![p.steps], p.combine, r.output.name)
+        }
+        Cmd::Prepare { needs: file, c } => {
+            let text = std::fs::read_to_string(file)?;
+            let (n, name) = match Recipe::parse(&text) {
+                Ok(Recipe {
+                    needs: Some(n), output, ..
+                }) => (n, output.name),
+                _ => (
+                    serde_json::from_str::<Needs>(&text).map_err(|e| FfError::invalid(e.to_string()))?,
+                    "{stem}.{ext}".into(),
+                ),
+            };
+            let sources: Vec<_> = c.files.iter().map(source).collect();
+            let p = n.agreed(&sources)?;
+            for x in &p.clashes {
+                eprintln!("note: {}", x.message);
+            }
+            needs = Some(n);
+            (c, vec![p.steps], p.combine, name)
         }
         Cmd::Do { steps, combine, c } => {
             let s = if steps == "-" {
@@ -472,14 +657,6 @@ fn run(cmd: Cmd) -> Result<bool> {
     } else {
         Secret::default()
     };
-    if !c.dry_run {
-        std::fs::create_dir_all(&c.out)?;
-    }
-    let out = if c.dry_run {
-        c.out.clone()
-    } else {
-        std::fs::canonicalize(&c.out)?
-    };
     let identify = |f: &PathBuf| -> Result<(Input, (PathBuf, Identity))> {
         let p = std::fs::canonicalize(f).map_err(|_| FfError::invalid(format!("{} cannot be read", f.display())))?;
         Ok((
@@ -493,6 +670,14 @@ fn run(cmd: Cmd) -> Result<bool> {
     };
     let own = c.files.iter().map(identify).collect::<Result<Vec<_>>>()?;
     let certificate = certificate.as_ref().map(identify).transpose()?;
+    if !c.dry_run {
+        std::fs::create_dir_all(&c.out)?;
+    }
+    let out = if c.dry_run {
+        c.out.clone()
+    } else {
+        std::fs::canonicalize(&c.out)?
+    };
     let make = |v: Vec<(Input, (PathBuf, Identity))>, s: &Vec<Operation>| {
         let (inputs, guards): (Vec<_>, Vec<_>) = v.into_iter().unzip();
         Item {
@@ -501,7 +686,11 @@ fn run(cmd: Cmd) -> Result<bool> {
             guards,
             steps: s.clone(),
             pattern: pattern.clone(),
-            target: Target::Folder(out.clone(), conflict),
+            target: if c.zip.is_some() {
+                Target::Draft
+            } else {
+                Target::Folder(out.clone(), conflict)
+            },
             private: vec![],
         }
     };
@@ -517,7 +706,12 @@ fn run(cmd: Cmd) -> Result<bool> {
             .collect()
     };
     if c.dry_run {
-        let plan: Vec<_> = items.iter().map(|i| json!({"input": i.inputs.iter().map(|x| &x.name).collect::<Vec<_>>(), "steps": i.steps.iter().map(Operation::name).collect::<Vec<_>>(), "name": i.pattern})).collect();
+        let mut plan = vec![];
+        for (n, i) in items.iter().enumerate() {
+            let e = forecast(&i.pattern, &i.name, n + 1, &i.steps, None)?;
+            let taken = e.exact && c.zip.is_none() && out.join(&e.name).exists();
+            plan.push(json!({"input": i.inputs.iter().map(|x| &x.name).collect::<Vec<_>>(), "steps": i.steps.iter().map(Operation::name).collect::<Vec<_>>(), "name": e.name, "exact": e.exact, "several": e.several, "exists": taken}));
+        }
         if c.json {
             println!("{}", json!({"dryRun": true, "items": plan}));
         } else {
@@ -557,14 +751,144 @@ fn run(cmd: Cmd) -> Result<bool> {
         }
     }
     let r = q.snapshot(&job)?;
+    let made = || r.items.iter().flat_map(|i| &i.outputs);
+    let mut verdicts = std::collections::HashMap::new();
+    if let Some(n) = &needs {
+        let v = Viewer::new(worker()?, s.0.clone());
+        for o in made() {
+            let Some(f) = q.output(&o.handle) else { continue };
+            let input = Input {
+                path: f.path,
+                name: f.name,
+                password: Secret::default(),
+            };
+            let ask = Ask::Verify {
+                input,
+                needs: n.clone(),
+                quality: o.facts.quality,
+            };
+            if let (Answer::Verdicts(list), _) = v.ask(None, ask)? {
+                if !c.json {
+                    for x in &list {
+                        println!("  {}: {:?}, wanted {}, found {}", x.check, x.state, x.wanted, x.found);
+                    }
+                }
+                verdicts.insert(o.handle.clone(), list);
+            }
+        }
+    }
+    let met = verdicts.values().flatten().all(|v| v.state != ready::Standing::Failed);
+    if let Some(name) = c.zip.as_ref().filter(|_| made().next().is_some()) {
+        let parts: Vec<_> = made()
+            .filter_map(|o| q.output(&o.handle))
+            .map(|o| (o.path, o.name))
+            .collect();
+        let tmp = s.0.join("results.zip");
+        ff_export::pack::pack(&parts, &tmp)?;
+        let name = ff_export::sanitise(name.trim_end_matches(".zip")) + ".zip";
+        if let Outcome::Saved(p) = publish(&tmp, &out, &name, conflict, &[])? {
+            if !c.json {
+                println!("{}", p.file_name().unwrap_or_default().to_string_lossy());
+            }
+        }
+    }
     if c.json {
         println!(
             "{}",
-            json!({"items": r.items.iter().map(|i| json!({"input": i.name, "state": i.state, "error": i.error, "outputs": i.outputs.iter().map(|o| json!({"name": o.name, "facts": o.facts})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+            json!({"items": r.items.iter().map(|i| json!({"input": i.name, "state": i.state, "error": i.error, "outputs": i.outputs.iter().map(|o| json!({"name": o.name, "facts": o.facts, "checks": verdicts.get(&o.handle)})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
         );
     }
     q.close();
-    Ok(r.state == JobState::Completed)
+    Ok(r.state == JobState::Completed && met)
+}
+
+fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: bool) -> Result<bool> {
+    let s = scratch()?;
+    let v = Viewer::new(worker()?, s.0.clone());
+    let put = |x: serde_json::Value| println!("{}", serde_json::to_string_pretty(&x).unwrap_or_default());
+    match action {
+        None => {
+            let Answer::Languages(mut l) = v.ask(None, Ask::Languages)?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            let here = |id: &str| l.installed.iter().filter(|i| i.id == id).collect::<Vec<_>>();
+            let keep: Vec<_> = l
+                .models
+                .iter()
+                .filter(|m| languages::matches(m, &search) && (!only || !here(&m.id).is_empty()))
+                .cloned()
+                .collect();
+            if as_json {
+                l.installed.retain(|i| keep.iter().any(|m| m.id == i.id));
+                l.models = keep;
+                put(
+                    json!({"version": 1, "sources": languages::SOURCES.map(|s| json!({"tier": s.0, "project": s.1, "revision": s.2})), "languages": l}),
+                );
+            } else {
+                for m in keep {
+                    let on: Vec<_> = here(&m.id)
+                        .iter()
+                        .map(|i| {
+                            let bad = if i.problem.is_empty() { "" } else { " (damaged)" };
+                            format!("{}{bad}", i.tier.folder())
+                        })
+                        .collect();
+                    let on = if on.is_empty() {
+                        "not installed".into()
+                    } else {
+                        on.join(", ")
+                    };
+                    println!("{:28} {:36} {:24} {on}", m.id, m.name, m.script);
+                }
+            }
+            Ok(true)
+        }
+        Some(LanguageCmd::Add { files }) => {
+            let paths = files
+                .iter()
+                .map(|f| {
+                    std::fs::canonicalize(f).map_err(|_| FfError::invalid(format!("{} cannot be read", f.display())))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let Answer::Added(a) = v.ask(None, Ask::AddModels { paths })?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            let good = a.iter().all(|x| x.error.is_none());
+            if as_json {
+                put(json!({ "files": a }));
+            } else {
+                for x in a {
+                    match (&x.error, &x.id, x.tier) {
+                        (None, Some(id), Some(t)) => {
+                            println!("{} -> {} ({}, {})", x.file, id, languages::name(id), t.folder())
+                        }
+                        (e, ..) => eprintln!("{}: {}", x.file, e.as_ref().map_or_else(String::new, |e| e.to_string())),
+                    }
+                }
+            }
+            Ok(good)
+        }
+        Some(LanguageCmd::Remove { id, kind }) => {
+            let tier = parse(&kind, "kind")?;
+            v.ask(None, Ask::RemoveModel { id, tier })?;
+            Ok(true)
+        }
+        Some(LanguageCmd::Check) => {
+            let Answer::Models(m) = v.ask(None, Ask::CheckModels)?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            let good = m.iter().all(|i| i.problem.is_empty());
+            if as_json {
+                put(json!({ "installed": m }));
+            } else {
+                for i in m {
+                    let r = if i.problem.is_empty() { "works" } else { &i.problem };
+                    println!("{:28} {:10} {r}", i.id, i.tier.folder());
+                }
+            }
+            Ok(good)
+        }
+    }
 }
 
 fn inspect(files: Vec<PathBuf>, as_json: bool) -> Result<bool> {

@@ -44,6 +44,7 @@ Nothing to register, and no developer tools needed. Choose the file for your com
 | Mac with Apple silicon (M1 or later) | [Disk image](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* and open it once. When macOS refuses, open **System Settings → Privacy & Security** and choose **Open Anyway** ([steps](#opening-it-on-a-mac)) |
 | Mac with Intel | [Disk image](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-intel.dmg) | The same as above |
 | Ubuntu 24.04, Debian 13 or later | [.deb package](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
+| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 FolioFern-Setup/install.py` |
 | Other recent Linux | [AppImage](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 ### Opening it on a Mac
@@ -66,12 +67,13 @@ xattr -dr com.apple.quarantine "/Applications/FolioFern Studio.app"
 
 The Windows file is about 310 MB because it carries Microsoft's WebView2, so it installs without internet. The others are 30 to 105 MB.
 
-**Two optional extras**, found automatically once installed:
+**One optional extra**, found automatically once installed:
 
 | For | Install |
 | --- | --- |
 | Converting Word, Excel and PowerPoint files | [LibreOffice](https://www.libreoffice.org/download/) |
-| Recognising text in scans | [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) |
+
+Recognising text in scans works at once in English. [Other languages](docs/help.md#recognise-text-in-scans) are added from files.
 
 **Update:** download the new version and install it over the old one. The application never goes online, so it does not look for updates. To hear about new versions, choose **Watch → Custom → Releases** on GitHub.
 

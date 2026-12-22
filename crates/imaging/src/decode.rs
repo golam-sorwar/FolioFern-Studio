@@ -231,12 +231,18 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
                 .into_frames(),
         ),
         F::WebP => {
-            let d = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
-            d.has_animation().then(|| d.into_frames())
+            let mut d = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
+            if d.has_animation() {
+                pic.icc = d.icc_profile().ok().flatten();
+                Some(d.into_frames())
+            } else {
+                None
+            }
         }
         F::Png => {
-            let d = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(bad)?;
+            let mut d = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(bad)?;
             if d.is_apng().map_err(bad)? {
+                pic.icc = d.icc_profile().ok().flatten();
                 Some(d.apng().map_err(bad)?.into_frames())
             } else {
                 None
@@ -328,7 +334,11 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
                 let pages = metadata::tiff_offsets(bytes);
                 if pages.len() > 1 {
                     let side = |d, t| metadata::tiff_entry(bytes, d, t).unwrap_or(0);
-                    i.page_sizes = pages.iter().map(|d| [side(*d, 256), side(*d, 257)]).collect();
+                    i.page_sizes = pages
+                        .iter()
+                        .take(10_000)
+                        .map(|d| [side(*d, 256), side(*d, 257)])
+                        .collect();
                 }
                 i.orientation = tiff_orientation(bytes);
                 pages.len().max(1) as u32

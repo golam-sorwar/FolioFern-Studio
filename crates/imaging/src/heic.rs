@@ -38,14 +38,19 @@ fn read(bytes: &[u8], pic: &mut Picture) -> Result<()> {
     let ctx = HeifContext::read_from_bytes(bytes).map_err(bad)?;
     let h = ctx.primary_image_handle().map_err(bad)?;
     let (w, hh) = (h.width(), h.height());
-    check_budget(w, hh, 4, 3)?;
     let deep = h.luma_bits_per_pixel() > 8;
+    let each = if deep { 8 } else { 4 };
+    check_budget(w, hh, each, 3)?;
     let chroma = if deep { RgbChroma::HdrRgbaLe } else { RgbChroma::Rgba };
     let img = LibHeif::new().decode(&h, ColorSpace::Rgb(chroma), None).map_err(bad)?;
     let planes = img.planes();
     let p = planes.interleaved.ok_or_else(|| FfError::damaged("no colour plane"))?;
     let (w, hh) = (p.width, p.height);
-    let row = w as usize * if deep { 8 } else { 4 };
+    check_budget(w, hh, each, 3)?;
+    let row = w as usize * each as usize;
+    if row == 0 || p.stride < row || p.data.len() / p.stride < hh as usize {
+        return Err(FfError::damaged("incomplete HEIF pixel plane"));
+    }
     let mut out = Vec::with_capacity(row * hh as usize);
     for y in 0..hh as usize {
         out.extend_from_slice(&p.data[y * p.stride..y * p.stride + row]);
@@ -88,9 +93,10 @@ fn read(bytes: &[u8], pic: &mut Picture) -> Result<()> {
         .into_iter()
         .find(|m| &m.item_type.to_string() == "Exif")
         .and_then(|m| {
-            m.raw_data
-                .get(4..)
-                .map(|d| d.strip_prefix(b"Exif\0\0").unwrap_or(d).to_vec())
+            // Starts with the distance to the TIFF header.
+            let skip = u32::from_be_bytes(m.raw_data.get(..4)?.try_into().ok()?) as usize;
+            let d = m.raw_data.get(4..)?.get(skip..)?;
+            Some(d.strip_prefix(b"Exif\0\0").unwrap_or(d).to_vec())
         });
     pic.ppi = pic.exif.as_deref().and_then(metadata::exif_ppi);
     if ctx.image_ids().len() > 1 {

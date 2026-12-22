@@ -86,10 +86,13 @@ pub fn plan(doc: &Doc, bytes: &[u8], rule: &SplitBy) -> Result<Vec<Part>> {
                 })
                 .collect()
         }
-        SplitBy::BlankPages { drop_blank } => {
+        SplitBy::BlankPages { drop_blank, ink, keep } => {
             let v = Pdfium::get()?.open(bytes.to_vec(), None)?;
             let blank: Vec<bool> = (0..n)
-                .map(|i| v.render(i, 36.0).map(|r| pages::coverage(&r) < 0.0005))
+                .map(|i| {
+                    let most = ink.unwrap_or(0.0005).clamp(0.0, 0.2) as f64;
+                    Ok(!keep.contains(&i) && pages::coverage(&v.render(i, 36.0)?) < most)
+                })
                 .collect::<Result<_>>()?;
             if !blank.contains(&true) {
                 return Err(FfError::invalid("no blank pages were found"));

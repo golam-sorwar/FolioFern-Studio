@@ -3,24 +3,47 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import AppIcon from '@/components/AppIcon.vue';
+import ClipPreview from '@/components/ClipPreview.vue';
 import FileList from '@/components/FileList.vue';
 import ResultPreview from '@/components/ResultPreview.vue';
+import SplitPreview from '@/components/SplitPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
-import { capabilities, dropJob, ended, finished, jobs, report, settings, track, unsaved } from '@/lib/store';
-import { problems, start, type Tool } from '@/lib/tools';
-const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[] }>();
+import { describe } from '@/lib/describe';
+import { plural } from '@/lib/format';
+import {
+  capabilities,
+  dropJob,
+  ended,
+  finished,
+  firstValues,
+  jobs,
+  openTool,
+  rememberLanguages,
+  report,
+  settings,
+  track,
+  unsaved,
+} from '@/lib/store';
+import { problems, type Tool, type Values } from '@/lib/tools';
+const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[]; values: Values }>();
 const files = ref<OpenedFile[]>([...props.files]),
-  values = ref(start(props.tool.fields)),
+  values = ref({ ...firstValues(props.tool.fields), ...props.values }),
   job = ref(''),
   tried = ref(false),
   starting = ref(false),
   extra = ref<OpenedFile | null>(null),
+  beside = ref<OpenedFile[]>([]),
   advanced = ref(false);
-if ('languages' in values.value)
-  values.value.languages = settings.ocrLanguages.filter((l) => capabilities.value?.ocrLanguages.includes(l));
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
+const media = computed(() => props.tool.id === 'convert-video' || props.tool.id === 'convert-audio');
+const index = ref(0);
+const current = computed(() => usable.value[index.value]);
+const clipResult = computed(() => (job.value && !stale.value ? jobs.get(job.value)?.items[index.value]?.outputs[0] : undefined));
+watch(files, () => {
+  index.value = 0;
+});
 const wrong = computed(() => problems(props.tool.fields, values.value));
 const need = computed(() =>
   props.tool.blank
@@ -33,10 +56,55 @@ const need = computed(() =>
         ? `Choose the ${props.tool.extra.label.toLowerCase()}`
         : '',
 );
+/** Requests typed in words show what they were taken to mean. */
+const steps = computed(() =>
+  props.tool.id === 'command' ? props.tool.build(values.value, usable.value).steps.map(describe) : [],
+);
+/** What splitting the first file would do, while the settings make sense. */
+const splitting = computed(() => {
+  if (props.tool.id !== 'split' || !usable.value.length || Object.keys(wrong.value).length) return null;
+  const step = props.tool.build(values.value, usable.value).steps[0];
+  return step?.op === 'split' ? step.rule : null;
+});
+/** Empty pages the person looked at and wants to keep; they belong to one file only. */
+const kept = computed({
+  get: () =>
+    String(values.value.keep ?? '')
+      .split(',')
+      .filter(Boolean)
+      .map(Number),
+  set: (v: number[]) => {
+    values.value.keep = v.join(',');
+  },
+});
 async function pickExtra() {
   try {
     const f = (await call('pickFiles', { many: false, kinds: props.tool.extra!.kinds }))[0];
     if (f) extra.value = f;
+  } catch (e) {
+    report(e);
+  }
+}
+/** What was found inside spreadsheets and presentations, so that choices can be made by name. */
+const inside = computed(() =>
+  usable.value.flatMap((f) => {
+    const p = f.info?.type === 'document' ? f.info.parts : undefined;
+    if (!p) return [];
+    const t = [
+      p.sheets.length ? `Sheets: ${p.sheets.map(([n, hidden]) => (hidden ? `${n} (hidden)` : n)).join(', ')}.` : '',
+      p.hiddenSlides ? `${plural(p.hiddenSlides, 'slide is', 'slides are')} hidden.` : '',
+      p.notes ? `${plural(p.notes, 'slide has', 'slides have')} notes.` : '',
+      p.missingFonts.length ? `Fonts that aren’t on this computer: ${p.missingFonts.join(', ')}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return t ? [{ name: f.name, text: t }] : [];
+  }),
+);
+async function pickBeside() {
+  try {
+    const more = await call('pickFiles', { many: true, kinds: props.tool.beside!.kinds });
+    beside.value.push(...more.filter((f) => f.handle && !beside.value.some((o) => o.name === f.name)));
   } catch (e) {
     report(e);
   }
@@ -47,7 +115,7 @@ const outputs = computed(() => {
 });
 const visible = computed(() => props.tool.fields.filter((f) => !f.when || f.when(values.value)));
 const missing = computed(() =>
-  props.tool.id === 'office-to-pdf' && capabilities.value && !capabilities.value.office
+  ['office-to-pdf', 'sheets-to-pdf', 'slides-to-pdf'].includes(props.tool.id) && capabilities.value && !capabilities.value.office
     ? 'Word, Excel and PowerPoint files need LibreOffice on this computer. Text and Markdown files work without it.'
     : props.tool.id === 'remove-background' && capabilities.value && !capabilities.value.background
       ? 'The background model isn’t included in this build.'
@@ -58,12 +126,15 @@ async function run() {
   if (need.value || Object.keys(wrong.value).length) return;
   starting.value = true;
   try {
-    const inputs = extra.value ? [...usable.value, extra.value] : usable.value;
-    const p = props.tool.build(values.value, inputs);
+    const p = props.tool.build(values.value, extra.value ? [...usable.value, extra.value] : usable.value, beside.value),
+      // Files that are worked on one by one all get the extra file as their second.
+      shared = extra.value && !p.combine ? [extra.value] : [],
+      inputs = extra.value && p.combine ? [...usable.value, extra.value] : usable.value;
     const id = await call('start', {
       request: {
         schema: 1,
         inputs: inputs.map((f) => ({ handle: f.handle, revision: f.revision })),
+        extras: [...shared, ...beside.value].map((f) => ({ handle: f.handle, revision: f.revision })),
         steps: p.steps,
         pattern: p.pattern,
         combine: p.combine,
@@ -71,6 +142,7 @@ async function run() {
       },
     });
     await track(id);
+    void rememberLanguages(values.value);
     job.value = id;
     // Secrets stay only as long as they are needed.
     for (const f of props.tool.fields) if (f.type === 'password' && props.tool.extra) values.value[f.key] = '';
@@ -100,8 +172,8 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div class="tool">
-    <div class="work">
+  <div class="tool split">
+    <div class="work" :class="{ 'scroll with-media': media && current }">
       <header>
         <h1>{{ tool.name }}</h1>
         <p class="muted">{{ tool.summary }}</p>
@@ -110,7 +182,25 @@ onUnmounted(() => {
       <div v-else-if="!outputs.length" class="sheetart" aria-hidden="true">
         <i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" />
       </div>
-      <ResultPreview v-if="outputs.length" :key="job" :outputs="outputs" />
+      <SplitPreview v-if="splitting && !job" v-model="kept" :file="usable[0]!" :rule="splitting" :single="usable.length === 1" />
+      <template v-if="media && current">
+        <label v-if="usable.length > 1" class="row"
+          >Preview
+          <select class="select grow" v-model="index">
+            <option v-for="(item, i) in usable" :key="item.handle" :value="i">{{ item.name }}</option>
+          </select>
+        </label>
+        <ClipPreview
+          v-model="values"
+          :key="current.handle"
+          :file="current"
+          :output="clipResult"
+          :video="tool.id === 'convert-video'"
+          :locked="!!job || starting"
+          :batch="usable.length > 1"
+        />
+      </template>
+      <ResultPreview v-else-if="outputs.length" :key="job" :outputs="outputs" />
     </div>
     <aside class="inspector scroll" aria-label="Settings">
       <p v-if="stale" class="hint" role="status">
@@ -123,6 +213,27 @@ onUnmounted(() => {
             <AppIcon name="open" :size="18" /><span class="clip">{{ extra?.name ?? 'Choose…' }}</span></button
           ><span class="hint">{{ tool.extra.hint }}</span>
         </div>
+        <div v-if="tool.beside" class="field">
+          <span class="label">{{ tool.beside.label }}</span><button type="button" class="btn wide" @click="pickBeside">
+            <AppIcon name="plus" :size="18" />Choose files…
+          </button>
+          <ul v-if="beside.length" class="beside">
+            <li v-for="(f, i) in beside" :key="f.handle">
+              <span class="clip">{{ f.name }}</span><button
+                type="button"
+                class="icon-btn"
+                :aria-label="`Remove ${f.name}`"
+                @click="beside.splice(i, 1)"
+              >
+                <AppIcon name="close" :size="16" />
+              </button>
+            </li>
+          </ul>
+          <span class="hint">{{ tool.beside.hint }}</span>
+        </div>
+        <p v-for="x in inside" :key="x.name" class="hint">
+          <template v-if="usable.length > 1">{{ x.name }}. </template>{{ x.text }}
+        </p>
         <template v-for="f in visible" :key="f.key"
           ><ToolField
             v-if="!f.advanced || advanced"
@@ -139,10 +250,32 @@ onUnmounted(() => {
         >
           {{ advanced ? 'Fewer options' : 'More options' }}
         </button>
-        <p v-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
+        <template v-if="steps.length"
+          ><h2>Steps</h2>
+          <ol class="steps">
+            <li v-for="(s, i) in steps" :key="i">{{ s }}</li>
+          </ol></template
+        >
+        <p v-else-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
         <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
         <button type="submit" class="btn primary big wide" :disabled="starting || !!need">{{ tool.button }}</button>
+        <button
+          v-if="tool.id === 'ocr' && usable.length === 1"
+          type="button"
+          class="link"
+          @click="openTool('review-ocr', usable)"
+        >
+          Check the words first
+        </button>
+        <button
+          v-if="['pdf-to-excel', 'pdf-to-csv'].includes(tool.id) && usable.length === 1"
+          type="button"
+          class="link"
+          @click="openTool('tables', usable)"
+        >
+          Choose tables and columns first
+        </button>
         <p class="hint centre">{{ need || 'Runs on this computer. Your originals stay unchanged.' }}</p>
       </form>
     </aside>
@@ -161,9 +294,20 @@ onUnmounted(() => {
   min-height: 0;
   padding: 28px 32px 32px;
 }
+.with-media :deep(.files) {
+  min-height: 154px;
+  max-height: 240px;
+  flex-shrink: 0;
+}
 header {
   display: grid;
   gap: 4px;
+}
+.steps {
+  display: grid;
+  gap: 6px;
+  padding-left: 20px;
+  list-style: decimal;
 }
 .inspector {
   padding: 28px 20px;
@@ -172,6 +316,12 @@ header {
 }
 .form {
   gap: 18px;
+}
+.beside li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .start {
   justify-self: start;

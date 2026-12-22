@@ -8,34 +8,34 @@
 | Scanner and camera capture (C01) | Needs Image Capture and WIA, which exist only on macOS and Windows | Build and test on those systems. Phone photos and scanner files work today |
 | Upscaling and restoring with a model (I03) | No suitable model was available | Enlarging uses a high-quality filter and is described as softer |
 | RAW and PSD files (I01) | Optional in the brief | Evaluate a decoder |
-| Import from a web address (C02) | Workers are not cut off from the network on every system yet | Finish Windows isolation first. Saved pages work |
+| Import from a web address (C02) | Left out on purpose: the application makes no connection of its own | Save the page in a browser, then open it here |
 | Signing with a system keychain (S02) | macOS and Windows only | A .p12 or .pfx file works |
 
 ## Works with gaps
 
 | Area | Gap |
 | --- | --- |
-| Editing original text | Paragraphs are rewritten, wrapped again and restyled. Text does not continue onto the next page or column. A table is edited cell by cell. No automatic hyphenation. Vertical and right-to-left writing, text drawn as outlines and unusual encodings are marked as not editable |
-| Letters missing from a font | The same font is looked for in the document and then on this computer, if its licence allows embedding. Otherwise a similar one is used and named, unless you turn that off. English, Portuguese, Spanish and Bengali are covered |
-| Arranging a page | Text, pictures and shapes can be moved, resized, turned, flipped, stacked, copied and deleted, together too. No snapping, and shading that fills an area can't be selected. Opacity applies to pictures and shapes. Things inside a group can't leave its area |
-| New content in a PDF | Placed one at a time. No snapping or layers. Once placed, it can be arranged like everything else |
-| Comments | No replies, status or XFDF exchange |
+| Editing original text | Columns can be edited as one text, but it does not continue onto the next page. A table is edited cell by cell. Split words keep a real hyphen after saving. Vertical writing can't be edited, and other unusual text says why |
+| Text in scans | Rebuilt text uses the closest of three bundled font families, not the scan's own letters. Turned text and text over a photograph are refused. A scan stored as JPEG is saved once more, at high quality |
+| Letters missing from a font | The same font is looked for in the document and then on this computer, if its licence allows embedding. Otherwise you see a similar one and decide. A PDF often holds only the letters it uses, so this can't be avoided without the original font |
+| Arranging a page | PDF has no groups, locks or guides, so they last while the document is open. Opacity applies to pictures and shapes. Things inside a clipped area can't leave it |
 | Forms | Text, multi-line, checkbox and dropdown fields can be created. Existing radio groups and lists can be filled. No calculations, dates, or XFA |
 | Redaction | The result is pictures only, so text search is lost |
-| Watermarks | Text only |
-| Compare | Words and areas that differ, page by page. No overlay view or report file |
-| Accessibility | Checks and reports. It cannot add tags |
-| Printing | Pages are sent as pictures through the system dialog |
+| Accessibility | A reading structure is made from the layout, so check it before relying on it |
+| Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures |
 | Office files to PDF | No choice of sheets, notes or hidden slides |
 | PDF to Office | Fonts, columns and spacing differ. Complex tables may need work |
 | Background | Replaced by a colour or transparency, not a picture. No brush to correct the edge |
 | Light and colour | No curves |
 | Signatures | Trust and revocation are reported as unknown, because checking needs the internet. No independent time stamp |
-| Folder rules | Run only while the application is open |
+| Prepare for upload | Checks files on this computer only and can't promise acceptance. Page corners can't be corrected there. Recognised words need a person's check |
+| Text recognition | English is included; other languages are added by hand. Results were measured on generated pages only. Shaded Arabic and Persian, small Korean and Thai lose text. No handwriting. A word the engine misses entirely can't be added while checking. See [recognition](recognition.md) |
+| Folder rules | Run only while the application is open, and don't check requirements |
 | Language | English only |
 
 ## Not verified
 
+- **Network block on Windows:** Linux and macOS refuse connections to the process that opens documents. Windows has no such block yet; building one needs a Windows computer to test it. That process contains no code for networking, and every build checks this.
 - **macOS and Windows:** every installer was installed, converted files and opened a PDF in an automatic check. Nobody has used the application there by hand.
 - **Installers** are not signed or notarised, so both systems ask for confirmation at the first start.
 - **Screen readers:** names, roles and keyboard order are tested automatically. VoiceOver and NVDA have not been used.

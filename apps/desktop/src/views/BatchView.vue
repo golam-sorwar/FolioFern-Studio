@@ -2,10 +2,12 @@
 /** Many files, one set of steps: a table with live state, saved recipes and folder rules. */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import type { Conflict } from '@/bindings/Conflict';
+import type { Exception } from '@/bindings/Exception';
+import type { Expected } from '@/bindings/Expected';
+import type { JobRequest } from '@/bindings/JobRequest';
 import type { Grant } from '@/bindings/Grant';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Kind } from '@/bindings/Kind';
-import type { NamePlan } from '@/bindings/NamePlan';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { Recipe } from '@/bindings/Recipe';
@@ -24,7 +26,21 @@ import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { describe } from '@/lib/describe';
 import { bytes, change, explain, plural } from '@/lib/format';
-import { dropJob, ended, finished, handoff, jobs, notify, report, settings, track } from '@/lib/store';
+import { useSome } from '@/lib/some';
+import {
+  dropJob,
+  ended,
+  finished,
+  firstValues,
+  handoff,
+  jobs,
+  notify,
+  openTool,
+  rememberLanguages,
+  report,
+  settings,
+  track,
+} from '@/lib/store';
 import { problems, start, tools, type Tool } from '@/lib/tools';
 
 const files = ref<OpenedFile[]>([]),
@@ -39,7 +55,7 @@ const forms = tools.filter(
 const tool = computed(() => forms.find((t) => t.id === task.value)),
   values = ref(start([]));
 watch(task, () => {
-  values.value = start(tool.value?.fields ?? []);
+  values.value = firstValues(tool.value?.fields ?? []);
 });
 const im = reactive({
   resize: 'none' as 'none' | 'longest' | 'percent' | 'exact',
@@ -65,7 +81,7 @@ const plan = computed<{ steps: Operation[]; pattern: string } | null>(() => {
       return null;
     }
   }
-  const whole = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1 && n <= 65000;
+  const whole = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1;
   const steps: Operation[] = [{ op: 'orient', mode: 'auto' }];
   if (im.resize === 'longest') {
     if (!whole(im.longest)) return null;
@@ -94,32 +110,6 @@ const plan = computed<{ steps: Operation[]; pattern: string } | null>(() => {
   return { steps, pattern: im.resize === 'none' ? '{stem}.{ext}' : '{stem}-{width}x{height}.{ext}' };
 });
 const lossy = computed(() => ['jpeg', 'webp', 'avif'].includes(im.format));
-// Names are worked out before anything is made, so clashes show while they can still be changed.
-const namings: Record<string, string> = {
-  same: '{stem}.{ext}',
-  size: '{stem}-{width}x{height}.{ext}',
-  date: '{date} {time} {stem}.{ext}',
-  day: '{date}-{n}.{ext}',
-};
-const nameBy = ref('auto'),
-  extras = ref<OpenedFile[]>([]),
-  named = ref<NamePlan[] | null>(null),
-  clashes = computed(() => named.value?.filter((n) => n.name !== n.wanted).length ?? 0);
-const pattern = computed(() => (task.value === 'images' && namings[nameBy.value]) || plan.value?.pattern || '{stem}.{ext}');
-async function showNames() {
-  const encode = plan.value?.steps.find((o) => o.op === 'encode');
-  try {
-    named.value = await call('names', {
-      files: files.value.map((f) => ({ handle: f.handle })),
-      pattern: pattern.value,
-      ext: encode?.op === 'encode' ? ({ jpeg: 'jpg', tiff: 'tif' }[encode.format as string] ?? encode.format) : '',
-      grant: target.value?.grant,
-      conflict: conflict.value,
-    });
-  } catch (e) {
-    report(e);
-  }
-}
 const kinds = computed<Kind[]>(() =>
   task.value === 'images'
     ? ['image']
@@ -130,19 +120,21 @@ const kinds = computed<Kind[]>(() =>
         : ['image', 'pdf', 'document'],
 );
 const inputOf = (s: Operation[]): Kind =>
-  s.some((o) => ['encode', 'resize', 'orient', 'adjust', 'crop', 'metadata', 'straighten-page', 'clean-page'].includes(o.op))
-    ? 'image'
-    : s.some((o) => ['office-to-pdf', 'markup-to-pdf'].includes(o.op))
-      ? 'document'
-      : 'pdf';
+  s[0]?.op === 'media'
+    ? 'media'
+    : s.some((o) => ['encode', 'resize', 'orient', 'adjust', 'crop', 'metadata', 'straighten-page', 'clean-page'].includes(o.op))
+      ? 'image'
+      : s.some((o) => ['office-to-pdf', 'markup-to-pdf'].includes(o.op))
+        ? 'document'
+        : 'pdf';
 
 const target = ref<Grant | null>(null),
   conflict = ref<Conflict>(settings.conflict),
   job = ref(''),
   filter = ref<'all' | 'failed'>('all'),
-  paused = ref(false),
   starting = ref(false);
 const snap = computed(() => jobs.get(job.value)),
+  paused = computed(() => snap.value?.state === 'paused'),
   items = computed(() => snap.value?.items ?? []),
   over = computed(() => !!snap.value && ended(snap.value.state));
 const count = (st: string) => items.value.filter((i) => i.state === st).length;
@@ -159,60 +151,135 @@ const sizes = computed(() => {
 const rows = computed(() =>
   items.value.map((item, index) => ({ item, index })).filter((r) => filter.value === 'all' || r.item.state === 'failed'),
 );
+const seenRows = useSome(rows, 'last');
+/** Results go to a folder, or together into one archive. */
+const pack = ref<'folder' | 'zip'>('folder'),
+  archive = ref<Grant | null>(null);
 async function choose() {
   try {
-    target.value = (await call('pickFolder')) ?? target.value;
+    if (pack.value === 'zip') archive.value = (await call('pickSave', { name: 'Results.zip' })) ?? archive.value;
+    else target.value = (await call('pickFolder')) ?? target.value;
   } catch (e) {
     report(e);
   }
 }
+/** Files treated differently: left out, or given the steps of a recipe. */
+const differing = ref(false),
+  own = reactive(new Map<string, string>());
+/** Neutral names say nothing about where a file came from. */
+const nameStyle = ref<'own' | 'neutral' | 'date' | 'day'>('own');
+const patternFor = (p: string) =>
+  ({
+    own: p,
+    neutral: `file-{n}${p.includes('{part}') ? '-{part}' : ''}.{ext}`,
+    date: '{date} {time} {stem}.{ext}',
+    day: '{date}-{n}.{ext}',
+  })[nameStyle.value];
+/** Further files the steps of the editor refer to. */
+const extras = ref<OpenedFile[]>([]);
+const place = computed(() => (pack.value === 'zip' ? archive.value : target.value));
+function request(p: { steps: Operation[]; pattern: string }, leave: Set<number>): JobRequest {
+  const exceptions: Exception[] = [];
+  files.value.forEach((f, input) => {
+    const o = own.get(f.handle);
+    if (leave.has(input) || o === 'skip') exceptions.push({ input });
+    else if (o) {
+      const steps = recipes.value.find((r) => r.name === o)?.recipe.steps;
+      if (steps) exceptions.push({ input, steps });
+    }
+  });
+  return {
+    schema: 1,
+    inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
+    steps: JSON.parse(JSON.stringify(p.steps)) as Operation[],
+    extras: extras.value.map((f) => ({ handle: f.handle, revision: f.revision })),
+    pattern: patternFor(p.pattern),
+    exceptions: JSON.parse(JSON.stringify(exceptions)) as Exception[],
+    destination: pack.value === 'folder' && target.value ? { grant: target.value.grant, conflict: conflict.value } : undefined,
+    resource: settings.resource,
+  };
+}
+/** What a run would make. Files that came from a chosen folder but lie in the results folder are earlier results. */
+const trial = ref<{ rows: (Expected & { from: string; skip: boolean })[]; taken: number; inside: number } | null>(null);
+async function foresee(p: { steps: Operation[]; pattern: string }) {
+  let list = await call('forecast', { request: request(p, new Set()) });
+  // Once earlier results are left out, the numbers of the others change.
+  const inside = new Set(list.flatMap((e, i) => (e.inside ? [i] : [])));
+  if (inside.size) list = await call('forecast', { request: request(p, inside) });
+  const shown = list.map((e, i) => ({
+    ...e,
+    from: files.value[i]?.name ?? '',
+    skip: e.inside || own.get(files.value[i]?.handle ?? '') === 'skip',
+  }));
+  return {
+    rows: shown,
+    taken: shown.filter((e) => e.taken && !e.skip).length,
+    inside: shown.filter((e) => e.inside).length,
+  };
+}
+async function tryOut() {
+  if (!plan.value) return;
+  try {
+    if (!place.value) await choose();
+    if (place.value) trial.value = await foresee(plan.value);
+  } catch (e) {
+    report(e);
+  }
+}
+const trialRows = useSome(
+  computed(() => trial.value?.rows ?? []),
+  'final',
+);
+const origins = ref<number[]>([]);
 async function run() {
   const p = plan.value;
   if (!p || !files.value.length || starting.value) return;
+  trial.value = null;
   starting.value = true;
   try {
-    if (!target.value) await choose();
-    if (!target.value) return;
-    const id = await call('start', {
-      request: {
-        schema: 1,
-        inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
-        steps: JSON.parse(JSON.stringify(p.steps)) as Operation[],
-        pattern: pattern.value,
-        extras: extras.value.map((f) => ({ handle: f.handle, revision: f.revision })),
-        destination: { grant: target.value.grant, conflict: conflict.value },
-        resource: settings.resource,
-      },
-    });
+    if (!place.value) await choose();
+    if (!place.value) return;
+    const before = await foresee(p),
+      inside = new Set(before.rows.flatMap((e, i) => (e.inside ? [i] : [])));
+    origins.value = before.rows.flatMap((e, i) => (e.skip ? [] : [i]));
+    const id = await call('start', { request: request(p, inside) });
+    if (inside.size) notify(`${plural(inside.size, 'earlier result')} left out`, 'They were already in the results folder.');
     await track(id);
+    if (tool.value) void rememberLanguages(values.value);
     filter.value = 'all';
-    paused.value = false;
+
     job.value = id;
     starting.value = false;
     await finished(id);
-    if (job.value === id)
-      notify(
-        failed.value ? `${plural(failed.value, 'file')} failed` : 'Batch finished',
-        `${plural(completed.value, 'file')} completed.`,
-        failed.value ? 'error' : 'info',
-      );
+    await conclude(id);
   } catch (e) {
     report(e);
   } finally {
     starting.value = false;
   }
 }
+/** Packs what was made, then says how it went. */
+async function conclude(id: string) {
+  if (job.value !== id) return;
+  const made = items.value.flatMap((i) => i.outputs.map((o) => o.handle));
+  if (pack.value === 'zip' && archive.value && made.length)
+    await call('zipDrafts', { handles: made, grant: archive.value.grant });
+  notify(
+    failed.value ? `${plural(failed.value, 'file')} failed` : 'Batch finished',
+    `${plural(completed.value, 'file')} completed${pack.value === 'zip' && made.length ? ` and saved in ${archive.value?.name}` : ''}.`,
+    failed.value ? 'error' : 'info',
+  );
+}
 const act = (p: Promise<unknown>) => void p.catch(report);
 async function pause() {
-  await call('pause', { job: job.value, on: !paused.value }).then(() => {
-    paused.value = !paused.value;
-  }, report);
+  await call('pause', { job: job.value, on: !paused.value }).catch(report);
 }
 async function retry(c?: Conflict) {
   try {
     await call('retry', { job: job.value, conflict: c });
     filter.value = 'all';
     await finished(job.value);
+    if (pack.value === 'zip') await conclude(job.value);
   } catch (e) {
     report(e);
   }
@@ -238,7 +305,7 @@ const recipes = ref<SavedRecipe[]>([]),
   damaged = ref<string[]>([]),
   watches = ref<WatchRule[]>([]),
   naming = ref<string | null>(null),
-  rule = ref<{ name: string; recipe: string; source: Grant | null; target: Grant | null } | null>(null);
+  rule = ref<{ name: string; recipe: string; recursive: boolean; source: Grant | null; target: Grant | null } | null>(null);
 async function reload() {
   try {
     const r = await call('recipes');
@@ -250,6 +317,11 @@ async function reload() {
   }
 }
 function use(r: SavedRecipe) {
+  // Requirements also need a look at the finished files, which has a place of its own.
+  if (r.recipe.needs) {
+    openTool('prepare-upload', files.value, { preset: r.name });
+    return;
+  }
   preset.value = { name: r.name, steps: r.recipe.steps, pattern: r.recipe.output.name };
   conflict.value = r.recipe.output.conflict;
   task.value = 'preset';
@@ -287,7 +359,15 @@ async function saveRule() {
   if (!r?.source || !r.target || !r.recipe || !r.name.trim()) return;
   try {
     await call('saveWatch', {
-      rule: { id: '', name: r.name.trim(), recipe: r.recipe, enabled: true, source: r.source.grant, target: r.target.grant },
+      rule: {
+        id: '',
+        name: r.name.trim(),
+        recipe: r.recipe,
+        enabled: true,
+        recursive: r.recursive,
+        source: r.source.grant,
+        target: r.target.grant,
+      },
     });
     rule.value = null;
     await reload();
@@ -298,11 +378,9 @@ async function saveRule() {
 const toggleRule = (w: WatchRule) =>
   call('saveWatch', { rule: { ...w, enabled: !w.enabled, source: '', target: '' } }).then(reload, report);
 onMounted(() => void reload());
-watch([files, pattern, target, conflict, () => im.format], () => {
-  named.value = null;
-});
 watch(task, (t) => {
   if (t !== 'preset') extras.value = [];
+  if (t !== 'images' && nameStyle.value !== 'neutral') nameStyle.value = 'own';
 });
 watch(
   handoff,
@@ -324,7 +402,7 @@ watch(
 );
 </script>
 <template>
-  <div class="batch">
+  <div class="batch split">
     <div class="work">
       <header class="row">
         <div class="grow">
@@ -332,7 +410,20 @@ watch(
           <p class="muted">Run the same steps on many files. One problem file never stops the rest.</p>
         </div>
       </header>
-      <FileList v-if="!job" v-model="files" :kinds="kinds" many folder title="Add files or a whole folder" />
+      <FileList v-if="!job" v-model="files" :kinds="kinds" many folder title="Add files or a whole folder"
+        ><template v-if="differing" #row="{ file }"
+          ><select
+            class="select own"
+            :aria-label="`Steps for ${file.name}`"
+            :value="own.get(file.handle) ?? ''"
+            @change="own.set(file.handle, ($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">Same steps</option>
+            <option value="skip">Leave out</option>
+            <option v-for="r in recipes.filter((x) => !x.recipe.needs)" :key="r.name" :value="r.name">{{ r.name }}</option>
+          </select></template
+        ></FileList
+      >
       <section v-else class="table" aria-label="Files">
         <div class="summary" aria-live="polite">
           <div class="grow">
@@ -372,8 +463,8 @@ watch(
           <i :style="{ transform: `scaleX(${items.length ? (items.length - waiting) / items.length : 0})` }" />
         </div>
         <ul class="scroll rows">
-          <li v-for="r in rows" :key="r.index" :class="r.item.state">
-            <FileThumb :handle="files[r.index]?.handle ?? ''" :name="r.item.name" :size="36" />
+          <li v-for="r in seenRows" :key="r.index" :class="r.item.state">
+            <FileThumb :handle="files[origins[r.index] ?? r.index]?.handle ?? ''" :name="r.item.name" :size="36" />
             <div class="grow">
               <div class="clip name">{{ r.item.name }}</div>
               <div v-if="r.item.error" class="bad">
@@ -415,6 +506,9 @@ watch(
               <AppIcon name="close" :size="16" />
             </button>
           </li>
+          <li v-if="seenRows.length < rows.length" ref="last" class="muted" aria-hidden="true">
+            {{ plural(rows.length - seenRows.length, 'more file') }}
+          </li>
         </ul>
       </section>
     </div>
@@ -445,7 +539,7 @@ watch(
               label="Longest side"
               unit="px"
               :min="1"
-            /><NumberInput v-if="im.resize === 'percent'" v-model="im.percent" label="Percentage" unit="%" :min="1" :max="1000" />
+            /><NumberInput v-if="im.resize === 'percent'" v-model="im.percent" label="Percentage" unit="%" :min="1" :max="2000" />
             <template v-if="im.resize === 'exact'"
               ><div class="two">
                 <NumberInput v-model="im.w" label="Width" unit="px" :min="1" /><NumberInput
@@ -495,18 +589,6 @@ watch(
                 unit="%" /><SizeLimit v-else v-model="im.limit" label="Largest file"
             /></template>
             <ToggleSwitch v-model="im.clean" label="Remove personal details" />
-            <label class="field"
-              ><span class="label">File names</span
-              ><select v-model="nameBy" class="select">
-                <option value="auto">Automatic</option>
-                <option value="same">Same as the original</option>
-                <option value="size">Original and size</option>
-                <option value="date">Date taken, time, original</option>
-                <option value="day">Date taken and number</option></select
-              ><span v-if="nameBy === 'date' || nameBy === 'day'" class="hint"
-                >Photos without a date are called “undated”.</span
-              ></label
-            >
           </template>
           <template v-else-if="tool"
             ><ToolField
@@ -520,14 +602,43 @@ watch(
             <li v-for="(o, i) in preset.steps" :key="i">{{ describe(o) }}</li>
           </ol>
           <div class="row"><button type="button" class="link" :disabled="!plan" @click="naming = ''">Save as recipe</button></div>
+          <ToggleSwitch
+            v-model="differing"
+            label="Treat some files differently"
+            hint="Leave a file out or give it the steps of a recipe."
+            @update:model-value="own.clear()"
+          />
           <hr class="rule" />
+          <SegmentedControl
+            v-model="pack"
+            label="Results"
+            :options="[
+              { value: 'folder', label: 'Files in a folder' },
+              { value: 'zip', label: 'One ZIP file' },
+            ]"
+          />
           <div class="field">
             <span class="label">Save to</span
             ><button type="button" class="btn dest" @click="choose">
-              <AppIcon name="folder" :size="18" /><span class="clip">{{ target?.name ?? 'Choose a folder' }}</span>
+              <AppIcon name="folder" :size="18" /><span class="clip">{{
+                place?.name ?? (pack === 'zip' ? 'Choose a file name' : 'Choose a folder')
+              }}</span>
             </button>
           </div>
           <label class="field"
+            ><span class="label">Names</span
+            ><select v-model="nameStyle" class="select">
+              <option value="own">Like the original file</option>
+              <option value="neutral">Neutral, such as file-12</option>
+              <template v-if="task === 'images'"
+                ><option value="date">Date taken, time and original name</option>
+                <option value="day">Date taken and a number</option></template
+              ></select
+            ><span v-if="nameStyle === 'date' || nameStyle === 'day'" class="hint"
+              >Photos without a date are called “undated”.</span
+            ></label
+          >
+          <label v-if="pack === 'folder'" class="field"
             ><span class="label">If a name is taken</span
             ><select v-model="conflict" class="select">
               <option value="number">Keep both, add a number</option>
@@ -537,19 +648,6 @@ watch(
             ><span v-if="conflict === 'replace'" class="bad"
               >Files with the same name in that folder will be overwritten. Your input files are never replaced.</span
             ></label
-          >
-          <template v-if="task === 'images' && files.length && nameBy !== 'size' && (nameBy !== 'auto' || im.resize === 'none')"
-            ><button v-if="!named" type="button" class="link" @click="showNames">Show the new names</button>
-            <div v-else class="field" aria-live="polite">
-              <span class="label">{{
-                clashes ? `${plural(clashes, 'name')} already taken` : 'New names, none already taken'
-              }}</span>
-              <ul class="names scroll">
-                <li v-for="(n, i) in named" :key="i" :class="{ bad: n.name !== n.wanted }">
-                  <span class="clip">{{ n.name ?? `${n.wanted}, not saved` }}</span>
-                </li>
-              </ul>
-            </div></template
           >
         </fieldset>
         <details>
@@ -593,13 +691,14 @@ watch(
           </summary>
           <div class="stack tight">
             <p class="hint">
-              Applies a recipe to new files that appear in a folder while the app is open. Originals stay where they are.
+              Applies a recipe to new files that appear in a folder. This app has to stay open, and nothing runs in the background
+              after it closes. Originals stay where they are.
             </p>
             <div v-for="w in watches" :key="w.id" class="rule-row">
               <ToggleSwitch
                 :model-value="w.enabled"
                 :label="w.name"
-                :hint="`${w.source} to ${w.target}, ${w.recipe}`"
+                :hint="`${w.source}${w.recursive ? ' and folders inside' : ''} to ${w.target}, ${w.recipe}`"
                 @update:model-value="toggleRule(w)"
               /><button
                 type="button"
@@ -614,7 +713,7 @@ watch(
               type="button"
               class="btn"
               :disabled="!recipes.length"
-              @click="rule = { name: '', recipe: recipes[0]?.name ?? '', source: null, target: null }"
+              @click="rule = { name: '', recipe: recipes[0]?.name ?? '', recursive: false, source: null, target: null }"
             >
               Add folder rule…
             </button>
@@ -625,8 +724,48 @@ watch(
         <button type="button" class="btn primary big wide" :disabled="!files.length || !plan || !!job" @click="run">
           {{ files.length ? `Run on ${plural(files.length, 'file')}` : 'Run' }}
         </button>
+        <button type="button" class="btn quiet wide" :disabled="!files.length || !plan || !!job" @click="tryOut">
+          Preview without running
+        </button>
       </footer>
     </aside>
+    <ModalDialog v-if="trial" title="What a run would make" class="trial" @close="trial = null">
+      <p>
+        {{ plural(trial.rows.filter((e) => !e.skip).length, 'file') }} for “{{ place?.name }}”.
+        <template v-if="trial.taken"
+          >{{ plural(trial.taken, 'name') }} {{ trial.taken === 1 ? 'is' : 'are' }} already taken there and will be
+          {{
+            {
+              number: 'saved with a number',
+              skip: 'skipped',
+              ask: 'reported, so you can decide afterwards',
+              replace: 'replaced',
+            }[conflict]
+          }}.</template
+        ><template v-if="trial.inside"> {{ plural(trial.inside, 'earlier result') }} in that folder will be left out.</template>
+      </p>
+      <ol class="steps">
+        <li v-for="(o, i) in plan?.steps ?? []" :key="i">{{ describe(o) }}</li>
+      </ol>
+      <ul class="scroll expected" aria-label="Expected names">
+        <li v-for="(e, i) in trialRows" :key="i" :class="{ skip: e.skip }">
+          <span class="clip muted">{{ e.from }}</span><span class="clip"
+            >{{ e.skip ? 'Left out' : e.name }}<template v-if="e.several && !e.skip"> and more</template></span
+          ><span v-if="e.taken && !e.skip" class="badge warn">Exists</span
+          ><span v-else-if="e.repeated && !e.skip" class="badge">Same name twice</span>
+        </li>
+        <li v-if="trialRows.length < trial.rows.length" ref="final" class="muted" aria-hidden="true">
+          {{ plural(trial.rows.length - trialRows.length, 'more file') }}
+        </li>
+      </ul>
+      <p v-if="trial.rows.some((e) => !e.exact && !e.skip)" class="hint">
+        “…” stands for a size or page that only the work itself can tell.
+      </p>
+      <div class="actions">
+        <button type="button" class="btn" @click="trial = null">Close</button
+        ><button type="button" class="btn primary" @click="run">Run now</button>
+      </div>
+    </ModalDialog>
     <ModalDialog v-if="naming !== null" title="Save as recipe" @close="naming = null"
       ><form class="stack" @submit.prevent="saveRecipe">
         <label class="field"
@@ -654,6 +793,7 @@ watch(
             <AppIcon name="folder" :size="18" />{{ rule.source?.name ?? 'Choose a folder' }}
           </button>
         </div>
+        <ToggleSwitch v-model="rule.recursive" label="Also look in folders inside it" />
         <div class="field">
           <span class="label">Save results to</span
           ><button type="button" class="btn dest" @click="pick('target')">
@@ -671,10 +811,6 @@ watch(
   </div>
 </template>
 <style scoped>
-.names {
-  max-height: 150px;
-  font-size: 13px;
-}
 .batch {
   height: 100%;
   display: grid;
@@ -699,7 +835,30 @@ watch(
   padding: 24px 20px;
   gap: 16px;
 }
+.own {
+  width: 150px;
+  flex: none;
+}
+.expected {
+  max-height: 38vh;
+}
+.expected li {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 120px;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.expected li.skip {
+  opacity: 0.6;
+}
+.trial :deep(.dialog) {
+  width: min(680px, 100%);
+}
 footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   padding: 16px 20px 20px;
   border-top: 1px solid var(--line);
 }

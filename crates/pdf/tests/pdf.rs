@@ -226,12 +226,36 @@ fn overflow_is_reported_or_condensed() {
 #[test]
 fn find_and_replace_counts() {
     let mut d = sample(3);
-    let r = edit::find_replace(&mut d, &[0, 1, 2], "room 12", "Room 21", false, true, false).unwrap();
+    let r = edit::find_replace(
+        &mut d,
+        &[0, 1, 2],
+        &edit::Replace {
+            find: "room 12",
+            new: "Room 21",
+            case: false,
+            whole: true,
+            substitute: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!((r.done, r.skipped), (3, 0));
     let b = d.save().unwrap();
     assert_eq!(external(&b, "").matches("Room 21").count(), 3);
     assert!(
-        edit::find_replace(&mut d, &[0], "oom", "x", true, true, false).is_err(),
+        edit::find_replace(
+            &mut d,
+            &[0],
+            &edit::Replace {
+                find: "oom",
+                new: "x",
+                case: true,
+                whole: true,
+                substitute: false,
+                ..Default::default()
+            }
+        )
+        .is_err(),
         "whole word"
     );
     let v = view(&b);
@@ -287,6 +311,7 @@ fn page_operations_keep_geometry_links_and_counts() {
                 title: "One".into(),
                 page: Some(0),
                 children: vec![],
+                ..Default::default()
             },
             OutlineItem {
                 title: "Five".into(),
@@ -295,7 +320,9 @@ fn page_operations_keep_geometry_links_and_counts() {
                     title: "Two".into(),
                     page: Some(1),
                     children: vec![],
+                    ..Default::default()
                 }],
+                ..Default::default()
             },
         ],
     )
@@ -429,6 +456,7 @@ fn merge_keeps_forms_bookmarks_and_text() {
                 title: n.into(),
                 page: Some(1),
                 children: vec![],
+                ..Default::default()
             }],
         )
         .unwrap();
@@ -465,11 +493,13 @@ fn split_rules() {
                 title: "Intro".into(),
                 page: Some(0),
                 children: vec![],
+                ..Default::default()
             },
             OutlineItem {
                 title: "Body".into(),
                 page: Some(3),
                 children: vec![],
+                ..Default::default()
             },
         ],
     )
@@ -902,7 +932,7 @@ fn comparison_aligns_inserted_pages() {
     .unwrap();
     pages::insert_blank(&mut b, 1, 1, None, None).unwrap();
     let (mut a, mut b) = (a, b);
-    let d = compare::compare(a.save().unwrap(), b.save().unwrap(), 0.0, 24).unwrap();
+    let d = compare::compare(a.save().unwrap(), b.save().unwrap(), &Default::default()).unwrap();
     assert_eq!(
         d.iter().map(|d| (d.left, d.right)).collect::<Vec<_>>(),
         [

@@ -13,6 +13,7 @@ struct Fake {
     files: Mutex<Vec<PathBuf>>,
     folder: Mutex<Option<PathBuf>>,
     save: Mutex<Option<PathBuf>>,
+    visits: Mutex<usize>,
     events: Mutex<Option<mpsc::Sender<Event>>>,
 }
 impl Shell for Fake {
@@ -31,6 +32,10 @@ impl Shell for Fake {
     fn reveal(&self, _: &Path) -> std::io::Result<()> {
         Ok(())
     }
+    fn open_website(&self) -> std::io::Result<()> {
+        *self.visits.lock().unwrap() += 1;
+        Ok(())
+    }
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> {
         Some((2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255]))
     }
@@ -47,12 +52,21 @@ struct App {
     events: mpsc::Receiver<Event>,
 }
 
-fn app() -> App {
-    let dir = tempfile::tempdir().unwrap();
+fn start(shell: Arc<Fake>, dir: &Path) -> Arc<Broker> {
     let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/debug")
         .join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
     assert!(worker.is_file(), "build ff-worker first");
+    let places = Places {
+        worker,
+        config: dir.join("config"),
+        cache: dir.join("cache"),
+        version: "test".into(),
+    };
+    Broker::new(shell, places).unwrap()
+}
+fn app() -> App {
+    let dir = tempfile::tempdir().unwrap();
     let (tx, events) = mpsc::channel();
     let shell = Arc::new(Fake {
         events: Mutex::new(Some(tx)),
@@ -61,16 +75,7 @@ fn app() -> App {
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
     *shell.folder.lock().unwrap() = Some(out);
-    let b = Broker::new(
-        shell.clone(),
-        Places {
-            worker,
-            config: dir.path().join("config"),
-            cache: dir.path().join("cache"),
-            version: "test".into(),
-        },
-    )
-    .unwrap();
+    let b = start(shell.clone(), dir.path());
     App { b, shell, dir, events }
 }
 impl App {
@@ -457,6 +462,9 @@ fn merge_protect_unlock_split() {
             let p = e.path();
             if p.is_dir() {
                 todo.push(p)
+            } else if p.file_name().is_some_and(|name| name == "lock") {
+                // Windows denies reads of the exclusive lock. It must contain no bytes.
+                assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
             } else {
                 let b = std::fs::read(&p).unwrap();
                 assert!(!b.windows(7).any(|w| w == b"open me"));
@@ -498,6 +506,113 @@ fn every_pdf_tool_runs() {
             );
         }
     }
+}
+
+/// Recognised text leaves in every format, an empty page does not stop the others, and the settings
+/// of an older version still open.
+#[test]
+fn recognition_through_the_whole_application() {
+    let a = app();
+    let s: Settings = serde_json::from_str(r#"{"theme":"dark","ocrLanguages":["por","eng"]}"#).unwrap();
+    assert_eq!(s.ocr_languages, ["por", "eng"], "languages chosen before stay chosen");
+    assert!(s.ocr_favourites.is_empty() && s.ocr_profile == OcrProfile::Any);
+
+    let mut d = ff_pdf::Doc::open(&document(3), None).unwrap();
+    let empty = ff_pdf::pages::blank_page(&mut d, 595.0, 842.0, None).unwrap();
+    let ids = d.page_ids();
+    d.set_pages(&[ids[0], empty, ids[2]]).unwrap();
+    let f = a.file("three.pdf", &d.save().unwrap());
+    let g = a.folder();
+    for format in ["text", "hocr", "tsv", "json", "markdown", "html", "docx"] {
+        let s = a.job(
+            json!([f]),
+            json!([{"op":"ocr-data","languages":["eng"],"format":format}]),
+            json!({"destination":{"grant":g},"pattern":format!("{format}-{{part}}.{{ext}}")}),
+        );
+        assert_eq!(s.state, JobState::Completed, "{format}: {:?}", s.items[0].error);
+        let n = if ["text", "hocr", "tsv"].contains(&format) {
+            3
+        } else {
+            1
+        };
+        assert_eq!(s.items[0].outputs.len(), n, "{format}");
+        for (i, o) in s.items[0].outputs.iter().enumerate() {
+            let b = std::fs::read(a.path("out").join(&o.name)).unwrap();
+            let t = String::from_utf8_lossy(&b);
+            if format != "docx" && i == 0 {
+                assert!(t.contains("Page") && t.contains("text"), "{format}: {t}");
+            }
+            assert!(
+                !t.to_lowercase().contains("foliofern") && !t.contains("/tmp"),
+                "{format}"
+            );
+        }
+    }
+    let mut none = ff_pdf::Doc::blank();
+    let p = ff_pdf::pages::blank_page(&mut none, 300.0, 300.0, None).unwrap();
+    none.set_pages(&[p]).unwrap();
+    let f = a.file("none.pdf", &none.save().unwrap());
+    let s = a.job(
+        json!([f]),
+        json!([{"op":"ocr-data","languages":["eng"],"format":"text"}]),
+        json!({}),
+    );
+    assert!(
+        format!("{:?}", s.items[0].error).contains("no text was found"),
+        "{:?}",
+        s.items[0].error
+    );
+}
+
+/// Languages are added from this computer only, and a missing one is named instead of replaced.
+#[test]
+fn languages_are_added_used_and_removed() {
+    let a = app();
+    let l = a.call(json!({"do":"languages"})).unwrap();
+    assert!(l["models"].as_array().unwrap().len() > 160);
+    let f = a.file("a.pdf", &document(1));
+    let read = |id: &str, profile: &str| {
+        a.call(json!({"do":"recognise","handle":f["handle"],"page":0,"languages":[id],"profile":profile}))
+    };
+    match read("cym", "any") {
+        Err(FfError::PackMissing { pack }) => assert_eq!(pack, "ocr-cym"),
+        o => panic!("{o:?}"),
+    }
+    let model = std::path::PathBuf::from("/usr/share/tesseract-ocr/5/tessdata/eng.traineddata");
+    if !model.is_file() {
+        return;
+    }
+    // The copy gets its place from its content, whatever the file is called.
+    let mine = a.path("somebody.traineddata");
+    std::fs::copy(&model, &mine).unwrap();
+    *a.shell.files.lock().unwrap() = vec![mine];
+    let added = a.call(json!({"do":"addLanguages"})).unwrap();
+    assert_eq!(
+        (&added[0]["id"], &added[0]["error"]),
+        (&json!("eng"), &Value::Null),
+        "{added}"
+    );
+    let tier = added[0]["tier"].as_str().unwrap().to_owned();
+    assert!(a.path("config/languages").is_dir());
+    let page = read("eng", &tier).unwrap();
+    let words: Vec<_> = page["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["text"].clone())
+        .collect();
+    assert_eq!(words, ["Page", "1", "text"]);
+    let g = a
+        .call(json!({"do":"guessLanguage","handle":f["handle"],"page":0,"prefer":["eng"]}))
+        .unwrap();
+    assert!(!g["ranked"].as_array().unwrap().is_empty());
+    a.call(json!({"do":"removeLanguage","id":"eng","tier":tier})).unwrap();
+    let l = a.call(json!({"do":"languages"})).unwrap();
+    assert!(l["installed"].as_array().unwrap().iter().all(|i| i["ours"] == false));
+    assert!(model.is_file());
+    assert!(a
+        .call(json!({"do":"removeLanguage","id":"../eng","tier":"fast"}))
+        .is_err());
 }
 
 /// Preview geometry equals the real export.
@@ -762,32 +877,30 @@ fn names_by_date_are_shown_with_their_conflicts_first() {
     ];
     let folder = a.folder();
     std::fs::write(a.path("out/undated.jpg"), b"older").unwrap();
-    let ask = |conflict: &str| {
-        let wishes: Vec<_> = files.iter().map(|f| json!({"handle": f["handle"]})).collect();
-        a.call(json!({"do":"names","files":wishes,"pattern":"{date}.{ext}","ext":"jpg","grant":folder,"conflict":conflict}))
-            .unwrap()
-    };
-    let n = ask("number");
-    let names: Vec<_> = (0..3).map(|i| n[i]["name"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(names, ["2024-05-31.jpg", "2024-05-31 (2).jpg", "undated (2).jpg"]);
-    assert_eq!(n[1]["wanted"], "2024-05-31.jpg");
-    let n = ask("skip");
-    assert!(n[0]["name"].is_string() && n[1]["name"].is_null() && n[2]["name"].is_null());
-
-    // The batch then does exactly what was shown, although personal details are removed from the pictures.
     let request = json!({
         "schema": 1, "inputs": files,
         "steps": [{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","quality":80}],
         "pattern": "{date}.{ext}", "destination": {"grant": folder, "conflict": "number"}
     });
+    let n = a.call(json!({"do":"forecast","request":request})).unwrap();
+    let seen = |i: usize| {
+        (
+            n[i]["name"].as_str().unwrap(),
+            n[i]["taken"] == true,
+            n[i]["repeated"] == true,
+        )
+    };
+    assert_eq!(seen(0), ("2024-05-31.jpg", false, false));
+    assert_eq!(seen(1), ("2024-05-31.jpg", false, true));
+    assert_eq!(seen(2), ("undated.jpg", true, false));
+
+    // The batch does what was shown, although personal details are removed from the pictures.
     let id = a.call(json!({"do":"start","request":request})).unwrap();
     let s = a.wait(id.as_str().unwrap());
     assert_eq!(s.state, JobState::Completed, "{s:?}");
     let mut made: Vec<_> = s.items.iter().map(|i| i.outputs[0].name.clone()).collect();
     made.sort();
-    let mut names = names;
-    names.sort();
-    assert_eq!(made, names);
+    assert_eq!(made, ["2024-05-31 (2).jpg", "2024-05-31.jpg", "undated (2).jpg"]);
     assert_eq!(std::fs::read(a.path("out/undated.jpg")).unwrap(), b"older");
 }
 
@@ -1056,4 +1169,597 @@ fn form_data_and_copies() {
         let t = std::fs::read_to_string(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
         assert!(t.contains("Ñandú") && !t.to_lowercase().contains("foliofern"), "{t}");
     }
+}
+
+/// Edits outlive a run that ended without closing, and nothing is left behind otherwise.
+#[test]
+fn unsaved_changes_survive_a_crash() {
+    let mut a = app();
+    let f = a.file("report.pdf", &document(3));
+    let id = a.call(json!({"do":"open","handle":f["handle"]})).unwrap()["session"].clone();
+    let kept = a.path("cache/unsaved");
+    a.call(json!({"do":"edit","session":id,"op":{"op":"rotate-pages","pages":"1","degrees":90}}))
+        .unwrap();
+    assert!(kept.exists());
+    let u = a.call(json!({"do":"undo","session":id})).unwrap();
+    assert!(
+        !kept.exists() && u["samePages"] == true,
+        "nothing unsaved, nothing kept"
+    );
+    assert_eq!(a.call(json!({"do":"redo","session":id})).unwrap()["samePages"], false);
+    // A pasted picture has no file of its own.
+    let pic = a.call(json!({"do":"pasteImage"})).unwrap()[0]["handle"].clone();
+    let add = json!({"op":"add-image","page":1,"area":{"x":20,"y":20,"w":60,"h":60},"input":1});
+    a.call(json!({"do":"edit","session":id,"op":add,"extras":[pic]}))
+        .unwrap();
+    assert_eq!(
+        a.call(json!({"do":"unsaved"})).unwrap(),
+        json!([]),
+        "this run is still at work"
+    );
+    let tile = |a: &App, id: &Value, before: bool| {
+        a.raw(json!({"do":"tile","session":id,"page":1,"scale":1.0,"x":0,"y":0,"w":200,"h":200,"before":before}))
+    };
+    let looks = tile(&a, &id, false);
+    assert!(looks != tile(&a, &id, true), "the page as it was opened");
+
+    // What a crash leaves: the notes, but no working folder.
+    let restart = |a: &mut App| {
+        let left = a.path("left");
+        std::fs::rename(&kept, &left).unwrap();
+        a.b.close();
+        std::fs::rename(&left, &kept).unwrap();
+        a.b = start(a.shell.clone(), a.dir.path());
+    };
+    restart(&mut a);
+    let l = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(
+        (l[0]["name"].as_str(), l[0]["changes"].as_u64()),
+        (Some("report.pdf"), Some(2))
+    );
+    let r = a.call(json!({"do":"recover","id":l[0]["id"]})).unwrap();
+    let s = &r["session"];
+    assert_eq!(
+        (s["dirty"].as_bool(), s["undo"].as_str()),
+        (Some(true), Some("add-image"))
+    );
+    assert!(tile(&a, &s["session"], false) == looks);
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap(), json!([]));
+
+    // A file that changed meanwhile cannot take the old edits; the note stays until it is dismissed.
+    restart(&mut a);
+    std::fs::write(a.path("report.pdf"), document(2)).unwrap();
+    let l = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(
+        a.call(json!({"do":"recover","id":l[0]["id"]})),
+        Err(FfError::InputChanged)
+    );
+    a.call(json!({"do":"forgetUnsaved","id":l[0]["id"]})).unwrap();
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap(), json!([]));
+    a.b.close();
+    assert!(!kept.exists());
+}
+
+/// The page can ask for the website, but never say which one, and nothing else asks for it.
+#[test]
+fn only_a_direct_request_opens_the_website() {
+    let a = app();
+    let f = a.file("a.md", b"# Title\n\nWords");
+    let id = a
+        .call(json!({"do":"start","request":{"schema":1,"inputs":[f],"steps":[{"op":"markup-to-pdf","width":300,"height":300,"margin":20}]}}))
+        .unwrap();
+    let s = a.wait(id.as_str().unwrap());
+    let h = &s.items[0].outputs[0].handle;
+    a.call(json!({"do":"saveDrafts","handles":[h],"grant":a.folder()}))
+        .unwrap();
+    assert_eq!(*a.shell.visits.lock().unwrap(), 0);
+    a.call(json!({"do":"openWebsite"})).unwrap();
+    assert_eq!(*a.shell.visits.lock().unwrap(), 1);
+    assert_eq!(WEBSITE, "https://golamsorwar.com/");
+    let other = json!({"do":"openUrl","url":"https://example.com/"});
+    assert!(serde_json::from_value::<ff_broker::Command>(other).is_err());
+    let saved = std::fs::read(a.path("out/a.pdf")).unwrap();
+    let text = String::from_utf8_lossy(&saved).to_lowercase();
+    assert!(!text.contains("sorwar") && !text.contains("golam"));
+}
+
+/// Camera data as a phone writes it: maker, how it was held, when and where.
+fn camera_data(taken: Option<&str>) -> Vec<u8> {
+    fn entry(tag: u16, kind: u16, count: u32, value: u32) -> Vec<u8> {
+        let v = if kind == 3 { value << 16 } else { value };
+        [
+            &tag.to_be_bytes()[..],
+            &kind.to_be_bytes(),
+            &count.to_be_bytes(),
+            &v.to_be_bytes(),
+        ]
+        .concat()
+    }
+    fn directory(entries: Vec<Vec<u8>>) -> Vec<u8> {
+        [&(entries.len() as u16).to_be_bytes()[..], &entries.concat(), &[0; 4]].concat()
+    }
+    // Header 8, main directory 2 + 4 × 12 + 4, date directory 2 + 12 + 4, place directory 2 + 2 × 12 + 4.
+    let (dates, places, data) = (8 + 54, 8 + 54 + 18, 8 + 54 + 18 + 30);
+    let taken_at = taken.unwrap_or("2024:05:06 07:08:09");
+    let tag = if taken.is_some() { 0x9003 } else { 0x9000 };
+    let mut t = b"MM\0*\0\0\0\x08".to_vec();
+    t.extend(directory(vec![
+        entry(0x010F, 2, 6, data + 20),
+        entry(0x0112, 3, 1, 6),
+        entry(0x8769, 4, 1, dates),
+        entry(0x8825, 4, 1, places),
+    ]));
+    t.extend(directory(vec![entry(tag, 2, 20, data)]));
+    t.extend(directory(vec![
+        entry(0x0001, 2, 2, u32::from_be_bytes(*b"N\0\0\0")),
+        entry(0x0002, 5, 3, data + 26),
+    ]));
+    t.extend(format!("{taken_at}\0Maker\0").bytes());
+    for n in [23u32, 1, 48, 1, 0, 1] {
+        t.extend(n.to_be_bytes());
+    }
+    t
+}
+fn with_camera_data(jpeg: &[u8], taken: Option<&str>) -> Vec<u8> {
+    let body = [b"Exif\0\0".to_vec(), camera_data(taken)].concat();
+    let mut v = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    v.extend((body.len() as u16 + 2).to_be_bytes());
+    v.extend(body);
+    v.extend(&jpeg[2..]);
+    v
+}
+impl App {
+    fn plan(&self, needs: &Value, sources: Value) -> Value {
+        self.call(json!({"do":"planNeeds","needs":needs,"sources":sources}))
+            .unwrap()
+    }
+    fn prepare(&self, inputs: Value, needs: &Value, sources: Value, pattern: &str) -> JobSnapshot {
+        let p = self.plan(needs, sources);
+        assert!(!p["clashes"].to_string().contains("\"blocks\":true"), "{p}");
+        self.job(
+            inputs,
+            p["steps"].clone(),
+            json!({"pattern":pattern,"combine":p["combine"],"exceptions":p["exceptions"]}),
+        )
+    }
+    /// Results as "check state", for a result or a saved file.
+    fn verdicts(&self, handle: &str, needs: &Value) -> Vec<String> {
+        self.call(json!({"do":"verify","handle":handle,"needs":needs}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| format!("{} {}", v["check"].as_str().unwrap(), v["state"].as_str().unwrap()))
+            .collect()
+    }
+}
+fn installed(program: &str) -> bool {
+    std::process::Command::new(program).arg("--version").output().is_ok()
+}
+
+#[test]
+fn a_phone_photo_becomes_a_picture_that_meets_every_requirement() {
+    let a = app();
+    // Held upright: stored sideways, 1600 × 1200, shown as 1200 × 1600.
+    let shot = image::RgbImage::from_fn(1600, 1200, |x, y| {
+        // A head and shoulders in front of a plain wall, lying on their side.
+        let (u, v) = (x as f32 / 1600.0, y as f32 / 1200.0);
+        let head = ((u - 0.38) / 0.17).powi(2) + ((v - 0.5) / 0.16).powi(2) < 1.0;
+        let body = u > 0.56 && (v - 0.5).abs() < 0.32;
+        let n = ((x * 7) ^ (y * 13)) as u8 & 7;
+        image::Rgb(match (head, body) {
+            (true, _) => [214 + n, 170 + n, 140 + n],
+            (_, true) => [30 + n, 40 + n, 90 + n],
+            _ => [120 + n, 170 + n, 190 + n],
+        })
+    });
+    let mut c = std::io::Cursor::new(vec![]);
+    shot.write_to(&mut c, image::ImageFormat::Jpeg).unwrap();
+    let jpg = with_camera_data(&c.into_inner(), Some("2024:05:06 07:08:09"));
+    let mut f = a.file("IMG_0001.jpg", &jpg);
+    if installed("heif-enc") {
+        let heic = a.path("IMG_0001.heic");
+        let ok = std::process::Command::new("heif-enc")
+            .args(["-q", "80", "-o"])
+            .args([&heic, &a.path("IMG_0001.jpg")])
+            .output();
+        assert!(ok.unwrap().status.success());
+        let h = a.pick(&[heic]);
+        let i = a.call(json!({"do":"inspect","handle":h["handle"]})).unwrap();
+        // Builds without the decoder say so, and the rest is tried with the JPG.
+        if i["error"].is_null() {
+            assert_eq!(i["info"]["format"], "heic");
+            f = h;
+        }
+    }
+    let i = a.call(json!({"do":"inspect","handle":f["handle"]})).unwrap();
+    assert_eq!(
+        (&i["info"]["width"], &i["info"]["height"], &i["info"]["hasGps"]),
+        (&json!(1200), &json!(1600), &json!(true))
+    );
+
+    let replace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../vendor/models/u2netp.onnx")
+        .is_file();
+    let needs = json!({"format":"jpeg","width":600,"height":600,"background":"#ffffff","replaceBackground":replace,
+        "maxBytes":199_999,"minQuality":60,"colour":"srgb","ppi":300,"review":["The face is centred"]});
+    let sources = json!([{"width":1200,"height":1600,"crop":[100, 200, 1000, 1000]}]);
+    let s = a.prepare(json!([f]), &needs, sources, "photo.{ext}");
+    assert_eq!(s.items[0].error, None);
+    let o = &s.items[0].outputs[0];
+    let expected = |v: Vec<String>| {
+        let failed: Vec<_> = v.iter().filter(|x| x.ends_with("failed")).collect();
+        assert!(failed.is_empty(), "{failed:?}");
+        for c in [
+            "format", "opens", "pixels", "bytes", "density", "opaque", "colour", "metadata", "quality",
+        ] {
+            assert!(v.contains(&format!("{c} passed")), "{c}: {v:?}");
+        }
+        assert!(v.contains(&"person review".into()), "{v:?}");
+        assert_eq!(v.contains(&"background review".into()), replace);
+    };
+    expected(a.verdicts(&o.handle, &needs));
+    a.call(json!({"do":"saveDrafts","handles":[o.handle],"grant":a.folder()}))
+        .unwrap();
+    // The same handle now stands for the saved file.
+    expected(a.verdicts(&o.handle, &needs));
+    let b = std::fs::read(a.path("out/photo.jpg")).unwrap();
+    assert!(b.starts_with(&[0xFF, 0xD8, 0xFF]) && b.len() < 200_000);
+    let px = image::load_from_memory(&b).unwrap().to_rgb8();
+    assert_eq!(px.dimensions(), (600, 600));
+    let has = |n: &[u8]| b.windows(n.len()).any(|w| w == n);
+    assert!(!has(b"Exif") && !has(b"Maker") && !has(b"2024:05"));
+
+    // A file changed behind our back is noticed, and every broken rule is named.
+    std::fs::write(a.path("out/photo.jpg"), with_camera_data(&photo(1600, 1200), None)).unwrap();
+    let v = a.verdicts(&o.handle, &needs);
+    for c in ["pixels", "bytes", "metadata", "density"] {
+        assert!(v.contains(&format!("{c} failed")), "{c}: {v:?}");
+    }
+    // A PNG with the ending of a JPG fails too.
+    let mut png = std::io::Cursor::new(vec![]);
+    px.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    std::fs::write(a.path("out/photo.jpg"), png.into_inner()).unwrap();
+    assert!(a.verdicts(&o.handle, &needs).contains(&"format failed".into()));
+
+    // A limit nobody can meet ends in an error, not in a result that looks finished.
+    let hard = json!({"format":"jpeg","width":600,"height":600,"maxBytes":2000,"minQuality":80});
+    let s = a.prepare(json!([f]), &hard, json!([]), "");
+    assert!(matches!(
+        s.items[0].error,
+        Some(FfError::SizeUnreachable { max_bytes: 2000, .. })
+    ));
+}
+
+#[test]
+fn many_photos_keep_their_capture_date_and_only_failures_run_again() {
+    let a = app();
+    let plain = photo(900, 600);
+    let mut paths = vec![];
+    for n in 0..24 {
+        let p = a.path(&format!("Holiday {n:02}.jpg"));
+        let b = match n {
+            5 => b"not a picture".to_vec(),
+            7 => with_camera_data(&plain, None),
+            _ => with_camera_data(&plain, Some(&format!("2024:05:06 07:08:{n:02}"))),
+        };
+        std::fs::write(&p, b).unwrap();
+        paths.push(p);
+    }
+    let list = a.pick(&paths);
+    let inputs: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| json!({"handle":f["handle"]  ,"revision":""}))
+        .collect();
+    let needs = json!({"format":"jpeg","longest":320,"metadata":"keep-date"});
+    let p = a.plan(&needs, json!([]));
+    // One file is left out, one gets steps of its own.
+    let own = json!([{"input":3},{"input":4,"steps":[{"op":"resize","longest":100},{"op":"metadata","policy":"strip"},{"op":"encode","format":"png"}]}]);
+    let job = a
+        .start(
+            json!(inputs),
+            p["steps"].clone(),
+            json!({"pattern":"photo-{n}.{ext}","exceptions":own}),
+        )
+        .unwrap();
+    let s = a.wait(&job);
+    assert_eq!(s.items.len(), 23);
+    let failed: Vec<_> = s
+        .items
+        .iter()
+        .filter(|i| i.error.is_some())
+        .map(|i| i.name.clone())
+        .collect();
+    assert_eq!(failed, ["Holiday 05.jpg"]);
+    let own = s.items.iter().find(|i| i.name == "Holiday 04.jpg").unwrap();
+    assert_eq!(own.outputs[0].facts.width.max(own.outputs[0].facts.height), Some(100));
+
+    std::fs::write(&paths[5], with_camera_data(&plain, Some("2024:05:06 07:08:05"))).unwrap();
+    // A changed file is refused rather than quietly used, so it is chosen again.
+    assert_eq!(a.call(json!({"do":"retry","job":job})).unwrap(), 1);
+    let s = a.wait(&job);
+    let one = |n: &str| s.items.iter().find(|i| i.name == n).unwrap();
+    assert_eq!(one("Holiday 05.jpg").error, Some(FfError::InputChanged));
+
+    let v = |n: &str| a.verdicts(&one(n).outputs[0].handle, &needs);
+    let dated = v("Holiday 09.jpg");
+    assert!(
+        dated.iter().all(|x| x.ends_with("passed")) && dated.contains(&"date passed".into()),
+        "{dated:?}"
+    );
+    assert!(v("Holiday 07.jpg").contains(&"date review".into()));
+
+    let good: Vec<_> = s
+        .items
+        .iter()
+        .flat_map(|i| &i.outputs)
+        .map(|o| o.handle.clone())
+        .collect();
+    *a.shell.save.lock().unwrap() = Some(a.path("photos.zip"));
+    let g = a.call(json!({"do":"pickSave","name":"photos.zip"})).unwrap()["grant"].clone();
+    a.call(json!({"do":"zipDrafts","handles":good,"grant":g})).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(a.path("photos.zip")).unwrap()).unwrap();
+    assert_eq!(z.len(), 22);
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let name = f.name().unwrap().into_owned();
+        assert!(name.starts_with("photo-") && !name.contains("Holiday"));
+        let mut b = vec![];
+        std::io::Read::read_to_end(&mut f, &mut b).unwrap();
+        assert!(!b.windows(5).any(|w| w == b"Maker"));
+        let i = image::load_from_memory(&b).unwrap();
+        assert!(i.width().max(i.height()) <= 320);
+    }
+}
+
+#[test]
+fn phone_scans_become_a_searchable_document_below_a_size() {
+    let a = app();
+    let text = "Invoice for Example Company\n\nপরীক্ষার জন্য লেখা বাংলা বাক্য\n\nThe total amount is due within thirty days";
+    let can = a.call(json!({"do":"capabilities"})).unwrap();
+    let have = |l: &str| can["ocrLanguages"].as_array().is_some_and(|v| v.iter().any(|x| x == l));
+    let languages: Vec<&str> = ["eng", "ben"].into_iter().filter(|l| have(l)).collect();
+    let mut files = vec![];
+    for n in 1..=3 {
+        let f = a.file(
+            &format!("page{n}.txt"),
+            format!("Sheet number {n}\n\n{text}").as_bytes(),
+        );
+        // A sheet photographed at a slight angle on a dark table.
+        let s = a.job(json!([f]), json!([{"op":"markup-to-pdf","width":595,"height":842,"margin":50},{"op":"render-pages","pages":"all","dpi":170,"format":"png"}]), json!({}));
+        let sheet = a
+            .call(json!({"do":"useOutput","handle":s.items[0].outputs[0].handle}))
+            .unwrap();
+        let s = a.job(
+            json!([{"handle":sheet["handle"],"revision":""}]),
+            json!([{"op":"canvas","width":1650,"height":2250,"background":"#2b2b2b"},{"op":"rotate","degrees":2.0,"background":"#2b2b2b"},{"op":"encode","format":"jpeg","quality":88}]),
+            json!({"pattern":format!("scan{n}.{{ext}}")}),
+        );
+        assert_eq!(s.state, JobState::Completed, "{s:?}");
+        let shot = a
+            .call(json!({"do":"useOutput","handle":s.items[0].outputs[0].handle}))
+            .unwrap();
+        files.push(json!({"handle":shot["handle"],"revision":""}));
+    }
+    // Chosen in the order 3, 1, 2 and put right by hand.
+    let order = json!([files[0], files[1], files[2]]);
+    let mut needs = json!({"kind":"pdf","paper":[595.28,841.89],"straighten":true,"languages":languages,"minDpi":130,
+        "maxBytes":700_000,"minPages":3,"maxPages":3,"turn":"portrait"});
+    let sources = json!([{"width":1650,"height":2250},{"width":1650,"height":2250},{"width":1650,"height":2250}]);
+    let s = a.prepare(order.clone(), &needs, sources.clone(), "scans.{ext}");
+    assert_eq!(s.items.len(), 1);
+    assert!(s.items[0].error.is_none(), "{s:?}");
+    let o = &s.items[0].outputs[0];
+    let v = a.verdicts(&o.handle, &needs);
+    assert!(!v.iter().any(|x| x.ends_with("failed")), "{v:?}");
+    for c in ["format", "opens", "pages", "paper", "turn", "dpi", "bytes", "metadata"] {
+        assert!(v.contains(&format!("{c} passed")), "{c}: {v:?}");
+    }
+    a.call(json!({"do":"saveDrafts","handles":[o.handle],"grant":a.folder()}))
+        .unwrap();
+    let b = std::fs::read(a.path("out/scans.pdf")).unwrap();
+    assert!(b.len() <= 700_000);
+    if languages.contains(&"eng") {
+        assert!(v.contains(&"text passed".into()), "{v:?}");
+        let d = ff_pdf::Pdfium::get().unwrap().open(b, None).unwrap();
+        for p in 0..3 {
+            let t = d.text(p).unwrap().plain();
+            assert!(
+                t.contains(&format!("number {}", p + 1)) && t.contains("Invoice"),
+                "{p}: {t}"
+            );
+            let bengali = t.chars().filter(|c| ('\u{0980}'..='\u{09FF}').contains(c)).count();
+            assert!(!have("ben") || bengali > 15, "{t}");
+        }
+    }
+    // A limit that would need fewer pixels than allowed is refused; several files are the way out.
+    needs["maxBytes"] = json!(25_000);
+    needs["languages"] = json!([]);
+    let s = a.prepare(order.clone(), &needs, sources.clone(), "");
+    assert!(
+        matches!(s.items[0].error, Some(FfError::SizeUnreachable { .. })),
+        "{s:?}"
+    );
+    needs["split"] = json!(true);
+    needs["minPages"] = json!(1);
+    let s = a.prepare(order, &needs, sources, "part.{ext}");
+    let parts = &s.items[0].outputs;
+    assert!(parts.len() > 1, "{s:?}");
+    for o in parts {
+        let v = a.verdicts(&o.handle, &needs);
+        assert!(!v.iter().any(|x| x.ends_with("failed")), "{v:?}");
+    }
+}
+
+#[test]
+fn names_and_collisions_are_known_before_anything_runs() {
+    let a = app();
+    std::fs::create_dir_all(a.path("in/out")).unwrap();
+    for n in ["in/a.png", "in/b.png", "in/out/a.jpg"] {
+        std::fs::write(a.path(n), photo(60, 40)).unwrap();
+    }
+    *a.shell.folder.lock().unwrap() = Some(a.path("in"));
+    let list = a.call(json!({"do":"pickInputFolder","recursive":true})).unwrap();
+    let inputs: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| json!({"handle":f["handle"],"revision":f["revision"]}))
+        .collect();
+    *a.shell.folder.lock().unwrap() = Some(a.path("in/out"));
+    let request = json!({"schema":1,"inputs":inputs,"pattern":"{stem}.{ext}","steps":[{"op":"encode","format":"jpeg"}],
+        "destination":{"grant":a.folder()},"exceptions":[{"input":1}]});
+    let f = a.call(json!({"do":"forecast","request":request})).unwrap();
+    let row = |i: usize| {
+        (
+            f[i]["name"].as_str().unwrap(),
+            f[i]["taken"] == true,
+            f[i]["inside"] == true,
+        )
+    };
+    assert_eq!(
+        [row(0), row(1), row(2)],
+        [("a.jpg", true, false), ("b.png", false, false), ("a.jpg", true, true)]
+    );
+    assert_eq!(f[2]["repeated"], true);
+    // The file that is left out takes no number.
+    let mut numbered = request.clone();
+    numbered["pattern"] = json!("photo-{n}.{ext}");
+    let f = a.call(json!({"do":"forecast","request":numbered})).unwrap();
+    assert_eq!(
+        [&f[0]["name"], &f[1]["name"], &f[2]["name"]],
+        ["photo-1.jpg", "b.png", "photo-2.jpg"]
+    );
+
+    let s = a.job(json!([inputs[0]]), json!([{"op":"encode","format":"jpeg"}]), json!({}));
+    let h = &s.items[0].outputs[0].handle;
+    let taken = a.call(json!({"do":"taken","handles":[h],"grant":a.folder()})).unwrap();
+    assert_eq!(taken, json!(["a.jpg"]));
+}
+
+#[test]
+fn a_long_check_can_be_given_up_and_started_again() {
+    let a = app();
+    let s = a.job(
+        json!([]),
+        json!([{"op":"blank-document","width":200,"height":200,"pages":3000}]),
+        json!({"destination":{"grant":a.folder()},"pattern":"many.pdf"}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let h = a.pick(&[a.path("out/many.pdf")])["handle"].clone();
+    let (b, c) = (
+        a.b.clone(),
+        serde_json::from_value(json!({"do":"check","handle":h})).unwrap(),
+    );
+    let check = std::thread::spawn(move || b.run(c).err());
+    while !check.is_finished() {
+        a.call(json!({"do":"cancelCheck","handle":h})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let r = check.join().unwrap();
+    assert!(matches!(r, Some(FfError::Cancelled)), "{r:?}");
+    let c = a.call(json!({"do":"check","handle":h})).unwrap();
+    assert_eq!(c["pages"].as_array().unwrap().len(), 3000);
+}
+
+/// Comments, reports, printing and numbers that carry on, each through the whole application.
+#[test]
+fn pages_comments_and_printing_through_the_whole_application() {
+    let a = app();
+    let f = a.file("in.pdf", &document(4));
+    let g = a.folder();
+    let run = |inputs: Value, extras: Value, steps: Value| {
+        let s = a.job(
+            inputs,
+            steps.clone(),
+            json!({"extras":extras,"destination":{"grant":g},"pattern":"{stem}-{part}-{n}.{ext}"}),
+        );
+        assert_eq!(s.state, JobState::Completed, "{steps}: {:?}", s.items[0].error);
+        s
+    };
+    let used = |s: &JobSnapshot| {
+        a.call(json!({"do":"useOutput","handle":s.items[0].outputs[0].handle}))
+            .unwrap()["handle"]
+            .clone()
+    };
+    let note = json!({"op":"annotate","page":0,"kind":"note","areas":[{"x":50,"y":50,"w":20,"h":20}],"colour":"#ffee00","contents":"Look here","author":"Ada"});
+    let s = run(
+        json!([f]),
+        json!([]),
+        json!([note, {"op":"reply-annotation","page":0,"index":0,"contents":"Done","author":"Ben"}, {"op":"set-annotation-status","page":0,"index":0,"status":"accepted","author":"Ben"}]),
+    );
+    let noted = json!({"handle": used(&s), "revision": ""});
+    for format in ["csv", "markdown", "pdf", "xfdf"] {
+        let s = run(
+            json!([noted]),
+            json!([]),
+            json!([{"op":"export-comments","format":format}]),
+        );
+        let b = std::fs::read(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
+        if format != "pdf" {
+            let t = String::from_utf8(b).unwrap();
+            assert!(
+                t.contains("Look here") && t.contains("Done") && t.contains("Ben"),
+                "{t}"
+            );
+            assert!(
+                t.to_lowercase().contains("accepted") && !t.to_lowercase().contains("folio"),
+                "{t}"
+            );
+        }
+        if format == "xfdf" {
+            let x = json!({"handle": used(&s), "revision": ""});
+            let s = run(json!([f]), json!([x]), json!([{"op":"import-comments","input":1}]));
+            let h = a.call(json!({"do":"open","handle":used(&s)}));
+            let id = h.unwrap()["session"].as_str().unwrap().to_owned();
+            let d = a.call(json!({"do":"details","session":id,"what":"comments"})).unwrap();
+            assert_eq!(d["comments"][0]["status"], "accepted");
+            assert_eq!(d["comments"][1]["contents"], "Done");
+        }
+    }
+    let other = a.file("other.pdf", &document(5));
+    for format in ["pdf", "csv"] {
+        run(
+            json!([f]),
+            json!([other]),
+            json!([{"op":"compare-report","input":1,"format":format}]),
+        );
+    }
+    let pic = a.file("pic.png", &photo(80, 40));
+    for step in [
+        json!({"op":"stamp-image","input":1,"position":"centre","width":0.4,"margin":20,"opacity":0.3}),
+        json!({"op":"flip-pages","pages":"1","axis":"horizontal"}),
+        json!({"op":"scale-pages","pages":"all","percent":50}),
+        json!({"op":"add-margins","pages":"all","left":36,"top":0,"right":0,"bottom":0,"alternate":true}),
+        json!({"op":"set-page-box","pages":"all","kind":"trim","left":5,"top":5,"right":5,"bottom":5}),
+        json!({"op":"reset-page-boxes","pages":"all"}),
+        json!({"op":"set-destination","name":"start","page":0}),
+        json!({"op":"add-tags"}),
+        json!({"op":"access-report"}),
+        json!({"op":"print-sheets","setup":{"columns":2}}),
+    ] {
+        run(json!([f]), json!([pic]), json!([step]));
+    }
+    let s = run(json!([f]), json!([]), json!([{"op":"repair-pdf","report":true}]));
+    assert_eq!(s.items[0].outputs.len(), 2);
+
+    // Four pages, then five: the second file begins with 5.
+    let s = run(
+        json!([f, other]),
+        json!([]),
+        json!([{"op":"stamp","text":"No. {page}","position":"bottom","size":10,"margin":24,"colour":"#333333","start":1,"across":true}]),
+    );
+    let read = |n: usize, page: usize| {
+        let b = std::fs::read(a.path("out").join(&s.items[n].outputs[0].name)).unwrap();
+        let v = ff_pdf::Pdfium::get().unwrap().open(b, None).unwrap();
+        v.text(page).unwrap().plain()
+    };
+    assert!(read(0, 3).contains("No. 4") && read(1, 0).contains("No. 5") && read(1, 4).contains("No. 9"));
+
+    let plan = a
+        .call(json!({"do":"splitPlan","handle":f["handle"],"rule":{"by":"every","pages":3}}))
+        .unwrap();
+    assert_eq!(plan.as_array().unwrap().len(), 2, "{plan}");
 }

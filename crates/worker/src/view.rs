@@ -1,12 +1,15 @@
 //! The long-lived worker behind the viewer: open documents, tiles, search and reversible edits.
 use crate::pipeline::{self, Context};
+use ff_convert::{models, ocr};
 use ff_core::protocol::{Answer, Ask, Edit, Input};
 use ff_core::*;
 use ff_imaging::{decode, geometry, metadata, scan, Picture};
-use ff_pdf::{inspect, reflow, render::View, Doc, Pdfium};
+use ff_pdf::{annot, facts, inspect, outline, pages, reflow, render::View, Doc, Pdfium};
 use image::DynamicImage;
 use std::{collections::HashMap, sync::Arc};
 
+/// All matches travel to the page in one message, which has to stay below 64 MiB.
+const MOST_HITS: usize = 100_000;
 /// Earlier states kept ready for instant undo; older ones are rebuilt from the original.
 const SNAPSHOTS: usize = 6;
 const SNAPSHOT_BYTES: usize = 192 << 20;
@@ -22,6 +25,8 @@ struct PdfDoc {
     view: View,
     model: Option<Doc>,
     draft: Option<Draft>,
+    /// The document as it was opened, for comparing.
+    before: Option<View>,
 }
 /// One page of a document with a paragraph that is still being typed.
 struct Draft {
@@ -54,6 +59,14 @@ pub struct Viewer {
 fn quiet(_: &str, _: u32, _: Option<u32>) {}
 
 pub fn inspect(i: &Input) -> Result<Inspection> {
+    if i.name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+    {
+        return Ok(Inspection::Media {
+            details: crate::media::probe(&i.path)?,
+        });
+    }
     let b = pipeline::read(i)?;
     if pipeline::is_pdf(&b) {
         let pw = (!i.password.0.is_empty()).then_some(i.password.0.as_str());
@@ -63,7 +76,10 @@ pub fn inspect(i: &Input) -> Result<Inspection> {
         return Ok(Inspection::Image(decode::inspect(&b, &i.name)?));
     }
     ff_convert::office::sniff(&b, &i.name)
-        .map(|f| Inspection::Document { format: f.into() })
+        .map(|f| Inspection::Document {
+            format: f.into(),
+            parts: ff_convert::office::parts(&b, f),
+        })
         .ok_or_else(|| FfError::unsupported("this file type"))
 }
 
@@ -72,7 +88,7 @@ impl PdfDoc {
         let mut d = pipeline_open(&input, &bytes)?;
         let found = std::mem::take(&mut d.warnings);
         // An encrypted file is decrypted once here; PDFium then renders the plain working copy.
-        let source = Arc::new(if d.was_encrypted || d.recovered {
+        let source = Arc::new(if d.was_encrypted || d.recovered || d.repacked {
             d.save()?
         } else {
             bytes
@@ -88,6 +104,7 @@ impl PdfDoc {
             view,
             model: None,
             draft: None,
+            before: None,
         };
         if at > 0 {
             p.goto(at)?;
@@ -103,6 +120,26 @@ impl PdfDoc {
                 .find(|s| s.0 == self.at)
                 .map_or(self.source.clone(), |s| s.1.clone())
         }
+    }
+    /// Read from the present state, so that a list never shows something already changed.
+    fn details(&self, what: DetailKind) -> Result<PdfDetails> {
+        let mut out = PdfDetails::default();
+        let bytes = self.current();
+        let doc = if self.at == 0 {
+            pipeline_open(&self.input, &bytes)?
+        } else {
+            Doc::open(&bytes, None)?
+        };
+        match what {
+            DetailKind::Comments => out.comments = annot::list_all(&doc)?,
+            DetailKind::Fonts => out.fonts = facts::fonts(&doc),
+            DetailKind::Destinations => out.destinations = outline::named_places(&doc),
+            DetailKind::Layers => out.layers = facts::layers(&doc),
+            DetailKind::Boxes => out.boxes = pages::boxes(&doc),
+            DetailKind::Tags => out.tags = facts::tags(&doc),
+            DetailKind::Blank => out.blank = pages::empty_pages(&self.view, 0.02)?,
+        }
+        Ok(out)
     }
     fn model(&mut self) -> Result<&Doc> {
         if self.model.is_none() {
@@ -253,7 +290,7 @@ impl ImageDoc {
         let (mut p, mut k, mut full) = (p.clone(), *k, *size);
         let mut moved = false;
         for s in steps {
-            let mut s = s.clone();
+            let mut s = crate::ready::exact(s, full)?;
             match &mut s {
                 Operation::Encode { .. }
                 | Operation::Orient { .. }
@@ -367,6 +404,26 @@ fn px(v: u32, k: f32) -> u32 {
     ((v as f32 * k).round() as u32).max(1)
 }
 
+fn own_models() -> Result<std::path::PathBuf> {
+    models::root().ok_or_else(|| FfError::invalid("there is no folder for languages"))
+}
+/// A page or picture at the resolution recognition needs.
+fn picture_of(input: &Input, page: usize) -> Result<(DynamicImage, f32)> {
+    let b = pipeline::read(input)?;
+    if pipeline::is_pdf(&b) {
+        let pw = (!input.password.0.is_empty()).then_some(input.password.0.as_str());
+        let v = Pdfium::get()?.open(b, pw)?;
+        let dpi = ocr::dpi(v.size(page)?);
+        return Ok((DynamicImage::ImageRgba8(v.render(page, dpi)?), dpi));
+    }
+    let mut p = decode::decode(&b, None)?;
+    ff_imaging::apply(&mut p, &Operation::Orient { mode: OrientMode::Auto })?;
+    if page >= p.frames.len() {
+        return Err(FfError::invalid("that page does not exist"));
+    }
+    Ok((p.frames.swap_remove(page).image, 300.0))
+}
+
 impl Viewer {
     fn pdf(&mut self, id: &str) -> Result<&mut PdfDoc> {
         match self.docs.get_mut(id) {
@@ -402,10 +459,18 @@ impl Viewer {
             )
         };
         match ask {
+            Ask::Tables { input, options } => {
+                let b = pipeline::read(&input)?;
+                let d = pipeline_open(&input, &b)?.save()?;
+                just(Answer::Tables(ff_convert::tables::collect(
+                    &ff_convert::layout::pages(&d)?,
+                    &options,
+                )))
+            }
             Ask::Capabilities => just(Answer::Capabilities(Capabilities {
                 pdf: Pdfium::available(),
                 office: ff_convert::engines::office().is_some(),
-                ocr_languages: ff_convert::engines::ocr_languages(),
+                ocr_languages: models::ready(models::root().as_deref()),
                 heic: ff_imaging::heic::ready(),
                 background: ff_convert::engines::model(crate::cutout::MODEL).is_some(),
                 archive_check: ff_convert::engines::verapdf().is_some(),
@@ -505,6 +570,17 @@ impl Viewer {
                 c.words = words;
                 just(Answer::Page(c))
             }
+            Ask::Picture { id, page, to } => {
+                let p = self.pdf(&id)?;
+                let dpi = ocr::dpi(p.view.size(page)?);
+                let img = DynamicImage::ImageRgba8(p.view.render(page, dpi)?).to_rgb8();
+                img.save_with_format(&to, image::ImageFormat::Png)
+                    .map_err(|_| FfError::damaged("picture"))?;
+                just(Answer::Resolution(dpi))
+            }
+            Ask::Linked { id, page, blocks } => {
+                just(Answer::Block(inspect::linked(self.pdf(&id)?.model()?, page, &blocks)?))
+            }
             Ask::Tile {
                 id,
                 page,
@@ -514,11 +590,20 @@ impl Viewer {
                 w,
                 h,
                 draft,
+                before,
             } => {
                 if w == 0 || h == 0 || w > 4096 || h > 4096 || !(scale > 0.0 && scale <= 64.0) {
                     return Err(FfError::invalid("the requested view is too large"));
                 }
                 match self.docs.get_mut(&id) {
+                    Some(Open::Pdf(p)) if before && p.at > 0 => {
+                        let view = match p.before.take() {
+                            Some(v) => v,
+                            None => Pdfium::get()?.open(p.source.to_vec(), None)?,
+                        };
+                        let i = p.before.insert(view).tile(page, scale, x, y, w, h, true)?;
+                        Ok(pixels(DynamicImage::ImageRgba8(i), (w, h), vec![]))
+                    }
                     Some(Open::Pdf(p)) => {
                         let typed = p.draft.as_ref().filter(|d| draft && d.page == page);
                         let (view, page) = match typed.and_then(|d| d.view.as_ref()) {
@@ -571,11 +656,17 @@ impl Viewer {
                             .into_iter()
                             .map(|(areas, context)| SearchHit { page, areas, context }),
                     );
-                    if out.len() >= 5000 {
-                        break;
+                    if out.len() > MOST_HITS {
+                        return Err(FfError::invalid(format!(
+                            "this occurs more than {MOST_HITS} times; search for a longer text"
+                        )));
                     }
                 }
                 just(Answer::Hits(out))
+            }
+            Ask::Replacements { id, op } => {
+                let mut d = self.pdf(&id)?.model()?.copy();
+                just(Answer::Replacements(pipeline::find_replace(&mut d, &op)?.list))
             }
             Ask::Taken { input } => just(Answer::Names(
                 metadata::taken_from(&pipeline::read(&input)?).into_iter().collect(),
@@ -592,14 +683,58 @@ impl Viewer {
                 _ => Err(FfError::invalid("this is not an image")),
             },
             Ask::Fonts => just(Answer::Names(ff_pdf::font::families())),
-            Ask::Compare { left, right } => {
+            Ask::FontFile { input } => just(Answer::Names(ff_pdf::font::check_file(&pipeline::read(&input)?)?)),
+            Ask::Languages => just(Answer::Languages(models::languages(models::root().as_deref()))),
+            Ask::AddModels { paths } => just(Answer::Added(models::add(&own_models()?, &paths, &|_, _| {})?)),
+            Ask::RemoveModel { id, tier } => {
+                models::remove(&own_models()?, &id, tier)?;
+                just(Answer::Done)
+            }
+            Ask::CheckModels => just(Answer::Models(models::check(models::root().as_deref(), &|_, _| {}))),
+            Ask::Recognise {
+                input,
+                page,
+                languages,
+                profile,
+                detect,
+                turn,
+            } => {
+                let (img, dpi) = picture_of(&input, page)?;
+                let o = ocr::Options::new(&languages, profile, detect);
+                let mut r = ocr::read(&img, &o, turn.map(|t| t % 360), dpi)?;
+                r.page = page;
+                just(Answer::Recognised(r))
+            }
+            Ask::GuessLanguage { input, page, prefer } => {
+                let (img, _) = picture_of(&input, page)?;
+                just(Answer::Guess(ocr::guess(&img, &prefer, models::root())?))
+            }
+            Ask::Compare { left, right, options } => {
                 let plain = |i: &Input| -> Result<Vec<u8>> { pipeline::open_pdf(i)?.save() };
                 just(Answer::Differences(ff_pdf::compare::compare(
                     plain(&left)?,
                     plain(&right)?,
-                    0.0,
-                    24,
+                    &options,
                 )?))
+            }
+            Ask::SplitPlan { input, rule } => {
+                let mut d = pipeline::open_pdf(&input)?;
+                let b = d.save()?;
+                just(Answer::Parts(
+                    ff_pdf::split::plan(&d, &b, &rule)?
+                        .into_iter()
+                        .map(|p| SplitPart {
+                            label: p.label,
+                            pages: p.pages,
+                        })
+                        .collect(),
+                ))
+            }
+            Ask::Details { id, what } => {
+                let Some(Open::Pdf(p)) = self.docs.get(&id) else {
+                    return Err(FfError::invalid("the document is not open"));
+                };
+                just(Answer::Details(Box::new(p.details(what)?)))
             }
             Ask::Check { input } => {
                 let b = pipeline::read(&input)?;
@@ -607,6 +742,9 @@ impl Viewer {
                     &b,
                     (!input.password.0.is_empty()).then_some(input.password.0.as_str()),
                 )?))
+            }
+            Ask::Verify { input, needs, quality } => {
+                just(Answer::Verdicts(crate::ready::verify(&input, &needs, quality)?))
             }
             Ask::Save { id, to } => {
                 match self.docs.get_mut(&id) {

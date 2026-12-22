@@ -5,15 +5,17 @@ import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
+import type { Unsaved } from '@/bindings/Unsaved';
 import type { Settings } from '@/bindings/Settings';
-import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
+import { computed, reactive, ref, shallowReactive, shallowRef, watchEffect } from 'vue';
 import { asError, call, listen, windowDo } from './bridge';
 import { explain, note } from './format';
-import { toolById } from './tools';
+import { remembered } from './languages';
+import { start as first, toolById, type Field, type Values } from './tools';
 
 export type Tab =
   | { id: string; kind: 'home' | 'tools' | 'batch' | 'settings'; title: string }
-  | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[] }
+  | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[]; values?: Values }
   | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile; mode: string };
 
 const defaults: Settings = {
@@ -24,12 +26,16 @@ const defaults: Settings = {
   resource: 'balanced',
   conflict: 'number',
   keepRecents: false,
+  keepUnsaved: true,
   favourites: [],
   author: 'Reviewer',
   shortcuts: {},
   sidebarCollapsed: false,
   ocrLanguages: ['eng'],
   sizes: [],
+  ocrFavourites: [],
+  ocrRecent: [],
+  ocrProfile: 'any',
 };
 export const settings = reactive<Settings>({ ...defaults });
 export const capabilities = ref<Capabilities | null>(null);
@@ -72,7 +78,8 @@ export function show(kind: 'tools' | 'batch' | 'settings' | 'home'): void {
   activeId.value = kind;
 }
 let next = 0;
-export function openTool(tool: string, files: OpenedFile[] = []): void {
+/** Opens a tool with files and, where a form is concerned, values already filled in. */
+export function openTool(tool: string, files: OpenedFile[] = [], values: Values = {}): void {
   const t = toolById(tool);
   if (!t) return;
   if (t.view === 'batch') {
@@ -90,13 +97,22 @@ export function openTool(tool: string, files: OpenedFile[] = []): void {
     })();
     return;
   }
-  const same = tabs.find((x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length);
+  const same = tabs.find(
+    (x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length && !Object.keys(values).length,
+  );
   if (same) {
     activeId.value = same.id;
     return;
   }
   const id = `tool-${++next}`;
-  tabs.push({ id, kind: 'tool', title: t.name, tool, files });
+  tabs.push({ id, kind: 'tool', title: t.name, tool, files, values });
+  activeId.value = id;
+}
+
+/** Shows the steps of a typed request together with the files it will work on. */
+export function openCommand(text: string, option: number, files: OpenedFile[]): void {
+  const id = `tool-${++next}`;
+  tabs.push({ id, kind: 'tool', title: text, tool: 'command', files, values: { text, option } });
   activeId.value = id;
 }
 
@@ -132,7 +148,9 @@ export async function identify(f: OpenedFile): Promise<OpenedFile> {
 }
 
 export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
-  const documents: OpenedFile[] = [];
+  const documents: OpenedFile[] = [],
+    video: OpenedFile[] = [],
+    audio: OpenedFile[] = [];
   for (const raw of files) {
     try {
       const f = await identify(raw);
@@ -149,6 +167,10 @@ export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
           );
         continue;
       }
+      if (f.info?.type === 'media') {
+        (f.info.details.width ? video : audio).push(f);
+        continue;
+      }
       if (f.info?.type === 'document') {
         documents.push(f);
         continue;
@@ -159,15 +181,38 @@ export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
     }
   }
   // Office and text files have no editor here; the useful next step is a PDF.
+  if (video.length) openTool('convert-video', video);
+  if (audio.length) openTool('convert-audio', audio);
   if (documents.length) openTool('office-to-pdf', documents);
 }
 export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {
-  const session = await call('open', { handle: f.handle });
+  adopt(f, await call('open', { handle: f.handle }), mode);
+}
+function adopt(f: OpenedFile, session: Session, mode = ''): void {
   const id = `doc-${session.session}`;
   tabs.push({ id, kind: 'document', title: f.name, session, file: f, mode });
   activeId.value = id;
   if (session.warnings.length) notify(f.name, session.warnings.map(note).join('. '), 'error');
   void refreshRecents();
+}
+/** Documents whose changes were not saved when the application last ended unexpectedly. */
+export const leftovers = ref<Unsaved[]>([]);
+export async function recover(u: Unsaved): Promise<void> {
+  try {
+    const r = await call('recover', { id: u.id });
+    leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
+    adopt(r.file, r.session);
+  } catch (e) {
+    report(e);
+  }
+}
+export async function forgetUnsaved(u: Unsaved): Promise<void> {
+  try {
+    await call('forgetUnsaved', { id: u.id });
+    leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
+  } catch (e) {
+    report(e);
+  }
 }
 export async function pickAndOpen(): Promise<void> {
   try {
@@ -220,6 +265,7 @@ export async function finished(job: string): Promise<JobSnapshot> {
     waiting.delete(job);
   }
   const last = await call('snapshot', { job });
+  fresh.delete(job);
   jobs.set(job, last);
   return last;
 }
@@ -253,6 +299,29 @@ function leave() {
   void windowDo('stay');
 }
 
+/** Many small steps arrive while a batch runs; the table takes them in once per frame. */
+const fresh = new Map<string, { state: JobSnapshot['state']; items: Map<number, JobSnapshot['items'][number]> }>();
+function later(job: string, index: number, item: JobSnapshot['items'][number], state: JobSnapshot['state']) {
+  if (!fresh.size) setTimeout(takeIn, 16);
+  const f = fresh.get(job) ?? { state, items: new Map() };
+  f.state = state;
+  f.items.set(index, item);
+  fresh.set(job, f);
+}
+function takeIn() {
+  for (const [job, f] of fresh) {
+    const old = jobs.get(job);
+    if (!old) continue;
+    const items = [...old.items];
+    for (const [i, x] of f.items) items[i] = x;
+    jobs.set(job, { job, state: f.state, items });
+  }
+  fresh.clear();
+}
+
+/** The view that waits for pages from a scanner. */
+export const scanned = shallowRef<((file: OpenedFile, blank: boolean) => void) | null>(null);
+
 export async function start(): Promise<void> {
   const listening = listen((e) => {
     if (e.type === 'job') {
@@ -260,7 +329,7 @@ export async function start(): Promise<void> {
         old = jobs.get(job);
       if ((seen.get(job) ?? 0) > sequence) return;
       seen.set(job, sequence);
-      if (old) jobs.set(job, { job, state, items: old.items.map((x, i) => (i === index ? item : x)) });
+      if (old) later(job, index, item, state);
       if (ended(state)) {
         waiting.get(job)?.forEach((f) => f());
         waiting.delete(job);
@@ -268,7 +337,8 @@ export async function start(): Promise<void> {
     } else if (e.type === 'opened') {
       if (dropped.value) dropped.value(e.data);
       else void openFiles(e.data);
-    } else Object.assign(settings, e.data);
+    } else if (e.type === 'scanned') scanned.value?.(e.data.file, e.data.blank);
+    else Object.assign(settings, e.data);
   }, leave);
   try {
     Object.assign(settings, await call('settings'));
@@ -283,6 +353,7 @@ export async function start(): Promise<void> {
   await listening;
   void windowDo('ready');
   void refreshRecents();
+  leftovers.value = await call('unsaved').catch(() => []);
   capabilities.value = await call('capabilities').catch(() => null);
 }
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
@@ -294,6 +365,22 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
     Object.assign(settings, old);
     report(e);
   }
+}
+
+/** First settings of a tool, with the recognition languages chosen last time. */
+export function firstValues(fields: Field[]): Values {
+  const v = first(fields);
+  if ('languages' in v && settings.ocrLanguages.length) v.languages = [...settings.ocrLanguages];
+  if ('profile' in v) v.profile = settings.ocrProfile;
+  return v;
+}
+/** Remembers what was chosen for recognition, installed or not. */
+export async function rememberLanguages(v: Values): Promise<void> {
+  if (!Array.isArray(v.languages) || !v.languages.length || v.ocr === false) return;
+  const now = v.languages.slice(0, 16);
+  const profile = typeof v.profile === 'string' ? (v.profile as Settings['ocrProfile']) : settings.ocrProfile;
+  if (now.join() === settings.ocrLanguages.join() && profile === settings.ocrProfile) return;
+  await saveSettings({ ocrLanguages: now, ocrRecent: remembered(now, settings.ocrRecent), ocrProfile: profile });
 }
 
 /** Steps prepared elsewhere for the batch view to pick up. */

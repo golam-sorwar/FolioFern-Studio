@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mediaResources } from './media-pack.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = join(root, 'apps/desktop');
@@ -14,11 +15,13 @@ const { platform } = process;
 const run = (file, args, cwd = root) => execFileSync(file, args, { cwd, stdio: 'inherit', shell: platform === 'win32' });
 const triple = /host: (\S+)/.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
 const exe = platform === 'win32' ? '.exe' : '';
+const media = await mediaResources(root, triple, process.env.FF_MEDIA_PACK_SHA256);
 
 // HEIC uses the system's libheif on Linux and the codec of the system itself elsewhere.
 const heif = (process.env.FF_HEIF ?? (platform === 'linux' ? '1' : '0')) === '1';
 
 run('node', ['scripts/setup.mjs']);
+run('node', ['scripts/tesseract.mjs']);
 run('node', ['scripts/notices.mjs']);
 
 // Build paths would otherwise reveal the builder's user name through panic messages.
@@ -31,10 +34,12 @@ mkdirSync(join(shell, 'binaries'), { recursive: true });
 for (const name of ['folio-worker', 'foliofern']) {
   copyFileSync(join(root, 'target/release', name + exe), join(shell, 'binaries', `${name}-${triple}${exe}`));
 }
+copyFileSync(join(root, 'vendor/tesseract', `folio-tesseract${exe}`), join(shell, 'binaries', `folio-tesseract-${triple}${exe}`));
 
 // Paths in the bundle configuration are relative to src-tauri.
 const top = '../../../';
 const resources = {
+  ...media,
   [`${top}THIRD_PARTY_NOTICES.md`]: 'THIRD_PARTY_NOTICES.md',
   [`${top}NOTICE`]: 'NOTICE',
   [`${top}LICENSE`]: 'LICENSE',
@@ -42,10 +47,14 @@ const resources = {
   [`${top}assets/fonts/LICENSE-Noto.txt`]: 'licences/Noto.txt',
   [`${top}vendor/pdfium/LICENSE`]: 'engines/LICENSE-pdfium',
   [`${top}vendor/models/u2netp.onnx`]: 'engines/u2netp.onnx',
+  [`${top}vendor/tesseract/LICENSE-tesseract`]: 'engines/LICENSE-tesseract',
+  [`${top}vendor/tesseract/LICENSE-leptonica`]: 'engines/LICENSE-leptonica',
+  [`${top}vendor/tesseract/tessdata/eng.traineddata`]: 'engines/tessdata/eng.traineddata',
+  [`${top}vendor/tesseract/tessdata/osd.traineddata`]: 'engines/tessdata/osd.traineddata',
 };
 if (platform === 'linux') resources[`${top}vendor/pdfium/lib/libpdfium.so`] = 'engines/libpdfium.so';
 if (platform === 'win32') resources[`${top}vendor/pdfium/bin/pdfium.dll`] = 'engines/pdfium.dll';
-const bundle = { externalBin: ['binaries/folio-worker', 'binaries/foliofern'], resources };
+const bundle = { externalBin: ['binaries/folio-worker', 'binaries/foliofern', 'binaries/folio-tesseract'], resources };
 if (platform === 'darwin') bundle.macOS = { frameworks: [`${top}vendor/pdfium/lib/libpdfium.dylib`] };
 if (platform === 'linux' && heif) bundle.linux = { deb: { depends: ['libheif1 (>= 1.17)'] } };
 const config = join(shell, 'binaries/bundle.json');

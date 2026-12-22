@@ -5,7 +5,7 @@ use lopdf::{Dictionary, Object, ObjectId};
 use rustybuzz::{ttf_parser, UnicodeBuffer};
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 macro_rules! face {
@@ -133,18 +133,36 @@ impl Fonts {
                 .map_or_else(|| (FACES[face].1, 0), |x| (&x.data[..], x.index));
             let f = rustybuzz::Face::from_slice(data, index).ok_or_else(|| FfError::damaged("font"))?;
             let k = 1000.0 / f.units_per_em() as f64;
-            let mut b = UnicodeBuffer::new();
-            b.push_str(&part);
-            let s = rustybuzz::shape(&f, &[], b);
-            let u = self.used.entry(face).or_default();
-            let infos = s.glyph_infos();
-            for (i, (g, p)) in infos.iter().zip(s.glyph_positions()).enumerate() {
-                // The first glyph of a cluster carries the whole cluster's text.
-                let from = g.cluster as usize;
-                let first = i == 0 || infos[i - 1].cluster != g.cluster;
-                let to = infos[i..]
+            let mut shaped = vec![];
+            for (start, run, back) in runs(&part) {
+                let mut b = UnicodeBuffer::new();
+                b.push_str(run);
+                b.set_direction(if back {
+                    rustybuzz::Direction::RightToLeft
+                } else {
+                    rustybuzz::Direction::LeftToRight
+                });
+                let s = rustybuzz::shape(&f, &[], b);
+                let mut v: Vec<_> = s
+                    .glyph_infos()
                     .iter()
-                    .map(|n| n.cluster as usize)
+                    .zip(s.glyph_positions())
+                    .map(|(g, p)| (start + g.cluster as usize, g.glyph_id, *p))
+                    .collect();
+                // Always in reading order; whoever places the glyphs turns them round.
+                if back {
+                    v.reverse();
+                }
+                shaped.extend(v);
+            }
+            let u = self.used.entry(face).or_default();
+            for (i, (from, glyph, p)) in shaped.iter().enumerate() {
+                // The first glyph of a cluster carries the whole cluster's text.
+                let from = *from;
+                let first = i == 0 || shaped[i - 1].0 != from;
+                let to = shaped[i..]
+                    .iter()
+                    .map(|n| n.0)
                     .find(|c| *c > from)
                     .unwrap_or(part.len());
                 let t = if first {
@@ -152,8 +170,8 @@ impl Fonts {
                 } else {
                     String::new()
                 };
-                let adv = f.glyph_hor_advance(ttf_parser::GlyphId(g.glyph_id as u16)).unwrap_or(0) as f64 * k;
-                let cid = u.map.remap(g.glyph_id as u16);
+                let adv = f.glyph_hor_advance(ttf_parser::GlyphId(*glyph as u16)).unwrap_or(0) as f64 * k;
+                let cid = u.map.remap(*glyph as u16);
                 if u.widths.iter().all(|w| w.0 != cid) {
                     u.widths.push((cid, adv));
                 }
@@ -188,6 +206,28 @@ impl Fonts {
     /// Width in units of the font size.
     pub fn width(&mut self, text: &str, style: Style) -> Result<f64> {
         Ok(self.shape(text, style)?.iter().map(|g| g.advance).sum::<f64>() / 1000.0)
+    }
+    /// Highest and lowest point of the letters, in units of the font size.
+    pub fn ink(&mut self, text: &str, style: Style) -> Result<(f64, f64)> {
+        let glyphs = self.shape(text, style)?;
+        let mut b = (f64::MIN, f64::MAX);
+        for g in &glyphs {
+            let (_, data, i) = self.face(g.face);
+            let Ok(f) = ttf_parser::Face::parse(data, i) else {
+                continue;
+            };
+            let Some(own) = self.used[&g.face].map.remapped_gids().nth(g.cid as usize) else {
+                continue;
+            };
+            if let Some(r) = f.glyph_bounding_box(ttf_parser::GlyphId(own)) {
+                let k = f.units_per_em() as f64;
+                b = (
+                    b.0.max(r.y_max as f64 / k + g.dy / 1000.0),
+                    b.1.min(r.y_min as f64 / k + g.dy / 1000.0),
+                );
+            }
+        }
+        Ok(if b.0 > b.1 { b } else { (0.7, 0.0) })
     }
 
     pub fn natural(&self, g: &Glyph) -> f64 {
@@ -279,20 +319,11 @@ impl Fonts {
                 cid.set("CIDToGIDMap", name("Identity"));
             }
             let cid = doc.d.add_object(cid);
-            let mut map = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
-            let entries: Vec<_> = u.unicode.iter().filter(|e| !e.1.is_empty()).collect();
-            for c in entries.chunks(100) {
-                map += &format!("{} beginbfchar\n", c.len());
-                for (g, t) in c {
-                    map += &format!(
-                        "<{g:04X}> <{}>\n",
-                        t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>()
-                    );
-                }
-                map += "endbfchar\n";
-            }
-            map += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
-            let uni = doc.add_stream(Dictionary::new(), map.into_bytes());
+            let entries = u.unicode.iter().filter(|e| !e.1.is_empty());
+            let uni = doc.add_stream(
+                Dictionary::new(),
+                unicode_map(entries.map(|(g, t)| (*g as usize, t.as_str()))),
+            );
             doc.d.objects.insert(
                 id,
                 Object::Dictionary(Dictionary::from_iter([
@@ -307,6 +338,44 @@ impl Fonts {
         }
         Ok(())
     }
+}
+
+/// Parts of a text that read in one direction: start, text, and whether they read from the right.
+fn runs(t: &str) -> Vec<(usize, &str, bool)> {
+    if !t.chars().any(crate::bidi::is_rtl) {
+        return vec![(0, t, false)];
+    }
+    let at: Vec<(usize, &str)> = t.char_indices().map(|(i, c)| (i, &t[i..i + c.len_utf8()])).collect();
+    let texts: Vec<&str> = at.iter().map(|a| a.1).collect();
+    let rtl = crate::bidi::reads_from_right([t].into_iter());
+    let against = crate::bidi::against(&texts, rtl);
+    let mut out: Vec<(usize, &str, bool)> = vec![];
+    for (k, (i, s)) in at.iter().enumerate() {
+        let back = against[k] != rtl;
+        match out.last_mut() {
+            Some(l) if l.2 == back => l.1 = &t[l.0..i + s.len()],
+            _ => out.push((*i, s, back)),
+        }
+    }
+    out
+}
+
+/// The table that turns two-byte codes back into characters.
+pub(crate) fn unicode_map<'a>(entries: impl Iterator<Item = (usize, &'a str)>) -> Vec<u8> {
+    let mut map = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+    let entries: Vec<_> = entries.collect();
+    for c in entries.chunks(100) {
+        map += &format!("{} beginbfchar\n", c.len());
+        for (g, t) in c {
+            map += &format!(
+                "<{g:04X}> <{}>\n",
+                t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>()
+            );
+        }
+        map += "endbfchar\n";
+    }
+    map += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    map.into_bytes()
 }
 
 static SYSTEM: OnceLock<fontdb::Database> = OnceLock::new();
@@ -388,18 +457,153 @@ pub fn installed(name: &str, bold: bool, italic: bool, text: &str) -> Option<Ins
     c.into_iter().find_map(|f| {
         system().with_face_data(f.id, |data, index| {
             let face = ttf_parser::Face::parse(data, index).ok()?;
-            let allowed = face.permissions() != Some(ttf_parser::Permissions::Restricted)
-                && (face.tables().os2.is_none() || face.is_subsetting_allowed());
             let whole = text
                 .chars()
                 .all(|c| c.is_whitespace() || face.glyph_index(c).is_some_and(|g| g.0 != 0));
-            (allowed && whole && !face.is_variable()).then(|| Installed {
+            (whole && embeddable(&face)).then(|| Installed {
                 name: f.post_script_name.clone(),
                 data: Arc::new(data.to_vec()),
                 index,
             })
         })?
     })
+}
+
+/// Families drawn to the same measurements as well-known ones that are seldom free to pass on.
+const TWINS: [(&str, &[&str]); 9] = [
+    ("calibri", &["Carlito"]),
+    ("cambria", &["Caladea"]),
+    ("georgia", &["Gelasio"]),
+    ("arial", &["Liberation Sans", "Arimo"]),
+    ("helvetica", &["Liberation Sans", "Nimbus Sans", "TeX Gyre Heros"]),
+    ("timesnewroman", &["Liberation Serif", "Tinos"]),
+    ("times", &["Liberation Serif", "Nimbus Roman", "TeX Gyre Termes"]),
+    ("couriernew", &["Liberation Mono", "Cousine"]),
+    ("segoeui", &["Selawik"]),
+];
+/// An installed font with the same measurements as the named one.
+pub fn twin(name: &str, bold: bool, italic: bool, text: &str) -> Option<Installed> {
+    let want = family(name);
+    let list = TWINS.iter().find(|t| t.0 == want)?.1;
+    list.iter().find_map(|n| installed(n, bold, italic, text))
+}
+/// Installed families that hold all the characters, the most similar first, each with its best face.
+pub fn covering(text: &str, st: Style) -> Vec<(String, Installed)> {
+    type Found = Vec<(String, fontdb::ID)>;
+    static KNOWN: Mutex<Vec<(String, Found)>> = Mutex::new(vec![]);
+    let mut need: Vec<char> = text.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect();
+    need.sort_unstable();
+    need.dedup();
+    let key = format!("{st:?}{}", need.iter().collect::<String>());
+    let load = |id: fontdb::ID| {
+        system().with_face_data(id, |data, index| Installed {
+            name: system()
+                .face(id)
+                .map(|f| f.post_script_name.clone())
+                .unwrap_or_default(),
+            data: Arc::new(data.to_vec()),
+            index,
+        })
+    };
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if known.iter().all(|k| k.0 != key) {
+        let rank = |f: &fontdb::FaceInfo| {
+            let n = f.families.first().map_or("", |n| &n.0).to_lowercase();
+            let is = |k: &[&str]| k.iter().any(|k| n.contains(k));
+            let serif = is(&[
+                "serif", "times", "roman", "naskh", "georgia", "garamond", "book", "mincho", "song",
+            ]) && !is(&["sans"]);
+            let odd = is(&[
+                "emoji",
+                "symbol",
+                "last resort",
+                "condensed",
+                "display",
+                "black",
+                "light",
+                "nastaliq",
+            ]);
+            (
+                odd,
+                f.monospaced != st.mono,
+                serif != st.serif,
+                (f.weight.0 >= 600) != st.bold,
+                (f.style != fontdb::Style::Normal) != st.italic,
+                f.weight.0.abs_diff(if st.bold { 700 } else { 400 }),
+                !is(&["noto", "arial", "dejavu", "segoe", "helvetica"]),
+                n,
+            )
+        };
+        let mut faces: Vec<_> = system()
+            .faces()
+            .filter(|f| f.stretch == fontdb::Stretch::Normal)
+            .collect();
+        faces.sort_by_cached_key(|f| rank(f));
+        let mut found: Found = vec![];
+        for f in faces {
+            let Some(n) = f.families.first().map(|n| n.0.clone()) else {
+                continue;
+            };
+            if n.starts_with('.') || found.iter().any(|x| x.0 == n) {
+                continue;
+            }
+            let fits = system().with_face_data(f.id, |data, index| {
+                ttf_parser::Face::parse(data, index).is_ok_and(|face| {
+                    embeddable(&face) && need.iter().all(|c| face.glyph_index(*c).is_some_and(|g| g.0 != 0))
+                })
+            });
+            if fits == Some(true) {
+                found.push((n, f.id));
+                if found.len() == 6 {
+                    break;
+                }
+            }
+        }
+        if known.len() > 40 {
+            known.remove(0);
+        }
+        known.push((key.clone(), found));
+    }
+    let found = known
+        .iter()
+        .find(|k| k.0 == key)
+        .map(|k| k.1.clone())
+        .unwrap_or_default();
+    drop(known);
+    found.into_iter().filter_map(|(n, id)| Some((n, load(id)?))).collect()
+}
+/// Whether a font's own terms and format allow a subset inside a document.
+fn embeddable(face: &ttf_parser::Face) -> bool {
+    face.permissions() != Some(ttf_parser::Permissions::Restricted)
+        && (face.tables().os2.is_none() || face.is_subsetting_allowed())
+        && !face.is_variable()
+}
+/// Checks a font file somebody wants to add, and gives the families in it.
+pub fn check_file(data: &[u8]) -> Result<Vec<String>> {
+    let mut d = fontdb::Database::new();
+    d.load_font_data(data.to_vec());
+    let bad = |detail: &str| FfError::UnsupportedFont {
+        font: "This file".into(),
+        detail: detail.into(),
+    };
+    if d.is_empty() {
+        return Err(bad("is not a TrueType or OpenType font"));
+    }
+    let n = ttf_parser::fonts_in_collection(data).unwrap_or(1).min(64);
+    let faces: Vec<_> = (0..n).filter_map(|i| ttf_parser::Face::parse(data, i).ok()).collect();
+    if faces.iter().all(|f| f.is_variable()) {
+        return Err(bad("is a variable font. Add one of its fixed styles instead"));
+    }
+    if !faces.iter().any(embeddable) {
+        return Err(bad("does not allow being placed inside documents"));
+    }
+    let mut v: Vec<String> = d
+        .faces()
+        .filter_map(|f| f.families.first().map(|n| n.0.clone()))
+        .collect();
+    v.sort();
+    v.dedup();
+    Ok(v)
 }
 
 /// Whether an embedded font program really has an outline for a code. None when that can't be told.

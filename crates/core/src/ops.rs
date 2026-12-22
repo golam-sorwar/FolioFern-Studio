@@ -1,5 +1,9 @@
 //! Every processing command as constrained data. The editor, quick tools, batch
 //! jobs and the command line all submit these same values.
+use crate::{
+    BoxKind, CommentFormat, CompareOptions, OcrPage, OcrProfile, OfficeOptions, PageLook, PrintSetup, RebuiltLine,
+    ReportFormat, ReviewStatus, TableOptions,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -62,7 +66,8 @@ choice!(Axis { Horizontal, Vertical });
 choice!(MetadataPolicy {
     Preserve,
     RemovePersonal,
-    Strip
+    Strip,
+    KeepDate
 });
 choice!(ColourPolicy { Keep, Srgb });
 choice!(ObscureMode { Opaque, Blur, Pixelate });
@@ -76,13 +81,23 @@ choice!(Preset {
     Print,
     Screen,
     Smallest,
+    Reconstruct,
     Lossless,
     High,
     Email,
-    Scan
+    Scan,
 });
+choice!(RebuildFont { Sans, Serif, Mono });
 choice!(OcrMode { Missing, Replace });
-choice!(OcrFormat { Text, Hocr, Tsv });
+choice!(OcrFormat {
+    Text,
+    Hocr,
+    Tsv,
+    Json,
+    Markdown,
+    Html,
+    Docx
+});
 choice!(AnnotKind {
     Highlight,
     Underline,
@@ -132,6 +147,7 @@ choice!(Script {
 // What to do with text that has become too long for its place.
 choice!(TextFit {
     Wrap,
+    Hyphenate,
     Extend,
     Tighten,
     Shrink
@@ -144,6 +160,16 @@ pub struct ObjectRef {
     pub kind: ObjectKind,
     pub index: usize,
     pub area: Area,
+}
+/// Limits a picture to a part of itself. Without an area the whole picture shows again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Crop {
+    pub area: Option<Area>,
+    /// Cuts to the largest ellipse in the area.
+    #[serde(default)]
+    pub round: bool,
 }
 choice!(FieldKind {
     Text,
@@ -328,16 +354,39 @@ pub struct AssembleItem {
 #[serde(tag = "by", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum SplitBy {
-    Ranges { ranges: Vec<String> },
-    Every { pages: usize },
-    Bookmarks { depth: usize },
-    Size { max_bytes: u64 },
-    BlankPages { drop_blank: bool },
-    TextChange { area: Area },
-    Spreads { gutter: f32, right_to_left: bool },
+    Ranges {
+        ranges: Vec<String>,
+    },
+    Every {
+        pages: usize,
+    },
+    Bookmarks {
+        depth: usize,
+    },
+    Size {
+        max_bytes: u64,
+    },
+    BlankPages {
+        drop_blank: bool,
+        /// Share of a page that may carry marks and still count as empty.
+        #[serde(default)]
+        #[ts(optional)]
+        ink: Option<f32>,
+        /// Empty pages that do not separate anything, counted from zero.
+        #[serde(default)]
+        #[ts(as = "Option<_>", optional)]
+        keep: Vec<usize>,
+    },
+    TextChange {
+        area: Area,
+    },
+    Spreads {
+        gutter: f32,
+        right_to_left: bool,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct OutlineItem {
@@ -346,6 +395,14 @@ pub struct OutlineItem {
     pub page: Option<usize>,
     #[serde(default)]
     pub children: Vec<OutlineItem>,
+    /// Distance from the top of the page as displayed, in points.
+    #[serde(default)]
+    #[ts(optional)]
+    pub top: Option<f32>,
+    /// A web address instead of a page.
+    #[serde(default)]
+    #[ts(optional)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -390,6 +447,12 @@ impl Default for Permissions {
 )]
 #[ts(export, optional_fields)]
 pub enum Operation {
+    Media {
+        format: String,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown>")]
+        settings: serde_json::Value,
+    },
     // ---- images ----
     Orient {
         mode: OrientMode,
@@ -399,6 +462,14 @@ pub enum Operation {
         y: u32,
         width: u32,
         height: u32,
+    },
+    /// The largest part with this shape, whatever the size of the picture.
+    CropToRatio {
+        width: f32,
+        height: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        anchor: Anchor,
     },
     Resize {
         width: Option<u32>,
@@ -589,6 +660,10 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         pad_missing: bool,
+        /// The first file was scanned from the last page to the first.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        reverse_first: bool,
     },
     BlankDocument {
         width: f32,
@@ -640,6 +715,52 @@ pub enum Operation {
         width: f32,
         height: f32,
         fit: PageFit,
+    },
+    /// Sets one of the boxes of a page, measured from the edges of the page as displayed.
+    SetPageBox {
+        pages: String,
+        kind: BoxKind,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    },
+    /// Shows the whole sheet again and forgets crop, trim, bleed and art boxes.
+    ResetPageBoxes {
+        pages: String,
+    },
+    FlipPages {
+        pages: String,
+        axis: Axis,
+    },
+    /// Changes page and content in proportion, or only the content when the paper stays.
+    ScalePages {
+        pages: String,
+        percent: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        keep_paper: bool,
+    },
+    /// Adds white space around pages. With `alternate`, left and right swap on even pages.
+    AddMargins {
+        pages: String,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        alternate: bool,
+        /// Makes the content smaller instead of the paper larger.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        keep_paper: bool,
+    },
+    /// Lays pages out for a printer. Text and drawings stay as they are.
+    PrintSheets {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        setup: PrintSetup,
     },
     Split {
         rule: SplitBy,
@@ -694,9 +815,63 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         digits: usize,
+        /// Carries the numbers on from one file of a batch to the next.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        across: bool,
+    },
+    /// Puts a picture on pages. `width` is a share of the page width.
+    StampImage {
+        input: usize,
+        #[serde(default = "all")]
+        #[ts(as = "Option<_>")]
+        pages: String,
+        position: Anchor,
+        width: f32,
+        margin: f32,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        angle: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tile: bool,
+        /// Under the content of the page instead of on top.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        behind: bool,
     },
     SetOutline {
         items: Vec<OutlineItem>,
+    },
+    /// Names a place on a page, or forgets the name when there is no page.
+    SetDestination {
+        name: String,
+        page: Option<usize>,
+        top: Option<f32>,
+    },
+    /// Which layers show when the document is opened.
+    SetLayers {
+        visible: Vec<usize>,
+    },
+    /// Adds pages that list the bookmarks, each linked to its place.
+    AddContents {
+        title: String,
+        depth: usize,
+        /// Pages before the list.
+        after: usize,
+    },
+    /// Adds a reading structure made from the layout of an untagged document.
+    AddTags {},
+    /// Corrects one element of the reading structure.
+    FixTag {
+        tag: usize,
+        /// What it is now, which guards against stale choices.
+        was: String,
+        role: Option<String>,
+        alt: Option<String>,
     },
     SetPageLabels {
         from: usize,
@@ -725,7 +900,12 @@ pub enum Operation {
         quality: Option<u8>,
     },
     GrayscalePdf {},
-    RepairPdf {},
+    RepairPdf {
+        /// Also writes down what was found and saved.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        report: bool,
+    },
     Protect {
         user: Secret,
         owner: Secret,
@@ -775,6 +955,10 @@ pub enum Operation {
     EditText {
         page: usize,
         block: usize,
+        /// Further paragraphs that hold the same text, which flows from one to the next.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        linked: Vec<usize>,
         old: String,
         text: String,
         #[serde(default)]
@@ -790,7 +974,7 @@ pub enum Operation {
         #[ts(as = "Option<_>")]
         allow_substitute: bool,
         /// Move what follows in the same column when the paragraph grows.
-        #[serde(default = "yes")]
+        #[serde(default)]
         #[ts(as = "Option<_>")]
         push: bool,
         #[serde(default)]
@@ -818,10 +1002,18 @@ pub enum Operation {
         stroke: Option<String>,
         width: Option<f32>,
         order: Option<Order>,
+        crop: Option<Crop>,
         /// Keep the originals and change a copy.
         #[serde(default)]
         #[ts(as = "Option<_>")]
         copy: bool,
+    },
+    /// Gives each thing on a page a box of its own, as aligning and distributing do.
+    PlaceObjects {
+        page: usize,
+        items: Vec<ObjectRef>,
+        /// One box per thing, in the same order.
+        to: Vec<Area>,
     },
     DeleteObjects {
         page: usize,
@@ -842,6 +1034,31 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         allow_substitute: bool,
+        /// Move what follows in the same column when a paragraph grows.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        push: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        fit: TextFit,
+        /// Matches to leave alone, counted from 0 in reading order.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        skip: Vec<usize>,
+        /// Matches seen when `skip` was chosen. The change is refused when there are now more or fewer.
+        expect: Option<usize>,
+    },
+    /// Turns recognised lines of a scan into text that can be edited. The letters leave the picture itself.
+    RebuildText {
+        page: usize,
+        clear: Vec<Area>,
+        paragraphs: Vec<Vec<RebuiltLine>>,
+        /// Chosen by its likeness to the scan when not given.
+        #[serde(default)]
+        font: Option<RebuildFont>,
+        /// Taken from the thickness of the strokes when not given.
+        #[serde(default)]
+        bold: Option<bool>,
     },
     AddText {
         page: usize,
@@ -892,6 +1109,10 @@ pub enum Operation {
         areas: Vec<Area>,
         #[serde(default)]
         points: Vec<Point>,
+        /// Indexes where the pen was lifted.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        breaks: Vec<usize>,
         colour: String,
         contents: String,
         #[serde(default)]
@@ -906,6 +1127,26 @@ pub enum Operation {
     DeleteAnnotation {
         page: usize,
         index: Option<usize>,
+    },
+    ReplyAnnotation {
+        page: usize,
+        index: usize,
+        contents: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        author: String,
+    },
+    SetAnnotationStatus {
+        page: usize,
+        index: usize,
+        status: ReviewStatus,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        author: String,
+    },
+    /// Adds the comments of an XFDF file. Comments that are already there are left alone.
+    ImportComments {
+        input: usize,
     },
     Flatten {
         annotations: bool,
@@ -940,13 +1181,35 @@ pub enum Operation {
 
     // ---- conversion ----
     Ocr {
+        /// In order of importance.
         languages: Vec<String>,
         mode: OcrMode,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        profile: OcrProfile,
+        /// Finds out which way up each page is, and its writing system.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        detect: bool,
+        /// Pages that differ from the rest.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        pages: Vec<OcrChoice>,
+        /// Pages whose words somebody has read and corrected. They are written as they are.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        reviewed: Vec<OcrPage>,
     },
     /// Recognised words of pictures or pages, as plain text or with positions.
     OcrData {
         languages: Vec<String>,
         format: OcrFormat,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        profile: OcrProfile,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        detect: bool,
     },
     /// Saves what is filled in.
     FormData {
@@ -960,6 +1223,20 @@ pub enum Operation {
         #[ts(as = "Option<_>")]
         flatten: bool,
     },
+    /// Comments with their replies and decisions, as a list or for another program.
+    ExportComments {
+        format: CommentFormat,
+    },
+    /// Lists or shows how a later version of a document differs.
+    CompareReport {
+        input: usize,
+        format: ReportFormat,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        options: CompareOptions,
+    },
+    /// Observations about reading aloud and moving around, as a list.
+    AccessReport {},
     /// The sentences most typical of the whole text, quoted with their page numbers.
     KeySentences {
         count: usize,
@@ -974,18 +1251,65 @@ pub enum Operation {
     },
     ExtractImages {},
     PdfToText {},
-    PdfToMarkdown {},
-    PdfToHtml {},
-    PdfToDocx {},
-    PdfToXlsx {},
-    PdfToCsv {},
-    PdfToPptx {},
-    OfficeToPdf {},
+    PdfToMarkdown {
+        /// Stores pictures inside the text.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        pictures: bool,
+    },
+    PdfToHtml {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        look: PageLook,
+    },
+    PdfToDocx {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        look: PageLook,
+    },
+    PdfToXlsx {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tables: TableOptions,
+    },
+    PdfToCsv {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tables: TableOptions,
+    },
+    PdfToPptx {
+        /// Puts what cannot be edited behind the slide as a picture of its own.
+        #[serde(default = "yes")]
+        #[ts(as = "Option<_>")]
+        background: bool,
+    },
+    OfficeToPdf {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        office: OfficeOptions,
+    },
     MarkupToPdf {
         width: f32,
         height: f32,
         margin: f32,
+        /// Chosen files that a saved web page may use. Nothing else is loaded.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        files: Vec<usize>,
     },
+}
+
+/// How some pages are recognised, when they differ from the rest.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, optional_fields)]
+pub struct OcrChoice {
+    pub pages: String,
+    /// Empty for the languages of the document.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// Clockwise degrees that bring the page upright, when that was not detected correctly.
+    #[serde(default)]
+    pub turn: Option<u16>,
 }
 
 /// What a step consumes or produces, used to validate recipes before running.
@@ -996,6 +1320,7 @@ pub enum Kind {
     Image,
     Pdf,
     Document,
+    Media,
     File,
 }
 
@@ -1004,12 +1329,46 @@ impl Operation {
     pub fn sensitive(&self) -> bool {
         matches!(
             self,
-            Self::Redact { .. }
+            Self::Media { .. }
+                | Self::CompressPdf {
+                    preset: Preset::Reconstruct,
+                    ..
+                }
+                | Self::Redact { .. }
                 | Self::Sanitise {}
                 | Self::Protect { .. }
                 | Self::Unlock {}
                 | Self::SignPdf { .. }
-                | Self::RepairPdf {}
+                | Self::RepairPdf { .. }
+        )
+    }
+
+    /// Whether pages may stand elsewhere, or have another size, afterwards.
+    pub fn moves_pages(&self) -> bool {
+        matches!(
+            self,
+            Self::Assemble { .. }
+                | Self::Interleave { .. }
+                | Self::DeletePages { .. }
+                | Self::KeepPages { .. }
+                | Self::ReorderPages { .. }
+                | Self::DuplicatePages { .. }
+                | Self::RotatePages { .. }
+                | Self::InsertBlank { .. }
+                | Self::InsertFrom { .. }
+                | Self::CropPages { .. }
+                | Self::AutoTrim { .. }
+                | Self::ResizePages { .. }
+                | Self::NUp { .. }
+                | Self::Booklet { .. }
+                | Self::Poster { .. }
+                | Self::SetPageBox { .. }
+                | Self::ResetPageBoxes { .. }
+                | Self::FlipPages { .. }
+                | Self::ScalePages { .. }
+                | Self::AddMargins { .. }
+                | Self::AddContents { .. }
+                | Self::PrintSheets { .. }
         )
     }
 
@@ -1025,6 +1384,7 @@ impl Operation {
         match self {
             Orient { .. }
             | Crop { .. }
+            | CropToRatio { .. }
             | Resize { .. }
             | Canvas { .. }
             | Rotate { .. }
@@ -1044,16 +1404,20 @@ impl Operation {
             RenderPages { .. }
             | ExtractImages {}
             | PdfToText {}
-            | PdfToMarkdown {}
-            | PdfToHtml {}
-            | PdfToDocx {}
-            | PdfToXlsx {}
-            | PdfToCsv {}
-            | PdfToPptx {}
+            | PdfToMarkdown { .. }
+            | PdfToHtml { .. }
+            | PdfToDocx { .. }
+            | PdfToXlsx { .. }
+            | PdfToCsv { .. }
+            | PdfToPptx { .. }
             | FormData { .. }
+            | ExportComments { .. }
+            | CompareReport { .. }
+            | AccessReport {}
             | KeySentences { .. } => (Kind::Pdf, Kind::File),
+            Media { .. } => (Kind::Media, Kind::File),
             OcrData { .. } => (Kind::File, Kind::File),
-            OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
+            OfficeToPdf { .. } | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
             _ => (Kind::Pdf, Kind::Pdf),
         }
     }

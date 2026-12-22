@@ -60,8 +60,11 @@ export function hit(lines: TextLine[], angle: number, x: number, y: number, text
   let best = 0,
     far = Infinity;
   lines.forEach((l, i) => {
-    const v = along(l, angle, x, y)[1],
-      d = v < -l.up ? -l.up - v : v > l.down ? v - l.down : 0;
+    const [u, v] = along(l, angle, x, y),
+      ends = l.chars.flat(),
+      out = Math.max(0, Math.min(...ends) - u, u - Math.max(...ends)),
+      // Beside a line still means that line, unless another one stands there, as in columns.
+      d = (v < -l.up ? -l.up - v : v > l.down ? v - l.down : 0) + (ends.length ? out / 1000 : 0);
     if (d < far) {
       far = d;
       best = i;

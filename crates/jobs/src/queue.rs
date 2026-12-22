@@ -1,8 +1,8 @@
 //! One queue for the whole application. Each item runs in its own process and is published only
 //! after the worker verified it.
 use crate::{
-    id,
-    process::{start, stop},
+    id, memory,
+    process::{start, stop, Program},
 };
 use ff_core::{
     protocol::{receive, send, Input, Produced, Report, Work},
@@ -65,15 +65,29 @@ struct State {
     order: VecDeque<(String, usize)>,
     running: usize,
     limit: usize,
+    /// Memory that running tasks are expected to take, and may take together, in MiB.
+    held: u64,
+    budget: u64,
     sequence: u64,
     outputs: HashMap<String, Output>,
     closed: bool,
+}
+impl Slot {
+    fn need(&self) -> u64 {
+        memory::need(&self.item.steps, self.view.input_bytes)
+    }
+}
+impl State {
+    fn need(&self, k: usize) -> u64 {
+        let (job, i) = &self.order[k];
+        self.jobs.get(job).map_or(0, |j| j.slots[*i].need())
+    }
 }
 type Listener = Box<dyn Fn(JobEvent) + Send + Sync>;
 struct Inner {
     state: Mutex<State>,
     wake: Condvar,
-    exe: PathBuf,
+    exe: Program,
     scratch: PathBuf,
     listen: Listener,
 }
@@ -90,14 +104,15 @@ pub fn permits(r: Resource) -> usize {
 }
 
 impl Queue {
-    pub fn new(exe: PathBuf, scratch: PathBuf, listen: Listener) -> Self {
+    pub fn new(exe: impl Into<Program>, scratch: PathBuf, listen: Listener) -> Self {
         let q = Self(Arc::new(Inner {
             state: Mutex::new(State {
                 limit: permits(Resource::Balanced),
+                budget: memory::budget(Resource::Balanced, memory::total()),
                 ..Default::default()
             }),
             wake: Condvar::new(),
-            exe,
+            exe: exe.into(),
             scratch,
             listen,
         }));
@@ -106,7 +121,9 @@ impl Queue {
         q
     }
     pub fn set_limit(&self, r: Resource) {
-        self.0.lock().limit = permits(r);
+        let mut s = self.0.lock();
+        (s.limit, s.budget) = (permits(r), memory::budget(r, memory::total()));
+        drop(s);
         self.0.wake.notify_all();
     }
 
@@ -179,7 +196,7 @@ impl Queue {
             }
             slot.cancelled = true;
             // The committing step is a few milliseconds and must not be torn.
-            if slot.view.state == JobState::Running {
+            if matches!(slot.view.state, JobState::Running | JobState::Verifying) {
                 stop(slot.pid);
             } else if slot.view.state == JobState::Queued || slot.view.state == JobState::Paused {
                 slot.view.state = JobState::Cancelled;
@@ -187,11 +204,22 @@ impl Queue {
                 changed.push(i);
             }
         }
-        s.order.retain(|(j, i)| j != job || !changed.contains(i));
+        s.order.retain(|(j, i)| j != job || changed.binary_search(i).is_err());
         drop(s);
         for i in changed {
             self.0.announce(job, i);
         }
+        Ok(())
+    }
+    /// Move pending items together, preserving their relative order and existing holds.
+    pub fn prioritize(&self, job: &str, first: bool) -> Result<()> {
+        let mut s = self.0.lock();
+        if !s.jobs.contains_key(job) {
+            return Err(FfError::invalid("the task no longer exists"));
+        }
+        s.order.make_contiguous().sort_by_key(|(id, _)| (id == job) != first);
+        drop(s);
+        self.0.wake.notify_all();
         Ok(())
     }
     /// Pausing lets running items finish and holds the rest.
@@ -236,12 +264,21 @@ impl Queue {
             if let (Some(c), Target::Folder(_, old)) = (conflict, &mut x.item.target) {
                 *old = c;
             }
-            (x.cancelled, x.view.state, x.view.error, x.view.done) = (false, JobState::Queued, None, 0);
+            (x.cancelled, x.view.state, x.view.error, x.view.done) = (
+                false,
+                if j.paused { JobState::Paused } else { JobState::Queued },
+                None,
+                0,
+            );
+            x.view.phase.clear();
+            x.view.total = None;
             x.view.outputs.clear();
             again.push(i);
         }
-        j.paused = false;
-        j.state = JobState::Running;
+        if again.is_empty() {
+            return Ok(0);
+        }
+        j.state = if j.paused { JobState::Paused } else { JobState::Running };
         s.order.extend(again.iter().map(|i| (job.to_owned(), *i)));
         drop(s);
         self.0.wake.notify_all();
@@ -360,13 +397,17 @@ impl Inner {
                 } else {
                     None
                 };
+                // The next task waits its turn rather than being overtaken; one alone may always run.
+                let ready = ready.filter(|k| s.running == 0 || s.held + s.need(*k) <= s.budget);
                 if let Some(k) = ready {
                     break s.order.remove(k);
                 }
                 s = self.wake.wait(s).unwrap_or_else(|e| e.into_inner());
             };
             let Some((job, i)) = next else { continue };
+            let need = s.jobs.get(&job).map_or(0, |j| j.slots[i].need());
             s.running += 1;
+            s.held += need;
             drop(s);
             let me = self.clone();
             std::thread::spawn(move || {
@@ -386,7 +427,10 @@ impl Inner {
                         x.view.error = Some(e);
                     }
                 });
-                me.lock().running -= 1;
+                let mut s = me.lock();
+                s.running -= 1;
+                s.held -= need;
+                drop(s);
                 me.wake.notify_all();
             });
         }
@@ -482,6 +526,11 @@ impl Inner {
         loop {
             match receive::<Report>(&mut output) {
                 Ok((Report::Progress { phase, done, total }, _)) => self.update(job, i, |x| {
+                    x.view.state = if phase == "verifying" {
+                        JobState::Verifying
+                    } else {
+                        JobState::Running
+                    };
                     (x.view.phase, x.view.done, x.view.total) = (phase, done, total);
                 }),
                 Ok((Report::Done(p), _)) => {
@@ -619,5 +668,63 @@ impl Inner {
                 let _ = std::fs::remove_file(p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // No dispatch thread, so the exact order and hold/resume transitions are deterministic.
+    fn queue() -> Queue {
+        Queue(Arc::new(Inner {
+            state: Mutex::new(State::default()),
+            wake: Condvar::new(),
+            exe: PathBuf::new().into(),
+            scratch: PathBuf::new(),
+            listen: Box::new(|_| {}),
+        }))
+    }
+    fn input() -> Item {
+        Item {
+            name: "test".into(),
+            inputs: vec![],
+            guards: vec![],
+            steps: vec![],
+            pattern: String::new(),
+            target: Target::Draft,
+            private: vec![],
+        }
+    }
+
+    #[test]
+    fn priority_preserves_order_and_holds() {
+        let q = queue();
+        let a = q.submit(vec![input()]).unwrap();
+        let b = q.submit(vec![input(), input()]).unwrap();
+        q.pause(&b, true).unwrap();
+        q.prioritize(&b, true).unwrap();
+        assert_eq!(q.0.lock().order[0], (b.clone(), 0));
+        assert_eq!(q.0.lock().order[1], (b.clone(), 1));
+        assert_eq!(q.snapshot(&b).unwrap().state, JobState::Paused);
+        q.prioritize(&b, false).unwrap();
+        assert_eq!(q.0.lock().order[0], (a, 0));
+    }
+    #[test]
+    fn retry_does_not_resume_a_held_batch_or_leave_stale_progress() {
+        let q = queue();
+        let id = q.submit(vec![input(), input()]).unwrap();
+        q.pause(&id, true).unwrap();
+        q.cancel(&id, Some(0)).unwrap();
+        assert_eq!(q.retry(&id, None).unwrap(), 1);
+        let snap = q.snapshot(&id).unwrap();
+        assert_eq!(snap.state, JobState::Paused);
+        assert!(snap.items.iter().all(|i| i.state == JobState::Paused));
+        q.pause(&id, false).unwrap();
+        assert!(q
+            .snapshot(&id)
+            .unwrap()
+            .items
+            .iter()
+            .all(|i| i.state == JobState::Queued));
     }
 }

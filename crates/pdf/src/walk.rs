@@ -20,6 +20,9 @@ pub struct Font {
     from_unicode: HashMap<char, u32>,
     /// Why text in this font cannot be rewritten; empty when it can.
     pub blocked: String,
+    pub embedded: bool,
+    /// Only some of its characters came with the document.
+    pub subset: bool,
     pub style: crate::font::Style,
     /// Indirect font object, so other text can use the same font.
     pub id: Option<ObjectId>,
@@ -100,7 +103,85 @@ pub struct Shape {
     pub clips: bool,
     /// Only straight, axis-parallel edges with a single outline.
     pub simple: bool,
+    /// A colour gradient that fills whatever limits it.
+    pub shade: bool,
+    pub cut: Option<Cut>,
     pub at: Place,
+}
+/// The surroundings that only one painted thing has, such as a limit that crops it. They go wherever it goes.
+#[derive(Clone)]
+pub struct Cut {
+    /// Operators before the painting one, starting with the first `q`.
+    pub lead: usize,
+    /// How many `q` those contain, each closed right after the thing.
+    pub depth: usize,
+    pub ctm: Matrix,
+    pub clip: Option<[f64; 4]>,
+    pub odd_clip: bool,
+    /// The same operators without the limits.
+    pub open: Vec<Operation>,
+}
+/// Looks for `q … paint Q` with nothing else painted in between.
+fn cut(ops: &[Operation], i: usize, stack: &[(usize, State)], at: &Place) -> Option<Cut> {
+    let mut depth = 0;
+    let mut low = i;
+    for (k, (q, _)) in stack.iter().rev().enumerate() {
+        let quiet = ops[q + 1..low].iter().all(|o| {
+            !matches!(
+                o.operator.as_str(),
+                "Q" | "BT"
+                    | "ET"
+                    | "Tj"
+                    | "TJ"
+                    | "'"
+                    | "\""
+                    | "Do"
+                    | "sh"
+                    | "BI"
+                    | "EI"
+                    | "f"
+                    | "F"
+                    | "f*"
+                    | "B"
+                    | "B*"
+                    | "b"
+                    | "b*"
+                    | "S"
+                    | "s"
+                    | "BMC"
+                    | "BDC"
+                    | "EMC"
+                    | "MP"
+                    | "DP"
+                    | "d0"
+                    | "d1"
+                    | "BX"
+                    | "EX"
+            )
+        });
+        if !quiet || ops.get(i + 1 + k).is_none_or(|o| o.operator != "Q") {
+            break;
+        }
+        depth = k + 1;
+        low = *q;
+    }
+    let (_, s) = stack.len().checked_sub(depth).and_then(|k| stack.get(k))?;
+    if depth == 0 || s.at.clip == at.clip && s.at.odd_clip == at.odd_clip {
+        return None;
+    }
+    let path = ["m", "l", "c", "v", "y", "re", "h", "W", "W*", "n"];
+    Some(Cut {
+        lead: i - low,
+        depth,
+        ctm: s.ctm,
+        clip: s.at.clip,
+        odd_clip: s.at.odd_clip,
+        open: ops[low..=i]
+            .iter()
+            .filter(|o| !path.contains(&o.operator.as_str()))
+            .cloned()
+            .collect(),
+    })
 }
 pub struct Picture {
     pub at: Place,
@@ -109,6 +190,7 @@ pub struct Picture {
     pub matrix: Matrix,
     pub width: u32,
     pub height: u32,
+    pub cut: Option<Cut>,
 }
 
 #[derive(Default)]
@@ -152,6 +234,19 @@ impl Font {
             to_unicode: HashMap::new(),
             from_unicode: HashMap::new(),
             blocked: String::new(),
+            embedded: {
+                let inner = doc
+                    .key(d, "DescendantFonts")
+                    .and_then(|a| a.as_array().ok())
+                    .and_then(|a| doc.get(a.first()?).as_dict().ok())
+                    .unwrap_or(d);
+                doc.sub(inner, "FontDescriptor").is_some_and(|f| {
+                    ["FontFile", "FontFile2", "FontFile3"]
+                        .iter()
+                        .any(|k| f.has(k.as_bytes()))
+                }) || d.has(b"CharProcs")
+            },
+            subset: base.split_once('+').is_some_and(|p| p.0.len() == 6),
             style: Default::default(),
             id: None,
         };
@@ -195,29 +290,45 @@ impl Font {
             let enc = doc.key(d, "Encoding").and_then(|e| e.as_name().ok()).unwrap_or(b"");
             if enc != b"Identity-H" {
                 f.blocked = "the font uses an unsupported encoding or vertical writing".into();
+            } else if let Some(m) = &cmap {
+                f.to_unicode = m.clone();
             }
-            if let Some(m) = cmap {
-                f.to_unicode = m;
-            } else {
-                f.blocked = "the font has no character map".into();
+            if f.blocked.is_empty() && f.to_unicode.is_empty() {
+                f.to_unicode = crate::program::letters(doc, d, true)
+                    .into_iter()
+                    .map(|(c, ch)| (c, ch.to_string()))
+                    .collect();
+                if f.to_unicode.is_empty() {
+                    f.blocked = "the font has no character map".into();
+                }
             }
         } else {
             let first = doc.key(d, "FirstChar").and_then(num).unwrap_or(0.0) as u32;
             let widths = doc.key(d, "Widths").map(|w| doc.numbers(w)).unwrap_or_default();
             let std14 = widths.is_empty();
-            for (i, w) in widths.iter().enumerate() {
-                f.widths.insert(first + i as u32, *w);
-            }
             let type3 = doc.key(d, "Subtype").and_then(|s| s.as_name().ok()) == Some(b"Type3");
-            if type3 {
-                f.blocked = "the characters are drawings".into();
+            let unit = if type3 { drawn_unit(doc, d) } else { 1.0 };
+            for (i, w) in widths.iter().enumerate() {
+                f.widths.insert(first + i as u32, *w * unit);
             }
             let enc = d.get_font_encoding(&doc.d).ok();
+            // Without an encoding of its own, the font program decides what a code means.
+            let own = if type3 || cmap.is_some() || (d.has(b"Encoding") && !d.has(b"FontDescriptor")) {
+                HashMap::new()
+            } else {
+                crate::program::letters(doc, d, false)
+            };
+            let said = d.has(b"Encoding");
             for c in 0..=255u32 {
                 let t = cmap.as_ref().and_then(|m| m.get(&c).cloned()).or_else(|| {
+                    let own = own.get(&c).map(|c| c.to_string());
+                    if own.is_some() && !said {
+                        return own;
+                    }
                     enc.as_ref()
                         .and_then(|e| e.bytes_to_string(&[c as u8]).ok())
                         .filter(|t| !t.is_empty() && *t != "\u{FFFD}")
+                        .or(own)
                 });
                 if let Some(t) = t {
                     f.to_unicode.insert(c, t);
@@ -242,19 +353,40 @@ impl Font {
             if let (true, Some(m)) = (subset, &cmap) {
                 f.to_unicode.retain(|c, _| m.contains_key(c));
             }
+            if type3 {
+                let real = crate::program::drawings(doc, d).unwrap_or_default();
+                f.to_unicode.retain(|c, _| real.contains(c));
+                // Lines and gaps are judged by the text size, so it has to mean something.
+                let tall = doc.key(d, "FontBBox").map(|b| doc.numbers(b)).filter(|b| b.len() == 4);
+                let tall = tall.map_or(0.0, |b| (b[3] - b[1]).abs() * unit / 1000.0);
+                let broad = f.widths.values().fold(0.0f64, |a, w| a.max(*w)) / 1000.0;
+                if !(0.4..=2.5).contains(&if tall > 0.0 { tall } else { broad }) {
+                    f.blocked = "the characters are drawings".into();
+                }
+            }
         }
         let mut codes: Vec<_> = f.to_unicode.iter().collect();
         codes.sort_by_key(|c| c.0);
         for (c, t) in codes {
             let mut it = t.chars();
             if let (Some(ch), None) = (it.next(), it.next()) {
-                f.from_unicode.entry(ch).or_insert(*c);
+                if !ch.is_control() && ch != '\u{FFFD}' {
+                    f.from_unicode.entry(ch).or_insert(*c);
+                }
             }
         }
         if f.blocked.is_empty() && f.from_unicode.is_empty() {
             f.blocked = "the font's characters cannot be identified".into();
         }
         f
+    }
+    /// What a code stands for. A mark takes the place of what nobody knows, so that it stays part of the text.
+    fn text(&self, code: u32) -> String {
+        self.to_unicode
+            .get(&code)
+            .filter(|t| t.chars().any(|c| !c.is_control()) || t.contains('\t'))
+            .cloned()
+            .unwrap_or_else(|| "\u{FFFD}".into())
     }
     pub fn width(&self, code: u32) -> f64 {
         self.widths.get(&code).copied().unwrap_or(self.default_width)
@@ -272,6 +404,12 @@ impl Font {
     pub fn is_wide(&self) -> bool {
         self.wide
     }
+}
+
+/// Thousandths of the text size for one unit of a font made of drawings.
+fn drawn_unit(doc: &Doc, d: &Dictionary) -> f64 {
+    let m = doc.key(d, "FontMatrix").map(|m| doc.numbers(m)).unwrap_or_default();
+    m.first().map_or(1.0, |a| a.abs() * 1000.0)
 }
 
 /// Weight, slant and class from the font's own description, then from its name.
@@ -526,7 +664,7 @@ impl Walker<'_> {
             .budget
             .checked_sub(ops.len())
             .ok_or_else(|| FfError::damaged("the page is too complex"))?;
-        let mut stack: Vec<State> = vec![];
+        let mut stack: Vec<(usize, State)> = vec![];
         let (mut tm, mut tlm) = (Matrix::ID, Matrix::ID);
         let mut trace = Trace::default();
         for (i, op) in ops.iter().enumerate() {
@@ -538,11 +676,11 @@ impl Walker<'_> {
             match op.operator.as_str() {
                 "q" => {
                     if stack.len() < 4096 {
-                        stack.push(s.clone());
+                        stack.push((i, s.clone()));
                     }
                 }
                 "Q" => {
-                    if let Some(p) = stack.pop() {
+                    if let Some((_, p)) = stack.pop() {
                         s = p;
                     }
                 }
@@ -728,7 +866,7 @@ impl Walker<'_> {
                             let adv = adv * s.th;
                             show.glyphs.push(Glyph {
                                 code,
-                                text: font.to_unicode.get(&code).cloned().unwrap_or_else(|| "\u{FFFD}".into()),
+                                text: font.text(code),
                                 x: *x,
                                 advance: adv,
                             });
@@ -759,6 +897,7 @@ impl Walker<'_> {
                         matrix: s.ctm,
                         width: 0,
                         height: 0,
+                        cut: None,
                     });
                 }
                 "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" | "n" => {
@@ -778,12 +917,36 @@ impl Walker<'_> {
                             width: s.pen * (k[0] * k[3] - k[1] * k[2]).abs().sqrt(),
                             clips: t.clips,
                             simple: !t.curved && t.subpaths == 1,
+                            shade: false,
+                            cut: None,
                             at: s.at.clone(),
                         });
                     }
                     if t.clips {
                         s.at.odd_clip |= t.curved || t.subpaths > 1;
                         s.at.clip = Some(overlap(s.at.clip, b));
+                    }
+                }
+                "sh" => {
+                    // Without a limit of its own it paints the whole page, which nobody means to drag around.
+                    let c = cut(&ops, i, &stack, &s.at);
+                    if let (Some(b), Some(c)) = (s.at.clip.filter(|b| b[2] > b[0] && b[3] > b[1]), c) {
+                        self.out.shapes.push(Shape {
+                            path: path.iter().copied().chain([i]).collect(),
+                            lead: c.lead,
+                            bounds: b,
+                            filled: true,
+                            stroked: false,
+                            width: 0.0,
+                            clips: false,
+                            simple: false,
+                            shade: true,
+                            cut: Some(c),
+                            at: Place {
+                                fill: "".into(),
+                                ..s.at.clone()
+                            },
+                        });
                     }
                 }
                 "Do" => {
@@ -808,6 +971,7 @@ impl Walker<'_> {
                                 matrix: s.ctm,
                                 width: g("Width"),
                                 height: g("Height"),
+                                cut: cut(&ops, i, &stack, &s.at),
                             });
                         }
                         Some(b"Form") if path.len() < 12 => {
@@ -1010,6 +1174,7 @@ pub fn pictures(doc: &Doc, c: &Contents, geo: &PageGeo) -> Vec<ImageObject> {
             area: geo.user_to_area(p.bounds()),
             width: p.width,
             height: p.height,
+            cropped: p.cut.is_some(),
             shared: p.id.is_some_and(|id| {
                 uses.get(&id).copied().unwrap_or(0) > 1 || c.pictures.iter().filter(|q| q.id == Some(id)).count() > 1
             }),

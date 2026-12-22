@@ -22,7 +22,7 @@ pub enum FfError {
     WrongPassword,
     #[error("the document permissions do not allow this change")]
     PermissionDenied,
-    #[error("the smallest result at {width} x {height} is {smallest_bytes} bytes; the limit is {max_bytes}")]
+    #[error("the smallest candidate tested was {smallest_bytes} bytes; the limit is {max_bytes}")]
     SizeUnreachable {
         max_bytes: u64,
         smallest_bytes: u64,

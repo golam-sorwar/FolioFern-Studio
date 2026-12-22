@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The desktop window. Everything it can do goes through the broker's typed commands.
+mod preview;
 mod shell;
 use ff_broker::{Broker, Command, Places, Reply};
 use ff_core::FfError;
@@ -66,6 +67,14 @@ fn print(window: WebviewWindow) -> Result<(), FfError> {
     window.print().map_err(|_| FfError::invalid("printing"))
 }
 
+fn stays_here(to: &tauri::Url) -> bool {
+    match to.host_str() {
+        Some("tauri.localhost") => true,
+        Some("localhost") => to.scheme() == "tauri" || cfg!(debug_assertions),
+        _ => to.scheme() == "about",
+    }
+}
+
 fn hand_over(app: &tauri::AppHandle, files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
@@ -96,6 +105,10 @@ fn main() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
     let app = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("ffmedia", |ctx, req, responder| {
+            let broker = ctx.app_handle().state::<Arc<Broker>>().inner().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(preview::serve(&broker, req)));
+        })
         .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
@@ -105,6 +118,12 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            // The window shows this application and nothing else, whatever link or script asks for it.
+            tauri::plugin::Builder::<_, ()>::new("stay-here")
+                .on_navigation(|_, to| stays_here(to))
+                .build(),
+        )
         .setup(|app| {
             let paths = app.path();
             let worker =
@@ -150,4 +169,21 @@ fn main() {
         tauri::RunEvent::Exit => app.state::<Arc<Broker>>().close(),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_window_never_leaves_the_application() {
+        let at = |s: &str| super::stays_here(&s.parse().unwrap());
+        assert!(at("tauri://localhost/index.html") && at("http://tauri.localhost/") && at("https://tauri.localhost/"));
+        for s in [
+            ff_broker::WEBSITE,
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "http://localhost.example.com/",
+        ] {
+            assert!(!at(s), "{s}");
+        }
+    }
 }

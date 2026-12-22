@@ -1,4 +1,5 @@
 /** State and actions of one open PDF, shared by the page views, rail and inspector. */
+import { partsOf, rebuild, type Scan } from './rebuild';
 import { computed, reactive, ref, shallowReactive, shallowRef, watch, type ComputedRef, type InjectionKey } from 'vue';
 import type { AnnotKind } from '@/bindings/AnnotKind';
 import type { Area } from '@/bindings/Area';
@@ -19,7 +20,7 @@ import type { TextFit } from '@/bindings/TextFit';
 import type { Word } from '@/bindings/Word';
 import { asError, call } from './bridge';
 import { explain, note, stem } from './format';
-import { follow, things as thingsOf, union } from './objects';
+import { follow, known, matches, things as thingsOf, union, type Known } from './objects';
 import type { Look } from './richtext';
 import { notify, report, settings, type Tab } from './store';
 import { forget } from './tiles';
@@ -160,7 +161,17 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     ratio: true,
     fit: false,
     everywhere: false,
+    snap: true,
+    rulers: false,
   });
+  /** Things kept together or held still, for as long as the document is open. */
+  const groups = shallowReactive(new Map<number, Known[][]>()),
+    locks = shallowReactive(new Map<number, Known[]>()),
+    /** Where the divider between the original and the edited page stands, from 0 to 1, while they are compared. */
+    comparing = ref<number | null>(null),
+    guides = reactive(new Map<number, { x: number[]; y: number[] }>()),
+    /** The part of a picture that will stay visible. */
+    cropping = ref<{ page: number; item: ObjectRef; area: Area; round: boolean } | null>(null);
   /** Fonts whose replacement was agreed to in this document. */
   const approved = reactive(new Set<string>()),
     painter = shallowRef<Look | null>(null);
@@ -183,8 +194,55 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     searching = ref(false),
     /** Phrases whose matches were marked; each must be gone afterwards. */
     secrets = ref<string[]>([]),
+    /** The next rectangle drawn on a page fills the window. */
+    zooming = ref(false),
     /** Finishes text being typed on a page. */
-    pendingText = shallowRef<(() => Promise<boolean>) | null>(null);
+    pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
+    /** A text that should be opened for typing; the page it stands on takes it from here. */
+    typeIn = shallowRef<{ page: number; block: TextBlock } | null>(null);
+  /** Text found in a scanned page, while its paragraphs are chosen. */
+  const scan = ref<Scan | null>(null);
+  async function readScan(languages: string[]): Promise<void> {
+    if (pendingText.value && !(await pendingText.value())) return;
+    const page = current.value;
+    busy.value = true;
+    failure.value = null;
+    try {
+      const parts = partsOf(await call('readScan', { session: id, page, languages }));
+      scan.value = { page, parts, chosen: [], font: '', weight: 'scan' };
+      things.value = null;
+    } catch (e) {
+      failure.value = asError(e);
+    } finally {
+      busy.value = false;
+    }
+  }
+  /** Puts real text in place of the chosen parts and stays on what is left. */
+  async function rebuildScan(): Promise<void> {
+    const s = scan.value;
+    if (!s?.chosen.length || !(await edit(rebuild(s)))) return;
+    editTool.value = 'text';
+    const parts = s.parts.filter((_, i) => !s.chosen.includes(i));
+    scan.value = parts.length ? { ...s, parts, chosen: [] } : null;
+  }
+  /** Opens the chosen paragraphs as one text that flows from each to the next. */
+  async function link(): Promise<void> {
+    const t = things.value;
+    if (!t) return;
+    // Read by column: from the left, and from the top within a column.
+    const list = t.items
+      .filter((i) => i.kind === 'text')
+      .sort((a, b) => {
+        const beside = a.area.x + a.area.w < b.area.x + 1 || b.area.x + b.area.w < a.area.x + 1;
+        return beside ? a.area.x - b.area.x : a.area.y - b.area.y;
+      });
+    try {
+      const block = await call('linked', { session: tab.session.session, page: t.page, blocks: list.map((i) => i.index) });
+      typeIn.value = { page: t.page, block };
+    } catch (e) {
+      failure.value = asError(e);
+    }
+  }
 
   function load(page: number): Promise<PageContent | null> {
     const have = contents.get(page);
@@ -208,13 +266,19 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
       return null;
     }
   }
-  function took(s: typeof tab.session, pagesMoved: boolean): void {
+  function took(s: typeof tab.session, pagesMoved: boolean, reset = pagesMoved): void {
     Object.assign(tab.session, s);
     contents.clear();
     loading.clear();
-    selection.value = picked.value = draft.value = things.value = null;
+    selection.value = picked.value = draft.value = things.value = cropping.value = null;
     hits.value = [];
     hit.value = -1;
+    if (!s.samePages || !s.undo) comparing.value = null;
+    if (reset) {
+      groups.clear();
+      locks.clear();
+      guides.clear();
+    }
     if (pagesMoved) {
       chosen.value = new Set();
       marks.value = [];
@@ -243,7 +307,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     try {
       const n = info.value.pages.length,
         s = await call('edit', { session: id, op, extras });
-      const pageOp = /pages|insert|redact/.test(op.op) || (s.info as PdfInfo).pages.length !== n;
+      const pageOp = /pages|page-box|margins|contents|insert|redact/.test(op.op) || (s.info as PdfInfo).pages.length !== n;
       took(s, pageOp);
       const w = s.warnings.map(note);
       if (w.length) notify(w[0]!, w.slice(1).join('. '));
@@ -265,10 +329,75 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     const c = await load(t.page),
       items = c && mode.value === 'edit' && editTool.value === 'arrange' ? follow(t.items, thingsOf(c), m) : [];
     if (items.length) things.value = { page: t.page, items };
+    if (items.length === t.items.length && !change.copy) remember(t.page, t.items, items);
     return true;
+  }
+  const isLocked = (page: number, o: ObjectRef) => !!locks.get(page)?.some((k) => matches(k, o));
+  /** A thing together with everything in its group. */
+  function whole(page: number, o: ObjectRef): ObjectRef[] {
+    const g = groups.get(page)?.find((g) => g.some((k) => matches(k, o))),
+      c = contents.get(page);
+    if (!g || !c) return [o];
+    const all = thingsOf(c).filter((x) => g.some((k) => matches(k, x)));
+    return all.length ? all : [o];
+  }
+  /** Notes the new places of things, so that groups and locks survive the move and its undoing. */
+  function remember(page: number, before: ObjectRef[], after: ObjectRef[]): void {
+    const lists = [...(groups.get(page) ?? []), locks.get(page) ?? []];
+    before.forEach((b, i) => {
+      const a = after[i];
+      if (!a || a.kind !== b.kind) return;
+      for (const k of lists.flat()) if (matches(k, b) && !matches(k, a)) k.areas.push(a.area);
+    });
+  }
+  function group(on: boolean): void {
+    const t = things.value;
+    if (!t) return;
+    const rest = (groups.get(t.page) ?? []).filter((g) => !g.some((k) => t.items.some((o) => matches(k, o))));
+    groups.set(t.page, on ? [...rest, t.items.map(known)] : rest);
+  }
+  function lock(on: boolean): void {
+    const t = things.value;
+    if (!t) return;
+    const rest = (locks.get(t.page) ?? []).filter((k) => !t.items.some((o) => matches(k, o)));
+    locks.set(t.page, on ? [...rest, ...t.items.map(known)] : rest);
+  }
+  /** Gives each chosen thing its own new place, in one step. */
+  async function place(to: Area[]): Promise<boolean> {
+    const t = things.value;
+    if (!t || to.length !== t.items.length) return false;
+    const still = t.items.every((o, i) => Math.abs(o.area.x - to[i]!.x) + Math.abs(o.area.y - to[i]!.y) < 0.05);
+    if (still) return true;
+    if (!(await edit({ op: 'place-objects', page: t.page, items: t.items, to }))) return false;
+    const c = await load(t.page);
+    if (!c) return true;
+    const now = thingsOf(c),
+      items = t.items.map((o, i) => now.find((n) => matches({ kind: o.kind, areas: [to[i]!] }, n)));
+    const found = items.filter((o): o is ObjectRef => !!o);
+    if (found.length === t.items.length) {
+      remember(t.page, t.items, found);
+      if (mode.value === 'edit' && editTool.value === 'arrange') things.value = { page: t.page, items: found };
+    }
+    return true;
+  }
+  async function crop(whole = false): Promise<boolean> {
+    const k = cropping.value,
+      t = things.value,
+      page = k?.page ?? t?.page,
+      item = k?.item ?? t?.items[0];
+    if (page === undefined || !item) return false;
+    const ok = await edit({
+      op: 'change-objects',
+      page,
+      items: [item],
+      crop: whole ? { area: null, round: false } : { area: k!.area, round: k!.round },
+    });
+    if (ok) cropping.value = null;
+    return ok;
   }
   async function removeThings(): Promise<boolean> {
     const t = things.value;
+    if (t?.items.some((o) => isLocked(t.page, o))) return false;
     return !!t && edit({ op: 'delete-objects', page: t.page, items: t.items });
   }
   async function step(which: 'undo' | 'redo'): Promise<void> {
@@ -276,7 +405,10 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     busy.value = true;
     failure.value = null;
     try {
-      took(await call(which, { session: id }), true);
+      const n = info.value.pages.length,
+        s = await call(which, { session: id }),
+        moved = (s.info as PdfInfo).pages.length !== n;
+      took(s, true, moved);
     } catch (e) {
       report(e);
     } finally {
@@ -356,11 +488,11 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     return s && c ? { page: s.page, text: textOf(c.words, s.from, s.to), areas: areasOf(c.words, s.from, s.to) } : null;
   });
   watch(mode, () => {
-    selection.value = picked.value = draft.value = things.value = failure.value = null;
+    selection.value = picked.value = draft.value = things.value = cropping.value = failure.value = null;
   });
   watch(editTool, () => {
     painter.value = null;
-    picked.value = things.value = failure.value = null;
+    picked.value = things.value = cropping.value = failure.value = null;
   });
   watch([addTool, noteTool, formTool], () => {
     draft.value = null;
@@ -389,6 +521,22 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     approved,
     painter,
     arrange,
+    place,
+    groups,
+    locks,
+    guides,
+    comparing,
+    typeIn,
+    link,
+    scan,
+    readScan,
+    rebuildScan,
+    cropping,
+    crop,
+    isLocked,
+    whole,
+    group,
+    lock,
     removeThings,
     style,
     contents,
@@ -416,9 +564,13 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     pendingText,
     searching,
     secrets,
+    zooming,
     author,
-    goTo: (p: number) => {
-      void p;
+    goTo: (p: number, y = 0) => {
+      void [p, y];
+    },
+    zoomTo: (p: number, a: Area) => {
+      void [p, a];
     },
   };
 }

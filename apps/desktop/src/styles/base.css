@@ -274,6 +274,11 @@ img {
   opacity: 0.45;
   box-shadow: none;
 }
+.btn[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--tint-ink);
+  border-color: var(--action);
+}
 .btn.primary {
   background: var(--action);
   border-color: transparent;
@@ -657,5 +662,18 @@ input::-webkit-inner-spin-button {
 @media not print {
   #sheets {
     display: none;
+  }
+}
+/* Work beside its settings. At 200% zoom of a small window the settings move below the work. */
+@media (max-width: 760px) {
+  .split {
+    display: block !important;
+    overflow-y: auto;
+  }
+  .split > * {
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    border-left: 0 !important;
   }
 }

@@ -47,6 +47,7 @@ fn write(d: &mut Doc, b: &TextBlock, text: &str, a: &Ask) -> Result<()> {
         &reflow::Request {
             page: 0,
             block: b.index,
+            linked: &[],
             old: &b.text,
             text,
             styles: a.styles,
@@ -311,9 +312,17 @@ fn alignment_width_and_spacing() {
 
 #[test]
 fn missing_characters_are_never_dropped() {
+    // This very font comes with the application, so nothing is replaced and nothing has to be approved.
     let mut d = made("browser");
     let b = block(&d, "Second paragraph");
-    let text = b.text.replace("rainfall", "ŽÆ§ rainfall");
+    write(&mut d, &b, &b.text.replace("rainfall", "ŽÆ§ rainfall"), &PLAIN).unwrap();
+    let n = block(&d, "Second paragraph");
+    assert!(n.text.contains("ŽÆ§ rainfall") && n.spans.iter().all(|s| s.font.contains("LiberationSerif")));
+
+    // This one does not.
+    let mut d = made("typeset");
+    let b = block(&d, "Second point");
+    let text = b.text.replacen("Second point", "ŽÆ§ Second point", 1);
     let was = d.save().unwrap();
     assert!(matches!(
         write(&mut d, &b, &text, &PLAIN),
@@ -330,10 +339,10 @@ fn missing_characters_are_never_dropped() {
         },
     )
     .unwrap();
-    assert!(plain(&mut d).contains("ŽÆ§ rainfall"));
+    assert!(plain(&mut d).contains("ŽÆ§"));
     // Not in any included font: refused rather than shown as empty boxes.
-    let b = block(&d, "Second paragraph");
-    let t = b.text.replace("rainfall", "\u{13000}");
+    let b = block(&d, "ŽÆ§");
+    let t = b.text.replace("ŽÆ§", "\u{13000}");
     assert!(write(
         &mut d,
         &b,
@@ -627,10 +636,138 @@ fn replacing_reaches_across_lines() {
         let mut d = made(n);
         let was = plain(&mut d);
         // The phrase is broken over two lines in some of these files.
-        let r =
-            ff_pdf::edit::find_replace(&mut d, &[0], "offer first coffee", "offer coffee", true, false, true).unwrap();
+        let r = ff_pdf::edit::find_replace(
+            &mut d,
+            &[0],
+            &ff_pdf::edit::Replace {
+                find: "offer first coffee",
+                new: "offer coffee",
+                case: true,
+                whole: false,
+                substitute: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.done, was.matches("offer first coffee").count() as u32 as usize, "{n}");
         assert!(r.done > 0 && r.skipped == 0, "{n}");
         assert_eq!(plain(&mut d), was.replace("offer first coffee", "offer coffee"), "{n}");
+    }
+}
+
+/// Long words are split where the language allows it, and joined again when the lines change.
+#[test]
+fn long_words_are_split_on_request() {
+    let mut d = made("browser");
+    let b = block(&d, "Second paragraph");
+    let narrow = Area {
+        w: b.area.w * 0.45,
+        ..b.area
+    };
+    let text = b
+        .text
+        .replace("rainfall", "meteorological international documentation considerations");
+    let ask = Ask {
+        area: Some(narrow),
+        fit: TextFit::Hyphenate,
+        ..PLAIN
+    };
+    write(&mut d, &b, &text, &ask).unwrap();
+    let split = block(&d, "Second paragraph");
+    let hyphens = split.text.matches('-').count();
+    assert!(
+        hyphens > 0 && split.text.replace('-', "") == text.replace('-', ""),
+        "{}",
+        split.text
+    );
+    let whole = {
+        let mut d = made("browser");
+        write(
+            &mut d,
+            &b,
+            &text,
+            &Ask {
+                fit: TextFit::Wrap,
+                ..ask
+            },
+        )
+        .unwrap();
+        block(&d, "Second paragraph")
+    };
+    assert_eq!(whole.text, text);
+    assert!(split.lines <= whole.lines);
+    assert!(split.area.w <= narrow.w + 0.5);
+    // Wider again: the hyphens go with the splits they were made for.
+    let wide = Ask {
+        area: Some(Area {
+            w: b.area.w,
+            ..split.area
+        }),
+        ..ask
+    };
+    write(&mut d, &split, &split.text, &wide).unwrap();
+    let again = block(&d, "Second paragraph");
+    assert_eq!(again.text.replace('-', ""), text.replace('-', ""));
+    assert!(again.text.matches('-').count() < hyphens, "{}", again.text);
+}
+
+/// Columns that hold one text: words move from each to the next, and back.
+#[test]
+fn linked_columns_share_their_text() {
+    let src: &[u8] = include_bytes!("made/columns.pdf");
+    let mut d = Doc::open(src, None).unwrap();
+    let all = inspect::page_content(&d, 0).unwrap().blocks;
+    let which: Vec<usize> = all.iter().filter(|b| b.lines > 1).map(|b| b.index).collect();
+    assert_eq!(which.len(), 3, "{all:#?}");
+    let one = inspect::linked(&d, 0, &which).unwrap();
+    assert!(one.text.starts_with("The valley") && one.text.ends_with("at the office.") && !one.text.contains('\n'));
+    let edit = |d: &mut Doc, b: &TextBlock, text: &str| {
+        reflow::edit_text(
+            d,
+            &reflow::Request {
+                page: 0,
+                block: b.index,
+                linked: &b.linked,
+                old: &b.text,
+                text,
+                styles: &[],
+                align: None,
+                leading: None,
+                area: None,
+                substitute: false,
+                push: false,
+                fit: ff_core::TextFit::Wrap,
+            },
+        )
+        .unwrap()
+    };
+    let longer = one
+        .text
+        .replace("Teams counted", "In every one of them the teams carefully counted");
+    let t = edit(&mut d, &one, &longer);
+    assert!(t.missing.is_empty(), "{t:?}");
+    let made = d.save().unwrap();
+    let d = Doc::open(&made, None).unwrap();
+    let now = inspect::page_content(&d, 0).unwrap().blocks;
+    assert_eq!(now.len(), all.len());
+    for k in &which {
+        // The columns stay where they are; the first ones keep their number of lines.
+        assert!((now[*k].area.x - all[*k].area.x).abs() < 0.1 && (now[*k].area.y - all[*k].area.y).abs() < 0.1);
+        if *k != which[2] {
+            assert_eq!(now[*k].lines, all[*k].lines);
+        }
+    }
+    let again = inspect::linked(&d, 0, &which).unwrap();
+    assert_eq!(again.text, longer);
+    // The way back gives the very same places.
+    let mut d = d;
+    edit(&mut d, &again, &one.text);
+    let back = inspect::page_content(&Doc::open(&d.save().unwrap(), None).unwrap(), 0).unwrap();
+    for (a, b) in all.iter().zip(&back.blocks) {
+        assert_eq!(a.text, b.text);
+        assert!(
+            (a.area.x - b.area.x).abs() < 0.1 && (a.area.w - b.area.w).abs() < 0.3,
+            "{a:?} {b:?}"
+        );
     }
 }

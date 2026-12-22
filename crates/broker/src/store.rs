@@ -1,7 +1,7 @@
 //! State behind the interface and the handling of every command.
 use crate::{
-    command::{Command, Event, Grant, NamePlan, RecipeList, Reply, Saved},
-    files,
+    command::{Command, Event, Grant, RecipeList, Reply, Saved},
+    recovery::Recovery,
     settings::{self, read, write, Settings},
     watch, Places, Shell,
 };
@@ -10,15 +10,17 @@ use ff_core::{
     recipe::{validate_pattern, validate_steps, Conflict, Recipe},
     *,
 };
-use ff_export::{is_one_of, publish, Identity, Outcome};
-use ff_jobs::{id, viewer::Doc, Item, Queue, Target, Viewer};
+use ff_export::{files, is_one_of, publish, Identity, Outcome};
+use ff_jobs::{id, viewer::Doc, Item, Program, Queue, Scanning, Target, Viewer};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU32, Ordering::Relaxed},
+        Arc, Mutex, MutexGuard,
+    },
     time::Duration,
 };
 
@@ -30,6 +32,8 @@ struct FileRef {
     password: Secret,
     /// A private copy made for one request.
     copy: bool,
+    /// The folder it was found in, when a whole folder was chosen.
+    from: Option<PathBuf>,
 }
 struct Sess {
     file: FileRef,
@@ -58,14 +62,25 @@ pub struct Broker {
     shell: Arc<dyn Shell>,
     places: Places,
     scratch: PathBuf,
+    recovery: Recovery,
     _lock: fs::File,
     state: Mutex<State>,
     queue: Queue,
     viewer: Viewer,
     thumbs: Viewer,
+    /// Goes through whole documents, so that pictures never wait for it.
+    checks: Viewer,
+    /// The file being checked, then those whose check was given up before it began.
+    checking: Mutex<(String, HashSet<String>)>,
+    /// Recognition takes long, so it never holds up the other two.
+    reader: Viewer,
+    scanning: Scanning,
+    /// Pages scanned since the start, for their names.
+    scanned: AtomicU32,
+    program: Program,
 }
 
-fn revision(i: &Identity) -> String {
+pub(crate) fn revision(i: &Identity) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     format!("{i:?}").hash(&mut h);
@@ -126,16 +141,28 @@ impl Broker {
             .filter(|s: &Settings| s.check().is_ok())
             .unwrap_or_default();
         let out = shell.clone();
+        let program = Program {
+            exe: places.worker.clone(),
+            languages: Some(places.config.join("languages")),
+        };
         let queue = Queue::new(
-            places.worker.clone(),
+            program.clone(),
             scratch.clone(),
             Box::new(move |e| out.emit(Event::Job(e))),
         );
         queue.set_limit(settings.resource);
-        let viewer = |s: &Path| Viewer::new(places.worker.clone(), s.to_path_buf());
+        let viewer = |s: &Path| Viewer::new(program.clone(), s.to_path_buf());
+        let run = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let b = Arc::new(Self {
+            recovery: Recovery::new(&places.cache, &run),
             viewer: viewer(&scratch),
             thumbs: viewer(&scratch),
+            checks: viewer(&scratch),
+            checking: Mutex::default(),
+            reader: viewer(&scratch),
+            scanning: Scanning::default(),
+            scanned: AtomicU32::new(0),
+            program: program.clone(),
             shell,
             scratch,
             _lock: lock,
@@ -146,6 +173,7 @@ impl Broker {
             queue,
             places,
         });
+        let _ = ff_jobs::process::ADDED_FONTS.set(b.fonts());
         let w = Arc::downgrade(&b);
         std::thread::spawn(move || watch::run(w));
         let w = Arc::downgrade(&b);
@@ -155,11 +183,68 @@ impl Broker {
                 Some(b) => {
                     b.viewer.tend();
                     b.thumbs.tend();
+                    b.checks.tend();
+                    b.reader.tend();
                 }
                 None => return,
             }
         });
         Ok(b)
+    }
+    fn fonts(&self) -> PathBuf {
+        self.places.config.join("fonts")
+    }
+    /// Workers read the installed fonts once, so new ones need new workers. Documents open again by themselves.
+    fn reload_fonts(&self) {
+        self.viewer.release();
+        self.thumbs.release();
+    }
+    fn add_font(&self) -> Result<Option<Vec<String>>> {
+        let Some(from) = self
+            .shell
+            .pick_files(false, &["ttf", "otf", "ttc", "otc"])
+            .into_iter()
+            .next()
+        else {
+            return Ok(None);
+        };
+        let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // The copy is checked, not the file, which might change in between.
+        let staged = self.scratch.join(id());
+        fs::copy(&from, &staged)?;
+        let r = (|| {
+            let input = Input {
+                path: staged.clone(),
+                name: name.clone(),
+                password: Secret::default(),
+            };
+            let Answer::Names(names) = self.thumbs.ask(None, Ask::FontFile { input })?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            fs::create_dir_all(self.fonts())?;
+            let part = self.fonts().join(format!(".{}", id()));
+            let end =
+                fs::copy(&staged, &part).and_then(|_| fs::rename(&part, self.fonts().join(ff_export::sanitise(&name))));
+            if end.is_err() {
+                let _ = fs::remove_file(&part);
+            }
+            end?;
+            Ok(Some(names))
+        })();
+        let _ = fs::remove_file(&staged);
+        self.reload_fonts();
+        r
+    }
+    fn added_fonts(&self) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(self.fonts())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        v.sort_by_key(|n| n.to_lowercase());
+        v
     }
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -176,11 +261,18 @@ impl Broker {
 
     /// Registers files the user chose, dropped or passed on start-up.
     pub fn add(&self, paths: Vec<PathBuf>) -> Vec<OpenedFile> {
+        self.add_from(paths, None)
+    }
+    fn add_folder(&self, d: &Path, recursive: bool) -> Vec<OpenedFile> {
+        let real = fs::canonicalize(d).ok();
+        self.add_from(files::collect(d, recursive, None).unwrap_or_default(), real)
+    }
+    fn add_from(&self, paths: Vec<PathBuf>, from: Option<PathBuf>) -> Vec<OpenedFile> {
         let mut out: Vec<OpenedFile> = vec![];
-        let mut seen: Vec<Identity> = vec![];
+        let mut seen = HashSet::new();
         for p in paths {
             if p.is_dir() {
-                out.extend(self.add(files::collect(&p, true).unwrap_or_default()));
+                out.extend(self.add_folder(&p, true));
                 continue;
             }
             let name = p
@@ -189,7 +281,7 @@ impl Broker {
             match Identity::of(&p) {
                 Ok(i) => {
                     // The same file selected twice, or through a link, is one input.
-                    if seen.iter().any(|s| s.same_file(&i)) {
+                    if i.file_key().is_some_and(|key| !seen.insert(key)) {
                         continue;
                     }
                     let handle = id();
@@ -201,7 +293,7 @@ impl Broker {
                         info: None,
                         error: None,
                     });
-                    seen.push(i.clone());
+
                     self.lock().files.insert(
                         handle,
                         FileRef {
@@ -210,6 +302,7 @@ impl Broker {
                             identity: i,
                             password: Secret::default(),
                             copy: false,
+                            from: from.clone(),
                         },
                     );
                 }
@@ -304,7 +397,7 @@ impl Broker {
             }],
             guards: vec![(file.into(), Identity::of(file)?)],
             name: n,
-            steps: r.steps,
+            steps: r.plan(&[])?.steps,
             pattern: r.output.name,
             target: Target::Folder(to.into(), r.output.conflict),
             private: vec![],
@@ -337,8 +430,43 @@ impl Broker {
             undo: x.at.checked_sub(1).map(|i| x.edits[i].op.name()),
             redo: x.edits.get(x.at).map(|e| e.op.name()),
             dirty: x.at != x.saved_at,
+            same_pages: !x.edits[..x.at].iter().any(|e| e.op.moves_pages()),
             warnings,
         })
+    }
+    fn open(&self, handle: &str, edits: Vec<Edit>, at: usize) -> Result<(String, Answer)> {
+        let f = self.file(handle)?;
+        f.identity.check(&f.path)?;
+        let s = id();
+        let input = Self::input(&f);
+        let d = Doc {
+            id: s.clone(),
+            input: input.clone(),
+            edits: edits.clone(),
+            at,
+        };
+        let (a, _) = self.viewer.ask(
+            Some(&d),
+            Ask::Open {
+                id: s.clone(),
+                input,
+                edits: edits.clone(),
+                at,
+            },
+        )?;
+        self.remember(&f.path);
+        self.lock().sessions.insert(
+            s.clone(),
+            Sess {
+                file: f,
+                edits,
+                at,
+                saved_at: 0,
+                version: 1,
+                saving: false,
+            },
+        );
+        Ok((s, a))
     }
     /// The present state, unless it is being saved and so must not change.
     fn editable(&self, s: &str) -> Result<Doc> {
@@ -346,6 +474,67 @@ impl Broker {
             return Err(busy());
         }
         self.doc(s)
+    }
+    /// Notes the unsaved edits of a document, so they survive if the application ends unexpectedly.
+    fn keep(&self, s: &str) {
+        let it = {
+            let st = self.lock();
+            st.sessions
+                .get(s)
+                .filter(|x| st.settings.keep_unsaved && x.at != x.saved_at)
+                .map(|x| (x.file.clone(), x.edits[..x.at].to_vec()))
+        };
+        // Editing goes on when the note cannot be written, for example on a full disk.
+        let _ = match it {
+            Some((f, edits)) => self
+                .recovery
+                .keep(s, &Self::input(&f), revision(&f.identity), &edits, &self.scratch),
+            None => {
+                self.recovery.drop(s);
+                Ok(())
+            }
+        };
+    }
+    fn recover(&self, id: &str) -> Result<Reply> {
+        let mut k = self.recovery.get(id)?;
+        let mut file = self.add(vec![k.path.clone()]).pop().ok_or_else(|| missing("file"))?;
+        if let Some(e) = file.error {
+            return Err(e);
+        }
+        if file.revision != k.revision {
+            return Err(FfError::InputChanged);
+        }
+        // Pictures that were kept along move to the working folder of this run.
+        let here = |p: &mut PathBuf| -> Result<bool> {
+            let kept = p.starts_with(self.recovery.root());
+            if kept {
+                let to = self.scratch.join(ff_jobs::id());
+                fs::copy(&*p, &to)?;
+                *p = to;
+            }
+            Ok(kept)
+        };
+        for i in k.edits.iter_mut().flat_map(|e| &mut e.extras) {
+            here(&mut i.path)?;
+        }
+        if here(&mut k.path)? {
+            let mut st = self.lock();
+            let f = st.files.get_mut(&file.handle).ok_or_else(|| missing("file"))?;
+            (f.identity, f.path) = (Identity::of(&k.path)?, k.path);
+            file.revision = revision(&f.identity);
+        }
+        if let Some(f) = self.lock().files.get_mut(&file.handle) {
+            f.name.clone_from(&k.name);
+        }
+        file.name = k.name;
+        let at = k.edits.len();
+        let (session, a) = self.open(&file.handle, k.edits, at)?;
+        self.keep(&session);
+        self.recovery.forget(id)?;
+        let Reply::Json(s) = self.show(&session, a)? else {
+            return Err(FfError::WorkerCrashed);
+        };
+        to_json(json!({ "file": file, "session": s }))
     }
     fn goto(&self, s: &str, step: isize) -> Result<Reply> {
         let d = self.editable(s)?;
@@ -364,6 +553,7 @@ impl Broker {
             x.at = at;
             x.version += 1;
         }
+        self.keep(s);
         self.show(s, a)
     }
     /// Runs a request on one file, then removes the private copy that was made for it.
@@ -388,6 +578,33 @@ impl Broker {
         }
         r
     }
+    /// One request to a scanner. Pages become open files as they arrive, and stay when the scan ends early.
+    fn scan(&self, ask: &ScanAsk) -> Result<ScanAnswer> {
+        let (work, keep) = (self.scratch.join(id()), self.scratch.join(id()));
+        fs::create_dir(&work)?;
+        let r = self.scanning.ask(&self.program, &work, ask, |p| {
+            let ScanAnswer::Page(p) = p else { return };
+            let n = self.scanned.fetch_add(1, Relaxed) + 1;
+            let to = keep.join(format!("Scanned page {n:03}.png"));
+            // The worker names the file, so only one in its own folder is taken.
+            if p.file.parent() == Some(work.as_path())
+                && fs::create_dir_all(&keep).is_ok()
+                && fs::rename(&p.file, &to).is_ok()
+            {
+                for file in self.add(vec![to]) {
+                    self.shell.emit(Event::Scanned {
+                        file: Box::new(file),
+                        blank: p.blank,
+                    });
+                }
+            }
+        });
+        let _ = fs::remove_dir_all(&work);
+        match r? {
+            ScanAnswer::Done(Some(e)) => Err(e),
+            a => Ok(a),
+        }
+    }
     /// Writes a state of a document to a private file that a job can read.
     fn snapshot(&self, d: &Doc) -> Result<FileRef> {
         let s = d.id.as_str();
@@ -410,6 +627,7 @@ impl Broker {
             name: d.input.name.clone(),
             password,
             copy: true,
+            from: None,
         })
     }
     /// A job input is either an opened file or the present state of an open document.
@@ -429,6 +647,42 @@ impl Broker {
     }
 
     // ---- jobs ----
+    /// Lets the numbers of one file begin where the file before it ended. Returns how many it takes.
+    fn carry_on(&self, f: &FileRef, steps: &mut [Operation], used: usize) -> Result<usize> {
+        let Some(k) = steps
+            .iter()
+            .position(|s| matches!(s, Operation::Stamp { across: true, .. }))
+        else {
+            return Ok(0);
+        };
+        if steps[..k].iter().any(Operation::moves_pages) {
+            return Err(FfError::invalid(
+                "number pages across files before steps that add, remove or join pages",
+            ));
+        }
+        let told = self.thumbs.ask(None, Ask::Inspect { input: Self::input(f) })?.0;
+        let Answer::Info {
+            info: Inspection::Pdf(i),
+            ..
+        } = told
+        else {
+            return Err(FfError::invalid(format!("“{}” is not a PDF", f.name)));
+        };
+        let mut most = 0;
+        for s in steps {
+            if let Operation::Stamp {
+                across: true,
+                pages,
+                start,
+                ..
+            } = s
+            {
+                *start += used as i64;
+                most = most.max(ff_core::pages::parse_set(pages, i.pages.len())?.len());
+            }
+        }
+        Ok(most)
+    }
     fn start(&self, r: JobRequest) -> Result<String> {
         if r.schema != 1 {
             return Err(FfError::invalid("unsupported request version"));
@@ -470,12 +724,49 @@ impl Broker {
         } else {
             validate_steps(Kind::Pdf, &r.steps)?;
         }
-        let items = if r.combine || blank {
+        let mut other = HashMap::new();
+        for e in &r.exceptions {
+            if r.combine || e.input >= own.len() {
+                return Err(FfError::invalid("a file with its own steps is missing"));
+            }
+            if let Some(s) = e.steps.first() {
+                validate_steps(s.kinds().0, &e.steps)?;
+            }
+            other.insert(e.input, &e.steps);
+        }
+        let numbered = |s: &Operation| matches!(s, Operation::Stamp { across: true, .. });
+        let mut used = 0;
+        let items: Vec<Item> = if r.combine || blank {
             vec![item(own)]
+        } else if r
+            .steps
+            .iter()
+            .chain(other.values().flat_map(|s| s.iter()))
+            .any(numbered)
+        {
+            let mut items = vec![];
+            for (n, f) in own.into_iter().enumerate() {
+                let mut steps = other.get(&n).map_or_else(|| r.steps.clone(), |s| s.to_vec());
+                if steps.is_empty() {
+                    continue;
+                }
+                used += self.carry_on(&f, &mut steps, used)?;
+                items.push(Item { steps, ..item(vec![f]) });
+            }
+            items
         } else {
-            own.into_iter().map(|f| item(vec![f])).collect()
+            own.into_iter()
+                .enumerate()
+                .filter_map(|(n, f)| match other.get(&n) {
+                    Some(s) if s.is_empty() => None,
+                    Some(s) => Some(Item {
+                        steps: s.to_vec(),
+                        ..item(vec![f])
+                    }),
+                    None => Some(item(vec![f])),
+                })
+                .collect()
         };
-        let items: Vec<Item> = items;
         if let Target::File(p) = &target {
             if items.len() > 1 {
                 return Err(FfError::invalid("choose a folder for several files"));
@@ -486,6 +777,100 @@ impl Broker {
         }
         self.queue.set_limit(r.resource);
         self.queue.submit(items)
+    }
+    fn check(&self, handle: String) -> Result<DocumentCheck> {
+        let checking = || self.checking.lock().unwrap_or_else(|e| e.into_inner());
+        checking().1.remove(&handle);
+        let h = handle.clone();
+        self.briefly(handle, |input| {
+            let r = self.checks.ask_if(
+                || {
+                    let mut c = checking();
+                    c.0 = h.clone();
+                    !c.1.remove(&h)
+                },
+                Ask::Check { input },
+            );
+            let mut c = checking();
+            if c.0 == h {
+                c.0.clear();
+            }
+            drop(c);
+            match r?.0 {
+                Answer::Checked(r) => Ok(r),
+                _ => Err(FfError::WorkerCrashed),
+            }
+        })
+    }
+    /// Names the results would get, and what is in their way. Nothing is read or written.
+    fn forecast(&self, r: &JobRequest) -> Result<Vec<Expected>> {
+        if !r.pattern.is_empty() {
+            validate_pattern(&r.pattern)?;
+        }
+        let first = r
+            .steps
+            .first()
+            .ok_or_else(|| FfError::invalid("there is nothing to do"))?;
+        validate_steps(first.kinds().0, &r.steps)?;
+        let folder = match &r.destination {
+            Some(d) => Some(self.folder(&d.grant)?),
+            None => None,
+        };
+        let real = folder.as_ref().and_then(|f| fs::canonicalize(f).ok());
+        let own: HashMap<usize, &Vec<Operation>> = r.exceptions.iter().map(|e| (e.input, &e.steps)).collect();
+        let mut used = HashMap::<String, usize>::new();
+        let (mut out, mut kept) = (vec![], 0);
+        let count = if r.combine {
+            r.inputs.len().min(1)
+        } else {
+            r.inputs.len()
+        };
+        for (n, i) in r.inputs.iter().take(count).enumerate() {
+            let f = self
+                .lock()
+                .files
+                .get(&i.handle)
+                .cloned()
+                .ok_or_else(|| missing("file"))?;
+            let steps = own.get(&n).copied().unwrap_or(&r.steps);
+            // A file that is left out keeps its own name and takes no number.
+            let left_out = steps.is_empty();
+            let mut e = if left_out {
+                Expected {
+                    name: f.name.clone(),
+                    exact: true,
+                    ..Default::default()
+                }
+            } else {
+                kept += 1;
+                let dated = r.pattern.contains("{date}") || r.pattern.contains("{time}");
+                let taken = if dated {
+                    // A file that can't be read fails later, on its own.
+                    self.briefly(i.handle.clone(), |input| {
+                        match self.thumbs.ask(None, Ask::Taken { input })?.0 {
+                            Answer::Names(n) => Ok(Some(n.into_iter().next())),
+                            _ => Err(FfError::WorkerCrashed),
+                        }
+                    })
+                    .unwrap_or(Some(None))
+                } else {
+                    None
+                };
+                ff_export::names::forecast(&r.pattern, &f.name, kept, steps, taken)?
+            };
+            // A results folder below the chosen one holds earlier results, not new work.
+            e.inside = real.as_ref().is_some_and(|d| {
+                f.from.as_ref().is_some_and(|s| s != d) && fs::canonicalize(&f.path).is_ok_and(|p| p.starts_with(d))
+            });
+            if !left_out && e.exact {
+                e.taken = folder.as_ref().is_some_and(|d| d.join(&e.name).exists());
+                let k = used.entry(e.name.to_lowercase()).or_default();
+                *k += 1;
+                e.repeated = *k > 1;
+            }
+            out.push(e);
+        }
+        Ok(out)
     }
     fn save_draft(&self, h: &str, g: &Allowed, c: Conflict) -> Result<OutputFile> {
         let o = self.queue.output(h).ok_or_else(|| missing("result"))?;
@@ -540,38 +925,11 @@ impl Broker {
                     .ok_or_else(|| missing("result"))?,
             );
         }
-        if list.is_empty() {
-            return Err(FfError::invalid("there is nothing to pack"));
-        }
         let guards: Vec<_> = list.iter().flat_map(|o| o.guards.iter().cloned()).collect();
         keep_original(&to, &guards)?;
         let tmp = self.scratch.join(id());
-        let pack = || -> Result<()> {
-            let failed = |_| FfError::damaged("the archive could not be written");
-            let mut z = zip::ZipWriter::new(fs::File::create(&tmp)?);
-            // Pictures and PDFs are already compressed; packing them again only costs time.
-            let how = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored)
-                .large_file(true);
-            let mut used = HashSet::new();
-            for o in &list {
-                let name = (1..)
-                    .map(|n| {
-                        if n == 1 {
-                            o.name.clone()
-                        } else {
-                            ff_export::names::numbered(&o.name, n)
-                        }
-                    })
-                    .find(|n| used.insert(n.to_lowercase()))
-                    .unwrap_or_default();
-                z.start_file(name, how).map_err(failed)?;
-                std::io::copy(&mut fs::File::open(&o.path)?, &mut z)?;
-            }
-            z.finish().map_err(failed)?;
-            Ok(())
-        };
-        let r = pack().and_then(|()| {
+        let parts: Vec<_> = list.iter().map(|o| (o.path.clone(), o.name.clone())).collect();
+        let r = ff_export::pack::pack(&parts, &tmp).and_then(|()| {
             publish(
                 &tmp,
                 to.parent().unwrap_or(Path::new(".")),
@@ -655,6 +1013,7 @@ impl Broker {
                     name: name.clone(),
                     password: f.password,
                     copy: false,
+                    from: None,
                 };
                 x.edits.clear();
                 (x.at, x.saved_at) = (0, 0);
@@ -676,6 +1035,7 @@ impl Broker {
         } else if let Some(x) = self.lock().sessions.get_mut(s) {
             x.saved_at = x.at;
         }
+        self.keep(s);
         self.remember(&to);
         self.show(s, a)
     }
@@ -756,15 +1116,19 @@ impl Broker {
                 if kinds.is_empty() || kinds.contains(&Kind::Document) {
                     e.extend(files::DOCUMENTS);
                 }
+                if kinds.is_empty() || kinds.contains(&Kind::Media) {
+                    e.extend(ff_core::MEDIA_EXTENSIONS);
+                }
                 if kinds.contains(&Kind::File) {
                     e.extend(files::CERTIFICATES);
+                    e.extend(files::DATA);
                 }
                 to_json(self.add(self.shell.pick_files(many, &e)))
             }
             Command::PickInputFolder { recursive } => to_json(
                 self.shell
                     .pick_folder()
-                    .map_or(vec![], |d| self.add(files::collect(&d, recursive).unwrap_or_default())),
+                    .map_or(vec![], |d| self.add_folder(&d, recursive)),
             ),
             Command::PickFolder => to_json(self.shell.pick_folder().map(|p| self.grant(Allowed::Folder(p)))),
             Command::PickSave { name } => to_json(
@@ -808,39 +1172,17 @@ impl Broker {
             }
 
             Command::Open { handle } => {
-                let f = self.file(&handle)?;
-                f.identity.check(&f.path)?;
-                let s = id();
-                let d = Doc {
-                    id: s.clone(),
-                    input: Self::input(&f),
-                    edits: vec![],
-                    at: 0,
-                };
-                let (a, _) = self.viewer.ask(
-                    Some(&d),
-                    Ask::Open {
-                        id: s.clone(),
-                        input: d.input.clone(),
-                        edits: vec![],
-                        at: 0,
-                    },
-                )?;
-                self.remember(&f.path);
-                self.lock().sessions.insert(
-                    s.clone(),
-                    Sess {
-                        file: f,
-                        edits: vec![],
-                        at: 0,
-                        saved_at: 0,
-                        version: 1,
-                        saving: false,
-                    },
-                );
+                let (s, a) = self.open(&handle, vec![], 0)?;
                 self.show(&s, a)
             }
+            Command::Unsaved => to_json(self.recovery.list(&self.places.cache.join("work"))),
+            Command::Recover { id } => self.recover(&id),
+            Command::ForgetUnsaved { id } => {
+                self.recovery.forget(&id)?;
+                done()
+            }
             Command::Close { session } => {
+                self.recovery.drop(&session);
                 if self.lock().sessions.remove(&session).is_some() && self.viewer.running() {
                     let _ = self.viewer.ask(None, Ask::Close { id: session });
                 }
@@ -867,6 +1209,7 @@ impl Broker {
                     x.at += 1;
                     x.version += 1;
                 }
+                self.keep(&session);
                 self.show(&session, a)
             }
             Command::Undo { session } => self.goto(&session, -1),
@@ -879,6 +1222,67 @@ impl Broker {
                 Answer::Page(p) => to_json(p),
                 _ => Err(FfError::WorkerCrashed),
             },
+            Command::ReadScan {
+                session,
+                page,
+                languages,
+            } => {
+                let to = self.scratch.join(format!("{}.png", id()));
+                let ask = Ask::Picture {
+                    id: session.clone(),
+                    page,
+                    to: to.clone(),
+                };
+                let read = (|| {
+                    let Answer::Resolution(dpi) = self.viewer.ask(Some(&self.doc(&session)?), ask)?.0 else {
+                        return Err(FfError::WorkerCrashed);
+                    };
+                    let input = Input {
+                        path: to.clone(),
+                        name: "page.png".into(),
+                        password: Secret::default(),
+                    };
+                    let ask = Ask::Recognise {
+                        input,
+                        page: 0,
+                        languages,
+                        profile: self.lock().settings.ocr_profile,
+                        detect: false,
+                        turn: Some(0),
+                    };
+                    match self.reader.ask(None, ask)?.0 {
+                        Answer::Recognised(p) => Ok((p, dpi)),
+                        _ => Err(FfError::WorkerCrashed),
+                    }
+                })();
+                let _ = fs::remove_file(&to);
+                let (mut p, dpi) = read?;
+                // Pictures count as 300 dots per inch.
+                let k = 300.0 / dpi;
+                p.page = page;
+                p.width *= k;
+                p.height *= k;
+                for w in &mut p.words {
+                    let a = &mut w.area;
+                    (a.x, a.y, a.w, a.h) = (a.x * k, a.y * k, a.w * k, a.h * k);
+                }
+                to_json(p)
+            }
+            Command::Linked { session, page, blocks } => match self
+                .viewer
+                .ask(
+                    Some(&self.doc(&session)?),
+                    Ask::Linked {
+                        id: session,
+                        page,
+                        blocks,
+                    },
+                )?
+                .0
+            {
+                Answer::Block(b) => to_json(b),
+                _ => Err(FfError::WorkerCrashed),
+            },
             Command::Tile {
                 session,
                 page,
@@ -888,6 +1292,7 @@ impl Broker {
                 w,
                 h,
                 draft,
+                before,
             } => {
                 let d = self.doc(&session)?;
                 self.pixels(self.viewer.ask(
@@ -901,6 +1306,7 @@ impl Broker {
                         w,
                         h,
                         draft,
+                        before,
                     },
                 )?)
             }
@@ -934,57 +1340,14 @@ impl Broker {
                 Answer::Hits(h) => to_json(h),
                 _ => Err(FfError::WorkerCrashed),
             },
-            Command::Names {
-                files,
-                pattern,
-                ext,
-                grant,
-                conflict,
-            } => {
-                let dir = match grant.map(|g| self.allowed(&g)).transpose()? {
-                    Some(Allowed::Folder(p)) => Some(p),
-                    _ => None,
-                };
-                let dated = pattern.contains("{date}") || pattern.contains("{time}");
-                let mut wanted = vec![];
-                for (n, f) in files.into_iter().take(5000).enumerate() {
-                    let file = self.source(&JobInput {
-                        handle: f.handle.clone(),
-                        revision: String::new(),
-                    })?;
-                    let taken = if dated {
-                        self.briefly(f.handle, |input| match self.thumbs.ask(None, Ask::Taken { input })?.0 {
-                            Answer::Names(n) => Ok(n.into_iter().next()),
-                            _ => Err(FfError::WorkerCrashed),
-                        })?
-                    } else {
-                        None
-                    };
-                    let t = ff_export::Tokens {
-                        stem: ff_export::names::stem(&file.name).to_owned(),
-                        ext: ext.clone(),
-                        n: n + 1,
-                        width: f.width,
-                        height: f.height,
-                        taken,
-                        ..Default::default()
-                    };
-                    wanted.push(ff_export::expand(&pattern, &t)?);
-                }
-                let there = |n: &str| dir.as_ref().is_some_and(|d| d.join(n).symlink_metadata().is_ok());
-                let named = match conflict {
-                    // Older files give way, but results of one batch never replace each other.
-                    Conflict::Replace => ff_export::names::resolve(&wanted, &|_| false, true),
-                    c => ff_export::names::resolve(&wanted, &there, c == Conflict::Number),
-                };
-                to_json(
-                    wanted
-                        .into_iter()
-                        .zip(named)
-                        .map(|(wanted, name)| NamePlan { wanted, name })
-                        .collect::<Vec<_>>(),
-                )
-            }
+            Command::Replacements { session, op } => match self
+                .viewer
+                .ask(Some(&self.doc(&session)?), Ask::Replacements { id: session, op })?
+                .0
+            {
+                Answer::Replacements(r) => to_json(r),
+                _ => Err(FfError::WorkerCrashed),
+            },
             Command::Preview {
                 session,
                 steps,
@@ -1014,21 +1377,165 @@ impl Broker {
                 Answer::Names(n) => to_json(n),
                 _ => Err(FfError::WorkerCrashed),
             },
-            Command::Compare { left, right } => {
+            Command::AddFont => to_json(self.add_font()?),
+            Command::AddedFonts => to_json(self.added_fonts()),
+            Command::RemoveFont { name } => {
+                // Only names from the list, so nothing outside the folder can be meant.
+                if !self.added_fonts().contains(&name) {
+                    return Err(missing("font"));
+                }
+                fs::remove_file(self.fonts().join(&name))?;
+                self.reload_fonts();
+                done()
+            }
+            Command::Details { session, what } => match self
+                .viewer
+                .ask(Some(&self.doc(&session)?), Ask::Details { id: session, what })?
+                .0
+            {
+                Answer::Details(d) => to_json(d),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::SplitPlan { handle, rule } => {
+                match self
+                    .briefly(handle, |input| self.thumbs.ask(None, Ask::SplitPlan { input, rule }))?
+                    .0
+                {
+                    Answer::Parts(p) => to_json(p),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::Printers => to_json(crate::print::printers()),
+            Command::PrintFile {
+                handle,
+                printer,
+                copies,
+                sides,
+            } => {
+                self.briefly(handle, |i| crate::print::send(&i.path, &printer, copies, sides))?;
+                done()
+            }
+            Command::Compare { left, right, options } => {
                 let r = self.briefly(left, |left| {
-                    self.briefly(right, |right| self.thumbs.ask(None, Ask::Compare { left, right }))
+                    self.briefly(right, |right| {
+                        self.thumbs.ask(None, Ask::Compare { left, right, options })
+                    })
                 })?;
                 match r.0 {
                     Answer::Differences(d) => to_json(d),
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
-            Command::Check { handle } => {
-                match self
-                    .briefly(handle, |input| self.thumbs.ask(None, Ask::Check { input }))?
-                    .0
-                {
-                    Answer::Checked(r) => to_json(r),
+            Command::Check { handle } => to_json(self.check(handle)?),
+            Command::CancelCheck { handle } => {
+                let mut c = self.checking.lock().unwrap_or_else(|e| e.into_inner());
+                if c.0 == handle {
+                    self.checks.cancel();
+                } else {
+                    c.1.insert(handle);
+                }
+                done()
+            }
+            Command::Forecast { request } => to_json(self.forecast(&request)?),
+            Command::Taken { handles, grant } => {
+                let Allowed::Folder(d) = self.allowed(&grant)? else {
+                    return Err(FfError::invalid("choose a folder"));
+                };
+                let names = handles.iter().filter_map(|h| self.queue.output(h)).map(|o| o.name);
+                to_json(names.filter(|n| d.join(n).exists()).collect::<Vec<_>>())
+            }
+            Command::PlanNeeds { needs, sources } => to_json(needs.plan(&sources)),
+            Command::Verify { handle, needs } => {
+                let o = self.queue.output(&handle).ok_or_else(|| missing("result"))?;
+                let input = Input {
+                    path: o.path,
+                    name: o.name,
+                    password: Secret::default(),
+                };
+                let quality = o.facts.quality;
+                match self.thumbs.ask(None, Ask::Verify { input, needs, quality })?.0 {
+                    Answer::Verdicts(v) => to_json(v),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::Languages => match self.reader.ask(None, Ask::Languages)?.0 {
+                Answer::Languages(l) => to_json(l),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::AddLanguages { folder } => {
+                let paths = if folder {
+                    self.shell.pick_folder().into_iter().collect()
+                } else {
+                    self.shell.pick_files(true, &["traineddata"])
+                };
+                if paths.is_empty() {
+                    return to_json(Vec::<AddedModel>::new());
+                }
+                match self.reader.ask(None, Ask::AddModels { paths })?.0 {
+                    Answer::Added(a) => to_json(a),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::RemoveLanguage { id, tier } => {
+                self.reader.ask(None, Ask::RemoveModel { id, tier })?;
+                done()
+            }
+            Command::CheckLanguages => match self.reader.ask(None, Ask::CheckModels)?.0 {
+                Answer::Models(m) => to_json(m),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::Tables { handle, options } => {
+                let ask = |input| Ask::Tables { input, options };
+                match self.briefly(handle, |input| self.reader.ask(None, ask(input)))?.0 {
+                    Answer::Tables(t) => to_json(t),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::Scanners => match self.scan(&ScanAsk::List)? {
+                ScanAnswer::List(l) => to_json(l),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::ScannerAbilities { device } => match self.scan(&ScanAsk::Abilities(device))? {
+                ScanAnswer::Abilities(a) => to_json(a),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            // The number of pages tells the interface how many events to wait for.
+            Command::Scan { order } => {
+                let before = self.scanned.load(Relaxed);
+                match self.scan(&ScanAsk::Scan(order))? {
+                    ScanAnswer::Done(None) => to_json(self.scanned.load(Relaxed) - before),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::CancelScan => {
+                self.scanning.cancel();
+                done()
+            }
+            Command::Recognise {
+                handle,
+                page,
+                languages,
+                profile,
+                detect,
+                turn,
+            } => {
+                let ask = |input| Ask::Recognise {
+                    input,
+                    page,
+                    languages,
+                    profile,
+                    detect,
+                    turn,
+                };
+                match self.briefly(handle, |input| self.reader.ask(None, ask(input)))?.0 {
+                    Answer::Recognised(p) => to_json(p),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::GuessLanguage { handle, page, prefer } => {
+                let ask = |input| Ask::GuessLanguage { input, page, prefer };
+                match self.briefly(handle, |input| self.reader.ask(None, ask(input)))?.0 {
+                    Answer::Guess(g) => to_json(g),
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
@@ -1042,6 +1549,10 @@ impl Broker {
             Command::Snapshot { job } => to_json(self.queue.snapshot(&job)?),
             Command::Cancel { job, item } => {
                 self.queue.cancel(&job, item)?;
+                done()
+            }
+            Command::Prioritize { job, first } => {
+                self.queue.prioritize(&job, first)?;
                 done()
             }
             Command::Pause { job, on } => {
@@ -1102,6 +1613,10 @@ impl Broker {
                 self.shell.reveal(&o.path)?;
                 done()
             }
+            Command::OpenWebsite => {
+                self.shell.open_website()?;
+                done()
+            }
             Command::UseOutput { handle, keep } => {
                 let mut o = self
                     .queue
@@ -1122,6 +1637,7 @@ impl Broker {
                     name: o.name,
                     password: Secret::default(),
                     copy: false,
+                    from: None,
                 };
                 let h = id();
                 let r = OpenedFile {
@@ -1141,6 +1657,9 @@ impl Broker {
                 settings.check()?;
                 write(&self.config().join("settings.json"), &settings)?;
                 self.queue.set_limit(settings.resource);
+                if !settings.keep_unsaved {
+                    self.recovery.end();
+                }
                 if !settings.keep_recents {
                     let _ = fs::remove_file(self.recents_file());
                 }
@@ -1215,6 +1734,8 @@ impl Broker {
                 }
                 self.viewer.release();
                 self.thumbs.release();
+                self.checks.release();
+                self.reader.release();
                 let drafts = self.queue.drafts();
                 let used: Vec<PathBuf> = {
                     let s = self.lock();
@@ -1248,6 +1769,8 @@ impl Broker {
             Command::ReleaseMemory => {
                 self.viewer.release();
                 self.thumbs.release();
+                self.checks.release();
+                self.reader.release();
                 done()
             }
         }
@@ -1257,6 +1780,17 @@ impl Broker {
         self.queue.close();
         self.viewer.end();
         self.thumbs.end();
+        self.recovery.end();
+        self.checks.end();
+        self.reader.end();
         let _ = fs::remove_dir_all(&self.scratch);
+    }
+}
+
+impl Broker {
+    pub(crate) fn media_grant(&self, h: &str) -> Option<(PathBuf, String)> {
+        let f = self.file(h).ok()?;
+        f.identity.check(&f.path).ok()?;
+        Some((f.path, f.name))
     }
 }

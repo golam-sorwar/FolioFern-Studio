@@ -63,6 +63,98 @@ fn compact(doc: &mut Doc) {
     doc.d.objects.values_mut().for_each(|o| fix(o, &swap));
 }
 
+fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
+    if cancelled() {
+        Err(FfError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+fn encoded_image(s: &Stream, w: u32, h: u32) -> Dictionary {
+    let mut d = s.dict.clone();
+    for x in ["Filter", "DecodeParms", "Decode", "Length", "DL"] {
+        d.remove(x.as_bytes());
+    }
+    d.set("Width", i64::from(w));
+    d.set("Height", i64::from(h));
+    d.set("BitsPerComponent", 8);
+    d
+}
+
+/// Pack true black/white scanner output without thresholding any antialiasing.
+/// Partial rows must end on a byte boundary.
+fn bitonal(doc: &Doc, s: &Stream) -> Option<Stream> {
+    if doc.key(&s.dict, "ColorSpace")?.as_name().ok()? != b"DeviceGray"
+        || doc.key(&s.dict, "BitsPerComponent")?.as_i64().ok()? != 8
+        || !matches!(
+            images::filter(doc, s).as_str(),
+            "" | "FlateDecode" | "LZWDecode" | "RunLengthDecode"
+        )
+        || ["Mask", "ImageMask", "SMask", "Decode"]
+            .iter()
+            .any(|k| s.dict.has(k.as_bytes()))
+    {
+        return None;
+    }
+    let gray = images::pixels(doc, s).ok()??.into_luma8();
+    if gray.iter().any(|&v| v != 0 && v != 255) {
+        return None;
+    }
+    let (w, h) = gray.dimensions();
+    let stride = (w as usize).div_ceil(8);
+    let mut packed = vec![0; stride * h as usize];
+    for (row, data) in gray.as_raw().chunks_exact(w as usize).enumerate() {
+        for (x, v) in data.iter().enumerate() {
+            packed[row * stride + x / 8] |= (v & 1) << (7 - x % 8);
+        }
+    }
+    let mut d = encoded_image(s, w, h);
+    d.set("BitsPerComponent", 1);
+    let mut result = Stream::new(d, packed);
+    result.compress().ok()?;
+    (result.content.len() < s.content.len()).then_some(result)
+}
+
+/// Recompress the exact bytes of Flate font programs. Subsetting a font
+/// referenced by an editable form could remove glyphs needed on later input.
+fn lossless(doc: &mut Doc, cancelled: &dyn Fn() -> bool) -> Result<()> {
+    for id in doc.d.objects.keys().copied().collect::<Vec<_>>() {
+        check(cancelled)?;
+        let Some(Object::Stream(s)) = doc.d.objects.get(&id) else {
+            continue;
+        };
+        if s.content.len() < 128 {
+            continue;
+        }
+        let replacement = if s.dict.has(b"Length1")
+            && !s.dict.has(b"DecodeParms")
+            && matches!(s.dict.get(b"Filter"), Ok(Object::Name(n)) if n == b"FlateDecode")
+        {
+            doc.stream_data(s).ok().and_then(|bytes| {
+                let expected = doc.key(&s.dict, "Length1")?.as_i64().ok()?;
+                if bytes.len() as i64 != expected {
+                    return None;
+                }
+                let mut d = s.dict.clone();
+                d.remove(b"Filter");
+                let mut st = Stream::new(d, bytes);
+                st.compress().ok()?;
+                (st.content.len() < s.content.len()).then_some(st)
+            })
+        } else if doc.key(&s.dict, "Subtype").and_then(|v| v.as_name().ok()) == Some(b"Image") {
+            bitonal(doc, s)
+        } else {
+            None
+        };
+        if let Some(new) = replacement {
+            doc.d.objects.insert(id, Object::Stream(new));
+        }
+    }
+    compact(doc);
+    Ok(())
+}
+
 /// Resolution and JPEG quality for the pictures of a document.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Look {
@@ -75,7 +167,8 @@ const fn look(dpi: f64, q: u8) -> Look {
 /// What a profile saves pictures with, and the lowest it may use to meet a size limit.
 fn profile(p: Preset) -> Option<(Look, Look)> {
     Some(match p {
-        Preset::Lossless => return None,
+        // Rebuilding doesn't touch single pictures; see `reconstruct`.
+        Preset::Lossless | Preset::Reconstruct => return None,
         Preset::High => (look(300.0, 92), look(200.0, 80)),
         Preset::Print => (look(300.0, 85), look(200.0, 70)),
         Preset::Scan => (look(200.0, 75), look(150.0, 50)),
@@ -119,6 +212,8 @@ struct Picture {
     /// Points across at that place.
     wide: f64,
     content: Content,
+    /// Its colours can only be read by drawing it, so a lossy version holds plain RGB.
+    drawn: bool,
     /// Quality the source was saved with, when it already is a JPEG.
     was: Option<u8>,
     pixels: u64,
@@ -287,7 +382,7 @@ fn each<T: Sync, R: Send>(
 }
 
 /// Finds the pictures that may be changed and what they show.
-fn survey(doc: &Doc, lossy: bool) -> Result<Vec<Picture>> {
+fn survey(doc: &Doc, lossy: bool, convert: bool) -> Result<Vec<Picture>> {
     let mut list: Vec<(ObjectId, (f64, f64), u64)> = placements(doc)?
         .into_iter()
         .filter_map(|(id, at)| {
@@ -297,7 +392,7 @@ fn survey(doc: &Doc, lossy: bool) -> Result<Vec<Picture>> {
             let g = |k: &str| doc.key(&s.dict, k).and_then(num).unwrap_or(0.0);
             // Bitonal scans and masks keep their exact shapes.
             let bits = doc.key(&s.dict, "BitsPerComponent").and_then(num).unwrap_or(8.0);
-            (bits >= 8.0 && s.content.len() >= 4096).then_some((id, at, (g("Width") * g("Height")).max(0.0) as u64))
+            (bits >= 8.0 && s.content.len() >= 512).then_some((id, at, (g("Width") * g("Height")).max(0.0) as u64))
         })
         .collect();
     list.sort_unstable_by_key(|x| x.0);
@@ -314,8 +409,19 @@ fn survey(doc: &Doc, lossy: bool) -> Result<Vec<Picture>> {
                 .key(&s.dict, "SMask")
                 .and_then(|m| m.as_stream().ok())
                 .is_some_and(|m| m.dict.has(b"Matte"));
+            // These say which exact samples or shapes to leave out, which a lossy version would change.
+            let keyed = ["Mask", "SMaskInData", "F"].iter().any(|k| s.dict.has(k.as_bytes()));
             let jpeg = images::filter(doc, s) == "DCTDecode";
-            let img = if lossy && !matte { images::pixels(doc, s)? } else { None };
+            let mut img = None;
+            let mut drawn = false;
+            if lossy && !matte && !keyed {
+                img = images::pixels(doc, s)?;
+                if img.is_none() && convert {
+                    // One picture that can't be drawn stays as it is.
+                    img = images::rendered_pixels(doc, s).unwrap_or(None);
+                    drawn = img.is_some();
+                }
+            }
             let (dpi, content) = img.as_ref().map_or((0.0, Content::Drawing), |i| {
                 (
                     (i.width() as f64 / pw.max(1.0)).min(i.height() as f64 / ph.max(1.0)) * 72.0,
@@ -329,6 +435,7 @@ fn survey(doc: &Doc, lossy: bool) -> Result<Vec<Picture>> {
                 dpi,
                 wide: *pw,
                 content,
+                drawn,
                 was: jpeg.then(|| ff_imaging::jpeg::quality(&s.content)).flatten(),
                 pixels: *pixels,
             }))
@@ -350,9 +457,12 @@ fn lossy(doc: &Doc, p: &Picture, want: Look, text: Look) -> Result<Option<(Strea
         return Ok(None);
     }
     let s = &p.source;
-    let Some(img) = images::pixels(doc, s)? else {
-        return Ok(None);
+    let img = if p.drawn {
+        images::rendered_pixels(doc, s)?
+    } else {
+        images::pixels(doc, s)?
     };
+    let Some(img) = img else { return Ok(None) };
     let (w, h) = (img.width(), img.height());
     let (nw, nh) = (
         ((w as f64 * k).round() as u32).max(1),
@@ -361,29 +471,34 @@ fn lossy(doc: &Doc, p: &Picture, want: Look, text: Look) -> Result<Option<(Strea
     let img = DynamicImage::ImageRgba8(img.to_rgba8());
     let small = ff_imaging::geometry::scale(&img, (0, 0, w, h), nw, nh, Filter::Lanczos)?;
     let grey = images::components(doc, s) == Some(1) && !images::has_palette(doc, s);
+    let mut d = encoded_image(s, nw, nh);
+    if p.drawn || !grey && !images::is_rgb(doc, s) {
+        d.set("ColorSpace", name("DeviceRGB"));
+    }
     let data = if grey {
         ff_imaging::codec::jpeg_grey(&small.to_luma8(), want.q)?
     } else {
         images::jpeg_bytes(&small, want.q)?
     };
-    if data.len() as f64 > p.plain.content.len() as f64 * 0.95 {
+    let mut made = d.clone();
+    made.set("Filter", name("DCTDecode"));
+    let mut made = Stream::new(made, data).with_compression(false);
+    // Graphics and nearly flat scans often pack better without the ringing of a JPEG.
+    if p.was.is_none() && !p.drawn {
+        let raw = if grey {
+            small.into_luma8().into_raw()
+        } else {
+            small.into_rgb8().into_raw()
+        };
+        let mut flat = Stream::new(d, raw);
+        if flat.compress().is_ok() && flat.content.len() <= made.content.len() {
+            made = flat;
+        }
+    }
+    if made.content.len() as f64 > p.plain.content.len() as f64 * 0.95 {
         return Ok(None);
     }
-    let mut d = s.dict.clone();
-    for x in ["Filter", "DecodeParms", "Length"] {
-        d.remove(x.as_bytes());
-    }
-    d.set("Width", nw as i64);
-    d.set("Height", nh as i64);
-    d.set("BitsPerComponent", 8);
-    if !grey && !images::is_rgb(doc, s) {
-        d.set("ColorSpace", name("DeviceRGB"));
-    }
-    d.set("Filter", name("DCTDecode"));
-    Ok(Some((
-        Stream::new(d, data).with_compression(false),
-        look(p.dpi * k, want.q),
-    )))
+    Ok(Some((made, look(p.dpi * k, want.q))))
 }
 
 struct Candidate {
@@ -391,6 +506,8 @@ struct Candidate {
     /// Highest resolution and lowest quality among the pictures saved with loss.
     used: Option<Look>,
     small_print: bool,
+    /// Colours meant for printing became plain RGB.
+    converted: bool,
 }
 impl Candidate {
     fn len(&self) -> u64 {
@@ -411,11 +528,12 @@ impl Work {
             None => self.pictures.iter().map(|_| None).collect(),
         };
         let mut used: Option<Look> = None;
-        let mut small_print = false;
+        let (mut small_print, mut converted) = (false, false);
         for (p, m) in self.pictures.iter().zip(made) {
             let s = match m {
                 Some((s, l)) => {
                     small_print |= l.dpi < TEXT.dpi && l.dpi < p.dpi && p.wide > 300.0;
+                    converted |= p.drawn;
                     used = Some(used.map_or(l, |u| look(u.dpi.max(l.dpi), u.q.min(l.q))));
                     s
                 }
@@ -432,6 +550,7 @@ impl Work {
             bytes,
             used,
             small_print,
+            converted,
         })
     }
 }
@@ -446,6 +565,17 @@ pub fn compress(
     quality: Option<u8>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, Vec<Warning>)> {
+    check(cancelled)?;
+    if dpi.is_some_and(|d| !d.is_finite()) {
+        return Err(FfError::invalid("choose a finite DPI"));
+    }
+    if preset == Preset::Reconstruct {
+        let base = look(
+            dpi.map_or(150.0, |d| d.clamp(36.0, 1200.0) as f64),
+            quality.unwrap_or(75).clamp(1, 100),
+        );
+        return reconstruct(source, max, base, cancelled);
+    }
     let size = source.len() as u64;
     let same = || {
         (
@@ -459,7 +589,7 @@ pub fn compress(
         return Ok(same());
     }
     inspect::strip_signatures(&mut doc)?;
-    compact(&mut doc);
+    lossless(&mut doc, cancelled)?;
     let settings = profile(preset).map(|(base, least)| {
         let own = |l: Look| {
             look(
@@ -469,7 +599,9 @@ pub fn compress(
         };
         (own(base), own(least))
     });
-    let pictures = survey(&doc, settings.is_some())?;
+    // For printing, inks stay inks.
+    let convert = !matches!(preset, Preset::Print | Preset::High);
+    let pictures = survey(&doc, settings.is_some(), convert)?;
     let text = settings.map_or(TEXT, |(_, least)| {
         let floor = if preset == Preset::Scan { look(200.0, 60) } else { TEXT };
         look(
@@ -496,6 +628,12 @@ pub fn compress(
         warnings.push(Warning::new(
             "picture-quality",
             format!("pictures were saved at up to {:.0} DPI with quality {}", l.dpi, l.q),
+        ));
+    }
+    if best.converted {
+        warnings.push(Warning::new(
+            "converted-rgb",
+            "some CMYK or JPEG 2000 pictures were rendered in RGB",
         ));
     }
     if best.small_print {
@@ -586,6 +724,115 @@ fn search(
         }
     }
     Ok(best)
+}
+
+/// Turns every page into one picture. This is an explicit choice and never the answer to a missed size limit.
+fn reconstruct(
+    source: &[u8],
+    max: Option<u64>,
+    base: Look,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<u8>, Vec<Warning>)> {
+    let view = Pdfium::get()?.open(source.to_vec(), None)?;
+    let result = rebuild(max, base, |l| {
+        let mut out = Doc::blank();
+        let mut pages = Vec::with_capacity(view.pages);
+        for p in 0..view.pages {
+            check(cancelled)?;
+            let (w, h) = view.size(p)?;
+            let img = DynamicImage::ImageRgba8(view.render(p, l.dpi as f32)?);
+            let id = images::add_pixels(&mut out, &img, Some(l.q))?;
+            let page = crate::pages::blank_page(&mut out, w as f64, h as f64, None)?;
+            let key = out.add_resource(page, "XObject", "Im", id.into())?;
+            out.set_page_content(page, format!("q {w:.3} 0 0 {h:.3} 0 0 cm /{key} Do Q").into_bytes())?;
+            pages.push(page);
+        }
+        out.set_pages(&pages)?;
+        out.warn(
+            "reconstructed",
+            "pages are now pictures. Searchable text, links, forms and bookmarks were removed.",
+        );
+        Ok((out.save()?, out.warnings))
+    })?;
+    drop(view);
+    verify_rebuilt(source, &result.0, cancelled)?;
+    Ok(result)
+}
+
+/// The first measurement predicts the next scale. The best fit is kept, because size does not always fall steadily.
+fn rebuild(
+    max: Option<u64>,
+    base: Look,
+    mut attempt: impl FnMut(Look) -> Result<(Vec<u8>, Vec<Warning>)>,
+) -> Result<(Vec<u8>, Vec<Warning>)> {
+    let first = attempt(base)?;
+    let Some(limit) = max else { return Ok(first) };
+    let bytes = first.0.len() as u64;
+    if bytes <= limit {
+        return Ok(first);
+    }
+    let mut least = (bytes, base);
+    drop(first);
+    let mut level = (limit as f64 / bytes.max(1) as f64).sqrt().clamp(0.1, 0.9);
+    let (mut low, mut high) = (0.0, 1.0);
+    let mut best = None;
+    let mut previous = base;
+    for _ in 0..8 {
+        // Resolution is given up more slowly than tone, so that text stays readable.
+        let dpi = base.dpi.min(36.0) + (base.dpi - 36.0).max(0.0) * f64::powf(level, 0.72);
+        let q = base.q.min(12) as f64 + base.q.saturating_sub(12) as f64 * f64::powf(level, 1.3);
+        let l = look(dpi.round().min(base.dpi), q.round() as u8);
+        if previous == l && (level == 0.0 || best.is_some()) {
+            break;
+        }
+        previous = l;
+        let result = attempt(l)?;
+        let size = result.0.len() as u64;
+        if size < least.0 {
+            least = (size, l);
+        }
+        if size <= limit {
+            best = Some(result);
+            low = level;
+        } else {
+            high = level;
+            if level == 0.0 {
+                break;
+            }
+        }
+        level = if best.is_none() { 0.0 } else { (low + high) * 0.5 };
+    }
+    best.ok_or(FfError::SizeUnreachable {
+        max_bytes: limit,
+        smallest_bytes: least.0,
+        width: 0,
+        height: 0,
+        quality: Some(least.1.q),
+        dpi: Some(least.1.dpi.round() as u32),
+    })
+}
+
+/// Pages that became pictures must still look like the ones they replace.
+fn verify_rebuilt(a: &[u8], b: &[u8], cancelled: &dyn Fn() -> bool) -> Result<()> {
+    let lib = Pdfium::get()?;
+    let (a, b) = (lib.open(a.to_vec(), None)?, lib.open(b.to_vec(), None)?);
+    if a.pages != b.pages {
+        return Err(FfError::verify("the page count changed"));
+    }
+    for p in 0..a.pages {
+        check(cancelled)?;
+        let (w, h) = a.size(p)?;
+        let dpi = 72.0 * (256.0 / w.max(h)).min(1.0);
+        let (left, right) = (a.render(p, dpi)?, b.render(p, dpi)?);
+        let diff: u64 = left.iter().zip(right.iter()).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        if left.dimensions() != right.dimensions() || diff > left.len() as u64 * 24 {
+            return Err(FfError::verify(format!(
+                "page {} changed substantially during reconstruction",
+                p + 1
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Page count and the extractable text of every page must match the source.
@@ -730,7 +977,7 @@ pub fn grayscale(doc: &mut Doc) -> Result<()> {
                 continue;
             };
             let mut d: Dictionary = s.dict.clone();
-            for k in ["Filter", "DecodeParms", "Length"] {
+            for k in ["Filter", "DecodeParms", "Decode", "Length"] {
                 d.remove(k.as_bytes());
             }
             d.set("ColorSpace", name("DeviceGray"));
@@ -773,6 +1020,7 @@ mod tests {
             bytes: vec![0; n as usize],
             used: l,
             small_print: false,
+            converted: false,
         }
     }
 

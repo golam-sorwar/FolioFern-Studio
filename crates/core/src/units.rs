@@ -49,5 +49,6 @@ mod tests {
         assert_eq!(byte_limit(1.5, "GB", false), Some(1_500_000_000));
         assert_eq!(byte_limit(2.0, "GiB", true), Some(2_147_483_647));
         assert_eq!(byte_limit(1.0, "TB", false), None);
+        assert_eq!(byte_limit(1.0, "GB", false), Some(1_000_000_000));
     }
 }

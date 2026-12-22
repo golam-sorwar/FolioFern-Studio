@@ -226,6 +226,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [html5ever](https://github.com/servo/html5ever) | 0.40.1 | MIT OR Apache-2.0 |
 | [http](https://github.com/hyperium/http) | 1.6.0 | MIT OR Apache-2.0 |
 | [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | MIT OR Apache-2.0 |
+| [hypher](https://github.com/typst/hypher) | 0.1.8 | MIT OR Apache-2.0 |
 | [ico](https://github.com/mdsteele/rust-ico) | 0.6.0 | MIT |
 | [icu_collections](https://github.com/unicode-org/icu4x) | 2.4.0 | Unicode-3.0 |
 | [icu_locale_core](https://github.com/unicode-org/icu4x) | 2.4.0 | Unicode-3.0 |
@@ -261,6 +262,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [keyboard-types](https://github.com/rust-windowing/keyboard-types) | 0.8.3 | MIT OR Apache-2.0 |
 | [kurbo](https://github.com/linebender/kurbo) | 0.13.2 | Apache-2.0 OR MIT |
 | [lazy_static](https://github.com/rust-lang-nursery/lazy-static.rs) | 1.5.1 | MIT OR Apache-2.0 |
+| [Leptonica](https://github.com/DanBloomberg/leptonica) | 1.85.0 | BSD-2-Clause |
 | libappindicator | 0.10.0 | Apache-2.0 OR MIT |
 | libappindicator-sys | 0.10.0 | Apache-2.0 OR MIT |
 | [libc](https://github.com/rust-lang/libc) | 0.2.192 | MIT OR Apache-2.0 |
@@ -480,6 +482,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [tempfile](https://github.com/Stebalien/tempfile) | 3.27.0 | MIT OR Apache-2.0 |
 | [tendril](https://github.com/servo/html5ever) | 0.5.1 | MIT OR Apache-2.0 |
 | [termcolor](https://github.com/BurntSushi/termcolor) | 1.4.1 | Unlicense OR MIT |
+| [Tesseract](https://github.com/tesseract-ocr/tesseract) | 5.5.1 | Apache-2.0 |
 | [thiserror](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
 | [tiff](https://github.com/image-rs/image-tiff) | 0.11.3 | MIT |
 | [time](https://github.com/time-rs/time) | 0.3.55 | MIT OR Apache-2.0 |
@@ -599,10 +602,12 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 
 ## Notes
 
+- Leptonica: Part of Tesseract. The full text ships as engines/LICENSE-leptonica.
 - Liberation Fonts: Embedded in documents when text is added.
 - libheif: Linked dynamically and only on Linux. It can be replaced by the user. HEVC may be covered by patents in some countries.
 - Noto Sans Bengali: Embedded in documents when Bengali text is added.
 - PDFium: The full text ships as engines/LICENSE-pdfium.
+- Tesseract: Built without changes. The full text ships as engines/LICENSE-tesseract, also for its English and orientation models.
 - U²-Net portable model: Trained by the U²-Net authors. Unmodified.
 
 ## Licence texts
@@ -2167,7 +2172,7 @@ Apache License
    limitations under the License.
 ~~~
 
-### anyhow 1.0.105, constant_time_eq 0.6.2, dtoa 1.0.11, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.12, inventory 0.3.27, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde-untagged 0.1.9, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8parse 0.2.2
+### anyhow 1.0.105, constant_time_eq 0.6.2, dtoa 1.0.11, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.12, hypher 0.1.8, inventory 0.3.27, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde-untagged 0.1.9, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8parse 0.2.2
 
 ~~~text
 Apache License
@@ -9618,7 +9623,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-### half 2.7.1, ident_case 1.0.1, simdutf8 0.1.5, subsetter 0.2.6
+### half 2.7.1, hypher 0.1.8, ident_case 1.0.1, simdutf8 0.1.5, subsetter 0.2.6
 
 ~~~text
 MIT License

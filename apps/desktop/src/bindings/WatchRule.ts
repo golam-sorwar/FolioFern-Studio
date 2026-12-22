@@ -9,6 +9,10 @@ export type WatchRule = {
  */
 id: string, name: string, recipe: string, enabled: boolean, 
 /**
+ * Also looks in folders inside the folder.
+ */
+recursive: boolean, 
+/**
  * Folder grants when saving; display names when listing.
  */
 source: string, target: string, };

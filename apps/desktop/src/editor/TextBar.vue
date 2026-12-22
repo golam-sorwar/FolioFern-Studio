@@ -130,7 +130,10 @@ const colour = (e: Event) => props.control.set({ colour: (e.target as HTMLInputE
   width: 150px;
 }
 .size {
-  width: 62px;
+  width: 58px;
+}
+.size :deep(input) {
+  padding-inline: 8px;
 }
 .other {
   width: 150px;

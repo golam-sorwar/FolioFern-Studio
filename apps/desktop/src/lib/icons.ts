@@ -1,5 +1,7 @@
 /** One drawn icon family: 24 px grid, 1.6 px round strokes. */
 export const icons = {
+  video: 'M3 5h12v14H3zM15 10l6-4v12l-6-4z',
+  audio: 'M9 17V6l11-3v12M9 17a3 3 0 1 1-3-3h3M20 15a3 3 0 1 1-3-3h3',
   home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z',
   apps: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM16.5 13.8v5.4M13.8 16.5h5.4',
   batch: 'M4 7.5h11M4 12h11M4 16.5h7M18 6.5v6M15.5 10l2.5 2.5 2.5-2.5M14.5 17l1.7 1.7 3.8-3.7',
@@ -106,6 +108,16 @@ export const icons = {
   cursor: 'M6 4.500l12 7-5.300 1.300L10 18z',
   raised: 'M5 8l8 11M13 8 5 19M15.500 6.200a1.900 1.900 0 1 1 3.500 1L15.500 11h4',
   lowered: 'M5 5l8 11M13 5 5 16M15.500 15.200a1.900 1.900 0 1 1 3.500 1L15.500 20h4',
+  'edge-left': 'M5 4.500v15M8 7.500h11v3.500H8zM8 14h6.500v3.500H8z',
+  'edge-centre': 'M12 4.500v3M12 11v3M12 17.500v2M6 7.500h12V11H6zM8.500 14h7v3.500h-7z',
+  'edge-right': 'M19 4.500v15M5 7.500h11v3.500H5zM9.500 14H16v3.500H9.500z',
+  'edge-top': 'M4.500 5h15M7.500 8H11v11H7.500zM14 8h3.500v6.500H14z',
+  'edge-middle': 'M4.500 12h3M11 12h3M17.500 12h2M7.500 6H11v12H7.500zM14 8.500h3.500v7H14z',
+  'edge-bottom': 'M4.500 19h15M7.500 5H11v11H7.500zM14 9.500h3.500V16H14z',
+  'spread-x': 'M4.500 5v14M19.500 5v14M9.800 8h4.400v8H9.800z',
+  'spread-y': 'M5 4.500h14M5 19.500h14M8 9.800h8v4.400H8z',
+  group: 'M5 5h3M5 5v3M19 5h-3M19 5v3M5 19h3M5 19v-3M19 19h-3M19 19v-3M8.500 8.500h5v4.500h-5zM11 11h4.500v4.500H11z',
+  ruler: 'M4 9h16v6.500H4zM7 9v2.500M10 9v3.500M13 9v2.500M16 9v3.500',
   brush: 'M5 5.500h12v4H5zM17 7.500h2.500V12H11v2.500M9.800 14.500h2.400v5H9.800z',
 } as const;
 export type IconName = keyof typeof icons;

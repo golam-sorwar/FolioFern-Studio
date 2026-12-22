@@ -1,7 +1,8 @@
 //! Messages between the broker and its workers. Everything travels over standard input and
 //! output, so file names and passwords never appear on a command line.
 use crate::{
-    FfError, Inspection, Operation, OutputFacts, PageContent, PageDifference, SearchHit, Secret, TextDraft, Warning,
+    AddedModel, FfError, Inspection, InstalledModel, LanguageGuess, Languages, OcrPage, OcrProfile, Operation,
+    OutputFacts, PageContent, PageDifference, Replacement, SearchHit, Secret, TextDraft, Tier, Warning,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -98,6 +99,21 @@ pub enum Ask {
         /// Shows the page with the paragraph being typed.
         #[serde(default)]
         draft: bool,
+        /// Shows the page as it was when the document was opened.
+        #[serde(default)]
+        before: bool,
+    },
+    /// Writes a page as a picture that recognition can read.
+    Picture {
+        id: String,
+        page: usize,
+        to: PathBuf,
+    },
+    /// Describes several paragraphs as one text.
+    Linked {
+        id: String,
+        page: usize,
+        blocks: Vec<usize>,
     },
     /// Lays out a paragraph that is still being typed, on a copy of its page. None forgets the copy.
     Draft {
@@ -109,6 +125,11 @@ pub enum Ask {
         text: String,
         case: bool,
         whole: bool,
+    },
+    /// Tries a find and replace on a copy and tells what would happen to each match.
+    Replacements {
+        id: String,
+        op: Operation,
     },
     /// Renders image steps on a reduced copy.
     Preview {
@@ -129,12 +150,66 @@ pub enum Ask {
     },
     /// Names of the fonts that text can be set in.
     Fonts,
+    /// Names in a font file, if it can be used.
+    FontFile {
+        input: Input,
+    },
     Compare {
         left: Input,
         right: Input,
+        #[serde(default)]
+        options: crate::CompareOptions,
+    },
+    /// Facts that are only read when somebody asks.
+    Details {
+        id: String,
+        what: crate::DetailKind,
+    },
+    /// The files splitting would make.
+    SplitPlan {
+        input: Input,
+        rule: crate::SplitBy,
     },
     Check {
         input: Input,
+    },
+    /// Tables as they would be written.
+    Tables {
+        input: Input,
+        options: crate::TableOptions,
+    },
+    /// Compares a finished file with what was asked for.
+    Verify {
+        input: Input,
+        needs: crate::ready::Needs,
+        /// Quality it was saved with, which can't be read from the file.
+        quality: Option<u8>,
+    },
+    /// The known recognition models and those on this computer.
+    Languages,
+    /// Checks, tries and keeps model files, or the model files of folders.
+    AddModels {
+        paths: Vec<PathBuf>,
+    },
+    RemoveModel {
+        id: String,
+        tier: Tier,
+    },
+    CheckModels,
+    /// Words of one page or picture, for review.
+    Recognise {
+        input: Input,
+        page: usize,
+        languages: Vec<String>,
+        profile: OcrProfile,
+        detect: bool,
+        turn: Option<u16>,
+    },
+    GuessLanguage {
+        input: Input,
+        page: usize,
+        /// Languages to try first.
+        prefer: Vec<String>,
     },
     /// Writes the current state to a private file.
     Save {
@@ -153,12 +228,25 @@ pub enum Answer {
         warnings: Vec<Warning>,
     },
     Page(PageContent),
+    /// Dots per inch of the picture that was written.
+    Resolution(f32),
+    Block(crate::TextBlock),
     Draft(TextDraft),
+    Replacements(Vec<Replacement>),
     Hits(Vec<SearchHit>),
     Corners(Option<Vec<crate::Point>>),
     Names(Vec<String>),
     Differences(Vec<PageDifference>),
+    Details(Box<crate::PdfDetails>),
+    Parts(Vec<crate::SplitPart>),
     Checked(crate::DocumentCheck),
+    Tables(Vec<crate::FoundTable>),
+    Verdicts(Vec<crate::ready::Verdict>),
+    Languages(Languages),
+    Added(Vec<AddedModel>),
+    Models(Vec<InstalledModel>),
+    Recognised(OcrPage),
+    Guess(LanguageGuess),
     /// RGBA pixels follow. `full` is the true result size for previews.
     Pixels {
         width: u32,

@@ -9,4 +9,8 @@ export type Session = { session: string, name: string, bytes: number, info: Insp
 /**
  * Increases with every edit, undo and redo; views use it to drop stale tiles.
  */
-version: number, undo: string | null, redo: string | null, dirty: boolean, warnings: Array<Warning>, };
+version: number, undo: string | null, redo: string | null, dirty: boolean, 
+/**
+ * Every page still stands where it was when the document was opened.
+ */
+samePages: boolean, warnings: Array<Warning>, };

@@ -16,7 +16,7 @@ const props = withDefaults(
   }>(),
   { ratio: 0, min: 4 },
 );
-const emit = defineEmits<{ change: [Area]; done: []; pick: [] }>();
+const emit = defineEmits<{ change: [Area, string, boolean]; done: []; pick: [] }>();
 const spots = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
 type Spot = (typeof spots)[number] | 'move';
 function apply(a: Area, spot: Spot, dx: number, dy: number): Area {
@@ -64,7 +64,8 @@ function start(e: PointerEvent, spot: Spot) {
     y = e.clientY;
   el.focus({ preventScroll: true });
   el.setPointerCapture(e.pointerId);
-  const move = (m: PointerEvent) => emit('change', apply(a, spot, (m.clientX - x) / props.zoom, (m.clientY - y) / props.zoom));
+  const move = (m: PointerEvent) =>
+    emit('change', apply(a, spot, (m.clientX - x) / props.zoom, (m.clientY - y) / props.zoom), spot, !m.altKey);
   const up = () => {
     el.removeEventListener('pointermove', move);
     el.removeEventListener('pointerup', up);
@@ -81,7 +82,7 @@ function key(e: KeyboardEvent, spot: Spot) {
   e.preventDefault();
   e.stopPropagation();
   const n = e.shiftKey ? 10 : 1;
-  emit('change', apply(props.area, spot, d[0]! * n, d[1]! * n));
+  emit('change', apply(props.area, spot, d[0]! * n, d[1]! * n), spot, false);
   emit('done');
 }
 const names: Record<string, string> = { n: 'top', s: 'bottom', e: 'right', w: 'left' };

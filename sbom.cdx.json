@@ -2432,6 +2432,17 @@
   },
   {
    "type": "library",
+   "name": "hypher",
+   "version": "0.1.8",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/hypher@0.1.8"
+  },
+  {
+   "type": "library",
    "name": "ico",
    "version": "0.6.0",
    "licenses": [
@@ -2814,6 +2825,16 @@
     }
    ],
    "purl": "pkg:cargo/lazy_static@1.5.1"
+  },
+  {
+   "type": "file",
+   "name": "Leptonica",
+   "version": "1.85.0",
+   "licenses": [
+    {
+     "expression": "BSD-2-Clause"
+    }
+   ]
   },
   {
    "type": "library",
@@ -5219,6 +5240,16 @@
     }
    ],
    "purl": "pkg:cargo/termcolor@1.4.1"
+  },
+  {
+   "type": "file",
+   "name": "Tesseract",
+   "version": "5.5.1",
+   "licenses": [
+    {
+     "expression": "Apache-2.0"
+    }
+   ]
   },
   {
    "type": "library",

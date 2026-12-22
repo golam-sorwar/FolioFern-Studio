@@ -1,7 +1,7 @@
 //! Starts workers with a clean environment and platform limits, and ends whole process trees.
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
 
@@ -15,7 +15,20 @@ pub struct Worker {
 #[cfg(target_os = "macos")]
 const PROFILE: &str = "(version 1)(allow default)(deny network*)(allow network* (local unix-socket))";
 
-pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
+/// The worker program and the folder it finds recognition models in.
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub exe: PathBuf,
+    pub languages: Option<PathBuf>,
+}
+impl From<PathBuf> for Program {
+    fn from(exe: PathBuf) -> Self {
+        Self { exe, languages: None }
+    }
+}
+
+pub fn start(program: &Program, mode: &str, scratch: &Path) -> io::Result<Worker> {
+    let exe = &program.exe;
     #[cfg(target_os = "macos")]
     let mut c = {
         let mut c = Command::new("/usr/bin/sandbox-exec");
@@ -36,6 +49,13 @@ pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
         .env("HOME", scratch)
         .env("LANG", "C.UTF-8")
         .env("FF_FONTS", own_fonts());
+    if let Some(l) = &program.languages {
+        c.env("FF_LANGUAGES", l);
+    }
+    // Where somebody keeps the settings of their scanners.
+    if let Some(d) = std::env::var_os("SANE_CONFIG_DIR").filter(|_| mode == "scan") {
+        c.env("SANE_CONFIG_DIR", d);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -56,6 +76,9 @@ pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
     })
 }
 
+/// Fonts the person added to the application, for every worker started from now on.
+pub static ADDED_FONTS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 /// The person's own font folders, which a worker's private home would hide.
 fn own_fonts() -> std::ffi::OsString {
     let under =
@@ -67,7 +90,8 @@ fn own_fonts() -> std::ffi::OsString {
     } else {
         vec![under("HOME", &[".fonts"]), under("HOME", &[".local", "share", "fonts"])]
     };
-    std::env::join_paths(dirs.into_iter().flatten().filter(|d| d.is_dir())).unwrap_or_default()
+    let dirs = dirs.into_iter().chain([ADDED_FONTS.get().cloned()]);
+    std::env::join_paths(dirs.flatten().filter(|d| d.is_dir())).unwrap_or_default()
 }
 
 impl Worker {

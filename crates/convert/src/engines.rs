@@ -11,7 +11,7 @@ fn beside(names: &[&str]) -> Vec<PathBuf> {
     else {
         return vec![];
     };
-    ["engines", "../Resources/engines", "../lib/FolioFern Studio/engines"]
+    ["", "engines", "../Resources/engines", "../lib/FolioFern Studio/engines"]
         .iter()
         .flat_map(|d| names.iter().map(|n| dir.join(d).join(n)).collect::<Vec<_>>())
         .collect()
@@ -37,30 +37,70 @@ pub fn office() -> Option<PathBuf> {
         ],
     )
 }
+const SYSTEM: [&str; 4] = [
+    "/usr/bin/tesseract",
+    "/opt/homebrew/bin/tesseract",
+    "/usr/local/bin/tesseract",
+    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+];
 pub fn tesseract() -> Option<PathBuf> {
+    // Installers put their own small build beside the application. See scripts/tesseract.mjs.
+    pick(&["folio-tesseract", "folio-tesseract.exe"], &SYSTEM)
+}
+/// Writes a picture for the recognition engine in the one format every build of it reads.
+pub fn page(img: &image::GrayImage, dir: &Path) -> Result<PathBuf> {
+    let f = dir.join("page.pgm");
+    let head = format!("P5\n{} {}\n255\n", img.width(), img.height());
+    std::fs::write(&f, [head.as_bytes(), img.as_raw()].concat())?;
+    Ok(f)
+}
+/// The scanning program that comes with SANE.
+pub fn scanimage() -> Option<PathBuf> {
     pick(
-        &["tesseract/tesseract", "tesseract/tesseract.exe"],
+        &[],
         &[
-            "/usr/bin/tesseract",
-            "/opt/homebrew/bin/tesseract",
-            "/usr/local/bin/tesseract",
-            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            "/usr/bin/scanimage",
+            "/opt/homebrew/bin/scanimage",
+            "/usr/local/bin/scanimage",
         ],
     )
 }
-pub fn ocr_languages() -> Vec<String> {
-    let Some(t) = tesseract() else { return vec![] };
-    let Ok(o) = Command::new(t).arg("--list-langs").stdin(Stdio::null()).output() else {
-        return vec![];
-    };
+/// First line of an engine's answer that satisfies a test; it may use either output.
+fn line(exe: &Path, arg: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let o = Command::new(exe).arg(arg).stdin(Stdio::null()).output().ok()?;
     let all = [o.stdout, o.stderr].concat();
-    String::from_utf8_lossy(&all)
-        .lines()
-        .skip(1)
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "osd" && !l.contains(' '))
-        .map(str::to_owned)
-        .collect()
+    let r = String::from_utf8_lossy(&all).lines().find_map(f);
+    r
+}
+pub fn tesseract_version() -> Option<String> {
+    line(&tesseract()?, "--version", |l| {
+        l.strip_prefix("tesseract ")
+            .map(|v| v.trim().trim_start_matches('v').to_owned())
+    })
+}
+/// Folders with the models of the installer and of the system's recognition engine.
+pub fn tessdata() -> Vec<PathBuf> {
+    let own = beside(&["tessdata"]).into_iter().find(|d| d.is_dir());
+    // Only the system's engine knows where the system keeps its models.
+    let other = pick(&[], &SYSTEM);
+    let told = other
+        .as_deref()
+        .and_then(|t| line(t, "--list-langs", |l| l.split('"').nth(1).map(str::to_owned)))
+        .map(PathBuf::from);
+    let near = other.as_deref().and_then(|t| t.parent().map(|d| d.join("tessdata")));
+    let usual = [
+        "/usr/share/tesseract-ocr/5/tessdata",
+        "/usr/share/tesseract-ocr/4.00/tessdata",
+        "/usr/share/tessdata",
+        "/opt/homebrew/share/tessdata",
+        "/usr/local/share/tessdata",
+    ];
+    let system = told
+        .into_iter()
+        .chain(near)
+        .chain(usual.map(PathBuf::from))
+        .find(|d| d.is_dir());
+    own.into_iter().chain(system).collect()
 }
 
 /// The independent PDF/A validator, where one is installed.
@@ -119,22 +159,38 @@ pub fn model(file: &str) -> Option<PathBuf> {
 
 /// Runs a helper with a clean environment, a time limit and no inherited input.
 pub fn run(program: &Path, args: &[&std::ffi::OsStr], scratch: &Path, limit: Duration) -> Result<Vec<u8>> {
+    let r = ask(program, args, scratch, limit)?;
+    if !r.ok {
+        return Err(FfError::damaged("the converter could not read this file"));
+    }
+    Ok(r.out)
+}
+/// What a helper answered, and what it said about it.
+pub struct Reply {
+    pub ok: bool,
+    pub out: Vec<u8>,
+    pub notes: String,
+}
+/// The same as [`run`], for callers that need the remarks of the helper too.
+pub fn ask(program: &Path, args: &[&std::ffi::OsStr], scratch: &Path, limit: Duration) -> Result<Reply> {
     let fail = |d: &str| FfError::damaged(d.to_owned());
     let out = std::fs::File::create(scratch.join("helper.out"))?;
+    let notes = std::fs::File::create(scratch.join("helper.err"))?;
     let mut c = Command::new(program);
     c.args(args)
         .env_clear()
         .current_dir(scratch)
         .stdin(Stdio::null())
         .stdout(out)
-        .stderr(Stdio::null());
+        .stderr(notes);
     // A dead proxy keeps helpers that honour it off the network.
     c.env("HOME", scratch)
         .env("TMPDIR", scratch)
         .env("LANG", "C.UTF-8")
         .env("http_proxy", "http://127.0.0.1:9")
         .env("https_proxy", "http://127.0.0.1:9")
-        .env("OMP_THREAD_LIMIT", "2");
+        // Its threads wait for each other by spinning, which costs far more than it gains on a busy computer.
+        .env("OMP_THREAD_LIMIT", "1");
     #[cfg(windows)]
     for k in ["SystemRoot", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
         c.env(k, std::env::var_os(k).unwrap_or_default());
@@ -157,8 +213,9 @@ pub fn run(program: &Path, args: &[&std::ffi::OsStr], scratch: &Path, limit: Dur
         }
         std::thread::sleep(Duration::from_millis(30));
     };
-    if !status.success() {
-        return Err(fail("the converter could not read this file"));
-    }
-    Ok(std::fs::read(scratch.join("helper.out"))?)
+    Ok(Reply {
+        ok: status.success(),
+        out: std::fs::read(scratch.join("helper.out"))?,
+        notes: String::from_utf8_lossy(&std::fs::read(scratch.join("helper.err"))?).into_owned(),
+    })
 }

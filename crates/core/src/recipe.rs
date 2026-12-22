@@ -1,5 +1,8 @@
 //! Versioned declarative recipes.
-use crate::{FfError, Kind, Operation, Result};
+use crate::{
+    ready::{Needs, NeedsPlan, Source},
+    FfError, Kind, OcrFormat, Operation, Result,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,6 +34,10 @@ pub struct Recipe {
     pub input: Kind,
     pub steps: Vec<Operation>,
     pub output: RecipeOutput,
+    /// Requirements the steps were made from. They are checked on every result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub needs: Option<Needs>,
 }
 
 const TOKENS: [&str; 9] = ["stem", "ext", "n", "page", "width", "height", "part", "date", "time"];
@@ -90,6 +97,61 @@ pub fn validate_steps(input: Kind, steps: &[Operation]) -> Result<Kind> {
     Ok(kind)
 }
 
+/// Ending of the results and whether there may be several from one file.
+pub fn result_ending(name: &str, steps: &[Operation]) -> (String, bool) {
+    use Operation::*;
+    let own = name.rsplit_once('.').map_or("", |n| n.1).to_lowercase();
+    let mut end = match own.as_str() {
+        "jpeg" | "jfif" => "jpg".to_owned(),
+        // These are read but not written.
+        "heic" | "heif" | "svg" => "png".into(),
+        _ => own,
+    };
+    let mut many = false;
+    for s in steps {
+        end = match s {
+            Encode { format, .. } => format.ext().into(),
+            RenderPages { format, pages, .. } => {
+                many |= pages.trim().parse::<usize>().is_err();
+                format.ext().into()
+            }
+            ExtractImages {} => {
+                many = true;
+                "…".into()
+            }
+            PdfToText {} => "txt".into(),
+            PdfToMarkdown { .. } | KeySentences { .. } => "md".into(),
+            PdfToHtml { .. } => "html".into(),
+            PdfToDocx { .. } => "docx".into(),
+            PdfToXlsx { .. } => "xlsx".into(),
+            PdfToPptx { .. } => "pptx".into(),
+            PdfToCsv { .. } => {
+                many = true;
+                "csv".into()
+            }
+            OcrData { format, .. } => match format {
+                OcrFormat::Text => "txt".into(),
+                OcrFormat::Hocr => "hocr".into(),
+                OcrFormat::Tsv => "tsv".into(),
+                OcrFormat::Json => "json".into(),
+                OcrFormat::Markdown => "md".into(),
+                OcrFormat::Html => "html".into(),
+                OcrFormat::Docx => "docx".into(),
+            },
+            FormData { format } => format!("{format:?}").to_lowercase(),
+            s => {
+                many |= matches!(s, Split { .. } | FillFromData { .. });
+                if s.kinds().1 == Kind::Pdf {
+                    "pdf".into()
+                } else {
+                    end
+                }
+            }
+        };
+    }
+    (end, many)
+}
+
 impl Recipe {
     pub fn parse(json: &str) -> Result<Self> {
         if json.len() > 1 << 20 {
@@ -98,6 +160,18 @@ impl Recipe {
         let r: Self = serde_json::from_str(json).map_err(|e| FfError::invalid(format!("recipe: {e}")))?;
         r.validate()?;
         Ok(r)
+    }
+    /// What to do with these files. Requirements lead to steps that suit the number and shape of the files.
+    pub fn plan(&self, sources: &[Source]) -> Result<NeedsPlan> {
+        match &self.needs {
+            Some(n) => n.agreed(sources),
+            None => Ok(NeedsPlan {
+                clashes: vec![],
+                steps: self.steps.clone(),
+                exceptions: vec![],
+                combine: false,
+            }),
+        }
     }
     pub fn validate(&self) -> Result<()> {
         if self.version != 1 {
@@ -109,7 +183,18 @@ impl Recipe {
         if self.steps.iter().any(Operation::holds_secret) {
             return Err(FfError::invalid("recipes cannot store passwords"));
         }
+        // Corrected words are the text of one document, so they never go into a file made to be shared.
+        if self
+            .steps
+            .iter()
+            .any(|o| matches!(o, Operation::Ocr { reviewed, .. } if !reviewed.is_empty()))
+        {
+            return Err(FfError::invalid("recipes cannot store the text of a document"));
+        }
         validate_pattern(&self.output.name)?;
+        if let Some(n) = &self.needs {
+            n.agreed(&[])?;
+        }
         validate_steps(self.input, &self.steps).map(|_| ())
     }
 }
@@ -128,6 +213,19 @@ mod tests {
         let r = Recipe::parse(SPEC).unwrap();
         assert_eq!(r.steps.len(), 4);
         assert_eq!(Recipe::parse(&serde_json::to_string(&r).unwrap()).unwrap(), r);
+    }
+    #[test]
+    fn a_recipe_never_holds_the_words_of_a_document() {
+        let with = |extra: &str| {
+            Recipe::parse(&format!(
+                r#"{{"version":1,"input":"pdf","steps":[{{"op":"ocr","languages":["eng"],"mode":"missing"{extra}}}],
+                "output":{{"name":"{{stem}}.pdf","conflict":"number"}}}}"#
+            ))
+        };
+        // As written before profiles, directions and page lists existed.
+        assert!(with("").is_ok());
+        assert!(with(r#","profile":"fast","detect":true,"pages":[{"pages":"2","languages":["ben"]}]"#).is_ok());
+        assert!(with(r#","reviewed":[{"page":0,"words":[]}]"#).is_err());
     }
     #[test]
     fn rejects_unsafe() {

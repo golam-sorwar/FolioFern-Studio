@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, reactive, ref, useTemplateRef, watch } from 'vue';
-import type { OutlineItem } from '@/bindings/OutlineItem';
+import type { Area } from '@/bindings/Area';
 import AppIcon from '@/components/AppIcon.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import TileSurface from '@/components/TileSurface.vue';
+import BookmarkPanel from '@/editor/BookmarkPanel.vue';
 import PageView from '@/editor/PageView.vue';
 import PagesGrid from '@/editor/PagesGrid.vue';
 import PdfInspector from '@/editor/PdfInspector.vue';
 import PresentView from '@/editor/PresentView.vue';
+import PrintDialog from '@/editor/PrintDialog.vue';
+import { editors } from '@/lib/carry';
 import { createEditor, duplicate, editorKey } from '@/lib/editor';
 import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
-import { pageList, printPages } from '@/lib/print';
 import { hint, typing, useShortcuts, useVisible } from '@/lib/shortcuts';
-import { report, unsaved, type Tab } from '@/lib/store';
+import { notify, unsaved, type Tab } from '@/lib/store';
 import type { Mode } from '@/lib/tools';
 const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
 const modes: { id: Mode; label: string; icon: IconName }[] = [
@@ -27,6 +29,7 @@ const modes: { id: Mode; label: string; icon: IconName }[] = [
 ];
 const ed = createEditor(props.tab, modes.find((m) => m.id === props.tab.mode)?.id ?? 'view');
 provide(editorKey, ed);
+editors.set(props.tab.id, ed);
 unsaved.set(props.tab.id, () => ed.pending.value);
 const visible = useVisible(),
   root = useTemplateRef<HTMLElement>('root'),
@@ -117,6 +120,41 @@ function setZoom(z: number) {
     r.scrollTop = tops.value[i]! + k * next - r.clientHeight / 2;
   });
 }
+/** Fills the window with a part of a page. */
+ed.zoomTo = (page: number, a: Area) => {
+  const r = root.value,
+    p = pages.value[page];
+  if (!r || !p) return;
+  fitted.value = null;
+  zoom.value = Math.min(8, Math.max(0.1, Math.min((view.w - 24) / a.w, (view.h - 24) / a.h)));
+  void nextTick(() => {
+    const wide = Math.max(view.w, widest.value * zoom.value + 40),
+      left = wide / 2 + (places.value[page]?.shift ?? 0) - (p.width / 2) * zoom.value;
+    r.scrollTo({
+      top: tops.value[page]! + (a.y + a.h / 2) * zoom.value - view.h / 2,
+      left: left + (a.x + a.w / 2) * zoom.value - view.w / 2,
+    });
+  });
+};
+/** Goes to a page by its label or its position. */
+const jump = ref<string | null>(null),
+  label = (i: number) => pages.value[i]?.label ?? String(i + 1),
+  labelled = computed(() => pages.value.some((p, i) => p.label && p.label !== String(i + 1)));
+function leap() {
+  const t = jump.value?.trim().toLowerCase();
+  jump.value = null;
+  if (!t) return;
+  const named = pages.value.findIndex((p) => p.label?.toLowerCase() === t),
+    n = /^\d+$/.test(t) ? Number(t) - 1 : -1,
+    to = named >= 0 ? named : n;
+  if (pages.value[to]) goTo(to);
+  else
+    notify(
+      'There is no such page',
+      labelled.value ? 'Type a page label or a number.' : `Type a number from 1 to ${pages.value.length}.`,
+      'error',
+    );
+}
 function fit(how: 'width' | 'page') {
   fitted.value = how;
   const p = pages.value[ed.current.value];
@@ -151,6 +189,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   ed.open.value = false;
+  editors.delete(props.tab.id);
 });
 onUnmounted(() => {
   size?.disconnect();
@@ -166,28 +205,6 @@ function copy(e: ClipboardEvent) {
 // Rail
 const railOpen = ref(true),
   side = ref<'pages' | 'outline'>('pages');
-const flat = (o: OutlineItem[], depth = 0): { item: OutlineItem; depth: number }[] =>
-  o.flatMap((item) => [{ item, depth }, ...flat(item.children, depth + 1)]);
-const outline = computed(() => flat(ed.info.value.outline)),
-  naming = ref('');
-const plainOutline = () => JSON.parse(JSON.stringify(ed.info.value.outline)) as OutlineItem[];
-async function bookmark() {
-  const t = naming.value.trim();
-  if (!t) return;
-  if (await ed.edit({ op: 'set-outline', items: [...plainOutline(), { title: t, page: ed.current.value, children: [] }] }))
-    naming.value = '';
-}
-function unmark(at: number) {
-  let n = -1;
-  const cut = (l: OutlineItem[]): OutlineItem[] =>
-    l.flatMap((o) => {
-      n++;
-      const gone = n === at,
-        children = cut(o.children);
-      return gone ? children : [{ ...o, children }];
-    });
-  void ed.edit({ op: 'set-outline', items: cut(plainOutline()) });
-}
 watch(ed.current, (i) => {
   const el = rail.value?.children[i] as HTMLElement | undefined;
   el?.scrollIntoView({ block: 'nearest' });
@@ -240,30 +257,7 @@ function closeSearch() {
 }
 
 // Printing and saving
-const printing = ref(false),
-  range = ref('all'),
-  printed = ref(-1),
-  list = computed(() => pageList(range.value, pages.value.length));
-async function print() {
-  const l = list.value;
-  if (!l) return;
-  printed.value = 0;
-  try {
-    if (!(await ed.settle())) {
-      printing.value = false;
-      return;
-    }
-    await printPages(ed.id, pages.value, l, props.tab.title, (n) => {
-      printed.value = n;
-      return printing.value;
-    });
-    printing.value = false;
-  } catch (e) {
-    report(e);
-  } finally {
-    printed.value = -1;
-  }
-}
+const printing = ref(false);
 async function present() {
   if (await ed.settle()) presenting.value = true;
 }
@@ -284,6 +278,7 @@ async function save() {
 }
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
+    ed.zooming.value = false;
     ed.draft.value = ed.selection.value = ed.picked.value = ed.things.value = null;
   }
   if (ed.things.value && !typing(e.target) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
@@ -377,6 +372,21 @@ useShortcuts({
       >
         <AppIcon name="redo" />
       </button>
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Compare with the original"
+        :aria-pressed="ed.comparing.value !== null"
+        :disabled="!props.tab.session.undo || !props.tab.session.samePages"
+        :title="
+          props.tab.session.samePages
+            ? 'Compare with the original'
+            : 'Pages were moved, added or removed, so they can’t be laid over the original'
+        "
+        @click="ed.comparing.value = ed.comparing.value === null ? 0.5 : null"
+      >
+        <AppIcon name="compare" />
+      </button>
       <button type="button" class="icon-btn" aria-label="Print" :title="hint('print')" @click="printing = true">
         <AppIcon name="print" />
       </button>
@@ -441,34 +451,7 @@ useShortcuts({
           ><span class="num">{{ p.label ?? i + 1 }}</span>
         </button>
       </div>
-      <div v-show="side === 'outline'" class="outline scroll">
-        <p v-if="!outline.length" class="muted">No bookmarks yet.</p>
-        <div v-for="(o, i) in outline" :key="i" class="mark" :style="{ paddingLeft: `${o.depth * 14}px` }">
-          <button
-            type="button"
-            class="grow clip"
-            :title="o.item.title"
-            :disabled="o.item.page === null"
-            @click="o.item.page !== null && goTo(o.item.page)"
-          >
-            {{ o.item.title }}</button><button
-            type="button"
-            class="icon-btn"
-            :aria-label="`Remove bookmark ${o.item.title}`"
-            @click="unmark(i)"
-          >
-            <AppIcon name="close" :size="14" />
-          </button>
-        </div>
-        <form class="stack" @submit.prevent="bookmark">
-          <input
-            v-model="naming"
-            class="input"
-            :placeholder="`Name for page ${ed.current.value + 1}`"
-            aria-label="New bookmark name"
-          /><button type="submit" class="btn" :disabled="!naming.trim() || ed.busy.value">Add bookmark</button>
-        </form>
-      </div>
+      <BookmarkPanel v-if="side === 'outline'" />
     </nav>
     <div class="centre">
       <PagesGrid v-if="ed.mode.value === 'pages'" />
@@ -524,14 +507,35 @@ useShortcuts({
       </div>
     </div>
     <PdfInspector />
-    <div class="status num" role="status">
-      <span>Page {{ ed.current.value + 1 }} of {{ pages.length }}</span
+    <div class="status num">
+      <form class="jump" @submit.prevent="leap">
+        <label
+          >Page
+          <input
+            :value="jump ?? label(ed.current.value)"
+            aria-label="Go to page"
+            autocomplete="off"
+            :size="Math.max(3, label(ed.current.value).length)"
+            @focus="($event.target as HTMLInputElement).select()"
+            @input="jump = ($event.target as HTMLInputElement).value"
+            @blur="jump = null" /></label
+        ><span>{{ labelled ? `(${ed.current.value + 1} of ${pages.length})` : `of ${pages.length}` }}</span>
+      </form>
+      <span v-if="ed.zooming.value" role="status">Drag over the part to enlarge</span
       ><span v-if="ed.selected.value">{{ plural(ed.selected.value.text.split(/\s+/).length, 'word') }} selected</span
-      ><span class="grow" /><span>{{ gate ? 'Unsaved changes' : 'No changes' }}</span>
+      ><span class="grow" /><span role="status">{{ gate ? 'Unsaved changes' : 'No changes' }}</span>
       <div class="zoom">
         <button type="button" aria-label="Zoom out" @click="manual(zoom / 1.2)"><AppIcon name="minus" :size="14" /></button
         ><button type="button" title="Actual size" @click="manual(PX)">{{ Math.round((zoom / PX) * 100) }}%</button
         ><button type="button" aria-label="Zoom in" @click="manual(zoom * 1.2)"><AppIcon name="plus" :size="14" /></button
+        ><button
+          type="button"
+          title="Drag over a part of the page to enlarge it"
+          :aria-pressed="ed.zooming.value"
+          :disabled="ed.mode.value === 'pages'"
+          @click="ed.zooming.value = !ed.zooming.value"
+        >
+          Area</button
         ><button type="button" :aria-pressed="fitted === 'width'" @click="fit('width')">Width</button
         ><button type="button" :aria-pressed="fitted === 'page'" @click="fit('page')">Page</button
         ><button type="button" :aria-pressed="facing" title="Two pages side by side" @click="pair">Two pages</button
@@ -549,27 +553,7 @@ useShortcuts({
         goTo($event);
       "
     />
-    <ModalDialog v-if="printing" title="Print" @close="printing = false"
-      ><form class="stack" @submit.prevent="print">
-        <label class="field"
-          ><span class="label">Pages</span
-          ><input v-model="range" class="input" autofocus :aria-invalid="!list || undefined" /><span
-            :class="list ? 'hint' : 'bad'"
-            >{{
-              list
-                ? `${plural(list.length, 'page')}. For example 1-3, 7 or all.`
-                : `Use numbers from 1 to ${pages.length}, such as 1-3, 7.`
-            }}</span
-          ></label
-        >
-        <p v-if="printed >= 0" class="muted" role="status">Preparing page {{ printed + 1 }} of {{ list?.length }}</p>
-        <p class="hint">Printer, copies and two-sided options are in the next step.</p>
-        <div class="actions">
-          <button type="button" class="btn" @click="printing = false">Cancel</button
-          ><button type="submit" class="btn primary" :disabled="!list || printed >= 0">Continue</button>
-        </div>
-      </form></ModalDialog
-    >
+    <PrintDialog v-if="printing" @close="printing = false" />
     <ModalDialog v-if="replacing" title="Replace the original file?" @close="replacing = false"
       ><p class="muted">
         The version of <strong>{{ props.tab.title }}</strong> on disk will be overwritten and can’t be brought back. Choose the
@@ -713,37 +697,6 @@ useShortcuts({
     var(--shadow-1);
   pointer-events: none;
 }
-.outline {
-  flex: 1;
-  padding: 6px 10px 14px;
-  font-size: 13px;
-}
-.outline .stack {
-  margin-top: 12px;
-  gap: 8px;
-}
-.mark {
-  display: flex;
-  align-items: center;
-  border-radius: 8px;
-}
-.mark:hover {
-  background: var(--sunken);
-}
-.mark .grow {
-  text-align: left;
-  min-height: 32px;
-  padding-left: 6px;
-}
-.mark .icon-btn {
-  width: 26px;
-  height: 26px;
-  opacity: 0;
-}
-.mark:hover .icon-btn,
-.mark .icon-btn:focus-visible {
-  opacity: 1;
-}
 .centre {
   position: relative;
   min-width: 0;
@@ -824,6 +777,20 @@ useShortcuts({
   color: var(--muted);
   font-size: 12.5px;
   white-space: nowrap;
+}
+.jump {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.jump input {
+  height: 22px;
+  padding: 0 4px;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--ink);
 }
 .zoom {
   display: flex;

@@ -6,9 +6,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launch } from './app.mjs';
+import { launch, root } from './app.mjs';
 
 const shots = process.env.FF_SHOTS;
 const digest = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
@@ -44,6 +45,14 @@ const helpers = (app) => {
     },
   };
 };
+
+async function until(test, what) {
+  for (let i = 0; i < 60; i++) {
+    if (await test()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`never happened: ${what}`);
+}
 
 const flows = {
   async images({ page, answer, shot, fx, view }) {
@@ -184,12 +193,32 @@ const flows = {
     await answer('survey.pdf');
     await page.getByRole('button', { name: 'Open files' }).click();
     await page.locator('.pages canvas').first().waitFor();
+    // The tiles of the first page as one text, whatever order they were drawn in.
+    const pixels = `[...document.querySelector('.pages canvas').parentElement.querySelectorAll('canvas')]
+      .map((c) => c.style.cssText + c.toDataURL()).sort().join()`;
+    await page.waitForTimeout(400);
+    const seen = await page.evaluate(pixels);
     await mode('Edit original');
+    // A double-click on text starts typing at that place, and nothing on the page moves.
+    await page.getByRole('button', { name: /^Text: Fern cover/ }).dblclick();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.waitFor();
+    await page.locator('.edit .caret').waitFor();
+    await page.waitForTimeout(400);
+    assert.ok((await page.evaluate(pixels)) === seen, 'the page looks the same while a paragraph is open');
+    await page.keyboard.type('x');
+    await until(async () => (await page.evaluate(pixels)) !== seen, 'typing shows on the page');
+    await page.keyboard.press('Control+z');
+    await until(async () => (await page.evaluate(pixels)) === seen, 'undoing brings the exact page back');
+    await page.keyboard.press('Escape');
+    await typing.waitFor({ state: 'detached' });
+
+    await radio('Type');
+    await radio('Flexible');
     const para = page.getByRole('button', { name: /^Edit paragraph: Fern cover/ });
     const low = page.getByRole('button', { name: /^Edit paragraph: Contact the survey/ });
     const before = await low.boundingBox();
     await para.click();
-    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
     await typing.press('End');
     await typing.press('Control+End');
     await page.keyboard.type(' Volunteers from three villages have offered to help with the work, and tools are ready.');
@@ -205,12 +234,16 @@ const flows = {
     const after = await low.boundingBox();
     assert.ok(after.y > before.y + 10, 'the text below makes room');
     await now.click();
-    assert.equal(await panel.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed'), 'true');
+    await typing.press('Control+Home');
+    await until(
+      async () => (await panel.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed')) === 'true',
+      'the bar shows that the text is bold',
+    );
     await typing.press('Escape');
     await typing.waitFor({ state: 'detached' });
     await shot('edit-done');
 
-    await radio('Arrange');
+    await radio('Select');
     const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
     const was = await pic.boundingBox();
     await page.mouse.move(was.x + was.width / 2, was.y + was.height / 2);
@@ -242,6 +275,229 @@ const flows = {
     );
   },
 
+  /** Changes laid over the original, and still there after the application was killed. */
+  async recovery({ page, answer, shot, crash }) {
+    const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    const compare = page.getByRole('button', { name: 'Compare with the original' });
+    assert.ok(await compare.isDisabled(), 'nothing to compare yet');
+    await mode('Edit original');
+    await page.getByRole('button', { name: /^Text: Annual report/ }).click();
+    await page.keyboard.press('Delete');
+    await page.getByRole('button', { name: /^Text: Annual report/ }).waitFor({ state: 'detached' });
+    await mode('Read');
+    await compare.click();
+    const divider = page.getByRole('slider', { name: 'Original and edited' }).first();
+    await page.locator('.was canvas').first().waitFor();
+    await divider.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await divider.getAttribute('aria-valuenow'), '52');
+    await page.waitForTimeout(400);
+    await shot('compare');
+    // The two sides show the page before and after: the deleted line is there on one side only.
+    const dark = (before) =>
+      page.evaluate((b) => {
+        const first = document.querySelector('.pages .page');
+        let n = 0;
+        for (const c of first.querySelectorAll('canvas')) {
+          if (!!c.closest('.was') !== b) continue;
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          for (let i = 0; i < d.length; i += 4) if (d[i] < 160 && d[i + 1] < 160) n++;
+        }
+        return n;
+      }, before);
+    await until(async () => (await dark(true)) > (await dark(false)) + 50, 'the original has more on it');
+    await page.keyboard.press('Escape');
+    await divider.waitFor({ state: 'detached' });
+
+    await crash();
+    await page.getByRole('heading', { name: 'Changes that weren’t saved' }).waitFor();
+    await shot('recovery');
+    await page.getByRole('button', { name: 'Open survey.pdf with its changes' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.getByText('Unsaved changes', { exact: true }).waitFor();
+    await mode('Edit original');
+    await page.getByRole('button', { name: /^Text: Valley Survey/ }).waitFor();
+    assert.equal(await page.getByRole('button', { name: /^Text: Annual report/ }).count(), 0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: /^Text: Annual report/ }).waitFor();
+    // With everything undone nothing is kept.
+    await crash();
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByRole('heading', { name: 'Changes that weren’t saved' }).count(), 0);
+  },
+
+  /** Columns edited as one text. */
+  async rebuild({ page, answer, shot, out }) {
+    await answer('scans.pdf');
+    await page.keyboard.press('Control+o');
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.getByRole('button', { name: 'Turn into editable text…' }).click();
+    await page.getByRole('button', { name: 'Find text' }).click();
+    const parts = page.getByRole('button', { name: /^Scanned text/ });
+    await parts.first().waitFor({ timeout: 60000 });
+    await shot('rebuild-found');
+    const before = await parts.count();
+    assert.ok(before > 1);
+    await parts.first().click();
+    const words = page.getByLabel('Text to write');
+    const typed = (await words.inputValue()).replace(/\S+$/, 'Rebuilt');
+    await words.fill(typed);
+    await shot('rebuild-chosen');
+    await page.getByRole('button', { name: 'Make editable' }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.spot.found').length === n - 1, before, { timeout: 30000 });
+    await page.getByRole('button', { name: 'Done' }).click();
+    // Now it is ordinary text of the page.
+    await page
+      .getByRole('button', { name: /^Edit paragraph: .*Rebuilt/ })
+      .first()
+      .click();
+    await page.getByRole('textbox', { name: /^Paragraph text/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await shot('rebuild-done');
+    const to = join(out, 'rebuilt.pdf');
+    await answer(to);
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(to), 'the copy is saved');
+    const text = execFileSync('pdftotext', ['-l', '1', to, '-']).toString();
+    assert.match(text, /Rebuilt/);
+  },
+
+  async columns({ page, answer, shot, out }) {
+    await answer(join(root, 'crates/pdf/tests/made/columns.pdf'));
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    const text = (start) => page.getByRole('button', { name: new RegExp(`^Text: ${start}`) });
+    // Chosen in any order; they are read by column.
+    await text('northern').click();
+    await text('The valley').click({ modifiers: ['Shift'] });
+    await text('full data').click({ modifiers: ['Shift'] });
+    await page.getByRole('button', { name: 'Edit as one text' }).click();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.waitFor();
+    await page.locator('.edit .sel').first().waitFor();
+    await typing.press('Control+Home');
+    await page.keyboard.type('After a long and rather wet winter, the surveyors returned. ');
+    await page.waitForTimeout(700);
+    await shot('columns');
+    await page.locator('.inspector').getByRole('button', { name: 'Apply', exact: true }).click();
+    await typing.waitFor({ state: 'detached' });
+    await text('After a long').waitFor();
+    await answer(join(out, 'columns.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(join(out, 'columns.pdf')), 'the copy is saved');
+    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-'])
+      .toString()
+      .replace(/\s+/g, ' ');
+    assert.ok(words.includes('surveyors returned. The valley survey covered') && words.includes('read at the office.'), words);
+  },
+
+  async objects({ page, answer, shot, out }) {
+    const panel = page.locator('.inspector');
+    // Nothing stands anywhere while a page is being read again.
+    const place = async (l) => (await l.boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN };
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
+    const title = page.getByRole('button', { name: /^Text: / }).first();
+    await pic.waitFor();
+
+    // One thing lines up with the page.
+    await pic.click();
+    await panel.getByRole('button', { name: 'Align left edges' }).click();
+    const edge = await page.locator('.pages .layer').first().boundingBox();
+    await until(async () => Math.abs((await place(pic)).x - edge.x) < 1.5, 'the picture stands at the left edge');
+
+    // Two things move as one once they are grouped, and undoing keeps them together.
+    await title.click({ modifiers: ['Shift'] });
+    await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
+    await panel.getByRole('button', { name: 'Group', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await title.click();
+    await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
+    const before = [await place(pic), await place(title)];
+    for (let i = 0; i < 6; i++) await page.locator('.held').press('Shift+ArrowDown');
+    await until(async () => (await place(pic)).y > before[0].y + 20, 'the group moves');
+    const moved = [await place(pic), await place(title)];
+    assert.ok(Math.abs(moved[0].y - before[0].y - (moved[1].y - before[1].y)) < 1.5, 'both by the same distance');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await until(async () => Math.abs((await place(pic)).y - before[0].y) < 1, 'undone');
+    await title.click();
+    await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
+    await panel.getByRole('button', { name: 'Ungroup' }).click();
+    await page.keyboard.press('Escape');
+
+    // Dragging near something shows a guide and lands exactly on it.
+    const goal = await place(title),
+      from = await place(pic);
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + goal.x - from.x + 3, from.y + from.height / 2 + 9, { steps: 5 });
+    await page.locator('.guide.x').waitFor();
+    await shot('snapping');
+    await page.mouse.up();
+    await until(async () => Math.abs((await place(pic)).x - goal.x) < 1, 'the picture lines up with the text');
+
+    // Locked things stay.
+    await panel.getByRole('button', { name: 'Lock', exact: true }).click();
+    const fixed = await place(pic);
+    await page.mouse.move(fixed.x + 30, fixed.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(fixed.x + 90, fixed.y + 60, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.press('Delete');
+    await page.waitForTimeout(400);
+    assert.deepEqual(await place(pic), fixed);
+    await panel.getByRole('button', { name: 'Unlock' }).click();
+
+    // A guide from the ruler, then a crop that can be taken back.
+    await panel.getByRole('button', { name: 'Rulers' }).click();
+    const ruler = await page.locator('.ruler.y').first().boundingBox();
+    await page.mouse.move(ruler.x + 8, ruler.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(ruler.x + 120, ruler.y + 200, { steps: 3 });
+    await page.mouse.up();
+    await page.getByRole('separator', { name: /^Guide at/ }).waitFor();
+    await shot('rulers');
+    await panel.getByRole('button', { name: 'Crop…' }).click();
+    const corner = page.getByRole('group', { name: /^Visible part/ }).getByRole('button', { name: /^bottom right/i });
+    const c = await corner.boundingBox();
+    await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(c.x + c.width / 2 - fixed.width / 2, c.y + c.height / 2 - fixed.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await shot('crop');
+    await panel.getByRole('button', { name: 'Crop', exact: true }).click();
+    await until(async () => Math.abs((await place(pic)).width - fixed.width / 2) < 3, 'half of the picture shows');
+    await pic.click();
+    await panel.getByRole('button', { name: 'Show all of it' }).click();
+    await until(async () => Math.abs((await place(pic)).width - fixed.width) < 1.5, 'all of it shows again');
+
+    // Every match is listed first; what is unticked stays.
+    await panel.getByRole('button', { name: 'Find and replace…' }).click();
+    await panel.getByLabel('Find', { exact: true }).fill('survey');
+    await panel.getByLabel('Replace with').fill('Moss');
+    await panel.getByRole('button', { name: 'List matches' }).click();
+    const said = panel.getByText(/\d+ match(es)?\. \d+ will be replaced/);
+    await said.waitFor();
+    const n = Number((await said.textContent()).match(/\d+/)[0]);
+    assert.ok(n > 1, 'several matches');
+    await panel.getByRole('checkbox', { name: /^Replace match 1 / }).uncheck();
+    await shot('replace');
+    await panel.getByRole('button', { name: `Replace ${n - 1}`, exact: true }).click();
+    await page.getByText(new RegExp(`${n - 1} match(es)? replaced`)).waitFor();
+    await answer(join(out, 'objects.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(join(out, 'objects.pdf')), 'saved');
+    const text = execFileSync('pdftotext', [join(out, 'objects.pdf'), '-']).toString();
+    assert.equal(text.match(/Moss/g)?.length, n - 1);
+    assert.equal(text.match(/survey/gi)?.length, 1);
+  },
   async trust({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
     const ssl = (...args) => execFileSync('openssl', args, { cwd: home, stdio: 'ignore' });
     ssl(
@@ -269,6 +525,7 @@ const flows = {
     const signed = await saveAs('signed.pdf');
     await tool('Check document');
     await choose(signed);
+    await press('Check every page');
     await view().getByText('Unchanged since signing').waitFor();
     await shot('check');
     await tool('Split');
@@ -409,8 +666,718 @@ const flows = {
     await shot('compare');
   },
 
+  /** The sidebar credit opens one fixed page, once for each deliberate activation, and stays out of results. */
+  async credit({ page, log, tool, choose, press, saveAs, shot, post }) {
+    const visits = async () => (await log()).filter((l) => l.startsWith('visit ')),
+      link = page.getByRole('link', { name: '© Golam Sorwar', exact: true });
+    const contrast = () =>
+      link.evaluate((e) => {
+        const light = (c) => {
+          const [r, g, b] = c
+            .match(/[\d.]+/g)
+            .map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const [a, b] = [getComputedStyle(e).color, getComputedStyle(e.closest('nav')).backgroundColor]
+          .map(light)
+          .sort((x, y) => y - x);
+        return (a + 0.05) / (b + 0.05);
+      });
+    await link.waitFor();
+    assert.equal(await link.innerText(), '© Golam Sorwar');
+    assert.equal(await link.getAttribute('href'), 'https://golamsorwar.com/');
+    assert.equal(await page.locator('nav.side footer').innerText(), '© Golam Sorwar', 'nothing else in the footer');
+    const below = async () => {
+      const lowest = await page.locator('nav.side ul').last().boundingBox();
+      return (await link.boundingBox()).y >= lowest.y + lowest.height;
+    };
+    assert.ok(await below(), 'below Settings and Collapse');
+    await link.hover();
+    await shot('credit-light');
+    await tool('Merge');
+    await choose('survey.pdf', 'hills.jpg');
+    await press('Merge');
+    const made = readFileSync(await saveAs('merged.pdf'), 'latin1');
+    assert.ok(!/golam|sorwar/i.test(made), 'the credit is in a result');
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    assert.deepEqual(await visits(), [], 'nothing opens at start, on hover, on saving or on changing tabs');
+
+    await link.click();
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 1);
+    await link.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    assert.deepEqual(await visits(), Array(2).fill('visit https://golamsorwar.com/'));
+    await link.click({ button: 'middle' });
+    await link.click({ button: 'right' });
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 2, 'other mouse buttons do nothing');
+    assert.equal(page.context().pages().length, 1, 'no page opens inside the application');
+
+    await page.getByRole('button', { name: 'Collapse the sidebar' }).click();
+    assert.equal(await link.innerText(), '©');
+    assert.equal(await link.getAttribute('title'), '© Golam Sorwar');
+    await link.press('Enter');
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 3);
+    await shot('credit-collapsed');
+    await page.getByRole('button', { name: 'Expand the sidebar' }).click();
+    assert.equal(await link.innerText(), '© Golam Sorwar');
+
+    // 200% zoom of the smallest window leaves half its size in each direction.
+    for (const [width, height] of [
+      [1024, 640],
+      [640, 400],
+      [512, 320],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.locator('.credit.compact').waitFor();
+      assert.equal(await link.innerText(), '©');
+      for (const it of [link, page.getByRole('button', { name: 'Settings', exact: true })]) {
+        const b = await it.boundingBox();
+        assert.ok(b.y >= 0 && b.y + b.height <= height, `out of reach at ${width} × ${height}`);
+      }
+      assert.ok(await below());
+      await page.getByRole('button', { name: 'Batch', exact: true }).focus();
+      const b = await page.getByRole('button', { name: 'Batch', exact: true }).boundingBox();
+      assert.ok(b.y + b.height <= height, 'the places scroll into view');
+      await shot(`credit-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.credit:not(.compact)').waitFor();
+    assert.ok((await contrast()) >= 4.5);
+    const now = await post('/call', { do: 'settings' });
+    await post('/call', { do: 'setSettings', settings: { ...now, theme: 'dark' } });
+    await page.waitForTimeout(300);
+    assert.ok((await contrast()) >= 4.5);
+    await shot('credit-dark');
+
+    // Without a browser the address can be copied.
+    await page.route('**/call', (r) =>
+      r.request().postData()?.includes('openWebsite')
+        ? r.fulfill({ status: 400, json: { code: 'io', detail: 'not found' } })
+        : r.continue(),
+    );
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await link.click();
+    await page.getByRole('button', { name: 'Copy link' }).click();
+    await page.getByText('Link copied').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'https://golamsorwar.com/');
+  },
+
+  /** Written requirements are planned, met and checked on the saved file, and a failure is never shown as success. */
+  async prepare({ page, tool, choose, press, view, saveAs, shot, out, post }) {
+    await tool('Prepare for upload');
+    await choose('portrait.jpg');
+    const field = (name) => view().getByLabel(name, { exact: true });
+    await field('Hidden details').selectOption('keep-date');
+    await field('Format').selectOption('bmp');
+    await view()
+      .getByText(/files are written without a capture date/)
+      .first()
+      .waitFor();
+    assert.ok(await view().getByRole('button', { name: 'Prepare', exact: true }).isDisabled(), 'contradictions stop the run');
+    await shot('prepare-clash');
+    await field('Hidden details').selectOption('remove');
+    await field('Format').selectOption('jpeg');
+    await field('Largest file').fill('60');
+    await view().getByRole('switch', { name: 'Must stay below this size' }).click();
+    await view().getByRole('switch', { name: 'Plain background' }).click();
+    await field('For you to check').fill('Eyes are open');
+    await press('Crop portrait.jpg');
+    await page.getByRole('dialog').getByRole('button', { name: 'Use this crop' }).waitFor();
+    await page.waitForTimeout(500);
+    await page.locator('.dialog [aria-label^="Part to keep"]').first().focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowUp');
+    await shot('prepare-crop');
+    await page.getByRole('button', { name: 'Use this crop' }).click();
+    await view().getByText('Cropped').waitFor();
+    await press('Save as a preset');
+    await page.getByLabel('Name', { exact: true }).fill('Badge photo');
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Preset saved').waitFor();
+    await page.waitForTimeout(300);
+    await shot('prepare');
+    await press('Prepare');
+    await view().getByText('1 point for you to check').waitFor({ timeout: 60000 });
+    assert.equal(await view().getByText('Meets everything you asked for').count(), 0);
+    await view().getByLabel('I checked this').check();
+    await view().getByText('Meets everything you asked for').waitFor();
+    await shot('prepare-done');
+    await page.waitForTimeout(100);
+    const at = await (async () => {
+      await page.evaluate(() => 0);
+      const to = join(out, 'badge.jpg');
+      await post('/shell', [to]);
+      await press('Save as…');
+      await view().getByText('Checked again on the saved file.').waitFor();
+      return to;
+    })();
+    const made = readFileSync(at);
+    assert.ok(made.length < 60_000 && made[0] === 0xff && made[1] === 0xd8);
+    assert.ok(!made.includes('Exif'), 'hidden details are gone');
+
+    // A result that fails a check is not offered as a success.
+    await page.route('**/call', (r) =>
+      r.request().postData()?.includes('"verify"')
+        ? r.fulfill({ json: [{ check: 'pixels', state: 'failed', wanted: '600 × 600', found: '599 × 600' }] })
+        : r.continue(),
+    );
+    await press('Change settings');
+    await press('Prepare');
+    await view().getByText('1 requirement not met').waitFor({ timeout: 60000 });
+    assert.equal(
+      await view()
+        .getByText(/Ready to save|Meets everything/)
+        .count(),
+      0,
+    );
+    assert.equal(await view().locator('.tick.good, .btn.primary').count(), 0);
+    await shot('prepare-failed');
+    await page.unroute('**/call');
+
+    // The preset opens from the batch page, where the same requirements are listed as a recipe.
+    await page.getByRole('button', { name: 'Batch', exact: true }).click();
+    await view().locator('summary').filter({ hasText: 'Recipes' }).click();
+    await page
+      .getByRole('button', { name: /^Badge photo/ })
+      .first()
+      .click();
+    await view().getByRole('heading', { name: 'Prepare for upload' }).waitFor();
+    assert.equal(await field('Largest file').inputValue(), '59.999');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(300);
+    await shot('prepare-small');
+  },
+
+  /** A typed request shows its steps, files and result before it runs; other words only search. */
+  async ask({ page, answer, view, press, saveAs, shot, fx, tool, choose }) {
+    const ask = async (text) => {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type(text);
+      await page.waitForTimeout(200);
+    };
+    await answer('survey.pdf');
+    await page.keyboard.press('Control+o');
+    await page.getByRole('button', { name: 'Save a copy' }).waitFor();
+    await ask('extract pages 2-3 then compress below 1 MB');
+    const row = page.getByRole('option').first();
+    assert.match(await row.innerText(), /Keep pages 2-3, then Compress below 1 MB\s+survey\.pdf/s);
+    await shot('ask');
+    await page.keyboard.press('Enter');
+    await view().getByRole('heading', { name: 'Steps' }).waitFor();
+    assert.equal(await view().locator('ol.steps li').count(), 2);
+    await shot('ask-steps');
+    await press('Run these steps');
+    const f = await saveAs('part.pdf');
+    assert.match(execFileSync('pdfinfo', [f]).toString(), /Pages:\s+2\b/);
+    await ask('extract pages 2-3 and send them away');
+    await page.getByText(/isn’t something this box understands/).waitFor();
+    await page.keyboard.press('Escape');
+
+    // The same facts by hand: what is in a file, then every page on request.
+    await tool('Check document');
+    await choose('survey.pdf');
+    await view().getByText('Page size', { exact: true }).waitFor();
+    assert.equal(
+      await view()
+        .getByText(/can be selected/)
+        .count(),
+      0,
+      'pages are only read when asked',
+    );
+    await press('Check every page');
+    await view()
+      .getByText(/pages? have text that can be selected/)
+      .waitFor();
+    await page.waitForTimeout(200);
+    await shot('inspect');
+    await page.keyboard.press('Control+w');
+    await tool('Check document');
+    await choose('hills.jpg');
+    await view().getByText('Dimensions', { exact: true }).waitFor();
+    await shot('inspect-picture');
+  },
+
+  /** Names and collisions are shown before a run, single files can differ, and results can go into one ZIP file. */
+  async foresee({ page, answer, shot, out, view, fx }) {
+    writeFileSync(join(out, 'hills.jpg'), 'older');
+    await page.getByRole('button', { name: 'Batch', exact: true }).click();
+    await answer('hills.jpg', 'valley.png', 'mark.png');
+    await page.getByRole('button', { name: 'Choose files' }).click();
+    await view().getByText('valley.png').waitFor();
+    await view().getByRole('switch', { name: 'Treat some files differently' }).click();
+    await view().getByLabel('Steps for mark.png').selectOption('skip');
+    await answer(out);
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    const list = page.getByRole('list', { name: 'Expected names' });
+    await list.waitFor();
+    assert.match(await list.innerText(), /hills\.jpg\s+hills\.jpg\s+Exists\s+valley\.png\s+valley\.jpg\s+mark\.png\s+Left out/);
+    assert.deepEqual(readdirSync(out), ['hills.jpg'], 'nothing ran');
+    await shot('foresee');
+    await page.getByRole('button', { name: 'Run now' }).click();
+    await page.getByText('2 files completed').waitFor({ timeout: 30000 });
+    assert.equal(readdirSync(out).length, 3);
+    assert.equal(readFileSync(join(out, 'hills.jpg'), 'utf8'), 'older', 'the older file is kept');
+    await shot('foresee-done');
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await view().getByRole('radio', { name: 'One ZIP file' }).click();
+    await answer(join(out, 'all.zip'));
+    await page.getByRole('button', { name: /^Run on 3 files/ }).click();
+    await page.getByText('saved in all.zip').waitFor({ timeout: 30000 });
+    assert.match(execFileSync('unzip', ['-Z1', join(out, 'all.zip')]).toString(), /hills\.jpg\nvalley\.jpg/);
+
+    // A large folder with folders inside: rows appear while scrolling, and earlier results are left out.
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await view().getByRole('button', { name: 'Clear', exact: true }).click();
+    const many = join(out, 'many'),
+      results = join(many, 'results');
+    mkdirSync(join(many, 'inner'), { recursive: true });
+    mkdirSync(results);
+    const tiny = readFileSync(join(fx, 'mark.png'));
+    for (let i = 0; i < 400; i++) writeFileSync(join(many, i % 2 ? 'inner' : '.', `p${i}.png`), tiny);
+    writeFileSync(join(results, 'p0.jpg'), readFileSync(join(fx, 'portrait.jpg')));
+    await answer(many);
+    await view().getByRole('button', { name: 'Choose a folder' }).click();
+    await view().getByRole('heading', { name: '401 files' }).waitFor({ timeout: 30000 });
+    assert.ok((await view().locator('.files li').count()) < 200, 'long lists are drawn in portions');
+    await view().locator('.files li').last().scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelectorAll('.files li').length > 200);
+    await view().getByRole('radio', { name: 'Files in a folder' }).click();
+    await answer(results);
+    await view().locator('.dest').click();
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    await page.getByText('1 earlier result in that folder will be left out').waitFor();
+    assert.match(await page.getByRole('dialog').innerText(), /400 files for “results”/);
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await view().getByRole('combobox', { name: 'Names' }).selectOption('neutral');
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    await list.getByText('file-2.jpg', { exact: true }).waitFor();
+  },
+
+  /** Saving into a folder where names are taken asks once, and nothing is overwritten unasked. */
+  async collide({ page, tool, choose, press, answer, view, shot, out }) {
+    writeFileSync(join(out, 'survey-compressed.pdf'), 'older');
+    await tool('Compress PDF');
+    await choose('survey.pdf', 'survey-revised.pdf');
+    await press('Compress');
+    const save = async (choice) => {
+      await answer(out);
+      await view()
+        .getByRole('button', { name: /^Save (as|2 files)…$/ })
+        .click();
+      if (choice) await page.getByRole('dialog').getByRole('button', { name: choice }).click();
+    };
+    await view().getByText('Ready to save').waitFor({ timeout: 60000 });
+    await save();
+    await page.getByRole('heading', { name: '1 name already in out' }).waitFor();
+    await shot('collide');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    assert.deepEqual(readdirSync(out), ['survey-compressed.pdf'], 'nothing is saved after Cancel');
+    await save('Skip these');
+    await page.waitForFunction(() => /Save as/.test(document.querySelector('.host:not([style*="none"])')?.textContent ?? ''));
+    assert.deepEqual(readdirSync(out).sort(), ['survey-compressed.pdf', 'survey-revised-compressed.pdf']);
+    assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
+  },
+
+  /** A missing language keeps its place, files are tried before they are kept, and nothing else stands in. */
+  async languages({ page, answer, shot, out, post, tool, choose, press, view }) {
+    const model = '/usr/share/tesseract-ocr/5/tessdata/por.traineddata';
+    assert.ok(existsSync(model), 'this flow needs the Portuguese model of the system');
+    await post('/call', {
+      do: 'setSettings',
+      settings: { ...(await post('/call', { do: 'settings' })), ocrLanguages: ['cym', 'eng'], ocrFavourites: ['ben'] },
+    });
+    await tool('Recognise text');
+    await choose('scans.pdf');
+    const chosen = view().getByRole('group', { name: 'Languages in the document' });
+    await chosen.getByText('Welsh').waitFor();
+    await chosen.getByText('Not installed').waitFor();
+    await press('Recognise text');
+    await view().getByText('Text recognition for Welsh isn’t installed').waitFor();
+    await press('Back to settings');
+    await view().getByRole('button', { name: 'Remove Welsh' }).click();
+    const add = view().getByRole('searchbox', { name: 'Add a language' });
+    await add.fill('bangla');
+    await page.keyboard.press('Enter');
+    await view().getByRole('button', { name: 'Move Bengali up' }).click();
+    await shot('languages-chosen');
+    await add.fill('gaeilge');
+    await view()
+      .getByRole('button', { name: /^Irish/ })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'Recognition languages' });
+    assert.equal(await dialog.getByRole('searchbox').inputValue(), 'gaeilge');
+    await dialog
+      .getByText(/^Not installed/)
+      .first()
+      .waitFor();
+    writeFileSync(join(out, 'gle.traineddata'), 'this is no model');
+    await answer(join(out, 'gle.traineddata'), model);
+    await dialog.getByRole('button', { name: 'Add files…' }).click();
+    await dialog.getByText('gle.traineddata wasn’t added').waitFor({ timeout: 30000 });
+    await dialog.getByRole('searchbox').fill('português');
+    await dialog.getByRole('button', { name: 'Remove Portuguese, Fast' }).waitFor();
+    await shot('languages-dialog');
+    await dialog.getByRole('button', { name: 'Remove Portuguese, Fast' }).click();
+    await dialog.getByRole('button', { name: 'Remove Portuguese, Fast' }).waitFor({ state: 'detached' });
+    assert.ok(existsSync(model), 'the file of the system was removed');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Text recognition' }).click();
+    await page.getByRole('radio', { name: 'All', exact: true }).click();
+    await page.getByRole('button', { name: 'Yiddish is a favourite' }).waitFor();
+    await page.getByRole('button', { name: 'Check all' }).click();
+    await page.getByText('Every language works').waitFor({ timeout: 60000 });
+    await shot('settings-languages');
+  },
+
+  /** Uncertain words are shown with their picture, and what was typed is what the PDF says. */
+  async review({ page, shot, tool, choose, press, saveAs, view }) {
+    await tool('Check recognised text');
+    await choose('scans.pdf');
+    await press('Read the first page');
+    const word = view().getByRole('textbox', { name: 'Text of this word' });
+    await view()
+      .getByText(/\d+ uncertain word/)
+      .waitFor({ timeout: 60000 });
+    await page.waitForTimeout(900);
+    await shot('review');
+    for (let i = 0; i < 40 && (await word.count()); i++) {
+      const on = (await view().locator('.word.on').boundingBox()).y;
+      const sheet = await view().locator('.surface').boundingBox();
+      // Only the worn line is wrong; its first damaged word gets the name.
+      await word.fill(
+        (on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count())
+          ? 'Margareta'
+          : '',
+      );
+      await word.press('Enter');
+      await page.waitForTimeout(60);
+    }
+    await view()
+      .getByText(/none uncertain/)
+      .waitFor();
+    assert.ok(await view().getByRole('button', { name: 'Margareta' }).count(), 'the worn word was never offered');
+    // A word the engine never saw is drawn on the page and lands on its line.
+    await view().getByRole('button', { name: 'Add a missed word' }).click();
+    const by = await view().getByRole('button', { name: 'Margareta' }).boundingBox();
+    await page.mouse.move(by.x + by.width + 6, by.y);
+    await page.mouse.down();
+    await page.mouse.move(by.x + by.width + 60, by.y + by.height, { steps: 3 });
+    await page.mouse.up();
+    await word.fill('overlooked');
+    await word.press('Enter');
+    await view().getByRole('button', { name: 'Next page' }).click();
+    await view().getByText('Page 2 of 2').waitFor();
+    await view().getByRole('button', { name: 'Delivery', exact: true }).waitFor({ timeout: 60000 });
+    await page.waitForTimeout(900);
+    await view().getByRole('button', { name: 'receipt', exact: true }).click();
+    await word.fill('receipt-two');
+    await page.waitForTimeout(300);
+    await shot('review-sideways');
+    await word.press('Enter');
+    await press('Create searchable PDF');
+    const text = execFileSync('pdftotext', [await saveAs('checked.pdf'), '-']).toString();
+    assert.equal(text.match(/Margareta/g)?.length, 1);
+    assert.match(text, /Margareta overlooked/);
+    assert.equal(text.match(/receipt-two/g)?.length, 1);
+    assert.equal(text.match(/Delivery/g)?.length, 2);
+  },
+
+  /** Comments with answers and a decision, bookmarks, jumping, and pages carried to another PDF. */
+  async reviewing({ page, answer, shot, out }) {
+    const panel = page.locator('.host:visible .inspector'),
+      mode = (name) => page.locator('.host:visible .strip').getByRole('tab', { name, exact: true }).click();
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+
+    const jump = page.getByRole('textbox', { name: 'Go to page' });
+    await jump.fill('4');
+    await jump.press('Enter');
+    await until(async () => (await jump.inputValue()) === '4', 'page 4 is shown');
+    await jump.fill('99');
+    await jump.press('Enter');
+    await page.getByText('There is no such page').waitFor();
+    await jump.fill('1');
+    await jump.press('Enter');
+    await until(async () => (await jump.inputValue()) === '1', 'page 1 is shown');
+
+    await page.getByRole('tab', { name: 'Bookmarks' }).click();
+    await page.locator('.outline').getByRole('button', { name: 'Appendices', exact: true }).click();
+    await page.getByRole('button', { name: 'One level down' }).click();
+    await until(
+      async () => /12px/.test((await page.locator('.outline .mark').nth(1).getAttribute('style')) ?? ''),
+      'the bookmark moves under the first',
+    );
+    await shot('bookmarks');
+
+    await mode('Comment');
+    await panel.getByRole('textbox', { name: 'Your name on new comments' }).fill('Ana');
+    await panel.getByRole('textbox', { name: 'Your name on new comments' }).press('Tab');
+    await panel.getByRole('button', { name: 'Note', exact: true }).click();
+    await jump.fill('1');
+    await jump.press('Enter');
+    const sheet = await page.locator('.pages .layer').first().boundingBox();
+    await page.mouse.click(sheet.x + 300, sheet.y + 120);
+    await panel.getByRole('textbox', { name: 'Comment, optional' }).fill('Check this number');
+    await panel.getByRole('button', { name: 'Add', exact: true }).click();
+    const all = panel.getByRole('region', { name: 'All comments' });
+    await all.getByRole('button', { name: /Check this number/ }).click();
+    await all.getByRole('textbox', { name: 'Reply' }).fill('It is right');
+    await all.getByRole('button', { name: 'Reply', exact: true }).click();
+    await all.getByText('It is right').waitFor();
+    await all.getByRole('combobox', { name: 'Decision', exact: true }).selectOption('accepted');
+    await all.getByText(/Accepted by Ana/).waitFor();
+    await shot('comments');
+    await answer(join(out, 'notes.csv'));
+    await all.getByRole('combobox', { name: 'Export comments' }).selectOption('csv');
+    await until(() => existsSync(join(out, 'notes.csv')), 'the list is saved');
+    const list = readFileSync(join(out, 'notes.csv'), 'utf8');
+    assert.ok(/Check this number/.test(list) && /It is right/.test(list) && /Ana/.test(list), list);
+
+    // Two pages go to another open PDF without the mouse.
+    await answer('form.pdf');
+    await page.keyboard.press('Control+o');
+    await page.locator('.tabs .tab').nth(1).waitFor();
+    await page.locator('.tabs').getByRole('tab', { name: 'survey.pdf' }).click();
+    await mode('Pages');
+    await page.locator('.host:visible .grid').getByRole('button', { name: 'Page 1', exact: true }).click();
+    await panel.getByText('Copy to another document').click();
+    await shot('page-tools');
+    await panel.getByRole('button', { name: 'Copy 1 page to the end' }).click();
+    await page.getByText('1 page copied').waitFor();
+    await page.locator('.tabs').getByRole('tab', { name: 'form.pdf' }).click();
+    await page.locator('.host:visible').getByText('of 2', { exact: true }).waitFor();
+  },
+
+  /** Changed words and numbers, the overlay and a report. */
+  async comparing({ page, answer, shot, tool, choose, press, view, out }) {
+    await tool('Compare documents');
+    await choose('survey.pdf', 'survey-revised.pdf');
+    await press('Compare');
+    await view().getByRole('heading', { name: '2 pages changed' }).waitFor({ timeout: 60000 });
+    await view()
+      .getByRole('button', { name: /Page 2/ })
+      .click();
+    await view().locator('.change').filter({ hasText: '121' }).filter({ hasText: '134' }).click();
+    await view().locator('.mark.on').first().waitFor();
+    await page.waitForTimeout(900);
+    await shot('compare-side');
+    await view().getByRole('radio', { name: 'Overlay' }).click();
+    await page.waitForTimeout(700);
+    await shot('compare-overlay');
+    await answer(join(out, 'differences.csv'));
+    await view().getByRole('combobox', { name: 'Save a report' }).selectOption('csv');
+    await until(() => existsSync(join(out, 'differences.csv')), 'the report is saved');
+    assert.match(readFileSync(join(out, 'differences.csv'), 'utf8'), /121.*134/);
+    // An ignored place no longer counts.
+    await view().getByRole('radio', { name: 'Side by side' }).click();
+    await view().getByRole('button', { name: 'Ignore this place on all pages' }).click();
+    await view().getByRole('button', { name: 'Compare again' }).click();
+    await view().getByRole('heading', { name: '1 page changed' }).waitFor({ timeout: 60000 });
+  },
+
+  /** Sheets for printing keep their letters. */
+  async printing({ page, answer, shot, out }) {
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.keyboard.press('Control+p');
+    const box = page.getByRole('dialog', { name: 'Print' });
+    await box.getByText('Side 1 of 6').waitFor({ timeout: 60000 });
+    await box.getByLabel('Layout').selectOption('booklet');
+    await box.getByText('Side 1 of 4').waitFor({ timeout: 60000 });
+    await page.waitForTimeout(700);
+    await shot('print');
+    await answer(join(out, 'booklet.pdf'));
+    await box.getByRole('button', { name: 'Save as PDF…' }).click();
+    await until(() => existsSync(join(out, 'booklet.pdf')), 'the booklet is saved');
+    const f = join(out, 'booklet.pdf');
+    assert.match(execFileSync('pdffonts', [f]).toString(), /Helvetica/);
+    assert.match(execFileSync('pdftotext', ['-f', '1', '-l', '1', f, '-']).toString(), /Valley Survey/);
+  },
+
+  /** Splitting shows its files first, a picture goes on every page of several PDFs, and the structure of a document. */
+  async assembling({ page, answer, shot, out, tool, choose, press, saveAs, view }) {
+    await tool('Split PDF');
+    await choose('survey.pdf');
+    await view().getByRole('heading', { name: '6 files' }).waitFor();
+    await view().getByLabel('Split by').selectOption('bookmarks');
+    await view().getByRole('heading', { name: '2 files' }).waitFor();
+    await view().getByText('page 3-6').waitFor();
+    await shot('split-plan');
+
+    await tool('Picture watermark for PDF');
+    await choose('survey.pdf');
+    await answer('mark.png');
+    await view().getByRole('button', { name: 'Choose…', exact: true }).click();
+    await press('Add picture');
+    const f = await saveAs('marked.pdf');
+    assert.ok(/image/.test(execFileSync('pdfimages', ['-list', '-f', '6', '-l', '6', f]).toString()));
+    assert.match(execFileSync('pdftotext', [f, '-']).toString(), /Appendix 4/);
+
+    // Reading structure, a named place and a contents page in the editor.
+    await answer('survey.pdf');
+    await page.keyboard.press('Control+o');
+    await page.locator('.host:visible .pages canvas').first().waitFor();
+    const panel = page.locator('.host:visible .inspector');
+    await panel.getByText('Reading structure', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Make a structure' }).click();
+    await panel.getByText('Valley Survey', { exact: true }).nth(1).waitFor({ timeout: 30000 });
+    await panel.getByLabel('Show', { exact: true }).selectOption('pictures');
+    await panel.getByRole('textbox', { name: 'Description of the picture' }).first().fill('Hills in the evening');
+    await panel.getByRole('button', { name: 'Save description' }).click();
+    await until(async () => !(await panel.getByRole('button', { name: 'Save description' }).count()), 'the description is kept');
+    await shot('structure');
+    await panel.getByText('Named places', { exact: true }).click();
+    await panel.getByRole('textbox', { name: 'Name for this page' }).fill('start');
+    await panel.getByRole('button', { name: 'Add place' }).click();
+    await panel.getByRole('button', { name: 'start', exact: true }).waitFor();
+    await panel.getByText('Contents page', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Add contents page' }).click();
+    await page.locator('.host:visible').getByText('of 7', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Area', exact: true }).click();
+    const sheet = await page.locator('.host:visible .pages .layer').first().boundingBox();
+    await page.mouse.move(sheet.x + 60, sheet.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(sheet.x + 260, sheet.y + 180, { steps: 4 });
+    await page.mouse.up();
+    await until(
+      async () => (await page.locator('.host:visible .pages .layer').first().boundingBox()).width > sheet.width * 1.5,
+      'the area fills the window',
+    );
+    await shot('area');
+    await answer(join(out, 'whole.pdf'));
+    await page.getByRole('button', { name: 'Save a copy', exact: true }).click();
+    await until(() => existsSync(join(out, 'whole.pdf')), 'the copy is saved');
+    const w = join(out, 'whole.pdf');
+    assert.match(execFileSync('pdfinfo', [w]).toString(), /Tagged:\s+yes/);
+    assert.match(execFileSync('pdfinfo', ['-struct', w]).toString(), /H1|Figure/);
+    assert.match(execFileSync('pdfinfo', ['-dests', w]).toString(), /"start"/);
+  },
+
+  /** Tables are found, a column line is moved with the keyboard, and the cells are checked before export. */
+  async tables({ page, shot, tool, choose, press, saveAs, view, home, out }) {
+    const pdf = join(home, 'ledger.pdf');
+    execFileSync('python3', [join(root, 'tests/fixtures/ledger.py'), pdf]);
+    await tool('Choose tables in a PDF');
+    await choose(pdf);
+    await press('Find tables');
+    await view().getByText('add up to').waitFor({ timeout: 60000 });
+    await view().getByText('1 cell to check').waitFor();
+    assert.equal(await view().locator('.preview tr').count(), 62, 'both pages are one table');
+    await page.waitForTimeout(900);
+    await shot('tables');
+    const lines = view().getByRole('slider', { name: /^Column line/ });
+    assert.equal(await lines.count(), 4);
+    await lines.nth(0).focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Delete');
+    await until(async () => (await lines.count()) === 3, 'the column line is removed');
+    await until(async () => (await view().locator('.preview tr').nth(1).locator('td').count()) === 4, 'the cells are joined');
+    await press('Add a column line');
+    await until(async () => (await lines.count()) === 4, 'a column line is added');
+    await press('Remove this area');
+    await until(async () => (await lines.count()) === 0, 'the area is removed');
+    // Drawing a frame over the table on the first page reads that part again.
+    const b = await view().locator('.surface').boundingBox(),
+      pane = await view().locator('.pane').boundingBox();
+    await page.mouse.move(b.x + b.width * 0.08, b.y + b.height * 0.13);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * 0.92, Math.min(b.y + b.height * 0.4, pane.y + pane.height - 8), { steps: 6 });
+    await page.mouse.up();
+    await until(async () => (await view().locator('.preview tr').count()) > 3, 'the drawn area is read');
+    await until(async () => (await lines.count()) === 4, 'the columns of the drawn area can be moved');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(500);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.ok(wide <= 0, `tables are ${wide}px too wide`);
+    await shot('tables-small');
+    await press('Create Excel file');
+    const x = await saveAs('ledger.xlsx');
+    const said = execFileSync('python3', [
+      '-I',
+      '-c',
+      "import sys;from openpyxl import load_workbook;w=load_workbook(sys.argv[1]).worksheets[0];print([c.data_type for r in w for c in r].count('f'),w['A2'].value)",
+      x,
+    ]).toString();
+    assert.match(said, /^0 0000/);
+    assert.deepEqual(readdirSync(out), ['ledger.xlsx']);
+  },
+
+  /** A saved web page takes only the pictures that were chosen, and says which are missing. */
+  async webpage({ answer, tool, choose, press, saveAs, view, home, shot }) {
+    const file = join(home, 'page.html');
+    writeFileSync(file, '<h1>Saved page</h1><img src="page_files/mark.png" width="80"><img src="page_files/other.png">');
+    await tool('Web page or text to PDF');
+    await choose(file);
+    await answer('mark.png');
+    await press('Choose files…');
+    await view().getByRole('button', { name: 'Remove mark.png' }).waitFor();
+    await shot('webpage');
+    await press('Convert to PDF');
+    await view()
+      .getByText(/files you didn’t choose: other.png/)
+      .waitFor({ timeout: 60000 });
+    const pdf = await saveAs('page.pdf');
+    assert.match(execFileSync('pdftotext', [pdf, '-']).toString(), /Saved page/);
+    assert.equal(
+      execFileSync('pdfimages', ['-list', pdf])
+        .toString()
+        .match(/^ +\d+ +\d+ image /gm)?.length,
+      1,
+    );
+  },
+
+  /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */
+  async device({ page, shot, tool, press, saveAs, view }) {
+    await tool('Scan from a device');
+    if (!simulated) {
+      await view()
+        .getByText(/SANE scanner software|isn’t available on this system/)
+        .waitFor({ timeout: 30000 });
+      console.log('     device: only the message was checked, because SANE is not installed');
+      return;
+    }
+    const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem');
+    await view().getByLabel('Resolution').selectOption('75');
+    await view().getByLabel('Paper size').selectOption('a5');
+    await press('Scan');
+    await until(async () => (await pages.count()) === 1, 'the first page');
+    await view().getByText('Looks empty').waitFor();
+    await press('Scan page 1 again');
+    await view().getByRole('button', { name: 'Scan page 1 again', exact: true }).last().click();
+    await view().getByRole('button', { name: 'Scan more' }).waitFor({ timeout: 20000 });
+    assert.equal(await pages.count(), 1, 'a page scanned again takes the place of the old one');
+    await view().getByLabel('Paper source').selectOption({ label: 'Feeder' });
+    await press('Scan more');
+    await view().getByRole('button', { name: 'Scan the backs' }).waitFor({ timeout: 30000 });
+    assert.equal(await pages.count(), 11);
+    await page.waitForTimeout(800);
+    await shot('device');
+    await press('Scan the backs');
+    await until(async () => (await pages.count()) === 21, 'the backs');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(500);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('device-small');
+    await view().getByLabel('Resolution').selectOption('1200');
+    await press('Scan more');
+    await view().getByRole('button', { name: 'Stop scanning' }).click();
+    await view().getByText('The scan was stopped').waitFor();
+    const n = await pages.count();
+    await view().getByRole('button', { name: 'Remove page 1', exact: true }).click();
+    assert.equal(await pages.count(), n - 1);
+    await press('Create PDF');
+    const f = await saveAs('Scan.pdf');
+    assert.match(execFileSync('pdfinfo', [f]).toString(), new RegExp(`Pages:\\s+${n - 1}\\b`));
+  },
+
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
-  async access({ page, shot }) {
+  async access({ page, shot, tool, view }) {
     await page.setViewportSize({ width: 1024, height: 640 });
     for (const name of ['Home', 'All tools', 'Batch', 'Settings']) {
       await page.getByRole('button', { name, exact: true }).first().click();
@@ -435,6 +1402,21 @@ const flows = {
       assert.deepEqual(nameless, [], `${name} has controls without a name`);
       await shot(`small-${name.replace(' ', '-').toLowerCase()}`);
     }
+    // 200% zoom of this window: settings move below the work, and everything can be scrolled to.
+    await page.setViewportSize({ width: 512, height: 320 });
+    for (const name of ['Batch', 'Prepare for upload', 'Compress PDF', 'Compress image', 'Check document']) {
+      if (name === 'Batch') await page.getByRole('button', { name, exact: true }).click();
+      else await tool(name);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wide <= 0, `${name} is ${wide}px too wide at 200%`);
+      const add = view().getByRole('button', { name: /^Choose (files|a file)$/ });
+      await add.scrollIntoViewIfNeeded();
+      const [b, box] = [await add.boundingBox(), await view().locator('.files.empty').boundingBox()];
+      assert.ok(b.y >= box.y && b.y + b.height <= box.y + box.height, `${name} cuts its file area off`);
+      assert.ok(b.x >= 0 && b.x + b.width <= 512 && b.y >= 0 && b.y + b.height <= 320, `${name} can’t be scrolled to`);
+      await shot(`zoom-${name.split(' ').join('-').toLowerCase()}`);
+    }
+    await page.setViewportSize({ width: 1024, height: 640 });
     await page.getByRole('button', { name: 'Home', exact: true }).click();
     const reached = new Set();
     for (let i = 0; i < 40; i++) {
@@ -448,6 +1430,19 @@ const flows = {
     );
   },
 };
+
+// SANE brings a simulated scanner; its settings are kept apart from those of this computer.
+const simulated = existsSync('/usr/bin/scanimage');
+if (simulated) {
+  const d = mkdtempSync(join(tmpdir(), 'ff-sane-'));
+  writeFileSync(join(d, 'dll.conf'), 'test\n');
+  writeFileSync(
+    join(d, 'test.conf'),
+    'number_of_devices 1\nmode Color\ndepth 8\nresolution 75\ntest-picture "Solid white"\nsource "Flatbed"\n',
+  );
+  process.env.SANE_CONFIG_DIR = d;
+  process.on('exit', () => rmSync(d, { recursive: true, force: true }));
+}
 
 if (shots) mkdirSync(shots, { recursive: true });
 const wanted = process.argv.slice(2);

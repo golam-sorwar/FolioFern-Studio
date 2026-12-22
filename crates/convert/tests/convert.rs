@@ -12,7 +12,7 @@ const HTML: &str = "<html><body style='font-family:Liberation Sans'><h1>Quarterl
 
 #[test]
 fn office_round_trip_and_reconstruction() {
-    let (pdf, _) = markup::html_to_pdf(HTML).unwrap();
+    let (pdf, _) = markup::html_to_pdf(HTML.as_bytes(), None, Default::default()).unwrap();
     let raw = String::from_utf8_lossy(&pdf).to_lowercase();
     assert!(!raw.contains("libreoffice"));
     let l = layout::pages(&pdf).unwrap();
@@ -25,8 +25,8 @@ fn office_round_trip_and_reconstruction() {
     assert!(md.contains("| 00123 | Galway | 1,250.50 |"), "{md}");
     let h = text::html(&l, "a<b");
     assert!(h.contains("a&lt;b") && h.contains("<h1>Quarterly figures</h1>") && h.contains("<td>00456</td>"));
-    let t = text::tables(&l);
-    assert_eq!(t[0].1[1], ["00123", "Galway", "1,250.50"]);
+    let t = tables::collect(&l, &Default::default());
+    assert_eq!(tables::rows(&t[0])[1], ["00123", "Galway", "1,250.50"]);
     assert_eq!(
         text::csv(&[vec!["=1+1".into(), "-75".into(), "a,b".into(), "-x".into()]]),
         "'=1+1,-75,\"a,b\",'-x\r\n"
@@ -40,9 +40,19 @@ fn office_round_trip_and_reconstruction() {
         v.render(i, 72.0)?.write_to(&mut c, image::ImageFormat::Png).unwrap();
         Ok(c.into_inner())
     };
-    let docx = ooxml::docx(&l, &mut pic).unwrap();
-    let xlsx = ooxml::xlsx(&[("Page 1".into(), t[0].1.clone())]).unwrap();
-    let pptx = ooxml::pptx(&l, &mut pic).unwrap();
+    let docx = word::flowing(&l, &mut pic).unwrap().bytes;
+    let xlsx = ooxml::xlsx(&t, true).unwrap();
+    let slides: Vec<_> = l
+        .iter()
+        .map(|p| slides::Slide {
+            page: p,
+            backdrop: None,
+            text: true,
+            pictures: vec![],
+            shapes: vec![],
+        })
+        .collect();
+    let pptx = slides::pptx(&slides).unwrap();
     for (n, b, kind) in [
         ("a.docx", &docx, "docx"),
         ("a.xlsx", &xlsx, "xlsx"),
@@ -50,12 +60,12 @@ fn office_round_trip_and_reconstruction() {
     ] {
         std::fs::write(dir.path().join(n), b).unwrap();
         assert_eq!(office::sniff(b, n), Some(kind));
-        let (back, _) = office::to_pdf(b, kind).unwrap();
+        let (back, _) = office::to_pdf(b, kind, &Default::default()).unwrap();
         let t = text_of(&back);
         assert!(t.contains("Galway") && t.contains("00123"), "{n}: {t}");
     }
     let py = "import sys\nfrom docx import Document\nfrom openpyxl import load_workbook\nfrom pptx import Presentation\nd=Document(sys.argv[1]+'/a.docx')\nassert d.tables[0].cell(1,0).text=='00123'\nassert d.paragraphs[0].style.name.lower()=='heading 1'\nw=load_workbook(sys.argv[1]+'/a.xlsx').active\nassert w['A2'].value=='00123' and w['C2'].value==1250.5 and w['C3'].value==-75\nassert len(Presentation(sys.argv[1]+'/a.pptx').slides)==1\n";
-    let o = Command::new("python3")
+    let o = Command::new(if cfg!(windows) { "python" } else { "python3" })
         .args(["-I", "-c", py])
         .arg(dir.path())
         .output()
@@ -101,10 +111,11 @@ fn scanned_page_becomes_searchable_in_place() {
         assert!(text_of(&scan).trim().is_empty());
         for mode in [OcrMode::Missing, OcrMode::Replace] {
             let mut d = Doc::open(&scan, None).unwrap();
-            ocr::searchable(&mut d, &scan, &["eng".into()], OcrMode::Missing, &|_, _| {}).unwrap();
+            let o = ocr::Options::new(&["eng".into()], Default::default(), false);
+            ocr::searchable(&mut d, &scan, &o, OcrMode::Missing, &[], &[], &|_, _| {}).unwrap();
             if mode == OcrMode::Replace {
                 let b = d.save().unwrap();
-                ocr::searchable(&mut d, &b, &["eng".into()], mode, &|_, _| {}).unwrap();
+                ocr::searchable(&mut d, &b, &o, mode, &[], &[], &|_, _| {}).unwrap();
             }
             let out = d.save().unwrap();
             let t = text_of(&out);
@@ -131,7 +142,12 @@ fn scanned_page_becomes_searchable_in_place() {
         }
     }
     assert!(matches!(
-        ocr::recognise(&image::DynamicImage::new_rgb8(50, 50), &["xyz".into()]),
+        ocr::read(
+            &image::DynamicImage::new_rgb8(50, 50),
+            &ocr::Options::new(&["xyz".into()], Default::default(), false),
+            None,
+            300.0
+        ),
         Err(FfError::PackMissing { .. })
     ));
 }
@@ -142,13 +158,10 @@ fn key_sentences_are_quotes_with_pages() {
     let page = |t: &str| PageLayout {
         width: 595.0,
         height: 842.0,
-        vector: false,
-        scanned: false,
         blocks: vec![Block::Paragraph {
             spans: vec![Span {
                 text: t.into(),
-                bold: false,
-                italic: false,
+                ..Default::default()
             }],
             area: Area {
                 x: 0.0,
@@ -157,13 +170,15 @@ fn key_sentences_are_quotes_with_pages() {
                 h: 1.0,
             },
             size: 11.0,
+            form: Default::default(),
         }],
+        ..Default::default()
     };
     let p = [
         page("The river survey measured water levels at twelve sites along the northern valley. Lunch was provided by volunteers from a nearby bakery."),
         page("Water levels at the northern sites rose during spring across the river valley. The survey recommends repairing paths beside the river before water levels rise again."),
     ];
-    let s = ff_convert::digest::key_sentences(&p, 2).unwrap();
+    let s = ff_convert::digest::key_sentences(&p, 2).unwrap().0;
     assert_eq!(s.lines().count(), 2);
     for l in s.lines() {
         let (t, n) = l.trim_start_matches("- ").rsplit_once(" (page ").unwrap();

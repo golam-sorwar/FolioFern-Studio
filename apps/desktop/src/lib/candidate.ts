@@ -138,12 +138,18 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
 }
 
 /** Runs steps once and saves the single result where the person chooses. */
-export async function exportOnce(handle: string, steps: Operation[], name: string): Promise<void> {
+export async function exportOnce(handle: string, steps: Operation[], name: string, extras: string[] = []): Promise<void> {
   try {
     const g = await call('pickSave', { name });
     if (!g) return;
     const id = await call('start', {
-      request: { schema: 1, inputs: [{ handle, revision: '' }], steps, pattern: name.replace(/[{}]/g, '') },
+      request: {
+        schema: 1,
+        inputs: [{ handle, revision: '' }],
+        extras: extras.map((h) => ({ handle: h, revision: '' })),
+        steps,
+        pattern: name.replace(/[{}]/g, ''),
+      },
     });
     await track(id);
     const i = (await finished(id)).items[0],

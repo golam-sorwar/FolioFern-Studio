@@ -1,6 +1,6 @@
 //! Client of the viewing worker. Sessions live in the broker, so a crashed or idle worker is
 //! replaced and its documents reopened without the user losing an edit.
-use crate::process::{start, stop, Worker};
+use crate::process::{start, stop, Program, Worker};
 use ff_core::{
     protocol::{receive, send, Answer, Ask, Edit, Input},
     FfError, Result,
@@ -33,7 +33,7 @@ struct Live {
     open: HashSet<String>,
 }
 pub struct Viewer {
-    exe: PathBuf,
+    exe: Program,
     scratch: PathBuf,
     live: Mutex<Option<Live>>,
     pid: AtomicU32,
@@ -41,6 +41,8 @@ pub struct Viewer {
     due: AtomicU64,
     /// The worker was ended because its request was overdue.
     late: AtomicBool,
+    /// The worker was ended because nobody waits for the answer any more.
+    unwanted: AtomicBool,
     used: Mutex<Instant>,
     begun: Instant,
 }
@@ -58,21 +60,30 @@ fn limit(a: &Ask) -> u64 {
         | Ask::Save { .. }
         | Ask::Compare { .. }
         | Ask::Taken { .. }
+        | Ask::Details { .. }
+        | Ask::SplitPlan { .. }
         | Ask::Check { .. }
+        | Ask::Tables { .. }
+        | Ask::Verify { .. }
+        | Ask::AddModels { .. }
+        | Ask::CheckModels
+        | Ask::Recognise { .. }
+        | Ask::GuessLanguage { .. }
         | Ask::Search { .. } => LONG,
         _ => HANG,
     }
 }
 
 impl Viewer {
-    pub fn new(exe: PathBuf, scratch: PathBuf) -> Self {
+    pub fn new(exe: impl Into<Program>, scratch: PathBuf) -> Self {
         Self {
-            exe,
+            exe: exe.into(),
             scratch,
             live: Mutex::new(None),
             pid: AtomicU32::new(0),
             due: AtomicU64::new(0),
             late: AtomicBool::new(false),
+            unwanted: AtomicBool::new(false),
             used: Mutex::new(Instant::now()),
             begun: Instant::now(),
         }
@@ -83,7 +94,17 @@ impl Viewer {
 
     /// Sends one request. `doc` is reopened first if the current worker does not hold it.
     pub fn ask(&self, doc: Option<&Doc>, ask: Ask) -> Result<(Answer, Vec<u8>)> {
+        self.turn(doc, || true, ask)
+    }
+    /// Sends one request, unless it is no longer wanted when its turn comes.
+    pub fn ask_if(&self, wanted: impl FnOnce() -> bool, ask: Ask) -> Result<(Answer, Vec<u8>)> {
+        self.turn(None, wanted, ask)
+    }
+    fn turn(&self, doc: Option<&Doc>, wanted: impl FnOnce() -> bool, ask: Ask) -> Result<(Answer, Vec<u8>)> {
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if !wanted() {
+            return Err(FfError::Cancelled);
+        }
         let mut last = FfError::WorkerCrashed;
         for _ in 0..2 {
             match self.attempt(&mut live, doc, &ask) {
@@ -98,9 +119,16 @@ impl Viewer {
                 Err(None) => {
                     *live = None;
                     self.pid.store(0, SeqCst);
+                    if self.unwanted.swap(false, SeqCst) {
+                        return Err(FfError::Cancelled);
+                    }
                     last = FfError::WorkerCrashed;
                     // Asking again would only take as long again.
                     if self.late.swap(false, SeqCst) {
+                        last = FfError::invalid(format!(
+                            "this took longer than {} minutes and was stopped",
+                            limit(&ask) / 60_000
+                        ));
                         break;
                     }
                 }
@@ -163,6 +191,14 @@ impl Viewer {
         if let Ok(mut l) = self.live.try_lock() {
             *l = None;
             self.pid.store(0, SeqCst);
+        }
+    }
+    /// Gives up the present request, if there is one.
+    pub fn cancel(&self) {
+        let pid = self.pid.load(SeqCst);
+        if self.due.load(SeqCst) != 0 && pid != 0 {
+            self.unwanted.store(true, SeqCst);
+            stop(pid);
         }
     }
     /// Stops the worker even while it is busy, for use when the application ends.

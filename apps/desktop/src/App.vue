@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import JobsPanel from '@/components/JobsPanel.vue';
+import { jobs, ended, openTool } from '@/lib/store';
+const showJobs = ref(false);
+const busy = computed(() => [...jobs.values()].filter((j) => !ended(j.state)).length);
 import AppIcon from '@/components/AppIcon.vue';
+import AuthorCredit from '@/components/AuthorCredit.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import CommandPalette from '@/components/CommandPalette.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import PasswordDialog from '@/components/PasswordDialog.vue';
 import type { IconName } from '@/lib/icons';
 import { windowDo } from '@/lib/bridge';
+import { carried, editors, send } from '@/lib/carry';
 import { hint, useShortcuts } from '@/lib/shortcuts';
 import {
   active,
@@ -66,6 +72,32 @@ onUnmounted(() => {
   window.removeEventListener('dragover', block);
   window.removeEventListener('drop', block);
 });
+// Pages dragged from one PDF onto the tab of another: dropping copies them, waiting opens that tab.
+const target = ref('');
+let wait = 0;
+function hover(e: DragEvent, t: Tab) {
+  const to = editors.get(t.id);
+  if (!carried.value || !to || to.id === carried.value.from.id) return;
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  if (target.value === t.id) return;
+  away();
+  target.value = t.id;
+  wait = window.setTimeout(() => {
+    activeId.value = t.id;
+    to.mode.value = 'pages';
+  }, 900);
+}
+function away() {
+  clearTimeout(wait);
+  target.value = '';
+}
+async function drop(t: Tab) {
+  const c = carried.value,
+    to = editors.get(t.id);
+  away();
+  carried.value = null;
+  if (c && to) await send(c.from, to, c.pages);
+}
 useShortcuts({
   open: () => void pickAndOpen(),
   palette: () => {
@@ -83,7 +115,7 @@ useShortcuts({
       <button type="button" class="find" :title="hint('palette')" aria-label="Find a tool" @click="palette = true">
         <AppIcon name="search" :size="18" /><span v-if="!collapsed">Find a tool</span>
       </button>
-      <ul>
+      <ul class="places scroll">
         <li v-for="n in nav" :key="n.id">
           <button
             type="button"
@@ -96,9 +128,18 @@ useShortcuts({
             <AppIcon :name="n.icon" /><span v-if="!collapsed">{{ n.label }}</span>
           </button>
         </li>
+        <li v-for="n in ['video', 'audio'] as const" :key="n">
+          <button type="button" :aria-label="n === 'video' ? 'Video Tools' : 'Audio Tools'" @click="openTool('convert-' + n)">
+            <AppIcon :name="n" /><span v-if="!collapsed">{{ n === 'video' ? 'Video Tools' : 'Audio Tools' }}</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" :aria-label="'Background jobs, ' + busy + ' active'" @click="showJobs = true">
+            <AppIcon name="batch" /><span v-if="!collapsed">Jobs</span><strong v-if="busy">{{ busy }}</strong>
+          </button>
+        </li>
       </ul>
-      <div class="grow" />
-      <ul>
+      <ul class="low">
         <li>
           <button
             type="button"
@@ -122,6 +163,7 @@ useShortcuts({
           </button>
         </li>
       </ul>
+      <footer><AuthorCredit :compact="collapsed" /></footer>
     </nav>
     <div class="main">
       <div v-if="files.length" class="tabs scroll" role="tablist" aria-label="Open work">
@@ -129,8 +171,11 @@ useShortcuts({
           v-for="t in files"
           :key="t.id"
           class="tab"
-          :class="{ on: t.id === activeId }"
+          :class="{ on: t.id === activeId, target: t.id === target }"
           @mousedown.middle.prevent="closeTab(t.id)"
+          @dragover="hover($event, t)"
+          @dragleave="away"
+          @drop="drop(t)"
         >
           <button type="button" role="tab" :aria-selected="t.id === activeId" :title="t.title" @click="activeId = t.id">
             <AppIcon :name="icon(t)" :size="16" /><span class="clip">{{ t.title }}</span
@@ -150,6 +195,7 @@ useShortcuts({
         <TabHost v-for="t in kept" v-show="t.id === activeId" :key="t.id" :tab="t" />
       </main>
     </div>
+    <JobsPanel v-if="showJobs" @close="showJobs = false" />
     <TransitionGroup tag="div" name="fade" class="notices" role="status" aria-live="polite">
       <div v-for="n in notices" :key="n.id" class="notice" :class="n.tone">
         <AppIcon :name="n.tone === 'error' ? 'warning' : 'check'" :size="18" />
@@ -237,10 +283,36 @@ useShortcuts({
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 14px 10px 12px;
+  padding: 14px 10px 8px;
   background: var(--panel);
   border-right: 1px solid var(--line);
   min-width: 0;
+  min-height: 0;
+}
+/* Only the places scroll, so settings and the credit stay reachable in a low window. */
+.side > :not(.places) {
+  flex: none;
+}
+.side .places {
+  flex: 1 1 0;
+  min-height: 40px;
+  align-content: start;
+  /* Room for the focus ring, which scrolling would cut off. */
+  margin: -4px;
+  padding: 4px;
+}
+.side footer {
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+}
+@media (max-height: 420px) {
+  .side .brand {
+    display: none;
+  }
+  .side .find {
+    margin-bottom: 4px;
+  }
 }
 .brand {
   display: flex;
@@ -318,6 +390,9 @@ main {
 }
 .tab:hover {
   background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.tab.target {
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .tab.on {
   background: var(--panel);

@@ -2,11 +2,13 @@
 import { computed, ref, useId } from 'vue';
 import type { Anchor } from '@/bindings/Anchor';
 import { fromPt, toPt } from '@/lib/format';
-import { capabilities, settings } from '@/lib/store';
+import { settings } from '@/lib/store';
 import type { Field, Value } from '@/lib/tools';
 import AnchorPicker from './AnchorPicker.vue';
 import ColourField from './ColourField.vue';
+import LanguageField from './LanguageField.vue';
 import NumberInput from './NumberInput.vue';
+import PageLanguages from './PageLanguages.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import SizeLimit from './SizeLimit.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
@@ -32,27 +34,19 @@ const length = computed({
     model.value = v === null ? null : toPt(v, settings.units);
   },
 });
-const names: Record<string, string> = {
-  eng: 'English',
-  por: 'Portuguese',
-  spa: 'Spanish',
-  ben: 'Bengali',
-  fra: 'French',
-  deu: 'German',
-  ita: 'Italian',
-  gle: 'Irish',
-};
-const list = computed(() => (Array.isArray(model.value) ? model.value : []));
-function flip(l: string) {
-  model.value = list.value.includes(l) ? list.value.filter((x) => x !== l) : [...list.value, l];
-}
+const list = computed({
+  get: () => (Array.isArray(model.value) ? model.value : []),
+  set: (v: string[]) => {
+    model.value = v;
+  },
+});
 </script>
 <template>
   <ToggleSwitch
     v-if="field.type === 'toggle'"
     :model-value="model === true"
     :label="field.label"
-    :hint="field.hint"
+    :hint="problem || field.hint"
     @update:model-value="model = $event"
   />
   <div v-else class="field">
@@ -123,41 +117,9 @@ function flip(l: string) {
     />
     <ColourField v-else-if="field.type === 'colour'" v-model="text" :label="field.label" />
     <SizeLimit v-else-if="field.type === 'limit'" v-model="number" :label="field.label" :invalid="!!problem" />
-    <div v-else-if="field.type === 'languages'" class="langs" role="group" :aria-label="field.label">
-      <button
-        v-for="l in capabilities?.ocrLanguages ?? []"
-        :key="l"
-        type="button"
-        class="chip"
-        :aria-pressed="list.includes(l)"
-        @click="flip(l)"
-      >
-        {{ names[l] ?? l }}
-      </button>
-      <span v-if="!capabilities?.ocrLanguages.length" class="bad"
-        >No recognition languages are installed. See Settings, Components.</span
-      >
-    </div>
+    <LanguageField v-else-if="field.type === 'languages'" v-model="list" :label="field.label" />
+    <PageLanguages v-else-if="field.type === 'page-languages'" v-model="list" :label="field.label" />
     <span v-if="problem" class="bad" role="alert">{{ problem }}</span>
     <span v-else-if="field.hint" class="hint">{{ field.hint }}</span>
   </div>
 </template>
-<style scoped>
-.langs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.chip {
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: 99px;
-  border: 1px solid var(--line-strong);
-}
-.chip[aria-pressed='true'] {
-  background: var(--tint);
-  border-color: var(--action);
-  color: var(--tint-ink);
-  font-weight: 600;
-}
-</style>

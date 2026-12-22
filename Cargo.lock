@@ -1835,7 +1835,9 @@ dependencies = [
  "pulldown-cmark",
  "roxmltree",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
+ "unicode-script",
  "zip",
 ]
 
@@ -1859,6 +1861,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -1905,6 +1908,7 @@ dependencies = [
  "ff-export",
  "libc",
  "rand 0.9.5",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 
@@ -1917,6 +1921,7 @@ dependencies = [
  "ff-core",
  "ff-imaging",
  "fontdb",
+ "hypher",
  "image",
  "libloading 0.8.9",
  "lopdf",
@@ -1931,6 +1936,8 @@ dependencies = [
  "sha2 0.11.3",
  "subsetter",
  "tempfile",
+ "unicode-normalization",
+ "unicode-segmentation",
  "x509-cert",
 ]
 
@@ -1951,6 +1958,7 @@ dependencies = [
  "ff-imaging",
  "ff-pdf",
  "image",
+ "kamadak-exif",
  "libc",
  "lopdf",
  "serde",
@@ -2743,6 +2751,12 @@ dependencies = [
  "tower-service",
  "tracing",
 ]
+
+[[package]]
+name = "hypher"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45f2b4f6b5da34d400d4c112eadcc14512cc5d04307a8eee182586d9bebd7ce6"
 
 [[package]]
 name = "ico"

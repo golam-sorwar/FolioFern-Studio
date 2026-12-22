@@ -9,6 +9,8 @@ import type { TextBlock } from '@/bindings/TextBlock';
 import AreaBox from '@/components/AreaBox.vue';
 import TileSurface from '@/components/TileSurface.vue';
 import ArrangeLayer from './ArrangeLayer.vue';
+import OriginalView from './OriginalView.vue';
+import PageRulers from './PageRulers.vue';
 import TextEditor from './TextEditor.vue';
 import { notify } from '@/lib/store';
 import { areasOf, editorKey, NOTE_LINE, NOTE_TEXT, wordAt } from '@/lib/editor';
@@ -41,6 +43,7 @@ const draft = computed(() => (ed.draft.value?.page === props.page ? ed.draft.val
 
 /** What dragging on the empty page does now. */
 const gesture = computed<'words' | 'box' | 'stroke' | 'point' | 'none'>(() => {
+  if (ed.zooming.value) return 'box';
   if (mode.value === 'view') return 'words';
   if (mode.value === 'annotate')
     return ed.noteTool.value === 'ink'
@@ -130,6 +133,11 @@ function down(e: PointerEvent) {
     live.value = null;
     trace.value = [];
     if (g === 'box') {
+      if (ed.zooming.value) {
+        ed.zooming.value = false;
+        if (b && b.w > 4 && b.h > 4) ed.zoomTo(props.page, b);
+        return;
+      }
       if (mode.value === 'redact') {
         if (b && b.w > 2 && b.h > 2) ed.marks.value = [...ed.marks.value, { page: props.page, area: b }];
         return;
@@ -169,6 +177,16 @@ const line = (pts: Point[], breaks: number[] = []) =>
   pts.map((p, i) => `${i === 0 || breaks.includes(i) ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('');
 
 // Paragraphs of the document
+/** Whether typing has changed this part of the page, so its frame no longer shows where the text is. */
+const stale = (b: TextBlock) => {
+  const a = state.value?.area;
+  return (
+    !!paragraph.value &&
+    !!a &&
+    (b.index === paragraph.value.index ||
+      (a.x < b.area.x + b.area.w && a.x + a.w > b.area.x && a.y < b.area.y + b.area.h && a.y + a.h > b.area.y))
+  );
+};
 const paragraph = ref<TextBlock | null>(null),
   /** Where the caret goes first; without a point the whole text is selected. */
   aim = ref<Point | null>(null),
@@ -208,6 +226,17 @@ async function open(b: TextBlock, e?: MouseEvent) {
   }
 }
 watch(() => ed.tab.session.version, leave);
+watch(ed.typeIn, (t) => {
+  if (t?.page !== props.page) return;
+  ed.typeIn.value = null;
+  void open(t.block);
+});
+
+// Scanned text
+function pickPart(i: number) {
+  const s = ed.scan.value;
+  if (s) s.chosen = s.chosen.includes(i) ? s.chosen.filter((x) => x !== i) : [...s.chosen, i];
+}
 
 // Single lines
 const typing = ref<{ run: TextRun; text: string } | null>(null),
@@ -290,9 +319,23 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
         :class="[mode === 'annotate' ? ed.noteTool.value : '']"
         :style="[at(a), mode === 'annotate' ? { '--mark': `${ed.style.mark}80` } : {}]"
       />
+      <PageRulers v-if="mode === 'edit' && ed.style.rulers" :page="page" :zoom="zoom" :width="size.width" :height="size.height" />
       <template v-if="mode === 'edit' && content">
+        <template v-if="ed.scan.value?.page === page">
+          <button
+            v-for="(s, i) in ed.scan.value.parts"
+            :key="`c${i}`"
+            type="button"
+            class="spot run found"
+            :class="{ on: ed.scan.value.chosen.includes(i) }"
+            :style="at(s.area)"
+            :aria-pressed="ed.scan.value.chosen.includes(i)"
+            :aria-label="`Scanned text: ${s.text.slice(0, 80)}`"
+            @click="pickPart(i)"
+          />
+        </template>
         <ArrangeLayer
-          v-if="ed.editTool.value === 'arrange'"
+          v-else-if="ed.editTool.value === 'arrange'"
           :page="page"
           :zoom="zoom"
           :width="size.width"
@@ -311,7 +354,7 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
             :key="`b${b.index}`"
             type="button"
             class="spot run"
-            :class="{ blocked: b.blocked }"
+            :class="{ blocked: b.blocked, stale: stale(b) }"
             :style="at(b.area)"
             :title="b.blocked && `This text can’t be rewritten: ${b.blocked}`"
             :aria-label="`Edit paragraph: ${b.text}`"
@@ -492,6 +535,14 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
         />
       </svg>
     </div>
+    <OriginalView
+      v-if="ed.comparing.value !== null"
+      :page="page"
+      :zoom="zoom"
+      :width="size.width"
+      :height="size.height"
+      :root="root"
+    />
   </TileSurface>
 </template>
 <style scoped>
@@ -551,6 +602,9 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
 .spot {
   position: absolute;
   border-radius: 2px;
+}
+.run.stale {
+  visibility: hidden;
 }
 .run {
   cursor: text;

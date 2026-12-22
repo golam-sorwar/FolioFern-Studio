@@ -40,6 +40,10 @@ impl Shell for Bridge {
         self.log.lock().unwrap().push(format!("reveal {}", p.display()));
         Ok(())
     }
+    fn open_website(&self) -> std::io::Result<()> {
+        self.log.lock().unwrap().push(format!("visit {}", ff_broker::WEBSITE));
+        Ok(())
+    }
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> {
         None
     }

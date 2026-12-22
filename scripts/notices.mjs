@@ -39,18 +39,23 @@ function crates() {
     );
     const nodes = new Map(m.resolve.nodes.map((n) => [n.id, n])),
       packages = new Map(m.packages.map((p) => [p.id, p]));
-    const todo = m.packages
-        .filter((p) => ['ff-worker', 'ff-cli', 'foliofern-studio'].includes(p.name) && !p.source)
-        .map((p) => p.id),
-      seen = new Set(todo);
-    while (todo.length) {
-      const id = todo.pop();
-      for (const d of nodes.get(id).deps)
-        if (!seen.has(d.pkg) && d.dep_kinds.some((k) => k.kind === null)) {
-          seen.add(d.pkg);
-          todo.push(d.pkg);
-        }
-    }
+    /** The programs and everything compiled into them. */
+    const inside = (...programs) => {
+      const todo = m.packages.filter((p) => programs.includes(p.name) && !p.source).map((p) => p.id);
+      const seen = new Set(todo);
+      while (todo.length)
+        for (const d of nodes.get(todo.pop()).deps)
+          if (!seen.has(d.pkg) && d.dep_kinds.some((k) => k.kind === null)) {
+            seen.add(d.pkg);
+            todo.push(d.pkg);
+          }
+      return seen;
+    };
+    // Whatever opens documents must not even contain code that talks to a network.
+    for (const id of inside('ff-worker', 'ff-cli'))
+      if (/^(reqwest|hyper|ureq|curl|isahc|minreq|attohttpc|mio|socket2|quinn|rustls|native-tls|tungstenite)$/.test(packages.get(id).name))
+        throw new Error(`${packages.get(id).name} brings networking into the worker or the command line.`);
+    const seen = inside('ff-worker', 'ff-cli', 'foliofern-studio');
     for (const id of seen) {
       const p = packages.get(id);
       if (p.source && !p.targets.some((t) => t.kind.includes('proc-macro')))
@@ -104,6 +109,24 @@ const others = [
     license: 'BSD-3-Clause AND Apache-2.0',
     url: 'https://pdfium.googlesource.com/pdfium',
     note: 'The full text ships as engines/LICENSE-pdfium.',
+    texts: [],
+  },
+  {
+    kind: 'generic',
+    name: 'Tesseract',
+    version: pins.tesseract.version,
+    license: pins.tesseract.license,
+    url: 'https://github.com/tesseract-ocr/tesseract',
+    note: 'Built without changes. The full text ships as engines/LICENSE-tesseract, also for its English and orientation models.',
+    texts: [],
+  },
+  {
+    kind: 'generic',
+    name: 'Leptonica',
+    version: pins.leptonica.version,
+    license: pins.leptonica.license,
+    url: 'https://github.com/DanBloomberg/leptonica',
+    note: 'Part of Tesseract. The full text ships as engines/LICENSE-leptonica.',
     texts: [],
   },
   {

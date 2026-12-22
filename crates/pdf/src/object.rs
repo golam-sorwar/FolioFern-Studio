@@ -7,7 +7,7 @@ use crate::{
     reflow::{checked, matrix_ops, skip, Touched},
     walk::{self, Contents, Place, Show},
 };
-use ff_core::{Area, FfError, ObjectKind, ObjectRef, Order, Result};
+use ff_core::{Area, Crop, FfError, ObjectKind, ObjectRef, Order, Result};
 use lopdf::{content::Operation, Dictionary, Object, ObjectId};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,6 +26,7 @@ pub struct Change<'a> {
     pub stroke: Option<&'a str>,
     pub width: Option<f64>,
     pub order: Option<Order>,
+    pub crop: Option<&'a Crop>,
     pub copy: bool,
 }
 
@@ -140,40 +141,127 @@ fn shift_text(s: &Show, u: Matrix) -> Result<Patch> {
 
 /// Changes chosen things together.
 pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Result<()> {
+    carry(doc, page, refs, q, None)
+}
+/// Gives each chosen thing a box of its own.
+pub fn place(doc: &mut Doc, page: usize, refs: &[ObjectRef], to: &[Area]) -> Result<()> {
+    if refs.len() != to.len() || refs.is_empty() {
+        return Err(FfError::invalid("each thing needs one new place"));
+    }
+    carry(doc, page, refs, &Change::default(), Some(to))
+}
+/// An outline in a rectangle given in user space, drawn in user space.
+fn outline(r: [f64; 4], round: bool) -> Vec<Operation> {
+    let real = |v: &[f64]| v.iter().map(|x| Object::Real(*x)).collect::<Vec<_>>();
+    if !round {
+        return vec![op("re", real(&[r[0], r[1], r[2] - r[0], r[3] - r[1]]))];
+    }
+    let (cx, cy, a, b) = (
+        (r[0] + r[2]) / 2.0,
+        (r[1] + r[3]) / 2.0,
+        (r[2] - r[0]) / 2.0,
+        (r[3] - r[1]) / 2.0,
+    );
+    let k = 0.552_284_75;
+    let p = |x: f64, y: f64| [cx + x * a, cy + y * b];
+    let arc = |c: [[f64; 2]; 3]| op("c", real(&c.concat()));
+    vec![
+        op("m", real(&p(1.0, 0.0))),
+        arc([p(1.0, k), p(k, 1.0), p(0.0, 1.0)]),
+        arc([p(-k, 1.0), p(-1.0, k), p(-1.0, 0.0)]),
+        arc([p(-1.0, -k), p(-k, -1.0), p(0.0, -1.0)]),
+        arc([p(k, -1.0), p(1.0, -k), p(1.0, 0.0)]),
+        op("h", vec![]),
+    ]
+}
+/// Limits pictures to a part of themselves, or shows all of them again. Nothing is removed from the file.
+fn crop(doc: &mut Doc, id: ObjectId, geo: &PageGeo, c: &Contents, items: &[Item], q: &Crop) -> Result<()> {
+    let (mut patches, mut touched) = (vec![], Touched::default());
+    for i in items {
+        let Item::Picture(k) = i else {
+            return Err(FfError::invalid("only pictures can be cropped"));
+        };
+        let p = &c.pictures[*k];
+        touched.pictures.push(*k);
+        let Some(a) = &q.area else {
+            let Some(cut) = &p.cut else {
+                return Err(FfError::invalid("this picture is not cropped"));
+            };
+            patches.push(Patch::around(&p.path, cut.lead, cut.open.clone(), vec![], false, None));
+            continue;
+        };
+        let r = geo.area_to_user(a);
+        let b = p.bounds();
+        let r = [r[0].max(b[0]), r[1].max(b[1]), r[2].min(b[2]), r[3].min(b[3])];
+        if r[2] - r[0] < 1.0 || r[3] - r[1] < 1.0 {
+            return Err(FfError::invalid("choose a part of the picture"));
+        }
+        // Outside an earlier limit, so that one stays part of the picture too.
+        let (lead, ctm) = p.cut.as_ref().map_or((0, p.at.ctm), |c| (c.lead, c.ctm));
+        let mut before = vec![op("q", vec![]), exact("cm", ctm.invert().ok_or_else(stale)?)];
+        before.extend(outline(r, q.round));
+        before.extend([op("W", vec![]), op("n", vec![]), exact("cm", ctm)]);
+        patches.push(Patch::around(&p.path, lead, before, vec![op("Q", vec![])], true, None));
+    }
+    checked(doc, id, c, &touched, |doc| apply(doc, id, patches))?;
+    if q.area.is_some() {
+        doc.warn("crop-hides", "the hidden part of the picture stays in the file");
+    }
+    Ok(())
+}
+
+fn carry(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change, each: Option<&[Area]>) -> Result<()> {
     let id = doc.page(page)?;
     let geo = doc.geo(id)?;
     let c = walk::walk(doc, id)?;
     let all = block::blocks(&c, &geo);
     let picked = find(&c, &all, &geo, refs)?;
-    let items = with_rules(&all, &picked);
-    let from = picked
-        .iter()
-        .filter_map(|i| bounds(&c, &all, *i))
-        .reduce(union)
-        .ok_or_else(stale)?;
-    let from = geo.user_to_area(from);
-    let to = q.to.unwrap_or(from);
-    let sane = [to.x, to.y, to.w, to.h].iter().all(|v| v.is_finite() && v.abs() < 1e5);
-    if !sane || to.w < 0.5 && from.w > 0.5 || to.h < 0.5 && from.h > 0.5 {
-        return Err(FfError::invalid("the new size is too small"));
+    if let Some(k) = q.crop {
+        return crop(doc, id, &geo, &c, &picked, k);
     }
+    let around = |v: &[Item]| {
+        let b = v.iter().filter_map(|i| bounds(&c, &all, *i)).reduce(union);
+        b.map(|b| geo.user_to_area(b)).ok_or_else(stale)
+    };
     if q.opacity.is_some() && picked.iter().any(|i| matches!(i, Item::Text(_))) {
         return Err(FfError::invalid("transparency can be changed for pictures and shapes"));
     }
     // Built in the coordinates people see, then turned into the page's own.
-    let ratio = |a: f32, b: f32| if b.abs() < 1e-3 { 1.0 } else { a as f64 / b as f64 };
-    let (cx, cy) = ((from.x + from.w / 2.0) as f64, (from.y + from.h / 2.0) as f64);
-    let sx = ratio(to.w, from.w) * if q.flip.0 { -1.0 } else { 1.0 };
-    let sy = ratio(to.h, from.h) * if q.flip.1 { -1.0 } else { 1.0 };
-    let seen = Matrix::translate(-cx, -cy)
-        .then(Matrix::scale(sx, sy))
-        .then(Matrix::rotate(q.angle))
-        .then(Matrix::translate(
-            (to.x + to.w / 2.0) as f64,
-            (to.y + to.h / 2.0) as f64,
-        ));
-    let u = geo.to_display().then(seen).then(geo.from_display());
-    let still = u.0.iter().zip(Matrix::ID.0).all(|(a, b)| (a - b).abs() < 1e-7);
+    let aim = |from: Area, to: Area| -> Result<Matrix> {
+        let sane = [to.x, to.y, to.w, to.h].iter().all(|v| v.is_finite() && v.abs() < 1e5);
+        if !sane || to.w < 0.5 && from.w > 0.5 || to.h < 0.5 && from.h > 0.5 {
+            return Err(FfError::invalid("the new size is too small"));
+        }
+        let ratio = |a: f32, b: f32| if b.abs() < 1e-3 { 1.0 } else { a as f64 / b as f64 };
+        let (cx, cy) = ((from.x + from.w / 2.0) as f64, (from.y + from.h / 2.0) as f64);
+        let sx = ratio(to.w, from.w) * if q.flip.0 { -1.0 } else { 1.0 };
+        let sy = ratio(to.h, from.h) * if q.flip.1 { -1.0 } else { 1.0 };
+        let seen = Matrix::translate(-cx, -cy)
+            .then(Matrix::scale(sx, sy))
+            .then(Matrix::rotate(q.angle))
+            .then(Matrix::translate(
+                (to.x + to.w / 2.0) as f64,
+                (to.y + to.h / 2.0) as f64,
+            ));
+        Ok(geo.to_display().then(seen).then(geo.from_display()))
+    };
+    // What moves, and how. Lines under text share the move of their text.
+    let mut goes: Vec<(Vec<Item>, Matrix)> = vec![];
+    match each {
+        None => {
+            let from = around(&picked)?;
+            goes.push((picked.clone(), aim(from, q.to.unwrap_or(from))?));
+        }
+        Some(to) => {
+            if picked.len() != to.len() {
+                return Err(FfError::invalid("something was chosen twice"));
+            }
+            for (i, to) in picked.iter().zip(to) {
+                goes.push((vec![*i], aim(around(&[*i])?, *to)?));
+            }
+        }
+    }
+    let rests = |u: Matrix| u.0.iter().zip(Matrix::ID.0).all(|(a, b)| (a - b).abs() < 1e-7);
 
     let state = match q.opacity {
         Some(o) if !(0.0..=1.0).contains(&o) => return Err(FfError::invalid("the opacity is out of range")),
@@ -184,18 +272,28 @@ pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Res
         None => None,
     };
     let (mut patches, mut touched) = (vec![], Touched::default());
-    let mut parts: Vec<(Item, usize)> = vec![];
-    for i in &items {
-        match i {
-            Item::Text(k) => {
-                for r in &all[*k].rows {
-                    parts.extend(r.shows.iter().map(|s| (Item::Text(*s), *s)));
+    let mut parts: Vec<(Item, usize, Matrix)> = vec![];
+    for (list, u) in &goes {
+        for i in with_rules(&all, list) {
+            match i {
+                Item::Text(k) => {
+                    for r in &all[k].rows {
+                        parts.extend(r.shows.iter().map(|s| (Item::Text(*s), *s, *u)));
+                    }
                 }
+                Item::Shape(k) if parts.iter().any(|p| p.0 == i && p.1 == k) => {}
+                Item::Picture(k) | Item::Shape(k) => parts.push((i, k, *u)),
             }
-            Item::Picture(k) | Item::Shape(k) => parts.push((*i, *k)),
         }
     }
-    for (i, k) in parts {
+    for (i, k, u) in parts {
+        let still = rests(u);
+        // A limit that belongs to this thing alone moves with it.
+        let own = match i {
+            Item::Text(_) => None,
+            Item::Picture(_) => c.pictures[k].cut.as_ref(),
+            Item::Shape(_) => c.shapes[k].cut.as_ref(),
+        };
         let (place, path, lead, home) = match i {
             Item::Text(_) => (&c.shows[k].at, &c.shows[k].path, 0, c.shows[k].path.len() > 1),
             Item::Picture(_) => (&c.pictures[k].at, &c.pictures[k].path, 0, c.pictures[k].path.len() > 1),
@@ -209,11 +307,24 @@ pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Res
                 (&s.at, &s.path, s.lead, s.path.len() > 1)
             }
         };
+        let outer = own.map(|c| Place {
+            ctm: c.ctm,
+            clip: c.clip,
+            odd_clip: c.odd_clip,
+            ..place.clone()
+        });
+        let (place, lead) = match (&outer, own) {
+            (Some(p), Some(c)) => (p, c.lead),
+            _ => (place, lead),
+        };
+        // `q` that the thing's own surroundings open, closed after it.
+        let deep = own.map_or(0, |c| c.depth);
         let old = match i {
             Item::Text(_) => {
                 let s = &c.shows[k];
                 s.matrix.bounds([0.0, 0.0, s.advance, 0.7 * s.size])
             }
+            Item::Picture(_) if own.is_some() => c.pictures[k].bounds(),
             Item::Picture(_) => c.pictures[k].matrix.bounds([0.0, 0.0, 1.0, 1.0]),
             Item::Shape(_) => c.shapes[k].bounds,
         };
@@ -257,6 +368,9 @@ pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Res
         let mut paint = None;
         if let Item::Shape(_) = i {
             let s = &c.shapes[k];
+            if s.shade && (q.fill.is_some() || q.stroke.is_some() || q.width.is_some()) {
+                return Err(FfError::invalid("a colour gradient keeps its colours"));
+            }
             // Lines under text take the colour of a chosen shape only.
             if picked.contains(&i) {
                 if let Some(f) = q.fill {
@@ -311,7 +425,7 @@ pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Res
                 }
             }
             _ => {
-                let after = vec![op("Q", vec![])];
+                let after = vec![op("Q", vec![]); if lift { deep + 1 } else { 1 }];
                 if lift {
                     if paint.is_some() {
                         return Err(FfError::invalid("change the order and the colours in two steps"));
@@ -319,7 +433,8 @@ pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Res
                     let front = q.order != Some(Order::Back);
                     patches.push(Patch::lift(path, lead, before, after, front));
                     if !q.copy {
-                        patches.push(Patch::around(path, lead, vec![], vec![], false, None));
+                        let opened = vec![op("q", vec![]); deep];
+                        patches.push(Patch::around(path, lead, opened, vec![], false, None));
                     }
                 } else {
                     patches.push(Patch::around(path, lead, before, after, true, paint));
@@ -334,18 +449,31 @@ pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Res
         }
     }
     checked(doc, id, &c, &touched, |doc| apply(doc, id, patches))?;
-    if !q.copy && !still {
-        let old: Vec<[f64; 4]> = picked.iter().filter_map(|i| bounds(&c, &all, *i)).collect();
-        move_annotations(doc, id, &old, u)?;
-    }
-    let seen = geo.user_to_area(u.bounds(geo.area_to_user(&from)));
     let (w, h) = geo.size();
-    if seen.x < -1.0 || seen.y < -1.0 || seen.right() as f64 > w + 1.0 || seen.bottom() as f64 > h + 1.0 {
+    let mut past = false;
+    for (list, u) in &goes {
+        let old: Vec<[f64; 4]> = list.iter().filter_map(|i| bounds(&c, &all, *i)).collect();
+        if !q.copy && !rests(*u) {
+            move_annotations(doc, id, &old, *u)?;
+        }
+        for r in old {
+            let seen = geo.user_to_area(u.bounds(r));
+            past |= seen.x < -1.0 || seen.y < -1.0 || seen.right() as f64 > w + 1.0 || seen.bottom() as f64 > h + 1.0;
+        }
+    }
+    if past {
         doc.warn("past-edge", "part of it is now past the page edge");
     }
     Ok(())
 }
 
+/// Removes a thing together with the limits only it had.
+fn gone(path: &[usize], lead: usize, cut: Option<&walk::Cut>) -> Patch {
+    match cut {
+        Some(c) => Patch::around(path, c.lead, vec![op("q", vec![]); c.depth], vec![], false, None),
+        None => Patch::around(path, lead, vec![], vec![], false, None),
+    }
+}
 pub fn delete(doc: &mut Doc, page: usize, items: &[Item]) -> Result<()> {
     let id = doc.page(page)?;
     let geo = doc.geo(id)?;
@@ -365,7 +493,7 @@ pub fn delete(doc: &mut Doc, page: usize, items: &[Item]) -> Result<()> {
             }
             Item::Picture(k) => {
                 let p = c.pictures.get(k).ok_or_else(stale)?;
-                patches.push(Patch::around(&p.path, 0, vec![], vec![], false, None));
+                patches.push(gone(&p.path, 0, p.cut.as_ref()));
                 touched.pictures.push(k);
                 pictures.extend(p.id.map(|o| (p.path.clone(), o)));
             }
@@ -376,7 +504,7 @@ pub fn delete(doc: &mut Doc, page: usize, items: &[Item]) -> Result<()> {
                         "this shape also limits other content and cannot be changed",
                     ));
                 }
-                patches.push(Patch::shape(s, vec![]));
+                patches.push(gone(&s.path, s.lead, s.cut.as_ref()));
                 touched.shapes.push(k);
             }
         }

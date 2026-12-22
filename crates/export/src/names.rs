@@ -1,5 +1,8 @@
 //! Portable file names from a pattern. Names derive only from the source and the result.
-use ff_core::{recipe::validate_pattern, Result};
+use ff_core::{
+    recipe::{result_ending, validate_pattern},
+    Expected, Operation, ResizeMode, Result,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct Tokens {
@@ -67,6 +70,61 @@ pub fn expand(pattern: &str, t: &Tokens) -> Result<String> {
     Ok(sanitise(&out))
 }
 
+/// The name a result will get, as far as it is known before the work. `taken` holds when the photo was taken, or
+/// nothing inside when it doesn't say. Nothing at all means that nobody looked.
+pub fn forecast(
+    pattern: &str,
+    name: &str,
+    n: usize,
+    steps: &[Operation],
+    taken: Option<Option<String>>,
+) -> Result<Expected> {
+    let pattern = if pattern.is_empty() { "{stem}.{ext}" } else { pattern };
+    let (ext, several) = result_ending(name, steps);
+    let size = steps.iter().rev().find_map(|s| match s {
+        Operation::Resize {
+            width: Some(w),
+            height: Some(h),
+            mode,
+            never_upscale: false,
+            auto_swap: false,
+            ..
+        } if *mode != ResizeMode::Fit => Some((*w, *h)),
+        _ => None,
+    });
+    let open = |t: &str| pattern.contains(t);
+    let exact = !several
+        && ext != "…"
+        && !open("{page}")
+        && !open("{part}")
+        && (taken.is_some() || !open("{date}") && !open("{time}"))
+        && (size.is_some() || !open("{width}") && !open("{height}"));
+    let shown = pattern.replace("{page}", "…").replace("{part}", "…");
+    let shown = match taken {
+        Some(_) => shown,
+        None => shown.replace("{date}", "…").replace("{time}", "…"),
+    };
+    let shown = match size {
+        Some(_) => shown,
+        None => shown.replace("{width}", "…").replace("{height}", "…"),
+    };
+    let t = Tokens {
+        stem: stem(name).into(),
+        ext,
+        n,
+        width: size.map(|s| s.0),
+        height: size.map(|s| s.1),
+        taken: taken.flatten(),
+        ..Default::default()
+    };
+    Ok(Expected {
+        name: expand(&shown, &t)?,
+        exact,
+        several,
+        ..Default::default()
+    })
+}
+
 /// Makes a name valid on Windows, macOS and Linux without changing readable text.
 pub fn sanitise(name: &str) -> String {
     let clean: String = name
@@ -116,30 +174,6 @@ pub fn numbered(name: &str, n: usize) -> String {
     }
 }
 
-/// The name each result would get in a folder that already holds some files. `None` stays where the name is taken
-/// and nothing may be renamed.
-pub fn resolve(names: &[String], taken: &dyn Fn(&str) -> bool, renumber: bool) -> Vec<Option<String>> {
-    let mut used = std::collections::HashSet::new();
-    names
-        .iter()
-        .map(|n| {
-            let free =
-                |n: &str, used: &std::collections::HashSet<String>| !used.contains(&n.to_lowercase()) && !taken(n);
-            let to = if free(n, &used) {
-                Some(n.clone())
-            } else if renumber {
-                (2..10_000).map(|i| numbered(n, i)).find(|n| free(n, &used))
-            } else {
-                None
-            };
-            if let Some(t) = &to {
-                used.insert(t.to_lowercase());
-            }
-            to
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,16 +189,6 @@ mod tests {
         assert_eq!(expand(p, &t).unwrap(), "2024-05-31 18-04-59 IMG_0042.jpg");
         t.taken = None;
         assert_eq!(expand("{date}-{stem}.{ext}", &t).unwrap(), "undated-IMG_0042.jpg");
-        let n = ["a.jpg", "A.jpg", "b.jpg", "a.jpg"].map(String::from);
-        let r = resolve(&n, &|n| n == "b.jpg", true);
-        assert_eq!(
-            r,
-            ["a.jpg", "A (2).jpg", "b (2).jpg", "a (3).jpg"].map(|n| Some(n.to_owned()))
-        );
-        assert_eq!(
-            resolve(&n, &|n| n == "b.jpg", false),
-            [Some("a.jpg".into()), None, None, None]
-        );
     }
     #[test]
     fn patterns_and_unsafe_names() {

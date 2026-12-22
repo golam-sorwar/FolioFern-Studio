@@ -99,6 +99,18 @@ pub struct TextBlock {
     pub spans: Vec<TextSpan>,
     /// Empty when the block can be rewritten; otherwise the reason it cannot.
     pub blocked: String,
+    pub fonts: Vec<FontUse>,
+    /// Further paragraphs this text flows on into, when several are edited as one.
+    pub linked: Vec<usize>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FontUse {
+    pub name: String,
+    pub embedded: bool,
+    /// Only some of the characters came with the document.
+    pub subset: bool,
 }
 /// Offsets count UTF-16 units, as the interface does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -194,6 +206,8 @@ pub struct ImageObject {
     pub width: u32,
     pub height: u32,
     pub shared: bool,
+    /// Only a part of it shows, and the whole can be shown again.
+    pub cropped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -206,6 +220,16 @@ pub struct AnnotationInfo {
     pub area: Area,
     pub contents: String,
     pub author: String,
+    /// The comment on the same page that this one answers.
+    pub reply_to: Option<usize>,
+    /// The last decision about it.
+    pub status: crate::ReviewStatus,
+    /// Who decided.
+    pub status_by: String,
+    /// As `2026-01-31 09:30 UTC`.
+    pub modified: Option<String>,
+    /// `#rrggbb`, or empty.
+    pub colour: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -224,10 +248,56 @@ pub struct FormField {
     pub read_only: bool,
 }
 
+/// What a page is made of, which decides what can be done with its words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum PageKind {
+    #[default]
+    Text,
+    Empty,
+    /// A picture of a page, without words.
+    Scan,
+    /// A picture of a page with recognised words behind it.
+    ScanWithWords,
+    /// Letters drawn as shapes, without words.
+    Outlines,
+    /// Pictures and shapes only.
+    Graphics,
+}
+/// One place where find and replace would change text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Replacement {
+    pub page: usize,
+    pub areas: Vec<Area>,
+    /// Text around the match, then the match itself.
+    pub before: String,
+    pub found: String,
+    pub after: String,
+    pub outcome: Outcome,
+    /// More about an outcome other than `replaced`.
+    pub detail: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum Outcome {
+    Replaced,
+    /// Replaced, but the longer text now runs into something else.
+    Overlaps,
+    /// Replaced with a similar font for some characters.
+    SimilarFont,
+    LeftOut,
+    MissingFont,
+    Blocked,
+}
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct PageContent {
+    pub kind: PageKind,
     pub runs: Vec<TextRun>,
     pub blocks: Vec<TextBlock>,
     pub shapes: Vec<ShapeObject>,
@@ -255,6 +325,10 @@ pub struct PageDifference {
     pub regions: Vec<Area>,
     pub added: Vec<String>,
     pub removed: Vec<String>,
+    /// The same words, joined into changes with their places.
+    pub changes: Vec<crate::TextChange>,
+    /// Changed areas that hold no changed words, such as pictures and lines.
+    pub graphics: Vec<Area>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -263,7 +337,18 @@ pub struct PageDifference {
 pub enum Inspection {
     Image(ImageInfo),
     Pdf(PdfInfo),
-    Document { format: String },
+    Document {
+        format: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        parts: crate::OfficeParts,
+    },
+    Media {
+        #[ts(
+            type = "{duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number}"
+        )]
+        details: serde_json::Value,
+    },
 }
 
 impl Inspection {
@@ -271,6 +356,7 @@ impl Inspection {
         match self {
             Self::Image(_) => Kind::Image,
             Self::Pdf(_) => Kind::Pdf,
+            Self::Media { .. } => Kind::Media,
             Self::Document { .. } => Kind::Document,
         }
     }
@@ -358,6 +444,10 @@ pub struct JobRequest {
     #[serde(default)]
     #[ts(as = "Option<_>")]
     pub combine: bool,
+    /// Files that need other steps than the rest, or are left out.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub exceptions: Vec<crate::ready::Exception>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
@@ -450,6 +540,8 @@ pub struct Session {
     pub undo: Option<String>,
     pub redo: Option<String>,
     pub dirty: bool,
+    /// Every page still stands where it was when the document was opened.
+    pub same_pages: bool,
     pub warnings: Vec<Warning>,
 }
 
@@ -517,6 +609,19 @@ pub enum Level {
     Warning,
     Problem,
 }
+/// What a page is made of.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PageNote {
+    pub kind: PageKind,
+    /// Letters that can be selected, and how many of them have no known meaning.
+    pub letters: usize,
+    pub unknown: usize,
+    /// Letters the font has no shape for, which usually show as empty boxes.
+    pub boxes: usize,
+    /// Lowest resolution of a picture on the page, at its printed size.
+    pub dpi: Option<f32>,
+}
 /// One automatic observation. Pages count from zero; none means the whole document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -530,6 +635,81 @@ pub struct Finding {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DocumentCheck {
+    /// What each page is made of.
+    pub pages: Vec<PageNote>,
     pub findings: Vec<Finding>,
     pub signatures: Vec<SignatureInfo>,
+}
+
+/// What a request would make, before anything runs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Expected {
+    /// Parts that only the work itself can tell are shown as "…".
+    pub name: String,
+    pub exact: bool,
+    /// More than one file may come out.
+    pub several: bool,
+    /// A file with this name is already in the results folder.
+    pub taken: bool,
+    /// An earlier file of the same request gets this name too.
+    pub repeated: bool,
+    /// The file lies in the results folder, so it is probably an earlier result.
+    pub inside: bool,
+}
+/// One recognised word, in display points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OcrWord {
+    pub text: String,
+    pub area: crate::Area,
+    /// The engine's own mark from 0 to 100. It is not a probability.
+    pub confidence: f32,
+    pub line: u32,
+    pub block: u32,
+    /// A gap follows. Languages written without spaces have none inside a line.
+    pub space: bool,
+}
+/// The words of one page in the order they are read.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export)]
+pub struct OcrPage {
+    /// Counts from zero.
+    pub page: usize,
+    pub width: f32,
+    pub height: f32,
+    /// Clockwise degrees that bring the text upright.
+    pub turn: u16,
+    /// Writing system that was detected; empty when that was not asked or not certain.
+    pub script: String,
+    pub languages: Vec<String>,
+    /// Lines run from top to bottom.
+    pub vertical: bool,
+    pub words: Vec<OcrWord>,
+}
+/// One line of text that takes the place of a line in a scan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RebuiltLine {
+    pub text: String,
+    /// Where the letters stood, in display points.
+    pub area: crate::Area,
+    /// The text is what stood there, so the place tells its size.
+    pub recognised: bool,
+}
+/// Languages that could suit a page, best first. A suggestion, never a decision.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LanguageGuess {
+    pub turn: u16,
+    pub script: String,
+    pub ranked: Vec<RankedLanguage>,
+}
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RankedLanguage {
+    pub id: String,
+    /// Average mark of the words on a sample of the page.
+    pub score: f32,
 }

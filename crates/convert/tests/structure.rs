@@ -1,0 +1,330 @@
+//! What a reader finds in the converted files: structure, and every word exactly once.
+use ff_convert::*;
+use ff_core::*;
+use std::process::Command;
+
+const DOC: &str = "<html><body style='font-family:Liberation Serif;font-size:11pt'>
+<h1 style='font-size:20pt'>River survey</h1>
+<p>The survey measured water at twelve sites, and <b>every site</b> was visited twice, so that the <i>figures</i> can be compared with those of earlier years. More is on <a href='https://example.org/river?a=1&amp;b=2'>the project page</a> for everybody.</p>
+<h2 style='font-size:15pt'>What was found</h2>
+<ol start='3'><li>Measure the river</li><li>Record the height</li></ol>
+<p>Between the lists stands a paragraph that is long enough to be running text on its own line.</p>
+<ul><li>Levels rose<ul><li>mostly in spring</li></ul></li><li>Paths need repair</li></ul>
+<table border=1 cellspacing=0 cellpadding=4 width='100%'><tr><th rowspan=2>Site</th><th colspan=2>Levels</th></tr><tr><th>Spring</th><th>Autumn</th></tr><tr><td>North &lt;A&gt;</td><td>00123</td><td>980.25</td></tr><tr><td>South</td><td>75.00</td><td>=1+1</td></tr></table>
+<p>Closing words after the table end this page.</p></body></html>";
+
+fn python(code: &str, files: &[(&str, &[u8])]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    for (n, b) in files {
+        std::fs::write(dir.path().join(n), b).unwrap();
+    }
+    let o = Command::new("python3")
+        .args(["-I", "-W", "error::UserWarning", "-c", code])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+fn unhex(t: &str) -> Vec<u8> {
+    let digits = |i: usize| u8::from_str_radix(&t[i..i + 2], 16).unwrap();
+    (0..t.len()).step_by(2).map(digits).collect()
+}
+fn source() -> Vec<u8> {
+    markup::html_to_pdf(DOC.as_bytes(), Some([595.28, 841.89, 56.0]), Default::default())
+        .unwrap()
+        .0
+}
+
+#[test]
+fn word_files_hold_real_lists_merged_cells_and_links() {
+    let l = layout::pages(&source()).unwrap();
+    let w = word::flowing(&l, &mut |_| panic!("the page has text")).unwrap();
+    python(
+        r#"
+import sys
+from docx import Document
+d=Document(sys.argv[1]+'/a.docx'); W='{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+text=[p.text for p in d.paragraphs]
+styles=[p.style.name.lower() for p in d.paragraphs if p.text in('River survey','What was found')]
+assert styles==['heading 1','heading 2'], styles
+def num(p):
+    n=p._p.find('.//'+W+'numPr')
+    return n is not None and (n.find(W+'ilvl').get(W+'val'),n.find(W+'numId').get(W+'val'))
+items={p.text:num(p) for p in d.paragraphs}
+a,b=items['Measure the river'],items['Record the height']
+assert a and a==b, items
+assert items['Levels rose'][0]=='0' and items['mostly in spring'][0]=='1', items
+nums=d.part.numbering_part.element
+own=[n for n in nums.findall(W+'num') if n.get(W+'numId')==a[1]][0]
+assert own.find('.//'+W+'startOverride').get(W+'val')=='3'
+t=d.tables[0]
+assert t.cell(0,0)._tc is t.cell(1,0)._tc and t.cell(0,1)._tc is t.cell(0,2)._tc
+assert [c.text for c in t.rows[2].cells]==['North <A>','00123','980.25']
+links=[r.target_ref for r in d.part.rels.values() if r.reltype.endswith('/hyperlink')]
+assert links==['https://example.org/river?a=1&b=2'], links
+p=[p for p in d.paragraphs if p.text.startswith('The survey')][0]
+assert 'every site' in [r.text.strip() for r in p.runs if r.bold], [(r.text,r.bold) for r in p.runs]
+assert 'figures' in [r.text.strip() for r in p.runs if r.italic]
+whole=' '.join(text)
+for once in('River survey','twelve sites','Closing words','Paths need repair'): assert whole.count(once)==1,(once,whole)
+s=d.sections[0]; assert abs(s.left_margin.pt-56)<4 and abs(s.page_width.pt-595.3)<1
+"#,
+        &[("a.docx", &w.bytes)],
+    );
+    let (back, _) = office::to_pdf(&w.bytes, "docx", &Default::default()).unwrap();
+    let again = text::plain(&layout::pages(&back).unwrap());
+    for t in ["twelve sites", "Record the height", "North <A>", "Closing words"] {
+        assert_eq!(again.matches(t).count(), 1, "{t}: {again}");
+    }
+}
+
+#[test]
+fn web_pages_and_markdown_keep_structure_and_escape_text() {
+    let l = layout::pages(&source()).unwrap();
+    let h = text::html(&l, "t");
+    for t in [
+        "<h1>River survey</h1>",
+        "<ol start=\"3\">",
+        "rowspan=\"2\"",
+        "colspan=\"2\"",
+        "North &lt;A&gt;",
+        "<a href=\"https://example.org/river?a=1&amp;b=2\">",
+        "<strong>every site</strong>",
+    ] {
+        assert!(h.contains(t), "{t}: {h}");
+    }
+    let m = text::markdown(&l);
+    for t in [
+        "3. Measure the river\n4. Record the height",
+        "- Levels rose\n    - mostly in spring",
+        "](<https://example.org/river?a=1&b=2>)",
+    ] {
+        assert!(m.contains(t), "{t}: {m}");
+    }
+    assert!(!m.contains("<A>"), "{m}");
+}
+
+#[test]
+fn tables_join_over_pages_and_doubtful_totals_are_named() {
+    let mut rows = String::new();
+    let mut sum = 0.0;
+    for i in 0..70 {
+        let v = 1000.5 + i as f64;
+        sum += v;
+        rows += &format!(
+            "<tr><td>{:05}</td><td>{:02}.03.2024</td><td>{}</td><td align=right>{}</td><td>{}</td></tr>",
+            i * 7,
+            i % 28 + 1,
+            9007199254740993u64 + i,
+            format!("{:.2}", v).replace('.', ",").replacen('1', "1.", 1),
+            if i == 3 { "=2+3" } else { "ok" }
+        );
+    }
+    let wrong = format!("{:.2}", sum + 5.0).replace('.', ",");
+    let html = format!("<table border=1 cellspacing=0 cellpadding=3 width='100%'><thead><tr><th>Code</th><th>Datum</th><th>Nummer</th><th>Betrag</th><th>Notiz</th></tr></thead>{rows}<tr><td>Summe</td><td></td><td></td><td align=right>{wrong}</td><td></td></tr></table>");
+    let pdf = markup::html_to_pdf(html.as_bytes(), Some([595.28, 841.89, 56.0]), Default::default())
+        .unwrap()
+        .0;
+    let l = layout::pages(&pdf).unwrap();
+    assert!(l.len() > 1);
+    let t = tables::collect(&l, &Default::default());
+    assert_eq!((t.len(), t[0].rows, t[0].columns), (1, 72, 5), "{:?}", t[0].notes);
+    assert!(t[0].notes.iter().any(|n| n.contains("add up")), "{:?}", t[0].notes);
+    let b = ooxml::xlsx(&t, true).unwrap();
+    python(
+        r#"
+import sys,datetime
+from openpyxl import load_workbook
+b=load_workbook(sys.argv[1]+'/a.xlsx'); w=b.worksheets[0]
+assert [c.value for c in w[1]]==['Code','Datum','Nummer','Betrag','Notiz']
+assert w['A3'].value=='00007' and w['C3'].value=='9007199254740994', (w['A3'].value,w['C3'].value)
+assert w['B3'].value==datetime.datetime(2024,3,2), w['B3'].value
+assert w['D3'].value==1001.5, w['D3'].value
+assert w['E5'].value=='=2+3' and w['E5'].data_type!='f', w['E5'].data_type
+assert sum(1 for r in w.iter_rows() if r[0].value=='Code')==1
+assert b.sheetnames[-1]=='To check'
+"#,
+        &[("a.xlsx", &b)],
+    );
+    // Somebody may leave out the join, the values and the list.
+    let o = TableOptions {
+        join: false,
+        values: false,
+        ..Default::default()
+    };
+    let t = tables::collect(&l, &o);
+    assert!(t.len() > 1 && t.iter().flat_map(|t| &t.cells).all(|c| c.value.is_none()));
+}
+
+#[test]
+fn a_marked_area_is_read_with_its_own_column_lines() {
+    let l = layout::pages(&source()).unwrap();
+    let all = tables::collect(&l, &Default::default());
+    let mut part = all[0].parts[0].clone();
+    assert_eq!(part.columns.len(), 2);
+    part.columns.remove(1);
+    let o = TableOptions {
+        areas: vec![part],
+        ..Default::default()
+    };
+    let t = tables::collect(&l, &o);
+    assert_eq!(t[0].columns, 2, "{t:?}");
+    let flat: Vec<String> = tables::rows(&t[0]).concat();
+    assert!(
+        flat.iter().any(|c| c.contains("00123") && c.contains("980.25")),
+        "{flat:?}"
+    );
+}
+
+#[test]
+fn slides_keep_pictures_shapes_and_text_apart() {
+    let hex = python(
+        r#"
+import sys
+c=b'0.8 0.3 0.1 rg 40 300 300 60 re f 0 g BT /F 24 Tf 40 240 Td (Levels by season) Tj ET BT /F 12 Tf 40 200 Td (Plain words under the shape) Tj ET'
+o=[b'<</Type/Catalog/Pages 2 0 R>>',b'<</Type/Pages/Kids[3 0 R]/Count 1>>',b'<</Type/Page/Parent 2 0 R/MediaBox[0 0 720 405]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>',b'<</Length %d>>stream\n%s\nendstream'%(len(c),c),b'<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
+p,at=b'%PDF-1.4\n',[]
+for i,x in enumerate(o,1): at.append(len(p)); p+=b'%d 0 obj\n%s\nendobj\n'%(i,x)
+e=len(p); p+=b'xref\n0 6\n0000000000 65535 f \n'+b''.join(b'%010d 00000 n \n'%x for x in at)+b'trailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n'%e
+sys.stdout.write(p.hex())
+"#,
+        &[],
+    );
+    let pdf = unhex(&hex);
+    let mut book = scene::Book::open(&pdf).unwrap();
+    let mut l = vec![layout::arrange(book.scene(0, scene::Want::PICTURES).unwrap())];
+    layout::rank(&mut l);
+    let (own, _) = slides::shapes(&l[0]);
+    assert!(!own.is_empty());
+    let without = own.iter().map(|k| l[0].shapes[*k].at).collect();
+    assert!(
+        book.backdrop(0, &without).unwrap().is_none(),
+        "everything can be edited, so nothing is left for a picture"
+    );
+    assert!(book.backdrop(0, &Default::default()).unwrap().is_some());
+    let s = slides::Slide {
+        page: &l[0],
+        backdrop: None,
+        text: true,
+        pictures: vec![],
+        shapes: own,
+    };
+    python(
+        r#"
+import sys
+from pptx import Presentation
+p=Presentation(sys.argv[1]+'/a.pptx'); s=p.slides[0]
+assert abs(p.slide_width/p.slide_height-720/405)<.001
+t=[x.text_frame.text for x in s.shapes if x.has_text_frame and x.text_frame.text]
+assert t==['Levels by season','Plain words under the shape'], t
+assert any(x.name.startswith('Shape') for x in s.shapes)
+"#,
+        &[("a.pptx", &slides::pptx(&[s]).unwrap())],
+    );
+}
+
+#[test]
+fn print_settings_of_a_workbook_are_followed() {
+    let make = r#"
+import sys
+from openpyxl import Workbook
+b=Workbook(); a=b.active; a.title='Sales'
+a.append(['Heading']+['Column %d'%i for i in range(1,16)])
+for r in range(1,121): a.append(['Row %d'%r]+['value %d'%i for i in range(1,16)])
+s=b.create_sheet("It's old"); s['A1']='Second sheet text'
+h=b.create_sheet('Secret'); h['A1']='Hidden sheet text'; h.sheet_state='hidden'
+b.save(sys.argv[1]+'/made.xlsx'); sys.stdout.write(open(sys.argv[1]+'/made.xlsx','rb').read().hex())
+"#;
+    let hex = python(make, &[]);
+    let b = unhex(&hex);
+    let p = office::parts(&b, "xlsx");
+    assert_eq!(
+        p.sheets,
+        [
+            ("Sales".into(), false),
+            ("It's old".into(), false),
+            ("Secret".into(), true)
+        ]
+    );
+    let read = |o: &OfficeOptions| {
+        let (pdf, w) = office::to_pdf(&b, "xlsx", o).unwrap();
+        (layout::pages(&pdf).unwrap(), w)
+    };
+    let (plain, w) = read(&Default::default());
+    assert!(
+        w.iter().any(|w| w.code == "sheets-hidden" && w.detail == "Secret"),
+        "{w:?}"
+    );
+    let (l, _) = read(&OfficeOptions {
+        sheets: "Sales".into(),
+        fit_width: true,
+        heading_rows: 1,
+        landscape: Some(true),
+        ..Default::default()
+    });
+    assert!(l.len() < plain.len() && l.len() > 1, "{} {}", l.len(), plain.len());
+    for p in &l {
+        let t = text::plain(std::slice::from_ref(p));
+        assert!(
+            p.width > p.height && t.contains("Heading") && t.contains("Column 15"),
+            "{t}"
+        );
+        assert!(!t.contains("Second sheet"));
+    }
+    let (l, _) = read(&OfficeOptions {
+        sheets: "it's old, 1".into(),
+        range: "A1:B3".into(),
+        ..Default::default()
+    });
+    let t = text::plain(&l);
+    assert!(
+        t.contains("Second sheet text") && t.contains("value 1") && !t.contains("Row 3") && !t.contains("value 2"),
+        "{t}"
+    );
+}
+
+#[test]
+fn notes_and_hidden_slides_are_printed_on_request() {
+    let make = r#"
+import sys
+from pptx import Presentation
+p=Presentation()
+for i in range(3):
+    s=p.slides.add_slide(p.slide_layouts[5]); s.shapes.title.text='Slide number %d'%(i+1)
+p.slides[0].notes_slide.notes_text_frame.text='Words for the speaker'
+p.slides[1]._element.set('show','0')
+p.save(sys.argv[1]+'/made.pptx'); sys.stdout.write(open(sys.argv[1]+'/made.pptx','rb').read().hex())
+"#;
+    let hex = python(make, &[]);
+    let b = unhex(&hex);
+    let p = office::parts(&b, "pptx");
+    assert_eq!((p.slides, p.hidden_slides, p.notes), (3, 1, 1));
+    let read = |o: &OfficeOptions| {
+        let (pdf, w) = office::to_pdf(&b, "pptx", o).unwrap();
+        let l = layout::pages(&pdf).unwrap();
+        (l.len(), text::plain(&l), w)
+    };
+    let (n, t, w) = read(&Default::default());
+    assert!(n == 2 && !t.contains("number 2") && !t.contains("speaker"), "{t}");
+    assert!(w.iter().any(|w| w.code == "slides-hidden"));
+    let (n, t, _) = read(&OfficeOptions {
+        notes: true,
+        hidden_slides: true,
+        ..Default::default()
+    });
+    assert!(
+        n > 3 && t.contains("number 2") && t.contains("Words for the speaker"),
+        "{n} {t}"
+    );
+}
+
+#[test]
+fn pages_without_anything_on_them_are_no_problem() {
+    let l = vec![
+        layout::arrange(scene::Scene::default()),
+        layout::recognised(&OcrPage::default()),
+    ];
+    assert!(l.iter().all(|p| p.blocks.is_empty()));
+    assert!(text::html(&l, "t").contains("page-2") && tables::collect(&l, &Default::default()).is_empty());
+}

@@ -3,7 +3,7 @@ use crate::{
     doc::{name, read_text, text, Doc},
     forms, outline, walk,
 };
-use ff_core::{FfError, PageContent, PageInfo, PdfInfo, Result};
+use ff_core::{FfError, PageContent, PageInfo, PageKind, PdfInfo, Result};
 use lopdf::{Dictionary, Object};
 use std::collections::BTreeSet;
 
@@ -127,10 +127,48 @@ pub fn strip_signatures(doc: &mut Doc) -> Result<()> {
     Ok(())
 }
 
+/// What a page is made of. Words and pictures that cannot be seen do not count as text.
+pub(crate) fn kind(c: &walk::Contents, g: &crate::geom::PageGeo) -> PageKind {
+    let text = |hidden: bool| -> usize {
+        c.shows
+            .iter()
+            .filter(|s| (s.mode == 3) == hidden)
+            .flat_map(|s| &s.glyphs)
+            .filter(|g| !g.text.trim().is_empty())
+            .count()
+    };
+    let size = |r: [f64; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+    // Scans are often stored in strips.
+    let covered: f64 = c.pictures.iter().map(|p| size(p.bounds())).sum::<f64>() / size(g.crop).max(1.0);
+    let (seen, hidden) = (text(false), text(true));
+    let small = |s: &&walk::Shape| s.filled && !s.simple && size(s.bounds) < 0.002 * size(g.crop);
+    if covered > 0.7 && seen < 20 {
+        return if hidden > 0 {
+            PageKind::ScanWithWords
+        } else {
+            PageKind::Scan
+        };
+    }
+    if seen + hidden > 0 {
+        PageKind::Text
+    } else if c.shapes.iter().filter(small).count() > 40 {
+        PageKind::Outlines
+    } else if c.shapes.is_empty() && c.pictures.is_empty() {
+        PageKind::Empty
+    } else {
+        PageKind::Graphics
+    }
+}
+/// Several paragraphs of a page described as one text.
+pub fn linked(doc: &Doc, i: usize, which: &[usize]) -> Result<ff_core::TextBlock> {
+    let id = doc.page(i)?;
+    crate::block::describe_linked(&walk::walk(doc, id)?, &doc.geo(id)?, which)
+}
 pub fn page_content(doc: &Doc, i: usize) -> Result<PageContent> {
     let id = doc.page(i)?;
     let (g, c) = (doc.geo(id)?, walk::walk(doc, id)?);
     Ok(PageContent {
+        kind: kind(&c, &g),
         runs: walk::runs(&c, &g),
         blocks: crate::block::describe(&c, &g),
         shapes: crate::block::shapes(&c, &g),

@@ -2,6 +2,7 @@
 import type { Conflict } from "./Conflict";
 import type { LengthUnit } from "./LengthUnit";
 import type { Motion } from "./Motion";
+import type { OcrProfile } from "./OcrProfile";
 import type { Resource } from "./Resource";
 import type { SavedSize } from "./SavedSize";
 import type { Theme } from "./Theme";
@@ -10,7 +11,11 @@ export type Settings = { theme: Theme, motion: Motion, language: string, units: 
 /**
  * Off by default: a list of opened files is private information.
  */
-keepRecents: boolean, favourites: Array<string>, 
+keepRecents: boolean, 
+/**
+ * Keeps the list of unsaved edits until a document is saved or closed, so a crash loses nothing.
+ */
+keepUnsaved: boolean, favourites: Array<string>, 
 /**
  * Name written on new comments.
  */
@@ -18,8 +23,12 @@ author: string,
 /**
  * Command name to key combination, only for changed shortcuts.
  */
-shortcuts: { [key in string]: string }, sidebarCollapsed: boolean, ocrLanguages: Array<string>, 
+shortcuts: { [key in string]: string }, sidebarCollapsed: boolean, 
+/**
+ * Languages offered first when text is recognised. One that is not installed stays chosen.
+ */
+ocrLanguages: Array<string>, 
 /**
  * Picture sizes kept under a name.
  */
-sizes: Array<SavedSize>, };
+sizes: Array<SavedSize>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, };

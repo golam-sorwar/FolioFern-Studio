@@ -49,6 +49,12 @@ const before = readFileSync(page);
 run(cli, ['inspect', page]);
 run(cli, ['compress', page, '-o', work]);
 run(cli, ['convert', '--to', 'webp', join(root, 'docs/screenshots/home-light.png'), '-o', work]);
+// Reading a scan needs nothing but the installer: no system engine and no language files.
+const scan = join(work, 'scan');
+mkdirSync(scan);
+run(cli, ['recognise', join(root, 'docs/screenshots/home-light.png'), '--to', 'text', '-o', scan]);
+const words = readFileSync(join(scan, readdirSync(scan)[0]), 'utf8');
+assert.match(words, /PDF/, 'the words of a picture were not read');
 const made = readdirSync(work);
 assert.ok(made.some((f) => f.endsWith('.pdf')) && made.some((f) => f.endsWith('.webp')), `missing results: ${made}`);
 assert.ok(readFileSync(page).equals(before), 'the original changed');

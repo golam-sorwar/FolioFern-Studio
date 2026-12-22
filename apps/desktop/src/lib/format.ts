@@ -1,6 +1,7 @@
 import type { FfError } from '@/bindings/FfError';
 import type { LengthUnit } from '@/bindings/LengthUnit';
 import type { Warning } from '@/bindings/Warning';
+import { languageName } from './languages';
 
 const digits = (n: number, max: number) => n.toLocaleString(undefined, { maximumFractionDigits: max });
 export function bytes(n: number): string {
@@ -32,7 +33,7 @@ export function byteLimit(value: number, unit: ByteUnit, strict = false): number
   const n = value * byteUnits[unit];
   if (!Number.isFinite(n) || n < 1) return null;
   const r = strict ? Math.ceil(n - 1) : Math.floor(n);
-  return r >= 1 ? r : null;
+  return Number.isSafeInteger(r) && r >= 1 ? r : null;
 }
 export const stem = (n: string) => n.replace(/(.)\.[^.]{1,8}$/, '$1');
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -91,7 +92,10 @@ export function explain(e: FfError): { title: string; next: string } {
           title: 'This computer can’t open HEIC photos',
           next: 'Its system has no HEIC codec. Add the one from your system’s maker, or save the photo as JPG on the phone.',
         };
-      return { title: `${packName(e.pack)} isn’t installed`, next: 'See Settings, then Components, for how to add it.' };
+      return {
+        title: `${packName(e.pack)} isn’t installed`,
+        next: `See Settings, then ${/^ocr-/.test(e.pack) ? 'Text recognition' : 'Components'}, for how to add it.`,
+      };
     case 'verificationFailed':
       return { title: 'The result didn’t pass its check', next: `Nothing was saved: ${e.detail}.` };
     case 'cancelled':
@@ -99,7 +103,7 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'memoryBudget':
       return {
         title: 'This file is too large to process safely',
-        next: `It needs about ${digits(e.neededMib, 0)} MB of memory. Try fewer pages or smaller dimensions.`,
+        next: `It needs about ${digits(e.neededMib, 0)} MB of memory${e.budgetMib ? `, and one task may use ${digits(e.budgetMib, 0)} MB` : ''}. Try fewer pages, a lower resolution or smaller dimensions, or split the file first.`,
       };
     case 'damaged':
       return { title: 'This file is damaged or incomplete', next: 'For a PDF, try Repair PDF. Otherwise, get another copy.' };
@@ -116,16 +120,23 @@ export function explain(e: FfError): { title: string; next: string } {
       };
   }
 }
+/** `ocr` is the engine; `ocr-ben` and `ocr-ben (fast)` name a language and the kind of file. */
+function recognition(p: string): string {
+  const [, id, kind] = /^ocr-([^ ]+)(?: \((\w+)\))?$/.exec(p) ?? [];
+  return id ? `Text recognition for ${languageName(id)}${kind ? ` (${kind})` : ''}` : 'The text recognition engine';
+}
 export const packName = (p: string) =>
   p === 'office'
     ? 'The Office converter'
     : p.startsWith('ocr')
-      ? 'The recognition language'
-      : p === 'background'
-        ? 'The background model'
-        : p === 'pdfium'
-          ? 'The PDF engine'
-          : `The ${p} component`;
+      ? recognition(p)
+      : p === 'heif'
+        ? 'HEIC support'
+        : p === 'background'
+          ? 'The background model'
+          : p === 'pdfium'
+            ? 'The PDF engine'
+            : `The ${p} component`;
 
 const notes: Record<string, string> = {
   'alpha-flattened': 'Transparent areas were filled with the background colour',
@@ -154,6 +165,8 @@ const notes: Record<string, string> = {
   'pages-without-text': 'Some pages have no text',
   'layout-approximated': 'Text stays editable, but fonts and spacing may differ',
   'no-tables': 'No tables were found, so each line became a row',
+  'look-kept': 'Every line stands on its own, so text doesn’t move to the next line as you type',
+  'slide-sizes': 'Pages of other sizes were fitted onto the same slide',
   'macros-ignored': 'Macros were not run',
   'active-content-removed': 'Scripts and linked files were not loaded',
   'uneven-inputs': 'The files have different page counts',
@@ -168,13 +181,32 @@ const notes: Record<string, string> = {
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
 export function note(w: Warning): string {
+  if (w.code === 'look-flattened') return `Shown as a picture that can’t be edited: ${w.detail}`;
+  if (w.code === 'drawings-flattened') return `Drawings became pictures: ${w.detail}`;
+  if (w.code === 'decoration-left-out') return `Some lines or decoration were left out on page ${w.detail}`;
+  if (w.code === 'pictures-left-out') return `Pictures were left out on page ${w.detail}`;
+  if (w.code === 'scan-is-picture')
+    return `Scanned pages stay pictures: page ${w.detail}. Turn the background off to get their recognised text`;
+  if (w.code === 'background-kept') return `Drawings became the background of slide ${w.detail}`;
+  if (w.code === 'cells-to-check') return `${plural(Number(w.detail), 'cell')} should be compared with the page`;
+  if (w.code === 'fonts-missing') return `Fonts that aren’t on this computer: ${w.detail}. Lines may break in other places`;
+  if (w.code === 'sheets-hidden') return `Hidden sheets were left out: ${w.detail}`;
+  if (w.code === 'slides-hidden') return `${plural(Number(w.detail), 'hidden slide')} left out`;
+  if (w.code === 'files-not-chosen') return `The page asks for files you didn’t choose: ${w.detail}`;
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
   if (w.code === 'replace-skipped')
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
+  if (w.code === 'replace-overlaps') return `${plural(Number(w.detail), 'match', 'matches')} now run into something beside them`;
+  if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
+  if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
+  if (w.code === 'comments-skipped') return `Comments not taken over: ${w.detail}`;
+  if (w.code === 'comments-known')
+    return `${plural(Number(w.detail), 'comment was', 'comments were')} already there and left alone`;
+  if (w.code === 'structure-guessed') return `Structure made: ${w.detail}`;
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
   if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
-  if (w.code === 'recognised') return capital(w.detail);
+  if (w.code === 'recognised' || w.code === 'ocr-omitted') return capital(w.detail);
   return notes[w.code] ?? capital(w.detail);
 }

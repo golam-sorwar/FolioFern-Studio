@@ -11,9 +11,12 @@ import type { IconName } from '@/lib/icons';
 import {
   notify,
   openFiles,
+  forgetUnsaved,
+  leftovers,
   openTool,
   pickAndOpen,
   recents,
+  recover,
   refreshRecents,
   report,
   saveSettings,
@@ -45,11 +48,7 @@ function edit() {
   editing.value = true;
 }
 function flip(id: string) {
-  picked.value = picked.value.includes(id)
-    ? picked.value.filter((x) => x !== id)
-    : picked.value.length < 6
-      ? [...picked.value, id]
-      : picked.value;
+  picked.value = picked.value.includes(id) ? picked.value.filter((x) => x !== id) : [...picked.value, id];
 }
 async function done() {
   editing.value = false;
@@ -80,6 +79,27 @@ const open = (f: OpenedFile) => void openFiles([f]);
       </div>
       <FernArt class="art" />
     </section>
+    <section v-if="leftovers.length" aria-labelledby="kept" class="kept">
+      <h2 id="kept">Changes that weren’t saved</h2>
+      <p class="muted">FolioFern Studio ended before these documents were saved. The original files haven’t changed.</p>
+      <ul>
+        <li v-for="u in leftovers" :key="u.id" class="row wrap">
+          <AppIcon name="page" :size="20" />
+          <span class="grow clip"
+            >{{ u.name }}
+            <span class="muted"
+              >{{ u.changes === 1 ? 'One change' : `${u.changes} changes` }},
+              {{ new Date(u.when).toLocaleString(settings.language, { dateStyle: 'medium', timeStyle: 'short' }) }}</span
+            ></span
+          >
+          <button type="button" class="btn" :aria-label="`Discard the changes to ${u.name}`" @click="forgetUnsaved(u)">
+            Discard</button
+          ><button type="button" class="btn primary" :aria-label="`Open ${u.name} with its changes`" @click="recover(u)">
+            Open with changes
+          </button>
+        </li>
+      </ul>
+    </section>
     <section aria-labelledby="fav">
       <header class="row">
         <h2 id="fav" class="grow">Favourites</h2>
@@ -97,7 +117,7 @@ const open = (f: OpenedFile) => void openFiles([f]);
           </button>
         </li>
       </ul>
-      <p v-if="!favourites.length" class="muted">No favourites yet. Choose Change to pick up to six.</p>
+      <p v-if="!favourites.length" class="muted">No favourites yet. Choose Change to pick some.</p>
     </section>
     <section v-if="settings.keepRecents" aria-labelledby="rec">
       <header class="row">
@@ -117,16 +137,9 @@ const open = (f: OpenedFile) => void openFiles([f]);
       <p v-else class="muted">Files you open will appear here.</p>
     </section>
     <ModalDialog v-if="editing" title="Choose favourites" @close="editing = false">
-      <p class="muted">Pick up to six tools for Home. {{ picked.length }} of 6 chosen.</p>
+      <p class="muted">Pick the tools you want on Home. {{ picked.length }} chosen.</p>
       <div class="pick scroll">
-        <button
-          v-for="t in tools"
-          :key="t.id"
-          type="button"
-          :aria-pressed="picked.includes(t.id)"
-          :disabled="picked.length >= 6 && !picked.includes(t.id)"
-          @click="flip(t.id)"
-        >
+        <button v-for="t in tools" :key="t.id" type="button" :aria-pressed="picked.includes(t.id)" @click="flip(t.id)">
           <AppIcon :name="t.icon" :size="18" /><span class="grow">{{ t.name }}</span
           ><AppIcon v-if="picked.includes(t.id)" name="check" :size="18" />
         </button>
@@ -142,6 +155,7 @@ const open = (f: OpenedFile) => void openFiles([f]);
 .home {
   height: 100%;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 30px;
   align-content: start;
   padding: 28px clamp(20px, 3.5vw, 48px) 40px;
@@ -150,6 +164,18 @@ const open = (f: OpenedFile) => void openFiles([f]);
   max-width: 1120px;
   width: 100%;
   margin: 0 auto;
+}
+.kept {
+  display: grid;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raised);
+}
+.kept ul {
+  display: grid;
+  gap: 8px;
 }
 .hero {
   position: relative;
@@ -291,16 +317,13 @@ header.row {
   border-radius: var(--r);
   text-align: left;
 }
-.pick button:hover:not(:disabled) {
+.pick button:hover {
   background: var(--sunken);
 }
 .pick [aria-pressed='true'] {
   background: var(--tint);
   color: var(--tint-ink);
   font-weight: 550;
-}
-.pick button:disabled {
-  opacity: 0.5;
 }
 @media (max-width: 1100px) {
   .home {
@@ -316,6 +339,14 @@ header.row {
   /* Keeps the drawing clear of the buttons. */
   .art {
     right: -90px;
+  }
+}
+@media (max-width: 860px) {
+  .hero {
+    min-height: 0;
+  }
+  .art {
+    display: none;
   }
 }
 </style>

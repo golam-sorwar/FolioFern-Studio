@@ -4,7 +4,7 @@ use crate::{
     geom::{Matrix, PageGeo},
     outline,
 };
-use ff_core::{FfError, PageFit, Result};
+use ff_core::{Axis, BoxKind, EmptyPage, FfError, PageBoxes, PageFit, Result};
 use lopdf::{Dictionary, Object, ObjectId};
 
 /// Rebuilds the page list. Pages left out are removed together with links to them.
@@ -26,14 +26,12 @@ pub fn arrange(doc: &mut Doc, order: &[usize]) -> Result<()> {
         });
     }
     let removed = used.iter().any(|u| !u);
-    if removed || out != ids {
-        // Labels describe positions, which no longer apply.
-        let root = doc.root_id()?;
-        if doc.dict_mut(root)?.remove(b"PageLabels").is_some() {
-            doc.warn("labels-removed", "custom page labels no longer matched the pages");
-        }
-    }
+    let labels = outline::label_list(doc);
     doc.set_pages(&out)?;
+    if let Some(l) = labels {
+        // Each page keeps the label it had.
+        outline::write_labels(doc, &order.iter().map(|&i| l[i].clone()).collect::<Vec<_>>())?;
+    }
     if removed {
         doc.drop_tags()?;
         for id in &out {
@@ -145,13 +143,31 @@ pub fn insert(doc: &mut Doc, after: usize, new: Vec<ObjectId>) -> Result<()> {
     if after > ids.len() {
         return Err(FfError::invalid(format!("page {after} does not exist")));
     }
+    let labels = outline::label_list(doc);
+    let count = new.len();
     ids.splice(after..after, new);
-    doc.set_pages(&ids)
+    doc.set_pages(&ids)?;
+    if let Some(mut l) = labels {
+        l.splice(after..after, std::iter::repeat_n(None, count));
+        outline::write_labels(doc, &l)?;
+    }
+    Ok(())
+}
+/// Every page takes about a kilobyte while a document is open, so a slip of the keyboard could use up the memory.
+const NEW_PAGES: usize = 1_000_000;
+/// Whether this many new pages can be made in one step.
+pub fn check_count(n: usize) -> Result<()> {
+    match n {
+        0 => Err(FfError::invalid("enter at least 1 page")),
+        1..=NEW_PAGES => Ok(()),
+        _ => Err(FfError::MemoryBudget {
+            needed_mib: (n >> 10) as u64,
+            budget_mib: (NEW_PAGES >> 10) as u64,
+        }),
+    }
 }
 pub fn insert_blank(doc: &mut Doc, after: usize, count: usize, w: Option<f32>, h: Option<f32>) -> Result<()> {
-    if !(1..=1000).contains(&count) {
-        return Err(FfError::invalid("insert between 1 and 1000 pages"));
-    }
+    check_count(count)?;
     // Match the neighbouring page unless a size is given.
     let near = doc
         .page(after.saturating_sub(1))
@@ -330,29 +346,29 @@ pub fn transform(doc: &mut Doc, id: ObjectId, g: &PageGeo, m: Matrix, media: [f6
     }
     // Explicit destinations into this page carry coordinates.
     let fix = |a: &mut Vec<Object>| {
-        if a.first().and_then(|o| o.as_reference().ok()) != Some(id) {
-            return;
-        }
-        if a.get(1).and_then(|o| o.as_name().ok()) == Some(b"XYZ") && a.len() >= 4 {
-            if let (Some(x), Some(y)) = (crate::doc::num(&a[2]), crate::doc::num(&a[3])) {
-                let (x, y) = m.apply(x, y);
-                a[2] = Object::Real(x);
-                a[3] = Object::Real(y);
+        if a.get(1).and_then(|o| o.as_name().ok()) == Some(b"XYZ") {
+            let v = |i: usize| a.get(i).and_then(crate::doc::num);
+            if let (x, Some(y)) = (v(2), v(3)) {
+                let (nx, ny) = m.apply(x.unwrap_or(g.crop[0]), y);
+                (a[2], a[3]) = (Object::Real(nx), Object::Real(ny));
             }
         } else if a.len() > 2 {
             *a = vec![a[0].clone(), name("Fit")];
         }
     };
-    for o in doc.d.objects.values_mut() {
-        if let Object::Dictionary(d) = o {
-            if let Ok(Object::Array(a)) = d.get_mut(b"Dest") {
-                fix(a);
-            }
-            if let Ok(Object::Dictionary(x)) = d.get_mut(b"A") {
-                if let Ok(Object::Array(a)) = x.get_mut(b"D") {
+    let mut todo: Vec<&mut Object> = doc.d.objects.values_mut().collect();
+    while let Some(o) = todo.pop() {
+        match o {
+            Object::Array(a) => {
+                let here = a.first().and_then(|o| o.as_reference().ok()) == Some(id);
+                if here && a.get(1).is_some_and(|o| o.as_name().is_ok()) {
                     fix(a);
+                } else {
+                    todo.extend(a.iter_mut());
                 }
             }
+            Object::Dictionary(d) => todo.extend(d.iter_mut().map(|e| e.1)),
+            _ => {}
         }
     }
     let d = doc.dict_mut(id)?;
@@ -361,4 +377,214 @@ pub fn transform(doc: &mut Doc, id: ObjectId, g: &PageGeo, m: Matrix, media: [f6
         d.remove(k.as_bytes());
     }
     Ok(())
+}
+
+/// Page and content grow or shrink together, or only the content when the paper stays.
+pub fn scale(doc: &mut Doc, pages: &[usize], percent: f64, keep_paper: bool) -> Result<()> {
+    if !(1.0..=1000.0).contains(&percent) {
+        return Err(FfError::invalid("choose a size from 1 to 1000 percent"));
+    }
+    let k = percent / 100.0;
+    for &p in pages {
+        let id = doc.page(p)?;
+        let g = doc.geo(id)?;
+        let (w, h) = g.size();
+        let (nw, nh) = if keep_paper { (w, h) } else { (w * k, h * k) };
+        if !((3.0..=14_400.0).contains(&nw) && (3.0..=14_400.0).contains(&nh)) {
+            return Err(FfError::invalid(format!(
+                "page {} would be too large or too small",
+                p + 1
+            )));
+        }
+        let m = g
+            .to_upright()
+            .then(Matrix::scale(k, k))
+            .then(Matrix::translate((nw - w * k) / 2.0, (nh - h * k) / 2.0));
+        transform(doc, id, &g, m, [0.0, 0.0, nw, nh])?;
+    }
+    Ok(())
+}
+
+/// White space around pages, in displayed points: left, top, right, bottom.
+pub fn margins(doc: &mut Doc, pages: &[usize], sides: [f64; 4], alternate: bool, keep_paper: bool) -> Result<()> {
+    if sides.iter().any(|v| !(0.0..=7200.0).contains(v)) {
+        return Err(FfError::invalid("margins can’t be negative; use Crop pages to trim"));
+    }
+    for &p in pages {
+        let id = doc.page(p)?;
+        let g = doc.geo(id)?;
+        let (w, h) = g.size();
+        let [mut l, t, mut r, b] = sides;
+        if alternate && p % 2 == 1 {
+            std::mem::swap(&mut l, &mut r);
+        }
+        let (paper, k) = if keep_paper {
+            ((w, h), ((w - l - r) / w).min((h - t - b) / h))
+        } else {
+            ((w + l + r, h + t + b), 1.0)
+        };
+        if k < 0.05 {
+            return Err(FfError::invalid(format!("the margins leave no room on page {}", p + 1)));
+        }
+        if paper.0 > 14_400.0 || paper.1 > 14_400.0 {
+            return Err(FfError::invalid("the page size is out of range"));
+        }
+        // What is left over goes to both sides evenly.
+        let (x, y) = if keep_paper {
+            ((w - l - r - w * k) / 2.0, (h - t - b - h * k) / 2.0)
+        } else {
+            (0.0, 0.0)
+        };
+        let m = g
+            .to_upright()
+            .then(Matrix::scale(k, k))
+            .then(Matrix::translate(l + x, b + y));
+        transform(doc, id, &g, m, [0.0, 0.0, paper.0, paper.1])?;
+    }
+    Ok(())
+}
+
+/// Mirrors pages together with their comments and links.
+pub fn flip(doc: &mut Doc, pages: &[usize], axis: Axis) -> Result<()> {
+    for &p in pages {
+        let id = doc.page(p)?;
+        let g = doc.geo(id)?;
+        let (w, h) = g.size();
+        let mirror = match axis {
+            Axis::Horizontal => Matrix([-1.0, 0.0, 0.0, 1.0, w, 0.0]),
+            Axis::Vertical => Matrix([1.0, 0.0, 0.0, -1.0, 0.0, h]),
+        };
+        let old = marks(doc, id);
+        transform(doc, id, &g, g.to_upright().then(mirror), [0.0, 0.0, w, h])?;
+        // The look of a comment is stretched into its place, so it is mirrored on its own.
+        let turn = Matrix([mirror.0[0], 0.0, 0.0, mirror.0[3], 0.0, 0.0]);
+        for a in old {
+            let d = doc.dict(a)?;
+            let Some(ap) = doc.sub(d, "AP").and_then(|a| a.get(b"N").ok()) else {
+                continue;
+            };
+            let Object::Stream(s) = doc.get(ap) else { continue };
+            let was = doc
+                .key(&s.dict, "Matrix")
+                .map(|m| doc.numbers(m))
+                .and_then(|v| <[f64; 6]>::try_from(v).ok())
+                .map_or(Matrix::ID, Matrix);
+            let mut s = s.clone();
+            s.dict.set(
+                "Matrix",
+                Object::Array(was.then(turn).0.iter().map(|v| Object::Real(*v)).collect()),
+            );
+            let new = doc.d.add_object(s);
+            doc.dict_mut(a)?
+                .set("AP", Dictionary::from_iter([("N", Object::from(new))]));
+        }
+    }
+    Ok(())
+}
+fn marks(doc: &Doc, page: ObjectId) -> Vec<ObjectId> {
+    doc.dict(page)
+        .ok()
+        .and_then(|p| doc.key(p, "Annots"))
+        .and_then(|a| a.as_array().ok())
+        .map(|a| a.iter().filter_map(|o| o.as_reference().ok()).collect())
+        .unwrap_or_default()
+}
+
+const BOXES: [(BoxKind, &str); 5] = [
+    (BoxKind::Media, "MediaBox"),
+    (BoxKind::Crop, "CropBox"),
+    (BoxKind::Bleed, "BleedBox"),
+    (BoxKind::Trim, "TrimBox"),
+    (BoxKind::Art, "ArtBox"),
+];
+/// Places a box, measured inwards from the edges of the whole sheet as displayed.
+pub fn set_box(doc: &mut Doc, pages: &[usize], kind: BoxKind, sides: [f64; 4]) -> Result<()> {
+    if sides.iter().any(|v| !v.is_finite() || v.abs() > 14_400.0) {
+        return Err(FfError::invalid("distances must be numbers"));
+    }
+    let key = BOXES.iter().find(|b| b.0 == kind).map_or("CropBox", |b| b.1);
+    if kind != BoxKind::Media && sides.iter().any(|v| *v < 0.0) {
+        return Err(FfError::invalid(
+            "only the sheet itself can grow; use a distance of 0 or more",
+        ));
+    }
+    for &p in pages {
+        let id = doc.page(p)?;
+        let g = doc.geo(id)?;
+        let d = doc.dict(id)?;
+        let media = doc.rect_of(d, "MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
+        let sheet = PageGeo { crop: media, ..g };
+        let (w, h) = sheet.size();
+        let [l, t, r, b] = sides;
+        if w - l - r < 3.0 || h - t - b < 3.0 || w - l - r > 14_400.0 || h - t - b > 14_400.0 {
+            return Err(FfError::invalid(format!("the box doesn’t fit page {}", p + 1)));
+        }
+        let new = sheet.from_upright().bounds([l, b, w - r, h - t]);
+        let inside = |o: [f64; 4]| {
+            let c = [o[0].max(new[0]), o[1].max(new[1]), o[2].min(new[2]), o[3].min(new[3])];
+            (c[2] - c[0] >= 3.0 && c[3] - c[1] >= 3.0).then_some(c)
+        };
+        if kind == BoxKind::Media {
+            // The other boxes may not reach past the sheet.
+            let rest: Vec<_> = BOXES[1..]
+                .iter()
+                .filter_map(|b| Some((b.1, doc.rect_of(d, b.1)?)))
+                .collect();
+            let d = doc.dict_mut(id)?;
+            for (k, o) in rest {
+                match inside(o) {
+                    Some(c) => d.set(k, rect(c)),
+                    None => {
+                        d.remove(k.as_bytes());
+                    }
+                }
+            }
+        }
+        doc.dict_mut(id)?.set(key, rect(new));
+    }
+    if kind == BoxKind::Crop || kind == BoxKind::Media {
+        doc.warn("crop-is-reversible", "content outside the crop remains in the file");
+    }
+    Ok(())
+}
+pub fn reset_boxes(doc: &mut Doc, pages: &[usize]) -> Result<()> {
+    for &p in pages {
+        let id = doc.page(p)?;
+        let d = doc.dict_mut(id)?;
+        for (_, k) in &BOXES[1..] {
+            d.remove(k.as_bytes());
+        }
+    }
+    Ok(())
+}
+pub fn boxes(doc: &Doc) -> Vec<PageBoxes> {
+    doc.page_ids()
+        .into_iter()
+        .map(|id| {
+            let get = |k: &str| {
+                doc.dict(id)
+                    .ok()
+                    .and_then(|d| doc.rect_of(d, k))
+                    .map(|r| r.map(|v| v as f32))
+            };
+            PageBoxes {
+                media: get("MediaBox").unwrap_or_default(),
+                crop: get("CropBox"),
+                trim: get("TrimBox"),
+                bleed: get("BleedBox"),
+                art: get("ArtBox"),
+            }
+        })
+        .collect()
+}
+/// Pages that carry fewer marks than this share, for a person to look at before anything is removed.
+pub fn empty_pages(v: &crate::render::View, most: f64) -> Result<Vec<EmptyPage>> {
+    let mut out = vec![];
+    for page in 0..v.pages {
+        let ink = coverage(&v.render(page, 72.0)?);
+        if ink < most {
+            out.push(EmptyPage { page, ink: ink as f32 });
+        }
+    }
+    Ok(out)
 }

@@ -1,7 +1,7 @@
 //! Settings, recipes and folder rules as small private JSON files.
 use ff_core::{
     recipe::{Conflict, Recipe},
-    Anchor, FfError, ResizeMode, Resource, Result,
+    Anchor, FfError, OcrProfile, ResizeMode, Resource, Result,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -66,15 +66,21 @@ pub struct Settings {
     pub conflict: Conflict,
     /// Off by default: a list of opened files is private information.
     pub keep_recents: bool,
+    /// Keeps the list of unsaved edits until a document is saved or closed, so a crash loses nothing.
+    pub keep_unsaved: bool,
     pub favourites: Vec<String>,
     /// Name written on new comments.
     pub author: String,
     /// Command name to key combination, only for changed shortcuts.
     pub shortcuts: BTreeMap<String, String>,
     pub sidebar_collapsed: bool,
+    /// Languages offered first when text is recognised. One that is not installed stays chosen.
     pub ocr_languages: Vec<String>,
     /// Picture sizes kept under a name.
     pub sizes: Vec<SavedSize>,
+    pub ocr_favourites: Vec<String>,
+    pub ocr_recent: Vec<String>,
+    pub ocr_profile: OcrProfile,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -86,6 +92,7 @@ impl Default for Settings {
             resource: Resource::Balanced,
             conflict: Conflict::Number,
             keep_recents: false,
+            keep_unsaved: true,
             favourites: [
                 "edit-pdf",
                 "merge",
@@ -101,6 +108,9 @@ impl Default for Settings {
             sidebar_collapsed: false,
             ocr_languages: vec!["eng".into()],
             sizes: vec![],
+            ocr_favourites: vec![],
+            ocr_recent: vec![],
+            ocr_profile: OcrProfile::Any,
         }
     }
 }
@@ -108,11 +118,14 @@ impl Settings {
     pub fn check(&self) -> Result<()> {
         let ok = self.author.len() <= 80
             && !self.author.chars().any(char::is_control)
-            && self.favourites.len() <= 12
+            && self.favourites.len() <= 1000
             && self.shortcuts.len() <= 100
             && self.sizes.len() <= 100
             && self.sizes.iter().all(SavedSize::fits)
-            && self.language.len() <= 12;
+            && self.language.len() <= 12
+            && [&self.ocr_languages, &self.ocr_favourites, &self.ocr_recent]
+                .iter()
+                .all(|l| l.len() <= 400 && l.iter().all(|i| ff_core::languages::valid_id(i)));
         if ok {
             Ok(())
         } else {
@@ -137,6 +150,9 @@ pub struct WatchRule {
     pub name: String,
     pub recipe: String,
     pub enabled: bool,
+    /// Also looks in folders inside the folder.
+    #[serde(default)]
+    pub recursive: bool,
     /// Folder grants when saving; display names when listing.
     pub source: String,
     pub target: String,
@@ -167,8 +183,11 @@ pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
     r
 }
 pub fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    read_up_to(path, 4 << 20)
+}
+pub fn read_up_to<T: DeserializeOwned>(path: &Path, limit: u64) -> Option<T> {
     let m = fs::metadata(path).ok()?;
-    if m.len() > 4 << 20 {
+    if m.len() > limit {
         return None;
     }
     serde_json::from_slice(&fs::read(path).ok()?).ok()

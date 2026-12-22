@@ -42,6 +42,8 @@ export interface TileAsk {
   version: number;
   /** Counts the states of a paragraph being typed; zero for the document itself. */
   draft?: number;
+  /** The page as it was when the document was opened. */
+  before?: boolean;
   page: number;
   scale: number;
   x: number;
@@ -51,7 +53,7 @@ export interface TileAsk {
 }
 /** Resolves with null when the tile is no longer wanted. */
 export function tile(t: TileAsk, wanted: () => boolean): Promise<HTMLCanvasElement | null> {
-  const key = [t.session, t.version, t.draft ?? 0, t.page, t.scale.toFixed(4), t.x, t.y, t.w, t.h].join();
+  const key = [t.session, t.version, t.draft ?? 0, +!!t.before, t.page, t.scale.toFixed(4), t.x, t.y, t.w, t.h].join();
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -75,6 +77,7 @@ export function tile(t: TileAsk, wanted: () => boolean): Promise<HTMLCanvasEleme
               w: t.w,
               h: t.h,
               draft: !!t.draft,
+              before: !!t.before,
             }),
           );
           if (!t.draft) cache.set(key, c);

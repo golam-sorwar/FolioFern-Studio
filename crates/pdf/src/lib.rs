@@ -4,6 +4,7 @@
 //! read-back use PDFium. Neither engine is trusted to check its own output.
 pub mod annot;
 pub mod archive;
+pub mod bidi;
 pub mod block;
 pub mod check;
 pub mod compare;
@@ -11,16 +12,20 @@ pub mod compress;
 pub mod doc;
 pub mod draw;
 pub mod edit;
+pub mod facts;
 pub mod font;
 pub mod forms;
 pub mod geom;
 pub mod images;
 pub mod impose;
 pub mod inspect;
+pub mod layer;
 pub mod object;
 pub mod outline;
 pub mod pages;
+pub mod program;
 pub mod protect;
+pub mod rebuild;
 pub mod redact;
 pub mod reflow;
 pub mod render;

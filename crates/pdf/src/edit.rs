@@ -4,7 +4,7 @@ use crate::{
     font::{Fonts, Style},
     walk::{self, Contents, Line, Show},
 };
-use ff_core::{FfError, Result};
+use ff_core::{FfError, Outcome, Replacement, Result};
 use lopdf::{content::Operation, Dictionary, Object, ObjectId};
 
 type Ops = Vec<Operation>;
@@ -602,65 +602,157 @@ fn overflow(doc: &Doc, page: ObjectId, c: &Contents, l: &Line, new: &str) -> Res
 pub struct Replaced {
     pub done: usize,
     pub skipped: usize,
+    pub list: Vec<Replacement>,
 }
-#[allow(clippy::too_many_arguments)]
-pub fn find_replace(
-    doc: &mut Doc,
-    pages: &[usize],
-    find: &str,
-    new: &str,
-    case: bool,
-    whole: bool,
-    substitute: bool,
-) -> Result<Replaced> {
-    if find.is_empty() {
+/// What to find and how to replace it. Nothing else moves and no other font is used unless asked for.
+#[derive(Default)]
+pub struct Replace<'a> {
+    pub find: &'a str,
+    pub new: &'a str,
+    pub case: bool,
+    pub whole: bool,
+    pub substitute: bool,
+    pub push: bool,
+    pub fit: ff_core::TextFit,
+    pub skip: &'a [usize],
+    pub expect: Option<usize>,
+}
+pub fn find_replace(doc: &mut Doc, pages: &[usize], q: &Replace) -> Result<Replaced> {
+    if q.find.is_empty() {
         return Err(FfError::invalid("enter the text to find"));
     }
-    let mut r = Replaced { done: 0, skipped: 0 };
+    let mut list: Vec<Replacement> = vec![];
     for &p in pages {
         let id = doc.page(p)?;
+        let geo = doc.geo(id)?;
         let mut from = 0;
         loop {
             // Read again after each change, since operator positions move. Paragraphs keep their order.
             let c = walk::walk(doc, id)?;
-            let all = crate::block::blocks(&c, &doc.geo(id)?);
-            let Some((k, old, t, n)) = all.iter().enumerate().skip(from).find_map(|(k, b)| {
+            let all = crate::block::blocks(&c, &geo);
+            let Some((k, old, m)) = all.iter().enumerate().skip(from).find_map(|(k, b)| {
                 let old = b.text();
-                substitute_all(&old, find, new, case, whole).map(|(t, n)| (k, old, t, n))
+                let m = matches(&old, q.find, q.case, q.whole);
+                (!m.is_empty()).then_some((k, old, m))
             }) else {
                 break;
             };
-            let q = crate::reflow::Request {
-                page: p,
-                block: k,
-                old: &old,
-                text: &t,
-                styles: &[],
-                align: None,
-                leading: None,
-                area: None,
-                substitute,
-                push: true,
-                fit: Default::default(),
-            };
-            match crate::reflow::edit_text(doc, &q) {
-                Ok(_) => r.done += n,
-                Err(FfError::UnsupportedFont { .. } | FfError::UnsupportedEdit { .. }) => {
-                    r.skipped += n;
-                }
-                Err(e) => return Err(e),
-            }
             from = k + 1;
+            let first = list.len();
+            let near = |t: &str, back: bool| -> String {
+                let cut = |c: &char| *c != '\n';
+                if back {
+                    let v: Vec<char> = t.chars().rev().take(32).take_while(cut).collect();
+                    v.into_iter().rev().collect()
+                } else {
+                    t.chars().take(32).take_while(cut).collect()
+                }
+            };
+            let units = |b: usize| old[..b].encode_utf16().count();
+            for (n, (a, b)) in m.iter().enumerate() {
+                list.push(Replacement {
+                    page: p,
+                    areas: all[k]
+                        .areas(units(*a), units(*b))
+                        .into_iter()
+                        .map(|r| geo.user_to_area(r))
+                        .collect(),
+                    before: near(&old[..*a], true),
+                    found: old[*a..*b].to_owned(),
+                    after: near(&old[*b..], false),
+                    outcome: if q.skip.contains(&(first + n)) {
+                        Outcome::LeftOut
+                    } else {
+                        Outcome::Replaced
+                    },
+                    detail: String::new(),
+                });
+            }
+            let mine = &mut list[first..];
+            let (mut t, mut at) = (String::new(), 0);
+            for (r, (a, b)) in mine.iter().zip(&m).filter(|x| x.0.outcome == Outcome::Replaced) {
+                debug_assert_eq!(r.found, old[*a..*b]);
+                t += &old[at..*a];
+                t += q.new;
+                at = *b;
+            }
+            if mine.iter().all(|r| r.outcome == Outcome::LeftOut) {
+                continue;
+            }
+            t += &old[at..];
+            let before = doc.warnings.len();
+            let r = crate::reflow::edit_text(
+                doc,
+                &crate::reflow::Request {
+                    page: p,
+                    block: k,
+                    linked: &[],
+                    old: &old,
+                    text: &t,
+                    styles: &[],
+                    align: None,
+                    leading: None,
+                    area: None,
+                    substitute: q.substitute,
+                    push: q.push,
+                    fit: q.fit,
+                },
+            );
+            let (outcome, detail) = match r {
+                Ok(d) => {
+                    // Every place is listed, so one warning for each would only repeat it.
+                    let said = doc.warnings.split_off(before.min(doc.warnings.len()));
+                    let over = said
+                        .iter()
+                        .find(|w| w.code == "text-overflow")
+                        .map(|w| w.detail.clone());
+                    let fonts: Vec<&str> = d.missing.iter().map(|m| m.used.as_str()).collect();
+                    match over {
+                        Some(o) => (Outcome::Overlaps, o),
+                        None if !fonts.is_empty() => (Outcome::SimilarFont, fonts.join(", ")),
+                        None => continue,
+                    }
+                }
+                Err(FfError::UnsupportedFont { font, detail }) => (Outcome::MissingFont, format!("{font}: {detail}")),
+                Err(FfError::UnsupportedEdit { detail }) => (Outcome::Blocked, detail),
+                Err(e) => return Err(e),
+            };
+            for r in mine.iter_mut().filter(|r| r.outcome == Outcome::Replaced) {
+                r.outcome = outcome;
+                r.detail = detail.clone();
+            }
         }
     }
-    if r.skipped > 0 {
-        doc.warn("occurrences-skipped", r.skipped.to_string());
+    if q.expect.is_some_and(|n| n != list.len()) {
+        return Err(FfError::edit("the document changed since the matches were listed"));
     }
-    if r.done == 0 && r.skipped == 0 {
+    let count = |o: &[Outcome]| list.iter().filter(|r| o.contains(&r.outcome)).count();
+    let done = count(&[Outcome::Replaced, Outcome::Overlaps, Outcome::SimilarFont]);
+    let skipped = count(&[Outcome::MissingFont, Outcome::Blocked]);
+    if list.is_empty() {
         return Err(FfError::edit("no matching text was found"));
     }
-    doc.warn("occurrences-replaced", r.done.to_string());
-    Ok(r)
+    doc.warn("replaced", done.to_string());
+    for (code, n) in [
+        ("replace-skipped", skipped),
+        ("replace-overlaps", count(&[Outcome::Overlaps])),
+        ("replace-left-out", count(&[Outcome::LeftOut])),
+    ] {
+        if n > 0 {
+            doc.warn(code, n.to_string());
+        }
+    }
+    let mut fonts: Vec<String> = list
+        .iter()
+        .filter(|r| r.outcome == Outcome::SimilarFont)
+        .map(|r| r.detail.clone())
+        .collect();
+    fonts.sort();
+    fonts.dedup();
+    if !fonts.is_empty() {
+        doc.warn("font-similar", fonts.join(", "));
+    }
+    Ok(Replaced { done, skipped, list })
 }
 fn matches(t: &str, find: &str, case: bool, whole: bool) -> Vec<(usize, usize)> {
     let (tc, fc): (Vec<(usize, char)>, Vec<char>) = (t.char_indices().collect(), find.chars().collect());
@@ -678,20 +770,6 @@ fn matches(t: &str, find: &str, case: bool, whole: bool) -> Vec<(usize, usize)> 
         }
     }
     out
-}
-fn substitute_all(t: &str, find: &str, new: &str, case: bool, whole: bool) -> Option<(String, usize)> {
-    let m = matches(t, find, case, whole);
-    if m.is_empty() {
-        return None;
-    }
-    let (mut s, mut at) = (String::new(), 0);
-    for (a, b) in &m {
-        s += &t[at..*a];
-        s += new;
-        at = *b;
-    }
-    s += &t[at..];
-    Some((s, m.len()))
 }
 impl Doc {
     /// Replacement text in tags would otherwise keep the old wording.
