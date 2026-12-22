@@ -1,0 +1,134 @@
+//! Versioned declarative recipes.
+use crate::{FfError, Kind, Operation, Result};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Conflict { #[default] Number, Skip, Ask, Replace }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct RecipeOutput {
+    pub name: String,
+    #[serde(default)]
+    pub conflict: Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Recipe {
+    pub version: u32,
+    pub input: Kind,
+    pub steps: Vec<Operation>,
+    pub output: RecipeOutput,
+}
+
+const TOKENS: [&str; 7] = ["stem", "ext", "n", "page", "width", "height", "part"];
+
+/// Checks a `{stem}-{width}.{ext}` pattern without expanding it.
+pub fn validate_pattern(p: &str) -> Result<()> {
+    if p.trim().is_empty() || p.contains(['/', '\\', '\0']) || p.contains("..") {
+        return Err(FfError::invalid("the name pattern must be a plain file name"));
+    }
+    let mut rest = p;
+    while let Some(i) = rest.find(['{', '}']) {
+        let tail = &rest[i..];
+        let end = tail.find('}').filter(|_| tail.starts_with('{'))
+            .ok_or_else(|| FfError::invalid("the name pattern has an unmatched brace"))?;
+        if !TOKENS.contains(&&tail[1..end]) {
+            return Err(FfError::invalid(format!("unknown name token {}", &tail[..=end])));
+        }
+        rest = &tail[end + 1..];
+    }
+    Ok(())
+}
+
+/// Ordering and type rules shared by recipes and direct jobs.
+pub fn validate_steps(input: Kind, steps: &[Operation]) -> Result<Kind> {
+    if steps.is_empty() {
+        return Err(FfError::invalid("there is nothing to do"));
+    }
+    let mut kind = input;
+    for (i, s) in steps.iter().enumerate() {
+        let (want, out) = s.kinds();
+        // Assembly accepts images and PDFs alike.
+        let ok = want == kind || matches!(s, Operation::Assemble { .. }) && kind == Kind::Image;
+        if !ok {
+            return Err(FfError::invalid(format!("step {} ({}) cannot follow the previous step", i + 1, s.name())));
+        }
+        if s.is_terminal() && i + 1 != steps.len() {
+            return Err(FfError::invalid(format!("{} must be the last step", s.name())));
+        }
+        if matches!(s, Operation::Redact { .. })
+            && steps[i + 1..].iter().any(|n| matches!(n, Operation::InsertFrom { .. } | Operation::AddImage { .. }))
+        {
+            return Err(FfError::invalid("content cannot be added after redaction"));
+        }
+        kind = out;
+    }
+    Ok(kind)
+}
+
+impl Recipe {
+    pub fn parse(json: &str) -> Result<Self> {
+        if json.len() > 1 << 20 {
+            return Err(FfError::invalid("the recipe is too large"));
+        }
+        let r: Self = serde_json::from_str(json).map_err(|e| FfError::invalid(format!("recipe: {e}")))?;
+        r.validate()?;
+        Ok(r)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.version != 1 {
+            return Err(FfError::invalid(format!("recipe version {} is not supported", self.version)));
+        }
+        if self.steps.iter().any(Operation::holds_secret) {
+            return Err(FfError::invalid("recipes cannot store passwords"));
+        }
+        validate_pattern(&self.output.name)?;
+        validate_steps(self.input, &self.steps).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    pub const SPEC: &str = r##"{"version":1,"input":"image","steps":[
+        {"op":"orient","mode":"auto"},
+        {"op":"resize","width":600,"height":600,"mode":"cover","anchor":"centre"},
+        {"op":"metadata","policy":"remove-personal","colour":"srgb"},
+        {"op":"encode","format":"jpeg","maxBytes":199999,"minQuality":75,"allowResize":false,"background":"#ffffff"}],
+        "output":{"name":"{stem}-600x600.{ext}","conflict":"number"}}"##;
+    #[test]
+    fn specification_example() {
+        let r = Recipe::parse(SPEC).unwrap();
+        assert_eq!(r.steps.len(), 4);
+        assert_eq!(Recipe::parse(&serde_json::to_string(&r).unwrap()).unwrap(), r);
+    }
+    #[test]
+    fn rejects_unsafe() {
+        let cases = [
+            SPEC.replace("\"version\":1", "\"version\":9"),
+            SPEC.replace("\"orient\"", "\"shell\""),
+            SPEC.replace("{stem}-600", "../{stem}"),
+            SPEC.replace("{stem}-600", "/etc/{stem}"),
+            SPEC.replace("{stem}", "{user}"),
+            SPEC.replace("\"allowResize\"", "\"url\""),
+            SPEC.replace("\"image\"", "\"pdf\""),
+            r#"{"version":1,"input":"pdf","steps":[{"op":"protect","user":"a","owner":"b"}],"output":{"name":"{stem}.pdf"}}"#.into(),
+            r#"{"version":1,"input":"pdf","steps":[{"op":"pdf-to-text"},{"op":"unlock"}],"output":{"name":"{stem}.pdf"}}"#.into(),
+        ];
+        for c in cases {
+            assert!(Recipe::parse(&c).is_err(), "{c}");
+        }
+    }
+    #[test]
+    fn secrets_are_masked() {
+        let op = Operation::Protect { user: crate::Secret("hunter2".into()), owner: Default::default(), allow: Default::default() };
+        assert!(!format!("{op:?}").contains("hunter2"));
+    }
+}

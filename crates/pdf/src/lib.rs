@@ -1,0 +1,26 @@
+//! PDF structure, rendering, editing and verification.
+//!
+//! Structure and edits use `lopdf`; rendering, text geometry and independent
+//! read-back use PDFium. Neither engine is trusted to check its own output.
+pub mod annot;
+pub mod compare;
+pub mod compress;
+pub mod doc;
+pub mod draw;
+pub mod edit;
+pub mod font;
+pub mod forms;
+pub mod geom;
+pub mod images;
+pub mod impose;
+pub mod inspect;
+pub mod outline;
+pub mod pages;
+pub mod protect;
+pub mod redact;
+pub mod render;
+pub mod split;
+pub mod walk;
+
+pub use doc::Doc;
+pub use render::Pdfium;

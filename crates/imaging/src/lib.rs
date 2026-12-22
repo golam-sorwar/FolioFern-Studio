@@ -1,0 +1,98 @@
+//! Pixel processing: decoding, geometry, colour, encoding and the size solver.
+pub mod adjust;
+pub mod codec;
+pub mod decode;
+pub mod geometry;
+mod jpeg;
+pub mod metadata;
+pub mod overlay;
+pub mod solve;
+
+use ff_core::{ColourPolicy, MetadataPolicy, Operation, OrientMode, OutputFacts, Result, Warning};
+use image::DynamicImage;
+
+/// Default ceiling for live decoded buffers in one worker.
+pub const DEFAULT_BUDGET_MIB: u64 = 1536;
+
+#[derive(Clone)]
+pub struct Frame {
+    /// Always `ImageRgba8` or `ImageRgba16`.
+    pub image: DynamicImage,
+    pub delay_ms: u32,
+}
+
+/// A decoded picture together with everything needed to encode it faithfully.
+#[derive(Clone)]
+pub struct Picture {
+    pub frames: Vec<Frame>,
+    pub icc: Option<Vec<u8>>,
+    pub exif: Option<Vec<u8>>,
+    pub ppi: Option<f32>,
+    pub source_format: String,
+    /// Orientation still pending; reset to 1 once applied.
+    pub orientation: u8,
+    /// Pixels differ from the source file.
+    pub touched: bool,
+    pub policy: MetadataPolicy,
+    pub warnings: Vec<Warning>,
+}
+
+impl Picture {
+    pub fn image(&self) -> &DynamicImage { &self.frames[0].image }
+    pub fn size(&self) -> (u32, u32) { (self.image().width(), self.image().height()) }
+    pub fn has_alpha(&self) -> bool {
+        self.frames.iter().any(|f| match &f.image {
+            DynamicImage::ImageRgba8(i) => i.pixels().any(|p| p[3] != 255),
+            DynamicImage::ImageRgba16(i) => i.pixels().any(|p| p[3] != u16::MAX),
+            _ => false,
+        })
+    }
+    pub fn warn(&mut self, code: &str, detail: impl Into<String>) {
+        if !self.warnings.iter().any(|w| w.code == code) {
+            self.warnings.push(Warning::new(code, detail));
+        }
+    }
+    pub fn map(&mut self, f: impl Fn(&DynamicImage) -> Result<DynamicImage>) -> Result<()> {
+        for fr in &mut self.frames {
+            fr.image = f(&fr.image)?;
+        }
+        self.touched = true;
+        Ok(())
+    }
+}
+
+pub struct Encoded { pub bytes: Vec<u8>, pub ext: &'static str, pub facts: OutputFacts }
+
+/// Applies one non-encoding step.
+pub fn apply(pic: &mut Picture, op: &Operation) -> Result<()> {
+    // Geometry and pixel edits always see upright pixels, once.
+    if !matches!(op, Operation::Orient { .. } | Operation::Metadata { .. } | Operation::Density { .. }) {
+        geometry::orient(pic)?;
+    }
+    match op {
+        Operation::Orient { mode: OrientMode::Auto } => geometry::orient(pic),
+        Operation::Orient { mode: OrientMode::Ignore } => { pic.orientation = 1; pic.touched = true; Ok(()) }
+        Operation::Crop { x, y, width, height } => geometry::crop(pic, *x, *y, *width, *height),
+        Operation::Resize { .. } => geometry::resize(pic, op),
+        Operation::Canvas { width, height, anchor, background } => geometry::canvas(pic, *width, *height, *anchor, background.as_deref()),
+        Operation::Rotate { degrees, background } => geometry::rotate(pic, *degrees, background.as_deref()),
+        Operation::Flip { axis } => {
+            let h = *axis == ff_core::Axis::Horizontal;
+            pic.map(|i| Ok(if h { i.fliph() } else { i.flipv() }))
+        }
+        Operation::Adjust { settings } => adjust::adjust(pic, settings),
+        Operation::Obscure { areas, mode, colour } => adjust::obscure(pic, areas, *mode, colour.as_deref()),
+        Operation::TextOverlay { .. } => overlay::text(pic, op),
+        Operation::Density { ppi } => {
+            if !(1.0..=10_000.0).contains(ppi) { return Err(ff_core::FfError::invalid("print resolution must be 1 to 10000 PPI")); }
+            pic.ppi = Some(*ppi);
+            Ok(())
+        }
+        Operation::Metadata { policy, colour } => {
+            pic.policy = *policy;
+            if *colour == ColourPolicy::Srgb || *policy == MetadataPolicy::Strip { metadata::to_srgb(pic)?; }
+            Ok(())
+        }
+        other => Err(ff_core::FfError::invalid(format!("{} is not an image step", other.name()))),
+    }
+}

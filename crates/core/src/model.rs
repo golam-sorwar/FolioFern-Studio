@@ -1,0 +1,236 @@
+//! Values exchanged between the interface, the broker and the workers.
+use crate::{recipe::Conflict, Area, FfError, FieldKind, ImageFormat, Kind, MetadataPolicy, Operation, OutlineItem};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImageInfo {
+    pub format: String,
+    /// Dimensions as displayed, after EXIF orientation.
+    pub width: u32,
+    pub height: u32,
+    pub orientation: u8,
+    pub ppi: Option<f32>,
+    pub channels: u8,
+    pub bit_depth: u8,
+    pub alpha: bool,
+    pub frames: u32,
+    pub profile: Option<String>,
+    pub metadata: Vec<String>,
+    pub has_gps: bool,
+    pub extension_mismatch: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PageInfo {
+    pub width: f32,
+    pub height: f32,
+    pub rotation: i32,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct PdfInfo {
+    pub pages: Vec<PageInfo>,
+    pub version: String,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+    pub language: Option<String>,
+    pub encrypted: bool,
+    pub may_edit: bool,
+    pub signed: bool,
+    pub tagged: bool,
+    pub form_fields: usize,
+    pub xfa: bool,
+    pub scripts: usize,
+    pub attachments: Vec<String>,
+    pub layers: Vec<String>,
+    pub fonts: Vec<String>,
+    pub outline: Vec<OutlineItem>,
+}
+
+/// One run of text as painted by a single operator, with its visual box.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TextRun {
+    pub index: usize,
+    pub text: String,
+    pub area: Area,
+    pub font: String,
+    pub size: f32,
+    /// Empty when the run can be rewritten; otherwise the reason it cannot.
+    pub blocked: String,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Word { pub text: String, pub area: Area, pub line: u32 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImageObject { pub index: usize, pub area: Area, pub width: u32, pub height: u32, pub shared: bool }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AnnotationInfo {
+    pub page: usize, pub index: usize, pub kind: String, pub area: Area, pub contents: String, pub author: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FormField {
+    pub name: String, pub label: String, pub kind: Option<FieldKind>, pub type_name: String, pub value: String,
+    pub options: Vec<String>, pub page: Option<usize>, pub area: Area, pub required: bool, pub read_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct PageContent {
+    pub runs: Vec<TextRun>,
+    pub words: Vec<Word>,
+    pub images: Vec<ImageObject>,
+    pub annotations: Vec<AnnotationInfo>,
+    pub fields: Vec<FormField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchHit { pub page: usize, pub areas: Vec<Area>, pub context: String }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PageDifference { pub left: Option<usize>, pub right: Option<usize>, pub regions: Vec<Area>, pub added: Vec<String>, pub removed: Vec<String> }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[ts(export)]
+pub enum Inspection { Image(ImageInfo), Pdf(PdfInfo), Document { format: String } }
+
+impl Inspection {
+    pub fn kind(&self) -> Kind {
+        match self { Self::Image(_) => Kind::Image, Self::Pdf(_) => Kind::Pdf, Self::Document { .. } => Kind::Document }
+    }
+}
+
+/// An opened input. The interface never receives the full path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OpenedFile {
+    pub handle: String, pub revision: String, pub name: String, pub bytes: u64,
+    pub info: Option<Inspection>, pub error: Option<FfError>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum JobState { Queued, Running, Paused, Verifying, Committing, Completed, Failed, Cancelled }
+impl JobState {
+    pub fn finished(self) -> bool { matches!(self, Self::Completed | Self::Failed | Self::Cancelled) }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Resource { Eco, #[default] Balanced, Fast }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JobInput { pub handle: String, pub revision: String }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Destination {
+    /// A folder or exact-file grant issued by the save dialog.
+    pub grant: String,
+    pub pattern: String,
+    #[serde(default)]
+    pub conflict: Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct JobRequest {
+    pub schema: u32,
+    pub inputs: Vec<JobInput>,
+    pub steps: Vec<Operation>,
+    pub destination: Destination,
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub resource: Resource,
+    /// Treat all inputs as one item (merge) instead of one item per input.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub combine: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct OutputFacts {
+    pub bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub pages: Option<u32>,
+    pub quality: Option<u8>,
+    /// The original bytes were already the best valid result.
+    pub unchanged: bool,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Warning { pub code: String, pub detail: String }
+impl Warning {
+    pub fn new(code: &str, detail: impl Into<String>) -> Self { Self { code: code.into(), detail: detail.into() } }
+}
+
+/// A committed file. `handle` allows Open and Reveal without exposing a path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OutputFile { pub handle: String, pub name: String, pub facts: OutputFacts }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JobItem {
+    pub name: String, pub input_bytes: u64, pub state: JobState, pub phase: String,
+    pub done: u32, pub total: Option<u32>, pub outputs: Vec<OutputFile>, pub error: Option<FfError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JobEvent { pub job: String, pub sequence: u64, pub index: usize, pub item: JobItem, pub state: JobState }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct JobSnapshot { pub job: String, pub state: JobState, pub items: Vec<JobItem> }
+
+/// Optional parts present on this machine.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Capabilities {
+    pub pdf: bool, pub office: bool, pub ocr_languages: Vec<String>, pub heic: bool,
+    pub encoders: Vec<ImageFormat>, pub version: String, pub platform: String,
+}
+
+pub const DEFAULT_POLICY: MetadataPolicy = MetadataPolicy::Preserve;

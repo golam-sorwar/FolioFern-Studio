@@ -1,0 +1,30 @@
+[package]
+name = "ff-imaging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[features]
+heif = ["dep:libheif-rs"]
+[dependencies]
+ff-core = { path = "../core" }
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+fast_image_resize = { version = "6", features = ["rayon", "image"] }
+rayon = "1"
+mozjpeg = "0.10"
+mozjpeg-sys = "2"
+oxipng = { version = "10", default-features = false, features = ["parallel"] }
+webp = { version = "0.3", default-features = false }
+libwebp-sys = "0.9"
+moxcms = "0.9"
+ravif = { version = "0.13", default-features = false, features = ["threading"] }
+rgb = "0.8"
+kamadak-exif = "0.6"
+img-parts = "0.4"
+resvg = "0.51"
+libheif-rs = { version = "3", optional = true, default-features = false, features = ["v1_17"] }
+png = "0.18"
+[dev-dependencies]
+tempfile.workspace = true
