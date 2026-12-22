@@ -1,7 +1,9 @@
 //! Hands finished PDFs to the printing system, which keeps letters and lines as they are.
 use crate::command::{Printer, Sides};
 use ff_core::{FfError, Result};
-use std::{path::Path, process::Command};
+use std::path::Path;
+#[cfg(unix)]
+use std::process::Command;
 
 /// Every program starts with a plain environment, so that its answers can be read.
 #[cfg(unix)]
@@ -45,6 +47,7 @@ pub fn printers() -> Vec<Printer> {
     vec![]
 }
 /// A name that can't be mistaken for an option.
+#[cfg(unix)]
 fn named(n: &str) -> bool {
     !n.is_empty() && !n.starts_with('-') && !n.contains(|c: char| c.is_whitespace() || c.is_control())
 }

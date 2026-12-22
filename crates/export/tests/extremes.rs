@@ -1,7 +1,12 @@
 //! Very many files, very large files and a disk without room.
-use ff_core::{recipe::Conflict, FfError};
-use ff_export::{pack::pack, publish};
-use std::{fs, path::Path};
+use ff_export::pack::pack;
+use std::fs;
+#[cfg(target_os = "linux")]
+use {
+    ff_core::{recipe::Conflict, FfError},
+    ff_export::publish,
+    std::path::Path,
+};
 
 #[test]
 fn an_archive_holds_more_files_than_the_old_format_allows() {

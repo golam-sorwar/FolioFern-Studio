@@ -17,6 +17,44 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
 jobs:
+  # Rules, formatting and warnings, so simple mistakes show without waiting for the tests.
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, features: --features ff-worker/heif }
+          - { os: windows-2022, features: '' }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: Rules in AGENTS.md
+        run: node scripts/rules.mjs && node scripts/check-agent-docs.mjs
+        if: runner.os == 'Linux'
+      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          cache-bin: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev nasm
+      - if: runner.os == 'Windows'
+        run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+      - run: node scripts/setup.mjs
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: apps/desktop
+      - run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
   test:
     # Linux reads HEIC with libheif. The other systems are tested as packaged, with the codec of the system.
     strategy:
@@ -44,11 +82,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Rules in AGENTS.md
-        run: node scripts/rules.mjs && node scripts/check-agent-docs.mjs
-        if: runner.os == 'Linux'
-      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
-      - run: cargo fmt --check
+      - run: rustup toolchain install 1.97.0 --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -99,7 +133,9 @@ jobs:
         working-directory: apps/desktop
       - run: pnpm build && pnpm test && pnpm format:check
         working-directory: apps/desktop
+      # Linux and Windows do this in the job above, beside the tests. Mac machines are scarce, so one does both.
       - run: cargo clippy --locked --workspace --all-targets $FEATURES -- -D warnings
+        if: runner.os == 'macOS'
       - run: cargo build --locked --workspace --timings $FEATURES
       - run: cargo test --locked --workspace --no-fail-fast $FEATURES
         timeout-minutes: 45
