@@ -3,6 +3,7 @@
 import { computed, inject, nextTick, ref, useTemplateRef } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import TileSurface from '@/components/TileSurface.vue';
+import { carried as travelling, send } from '@/lib/carry';
 import { editorKey, moved, ranges } from '@/lib/editor';
 const ed = inject(editorKey)!,
   root = useTemplateRef<HTMLElement>('root'),
@@ -26,17 +27,25 @@ function lift(e: DragEvent, i: number) {
   if (!ed.chosen.value.has(i)) ed.chosen.value = new Set([i]);
   carried.value = new Set(ed.chosen.value);
   dragging.value = true;
+  travelling.value = { from: ed, pages: new Set(ed.chosen.value) };
   e.dataTransfer?.setData('text/plain', '');
 }
 function over(e: DragEvent, i: number) {
-  if (!dragging.value) return;
+  if (!dragging.value && !travelling.value) return;
   e.preventDefault();
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   before.value = e.clientX > r.left + r.width / 2 ? i + 1 : i;
 }
 async function drop() {
   const at = before.value,
-    set = carried.value;
+    set = carried.value,
+    guest = travelling.value;
+  travelling.value = null;
+  if (guest && guest.from.id !== ed.id) {
+    before.value = -1;
+    await send(guest.from, ed, guest.pages, at < 0 ? undefined : at);
+    return;
+  }
   dragging.value = false;
   before.value = -1;
   if (at >= 0) await reorder(set, at);
@@ -62,6 +71,7 @@ defineExpose({ list });
     class="grid scroll"
     @dragend="
       dragging = false;
+      travelling = null;
       before = -1;
     "
     @click.self="ed.chosen.value = new Set()"

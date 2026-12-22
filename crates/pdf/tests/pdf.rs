@@ -311,6 +311,7 @@ fn page_operations_keep_geometry_links_and_counts() {
                 title: "One".into(),
                 page: Some(0),
                 children: vec![],
+                ..Default::default()
             },
             OutlineItem {
                 title: "Five".into(),
@@ -319,7 +320,9 @@ fn page_operations_keep_geometry_links_and_counts() {
                     title: "Two".into(),
                     page: Some(1),
                     children: vec![],
+                    ..Default::default()
                 }],
+                ..Default::default()
             },
         ],
     )
@@ -453,6 +456,7 @@ fn merge_keeps_forms_bookmarks_and_text() {
                 title: n.into(),
                 page: Some(1),
                 children: vec![],
+                ..Default::default()
             }],
         )
         .unwrap();
@@ -489,11 +493,13 @@ fn split_rules() {
                 title: "Intro".into(),
                 page: Some(0),
                 children: vec![],
+                ..Default::default()
             },
             OutlineItem {
                 title: "Body".into(),
                 page: Some(3),
                 children: vec![],
+                ..Default::default()
             },
         ],
     )
@@ -926,7 +932,7 @@ fn comparison_aligns_inserted_pages() {
     .unwrap();
     pages::insert_blank(&mut b, 1, 1, None, None).unwrap();
     let (mut a, mut b) = (a, b);
-    let d = compare::compare(a.save().unwrap(), b.save().unwrap(), 0.0, 24).unwrap();
+    let d = compare::compare(a.save().unwrap(), b.save().unwrap(), &Default::default()).unwrap();
     assert_eq!(
         d.iter().map(|d| (d.left, d.right)).collect::<Vec<_>>(),
         [

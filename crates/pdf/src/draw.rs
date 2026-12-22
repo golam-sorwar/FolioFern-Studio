@@ -279,6 +279,83 @@ pub fn stamp(doc: &mut Doc, pages: &[usize], s: &Stamp) -> Result<()> {
     f.finish(doc)
 }
 
+pub struct Mark<'a> {
+    pub picture: &'a [u8],
+    pub position: Anchor,
+    /// Share of the page width.
+    pub width: f64,
+    pub margin: f64,
+    pub opacity: f32,
+    pub angle: f64,
+    pub tile: bool,
+    pub behind: bool,
+}
+/// Puts one picture on many pages. It is stored once.
+pub fn stamp_image(doc: &mut Doc, pages: &[usize], s: &Mark) -> Result<()> {
+    if !(0.01..=1.0).contains(&s.width) {
+        return Err(FfError::invalid(
+            "the width must be between 1 and 100 percent of the page",
+        ));
+    }
+    if !(0.0..=7200.0).contains(&s.margin) || !s.angle.is_finite() {
+        return Err(FfError::invalid("the margin is out of range"));
+    }
+    let (img, iw, ih) = crate::images::embed(doc, s.picture)?;
+    let ratio = ih as f64 / iw.max(1) as f64;
+    for &p in pages {
+        let id = doc.page(p)?;
+        let (w, h) = doc.geo(id)?.size();
+        let (pw, ph) = (w * s.width, w * s.width * ratio);
+        let turned = Matrix::translate(-pw / 2.0, -ph / 2.0)
+            .then(Matrix::rotate(s.angle))
+            .bounds([0.0, 0.0, pw, ph]);
+        // Half the space it takes after turning.
+        let (rx, ry) = ((turned[2] - turned[0]) / 2.0, (turned[3] - turned[1]) / 2.0);
+        let mut c = Canvas::default();
+        c.alpha(s.opacity);
+        c.images.set("Im0", img);
+        let mut at = |cx: f64, cy: f64| {
+            let m = Matrix::scale(pw, ph)
+                .then(Matrix::translate(-pw / 2.0, -ph / 2.0))
+                .then(Matrix::rotate(s.angle))
+                .then(Matrix::translate(cx, cy));
+            let _ = writeln!(c.ops, "q {} cm /Im0 Do Q", m.ops());
+        };
+        if s.tile {
+            let gap = s.margin.max(w * 0.01);
+            let (sx, sy) = (rx * 2.0 + gap, ry * 2.0 + gap);
+            if (w / sx + 2.0) * (h / sy + 2.0) > 4000.0 {
+                return Err(FfError::invalid("the repeated picture is too small"));
+            }
+            let (mut y, mut row) = (h - ry, 0);
+            while y > -ry {
+                let mut x = if row % 2 == 0 { rx } else { rx - sx / 2.0 };
+                while x < w + rx {
+                    at(x, y);
+                    x += sx;
+                }
+                y -= sy;
+                row += 1;
+            }
+        } else {
+            use Anchor::*;
+            let x = match s.position {
+                TopLeft | Left | BottomLeft => s.margin + rx,
+                TopRight | Right | BottomRight => w - s.margin - rx,
+                _ => w / 2.0,
+            };
+            let y = match s.position {
+                TopLeft | Top | TopRight => h - s.margin - ry,
+                BottomLeft | Bottom | BottomRight => s.margin + ry,
+                _ => h / 2.0,
+            };
+            at(x, y);
+        }
+        c.place(doc, id, s.behind)?;
+    }
+    Ok(())
+}
+
 pub fn path(kind: ShapeKind, p: &[(f64, f64)], breaks: &[usize], width: f64) -> Result<String> {
     if p.len() < 2 {
         return Err(FfError::invalid("draw a longer shape"));

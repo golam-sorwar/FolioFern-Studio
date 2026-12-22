@@ -4,4 +4,12 @@ export type OutlineItem = { title: string,
 /**
  * Zero-based page, or none when the target is missing.
  */
-page: number | null, children: Array<OutlineItem>, };
+page: number | null, children: Array<OutlineItem>, 
+/**
+ * Distance from the top of the page as displayed, in points.
+ */
+top?: number, 
+/**
+ * A web address instead of a page.
+ */
+url?: string, };

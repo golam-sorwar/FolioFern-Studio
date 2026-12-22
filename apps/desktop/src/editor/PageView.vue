@@ -43,6 +43,7 @@ const draft = computed(() => (ed.draft.value?.page === props.page ? ed.draft.val
 
 /** What dragging on the empty page does now. */
 const gesture = computed<'words' | 'box' | 'stroke' | 'point' | 'none'>(() => {
+  if (ed.zooming.value) return 'box';
   if (mode.value === 'view') return 'words';
   if (mode.value === 'annotate')
     return ed.noteTool.value === 'ink'
@@ -132,6 +133,11 @@ function down(e: PointerEvent) {
     live.value = null;
     trace.value = [];
     if (g === 'box') {
+      if (ed.zooming.value) {
+        ed.zooming.value = false;
+        if (b && b.w > 4 && b.h > 4) ed.zoomTo(props.page, b);
+        return;
+      }
       if (mode.value === 'redact') {
         if (b && b.w > 2 && b.h > 2) ed.marks.value = [...ed.marks.value, { page: props.page, area: b }];
         return;

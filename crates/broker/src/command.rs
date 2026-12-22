@@ -142,6 +142,30 @@ pub enum Command {
     Compare {
         left: String,
         right: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        options: CompareOptions,
+    },
+    /// Comments, fonts, layers and other facts about an open document.
+    Details {
+        session: String,
+        what: DetailKind,
+    },
+    /// The files splitting would make, before anything is written.
+    SplitPlan {
+        handle: String,
+        rule: SplitBy,
+    },
+    /// Printers that take a finished PDF as it is. None where only the system dialog can print.
+    Printers,
+    /// Sends a finished PDF to a printer without turning it into pictures.
+    PrintFile {
+        handle: String,
+        printer: String,
+        copies: u32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        sides: Sides,
     },
     /// Observations and signatures of a file or open session.
     Check {
@@ -294,6 +318,21 @@ pub enum Command {
     ReleaseMemory,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum Sides {
+    #[default]
+    One,
+    LongEdge,
+    ShortEdge,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct Printer {
+    pub name: String,
+    pub usual: bool,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export)]
 pub struct Saved {

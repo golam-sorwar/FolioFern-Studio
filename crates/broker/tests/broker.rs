@@ -1509,3 +1509,103 @@ fn a_long_check_can_be_given_up_and_started_again() {
     let c = a.call(json!({"do":"check","handle":h})).unwrap();
     assert_eq!(c["pages"].as_array().unwrap().len(), 3000);
 }
+
+/// Comments, reports, printing and numbers that carry on, each through the whole application.
+#[test]
+fn pages_comments_and_printing_through_the_whole_application() {
+    let a = app();
+    let f = a.file("in.pdf", &document(4));
+    let g = a.folder();
+    let run = |inputs: Value, extras: Value, steps: Value| {
+        let s = a.job(
+            inputs,
+            steps.clone(),
+            json!({"extras":extras,"destination":{"grant":g},"pattern":"{stem}-{part}-{n}.{ext}"}),
+        );
+        assert_eq!(s.state, JobState::Completed, "{steps}: {:?}", s.items[0].error);
+        s
+    };
+    let used = |s: &JobSnapshot| {
+        a.call(json!({"do":"useOutput","handle":s.items[0].outputs[0].handle}))
+            .unwrap()["handle"]
+            .clone()
+    };
+    let note = json!({"op":"annotate","page":0,"kind":"note","areas":[{"x":50,"y":50,"w":20,"h":20}],"colour":"#ffee00","contents":"Look here","author":"Ada"});
+    let s = run(
+        json!([f]),
+        json!([]),
+        json!([note, {"op":"reply-annotation","page":0,"index":0,"contents":"Done","author":"Ben"}, {"op":"set-annotation-status","page":0,"index":0,"status":"accepted","author":"Ben"}]),
+    );
+    let noted = json!({"handle": used(&s), "revision": ""});
+    for format in ["csv", "markdown", "pdf", "xfdf"] {
+        let s = run(
+            json!([noted]),
+            json!([]),
+            json!([{"op":"export-comments","format":format}]),
+        );
+        let b = std::fs::read(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
+        if format != "pdf" {
+            let t = String::from_utf8(b).unwrap();
+            assert!(
+                t.contains("Look here") && t.contains("Done") && t.contains("Ben"),
+                "{t}"
+            );
+            assert!(
+                t.to_lowercase().contains("accepted") && !t.to_lowercase().contains("folio"),
+                "{t}"
+            );
+        }
+        if format == "xfdf" {
+            let x = json!({"handle": used(&s), "revision": ""});
+            let s = run(json!([f]), json!([x]), json!([{"op":"import-comments","input":1}]));
+            let h = a.call(json!({"do":"open","handle":used(&s)}));
+            let id = h.unwrap()["session"].as_str().unwrap().to_owned();
+            let d = a.call(json!({"do":"details","session":id,"what":"comments"})).unwrap();
+            assert_eq!(d["comments"][0]["status"], "accepted");
+            assert_eq!(d["comments"][1]["contents"], "Done");
+        }
+    }
+    let other = a.file("other.pdf", &document(5));
+    for format in ["pdf", "csv"] {
+        run(
+            json!([f]),
+            json!([other]),
+            json!([{"op":"compare-report","input":1,"format":format}]),
+        );
+    }
+    let pic = a.file("pic.png", &photo(80, 40));
+    for step in [
+        json!({"op":"stamp-image","input":1,"position":"centre","width":0.4,"margin":20,"opacity":0.3}),
+        json!({"op":"flip-pages","pages":"1","axis":"horizontal"}),
+        json!({"op":"scale-pages","pages":"all","percent":50}),
+        json!({"op":"add-margins","pages":"all","left":36,"top":0,"right":0,"bottom":0,"alternate":true}),
+        json!({"op":"set-page-box","pages":"all","kind":"trim","left":5,"top":5,"right":5,"bottom":5}),
+        json!({"op":"reset-page-boxes","pages":"all"}),
+        json!({"op":"set-destination","name":"start","page":0}),
+        json!({"op":"add-tags"}),
+        json!({"op":"access-report"}),
+        json!({"op":"print-sheets","setup":{"columns":2}}),
+    ] {
+        run(json!([f]), json!([pic]), json!([step]));
+    }
+    let s = run(json!([f]), json!([]), json!([{"op":"repair-pdf","report":true}]));
+    assert_eq!(s.items[0].outputs.len(), 2);
+
+    // Four pages, then five: the second file begins with 5.
+    let s = run(
+        json!([f, other]),
+        json!([]),
+        json!([{"op":"stamp","text":"No. {page}","position":"bottom","size":10,"margin":24,"colour":"#333333","start":1,"across":true}]),
+    );
+    let read = |n: usize, page: usize| {
+        let b = std::fs::read(a.path("out").join(&s.items[n].outputs[0].name)).unwrap();
+        let v = ff_pdf::Pdfium::get().unwrap().open(b, None).unwrap();
+        v.text(page).unwrap().plain()
+    };
+    assert!(read(0, 3).contains("No. 4") && read(1, 0).contains("No. 5") && read(1, 4).contains("No. 9"));
+
+    let plan = a
+        .call(json!({"do":"splitPlan","handle":f["handle"],"rule":{"by":"every","pages":3}}))
+        .unwrap();
+    assert_eq!(plan.as_array().unwrap().len(), 2, "{plan}");
+}

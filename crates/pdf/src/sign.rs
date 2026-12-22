@@ -222,6 +222,15 @@ fn readable(t: SystemTime) -> String {
     let [y, m, d, h, n, _] = civil(t);
     format!("{y:04}-{m:02}-{d:02} {h:02}:{n:02} UTC")
 }
+/// The present moment in the form documents use.
+pub(crate) fn now() -> String {
+    let [y, m, d, h, n, s] = civil(SystemTime::now());
+    format!("D:{y:04}{m:02}{d:02}{h:02}{n:02}{s:02}Z")
+}
+/// A document date in plain digits, in UTC.
+pub(crate) fn tidy_date(s: &str) -> Option<String> {
+    from_pdf_date(s).map(readable)
+}
 /// A document date such as `D:20260131093000+01'00'`, in UTC.
 fn from_pdf_date(s: &str) -> Option<SystemTime> {
     let b = s.trim_start_matches("D:").as_bytes();

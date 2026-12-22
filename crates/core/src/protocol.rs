@@ -150,6 +150,18 @@ pub enum Ask {
     Compare {
         left: Input,
         right: Input,
+        #[serde(default)]
+        options: crate::CompareOptions,
+    },
+    /// Facts that are only read when somebody asks.
+    Details {
+        id: String,
+        what: crate::DetailKind,
+    },
+    /// The files splitting would make.
+    SplitPlan {
+        input: Input,
+        rule: crate::SplitBy,
     },
     Check {
         input: Input,
@@ -213,6 +225,8 @@ pub enum Answer {
     Corners(Option<Vec<crate::Point>>),
     Names(Vec<String>),
     Differences(Vec<PageDifference>),
+    Details(Box<crate::PdfDetails>),
+    Parts(Vec<crate::SplitPart>),
     Checked(crate::DocumentCheck),
     Verdicts(Vec<crate::ready::Verdict>),
     Languages(Languages),

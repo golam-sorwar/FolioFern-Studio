@@ -6,6 +6,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import ClipPreview from '@/components/ClipPreview.vue';
 import FileList from '@/components/FileList.vue';
 import ResultPreview from '@/components/ResultPreview.vue';
+import SplitPreview from '@/components/SplitPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
@@ -57,6 +58,23 @@ const need = computed(() =>
 const steps = computed(() =>
   props.tool.id === 'command' ? props.tool.build(values.value, usable.value).steps.map(describe) : [],
 );
+/** What splitting the first file would do, while the settings make sense. */
+const splitting = computed(() => {
+  if (props.tool.id !== 'split' || !usable.value.length || Object.keys(wrong.value).length) return null;
+  const step = props.tool.build(values.value, usable.value).steps[0];
+  return step?.op === 'split' ? step.rule : null;
+});
+/** Empty pages the person looked at and wants to keep; they belong to one file only. */
+const kept = computed({
+  get: () =>
+    String(values.value.keep ?? '')
+      .split(',')
+      .filter(Boolean)
+      .map(Number),
+  set: (v: number[]) => {
+    values.value.keep = v.join(',');
+  },
+});
 async function pickExtra() {
   try {
     const f = (await call('pickFiles', { many: false, kinds: props.tool.extra!.kinds }))[0];
@@ -82,12 +100,15 @@ async function run() {
   if (need.value || Object.keys(wrong.value).length) return;
   starting.value = true;
   try {
-    const inputs = extra.value ? [...usable.value, extra.value] : usable.value;
-    const p = props.tool.build(values.value, inputs);
+    const p = props.tool.build(values.value, extra.value ? [...usable.value, extra.value] : usable.value),
+      // Files that are worked on one by one all get the extra file as their second.
+      shared = extra.value && !p.combine ? [extra.value] : [],
+      inputs = extra.value && p.combine ? [...usable.value, extra.value] : usable.value;
     const id = await call('start', {
       request: {
         schema: 1,
         inputs: inputs.map((f) => ({ handle: f.handle, revision: f.revision })),
+        extras: shared.map((f) => ({ handle: f.handle, revision: f.revision })),
         steps: p.steps,
         pattern: p.pattern,
         combine: p.combine,
@@ -135,6 +156,7 @@ onUnmounted(() => {
       <div v-else-if="!outputs.length" class="sheetart" aria-hidden="true">
         <i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" />
       </div>
+      <SplitPreview v-if="splitting && !job" v-model="kept" :file="usable[0]!" :rule="splitting" :single="usable.length === 1" />
       <template v-if="media && current">
         <label v-if="usable.length > 1" class="row"
           >Preview

@@ -1,6 +1,6 @@
 //! Bookmarks, destinations, labels and links.
 use crate::doc::{name, num, read_text, rect, text, Doc};
-use ff_core::{Area, FfError, NumberStyle, OutlineItem, Result};
+use ff_core::{Area, FfError, NamedPlace, NumberStyle, OutlineItem, Result};
 use lopdf::{Dictionary, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
@@ -58,6 +58,35 @@ fn target(doc: &Doc, names: &HashMap<Vec<u8>, Object>, d: &Dictionary) -> Option
     }
     explicit(doc, names, a.get(b"D").ok()?)
 }
+/// Where a destination points on its page, as a distance from the top in display points.
+fn height(doc: &Doc, dest: &Object) -> Option<f32> {
+    let a = dest.as_array().ok()?;
+    let id = a.first()?.as_reference().ok()?;
+    let at = |i: usize| a.get(i).map(|o| doc.get(o)).and_then(num);
+    let g = doc.geo(id).ok()?;
+    let (x, y) = match a.get(1)?.as_name().ok()? {
+        b"XYZ" => (at(2), at(3)?),
+        b"FitH" | b"FitBH" => (None, at(2)?),
+        b"FitR" => (at(2), at(5)?),
+        _ => return None,
+    };
+    let y = g.to_display().apply(x.unwrap_or(g.crop[0]), y).1;
+    // The top of the page is where a page opens anyway.
+    (y > 1.0 && y < g.size().1).then_some(y as f32)
+}
+/// A destination on a page, a distance from its top or simply at its start.
+fn spot(doc: &Doc, page: ObjectId, top: Option<f32>) -> Result<Object> {
+    let place = match top.filter(|t| t.is_finite()) {
+        Some(t) => {
+            let g = doc.geo(page)?;
+            let (x, y) = g.from_display().apply(0.0, (t as f64).clamp(0.0, g.size().1));
+            [Object::Real(x), Object::Real(y)]
+        }
+        None => [Object::Null, Object::Null],
+    };
+    let [x, y] = place;
+    Ok(Object::Array(vec![page.into(), name("XYZ"), x, y, Object::Null]))
+}
 fn page_index(o: &Object, pages: &HashMap<ObjectId, usize>) -> Option<usize> {
     match o.as_array().ok()?.first()? {
         Object::Reference(r) => pages.get(r).copied(),
@@ -85,10 +114,17 @@ pub fn read(doc: &Doc) -> Vec<OutlineItem> {
                 break;
             }
             let Ok(i) = doc.dict(id) else { break };
+            let to = target(doc, n, i);
             out.push(OutlineItem {
                 title: doc.key(i, "Title").and_then(read_text).unwrap_or_default(),
-                page: target(doc, n, i).and_then(|t| page_index(&t, p)),
+                page: to.as_ref().and_then(|t| page_index(t, p)),
                 children: level(doc, i, n, p, seen, depth + 1),
+                top: to.as_ref().and_then(|t| height(doc, t)),
+                url: doc
+                    .sub(i, "A")
+                    .filter(|a| doc.key(a, "S").is_some_and(|s| s.as_name().is_ok_and(|n| n == b"URI")))
+                    .and_then(|a| doc.key(a, "URI"))
+                    .and_then(read_text),
             });
             next = i.get(b"Next").and_then(Object::as_reference).ok();
         }
@@ -122,10 +158,9 @@ pub fn write(doc: &mut Doc, items: &[OutlineItem]) -> Result<()> {
                 let p = *pages
                     .get(p)
                     .ok_or_else(|| FfError::invalid(format!("bookmark “{}” points to a missing page", it.title)))?;
-                d.set(
-                    "Dest",
-                    Object::Array(vec![p.into(), name("XYZ"), Object::Null, Object::Null, Object::Null]),
-                );
+                d.set("Dest", spot(doc, p, it.top)?);
+            } else if let Some(u) = &it.url {
+                d.set("A", web(u)?);
             }
             if i > 0 {
                 d.set("Prev", ids[i - 1]);
@@ -199,8 +234,11 @@ pub fn inline_destinations(doc: &mut Doc) -> Result<()> {
 
 /// After pages were removed, detaches links and bookmarks that pointed at them.
 pub fn prune_targets(doc: &mut Doc) -> Result<()> {
+    let mut places = places(doc);
     inline_destinations(doc)?;
     let pages = index(doc);
+    places.retain(|p| page_index(&p.1, &pages).is_some());
+    set_places(doc, places)?;
     let none = HashMap::new();
     let mut broken = 0;
     let marks = read(doc);
@@ -209,7 +247,7 @@ pub fn prune_targets(doc: &mut Doc) -> Result<()> {
             v.into_iter()
                 .filter_map(|mut i| {
                     i.children = keep(i.children, n);
-                    if i.page.is_none() && i.children.is_empty() {
+                    if i.page.is_none() && i.url.is_none() && i.children.is_empty() {
                         *n += 1;
                         None
                     } else {
@@ -252,19 +290,160 @@ pub fn prune_targets(doc: &mut Doc) -> Result<()> {
     Ok(())
 }
 
+/// Named places with their direct targets, sorted by name.
+pub(crate) fn places(doc: &Doc) -> Vec<(Vec<u8>, Object)> {
+    let names = named(doc);
+    let mut out: Vec<_> = names
+        .values()
+        .zip(names.keys())
+        .filter_map(|(o, k)| Some((k.clone(), explicit(doc, &names, o)?)))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+pub(crate) fn set_places(doc: &mut Doc, mut all: Vec<(Vec<u8>, Object)>) -> Result<()> {
+    let root = doc.root_id()?;
+    let mut names = doc.sub(doc.catalog()?, "Names").cloned().unwrap_or_default();
+    doc.dict_mut(root)?.remove(b"Dests");
+    names.remove(b"Dests");
+    if !all.is_empty() {
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all.dedup_by(|a, b| a.0 == b.0);
+        let list = all
+            .into_iter()
+            .flat_map(|(k, v)| [Object::String(k, lopdf::StringFormat::Literal), v])
+            .collect();
+        let id = doc
+            .d
+            .add_object(Dictionary::from_iter([("Names", Object::Array(list))]));
+        names.set("Dests", id);
+    }
+    let c = doc.dict_mut(root)?;
+    if names.is_empty() {
+        c.remove(b"Names");
+    } else {
+        c.set("Names", names);
+    }
+    Ok(())
+}
+pub fn named_places(doc: &Doc) -> Vec<NamedPlace> {
+    let pages = index(doc);
+    places(doc)
+        .into_iter()
+        .map(|(k, o)| NamedPlace {
+            name: read_text(&Object::String(k, lopdf::StringFormat::Literal)).unwrap_or_default(),
+            page: page_index(&o, &pages),
+            top: height(doc, &o),
+        })
+        .collect()
+}
+pub fn set_place(doc: &mut Doc, title: &str, page: Option<usize>, top: Option<f32>) -> Result<()> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(FfError::invalid("enter a name"));
+    }
+    let mut all = places(doc);
+    let old = all.len();
+    all.retain(|(k, _)| read_text(&Object::String(k.clone(), lopdf::StringFormat::Literal)).as_deref() != Some(title));
+    match page {
+        Some(p) => {
+            let Object::String(k, _) = text(title) else {
+                return Err(FfError::invalid("enter a name"));
+            };
+            all.push((k, spot(doc, doc.page(p)?, top)?));
+        }
+        None if all.len() == old => return Err(FfError::invalid(format!("there is no place named “{title}”"))),
+        // Links that used the name keep working.
+        None => inline_destinations(doc)?,
+    }
+    set_places(doc, all)
+}
+
+/// The label of every page as its style, prefix and number; none when the document has no labels.
+pub(crate) type Label = Option<(Option<Vec<u8>>, String, u32)>;
+pub(crate) fn label_list(doc: &Doc) -> Option<Vec<Label>> {
+    let list = doc.catalog().ok().and_then(|c| doc.sub(c, "PageLabels"))?;
+    let e = label_ranges(doc, list);
+    let mut out: Vec<Label> = vec![None; doc.page_ids().len()];
+    for (i, (from, d)) in e.iter().enumerate() {
+        let end = e.get(i + 1).map_or(out.len(), |n| n.0).min(out.len());
+        let style = doc.key(d, "S").and_then(|s| s.as_name().ok()).map(<[u8]>::to_vec);
+        let prefix = doc.key(d, "P").and_then(read_text).unwrap_or_default();
+        let start = (doc.key(d, "St").and_then(num).unwrap_or(1.0) as u32).max(1);
+        for k in *from..end {
+            out[k] = Some((style.clone(), prefix.clone(), start.saturating_add((k - from) as u32)));
+        }
+    }
+    Some(out)
+}
+/// Pages without a label of their own show their position.
+pub(crate) fn write_labels(doc: &mut Doc, all: &[Label]) -> Result<()> {
+    let root = doc.root_id()?;
+    if all.iter().all(Option::is_none) {
+        doc.dict_mut(root)?.remove(b"PageLabels");
+        return Ok(());
+    }
+    let mut nums: Vec<Object> = vec![];
+    for (i, l) in all.iter().enumerate() {
+        let follows = i > 0
+            && match (&all[i - 1], l) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1 && a.2 + 1 == b.2,
+                _ => false,
+            };
+        if follows {
+            continue;
+        }
+        let mut d = Dictionary::new();
+        match l {
+            Some((style, prefix, n)) => {
+                if let Some(s) = style {
+                    d.set("S", Object::Name(s.clone()));
+                }
+                if !prefix.is_empty() {
+                    d.set("P", text(prefix));
+                }
+                d.set("St", *n as i64);
+            }
+            None => {
+                d.set("S", name("D"));
+                d.set("St", i as i64 + 1);
+            }
+        }
+        nums.extend([(i as i64).into(), Object::Dictionary(d)]);
+    }
+    doc.dict_mut(root)?
+        .set("PageLabels", Dictionary::from_iter([("Nums", Object::Array(nums))]));
+    Ok(())
+}
+/// Ranges in a number tree, which large documents split over several nodes.
+fn label_ranges<'a>(doc: &'a Doc, root: &'a Dictionary) -> Vec<(usize, &'a Dictionary)> {
+    let (mut todo, mut out, mut guard) = (vec![root], vec![], 0);
+    while let Some(d) = todo.pop() {
+        guard += 1;
+        if guard > 100_000 {
+            break;
+        }
+        if let Some(Object::Array(a)) = doc.key(d, "Nums") {
+            out.extend(
+                a.chunks_exact(2)
+                    .filter_map(|p| Some((num(doc.get(&p[0]))?.max(0.0) as usize, doc.get(&p[1]).as_dict().ok()?))),
+            );
+        }
+        if let Some(Object::Array(k)) = doc.key(d, "Kids") {
+            todo.extend(k.iter().filter_map(|k| doc.get(k).as_dict().ok()));
+        }
+    }
+    out.sort_by_key(|e| e.0);
+    out
+}
+
 pub fn set_labels(doc: &mut Doc, from: usize, style: NumberStyle, prefix: &str, start: u32) -> Result<()> {
     doc.page(from)?;
     let mut map: std::collections::BTreeMap<i64, Object> = Default::default();
-    if let Some(Object::Array(a)) = doc
-        .catalog()
-        .ok()
-        .and_then(|c| doc.sub(c, "PageLabels"))
-        .and_then(|l| doc.key(l, "Nums"))
-    {
-        for p in a.chunks_exact(2) {
-            if let Some(k) = num(doc.get(&p[0])) {
-                map.insert(k as i64, doc.get(&p[1]).clone());
-            }
+    if let Some(l) = doc.catalog().ok().and_then(|c| doc.sub(c, "PageLabels")) {
+        for (k, d) in label_ranges(doc, l) {
+            map.insert(k as i64, Object::Dictionary(d.clone()));
         }
     }
     if from > 0 {
@@ -294,19 +473,10 @@ pub fn set_labels(doc: &mut Doc, from: usize, style: NumberStyle, prefix: &str, 
 }
 pub fn labels(doc: &Doc, count: usize) -> Vec<Option<String>> {
     let mut out = vec![None; count];
-    let Some(Object::Array(a)) = doc
-        .catalog()
-        .ok()
-        .and_then(|c| doc.sub(c, "PageLabels"))
-        .and_then(|l| doc.key(l, "Nums"))
-    else {
+    let Some(list) = doc.catalog().ok().and_then(|c| doc.sub(c, "PageLabels")) else {
         return out;
     };
-    let mut e: Vec<(usize, &Dictionary)> = a
-        .chunks_exact(2)
-        .filter_map(|p| Some((num(doc.get(&p[0]))?.max(0.0) as usize, doc.get(&p[1]).as_dict().ok()?)))
-        .collect();
-    e.sort_by_key(|e| e.0);
+    let e = label_ranges(doc, list);
     for (i, (from, d)) in e.iter().enumerate() {
         let pre = doc.key(d, "P").and_then(read_text).unwrap_or_default();
         let st = doc.key(d, "St").and_then(num).unwrap_or(1.0) as u32;
@@ -343,6 +513,18 @@ pub fn labels(doc: &Doc, count: usize) -> Vec<Option<String>> {
     out
 }
 
+fn web(u: &str) -> Result<Dictionary> {
+    if !(u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:"))
+        || !u.is_ascii()
+        || u.contains(char::is_whitespace)
+    {
+        return Err(FfError::invalid("links must start with https://, http:// or mailto:"));
+    }
+    Ok(Dictionary::from_iter([
+        ("S", name("URI")),
+        ("URI", Object::string_literal(u)),
+    ]))
+}
 pub fn add_link(doc: &mut Doc, page: usize, a: &Area, url: Option<&str>, to: Option<usize>) -> Result<()> {
     let id = doc.page(page)?;
     let r = doc.geo(id)?.area_to_user(a);
@@ -355,18 +537,7 @@ pub fn add_link(doc: &mut Doc, page: usize, a: &Area, url: Option<&str>, to: Opt
         ("P", id.into()),
     ]);
     match (url, to) {
-        (Some(u), None) => {
-            if !(u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:"))
-                || !u.is_ascii()
-                || u.contains(char::is_whitespace)
-            {
-                return Err(FfError::invalid("links must start with https://, http:// or mailto:"));
-            }
-            d.set(
-                "A",
-                Dictionary::from_iter([("S", name("URI")), ("URI", Object::string_literal(u))]),
-            );
-        }
+        (Some(u), None) => d.set("A", web(u)?),
         (None, Some(p)) => {
             let t = doc.page(p)?;
             d.set("Dest", Object::Array(vec![t.into(), name("Fit")]));
@@ -375,4 +546,151 @@ pub fn add_link(doc: &mut Doc, page: usize, a: &Area, url: Option<&str>, to: Opt
     }
     let x = doc.d.add_object(d);
     crate::annot::attach(doc, id, x)
+}
+
+/// Pages that list the bookmarks. Returns how many were added.
+pub fn add_contents(doc: &mut Doc, title: &str, depth: usize, after: usize) -> Result<usize> {
+    use crate::{
+        draw::{self, Canvas},
+        font::{Fonts, Style},
+        geom::Matrix,
+        pages,
+    };
+    use std::fmt::Write;
+    if depth == 0 {
+        return Err(FfError::invalid("choose 1 or more levels"));
+    }
+    fn flat(v: &[OutlineItem], level: usize, depth: usize, out: &mut Vec<(usize, String, usize, Option<f32>)>) {
+        for i in v {
+            if let Some(p) = i.page {
+                out.push((
+                    level,
+                    i.title.split_whitespace().collect::<Vec<_>>().join(" "),
+                    p,
+                    i.top,
+                ));
+            }
+            if level + 1 < depth {
+                flat(&i.children, level + 1, depth, out);
+            }
+        }
+    }
+    let marks = read(doc);
+    let mut rows = vec![];
+    flat(&marks, 0, depth, &mut rows);
+    if rows.is_empty() {
+        return Err(FfError::invalid(
+            "add bookmarks first; the contents page is made from them",
+        ));
+    }
+    let before = doc.page_ids();
+    if after > before.len() {
+        return Err(FfError::invalid(format!("page {after} does not exist")));
+    }
+    let like = before[after.min(before.len() - 1)];
+    let (w, h) = doc.geo(like)?.size();
+    let edge = (w.min(h) * 0.1).clamp(18.0, 72.0);
+    let size = (w / 54.0).clamp(7.0, 11.0);
+    let step = size * 1.75;
+    let head = size * 1.8;
+    let mut fonts = Fonts::default();
+    let room = |level: usize| (w - edge * 2.0 - level as f64 * size * 1.5 - size * 4.0).max(size * 6.0);
+    // Long titles take several lines; the page number stands on the last one.
+    let mut laid = vec![];
+    for r in rows {
+        let t = if r.1.is_empty() { "…".to_owned() } else { r.1.clone() };
+        let lines = draw::wrap(&mut fonts, &t, Style::default(), size, room(r.0))?;
+        laid.push((r, lines));
+    }
+    let title = title.trim();
+    let mut sheets: Vec<Vec<(f64, usize)>> = vec![vec![]];
+    let mut y = h - edge - if title.is_empty() { 0.0 } else { head * 2.0 };
+    for (i, (_, lines)) in laid.iter().enumerate() {
+        let tall = step + (lines.len() - 1) as f64 * size * 1.3;
+        if y - tall < edge && sheets.last().is_some_and(|s| !s.is_empty()) {
+            sheets.push(vec![]);
+            y = h - edge;
+        }
+        if let Some(s) = sheets.last_mut() {
+            s.push((y, i));
+        }
+        y -= tall;
+    }
+    let count = sheets.len();
+    pages::check_count(before.len() + count)?;
+    let new = (0..count)
+        .map(|_| pages::blank_page(doc, w, h, None))
+        .collect::<Result<Vec<_>>>()?;
+    pages::insert(doc, after, new.clone())?;
+    let total = before.len() + count;
+    let shown = labels(doc, total);
+    let ink = "0.1 0.1 0.1";
+    for (n, (id, list)) in new.iter().zip(sheets).enumerate() {
+        let mut c = Canvas::default();
+        if n == 0 && !title.is_empty() {
+            let at = Matrix::translate(edge, h - edge - head);
+            c.line(doc, &mut fonts, title, Style::bold(true), head, ink, at)?;
+        }
+        for (top, i) in list {
+            let ((level, _, page, place), lines) = &laid[i];
+            let x = edge + *level as f64 * size * 1.5;
+            let mut y = top - step * 0.7;
+            for (k, l) in lines.iter().enumerate() {
+                if k > 0 {
+                    y -= size * 1.3;
+                }
+                c.line(
+                    doc,
+                    &mut fonts,
+                    l,
+                    Style::bold(*level == 0),
+                    size,
+                    ink,
+                    Matrix::translate(x, y),
+                )?;
+            }
+            let to = page + if *page >= after { count } else { 0 };
+            let label = shown.get(to).cloned().flatten().unwrap_or_else(|| (to + 1).to_string());
+            let end = fonts.width(&label, Style::default())? * size;
+            let at = Matrix::translate(w - edge - end, y);
+            c.line(doc, &mut fonts, &label, Style::default(), size, ink, at)?;
+            let last = lines.last().map_or("", String::as_str);
+            let from = x + fonts.width(last, Style::bold(*level == 0))? * size + size * 0.6;
+            let until = w - edge - end - size * 0.6;
+            if until > from {
+                let _ = writeln!(
+                    c.ops,
+                    "q 0.55 G 0.6 w 1 J [0 3] 0 d {until:.2} {:.2} m {from:.2} {:.2} l S Q",
+                    y + 0.8,
+                    y + 0.8
+                );
+            }
+            let dest = spot(doc, before[*page], *place)?;
+            let link = doc.d.add_object(Dictionary::from_iter([
+                ("Type", name("Annot")),
+                ("Subtype", name("Link")),
+                ("Rect", rect([x, y - size * 0.35, w - edge, top])),
+                ("Border", Object::Array(vec![0.into(), 0.into(), 0.into()])),
+                ("Dest", dest),
+            ]));
+            crate::annot::attach(doc, *id, link)?;
+        }
+        c.place(doc, *id, false)?;
+    }
+    fonts.finish(doc)?;
+    let mut marks = read(doc);
+    marks.insert(
+        0,
+        OutlineItem {
+            title: if title.is_empty() {
+                "Contents".into()
+            } else {
+                title.into()
+            },
+            page: Some(after),
+            ..Default::default()
+        },
+    );
+    write(doc, &marks)?;
+    Ok(count)
 }

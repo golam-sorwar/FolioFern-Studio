@@ -12,6 +12,7 @@ import ModalDialog from '@/components/ModalDialog.vue';
 import PasswordDialog from '@/components/PasswordDialog.vue';
 import type { IconName } from '@/lib/icons';
 import { windowDo } from '@/lib/bridge';
+import { carried, editors, send } from '@/lib/carry';
 import { hint, useShortcuts } from '@/lib/shortcuts';
 import {
   active,
@@ -71,6 +72,32 @@ onUnmounted(() => {
   window.removeEventListener('dragover', block);
   window.removeEventListener('drop', block);
 });
+// Pages dragged from one PDF onto the tab of another: dropping copies them, waiting opens that tab.
+const target = ref('');
+let wait = 0;
+function hover(e: DragEvent, t: Tab) {
+  const to = editors.get(t.id);
+  if (!carried.value || !to || to.id === carried.value.from.id) return;
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  if (target.value === t.id) return;
+  away();
+  target.value = t.id;
+  wait = window.setTimeout(() => {
+    activeId.value = t.id;
+    to.mode.value = 'pages';
+  }, 900);
+}
+function away() {
+  clearTimeout(wait);
+  target.value = '';
+}
+async function drop(t: Tab) {
+  const c = carried.value,
+    to = editors.get(t.id);
+  away();
+  carried.value = null;
+  if (c && to) await send(c.from, to, c.pages);
+}
 useShortcuts({
   open: () => void pickAndOpen(),
   palette: () => {
@@ -144,8 +171,11 @@ useShortcuts({
           v-for="t in files"
           :key="t.id"
           class="tab"
-          :class="{ on: t.id === activeId }"
+          :class="{ on: t.id === activeId, target: t.id === target }"
           @mousedown.middle.prevent="closeTab(t.id)"
+          @dragover="hover($event, t)"
+          @dragleave="away"
+          @drop="drop(t)"
         >
           <button type="button" role="tab" :aria-selected="t.id === activeId" :title="t.title" @click="activeId = t.id">
             <AppIcon :name="icon(t)" :size="16" /><span class="clip">{{ t.title }}</span
@@ -360,6 +390,9 @@ main {
 }
 .tab:hover {
   background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.tab.target {
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .tab.on {
   background: var(--panel);

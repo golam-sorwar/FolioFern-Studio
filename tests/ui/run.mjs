@@ -1000,6 +1000,179 @@ const flows = {
     assert.equal(text.match(/Delivery/g)?.length, 2);
   },
 
+  /** Comments with answers and a decision, bookmarks, jumping, and pages carried to another PDF. */
+  async reviewing({ page, answer, shot, out }) {
+    const panel = page.locator('.host:visible .inspector'),
+      mode = (name) => page.locator('.host:visible .strip').getByRole('tab', { name, exact: true }).click();
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+
+    const jump = page.getByRole('textbox', { name: 'Go to page' });
+    await jump.fill('4');
+    await jump.press('Enter');
+    await until(async () => (await jump.inputValue()) === '4', 'page 4 is shown');
+    await jump.fill('99');
+    await jump.press('Enter');
+    await page.getByText('There is no such page').waitFor();
+    await jump.fill('1');
+    await jump.press('Enter');
+    await until(async () => (await jump.inputValue()) === '1', 'page 1 is shown');
+
+    await page.getByRole('tab', { name: 'Bookmarks' }).click();
+    await page.locator('.outline').getByRole('button', { name: 'Appendices', exact: true }).click();
+    await page.getByRole('button', { name: 'One level down' }).click();
+    await until(
+      async () => /12px/.test((await page.locator('.outline .mark').nth(1).getAttribute('style')) ?? ''),
+      'the bookmark moves under the first',
+    );
+    await shot('bookmarks');
+
+    await mode('Comment');
+    await panel.getByRole('textbox', { name: 'Your name on new comments' }).fill('Ana');
+    await panel.getByRole('textbox', { name: 'Your name on new comments' }).press('Tab');
+    await panel.getByRole('button', { name: 'Note', exact: true }).click();
+    await jump.fill('1');
+    await jump.press('Enter');
+    const sheet = await page.locator('.pages .layer').first().boundingBox();
+    await page.mouse.click(sheet.x + 300, sheet.y + 120);
+    await panel.getByRole('textbox', { name: 'Comment, optional' }).fill('Check this number');
+    await panel.getByRole('button', { name: 'Add', exact: true }).click();
+    const all = panel.getByRole('region', { name: 'All comments' });
+    await all.getByRole('button', { name: /Check this number/ }).click();
+    await all.getByRole('textbox', { name: 'Reply' }).fill('It is right');
+    await all.getByRole('button', { name: 'Reply', exact: true }).click();
+    await all.getByText('It is right').waitFor();
+    await all.getByRole('combobox', { name: 'Decision', exact: true }).selectOption('accepted');
+    await all.getByText(/Accepted by Ana/).waitFor();
+    await shot('comments');
+    await answer(join(out, 'notes.csv'));
+    await all.getByRole('combobox', { name: 'Export comments' }).selectOption('csv');
+    await until(() => existsSync(join(out, 'notes.csv')), 'the list is saved');
+    const list = readFileSync(join(out, 'notes.csv'), 'utf8');
+    assert.ok(/Check this number/.test(list) && /It is right/.test(list) && /Ana/.test(list), list);
+
+    // Two pages go to another open PDF without the mouse.
+    await answer('form.pdf');
+    await page.keyboard.press('Control+o');
+    await page.locator('.tabs .tab').nth(1).waitFor();
+    await page.locator('.tabs').getByRole('tab', { name: 'survey.pdf' }).click();
+    await mode('Pages');
+    await page.locator('.host:visible .grid').getByRole('button', { name: 'Page 1', exact: true }).click();
+    await panel.getByText('Copy to another document').click();
+    await shot('page-tools');
+    await panel.getByRole('button', { name: 'Copy 1 page to the end' }).click();
+    await page.getByText('1 page copied').waitFor();
+    await page.locator('.tabs').getByRole('tab', { name: 'form.pdf' }).click();
+    await page.locator('.host:visible').getByText('of 2', { exact: true }).waitFor();
+  },
+
+  /** Changed words and numbers, the overlay and a report. */
+  async comparing({ page, answer, shot, tool, choose, press, view, out }) {
+    await tool('Compare documents');
+    await choose('survey.pdf', 'survey-revised.pdf');
+    await press('Compare');
+    await view().getByRole('heading', { name: '2 pages changed' }).waitFor({ timeout: 60000 });
+    await view()
+      .getByRole('button', { name: /Page 2/ })
+      .click();
+    await view().locator('.change').filter({ hasText: '121' }).filter({ hasText: '134' }).click();
+    await view().locator('.mark.on').first().waitFor();
+    await page.waitForTimeout(900);
+    await shot('compare-side');
+    await view().getByRole('radio', { name: 'Overlay' }).click();
+    await page.waitForTimeout(700);
+    await shot('compare-overlay');
+    await answer(join(out, 'differences.csv'));
+    await view().getByRole('combobox', { name: 'Save a report' }).selectOption('csv');
+    await until(() => existsSync(join(out, 'differences.csv')), 'the report is saved');
+    assert.match(readFileSync(join(out, 'differences.csv'), 'utf8'), /121.*134/);
+    // An ignored place no longer counts.
+    await view().getByRole('radio', { name: 'Side by side' }).click();
+    await view().getByRole('button', { name: 'Ignore this place on all pages' }).click();
+    await view().getByRole('button', { name: 'Compare again' }).click();
+    await view().getByRole('heading', { name: '1 page changed' }).waitFor({ timeout: 60000 });
+  },
+
+  /** Sheets for printing keep their letters. */
+  async printing({ page, answer, shot, out }) {
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.keyboard.press('Control+p');
+    const box = page.getByRole('dialog', { name: 'Print' });
+    await box.getByText('Side 1 of 6').waitFor({ timeout: 60000 });
+    await box.getByLabel('Layout').selectOption('booklet');
+    await box.getByText('Side 1 of 4').waitFor({ timeout: 60000 });
+    await page.waitForTimeout(700);
+    await shot('print');
+    await answer(join(out, 'booklet.pdf'));
+    await box.getByRole('button', { name: 'Save as PDF…' }).click();
+    await until(() => existsSync(join(out, 'booklet.pdf')), 'the booklet is saved');
+    const f = join(out, 'booklet.pdf');
+    assert.match(execFileSync('pdffonts', [f]).toString(), /Helvetica/);
+    assert.match(execFileSync('pdftotext', ['-f', '1', '-l', '1', f, '-']).toString(), /Valley Survey/);
+  },
+
+  /** Splitting shows its files first, a picture goes on every page of several PDFs, and the structure of a document. */
+  async assembling({ page, answer, shot, out, tool, choose, press, saveAs, view }) {
+    await tool('Split PDF');
+    await choose('survey.pdf');
+    await view().getByRole('heading', { name: '6 files' }).waitFor();
+    await view().getByLabel('Split by').selectOption('bookmarks');
+    await view().getByRole('heading', { name: '2 files' }).waitFor();
+    await view().getByText('page 3-6').waitFor();
+    await shot('split-plan');
+
+    await tool('Picture watermark for PDF');
+    await choose('survey.pdf');
+    await answer('mark.png');
+    await view().getByRole('button', { name: 'Choose…', exact: true }).click();
+    await press('Add picture');
+    const f = await saveAs('marked.pdf');
+    assert.ok(/image/.test(execFileSync('pdfimages', ['-list', '-f', '6', '-l', '6', f]).toString()));
+    assert.match(execFileSync('pdftotext', [f, '-']).toString(), /Appendix 4/);
+
+    // Reading structure, a named place and a contents page in the editor.
+    await answer('survey.pdf');
+    await page.keyboard.press('Control+o');
+    await page.locator('.host:visible .pages canvas').first().waitFor();
+    const panel = page.locator('.host:visible .inspector');
+    await panel.getByText('Reading structure', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Make a structure' }).click();
+    await panel.getByText('Valley Survey', { exact: true }).nth(1).waitFor({ timeout: 30000 });
+    await panel.getByLabel('Show', { exact: true }).selectOption('pictures');
+    await panel.getByRole('textbox', { name: 'Description of the picture' }).first().fill('Hills in the evening');
+    await panel.getByRole('button', { name: 'Save description' }).click();
+    await until(async () => !(await panel.getByRole('button', { name: 'Save description' }).count()), 'the description is kept');
+    await shot('structure');
+    await panel.getByText('Named places', { exact: true }).click();
+    await panel.getByRole('textbox', { name: 'Name for this page' }).fill('start');
+    await panel.getByRole('button', { name: 'Add place' }).click();
+    await panel.getByRole('button', { name: 'start', exact: true }).waitFor();
+    await panel.getByText('Contents page', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Add contents page' }).click();
+    await page.locator('.host:visible').getByText('of 7', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Area', exact: true }).click();
+    const sheet = await page.locator('.host:visible .pages .layer').first().boundingBox();
+    await page.mouse.move(sheet.x + 60, sheet.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(sheet.x + 260, sheet.y + 180, { steps: 4 });
+    await page.mouse.up();
+    await until(
+      async () => (await page.locator('.host:visible .pages .layer').first().boundingBox()).width > sheet.width * 1.5,
+      'the area fills the window',
+    );
+    await shot('area');
+    await answer(join(out, 'whole.pdf'));
+    await page.getByRole('button', { name: 'Save a copy', exact: true }).click();
+    await until(() => existsSync(join(out, 'whole.pdf')), 'the copy is saved');
+    const w = join(out, 'whole.pdf');
+    assert.match(execFileSync('pdfinfo', [w]).toString(), /Tagged:\s+yes/);
+    assert.match(execFileSync('pdfinfo', ['-struct', w]).toString(), /H1|Figure/);
+    assert.match(execFileSync('pdfinfo', ['-dests', w]).toString(), /"start"/);
+  },
+
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
   async access({ page, shot, tool, view }) {
     await page.setViewportSize({ width: 1024, height: 640 });

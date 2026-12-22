@@ -167,6 +167,10 @@ export function note(w: Warning): string {
   if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
   if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
+  if (w.code === 'comments-skipped') return `Comments not taken over: ${w.detail}`;
+  if (w.code === 'comments-known')
+    return `${plural(Number(w.detail), 'comment was', 'comments were')} already there and left alone`;
+  if (w.code === 'structure-guessed') return `Structure made: ${w.detail}`;
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
   if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
