@@ -1169,13 +1169,17 @@ export const tools: Tool[] = [
         value: 'screen',
         options: [
           ['lossless', 'Lossless'],
+          ['high', 'Highest quality · 300 DPI'],
           ['print', 'High quality · 300 DPI'],
+          ['scan', 'Scanned pages · 200 DPI'],
           ['screen', 'Recommended · 150 DPI'],
+          ['email', 'Email · 120 DPI'],
           ['smallest', 'Strong · 96 DPI'],
           ['extreme', 'Extreme · 60 DPI'],
           ['target', 'Custom target size'],
           ['reconstruct', 'Rebuild as page images'],
         ],
+        hint: 'Text and drawings always stay sharp',
       },
       {
         key: 'limit',
@@ -1203,7 +1207,7 @@ export const tools: Tool[] = [
         min: 36,
         max: 1200,
         when: (v) => v.preset !== 'lossless',
-        hint: 'Leave blank to use the preset.',
+        hint: 'Leave blank to use the preset. With a size limit, this is the lowest allowed.',
       },
       {
         key: 'quality',
@@ -1215,7 +1219,7 @@ export const tools: Tool[] = [
         optional: true,
         advanced: true,
         when: (v) => v.preset !== 'lossless',
-        hint: 'Higher values keep more detail. A target may require less.',
+        hint: 'Higher values keep more detail. With a size limit, this is the lowest allowed.',
       },
     ],
     build: (v) => ({

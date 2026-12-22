@@ -3,6 +3,8 @@ import type { Operation } from '@/bindings/Operation';
 import { bytes } from './format';
 const names: Partial<Record<Operation['op'], string>> = {
   orient: 'Turn upright',
+  'pick-page': 'Use another page of the file',
+  'picture-overlay': 'Add a picture over or behind',
   'straighten-page': 'Straighten the photographed page',
   'clean-page': 'Clean up the scan',
   'shape-overlay': 'Draw a shape',
@@ -90,7 +92,7 @@ export function describe(o: Operation): string {
       if (o.preset === 'reconstruct') return 'Rebuild pages as images (removes searchable text and links)';
       return o.maxBytes
         ? `Compress ${limit(o.maxBytes)}`
-        : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss' }[o.preset]}`;
+        : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss', high: 'high quality', email: 'email', scan: 'scanned pages' }[o.preset]}`;
     case 'render-pages':
       return `Pages to ${formatName[o.format] ?? o.format}, ${o.dpi} DPI`;
     case 'keep-pages':

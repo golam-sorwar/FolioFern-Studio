@@ -97,7 +97,13 @@ const parts = computed(() => {
   return c
     ? [
         { name: 'PDF engine', ok: c.pdf, text: c.pdf ? 'Ready' : 'Missing. Reinstall the application.' },
-        { name: 'HEIC and HEIF photos', ok: c.heic, text: c.heic ? 'Ready' : 'Not included in this build.' },
+        {
+          name: 'HEIC and HEIF photos',
+          ok: c.heic,
+          text: c.heic
+            ? 'Ready. Read with the codec of this computer.'
+            : 'This computer has no HEIC codec. Add the one from your system’s maker, then restart this app.',
+        },
         {
           name: 'Word, Excel and PowerPoint to PDF',
           ok: c.office,
@@ -136,7 +142,8 @@ const credits = [
   ['oxipng', 'MIT'],
   ['libwebp', 'BSD 3-Clause'],
   ['rav1e', 'BSD 2-Clause'],
-  ['libheif', 'LGPL 3.0'],
+  ['rav1d', 'BSD 2-Clause'],
+  ['libheif, on Linux', 'LGPL 3.0'],
   ['resvg', 'Apache 2.0 or MIT'],
   ['Liberation Fonts', 'SIL OFL 1.1'],
   ['Noto Fonts', 'SIL OFL 1.1'],

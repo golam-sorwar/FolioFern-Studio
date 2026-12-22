@@ -1,7 +1,7 @@
 //! What a picture or document has to be like before it is uploaded somewhere, the steps that get it there,
 //! and the result of checking a finished file. Nothing here knows or contacts the place it goes to.
 use crate::{
-    Adjust, Anchor, AssembleItem, ColourPolicy, FfError, Filter, ImageFormat, Kind, MetadataPolicy, OcrMode, Operation,
+    Adjust, Anchor, AssembleItem, ColourPolicy, FfError, Filter, ImageFormat, Kind, MaskEdge, MetadataPolicy, OcrMode, Operation,
     OrientMode, PageFit, Preset, ResizeMode, Result, ScanLook, SplitBy,
 };
 use serde::{Deserialize, Serialize};
@@ -462,6 +462,8 @@ impl Needs {
         if self.replace_background {
             v.push(Operation::RemoveBackground {
                 background: self.background.clone(),
+                strokes: vec![],
+                edge: MaskEdge::default(),
             });
         }
         if let (Some([a, b]), None) = (self.ratio, self.width.zip(self.height)) {

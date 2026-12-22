@@ -1,5 +1,5 @@
 use crate::{metadata, Frame, Picture, DEFAULT_BUDGET_MIB};
-use ff_core::{FfError, ImageInfo, MetadataPolicy, Result, Warning};
+use ff_core::{FfError, ImageInfo, Result, Warning};
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat as F, ImageReader};
 use std::io::Cursor;
 
@@ -9,6 +9,7 @@ pub enum Source {
     Heif,
     Avif,
     Svg,
+    Psd,
 }
 
 impl Source {
@@ -17,6 +18,7 @@ impl Source {
             Self::Heif => "heic",
             Self::Avif => "avif",
             Self::Svg => "svg",
+            Self::Psd => "psd",
             Self::Raster(F::Jpeg) => "jpeg",
             Self::Raster(F::Png) => "png",
             Self::Raster(F::WebP) => "webp",
@@ -33,6 +35,7 @@ impl Source {
             "heic" => &["heic", "heif", "hif"],
             "avif" => &["avif"],
             "svg" => &["svg"],
+            "psd" => &["psd", "psb"],
             "png" => &["png", "apng"],
             "webp" => &["webp"],
             "tiff" => &["tif", "tiff"],
@@ -60,6 +63,9 @@ pub fn sniff(b: &[u8]) -> Option<Source> {
                     .any(|k| *x == *k)
             })
             .then_some(Source::Heif);
+    }
+    if crate::psd::is(b) {
+        return Some(Source::Psd);
     }
     if let Ok(f) = image::guess_format(b) {
         return matches!(f, F::Jpeg | F::Png | F::WebP | F::Tiff | F::Bmp | F::Gif | F::Ico)
@@ -105,20 +111,42 @@ fn unify(img: DynamicImage) -> DynamicImage {
     }
 }
 
+/// Another page of a file with several. The directory of that page becomes the first one.
+pub fn decode_page(bytes: &[u8], page: u32) -> Result<Picture> {
+    let all = match sniff(bytes) {
+        Some(Source::Raster(F::Tiff)) => metadata::tiff_offsets(bytes),
+        _ => vec![],
+    };
+    if page == 0 && all.len() < 2 {
+        return decode(bytes, None);
+    }
+    let at = *all
+        .get(page as usize)
+        .ok_or_else(|| FfError::invalid(format!("this file has {} pages", all.len().max(1))))?;
+    let mut b = bytes.to_vec();
+    b[4..8].copy_from_slice(&if bytes.starts_with(b"II") {
+        at.to_le_bytes()
+    } else {
+        at.to_be_bytes()
+    });
+    let mut p = decode(&b, None)?;
+    p.warnings.retain(|w| w.code != "first-page-only");
+    p.touched = true;
+    Ok(p)
+}
+
+/// Files straight from a camera sensor look like TIFF, but the first picture inside is only a small preview.
+fn camera_raw(b: &[u8]) -> bool {
+    let first = metadata::tiff_offsets(b).first().copied().unwrap_or(0);
+    let entry = |t| metadata::tiff_entry(b, first, t);
+    // A DNG version, the mark of Canon, or a preview followed by the sensor data in a directory below it.
+    entry(50706).is_some() || b.get(8..10) == Some(b"CR") || entry(254) == Some(1) && entry(330).is_some()
+}
+
 /// Decodes everything. `at_least` renders vector sources so the shorter edge reaches that many pixels.
 pub fn decode(bytes: &[u8], at_least: Option<u32>) -> Result<Picture> {
     let src = sniff(bytes).ok_or_else(|| FfError::unsupported("unrecognised image data"))?;
-    let mut pic = Picture {
-        frames: vec![],
-        icc: None,
-        exif: None,
-        ppi: None,
-        source_format: src.label().into(),
-        orientation: 1,
-        touched: false,
-        policy: MetadataPolicy::Preserve,
-        warnings: vec![],
-    };
+    let mut pic = crate::empty(src.label());
     match src {
         Source::Svg => {
             pic.frames.push(Frame {
@@ -127,7 +155,9 @@ pub fn decode(bytes: &[u8], at_least: Option<u32>) -> Result<Picture> {
             });
             pic.touched = true;
         }
-        Source::Heif | Source::Avif => heif(bytes, &mut pic)?,
+        Source::Heif => crate::heic::decode(bytes, &mut pic)?,
+        Source::Avif => crate::avif::decode(bytes, &mut pic)?,
+        Source::Psd => crate::psd::decode(bytes, &mut pic)?,
         Source::Raster(f) => raster(bytes, f, &mut pic)?,
     }
     Ok(pic)
@@ -153,9 +183,19 @@ fn complete_jpeg(b: &[u8]) -> Result<()> {
     Err(FfError::damaged("part of the picture is missing"))
 }
 
+fn tiff_orientation(b: &[u8]) -> u8 {
+    let first = metadata::tiff_offsets(b).first().copied().unwrap_or(0);
+    metadata::tiff_entry(b, first, 274)
+        .filter(|o| (1..=8).contains(o))
+        .map_or(1, |o| o as u8)
+}
+
 fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
     if f == F::Jpeg {
         complete_jpeg(bytes)?;
+    }
+    if f == F::Tiff && camera_raw(bytes) {
+        return Err(FfError::unsupported("camera raw"));
     }
     let (w, h) = ImageReader::with_format(Cursor::new(bytes), f)
         .into_dimensions()
@@ -163,6 +203,9 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
     check_budget(w, h, 4, 3)?;
     pic.exif = metadata::raw_exif(bytes);
     pic.orientation = pic.exif.as_deref().and_then(metadata::orientation).unwrap_or(1);
+    if f == F::Tiff {
+        pic.orientation = tiff_orientation(bytes);
+    }
     pic.ppi = metadata::ppi(bytes, pic.exif.as_deref());
     if f == F::Jpeg && crate::jpeg::components(bytes) == Some(4) {
         let (img, icc) = crate::jpeg::decode_cmyk(bytes)?;
@@ -220,6 +263,7 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
         if pic.frames.is_empty() {
             return Err(FfError::damaged("no frames"));
         }
+        pic.plays = metadata::plays(bytes, f);
         return Ok(());
     }
     let mut d = ImageReader::with_format(Cursor::new(bytes), f)
@@ -240,88 +284,6 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "heif")]
-fn heif(bytes: &[u8], pic: &mut Picture) -> Result<()> {
-    use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
-    let ctx = HeifContext::read_from_bytes(bytes).map_err(bad)?;
-    let h = ctx.primary_image_handle().map_err(bad)?;
-    let (w, hh) = (h.width(), h.height());
-    let deep = h.luma_bits_per_pixel() > 8;
-    check_budget(w, hh, if deep { 8 } else { 4 }, 3)?;
-    let chroma = if deep { RgbChroma::HdrRgbaLe } else { RgbChroma::Rgba };
-    let img = LibHeif::new().decode(&h, ColorSpace::Rgb(chroma), None).map_err(bad)?;
-    let planes = img.planes();
-    let p = planes.interleaved.ok_or_else(|| FfError::damaged("no colour plane"))?;
-    let (w, hh) = (p.width, p.height);
-    let bytes_per_pixel = if deep { 8 } else { 4 };
-    check_budget(w, hh, bytes_per_pixel, 3)?;
-    let row = w as usize * bytes_per_pixel as usize;
-    if p.stride < row || p.stride == 0 || p.data.len() / p.stride < hh as usize {
-        return Err(FfError::damaged("incomplete HEIF pixel plane"));
-    }
-    let rows = p.data.chunks_exact(p.stride).take(hh as usize).map(|r| &r[..row]);
-    let image = if deep {
-        let bits = p.bits_per_pixel.clamp(9, 16) as u32;
-        let max = (1u32 << bits) - 1;
-        let mut v = Vec::with_capacity(row / 2 * hh as usize);
-        for pixels in rows {
-            v.extend(
-                pixels
-                    .chunks_exact(2)
-                    .map(|c| (u16::from_le_bytes([c[0], c[1]]) as u32 * 65535 / max).min(65535) as u16),
-            );
-        }
-        DynamicImage::ImageRgba16(image::ImageBuffer::from_raw(w, hh, v).ok_or_else(|| FfError::damaged("short data"))?)
-    } else {
-        let mut out = Vec::with_capacity(row * hh as usize);
-        for pixels in rows {
-            out.extend_from_slice(pixels);
-        }
-        DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, hh, out).ok_or_else(|| FfError::damaged("short data"))?)
-    };
-    pic.icc = h.color_profile_raw().map(|p| p.data);
-    if let Some(n) = h.color_profile_nclx() {
-        use libheif_rs::{ColorPrimaries, TransferCharacteristics as T};
-        // Display P3 photographs often specify their gamut only through NCLX.
-        // RGB conversion in libheif removes YUV encoding, not the wide gamut.
-        if pic.icc.is_none()
-            && n.color_primaries() == ColorPrimaries::SMPTE_EG_432_1
-            && n.transfer_characteristics() == T::IEC_61966_2_1
-        {
-            pic.icc = Some(moxcms::ColorProfile::new_display_p3().encode().map_err(bad)?);
-        }
-        if matches!(
-            n.transfer_characteristics(),
-            T::ITU_R_BT_2100_0_PQ | T::ITU_R_BT_2100_0_HLG
-        ) {
-            pic.warn("hdr-not-tone-mapped", "HDR brightness is not tone mapped");
-        }
-    }
-    // The container's rotation is already applied by the decoder.
-    pic.exif = h
-        .all_metadata()
-        .into_iter()
-        .find(|m| &m.item_type.to_string() == "Exif")
-        .and_then(|m| {
-            let offset = u32::from_be_bytes(m.raw_data.get(..4)?.try_into().ok()?) as usize;
-            let data = m.raw_data.get(4..)?.get(offset..)?;
-            Some(data.strip_prefix(b"Exif\0\0").unwrap_or(data).to_vec())
-        });
-    pic.ppi = pic.exif.as_deref().and_then(metadata::exif_ppi);
-    if ctx.image_ids().len() > 1 {
-        pic.warn(
-            "primary-image-only",
-            format!("{} images in the file", ctx.image_ids().len()),
-        );
-    }
-    pic.frames.push(Frame { image, delay_ms: 0 });
-    Ok(())
-}
-#[cfg(not(feature = "heif"))]
-fn heif(_: &[u8], _: &mut Picture) -> Result<()> {
-    Err(FfError::PackMissing { pack: "heif".into() })
-}
-
 /// Header and metadata facts. Pixels are only decoded when a format offers no cheaper way.
 pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
     let src = sniff(bytes).ok_or_else(|| FfError::unsupported("unrecognised image data"))?;
@@ -340,6 +302,8 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
         profile: None,
         metadata: metadata::list(bytes, exif.as_deref()),
         has_gps: exif.as_deref().is_some_and(metadata::has_gps),
+        page_sizes: vec![],
+        taken: None,
         extension_mismatch: name.contains('.') && !src.extensions().contains(&ext.as_str()),
     };
     let icc;
@@ -363,7 +327,22 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
             i.profile = Some("CMYK".into());
         }
         i.frames = match f {
-            F::Tiff => metadata::tiff_pages(bytes),
+            F::Tiff => {
+                if camera_raw(bytes) {
+                    return Err(FfError::unsupported("camera raw"));
+                }
+                let pages = metadata::tiff_offsets(bytes);
+                if pages.len() > 1 {
+                    let side = |d, t| metadata::tiff_entry(bytes, d, t).unwrap_or(0);
+                    i.page_sizes = pages
+                        .iter()
+                        .take(10_000)
+                        .map(|d| [side(*d, 256), side(*d, 257)])
+                        .collect();
+                }
+                i.orientation = tiff_orientation(bytes);
+                pages.len().max(1) as u32
+            }
             F::Gif | F::Png | F::WebP => metadata::frame_count(bytes, f),
             _ => 1,
         };
@@ -383,6 +362,7 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
         i.ppi = p.ppi;
         icc = p.icc;
     }
+    i.taken = metadata::taken_from(bytes);
     if i.orientation >= 5 {
         std::mem::swap(&mut i.width, &mut i.height);
     }

@@ -14,6 +14,6 @@ pub mod sheets;
 pub mod slides;
 pub mod tables;
 pub mod text;
-pub mod xfdf;
 pub mod values;
 pub mod word;
+pub mod xfdf;

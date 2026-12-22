@@ -5,4 +5,8 @@ export type OutputFacts = { bytes: number, width: number | null, height: number 
 /**
  * The original bytes were already the best valid result.
  */
-unchanged: boolean, warnings: Array<Warning>, };
+unchanged: boolean, 
+/**
+ * When the photo was taken, for file names.
+ */
+taken?: string, warnings: Array<Warning>, };

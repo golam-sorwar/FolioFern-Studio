@@ -2,6 +2,9 @@
 import type { Adjust } from '@/bindings/Adjust';
 import type { Anchor } from '@/bindings/Anchor';
 import type { Area } from '@/bindings/Area';
+import type { MaskEdge } from '@/bindings/MaskEdge';
+import type { MaskStroke } from '@/bindings/MaskStroke';
+import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { MetadataPolicy } from '@/bindings/MetadataPolicy';
 import type { ObscureMode } from '@/bindings/ObscureMode';
@@ -11,7 +14,7 @@ import type { ResizeMode } from '@/bindings/ResizeMode';
 import type { ScanLook } from '@/bindings/ScanLook';
 import type { ShapeKind } from '@/bindings/ShapeKind';
 
-export type Panel = 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export';
+export type Panel = 'page' | 'resize' | 'crop' | 'cutout' | 'rotate' | 'adjust' | 'mark' | 'export';
 export type SizeUnit = 'px' | '%' | 'mm' | 'cm' | 'in';
 export interface Label {
   text: string;
@@ -33,7 +36,29 @@ export interface Shape {
   fill: string | null;
   opacity: number;
 }
+/** Another picture laid over this one. Centre and width are fractions of the picture. */
+export interface Logo {
+  file: OpenedFile;
+  x: number;
+  y: number;
+  width: number;
+  opacity: number;
+  angle: number;
+  tile: boolean;
+}
+/** Separating the subject. Strokes are fractions of the upright original. */
+export interface Cutout {
+  strokes: MaskStroke[];
+  edge: Required<MaskEdge>;
+  fill: 'clear' | 'colour' | 'picture';
+  colour: string;
+  picture: OpenedFile | null;
+}
 export interface Studio {
+  /** Which page of a file with several, from 0. */
+  page: number;
+  cutout: Cutout | null;
+  logo: Logo | null;
   turn: number;
   straighten: number;
   flipH: boolean;
@@ -75,7 +100,18 @@ export const neutral: Required<Adjust> = {
   blur: 0,
   sharpen: 0,
   denoise: 0,
+  curve: [],
+  curveRed: [],
+  curveGreen: [],
+  curveBlue: [],
 };
+export const separate = (): Cutout => ({
+  strokes: [],
+  edge: { soft: 50, grow: 0, fine: true },
+  fill: 'clear',
+  colour: '#ffffff',
+  picture: null,
+});
 const own: Partial<Record<string, ImageFormat>> = {
   jpeg: 'jpeg',
   png: 'png',
@@ -86,6 +122,9 @@ const own: Partial<Record<string, ImageFormat>> = {
 };
 export function fresh(source: string, alpha: boolean): Studio {
   return {
+    page: 0,
+    cutout: null,
+    logo: null,
     turn: 0,
     straighten: 0,
     flipH: false,
@@ -163,13 +202,73 @@ export function output(w: number, h: number, s: Studio): [number, number] {
   const [a, b] = cropped(w, h, s);
   if (!s.size) return [a, b];
   const { w: tw, h: th } = s.size;
+  // Without enlarging, filling trims to the wanted shape at the size there is.
+  if (!s.upscale && s.mode === 'cover') {
+    const m = Math.max(tw / a, th / b),
+      side = (v: number, whole: number) => Math.min(whole, Math.max(1, Math.round(v / m)));
+    return m > 1 ? [side(tw, a), side(th, b)] : [tw, th];
+  }
+  if (!s.upscale && s.mode === 'stretch') return [Math.min(tw, a), Math.min(th, b)];
   if (s.mode !== 'fit') return [tw, th];
   let k = Math.min(tw / a, th / b);
   if (!s.upscale) k = Math.min(1, k);
   return [Math.max(1, Math.round(a * k)), Math.max(1, Math.round(b * k))];
 }
+/** Further files the steps need, in the order they are counted. */
+export const extras = (s: Studio): OpenedFile[] =>
+  [s.cutout?.fill === 'picture' ? s.cutout.picture : null, s.logo?.file ?? null].filter((f) => f !== null);
+/** The upright page and its subject, before anything moves. */
+export function base(s: Studio): Operation[] {
+  const c = s.cutout;
+  return [
+    ...(s.page ? [{ op: 'pick-page', page: s.page } satisfies Operation] : []),
+    { op: 'orient', mode: 'auto' },
+    ...(c
+      ? [
+          {
+            op: 'remove-background',
+            background: c.fill === 'colour' ? c.colour : undefined,
+            strokes: c.strokes,
+            edge: c.edge,
+          } satisfies Operation,
+        ]
+      : []),
+  ];
+}
+const backdrop = (s: Studio): Operation[] =>
+  s.cutout?.fill === 'picture' && s.cutout.picture ? [{ op: 'picture-overlay', input: 1, behind: true }] : [];
+const logo = (s: Studio): Operation[] => {
+  if (!s.logo) return [];
+  const { file: _, ...place } = s.logo;
+  return [{ op: 'picture-overlay', input: extras(s).length, ...place }];
+};
+/** The same line as the native one: smooth, and never beyond its points. */
+export function bent(p: Point[]): (v: number) => number {
+  const rise = p.slice(1).map((q, i) => (q.y - p[i]!.y) / (q.x - p[i]!.x)),
+    slope = p.map((_, i) => {
+      const a = rise[i - 1],
+        b = rise[i];
+      if (a === undefined || b === undefined) return a ?? b ?? 0;
+      return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
+    });
+  return (v) => {
+    if (!p.length) return v;
+    if (v <= p[0]!.x) return p[0]!.y;
+    const i = p.findLastIndex((q) => q.x <= v),
+      a = p[i]!,
+      b = p[i + 1];
+    if (!b) return a.y;
+    const w = b.x - a.x,
+      t = (v - a.x) / w,
+      t2 = t * t,
+      t3 = t2 * t,
+      y =
+        (2 * t3 - 3 * t2 + 1) * a.y + (t3 - 2 * t2 + t) * w * slope[i]! + (3 * t2 - 2 * t3) * b.y + (t3 - t2) * w * slope[i + 1]!;
+    return Math.min(1, Math.max(0, y));
+  };
+}
 export function geometry(s: Studio): Operation[] {
-  const out: Operation[] = [{ op: 'orient', mode: 'auto' }],
+  const out: Operation[] = base(s),
     d = angle(s);
   if (d) out.push({ op: 'rotate', degrees: d });
   if (s.flipH) out.push({ op: 'flip', axis: 'horizontal' });
@@ -185,9 +284,10 @@ export const adjusted = (s: Studio): Operation[] => [
     : [{ op: 'adjust', settings: { ...s.adjust } } satisfies Operation]),
 ];
 export function marks(s: Studio): Operation[] {
-  const out: Operation[] = [];
+  const out: Operation[] = backdrop(s);
   if (s.hide.areas.length) out.push({ op: 'obscure', areas: s.hide.areas, mode: s.hide.mode });
   for (const p of s.shapes) out.push({ op: 'shape-overlay', ...p, fill: p.fill ?? undefined });
+  out.push(...logo(s));
   for (const l of s.labels) if (l.text.trim()) out.push({ op: 'text-overlay', ...l });
   return out;
 }

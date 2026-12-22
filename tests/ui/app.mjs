@@ -66,6 +66,16 @@ export async function launch({
     refused.push(`${JSON.parse(r.request().postData() ?? '{}').do}: ${said.slice(0, 200)}`);
     if (/workerCrashed|\"internal/.test(said)) errors.push(`${r.request().postData()} failed`);
   });
+  // Messages leave by themselves, so they are kept for the report of a failed flow.
+  const notices = [],
+    began = Date.now();
+  await page.exposeFunction('noticed', (t) => notices.push(`${((Date.now() - began) / 1000).toFixed(1)} s ${t}`));
+  await page.addInitScript(() =>
+    new MutationObserver((all) => {
+      for (const m of all)
+        for (const n of m.addedNodes) if (n.classList?.contains('notice')) window.noticed(n.textContent);
+    }).observe(document, { childList: true, subtree: true }),
+  );
   await page.goto(url);
   await page.getByRole('heading', { level: 1 }).waitFor();
   return {
@@ -73,6 +83,7 @@ export async function launch({
     errors,
     /** What the engine said no to, in case a flow stops because of it. */
     refused,
+    notices,
     remote,
     /** Requests the harness has not answered, to tell a stuck server from a stuck page. */
     waiting: () => [...waiting].map((r) => r.url().replace(url, '')),

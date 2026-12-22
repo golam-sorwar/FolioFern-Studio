@@ -82,10 +82,23 @@ enum Cmd {
     },
     /// Compress images or PDFs, optionally below a size such as 200KB
     Compress {
-        #[arg(long)]
+        /// The largest size accepted, such as 200KB or 2MiB
+        #[arg(long, conflicts_with = "under")]
         max: Option<String>,
+        /// Like --max, but the file must be smaller than this
+        #[arg(long)]
+        under: Option<String>,
         #[arg(long)]
         lossless: bool,
+        /// For PDFs: high, print, screen, email, scan or smallest
+        #[arg(long, default_value = "screen")]
+        profile: String,
+        /// For PDFs: resolution of pictures; with a size, the lowest accepted
+        #[arg(long)]
+        dpi: Option<f32>,
+        /// Quality of pictures from 1 to 100; with a size, the lowest accepted
+        #[arg(long)]
+        quality: Option<u8>,
         #[command(flatten)]
         c: Common,
     },
@@ -198,7 +211,7 @@ enum LanguageCmd {
 fn parse<T: serde::de::DeserializeOwned>(v: &str, what: &str) -> Result<T> {
     serde_json::from_value(json!(v)).map_err(|_| FfError::invalid(format!("unknown {what}: {v}")))
 }
-fn bytes(s: &str) -> Result<u64> {
+fn bytes(s: &str, under: bool) -> Result<u64> {
     let i = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
     let n: f64 = s[..i]
         .parse()
@@ -209,10 +222,11 @@ fn bytes(s: &str) -> Result<u64> {
         "MB" | "M" => "MB",
         "KIB" => "KiB",
         "MIB" => "MiB",
-        "GB" | "G" => return bytes(&format!("{}MB", n * 1000.0)),
-        _ => return Err(FfError::invalid("use B, KB, MB, GB, KiB or MiB")),
+        "GB" | "G" => "GB",
+        "GIB" => "GiB",
+        _ => return Err(FfError::invalid("use B, KB, MB, GB, KiB, MiB or GiB")),
     };
-    units::byte_limit(n, unit, false).ok_or_else(|| FfError::invalid("the size is out of range"))
+    units::byte_limit(n, unit, under).ok_or_else(|| FfError::invalid("the size is out of range"))
 }
 fn is_pdf(p: &PathBuf) -> bool {
     std::fs::File::open(p).is_ok_and(|f| {
@@ -408,18 +422,35 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             };
             (c, vec![vec![op]], false, "{stem}-{width}x{height}.{ext}".into())
         }
-        Cmd::Compress { max, lossless, c } => {
-            let max = max.as_deref().map(bytes).transpose()?;
+        Cmd::Compress {
+            max,
+            under,
+            lossless,
+            profile,
+            dpi,
+            quality,
+            c,
+        } => {
+            let max = match (&max, &under) {
+                (Some(m), _) => Some(bytes(m, false)?),
+                (_, Some(u)) => Some(bytes(u, true)?),
+                _ => None,
+            };
+            let profile: Preset = if lossless {
+                Preset::Lossless
+            } else {
+                parse(&profile, "profile")?
+            };
             let per = c
                 .files
                 .iter()
                 .map(|f| {
                     if is_pdf(f) {
                         vec![Operation::CompressPdf {
-                            preset: if lossless { Preset::Lossless } else { Preset::Screen },
+                            preset: profile,
                             max_bytes: max,
-                            dpi: None,
-                            quality: None,
+                            dpi,
+                            quality,
                         }]
                     } else {
                         let format = match f
@@ -432,12 +463,16 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                             Some("avif") => ImageFormat::Avif,
                             _ => ImageFormat::Jpeg,
                         };
-                        vec![encode(
+                        let mut e = encode(
                             format,
-                            (max.is_none() && !lossless).then_some(80),
+                            (max.is_none() && !lossless).then_some(quality.unwrap_or(80)),
                             lossless || format == ImageFormat::Png,
                             max,
-                        )]
+                        );
+                        if let (Operation::Encode { min_quality, .. }, Some(_)) = (&mut e, max) {
+                            *min_quality = quality;
+                        }
+                        vec![e]
                     }
                 })
                 .collect();
@@ -673,7 +708,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     if c.dry_run {
         let mut plan = vec![];
         for (n, i) in items.iter().enumerate() {
-            let e = forecast(&i.pattern, &i.name, n + 1, &i.steps)?;
+            let e = forecast(&i.pattern, &i.name, n + 1, &i.steps, None)?;
             let taken = e.exact && c.zip.is_none() && out.join(&e.name).exists();
             plan.push(json!({"input": i.inputs.iter().map(|x| &x.name).collect::<Vec<_>>(), "steps": i.steps.iter().map(Operation::name).collect::<Vec<_>>(), "name": e.name, "exact": e.exact, "several": e.several, "exists": taken}));
         }

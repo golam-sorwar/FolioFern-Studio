@@ -25,18 +25,20 @@ pub fn orient(pic: &mut Picture) -> Result<()> {
     if o == 1 {
         return Ok(());
     }
-    pic.map(|i| {
-        Ok(match o {
-            2 => i.fliph(),
-            3 => i.rotate180(),
-            4 => i.flipv(),
-            5 => i.rotate90().fliph(),
-            6 => i.rotate90(),
-            7 => i.rotate270().fliph(),
-            8 => i.rotate270(),
-            _ => i.clone(),
-        })
-    })
+    pic.map(|i| Ok(upright(i, o)))
+}
+/// Undoes a camera orientation from 1 to 8.
+pub fn upright(i: &DynamicImage, orientation: u8) -> DynamicImage {
+    match orientation {
+        2 => i.fliph(),
+        3 => i.rotate180(),
+        4 => i.flipv(),
+        5 => i.rotate90().fliph(),
+        6 => i.rotate90(),
+        7 => i.rotate270().fliph(),
+        8 => i.rotate270(),
+        _ => i.clone(),
+    }
 }
 
 pub fn crop(pic: &mut Picture, x: u32, y: u32, w: u32, h: u32) -> Result<()> {
@@ -275,9 +277,14 @@ pub fn resize(pic: &mut Picture, op: &Operation) -> Result<()> {
             pic.warn("distorted", "the proportions changed");
         }
     }
-    let bg = background.as_deref().map(colour).transpose()?.unwrap_or([0; 4]);
+    carry_out(pic, &p, *filter, background.as_deref())
+}
+
+/// Scales and places a picture exactly as planned.
+pub fn carry_out(pic: &mut Picture, p: &Plan, filter: Filter, background: Option<&str>) -> Result<()> {
+    let bg = background.map(colour).transpose()?.unwrap_or([0; 4]);
     pic.map(|i| {
-        let s = scale(i, p.src, p.scaled.0, p.scaled.1, *filter)?;
+        let s = scale(i, p.src, p.scaled.0, p.scaled.1, filter)?;
         if p.canvas == p.scaled {
             Ok(s)
         } else {

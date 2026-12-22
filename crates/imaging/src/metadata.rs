@@ -27,6 +27,35 @@ pub fn orientation(raw: &[u8]) -> Option<u8> {
         .get_uint(0)?;
     (1..=8).contains(&v).then_some(v as u8)
 }
+/// When the photo was taken, as `2024-05-31T18:04:59`. The time zone is left out, as cameras often do.
+pub fn taken(raw: &[u8]) -> Option<String> {
+    let e = parse(raw)?;
+    [Tag::DateTimeOriginal, Tag::DateTimeDigitized, Tag::DateTime]
+        .into_iter()
+        .find_map(|t| {
+            let Value::Ascii(v) = &e.get_field(t, In::PRIMARY)?.value else {
+                return None;
+            };
+            let d = exif::DateTime::from_ascii(v.first()?).ok()?;
+            let real = d.year > 1800 && (1..=12).contains(&d.month) && (1..=31).contains(&d.day);
+            (real && d.hour < 24 && d.minute < 60 && d.second < 61).then(|| {
+                format!(
+                    "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+                    d.year, d.month, d.day, d.hour, d.minute, d.second
+                )
+            })
+        })
+}
+/// The same for a whole file, without decoding its pixels.
+pub fn taken_from(b: &[u8]) -> Option<String> {
+    use crate::decode::{sniff, Source};
+    let raw = match sniff(b)? {
+        Source::Heif | Source::Avif => crate::bmff::Container::read(b).ok()?.exif(),
+        Source::Raster(image::ImageFormat::Tiff) => Some(b.to_vec()),
+        _ => raw_exif(b),
+    };
+    taken(&raw?)
+}
 pub fn has_gps(raw: &[u8]) -> bool {
     parse(raw).is_some_and(|e| e.fields().any(|f| f.tag.context() == exif::Context::Gps))
 }
@@ -100,6 +129,55 @@ pub fn frame_count(b: &[u8], f: image::ImageFormat) -> u32 {
         image::ImageFormat::Gif => gif_frames(b).unwrap_or(1),
         _ => 1,
     }
+}
+
+/// How often an animation plays, 0 meaning without end.
+pub fn plays(b: &[u8], f: image::ImageFormat) -> u32 {
+    match f {
+        image::ImageFormat::Png => png_chunk(b, b"acTL")
+            .and_then(|c| c.get(4..8)?.try_into().ok())
+            .map_or(0, u32::from_be_bytes),
+        image::ImageFormat::WebP => riff_chunks(b)
+            .find(|c| c.0 == b"ANIM")
+            .and_then(|c| c.1.get(4..6)?.try_into().ok())
+            .map_or(0, |v| u16::from_le_bytes(v) as u32),
+        image::ImageFormat::Gif => {
+            // The number says how often to start again; without it the pictures are shown once.
+            let at = b
+                .windows(13)
+                .position(|w| &w[..11] == b"NETSCAPE2.0" && w[11..] == [3, 1]);
+            match at.and_then(|i| b.get(i + 13..i + 15)) {
+                Some(n) => match u16::from_le_bytes([n[0], n[1]]) as u32 {
+                    0 => 0,
+                    n => n + 1,
+                },
+                None => 1,
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// One entry of the directory a page starts with.
+pub fn tiff_entry(b: &[u8], directory: u32, tag: u16) -> Option<u32> {
+    let le = b.starts_with(b"II");
+    let num = |i: usize, n: usize| -> Option<u32> {
+        let v = b.get(i..i.checked_add(n)?)?.iter().map(|v| *v as u32);
+        Some(if le {
+            v.rev().fold(0, |a, b| a << 8 | b)
+        } else {
+            v.fold(0, |a, b| a << 8 | b)
+        })
+    };
+    let at = directory as usize;
+    (0..num(at, 2)? as usize)
+        .map(|i| at + 2 + i * 12)
+        .find(|e| num(*e, 2) == Some(tag as u32))
+        .and_then(|e| match num(e + 2, 2)? {
+            1 => num(e + 8, 1),
+            3 => num(e + 8, 2),
+            _ => num(e + 8, 4),
+        })
 }
 
 // Walk the GIF block lengths without expanding pixel data. Palette entries
@@ -227,6 +305,17 @@ pub fn profile_name(icc: &[u8]) -> String {
     .map(|s| s.trim_matches(char::from(0)).to_owned())
     .filter(|s| !s.is_empty())
     .unwrap_or_else(|| "Embedded profile".into())
+}
+
+/// A profile for wide colour that a file only names by number. None for ordinary screen colour.
+pub fn named_profile(primaries: u16, transfer: u16) -> Option<Vec<u8>> {
+    use moxcms::ColorProfile;
+    let p = match (primaries, transfer) {
+        (12, 2 | 13) => ColorProfile::new_display_p3(),
+        (9, 1 | 6 | 14 | 15) => ColorProfile::new_bt2020(),
+        _ => return None,
+    };
+    p.encode().ok()
 }
 
 /// Colour-manages to sRGB and drops the profile.

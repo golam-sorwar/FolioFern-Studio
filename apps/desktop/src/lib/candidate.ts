@@ -12,6 +12,7 @@ export interface Wish {
   file: OpenedFile;
   steps: Operation[];
   pattern: string;
+  extras?: OpenedFile[];
 }
 export function useCandidate(wish: () => Wish | null, delay = 350) {
   const output = ref<OutputFile | null>(null),
@@ -44,6 +45,7 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
         request: {
           schema: 1,
           inputs: [{ handle: w.file.handle, revision: w.file.revision }],
+          extras: w.extras?.map((f) => ({ handle: f.handle, revision: f.revision })),
           steps: w.steps,
           pattern: w.pattern,
           resource: settings.resource,

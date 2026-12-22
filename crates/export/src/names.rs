@@ -13,6 +13,8 @@ pub struct Tokens {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub part: String,
+    /// When the photo was taken, as `2024-05-31T18:04:59`.
+    pub taken: Option<String>,
 }
 
 pub fn stem(name: &str) -> &str {
@@ -40,6 +42,13 @@ pub fn expand(pattern: &str, t: &Tokens) -> Result<String> {
             "ext" => t.ext.clone(),
             "n" => t.n.to_string(),
             "part" => t.part.clone(),
+            // A made-up date would sort the photo to the wrong place.
+            k @ ("date" | "time") => match t.taken.as_deref().and_then(|v| v.split_once('T')) {
+                Some((d, _)) if k == "date" => d.to_owned(),
+                Some((_, h)) => h.replace(':', "-"),
+                None if k == "date" => "undated".into(),
+                None => String::new(),
+            },
             "page" => t.page.map_or(String::new(), |p| p.to_string()),
             "width" => t.width.map_or(String::new(), |v| v.to_string()),
             _ => t.height.map_or(String::new(), |v| v.to_string()),
@@ -61,8 +70,15 @@ pub fn expand(pattern: &str, t: &Tokens) -> Result<String> {
     Ok(sanitise(&out))
 }
 
-/// The name a result will get, as far as it is known before the work.
-pub fn forecast(pattern: &str, name: &str, n: usize, steps: &[Operation]) -> Result<Expected> {
+/// The name a result will get, as far as it is known before the work. `taken` holds when the photo was taken, or
+/// nothing inside when it doesn't say. Nothing at all means that nobody looked.
+pub fn forecast(
+    pattern: &str,
+    name: &str,
+    n: usize,
+    steps: &[Operation],
+    taken: Option<Option<String>>,
+) -> Result<Expected> {
     let pattern = if pattern.is_empty() { "{stem}.{ext}" } else { pattern };
     let (ext, several) = result_ending(name, steps);
     let size = steps.iter().rev().find_map(|s| match s {
@@ -81,8 +97,13 @@ pub fn forecast(pattern: &str, name: &str, n: usize, steps: &[Operation]) -> Res
         && ext != "…"
         && !open("{page}")
         && !open("{part}")
+        && (taken.is_some() || !open("{date}") && !open("{time}"))
         && (size.is_some() || !open("{width}") && !open("{height}"));
     let shown = pattern.replace("{page}", "…").replace("{part}", "…");
+    let shown = match taken {
+        Some(_) => shown,
+        None => shown.replace("{date}", "…").replace("{time}", "…"),
+    };
     let shown = match size {
         Some(_) => shown,
         None => shown.replace("{width}", "…").replace("{height}", "…"),
@@ -93,6 +114,7 @@ pub fn forecast(pattern: &str, name: &str, n: usize, steps: &[Operation]) -> Res
         n,
         width: size.map(|s| s.0),
         height: size.map(|s| s.1),
+        taken: taken.flatten(),
         ..Default::default()
     };
     Ok(Expected {
@@ -155,6 +177,19 @@ pub fn numbered(name: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn photos_are_named_by_when_they_were_taken() {
+        let mut t = Tokens {
+            stem: "IMG_0042".into(),
+            ext: "jpg".into(),
+            taken: Some("2024-05-31T18:04:59".into()),
+            ..Default::default()
+        };
+        let p = "{date} {time} {stem}.{ext}";
+        assert_eq!(expand(p, &t).unwrap(), "2024-05-31 18-04-59 IMG_0042.jpg");
+        t.taken = None;
+        assert_eq!(expand("{date}-{stem}.{ext}", &t).unwrap(), "undated-IMG_0042.jpg");
+    }
     #[test]
     fn patterns_and_unsafe_names() {
         let t = Tokens {

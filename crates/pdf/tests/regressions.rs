@@ -423,15 +423,8 @@ fn compression_respects_decode_arrays_and_target_controls() {
         let decode = Object::Array(values.into_iter().map(Object::from).collect());
         let mut d = scan(name("DeviceGray"), Some(("Decode", decode)));
         let src = d.save().unwrap();
-        let (out, _) = compress::compress(
-            &src,
-            Preset::Screen,
-            Some(src.len() as u64 - 100),
-            Some(72.0),
-            Some(45),
-            &|| false,
-        )
-        .unwrap();
+        // With a limit these values are the lowest accepted, so it is left out here to have them used as given.
+        let (out, _) = compress::compress(&src, Preset::Screen, None, Some(72.0), Some(45), &|| false).unwrap();
         let doc = Doc::open(&out, None).unwrap();
         let image = doc
             .d

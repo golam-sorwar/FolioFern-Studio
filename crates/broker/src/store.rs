@@ -557,6 +557,16 @@ impl Broker {
         self.show(s, a)
     }
     /// Runs a request on one file, then removes the private copy that was made for it.
+    fn further(&self, handles: &[String]) -> Result<Vec<Input>> {
+        let one = |h: &String| {
+            self.source(&JobInput {
+                handle: h.clone(),
+                revision: String::new(),
+            })
+            .map(|f| Self::input(&f))
+        };
+        handles.iter().map(one).collect()
+    }
     fn briefly<T>(&self, handle: String, f: impl FnOnce(Input) -> Result<T>) -> Result<T> {
         let i = self.source(&JobInput {
             handle,
@@ -833,7 +843,20 @@ impl Broker {
                 }
             } else {
                 kept += 1;
-                ff_export::names::forecast(&r.pattern, &f.name, kept, steps)?
+                let dated = r.pattern.contains("{date}") || r.pattern.contains("{time}");
+                let taken = if dated {
+                    // A file that can't be read fails later, on its own.
+                    self.briefly(i.handle.clone(), |input| {
+                        match self.thumbs.ask(None, Ask::Taken { input })?.0 {
+                            Answer::Names(n) => Ok(Some(n.into_iter().next())),
+                            _ => Err(FfError::WorkerCrashed),
+                        }
+                    })
+                    .unwrap_or(Some(None))
+                } else {
+                    None
+                };
+                ff_export::names::forecast(&r.pattern, &f.name, kept, steps, taken)?
             };
             // A results folder below the chosen one holds earlier results, not new work.
             e.inside = real.as_ref().is_some_and(|d| {
@@ -1167,16 +1190,7 @@ impl Broker {
             }
             Command::Edit { session, op, extras } => {
                 let d = self.editable(&session)?;
-                let extras = extras
-                    .iter()
-                    .map(|h| {
-                        self.source(&JobInput {
-                            handle: h.clone(),
-                            revision: String::new(),
-                        })
-                        .map(|f| Self::input(&f))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let extras = self.further(&extras)?;
                 let e = Edit { op, extras };
                 let (a, _) = self.viewer.ask(
                     Some(&d),
@@ -1334,7 +1348,13 @@ impl Broker {
                 Answer::Replacements(r) => to_json(r),
                 _ => Err(FfError::WorkerCrashed),
             },
-            Command::Preview { session, steps, max } => {
+            Command::Preview {
+                session,
+                steps,
+                max,
+                extras,
+            } => {
+                let extras = self.further(&extras)?;
                 let d = self.doc(&session)?;
                 self.pixels(self.viewer.ask(
                     Some(&d),
@@ -1342,6 +1362,7 @@ impl Broker {
                         id: session,
                         steps,
                         max,
+                        extras,
                     },
                 )?)
             }

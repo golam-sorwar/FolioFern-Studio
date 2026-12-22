@@ -773,6 +773,25 @@ fn sign_check_and_archive() {
         (&c["signatures"][0]["signer"], &c["signatures"][0]["integrity"]),
         (&json!("Ada Example"), &json!("intact"))
     );
+    // A signed file that already meets a limit is returned with its signature intact.
+    let n = std::fs::metadata(a.path("out/deed-signed.pdf")).unwrap().len();
+    let fit = |max: u64| json!([{"op":"compress-pdf","preset":"screen","maxBytes":max}]);
+    let s = a.job(
+        json!([signed]),
+        fit(n),
+        json!({"pattern":"kept.pdf","destination":{"grant":a.folder()}}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    assert_eq!(
+        std::fs::read(a.path("out/kept.pdf")).unwrap(),
+        std::fs::read(a.path("out/deed-signed.pdf")).unwrap()
+    );
+    let s = a.job(json!([signed]), fit(n * 2 / 3), json!({}));
+    assert!(s.items[0].outputs[0]
+        .facts
+        .warnings
+        .iter()
+        .any(|w| w.code == "signature-removed"));
     // Neither the password nor the key reaches a recipe or the private folder.
     assert!(a.call(json!({"do":"saveRecipe","name":"x","recipe":{"version":1,"input":"pdf","steps":step("synthetic"),"output":{"name":"{stem}.pdf","conflict":"number"}}})).is_err());
 
@@ -783,6 +802,141 @@ fn sign_check_and_archive() {
         .warnings
         .iter()
         .any(|w| w.code.starts_with("archive-")));
+}
+
+/// A logo is a second file of the job, and an exact page can be chosen before anything else.
+#[test]
+fn a_picture_watermark_and_a_backdrop_reach_the_file_and_the_preview() {
+    let a = app();
+    let png = |f: &dyn Fn(u32, u32) -> image::Rgba<u8>, w, h| {
+        let mut c = std::io::Cursor::new(vec![]);
+        image::RgbaImage::from_fn(w, h, f)
+            .write_to(&mut c, image::ImageFormat::Png)
+            .unwrap();
+        c.into_inner()
+    };
+    let photo = a.file("photo.png", &png(&|_, _| image::Rgba([240, 240, 240, 255]), 600, 400));
+    let logo = a.file("logo.png", &png(&|_, _| image::Rgba([200, 0, 0, 255]), 60, 60));
+    let steps = json!([
+        {"op":"orient","mode":"auto"},
+        {"op":"picture-overlay","input":1,"x":0.9,"y":0.9,"width":0.1},
+        {"op":"encode","format":"png"}
+    ]);
+    let request = json!({
+        "schema": 1, "inputs": [photo], "extras": [logo], "steps": steps,
+        "pattern": "marked.png", "destination": {"grant": a.folder()}
+    });
+    let id = a.call(json!({"do":"start","request":request})).unwrap();
+    let s = a.wait(id.as_str().unwrap());
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let i = image::open(a.path("out/marked.png")).unwrap().to_rgba8();
+    assert_eq!(
+        (i.get_pixel(540, 360).0, i.get_pixel(500, 360).0),
+        ([200, 0, 0, 255], [240, 240, 240, 255])
+    );
+    assert_eq!(i.get_pixel(540, 325).0[1], 240);
+
+    let o = a.call(json!({"do":"open","handle":photo["handle"]})).unwrap();
+    let ask = |extras: serde_json::Value| json!({"do":"preview","session":o["session"],"max":300,"steps":steps,"extras":extras});
+    let raw = a.raw(ask(json!([logo["handle"]])));
+    let px = &raw[raw.len() - 300 * 200 * 4..];
+    let at = |x: usize, y: usize| &px[(y * 300 + x) * 4..][..3];
+    assert_eq!((at(270, 180), at(250, 180)), (&[200, 0, 0][..], &[240, 240, 240][..]));
+    assert!(
+        a.call(ask(json!([]))).is_err(),
+        "a missing file is an error, not a silent gap"
+    );
+}
+
+#[test]
+fn names_by_date_are_shown_with_their_conflicts_first() {
+    let a = app();
+    let shot = |name: &str, date: Option<&str>, shade: u8| {
+        let mut c = std::io::Cursor::new(vec![]);
+        image::RgbImage::from_pixel(40, 30, image::Rgb([shade; 3]))
+            .write_to(&mut c, image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut b = c.into_inner();
+        if let Some(d) = date {
+            // A minimal block of camera details holding one text: when it was taken.
+            let mut t = b"II*\0\x08\0\0\0\x01\0\x32\x01\x02\0\x14\0\0\0\x1a\0\0\0\0\0\0\0".to_vec();
+            t.extend(d.as_bytes());
+            t.push(0);
+            let mut s = vec![0xFF, 0xE1];
+            s.extend(((t.len() + 8) as u16).to_be_bytes());
+            s.extend(b"Exif\0\0");
+            s.extend(t);
+            b.splice(2..2, s);
+        }
+        a.file(name, &b)
+    };
+    let files = [
+        shot("IMG_1.jpg", Some("2024:05:31 18:04:59"), 10),
+        shot("IMG_2.jpg", Some("2024:05:31 18:04:59"), 90),
+        shot("IMG_3.jpg", None, 170),
+    ];
+    let folder = a.folder();
+    std::fs::write(a.path("out/undated.jpg"), b"older").unwrap();
+    let request = json!({
+        "schema": 1, "inputs": files,
+        "steps": [{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","quality":80}],
+        "pattern": "{date}.{ext}", "destination": {"grant": folder, "conflict": "number"}
+    });
+    let n = a.call(json!({"do":"forecast","request":request})).unwrap();
+    let seen = |i: usize| {
+        (
+            n[i]["name"].as_str().unwrap(),
+            n[i]["taken"] == true,
+            n[i]["repeated"] == true,
+        )
+    };
+    assert_eq!(seen(0), ("2024-05-31.jpg", false, false));
+    assert_eq!(seen(1), ("2024-05-31.jpg", false, true));
+    assert_eq!(seen(2), ("undated.jpg", true, false));
+
+    // The batch does what was shown, although personal details are removed from the pictures.
+    let id = a.call(json!({"do":"start","request":request})).unwrap();
+    let s = a.wait(id.as_str().unwrap());
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let mut made: Vec<_> = s.items.iter().map(|i| i.outputs[0].name.clone()).collect();
+    made.sort();
+    assert_eq!(made, ["2024-05-31 (2).jpg", "2024-05-31.jpg", "undated (2).jpg"]);
+    assert_eq!(std::fs::read(a.path("out/undated.jpg")).unwrap(), b"older");
+}
+
+/// The limit holds for the finished file, including what a password adds to it.
+#[test]
+fn a_protected_copy_meets_the_limit_too() {
+    let a = app();
+    let mut d = ff_pdf::Doc::open(&document(3), None).unwrap();
+    let area = ff_core::Area {
+        x: 40.0,
+        y: 200.0,
+        w: 400.0,
+        h: 300.0,
+    };
+    let mut c = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_fn(1200, 900, |x, y| {
+        let g = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)).wrapping_mul(2_654_435_761) >> 27;
+        image::Rgb([(x / 6) as u8 + g as u8, (y / 5) as u8 + g as u8, g as u8])
+    })
+    .write_to(&mut c, image::ImageFormat::Png)
+    .unwrap();
+    ff_pdf::draw::add_image(&mut d, 1, &area, c.get_ref(), 1.0).unwrap();
+    let f = a.file("album.pdf", &d.save().unwrap());
+    let protect =
+        json!({"op":"protect","user":"open sesame","owner":"","allow":{"print":true,"copy":true,"edit":true}});
+    let max = 60_000;
+    let s = a.job(
+        json!([f]),
+        json!([{"op":"compress-pdf","preset":"screen","maxBytes":max}, protect]),
+        json!({"pattern":"locked.pdf","destination":{"grant":a.folder()}}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let b = std::fs::read(a.path("out/locked.pdf")).unwrap();
+    assert!(b.len() as u64 <= max && b.len() as u64 > max * 9 / 10, "{}", b.len());
+    assert!(matches!(ff_pdf::Doc::open(&b, None), Err(FfError::PasswordRequired)));
+    assert_eq!(ff_pdf::Doc::open(&b, Some("open sesame")).unwrap().page_ids().len(), 3);
 }
 
 #[test]

@@ -26,9 +26,11 @@ export const perPoint: Record<LengthUnit, number> = { mm: 25.4 / 72, cm: 2.54 / 
 export const fromPt = (pt: number, u: LengthUnit) =>
   Math.round(pt * perPoint[u] * (u === 'mm' ? 10 : 100)) / (u === 'mm' ? 10 : 100);
 export const toPt = (v: number, u: LengthUnit) => v / perPoint[u];
+export const byteUnits = { KB: 1e3, MB: 1e6, GB: 1e9, KiB: 1024, MiB: 1048576, GiB: 1073741824 };
+export type ByteUnit = keyof typeof byteUnits;
 /** Byte limit for a size such as 200 KB. Strictly below when asked. */
-export function byteLimit(value: number, unit: 'KB' | 'MB' | 'GB' | 'KiB' | 'MiB', strict = false): number | null {
-  const n = value * { KB: 1e3, MB: 1e6, GB: 1e9, KiB: 1024, MiB: 1048576 }[unit];
+export function byteLimit(value: number, unit: ByteUnit, strict = false): number | null {
+  const n = value * byteUnits[unit];
   if (!Number.isFinite(n) || n < 1) return null;
   const r = strict ? Math.ceil(n - 1) : Math.floor(n);
   return Number.isSafeInteger(r) && r >= 1 ? r : null;
@@ -41,6 +43,11 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function explain(e: FfError): { title: string; next: string } {
   switch (e.code) {
     case 'unsupportedFormat':
+      if (e.what === 'camera raw')
+        return {
+          title: 'Camera raw files can’t be opened',
+          next: 'Export the photo as TIFF, JPG or PNG from the camera’s software first.',
+        };
       return { title: 'This file type isn’t supported', next: 'Choose a PDF, image, Office, text or HTML file.' };
     case 'unsupportedFont':
       return e.detail.includes('not included')
@@ -64,8 +71,14 @@ export function explain(e: FfError): { title: string; next: string } {
       return { title: 'The author restricted changes to this file', next: 'Open it with the permissions password.' };
     case 'sizeUnreachable':
       return {
-        title: `Smallest result tested with these settings: ${bytes(e.smallestBytes)}`,
-        next: 'Raise the size limit, lower the minimum quality, or allow smaller dimensions.',
+        title: `The smallest acceptable result is ${bytes(e.smallestBytes)}`,
+        next: e.dpi
+          ? `That is with pictures at ${e.dpi} DPI and quality ${e.quality}. Raise the size limit, choose a lower quality, or split the document.`
+          : e.height
+            ? `That is ${e.width} × ${e.height} pixels${e.quality ? ` at quality ${e.quality}` : ''}. Raise the size limit, lower the minimum quality, or allow smaller dimensions.`
+            : e.width
+              ? `Page ${e.width} alone is that large. Raise the size limit, or compress the document first.`
+              : 'That is without lowering the quality of pictures. Raise the size limit, choose a smaller profile, or split the document.',
       };
     case 'diskFull':
       return { title: 'The disk is full', next: 'Free some space or choose another folder, then try again.' };
@@ -74,6 +87,11 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'destinationExists':
       return { title: 'A file with this name already exists', next: 'Keep both, or choose another name.' };
     case 'packMissing':
+      if (e.pack === 'heif')
+        return {
+          title: 'This computer can’t open HEIC photos',
+          next: 'Its system has no HEIC codec. Add the one from your system’s maker, or save the photo as JPG on the phone.',
+        };
       return {
         title: `${packName(e.pack)} isn’t installed`,
         next: `See Settings, then ${/^ocr-/.test(e.pack) ? 'Text recognition' : 'Components'}, for how to add it.`,
@@ -157,6 +175,7 @@ const notes: Record<string, string> = {
   'archive-validated': 'An independent check confirmed PDF/A-2b',
   'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it',
   'past-edge': 'Part of it is now past the edge of the page',
+  'layers-merged': 'The finished picture stored in the file was used, not its layers',
   'check-edges': 'Look closely at hair, glass and fine edges',
   'no-scanned-pages': 'Every page already contains text',
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',

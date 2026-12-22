@@ -81,6 +81,81 @@ const flows = {
     assert.equal(digest(join(fx, 'hills.jpg')), before, 'the original changed');
   },
 
+  /** Curves, colours, the brush, a logo and a saved size, up to the pixels of the exported file. */
+  async studio({ page, answer, shot, fx, out, tool, view }) {
+    const tab = (name) => page.getByRole('tab', { name, exact: true }).click();
+    const settle = () => page.waitForTimeout(2500);
+    await answer('hills.jpg');
+    await tool('Resize image', 'Resize', 2);
+    await settle();
+    await view().getByRole('textbox', { name: 'Width' }).fill('600');
+    await view().getByRole('textbox', { name: 'Width' }).press('Enter');
+    await page.getByRole('button', { name: /^Save \d+ × \d+ for later$/ }).click();
+    await page.getByLabel('Name for this size').fill('Shop picture');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page
+      .getByRole('button', { name: /Shop picture/ })
+      .first()
+      .waitFor();
+    await page.getByLabel('Guides for a face').selectOption('passport');
+    await settle();
+    await shot('studio-size');
+    await page.getByLabel('Guides for a face').selectOption('none');
+
+    await tab('Adjust');
+    await page.getByRole('button', { name: 'Add a point' }).click();
+    const point = page.getByRole('button', { name: /point 2: 128 becomes/ });
+    await point.focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowUp');
+    await page.getByRole('button', { name: /point 2: 128 becomes 179/ }).waitFor();
+    await settle();
+    await shot('studio-curve');
+
+    await tab('Mark up');
+    await page.getByRole('radio', { name: 'Picture' }).click();
+    await answer('mark.png');
+    await page.getByRole('button', { name: 'Choose a picture' }).click();
+    await page.getByRole('slider', { name: 'Size' }).waitFor();
+    await settle();
+    await shot('studio-logo');
+
+    await tab('Background');
+    await page.getByRole('button', { name: 'Remove the background' }).click();
+    await page.waitForTimeout(12000);
+    const sheet = await page.locator('.sheet canvas').boundingBox();
+    const at = (x, y) => [sheet.x + sheet.width * x, sheet.y + sheet.height * y];
+    await page.getByRole('radio', { name: 'Bring back' }).click();
+    await page.mouse.move(...at(0.1, 0.1));
+    await page.mouse.down();
+    await page.mouse.move(...at(0.3, 0.1), { steps: 5 });
+    await page.mouse.up();
+    await page.getByRole('button', { name: 'Remove all brush strokes' }).waitFor();
+    // The strip that was painted shows again once its preview has arrived.
+    await page.waitForFunction(
+      () => {
+        const c = document.querySelector('.sheet canvas');
+        return c.getContext('2d').getImageData(c.width * 0.2, c.height * 0.1, 1, 1).data[3] === 255;
+      },
+      null,
+      { timeout: 60000 },
+    );
+    await shot('studio-background');
+    await page.getByRole('button', { name: 'Pick a colour from the picture' }).click();
+    await page.mouse.move(...at(0.2, 0.1));
+    await page.getByText(/^#[0-9a-f]{6} at \d+, \d+$/).waitFor();
+    await page.mouse.click(...at(0.2, 0.1));
+    await page.getByRole('radio', { name: 'Colour', exact: true, checked: true }).waitFor();
+
+    await tab('Format');
+    await page.getByRole('radio', { name: 'PNG', exact: true }).click();
+    await answer(join(out, 'studio.png'));
+    const save = page.getByRole('button', { name: 'Save a copy' });
+    await save.click({ timeout: 90000 });
+    for (let i = 0; i < 300 && !existsSync(join(out, 'studio.png')); i++) await page.waitForTimeout(100);
+    const b = readFileSync(join(out, 'studio.png'));
+    assert.equal(b.readUInt32BE(16), 600, 'the file has the chosen width');
+  },
+
   async document({ page, answer, shot, out }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');
@@ -1383,7 +1458,7 @@ const one = async ([name, flow], port) => {
     console.log(`ok   ${name} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}: ${e.message}`, app.errors, 'unanswered:', app.waiting(), 'refused:', app.refused);
+    console.log(`FAIL ${name}: ${e.message}`, app.errors, 'unanswered:', app.waiting(), 'refused:', app.refused, 'said:', app.notices.slice(-6));
     if (shots) await app.page.screenshot({ path: join(shots, `failed-${name}.png`) });
   } finally {
     await app.close();

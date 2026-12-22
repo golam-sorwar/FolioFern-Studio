@@ -25,12 +25,13 @@ fn same_pixels(a: &Picture, b: &[u8]) -> bool {
         })
 }
 
-pub fn encode(
-    mut pic: Picture,
-    original: &[u8],
-    op: &Operation,
-    cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<Encoded> {
+pub fn encode(pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Encoded> {
+    let mut e = best(pic, original, op, cancelled)?;
+    e.facts.taken = metadata::taken_from(original);
+    Ok(e)
+}
+
+fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Encoded> {
     let Operation::Encode {
         format,
         quality,
@@ -109,6 +110,20 @@ pub fn encode(
     if *lossless && pic.frames.len() > 1 && !matches!(f, ImageFormat::Gif | ImageFormat::Png | ImageFormat::Webp) {
         return Err(FfError::invalid("choose APNG or WebP to keep every animation frame"));
     }
+    // A lossy file is not saved with loss again when repacking the same pixels does the job. A size limit has
+    // tried that above, and AVIF can't be repacked.
+    let repacked = if max_bytes.is_none()
+        && original_pixels
+        && !density_changed
+        && pic.orientation == 1
+        && matches!(f, ImageFormat::Jpeg | ImageFormat::Webp)
+    {
+        lossless_same(&pic, original, f, false)
+            .ok()
+            .filter(|b| same_pixels(&pic, b))
+    } else {
+        None
+    };
 
     geometry::orient(&mut pic)?;
     if pic.frames.len() > 1 && !matches!(f, ImageFormat::Gif | ImageFormat::Png | ImageFormat::Webp) {
@@ -163,6 +178,11 @@ pub fn encode(
         if *lossless {
             verify_exact(&pic, &bytes)?;
         }
+        if let Some(b) = repacked.filter(|b| b.len() <= bytes.len()) {
+            pic.warn("already-small", "no smaller version was found");
+            let unchanged = b == original;
+            return finish(pic, b, f, None, None, unchanged);
+        }
         return finish(
             pic,
             bytes,
@@ -176,18 +196,18 @@ pub fn encode(
     let top = if lossy { quality.unwrap_or(95).max(floor) } else { 100 };
     let (full_w, full_h) = pic.size();
     let mut scaled = None;
-    let mut smallest = (u64::MAX, full_w, full_h);
+    let mut smallest = (u64::MAX, full_w, full_h, 100);
     loop {
         let cur = scaled.as_ref().unwrap_or(&pic);
-        let (best, least) = if lossy {
+        let (best, (least, at)) = if lossy {
             search(cur, floor, top, max, &run)?
         } else {
             let b = run(cur, 100)?;
             let n = b.len() as u64;
-            ((n <= max).then_some((100, b)), n)
+            ((n <= max).then_some((100, b)), (n, 100))
         };
         if least < smallest.0 {
-            smallest = (least, cur.size().0, cur.size().1);
+            smallest = (least, cur.size().0, cur.size().1, at);
         }
         if let Some((q, b)) = best {
             let mut cur = scaled.unwrap_or(pic);
@@ -235,6 +255,7 @@ pub fn encode(
             exif: pic.exif.clone(),
             source_format: pic.source_format.clone(),
             orientation: pic.orientation,
+            plays: pic.plays,
             ppi: pic.ppi,
             policy: pic.policy,
         });
@@ -244,6 +265,8 @@ pub fn encode(
         smallest_bytes: smallest.0,
         width: smallest.1,
         height: smallest.2,
+        quality: lossy.then_some(smallest.3),
+        dpi: None,
     })
 }
 
@@ -270,18 +293,19 @@ fn is_graphic(pic: &Picture) -> bool {
 }
 
 type Run<'a> = dyn Fn(&Picture, u8) -> Result<Vec<u8>> + Sync + 'a;
-type Best = (Option<(u8, Vec<u8>)>, u64);
+/// The best file that fits, and the size and quality of the smallest one made.
+type Best = (Option<(u8, Vec<u8>)>, (u64, u8));
 /// Three probes per round. Size is not assumed monotonic, so neighbours of the winner are checked too.
 fn search(pic: &Picture, lo: u8, hi: u8, max: u64, run: &Run) -> Result<Best> {
     let mut best: Option<(u8, Vec<u8>)> = None;
-    let mut least = u64::MAX;
+    let mut least = (u64::MAX, lo);
     let mut tried = vec![];
     let mut probe = |qs: Vec<u8>, best: &mut Option<(u8, Vec<u8>)>| -> Result<()> {
         let mut qs: Vec<u8> = qs.into_iter().filter(|q| !tried.contains(q)).collect();
         qs.dedup();
         tried.extend(&qs);
-        let mut measure = |q, b: Vec<u8>| {
-            least = least.min(b.len() as u64);
+        let mut measure = |q: u8, b: Vec<u8>| {
+            least = least.min((b.len() as u64, q));
             if b.len() as u64 <= max && best.as_ref().is_none_or(|x| x.0 < q) {
                 *best = Some((q, b));
             }
@@ -413,6 +437,8 @@ fn finish(
             smallest_bytes: n,
             width: w,
             height: h,
+            quality,
+            dpi: None,
         });
     }
     Ok(Encoded {
@@ -426,6 +452,7 @@ fn finish(
             quality,
             unchanged,
             warnings: pic.warnings,
+            taken: None,
         },
     })
 }

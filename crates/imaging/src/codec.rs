@@ -41,9 +41,9 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
     let animated = pic.frames.len() > 1;
     match f {
         ImageFormat::Jpeg => jpeg(&flatten(img, s.background), s),
-        ImageFormat::Png if animated => apng(&pic.frames),
+        ImageFormat::Png if animated => apng(&pic.frames, pic.plays),
         ImageFormat::Png => png(img),
-        ImageFormat::Webp if animated => webp_animation(&pic.frames, s),
+        ImageFormat::Webp if animated => webp_animation(&pic.frames, pic.plays, s),
         ImageFormat::Webp => {
             if w > 16383 || h > 16383 {
                 return Err(FfError::invalid("WebP images can be at most 16383 pixels on each side"));
@@ -66,11 +66,21 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
             let mut out = Vec::new();
             {
                 let mut e = image::codecs::gif::GifEncoder::new_with_speed(&mut out, 5);
-                if animated {
-                    e.set_repeat(image::codecs::gif::Repeat::Infinite).map_err(fail)?;
+                use image::codecs::gif::Repeat;
+                match pic.plays {
+                    _ if !animated => {}
+                    0 => e.set_repeat(Repeat::Infinite).map_err(fail)?,
+                    1 => {}
+                    // The file holds how often to start again.
+                    n => e.set_repeat(Repeat::Finite((n - 1).min(65_535) as u16)).map_err(fail)?,
                 }
+                let (mut shown, mut written) = (0, 0);
                 for fr in &pic.frames {
-                    let d = image::Delay::from_numer_denom_ms(fr.delay_ms, 1);
+                    // Time is stored in hundredths; carrying the remainder keeps the length of the whole.
+                    shown += fr.delay_ms;
+                    let hundredths = (shown + 5) / 10 - written;
+                    written += hundredths;
+                    let d = image::Delay::from_numer_denom_ms(hundredths * 10, 1);
                     e.encode_frame(image::Frame::from_parts(fr.image.to_rgba8(), 0, 0, d))
                         .map_err(fail)?;
                 }
@@ -86,13 +96,15 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
             let frames = sizes
                 .iter()
                 .map(|&n| {
-                    let i = img.resize(n, n, image::imageops::Lanczos3).to_rgba8();
+                    let k = n as f64 / w.max(h) as f64;
+                    let side = |v: u32| ((v as f64 * k).round() as u32).clamp(1, n);
+                    let (sw, sh) = (side(w), side(h));
+                    let i = crate::geometry::scale(img, (0, 0, w, h), sw, sh, ff_core::Filter::Lanczos)?.to_rgba8();
                     let mut c = image::RgbaImage::new(n, n);
-                    image::imageops::overlay(&mut c, &i, ((n - i.width()) / 2) as i64, ((n - i.height()) / 2) as i64);
-                    image::codecs::ico::IcoFrame::as_png(&c, n, n, ExtendedColorType::Rgba8)
+                    image::imageops::replace(&mut c, &i, ((n - sw) / 2) as i64, ((n - sh) / 2) as i64);
+                    image::codecs::ico::IcoFrame::as_png(&c, n, n, ExtendedColorType::Rgba8).map_err(fail)
                 })
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(fail)?;
+                .collect::<Result<Vec<_>>>()?;
             let mut out = Vec::new();
             image::codecs::ico::IcoEncoder::new(&mut out)
                 .encode_images(&frames)
@@ -156,6 +168,20 @@ fn jpeg(img: &RgbImage, s: &Settings) -> Result<Vec<u8>> {
     .map_err(fail)
 }
 
+/// One value per pixel, for pictures that were stored that way.
+pub fn jpeg_grey(img: &image::GrayImage, quality: u8) -> Result<Vec<u8>> {
+    std::panic::catch_unwind(|| -> std::io::Result<Vec<u8>> {
+        let mut c = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_GRAYSCALE);
+        c.set_size(img.width() as usize, img.height() as usize);
+        c.set_quality(quality as f32);
+        let mut c = c.start_compress(Vec::new())?;
+        c.write_scanlines(img)?;
+        c.finish()
+    })
+    .map_err(|_| fail("JPEG"))?
+    .map_err(fail)
+}
+
 fn oxi(level: u8) -> oxipng::Options {
     let mut o = oxipng::Options::from_preset(level);
     o.strip = oxipng::StripChunks::None;
@@ -184,13 +210,13 @@ pub fn png_optimise(bytes: &[u8]) -> Result<Vec<u8>> {
     oxipng::optimize_from_memory(bytes, &oxi(4)).map_err(fail)
 }
 
-fn apng(frames: &[Frame]) -> Result<Vec<u8>> {
+fn apng(frames: &[Frame], plays: u32) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let i0 = &frames[0].image;
     let mut e = png::Encoder::new(&mut out, i0.width(), i0.height());
     e.set_color(png::ColorType::Rgba);
     e.set_depth(png::BitDepth::Eight);
-    e.set_animated(frames.len() as u32, 0).map_err(fail)?;
+    e.set_animated(frames.len() as u32, plays).map_err(fail)?;
     let mut w = e.write_header().map_err(fail)?;
     for f in frames {
         // APNG uses a pair of 16-bit integers. Reduce the fraction before
@@ -227,14 +253,16 @@ fn webp(img: &DynamicImage, s: &Settings) -> Result<Vec<u8>> {
 // Keep explicit frame durations, including still holds and the final frame.
 // The libwebp animation wrapper infers the final delay and coalesces identical
 // frames. Mux individual compressed rectangles instead, one frame in memory.
-fn webp_animation(frames: &[Frame], s: &Settings) -> Result<Vec<u8>> {
+fn webp_animation(frames: &[Frame], plays: u32, s: &Settings) -> Result<Vec<u8>> {
     use img_parts::riff::{RiffChunk, RiffContent};
     let (w, h) = (frames[0].image.width(), frames[0].image.height());
     let mut header = vec![2, 0, 0, 0]; // animation
     header.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
     header.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
     let chunk = |id, data: Vec<u8>| RiffChunk::new(id, RiffContent::Data(data.into()));
-    let mut chunks = vec![chunk(*b"VP8X", header), chunk(*b"ANIM", vec![0; 6])];
+    let mut whole = vec![0; 4]; // background colour, then how often it plays
+    whole.extend_from_slice(&(plays.min(65_535) as u16).to_le_bytes());
+    let mut chunks = vec![chunk(*b"VP8X", header), chunk(*b"ANIM", whole)];
     let mut alpha = false;
     for (i, frame) in frames.iter().enumerate() {
         if frame.delay_ms > 0x00ff_ffff {

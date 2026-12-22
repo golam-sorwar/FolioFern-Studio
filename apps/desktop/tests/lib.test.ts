@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { OpenedFile } from '@/bindings/OpenedFile';
 import { asError, unpack } from '@/lib/bridge';
 import { describe as say } from '@/lib/describe';
 import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
@@ -6,9 +7,66 @@ import { byteLimit, bytes, change, explain, stem, toPt } from '@/lib/format';
 import { aligned, follow, inside, magnets, matches, snap, spread, union } from '@/lib/objects';
 import { pageList } from '@/lib/print';
 import { changes, joined, restyle, split } from '@/lib/richtext';
-import { clamp, cropped, flat, fresh, inscribed, moved as turnedSheet, operations, simple, output, turned } from '@/lib/studio';
+import {
+  bent,
+  clamp,
+  cropped,
+  extras,
+  flat,
+  fresh,
+  inscribed,
+  moved as turnedSheet,
+  operations,
+  separate,
+  simple,
+  output,
+  turned,
+} from '@/lib/studio';
 import { findTools, problems, start, toolById, tools } from '@/lib/tools';
 import { covered, difference, fromHtml, hit, splice, typedPiece, vertical, wordAround } from '@/lib/typing';
+
+describe('picture editor', () => {
+  it('knows the size of the result when nothing is enlarged', () => {
+    const s = fresh('jpeg', false);
+    s.size = { w: 600, h: 600 };
+    const size = (mode: typeof s.mode, upscale: boolean) => {
+      Object.assign(s, { mode, upscale });
+      return output(300, 200, s);
+    };
+    expect(size('cover', false)).toEqual([200, 200]);
+    expect(size('pad', false)).toEqual([600, 600]);
+    expect(size('fit', false)).toEqual([300, 200]);
+    expect(size('stretch', false)).toEqual([300, 200]);
+    expect(size('cover', true)).toEqual([600, 600]);
+  });
+  it('counts the pictures laid over and behind in the order they are sent', () => {
+    const s = fresh('jpeg', false),
+      file = (name: string) => ({ handle: name, name }) as OpenedFile;
+    s.page = 2;
+    s.turn = 90;
+    s.logo = { file: file('logo'), x: 0.5, y: 0.5, width: 0.2, opacity: 1, angle: 0, tile: false };
+    s.cutout = { ...separate(), fill: 'picture', picture: file('wall') };
+    const all = operations(s);
+    expect(extras(s).map((f) => f.name)).toEqual(['wall', 'logo']);
+    expect(all.slice(0, 3).map((o) => o.op)).toEqual(['pick-page', 'orient', 'remove-background']);
+    expect(all.flatMap((o) => (o.op === 'picture-overlay' ? [[o.input, !!o.behind]] : []))).toEqual([
+      [1, true],
+      [2, false],
+    ]);
+    expect(JSON.stringify(all)).not.toContain('handle');
+  });
+  it('draws a curve through its points without overshooting', () => {
+    const f = bent([
+      { x: 0, y: 0 },
+      { x: 0.5, y: 0.9 },
+      { x: 1, y: 1 },
+    ]);
+    expect(f(0.5)).toBeCloseTo(0.9);
+    const all = Array.from({ length: 101 }, (_, i) => f(i / 100));
+    expect(all.every((v, i) => v >= 0 && v <= 1 && (!i || v >= all[i - 1]!))).toBe(true);
+    expect(bent([])(0.3)).toBe(0.3);
+  });
+});
 
 describe('sizes', () => {
   it('uses decimal units and never rounds a change to all or nothing', () => {
@@ -23,6 +81,9 @@ describe('sizes', () => {
     expect(byteLimit(200, 'KB')).toBe(200_000);
     expect(byteLimit(200, 'KiB')).toBe(204_800);
     expect(byteLimit(1, 'KB', true)).toBe(999);
+    expect(byteLimit(200, 'KB', true)).toBe(199_999);
+    expect(byteLimit(1.5, 'GB')).toBe(1_500_000_000);
+    expect(byteLimit(2, 'GiB', true)).toBe(2_147_483_647);
     expect(byteLimit(0, 'KB')).toBeNull();
     expect(byteLimit(NaN, 'MB')).toBeNull();
   });
@@ -113,6 +174,20 @@ describe('catalogue', () => {
       ).toContain(id);
     expect(findTools('HEIC').length).toBeGreaterThan(0);
     expect(findTools('zzzz')).toEqual([]);
+  });
+  it('sends own quality settings for a PDF only when they were chosen', () => {
+    const t = tools.find((x) => x.id === 'compress-pdf')!;
+    if (t.view !== 'form') throw new Error('not a form');
+    const v = start(t.fields);
+    expect(t.build(v, []).steps[0]).toEqual({ op: 'compress-pdf', preset: 'screen' });
+    Object.assign(v, { preset: 'screen', dpi: 200, quality: 80, limit: 500_000 });
+    expect(t.build(v, []).steps[0]).toEqual({
+      op: 'compress-pdf',
+      preset: 'screen',
+      maxBytes: 500_000,
+      dpi: 200,
+      quality: 80,
+    });
   });
   it('has unique tools whose first settings are complete or explained', () => {
     expect(new Set(tools.map((t) => t.id)).size).toBe(tools.length);

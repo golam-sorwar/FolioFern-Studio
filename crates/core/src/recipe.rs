@@ -40,7 +40,7 @@ pub struct Recipe {
     pub needs: Option<Needs>,
 }
 
-const TOKENS: [&str; 7] = ["stem", "ext", "n", "page", "width", "height", "part"];
+const TOKENS: [&str; 9] = ["stem", "ext", "n", "page", "width", "height", "part", "date", "time"];
 
 /// Checks a `{stem}-{width}.{ext}` pattern without expanding it.
 pub fn validate_pattern(p: &str) -> Result<()> {
@@ -78,6 +78,9 @@ pub fn validate_steps(input: Kind, steps: &[Operation]) -> Result<Kind> {
                 i + 1,
                 s.name()
             )));
+        }
+        if matches!(s, Operation::PickPage { .. }) && i > 0 {
+            return Err(FfError::invalid("choosing a page must be the first step"));
         }
         if s.is_terminal() && i + 1 != steps.len() {
             return Err(FfError::invalid(format!("{} must be the last step", s.name())));

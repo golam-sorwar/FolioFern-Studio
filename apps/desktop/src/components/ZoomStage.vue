@@ -30,7 +30,7 @@ function fit() {
 /** Keeps the picture point under (cx, cy) still while the scale changes. */
 function zoomTo(z: number, cx = size.value.w / 2, cy = size.value.h / 2) {
   const el = root.value,
-    next = Math.min(16, Math.max(Math.min(0.05, fitZoom.value), z));
+    next = Math.min(32, Math.max(Math.min(0.05, fitZoom.value), z));
   if (!el || next === zoom.value) return;
   const k = next / zoom.value,
     off = (box: number, len: number) => Math.max(props.pad, (box - len) / 2);

@@ -32,6 +32,7 @@ const defaults: Settings = {
   shortcuts: {},
   sidebarCollapsed: false,
   ocrLanguages: ['eng'],
+  sizes: [],
   ocrFavourites: [],
   ocrRecent: [],
   ocrProfile: 'any',
@@ -383,4 +384,4 @@ export async function rememberLanguages(v: Values): Promise<void> {
 }
 
 /** Steps prepared elsewhere for the batch view to pick up. */
-export const handoff = ref<{ steps: Operation[]; pattern: string; files: OpenedFile[] } | null>(null);
+export const handoff = ref<{ steps: Operation[]; pattern: string; files: OpenedFile[]; extras?: OpenedFile[] } | null>(null);

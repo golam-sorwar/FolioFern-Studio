@@ -127,6 +127,9 @@ pub enum Command {
         session: String,
         steps: Vec<Operation>,
         max: u32,
+        /// Further files the steps refer to.
+        #[serde(default)]
+        extras: Vec<String>,
     },
     FindPage {
         session: String,

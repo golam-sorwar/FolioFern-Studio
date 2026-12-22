@@ -772,6 +772,8 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
             smallest_bytes: smallest,
             width: source["width"].as_u64().unwrap_or_default() as u32,
             height: source["height"].as_u64().unwrap_or_default() as u32,
+            quality: None,
+            dpi: None,
         });
     }
     Err(FfError::unsupported(

@@ -167,8 +167,16 @@ async function choose() {
 const differing = ref(false),
   own = reactive(new Map<string, string>());
 /** Neutral names say nothing about where a file came from. */
-const nameStyle = ref<'own' | 'neutral'>('own');
-const patternFor = (p: string) => (nameStyle.value === 'own' ? p : `file-{n}${p.includes('{part}') ? '-{part}' : ''}.{ext}`);
+const nameStyle = ref<'own' | 'neutral' | 'date' | 'day'>('own');
+const patternFor = (p: string) =>
+  ({
+    own: p,
+    neutral: `file-{n}${p.includes('{part}') ? '-{part}' : ''}.{ext}`,
+    date: '{date} {time} {stem}.{ext}',
+    day: '{date}-{n}.{ext}',
+  })[nameStyle.value];
+/** Further files the steps of the editor refer to. */
+const extras = ref<OpenedFile[]>([]);
 const place = computed(() => (pack.value === 'zip' ? archive.value : target.value));
 function request(p: { steps: Operation[]; pattern: string }, leave: Set<number>): JobRequest {
   const exceptions: Exception[] = [];
@@ -184,6 +192,7 @@ function request(p: { steps: Operation[]; pattern: string }, leave: Set<number>)
     schema: 1,
     inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
     steps: JSON.parse(JSON.stringify(p.steps)) as Operation[],
+    extras: extras.value.map((f) => ({ handle: f.handle, revision: f.revision })),
     pattern: patternFor(p.pattern),
     exceptions: JSON.parse(JSON.stringify(exceptions)) as Exception[],
     destination: pack.value === 'folder' && target.value ? { grant: target.value.grant, conflict: conflict.value } : undefined,
@@ -369,6 +378,10 @@ async function saveRule() {
 const toggleRule = (w: WatchRule) =>
   call('saveWatch', { rule: { ...w, enabled: !w.enabled, source: '', target: '' } }).then(reload, report);
 onMounted(() => void reload());
+watch(task, (t) => {
+  if (t !== 'preset') extras.value = [];
+  if (t !== 'images' && nameStyle.value !== 'neutral') nameStyle.value = 'own';
+});
 watch(
   handoff,
   (h) => {
@@ -381,6 +394,7 @@ watch(
     preset.value = { name: 'From the editor', steps: h.steps, pattern: h.pattern };
     task.value = 'preset';
     files.value = [...h.files];
+    extras.value = h.extras ?? [];
     if (job.value) again();
     handoff.value = null;
   },
@@ -616,7 +630,13 @@ watch(
             ><select v-model="nameStyle" class="select">
               <option value="own">Like the original file</option>
               <option value="neutral">Neutral, such as file-12</option>
-            </select></label
+              <template v-if="task === 'images'"
+                ><option value="date">Date taken, time and original name</option>
+                <option value="day">Date taken and a number</option></template
+              ></select
+            ><span v-if="nameStyle === 'date' || nameStyle === 'day'" class="hint"
+              >Photos without a date are called “undated”.</span
+            ></label
           >
           <label v-if="pack === 'folder'" class="field"
             ><span class="label">If a name is taken</span

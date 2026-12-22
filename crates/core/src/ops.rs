@@ -13,6 +13,9 @@ fn yes() -> bool {
 fn all() -> String {
     "all".into()
 }
+fn half() -> f32 {
+    0.5
+}
 fn one() -> f32 {
     1.0
 }
@@ -79,7 +82,10 @@ choice!(Preset {
     Screen,
     Smallest,
     Reconstruct,
-    Lossless
+    Lossless,
+    High,
+    Email,
+    Scan,
 });
 choice!(RebuildFont { Sans, Serif, Mono });
 choice!(OcrMode { Missing, Replace });
@@ -284,6 +290,53 @@ pub struct Adjust {
     pub sharpen: f32,
     #[ts(as = "Option<_>")]
     pub denoise: f32,
+    /// Tone curves through points from 0 to 1, darkest first. Empty leaves the tones alone.
+    #[ts(as = "Option<_>")]
+    pub curve: Vec<Point>,
+    #[ts(as = "Option<_>")]
+    pub curve_red: Vec<Point>,
+    #[ts(as = "Option<_>")]
+    pub curve_green: Vec<Point>,
+    #[ts(as = "Option<_>")]
+    pub curve_blue: Vec<Point>,
+}
+
+/// One stroke of the brush that corrects what belongs to the subject.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct MaskStroke {
+    /// Brings back what was removed; otherwise removes more.
+    pub keep: bool,
+    /// Fraction of the shorter side.
+    pub width: f32,
+    /// Fractions of the picture.
+    pub points: Vec<Point>,
+}
+
+/// How the edge of a separated subject is settled.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[ts(export, optional_fields)]
+pub struct MaskEdge {
+    /// 0 for a hard edge, 100 for a soft one.
+    #[ts(as = "Option<_>")]
+    pub soft: f32,
+    /// -100..100, where more than 0 keeps more around the subject.
+    #[ts(as = "Option<_>")]
+    pub grow: f32,
+    /// Lets the edge follow fine detail of the picture, such as hair.
+    #[ts(as = "Option<_>")]
+    pub fine: bool,
+}
+impl Default for MaskEdge {
+    fn default() -> Self {
+        Self {
+            soft: 50.0,
+            grow: 0.0,
+            fine: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -511,6 +564,43 @@ pub enum Operation {
     /// Separates the main subject with a local model. `background` fills what is removed.
     RemoveBackground {
         background: Option<String>,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        strokes: Vec<MaskStroke>,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        edge: MaskEdge,
+    },
+    /// Lays another picture over this one, or behind it. Position and width are fractions of this picture.
+    PictureOverlay {
+        /// Which of the files of this job to use; the first one is the picture itself.
+        input: usize,
+        #[serde(default = "half")]
+        #[ts(as = "Option<_>")]
+        x: f32,
+        #[serde(default = "half")]
+        #[ts(as = "Option<_>")]
+        y: f32,
+        #[serde(default = "half")]
+        #[ts(as = "Option<_>")]
+        width: f32,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        angle: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tile: bool,
+        /// Fills the whole area behind transparent parts instead.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        behind: bool,
+    },
+    /// Works on another page of a file with several, counted from 0. Must come first.
+    PickPage {
+        page: u32,
     },
     Metadata {
         policy: MetadataPolicy,
@@ -802,6 +892,7 @@ pub enum Operation {
         keywords: Option<String>,
         language: Option<String>,
     },
+    /// With `maxBytes`, `dpi` and `quality` are the lowest accepted; without it they are used as given.
     CompressPdf {
         preset: Preset,
         max_bytes: Option<u64>,
@@ -1306,6 +1397,8 @@ impl Operation {
             | CleanPage { .. }
             | Density { .. }
             | RemoveBackground { .. }
+            | PictureOverlay { .. }
+            | PickPage { .. }
             | Metadata { .. }
             | Encode { .. } => (Kind::Image, Kind::Image),
             RenderPages { .. }

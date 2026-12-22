@@ -21,6 +21,13 @@ pub struct ImageInfo {
     pub metadata: Vec<String>,
     pub has_gps: bool,
     pub extension_mismatch: bool,
+    /// Width and height of every page, for files with several.
+    #[serde(default)]
+    pub page_sizes: Vec<[u32; 2]>,
+    /// When the photo was taken, as `2024-05-31T18:04:59`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub taken: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -454,6 +461,10 @@ pub struct OutputFacts {
     pub quality: Option<u8>,
     /// The original bytes were already the best valid result.
     pub unchanged: bool,
+    /// When the photo was taken, for file names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub taken: Option<String>,
     pub warnings: Vec<Warning>,
 }
 

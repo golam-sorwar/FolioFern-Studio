@@ -12,6 +12,7 @@ import type { ShapeKind } from '@/bindings/ShapeKind';
 import AnchorPicker from '@/components/AnchorPicker.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AreaBox from '@/components/AreaBox.vue';
+import CurveEditor from '@/components/CurveEditor.vue';
 import CornerBox from '@/components/CornerBox.vue';
 import ColourField from '@/components/ColourField.vue';
 import NumberInput from '@/components/NumberInput.vue';
@@ -25,7 +26,7 @@ import { useCandidate } from '@/lib/candidate';
 import { bytes, change, explain, note } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { hint, useShortcuts, useVisible } from '@/lib/shortcuts';
-import { handoff, notify, report, show, type Tab } from '@/lib/store';
+import { handoff, identify, notify, report, saveSettings, settings, show, type Tab } from '@/lib/store';
 import * as studio from '@/lib/studio';
 import type { Panel, SizeUnit, Studio } from '@/lib/studio';
 const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
@@ -35,6 +36,7 @@ const panels: { id: Panel; label: string; icon: IconName }[] = [
   { id: 'resize', label: 'Resize', icon: 'resize' },
   { id: 'crop', label: 'Crop', icon: 'crop' },
   { id: 'rotate', label: 'Rotate', icon: 'rotate' },
+  { id: 'cutout', label: 'Background', icon: 'cutout' },
   { id: 'adjust', label: 'Adjust', icon: 'sliders' },
   { id: 'mark', label: 'Mark up', icon: 'stamp' },
   { id: 'page', label: 'Scan', icon: 'scan' },
@@ -90,11 +92,14 @@ function reset() {
   }
 }
 
+/** Pages of one file can differ in size. */
+const whole = computed(() => info.pageSizes[s.page] ?? [info.width, info.height]);
 const dims = computed(() => {
-  const r = studio.turned(info.width, info.height, s),
-    g = studio.flat(info.width, info.height, s),
-    c = studio.cropped(info.width, info.height, s),
-    o = studio.output(info.width, info.height, s);
+  const [w, h] = whole.value as [number, number],
+    r = studio.turned(w, h, s),
+    g = studio.flat(w, h, s),
+    c = studio.cropped(w, h, s),
+    o = studio.output(w, h, s);
   return { r, g, c, o };
 });
 const steps = computed(() => studio.operations(s));
@@ -103,9 +108,9 @@ const placing = ref(!s.sheet),
   aiming = computed(() => panel.value === 'page' && !!s.sheet && placing.value);
 const visible = useVisible(),
   picked = ref(-1),
-  marking = ref<'hide' | 'shape' | 'text'>('hide');
+  marking = ref<'hide' | 'shape' | 'text' | 'picture'>('hide');
 const { output, error, working, saving, touch, save, ready } = useCandidate(
-  () => ({ file: props.tab.file, steps: plainSteps(), pattern: studio.pattern(s) }),
+  () => ({ file: props.tab.file, steps: plainSteps(), pattern: studio.pattern(s), extras: studio.extras(s) }),
   600,
 );
 const plainSteps = () => JSON.parse(JSON.stringify(steps.value)) as typeof steps.value;
@@ -115,17 +120,22 @@ const canvas = useTemplateRef<HTMLCanvasElement>('canvas'),
   stage = useTemplateRef<InstanceType<typeof ZoomStage>>('stage');
 const zoom = ref(1),
   shown = shallowRef<[number, number]>([info.width, info.height]);
-const wantedSteps = () => [
-  ...studio.geometry(s),
-  ...(aiming.value ? [] : studio.sheet(s)),
-  ...(panel.value === 'crop' || panel.value === 'page' ? [] : studio.crop(s)),
-  // Cleaning is judged on the page alone; the table around it would only distract.
-  ...(aiming.value ? [] : studio.adjusted(s)),
-  ...(panel.value === 'crop' || panel.value === 'page' ? [] : studio.marks(s)),
-  ...(panel.value === 'resize' || panel.value === 'export' ? studio.resizing(s) : []),
-];
+const wantedSteps = () => {
+  // The brush works on the untouched picture, where its strokes stay in place.
+  if (panel.value === 'cutout') return studio.base(s);
+  return [
+    ...studio.geometry(s),
+    ...(aiming.value ? [] : studio.sheet(s)),
+    ...(panel.value === 'crop' || panel.value === 'page' ? [] : studio.crop(s)),
+    // Cleaning is judged on the page alone; the table around it would only distract.
+    ...(aiming.value ? [] : studio.adjusted(s)),
+    ...(panel.value === 'crop' || panel.value === 'page' ? [] : studio.marks(s)),
+    ...(panel.value === 'resize' || panel.value === 'export' ? studio.resizing(s) : []),
+  ];
+};
 const wantedSize = (): [number, number] => {
   const d = dims.value;
+  if (panel.value === 'cutout') return whole.value as [number, number];
   if (aiming.value) return d.r;
   if (panel.value === 'crop' || panel.value === 'page') return d.g;
   return panel.value === 'resize' || panel.value === 'export' ? d.o : d.c;
@@ -148,7 +158,12 @@ async function preview() {
     again = false;
     const size = wantedSize();
     try {
-      const p = await draw('preview', { session, steps: JSON.parse(JSON.stringify(wantedSteps())), max: detail.value }),
+      const p = await draw('preview', {
+          session,
+          steps: JSON.parse(JSON.stringify(wantedSteps())),
+          max: detail.value,
+          extras: studio.extras(s).map((f) => f.handle),
+        }),
         c = canvas.value;
       if (c && alive) {
         c.width = p.width;
@@ -300,13 +315,137 @@ function side(axis: 'w' | 'h', v: number | null) {
   setCrop({ ...a, w: a.w * k, h: a.h * k });
 }
 
+// Saved sizes
+const naming = ref<string | null>(null);
+async function keepSize() {
+  const name = naming.value?.trim(),
+    [w, h] = s.size ? [s.size.w, s.size.h] : dims.value.o;
+  if (!name) return;
+  await saveSettings({
+    sizes: [
+      ...settings.sizes.filter((x) => x.name !== name),
+      { name, width: w, height: h, ppi: s.ppi ?? undefined, mode: s.mode, anchor: s.anchor, background: s.background },
+    ],
+  });
+  naming.value = null;
+}
+const forgetSize = (name: string) => saveSettings({ sizes: settings.sizes.filter((x) => x.name !== name) });
+function useSize(x: (typeof settings.sizes)[number]) {
+  Object.assign(s, {
+    locked: false,
+    size: { w: x.width, h: x.height },
+    mode: x.mode,
+    anchor: x.anchor,
+    ppi: x.ppi ?? s.ppi,
+    background: x.background ?? s.background,
+  });
+  unit.value = 'px';
+}
+/** Where a head belongs, as fractions of the height: highest crown, lowest crown, highest chin, lowest chin. */
+const heads = { none: null, passport: [0.04, 0.13, 0.75, 0.93], square: [0.08, 0.22, 0.66, 0.84] } as const;
+const head = ref<keyof typeof heads>('none');
+
+// Page
+const page = computed({
+  get: () => s.page,
+  set: (n: number) =>
+    placed(() => {
+      s.page = n;
+      s.size = null;
+      if (s.cutout) s.cutout.strokes = [];
+    }),
+});
+
+// Background
+const brush = reactive({ keep: false, width: 0.06 });
+async function choosePicture() {
+  const f = (await call('pickFiles', { many: false, kinds: ['image'] }))[0];
+  if (!f) return null;
+  const o = await identify(f);
+  if (o.error) {
+    const x = explain(o.error);
+    notify(x.title, x.next, 'error');
+    return null;
+  }
+  return o;
+}
+async function chooseBackdrop() {
+  const f = await choosePicture().catch(report);
+  if (f && s.cutout) Object.assign(s.cutout, { fill: 'picture', picture: f });
+}
+async function chooseLogo() {
+  const f = await choosePicture().catch(report);
+  if (f) s.logo = { ...(s.logo ?? { x: 0.85, y: 0.88, width: 0.2, opacity: 1, angle: 0, tile: false }), file: f };
+}
+function stroke(e: PointerEvent) {
+  if (!s.cutout || e.button !== 0) return;
+  const el = e.currentTarget as HTMLElement,
+    r = el.getBoundingClientRect(),
+    at = (m: PointerEvent): Point => ({ x: (m.clientX - r.left) / r.width, y: (m.clientY - r.top) / r.height });
+  trace.value = [at(e)];
+  el.setPointerCapture(e.pointerId);
+  const move = (m: PointerEvent) => {
+    trace.value = [...trace.value, at(m)];
+  };
+  const up = () => {
+    el.removeEventListener('pointermove', move);
+    el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
+    s.cutout?.strokes.push({ ...brush, points: trace.value });
+    trace.value = [];
+  };
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+}
+
+// Colour picker and pixel grid
+const picking = ref(false),
+  seen = ref<{ x: number; y: number; hex: string } | null>(null);
+function look(e: PointerEvent) {
+  const c = canvas.value;
+  if (!c) return;
+  const r = c.getBoundingClientRect(),
+    fx = (e.clientX - r.left) / r.width,
+    fy = (e.clientY - r.top) / r.height;
+  if (fx < 0 || fy < 0 || fx >= 1 || fy >= 1) return;
+  const d = c.getContext('2d')?.getImageData(Math.floor(fx * c.width), Math.floor(fy * c.height), 1, 1).data;
+  if (d)
+    seen.value = {
+      x: Math.floor(fx * shown.value[0]),
+      y: Math.floor(fy * shown.value[1]),
+      hex: d[3] ? `#${[d[0]!, d[1]!, d[2]!].map((v) => v.toString(16).padStart(2, '0')).join('')}` : 'transparent',
+    };
+}
+/** The chosen colour goes where colours are set now, and to the clipboard. */
+function take() {
+  const c = seen.value?.hex;
+  if (!c?.startsWith('#')) return;
+  picking.value = false;
+  if (panel.value === 'mark' && label.value) label.value.colour = c;
+  else if (panel.value === 'mark') restyle({ colour: c });
+  else if (panel.value === 'cutout' && s.cutout) Object.assign(s.cutout, { fill: 'colour', colour: c });
+  else s.background = c;
+  void navigator.clipboard?.writeText(c).catch(() => null);
+  notify(`Colour ${c}`, 'It is now the colour of this panel, and was copied.');
+}
+
+// Tone curves
+const tones = {
+  curve: ['All', 'var(--ink)'],
+  curveRed: ['Red', '#d92d20'],
+  curveGreen: ['Green', '#1a8f4b'],
+  curveBlue: ['Blue', '#2f6fde'],
+} as const;
+const tone = ref<keyof typeof tones>('curve');
+
 // Rotate: earlier crops and marks would point at the wrong place, so they follow or reset.
 function placed(change: () => void, sheet: Point[] | null = null) {
   const had =
     (!!s.crop && !s.straighten) || (!!s.sheet && !sheet) || s.hide.areas.length > 0 || s.labels.length > 0 || s.shapes.length > 0;
   change();
   s.sheet = sheet;
-  s.crop = sheet ? null : studio.inscribed(info.width, info.height, s);
+  s.crop = sheet ? null : studio.inscribed(whole.value[0]!, whole.value[1]!, s);
   if (had) {
     s.hide.areas = [];
     s.labels = [];
@@ -535,6 +674,25 @@ const moveLabel = (l: studio.Label, a: Area) => {
   l.x = (a.x + a.w / 2) / shown.value[0];
   l.y = (a.y + a.h / 2) / shown.value[1];
 };
+const logoBox = computed<Area>(() => {
+  const l = s.logo,
+    [W, H] = shown.value,
+    i = l?.file.info;
+  if (!l) return { x: 0, y: 0, w: 1, h: 1 };
+  const w = l.width * W,
+    h = i?.type === 'image' ? (w * i.height) / i.width : w;
+  return { x: l.x * W - w / 2, y: l.y * H - h / 2, w, h };
+});
+const moveLogo = (a: Area) => {
+  if (s.logo) Object.assign(s.logo, { x: (a.x + a.w / 2) / shown.value[0], y: (a.y + a.h / 2) / shown.value[1] });
+};
+/** The area the face guides belong to, in hundredths of what is shown. */
+const headBox = computed(() => {
+  const [W, H] = shown.value;
+  if (panel.value !== 'crop') return { x: 0, y: 0, w: 100, h: 100 };
+  const b = box.value;
+  return { x: (b.x / W) * 100, y: (b.y / H) * 100, w: (b.w / W) * 100, h: (b.h / H) * 100 };
+});
 const label = computed(() => (marking.value === 'text' ? s.labels[picked.value] : undefined));
 function removeMark() {
   if (panel.value !== 'mark' || picked.value < 0) return;
@@ -582,6 +740,7 @@ function many() {
     ],
     pattern: studio.pattern(s).replace('-edited', ''),
     files: [props.tab.file],
+    extras: studio.extras(s),
   };
   if (s.sheet) notify('Pages will be found one by one', 'Each picture is straightened to its own sheet.');
   const left = [s.crop && 'the crop', s.hide.areas.length && 'hidden areas'].filter(Boolean).join(' and ');
@@ -605,11 +764,36 @@ useShortcuts({
   <div class="studio">
     <div class="strip" role="toolbar" aria-label="Image tools">
       <div class="seg" role="tablist" aria-label="Tools">
-        <button v-for="p in panels" :key="p.id" type="button" role="tab" :aria-selected="panel === p.id" @click="panel = p.id">
+        <button
+          v-for="p in panels"
+          :key="p.id"
+          type="button"
+          role="tab"
+          :title="p.label"
+          :aria-label="p.label"
+          :aria-selected="panel === p.id"
+          @click="panel = p.id"
+        >
           <AppIcon :name="p.icon" :size="18" /><span>{{ p.label }}</span>
         </button>
       </div>
       <span class="grow" />
+      <label v-if="info.pageSizes.length > 1" class="row pages"
+        >Page
+        <select v-model="page" class="select">
+          <option v-for="(_, i) in info.pageSizes" :key="i" :value="i">{{ i + 1 }} of {{ info.pageSizes.length }}</option>
+        </select></label
+      >
+      <button
+        type="button"
+        class="icon-btn"
+        :aria-pressed="picking"
+        title="Pick a colour from the picture"
+        aria-label="Pick a colour from the picture"
+        @click="picking = !picking"
+      >
+        <AppIcon name="brush" />
+      </button>
       <button type="button" class="icon-btn" :disabled="!past.length" :title="hint('undo')" aria-label="Undo" @click="undo">
         <AppIcon name="undo" />
       </button>
@@ -623,11 +807,11 @@ useShortcuts({
       v-model:zoom="zoom"
       :width="shown[0]"
       :height="shown[1]"
-      :pan="panel !== 'mark' && panel !== 'crop' && panel !== 'page'"
+      :pan="panel !== 'mark' && panel !== 'crop' && panel !== 'page' && !picking && !(panel === 'cutout' && !!s.cutout)"
     >
       <template #default>
         <div class="sheet" :class="{ clipped: panel === 'crop' }">
-          <canvas ref="canvas" class="checks" role="img" :aria-label="`${tab.title}, preview`" />
+          <canvas ref="canvas" class="checks" :class="{ exact: zoom >= 4 }" role="img" :aria-label="`${tab.title}, preview`" />
           <AreaBox
             v-if="panel === 'crop'"
             :area="box"
@@ -641,6 +825,31 @@ useShortcuts({
             @done="commit"
           />
           <CornerBox v-if="aiming && s.sheet" :corners="s.sheet" @change="corner" @done="commit" />
+          <div v-if="zoom >= 8" class="pixels" aria-hidden="true" :style="{ backgroundSize: `${zoom}px ${zoom}px` }" />
+          <div v-if="head !== 'none' && (panel === 'crop' || panel === 'resize')" class="head" aria-hidden="true">
+            <i
+              v-for="(n, i) in [0, 2]"
+              :key="n"
+              :style="{
+                left: `${headBox.x}%`,
+                width: `${headBox.w}%`,
+                top: `${headBox.y + heads[head]![n]! * headBox.h}%`,
+                height: `${(heads[head]![n + 1]! - heads[head]![n]!) * headBox.h}%`,
+              }"
+              >{{ i ? 'Chin' : 'Top of the head' }}</i
+            >
+          </div>
+          <div v-if="panel === 'cutout' && s.cutout" class="marks cross" @pointerdown="stroke">
+            <svg v-if="trace.length" class="trace round" aria-hidden="true">
+              <path
+                :d="tracePath + (trace.length === 1 ? 'h0.1' : '')"
+                :stroke="brush.keep ? '#1a8f4b' : '#d92d20'"
+                stroke-opacity="0.5"
+                :stroke-width="brush.width * Math.min(...shown) * zoom"
+              />
+            </svg>
+          </div>
+          <div v-if="picking" class="marks cross top" @pointermove="look" @pointerdown.stop="look" @click="take" />
           <div v-if="panel === 'mark'" class="marks" :class="{ cross: marking !== 'text' }" @pointerdown="mark">
             <template v-if="marking === 'hide'"
               ><AreaBox
@@ -697,7 +906,18 @@ useShortcuts({
                 />
                 <path v-else :d="tracePath" :stroke="pencil.colour" /></svg
             ></template>
-            <template v-else
+            <AreaBox
+              v-else-if="marking === 'picture' && s.logo && !s.logo.tile"
+              :area="logoBox"
+              :zoom="zoom"
+              :max-w="shown[0]"
+              :max-h="shown[1]"
+              fixed
+              label="Picture"
+              @change="moveLogo"
+              @done="commit"
+            />
+            <template v-else-if="marking === 'text'"
               ><template v-for="(l, i) in s.labels" :key="i"
                 ><AreaBox
                   v-if="!l.tile"
@@ -715,8 +935,13 @@ useShortcuts({
           </div>
         </div>
       </template>
-      <template v-if="previewFault" #over
-        ><div class="fault note bad" role="alert">{{ previewFault }}</div></template
+      <template #over
+        ><div v-if="previewFault" class="fault note bad" role="alert">{{ previewFault }}</div>
+        <div v-else-if="picking" class="fault note num" role="status">
+          <i class="swatch" :style="{ background: seen?.hex }" />{{
+            seen ? `${seen.hex} at ${seen.x}, ${seen.y}` : 'Point at a colour and select it'
+          }}
+        </div></template
       >
     </ZoomStage>
     <aside class="panel">
@@ -759,6 +984,28 @@ useShortcuts({
               <option v-for="(p, i) in presets" :key="p.name" :value="i">{{ p.name }}</option>
             </select></label
           >
+          <div class="field">
+            <span class="label">Your sizes</span>
+            <div v-for="x in settings.sizes" :key="x.name" class="row saved">
+              <button type="button" class="btn grow" @click="useSize(x)">
+                <span class="clip">{{ x.name }}</span><span class="muted num">{{ x.width }} × {{ x.height }}</span></button
+              ><button type="button" class="icon-btn" :aria-label="`Forget ${x.name}`" title="Forget" @click="forgetSize(x.name)">
+                <AppIcon name="trash" :size="16" />
+              </button>
+            </div>
+            <form v-if="naming !== null" class="row" @submit.prevent="keepSize().catch(report)">
+              <input
+                v-model="naming"
+                class="input grow"
+                aria-label="Name for this size"
+                placeholder="Name"
+                maxlength="80"
+              /><button class="btn" :disabled="!naming.trim()">Save</button>
+            </form>
+            <button v-else type="button" class="link start" @click="naming = ''">
+              Save {{ dims.o[0] }} × {{ dims.o[1] }} for later
+            </button>
+          </div>
           <div v-if="!s.locked && mismatch" class="field">
             <span class="label">When the shape is different</span>
             <div class="fits" role="radiogroup" aria-label="Fit">
@@ -787,6 +1034,14 @@ useShortcuts({
           <div v-if="s.mode === 'pad' && mismatch" class="field">
             <span class="label">Border colour</span><ColourField v-model="s.background" label="Border colour" />
           </div>
+          <label class="field"
+            ><span class="label">Guides for a face</span
+            ><select v-model="head" class="select">
+              <option value="none">Off</option>
+              <option value="passport">Passport, 35 × 45 mm</option>
+              <option value="square">Square, 2 × 2 in</option></select
+            ><span v-if="head !== 'none'" class="hint">Only a help. Check the rules of the office you send it to.</span></label
+          >
           <label class="field"
             ><span class="label">Print resolution</span
             ><NumberInput v-model="s.ppi" unit="PPI" :min="1" :max="10000" :placeholder="String(info.ppi ?? 'Not set')" /><span
@@ -863,6 +1118,68 @@ useShortcuts({
             Use the whole picture
           </button>
         </template>
+        <template v-else-if="panel === 'cutout'">
+          <h2>Background</h2>
+          <template v-if="!s.cutout"
+            ><p class="muted">Finds the main subject and clears the rest. The picture stays on this computer.</p>
+            <button type="button" class="btn primary" @click="s.cutout = studio.separate()">
+              <AppIcon name="cutout" :size="18" />Remove the background
+            </button></template
+          >
+          <template v-else>
+            <SegmentedControl
+              :model-value="s.cutout.fill"
+              label="New background"
+              :options="[
+                { value: 'clear', label: 'None' },
+                { value: 'colour', label: 'Colour' },
+                { value: 'picture', label: 'Picture' },
+              ]"
+              @update:model-value="
+                $event === 'picture' && !s.cutout.picture
+                  ? void chooseBackdrop()
+                  : (s.cutout.fill = $event as studio.Cutout['fill'])
+              "
+            />
+            <ColourField v-if="s.cutout.fill === 'colour'" v-model="s.cutout.colour" label="Background colour" />
+            <template v-if="s.cutout.fill === 'picture'"
+              ><button type="button" class="btn" @click="chooseBackdrop">
+                <AppIcon name="image" :size="16" /><span class="clip">{{ s.cutout.picture?.name }}</span></button
+              ><span class="hint">It fills the area behind the subject. Other panels show it.</span></template
+            >
+            <hr class="rule" />
+            <SegmentedControl
+              :model-value="brush.keep ? 'keep' : 'remove'"
+              label="Brush"
+              :options="[
+                { value: 'remove', label: 'Take away' },
+                { value: 'keep', label: 'Bring back' },
+              ]"
+              @update:model-value="brush.keep = $event === 'keep'"
+            />
+            <p class="muted">Paint over parts that were cut wrongly.</p>
+            <SliderField
+              :model-value="Math.round(brush.width * 1000) / 10"
+              label="Brush size"
+              :min="0.5"
+              :max="30"
+              :step="0.5"
+              unit="%"
+              @update:model-value="brush.width = $event / 100"
+            />
+            <button v-if="s.cutout.strokes.length" type="button" class="link start" @click="s.cutout.strokes = []">
+              Remove all brush strokes
+            </button>
+            <hr class="rule" />
+            <SliderField v-model="s.cutout.edge.soft" label="Soft edge" :rest="50" /><SliderField
+              v-model="s.cutout.edge.grow"
+              label="Smaller or larger"
+              :min="-100"
+              :rest="0"
+            /><ToggleSwitch v-model="s.cutout.edge.fine" label="Follow fine edges" hint="Hair and other small detail" />
+            <button type="button" class="link start" @click="s.cutout = null">Bring back the original background</button>
+          </template>
+        </template>
         <template v-else-if="panel === 'page'">
           <h2>Scan clean-up</h2>
           <p class="muted">For a photo of a page, receipt or whiteboard: flatten it and remove the shadows.</p>
@@ -918,6 +1235,14 @@ useShortcuts({
             :step="0.01"
             :rest="1"
           />
+          <div class="field">
+            <span class="label">Tone curve</span
+            ><SegmentedControl
+              v-model="tone"
+              label="Curve"
+              :options="Object.entries(tones).map(([value, [label]]) => ({ value: value as keyof typeof tones, label }))"
+            /><CurveEditor :key="tone" v-model="s.adjust[tone]" :label="`${tones[tone][0]} tones`" :colour="tones[tone][1]" />
+          </div>
           <hr class="rule" />
           <SliderField v-model="s.adjust.temperature" label="Warmth" :min="-100" :rest="0" /><SliderField
             v-model="s.adjust.tint"
@@ -943,9 +1268,10 @@ useShortcuts({
             v-model="marking"
             label="Markup type"
             :options="[
-              { value: 'hide', label: 'Hide areas' },
+              { value: 'hide', label: 'Hide' },
               { value: 'shape', label: 'Shapes' },
               { value: 'text', label: 'Text' },
+              { value: 'picture', label: 'Picture' },
             ]"
             @update:model-value="picked = -1"
           />
@@ -1011,6 +1337,33 @@ useShortcuts({
             <button v-if="shape" type="button" class="btn" @click="removeMark">
               <AppIcon name="trash" :size="16" />Remove selected shape
             </button>
+          </template>
+          <template v-else-if="marking === 'picture'">
+            <p class="muted">Add a logo or another picture. PNG keeps its transparent parts.</p>
+            <button type="button" class="btn" @click="chooseLogo">
+              <AppIcon name="image" :size="16" /><span class="clip">{{ s.logo?.file.name ?? 'Choose a picture' }}</span>
+            </button>
+            <template v-if="s.logo"
+              ><SliderField
+                :model-value="Math.round(s.logo.width * 100)"
+                label="Size"
+                :min="1"
+                unit="%"
+                @update:model-value="s.logo.width = $event / 100"
+              /><SliderField
+                :model-value="Math.round(s.logo.opacity * 100)"
+                label="Strength"
+                :min="5"
+                unit="%"
+                @update:model-value="s.logo.opacity = $event / 100"
+              /><SliderField v-model="s.logo.angle" label="Angle" :min="-90" :max="90" unit="°" :rest="0" /><ToggleSwitch
+                v-model="s.logo.tile"
+                label="Repeat across the picture"
+              />
+              <button type="button" class="btn" @click="s.logo = null">
+                <AppIcon name="trash" :size="16" />Remove picture
+              </button></template
+            >
           </template>
           <template v-else>
             <div class="two">
@@ -1194,12 +1547,65 @@ footer {
   overflow: clip;
   overflow-clip-margin: 12px;
 }
+.sheet canvas.exact {
+  image-rendering: pixelated;
+}
 .sheet canvas {
   width: 100%;
   height: 100%;
 }
 .checks {
   background: repeating-conic-gradient(#e4e8e6 0 25%, #fff 0 50%) 0 0 / 18px 18px;
+}
+.pages {
+  gap: 8px;
+  color: var(--muted);
+}
+.pages .select {
+  width: 104px;
+}
+.saved {
+  gap: 4px;
+}
+.saved .btn {
+  justify-content: space-between;
+  min-width: 0;
+}
+.pixels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgb(128 128 128 / 0.5) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(128 128 128 / 0.5) 1px, transparent 1px);
+}
+.head {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.head i {
+  position: absolute;
+  background: rgb(47 111 222 / 0.22);
+  border-block: 1.5px solid #2f6fde;
+  color: #fff;
+  font: 600 12px/1.3 var(--body, sans-serif);
+  text-shadow: 0 0 3px #000;
+  padding: 1px 6px;
+  overflow: hidden;
+}
+.round path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.top {
+  z-index: 4;
+}
+.swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
 }
 .marks {
   position: absolute;

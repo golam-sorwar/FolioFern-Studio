@@ -4,4 +4,8 @@
  * Typed failures. The interface maps each code to a message and a next action,
  * so `detail` must never contain document text, passwords or full paths.
  */
-export type FfError = { "code": "unsupportedFormat", what: string, } | { "code": "unsupportedFont", font: string, detail: string, } | { "code": "unsupportedEdit", detail: string, } | { "code": "passwordRequired" } | { "code": "wrongPassword" } | { "code": "permissionDenied" } | { "code": "sizeUnreachable", maxBytes: number, smallestBytes: number, width: number, height: number, } | { "code": "diskFull" } | { "code": "inputChanged" } | { "code": "destinationExists" } | { "code": "packMissing", pack: string, } | { "code": "verificationFailed", detail: string, } | { "code": "cancelled" } | { "code": "memoryBudget", neededMib: number, budgetMib: number, } | { "code": "damaged", detail: string, } | { "code": "signedDocument" } | { "code": "invalidRequest", detail: string, } | { "code": "workerCrashed" } | { "code": "io", detail: string, };
+export type FfError = { "code": "unsupportedFormat", what: string, } | { "code": "unsupportedFont", font: string, detail: string, } | { "code": "unsupportedEdit", detail: string, } | { "code": "passwordRequired" } | { "code": "wrongPassword" } | { "code": "permissionDenied" } | { "code": "sizeUnreachable", maxBytes: number, smallestBytes: number, width: number, height: number, 
+/**
+ * How the closest result was made, when pictures were saved with loss.
+ */
+quality?: number, dpi?: number, } | { "code": "diskFull" } | { "code": "inputChanged" } | { "code": "destinationExists" } | { "code": "packMissing", pack: string, } | { "code": "verificationFailed", detail: string, } | { "code": "cancelled" } | { "code": "memoryBudget", neededMib: number, budgetMib: number, } | { "code": "damaged", detail: string, } | { "code": "signedDocument" } | { "code": "invalidRequest", detail: string, } | { "code": "workerCrashed" } | { "code": "io", detail: string, };
