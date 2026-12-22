@@ -12,6 +12,7 @@ pub mod compress;
 pub mod doc;
 pub mod draw;
 pub mod edit;
+pub mod facts;
 pub mod font;
 pub mod forms;
 pub mod geom;

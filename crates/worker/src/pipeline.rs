@@ -1,11 +1,11 @@
 //! Runs a list of operations over real files. Used unchanged by the editor, quick tools, batch and command line.
-use ff_convert::{formdata, layout, markup, ocr, office, ooxml, text};
+use ff_convert::{formdata, layout, markup, ocr, office, ooxml, text, xfdf};
 use ff_core::protocol::{Input, Produced, Work};
 use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
 use ff_pdf::{
-    annot, archive, compress, draw, edit, forms, images, impose, inspect, object, outline, pages, protect, redact,
-    reflow, sign, split, Doc, Pdfium,
+    annot, archive, compare, compress, draw, edit, facts, forms, images, impose, inspect, object, outline, pages,
+    protect, redact, reflow, sign, split, Doc, Pdfium,
 };
 use std::path::Path;
 
@@ -138,10 +138,16 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
         c.say("reading", 0, None);
         let i = c.input(0)?;
         let b = read(i)?;
-        let repair = matches!(work.steps.first(), Some(Operation::RepairPdf {}));
+        let repair = matches!(work.steps.first(), Some(Operation::RepairPdf { .. }));
         if is_pdf(&b) || repair {
             Value::Pdf(Box::new(if repair {
-                mend(&b, password(i))?
+                let (d, direct) = mend(&b, password(i))?;
+                if matches!(work.steps.first(), Some(Operation::RepairPdf { report: true })) {
+                    let list = facts::recovery(&b, direct, &d);
+                    let s = format!("# Recovery report\n\n- {}\n", list.join("\n- "));
+                    c.emit("recovery report", "md", None, s.as_bytes(), OutputFacts::default())?;
+                }
+                d
             } else {
                 Doc::open(&b, password(i))?
             }))
@@ -219,7 +225,8 @@ fn encode(c: &mut Context, p: Picture, original: &[u8], op: &Operation, part: &s
 }
 
 /// Rebuilds a damaged file: first from its surviving objects, then through the rendering engine.
-fn mend(b: &[u8], pw: Option<&str>) -> Result<Doc> {
+/// Also tells whether the first way worked.
+fn mend(b: &[u8], pw: Option<&str>) -> Result<(Doc, bool)> {
     let direct = Doc::open(b, pw).and_then(|d| {
         if d.page_ids().is_empty() {
             Err(FfError::damaged("no pages were found"))
@@ -228,6 +235,7 @@ fn mend(b: &[u8], pw: Option<&str>) -> Result<Doc> {
         }
     });
     let other = |b: &[u8]| -> Result<Doc> { Doc::open(&Pdfium::get()?.open(b.to_vec(), pw)?.save_copy()?, None) };
+    let whole = direct.is_ok();
     let mut d = match direct {
         Ok(d) => d,
         Err(FfError::PasswordRequired) => return Err(FfError::PasswordRequired),
@@ -239,7 +247,7 @@ fn mend(b: &[u8], pw: Option<&str>) -> Result<Doc> {
         "repaired",
         format!("{n} pages were recovered; compare them with any other copy you have"),
     );
-    Ok(d)
+    Ok((d, whole))
 }
 
 fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
@@ -367,6 +375,17 @@ fn picture_page(into: &mut Doc, b: &[u8], paper: &Paper) -> Result<lopdf::Object
     images::image_page(into, &e.bytes, paper.size, paper.margin)
 }
 
+/// Bookmarks with the pages they moved to; those that lost their page go.
+fn follow(v: Vec<OutlineItem>, to: &dyn Fn(usize) -> Option<usize>) -> Vec<OutlineItem> {
+    v.into_iter()
+        .filter_map(|i| {
+            let page = i.page.and_then(to);
+            let children = follow(i.children, to);
+            (page.is_some() || i.url.is_some() || !children.is_empty()).then_some(OutlineItem { page, children, ..i })
+        })
+        .collect()
+}
+
 /// Appends one input, converting pictures to pages. Returns its new page ids.
 fn append(into: &mut Doc, i: &Input, paper: &Paper) -> Result<(Vec<lopdf::ObjectId>, Vec<OutlineItem>)> {
     let mut b = read(i)?;
@@ -458,27 +477,14 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
                     }
                     order.push(id);
                 }
-                // Bookmarks follow their pages; those pointing at omitted pages go.
-                fn shift(v: Vec<OutlineItem>, pick: &[usize], at: usize) -> Vec<OutlineItem> {
-                    v.into_iter()
-                        .filter_map(|i| {
-                            let page = i.page.and_then(|p| pick.iter().position(|q| *q == p)).map(|p| p + at);
-                            let children = shift(i.children, pick, at);
-                            (page.is_some() || !children.is_empty()).then_some(OutlineItem {
-                                title: i.title,
-                                page,
-                                children,
-                            })
-                        })
-                        .collect()
-                }
-                let kept = shift(old, &pick, first);
+                let kept = follow(old, &|p| pick.iter().position(|q| *q == p).map(|p| p + first));
                 if *outline_per_source {
                     let t = ff_convert_stem(&i.name);
                     marks.push(OutlineItem {
                         title: t,
                         page: Some(first),
                         children: kept,
+                        ..Default::default()
                     });
                 } else {
                     marks.extend(kept);
@@ -499,6 +505,7 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
             group,
             reverse_others,
             pad_missing,
+            reverse_first,
         } => {
             if *group == 0 || c.inputs.len() < 2 {
                 return Err(FfError::invalid(
@@ -506,9 +513,11 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
                 ));
             }
             let mut queues = vec![];
+            let mut marks = vec![];
             for (n, i) in c.inputs.iter().enumerate() {
-                let (mut ids, _) = append(&mut d, i, &Paper::default())?;
-                if n > 0 && *reverse_others {
+                let (mut ids, old) = append(&mut d, i, &Paper::default())?;
+                marks.push((old, ids.clone()));
+                if n > 0 && *reverse_others || n == 0 && *reverse_first {
                     ids.reverse();
                 }
                 queues.push(std::collections::VecDeque::from(ids));
@@ -533,6 +542,14 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
                 }
             }
             d.set_pages(&order)?;
+            let at: std::collections::HashMap<_, _> = order.iter().enumerate().map(|(i, p)| (*p, i)).collect();
+            let marks: Vec<_> = marks
+                .into_iter()
+                .flat_map(|(old, ids)| follow(old, &|p| at.get(ids.get(p)?).copied()))
+                .collect();
+            if !marks.is_empty() {
+                outline::write(&mut d, &marks)?;
+            }
         }
         _ => return Err(FfError::invalid(format!("{} needs an open document", op.name()))),
     }
@@ -805,6 +822,79 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
         | PdfToCsv {}
         | PdfToPptx {}
         | KeySentences { .. } => convert(c, &mut d, op)?,
+        ExportComments { format } => {
+            let title = || ff_convert_stem(&c.inputs[0].name);
+            if *format == CommentFormat::Xfdf {
+                let all = annot::remarks(&d);
+                let (s, left) = xfdf::write(&all);
+                if left == all.len() {
+                    return Err(FfError::invalid("this document has no comments to export"));
+                }
+                if left > 0 {
+                    c.notes
+                        .push(Warning::new("comments-skipped", format!("{left} of {}", all.len())));
+                }
+                c.emit("comments", "xfdf", None, s.as_bytes(), OutputFacts::default())?;
+                return Ok(Value::Nothing);
+            }
+            let all = annot::list_all(&d)?;
+            if all.is_empty() {
+                return Err(FfError::invalid("this document has no comments to export"));
+            }
+            match format {
+                CommentFormat::Csv => {
+                    let s = format!("\u{FEFF}{}", xfdf::csv(&all));
+                    c.emit("comments", "csv", None, s.as_bytes(), OutputFacts::default())?;
+                }
+                CommentFormat::Markdown => {
+                    let s = xfdf::markdown(&all, &title());
+                    c.emit("comments", "md", None, s.as_bytes(), OutputFacts::default())?;
+                }
+                _ => {
+                    let (b, w) = markup::to_pdf(&xfdf::markdown(&all, &title()), true, 595.28, 841.89, 56.0)?;
+                    let n = Doc::open(&b, None)?.page_ids().len();
+                    c.emit_pdf("comments", &b, n, None, w)?;
+                }
+            }
+        }
+        CompareReport { input, format, options } => {
+            let other = open_pdf(c.input(*input)?)?;
+            c.say("comparing", 0, None);
+            let mut right = other;
+            let all = compare::compare(d.save()?, right.save()?, options)?;
+            match format {
+                ReportFormat::Csv => {
+                    let mut rows = vec![["Page before", "Page after", "Change", "Was", "Is now"]
+                        .map(String::from)
+                        .to_vec()];
+                    rows.extend(compare::rows(&all).into_iter().map(|r| r.to_vec()));
+                    let s = format!("\u{FEFF}{}", text::csv(&rows));
+                    c.emit("differences", "csv", None, s.as_bytes(), OutputFacts::default())?;
+                }
+                ReportFormat::Pdf => {
+                    let mut r = compare::report(*d, right, &all)?;
+                    let n = r.page_ids().len();
+                    let b = r.save()?;
+                    c.emit_pdf("differences", &b, n, None, r.warnings)?;
+                }
+            }
+        }
+        AccessReport {} => {
+            let mut rows = vec![["Kind", "Page", "What to look at"].map(String::from).to_vec()];
+            rows.extend(facts::issues(&d).into_iter().map(|(k, t, p)| {
+                let page = p.map(|p| (p + 1).to_string()).unwrap_or_default();
+                vec![k.to_owned(), page, t]
+            }));
+            if rows.len() == 1 {
+                rows.push(vec![
+                    "None".into(),
+                    String::new(),
+                    "Nothing was found by these checks. A person still has to listen to the document.".into(),
+                ]);
+            }
+            let s = format!("\u{FEFF}{}", text::csv(&rows));
+            c.emit("reading aloud", "csv", None, s.as_bytes(), OutputFacts::default())?;
+        }
         _ => {
             let d = edit_doc(c, *d, op)?;
             return Ok(Value::Pdf(Box::new(d)));
@@ -1077,8 +1167,9 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             height,
         } => pages::insert_blank(&mut d, *after, *count, *width, *height)?,
         InsertFrom { input, pages: s, after } => {
-            let (ids, _) = append(&mut d, c.input(*input)?, &Paper::default())?;
+            let (ids, old) = append(&mut d, c.input(*input)?, &Paper::default())?;
             let pick = ff_core::pages::parse_sequence(s, ids.len(), &[])?;
+            let mut added = follow(old, &|p| pick.iter().position(|q| *q == p).map(|p| p + after));
             let mut used = std::collections::HashSet::new();
             let new = pick
                 .into_iter()
@@ -1092,6 +1183,17 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
                 .collect::<Result<Vec<_>>>()?;
             pages::insert(&mut d, *after, new)?;
             forms::drop_orphans(&mut d)?;
+            outline::prune_targets(&mut d)?;
+            if !added.is_empty() {
+                // They stand where their pages stand among the others.
+                let mut marks = outline::read(&d);
+                let k = marks
+                    .iter()
+                    .position(|m| m.page.is_some_and(|p| p >= *after))
+                    .unwrap_or(marks.len());
+                marks.splice(k..k, added.drain(..));
+                outline::write(&mut d, &marks)?;
+            }
         }
         CropPages {
             pages: s,
@@ -1178,6 +1280,7 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             start,
             style,
             digits,
+            across: _,
         } => {
             let s = set(s)?;
             draw::stamp(
@@ -1197,6 +1300,106 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
                     digits: *digits,
                 },
             )?;
+        }
+        StampImage {
+            input,
+            pages: s,
+            position,
+            width,
+            margin,
+            opacity,
+            angle,
+            tile,
+            behind,
+        } => {
+            let b = read(c.input(*input)?)?;
+            draw::stamp_image(
+                &mut d,
+                &set(s)?,
+                &draw::Mark {
+                    picture: &b,
+                    position: *position,
+                    width: *width as f64,
+                    margin: *margin as f64,
+                    opacity: *opacity,
+                    angle: *angle as f64,
+                    tile: *tile,
+                    behind: *behind,
+                },
+            )?;
+        }
+        SetPageBox {
+            pages: s,
+            kind,
+            left,
+            top,
+            right,
+            bottom,
+        } => pages::set_box(
+            &mut d,
+            &set(s)?,
+            *kind,
+            [*left as f64, *top as f64, *right as f64, *bottom as f64],
+        )?,
+        ResetPageBoxes { pages: s } => pages::reset_boxes(&mut d, &set(s)?)?,
+        FlipPages { pages: s, axis } => pages::flip(&mut d, &set(s)?, *axis)?,
+        ScalePages {
+            pages: s,
+            percent,
+            keep_paper,
+        } => pages::scale(&mut d, &set(s)?, *percent as f64, *keep_paper)?,
+        AddMargins {
+            pages: s,
+            left,
+            top,
+            right,
+            bottom,
+            alternate,
+            keep_paper,
+        } => pages::margins(
+            &mut d,
+            &set(s)?,
+            [*left as f64, *top as f64, *right as f64, *bottom as f64],
+            *alternate,
+            *keep_paper,
+        )?,
+        PrintSheets { setup } => impose::print(&mut d, setup)?,
+        SetDestination { name, page, top } => outline::set_place(&mut d, name, *page, *top)?,
+        SetLayers { visible } => facts::set_layers(&mut d, visible)?,
+        AddContents { title, depth, after } => {
+            outline::add_contents(&mut d, title, *depth, *after)?;
+        }
+        AddTags {} => facts::add_tags(&mut d)?,
+        FixTag { tag, was, role, alt } => facts::fix_tag(&mut d, *tag, was, role.as_deref(), alt.as_deref())?,
+        ReplyAnnotation {
+            page,
+            index,
+            contents,
+            author,
+        } => annot::reply(&mut d, *page, *index, contents, author)?,
+        SetAnnotationStatus {
+            page,
+            index,
+            status,
+            author,
+        } => annot::set_status(&mut d, *page, *index, *status, author)?,
+        ImportComments { input } => {
+            let (list, unknown) = xfdf::read(&read(c.input(*input)?)?)?;
+            let r = annot::restore(&mut d, &list)?;
+            let left = unknown + r.skipped;
+            if r.added == 0 {
+                return Err(FfError::invalid(if r.known > 0 {
+                    "all these comments are already in the document"
+                } else {
+                    "none of these comments fit this document"
+                }));
+            }
+            if left > 0 {
+                d.warn("comments-skipped", format!("{left} of {}", left + r.added + r.known));
+            }
+            if r.known > 0 {
+                d.warn("comments-known", r.known.to_string());
+            }
         }
         SetOutline { items } => outline::write(&mut d, items)?,
         SetPageLabels {
@@ -1250,7 +1453,7 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             d.warnings = warnings;
         }
         GrayscalePdf {} => compress::grayscale(&mut d)?,
-        RepairPdf {} | Unlock {} => {}
+        RepairPdf { .. } | Unlock {} => {}
         ReplaceText {
             page,
             run,
@@ -1357,19 +1560,14 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             kind,
             areas,
             points,
+            breaks,
             colour,
             contents,
             author,
-        } => annot::add(
-            &mut d,
-            *page,
-            *kind,
-            areas,
-            points,
-            colour,
-            contents,
-            if author.is_empty() { "Reviewer" } else { author },
-        )?,
+        } => {
+            let who = if author.is_empty() { "Reviewer" } else { author };
+            annot::add_drawn(&mut d, *page, *kind, areas, points, breaks, colour, contents, who)?;
+        }
         EditAnnotation { page, index, contents } => annot::edit(&mut d, *page, *index, contents)?,
         DeleteAnnotation { page, index } => annot::delete(&mut d, *page, *index)?,
         Flatten { annotations, forms } => annot::flatten(&mut d, *annotations, *forms)?,

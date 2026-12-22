@@ -516,6 +516,14 @@ impl Doc {
 
     /// Copies all objects of `other` into this file, returning its page ids here.
     pub fn absorb(&mut self, mut other: Doc) -> Result<Vec<ObjectId>> {
+        let old = other.page_ids();
+        let places: Vec<_> = crate::outline::places(&other)
+            .into_iter()
+            .filter_map(|(k, o)| {
+                let at = o.as_array().ok()?.first()?.as_reference().ok()?;
+                Some((k, old.iter().position(|p| *p == at)?, o))
+            })
+            .collect();
         crate::outline::inline_destinations(&mut other)?;
         crate::forms::prepare_merge(self, &mut other)?;
         other.d.renumber_objects_with(self.d.max_id + 1);
@@ -534,6 +542,24 @@ impl Doc {
         }
         for id in &ids {
             self.dict_mut(*id)?.remove(b"StructParents");
+        }
+        if !places.is_empty() {
+            let mut all = crate::outline::places(self);
+            let mut used: HashSet<Vec<u8>> = all.iter().map(|p| p.0.clone()).collect();
+            for (mut k, page, mut o) in places {
+                // The same name in both files goes to the first one.
+                let base = k.clone();
+                let mut n = 2;
+                while !used.insert(k.clone()) {
+                    k = [base.as_slice(), format!("_{n}").as_bytes()].concat();
+                    n += 1;
+                }
+                if let Object::Array(a) = &mut o {
+                    a[0] = ids[page].into();
+                }
+                all.push((k, o));
+            }
+            crate::outline::set_places(self, all)?;
         }
         Ok(ids)
     }

@@ -213,6 +213,16 @@ pub struct AnnotationInfo {
     pub area: Area,
     pub contents: String,
     pub author: String,
+    /// The comment on the same page that this one answers.
+    pub reply_to: Option<usize>,
+    /// The last decision about it.
+    pub status: crate::ReviewStatus,
+    /// Who decided.
+    pub status_by: String,
+    /// As `2026-01-31 09:30 UTC`.
+    pub modified: Option<String>,
+    /// `#rrggbb`, or empty.
+    pub colour: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -308,6 +318,10 @@ pub struct PageDifference {
     pub regions: Vec<Area>,
     pub added: Vec<String>,
     pub removed: Vec<String>,
+    /// The same words, joined into changes with their places.
+    pub changes: Vec<crate::TextChange>,
+    /// Changed areas that hold no changed words, such as pictures and lines.
+    pub graphics: Vec<Area>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
