@@ -678,7 +678,7 @@ mod tests {
         Queue(Arc::new(Inner {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
-            exe: PathBuf::new(),
+            exe: PathBuf::new().into(),
             scratch: PathBuf::new(),
             listen: Box::new(|_| {}),
         }))

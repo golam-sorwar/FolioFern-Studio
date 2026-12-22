@@ -383,7 +383,9 @@ pub fn add_tags(doc: &mut Doc) -> Result<()> {
             }
         }
         let up = g.to_upright();
-        let mut flow: Vec<([f64; 4], Option<f64>, usize, Vec<usize>)> = vec![];
+        // Place, letter size where it is text, number of letters, operators.
+        type Piece = ([f64; 4], Option<f64>, usize, Vec<usize>);
+        let mut flow: Vec<Piece> = vec![];
         let mut taken = HashSet::new();
         for b in block::blocks(&c, &g) {
             let mut at = vec![];

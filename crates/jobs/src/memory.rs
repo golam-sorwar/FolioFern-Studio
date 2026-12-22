@@ -55,13 +55,18 @@ pub fn budget(r: Resource, total: u64) -> u64 {
 /// Roughly what a task takes at its peak, in MiB. It only decides how many run together, never whether one may run.
 pub fn need(steps: &[Operation], bytes: u64) -> u64 {
     use Operation::*;
-    let picture = steps.first().is_some_and(|s| s.kinds().0 == Kind::Image);
     // Compressed pictures grow about tenfold when they are opened, and most steps hold two copies.
-    let data = bytes / MIB * if picture { 24 } else { 4 };
+    // Video and sound are read a little at a time.
+    let copies = match steps.first().map(|s| s.kinds().0) {
+        Some(Kind::Image) => 24,
+        Some(Kind::Media) => 0,
+        _ => 4,
+    };
+    let data = bytes / MIB * copies;
     let extra = steps
         .iter()
         .map(|s| match s {
-            OfficeToPdf { .. } => 700,
+            OfficeToPdf { .. } | Media { .. } => 700,
             Ocr { .. } | OcrData { .. } => 500,
             RemoveBackground { .. } => 600,
             Redact { .. } => 300,

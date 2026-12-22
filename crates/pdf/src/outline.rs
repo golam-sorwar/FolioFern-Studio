@@ -370,8 +370,8 @@ pub(crate) fn label_list(doc: &Doc) -> Option<Vec<Label>> {
         let style = doc.key(d, "S").and_then(|s| s.as_name().ok()).map(<[u8]>::to_vec);
         let prefix = doc.key(d, "P").and_then(read_text).unwrap_or_default();
         let start = (doc.key(d, "St").and_then(num).unwrap_or(1.0) as u32).max(1);
-        for k in *from..end {
-            out[k] = Some((style.clone(), prefix.clone(), start.saturating_add((k - from) as u32)));
+        for (k, label) in out.iter_mut().enumerate().take(end).skip(*from) {
+            *label = Some((style.clone(), prefix.clone(), start.saturating_add((k - from) as u32)));
         }
     }
     Some(out)

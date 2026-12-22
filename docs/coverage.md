@@ -15,7 +15,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 ## The original 85 entries
 
 <!-- totals -->
-85 entries: 58 done, 26 partial, 1 not built.
+85 entries: 62 done, 22 partial, 1 not built.
 
 | No. | Entry | Requirement | Status | What works, and what is missing | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, confirmed by veraPDF | archive_copies_are_complete, sign_check_and_archive |
 | 20 | Rotate PDF | P04 | Done | – | page_operations… |
 | 21 | Page numbers | P08 | Done | Arabic, Roman, Bates, start value | imposition_and_stamps |
-| 22 | Watermark PDF | P08 | Partial | Text only | imposition_and_stamps |
+| 22 | Watermark PDF | P08 | Done | Text and pictures | imposition_and_stamps, picture_watermarks_are_stored_once |
 | 23 | Crop PDF | P06 | Done | By margins or automatically | unusual_boxes_and_user_unit |
 | 24 | Edit PDF | E01–E03 | Partial | See A1 below and the limits page | edit_changes_one_page_of_a_shared_object |
 | 25 | PDF forms | S01 | Partial | Fill, build, export, bulk fill. Four field types can be created | forms_round_trip, form_data_and_copies |
@@ -48,16 +48,16 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 27 | Protect PDF | S03 | Done | AES-256 | protection_round_trip |
 | 28 | Sign PDF | S02 | Partial | Drawn, imported and certificate signatures. No system keychain | signatures_hold_and_changes_show |
 | 29 | Redact PDF | S04 | Done | Picture-based and verified | redaction_removes_every_copy, field_values_are_drawn… |
-| 30 | Compare PDF | P11 | Partial | Words and areas. No overlay or report | comparison_aligns_inserted_pages |
+| 30 | Compare PDF | P11 | Done | Side by side, overlay, tolerance, ignored areas, reports | small_shifts_are_no_difference…, the_comparison_report_keeps_letters, UI flow comparing |
 | 31 | AI summary | C03 | Partial | Quoted key sentences with pages; nothing is written by a model | key_sentences_are_quotes_with_pages |
 | 32 | Translate PDF | C03 | Not built | No model could be obtained | – |
 | 33 | PDF to Markdown | C02 | Done | Headings, lists and tables where recoverable | office_round_trip… |
-| 34 | PDF viewer | P01 | Partial | Tiles, search, facing pages, full screen, bookmarks. No zoom to area | UI flows document, scan |
+| 34 | PDF viewer | P01 | Done | Tiles, search, facing pages, full screen, bookmarks, zoom to area, jump | UI flows document, scan, assembling |
 | 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text; not across pages | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, edit flow |
 | 36 | Replace image in PDF | E03 | Done | And move, resize, turn, stack, copy, delete | a_deleted_picture…, things_move_resize_stack_and_copy |
 | 37 | Find and replace | E02 | Done | Case, whole word, pages, counts of skipped matches | find_and_replace_counts, replacing_reaches_across_lines |
 | 38 | Highlight | E04 | Done | Highlight, underline, squiggle, strike | review_marks |
-| 39 | Comments | E04 | Partial | Notes, text, ink. No replies or status | review_marks |
+| 39 | Comments | E04 | Done | Replies, decisions, filters, exchange | review_marks, replies_and_decisions_follow_their_comment, UI flow reviewing |
 | 40 | Blank PDF | P02 | Done | Plain or squared | every_pdf_tool_runs |
 | 41 | Duplicate pages | P04 | Done | – | page_operations… |
 | 42 | Resize pages | P06 | Done | – | resizing_keeps_cropped_content_out_of_sight |
@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-23 entries: 16 done, 7 partial.
+34 entries: 24 done, 9 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -130,8 +130,19 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | A1.13 | Unsaved changes return after a crash; the original can be compared | Done | Untested | unsaved_changes_survive_a_crash, UI flow recovery | Protected documents are not kept, on purpose |
 | B1 | Scans below typed text are read; words count only when a reader finds them | Done | Untested | a_typed_page_number_does_not_hide_the_scan_below_it, words_of_any_script_count_as_added_only_when_a_reader_finds_them | – |
 | B2 | One catalogue of languages, added from files, checked, tried and removable; engine and English in the installers | Done | Untested | models_are_tried_before_they_are_kept_and_can_be_removed, UI flow languages, scripts/tesseract.mjs, every recognition test run with the bundled engine | – |
-| B3 | Review of uncertain words, languages per page, seven output formats | Partial | Untested | corrected_words_replace_what_the_engine_read, UI flow review | Adding a missed word, word lists, curved pages |
+| B3 | Review of uncertain words, languages per page, seven output formats | Partial | Untested | corrected_words_replace_what_the_engine_read, UI flow review, review.test.ts | Word lists, curved pages |
 | B4 | Every language model tried | Partial | Untested | [recognition.md](recognition.md): 162 load, 160 read a generated paragraph | No text reviewed by a speaker; Persian, Arabic, Thai and small Korean are weak |
+| G1.1 | Zoom to an area, jump to a page or label, fonts of a document | Done | Untested | fonts_are_listed_with_their_pages, UI flow assembling | – |
+| G1.2 | Nested bookmarks, linked contents, named places, layers | Done | Untested | places_labels_and_bookmarks_survive_page_changes, contents_pages_link_to_their_targets, layers_open_as_chosen | – |
+| G1.3 | Links, comments and bookmarks follow page changes | Done | Untested | page_changes_move_places_and_links | – |
+| G1.4 | Split preview and near-blank pages that can be kept | Done | Untested | near_blank_pages_can_be_kept_out_of_a_split, UI flow assembling | – |
+| G1.5 | Print boxes, margins for binding, flipping, scaling | Done | Untested | page_boxes_are_set_and_forgotten | – |
+| G1.6 | Picture watermarks, numbers that continue across files | Done | Untested | picture_watermarks_are_stored_once, pages_comments_and_printing_through_the_whole_application | – |
+| G1.7 | Printing that keeps letters, with layouts and preview | Partial | Untested | printing_keeps_letters_and_lays_out_sheets, UI flow printing | Tried with a stand-in for the printing system, not a real printer. Windows prints pictures |
+| G1.8 | Replies, decisions, filters and exchange of comments | Done | Untested | replies_and_decisions_follow_their_comment, comments_travel_to_another_copy_once, UI flow reviewing | – |
+| G1.9 | Comparing with alignment, tolerance and reports | Done | Untested | pages_without_words_are_matched_by_their_look, small_shifts_are_no_difference_but_numbers_and_dates_are, UI flow comparing | – |
+| G1.10 | Reading structure and its correction | Partial | Untested | a_reading_structure_is_made_and_corrected | Not judged with a screen reader |
+| G1.11 | Dragging pages between tabs, ink and overprint view, fast web view | Not built | Not built | – | Copying pages through Merge works |
 | H1 | Prepare for upload | Partial | Untested | a_phone_photo_becomes_a_picture_that_meets_every_requirement, phone_scans_become_a_searchable_document_below_a_size, many_photos_keep_their_capture_date_and_only_failures_run_again, UI flow prepare | Correcting page corners by hand |
 | H2 | Inspector, typed requests, preview, exceptions, ZIP, collisions | Partial | Untested | UI flows ask, foresee and collide, commands.test.ts | Folder rules don't check requirements |
 | I1.1 | Large tasks wait for memory | Done | Untested | heavy_tasks_count_for_more | – |
@@ -142,17 +153,17 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 
 | ID | Requirement | Status | Still missing |
 | --- | --- | --- | --- |
-| P01 | Read and navigate | Partial | Zoom to area, jump box, font list |
+| P01 | Read and navigate | Done | – |
 | P02 | Create and combine | Done | – |
 | P03 | Interleave | Done | – |
-| P04 | Manage pages | Partial | Dragging between tabs, near-blank page review |
-| P05 | Split | Partial | Preview of boundaries before splitting |
-| P06 | Geometry | Partial | Alternating margins, reset, editing of print boxes |
-| P07 | Print and impose | Partial | Pages print as pictures; no greyscale or annotation switch |
-| P08 | Stamp | Partial | Picture watermarks, numbering that continues across files |
-| P09 | Navigation and review | Partial | Table of contents, layers, renaming and nesting bookmarks |
+| P04 | Manage pages | Partial | Dragging between tabs |
+| P05 | Split | Done | – |
+| P06 | Geometry | Done | – |
+| P07 | Print and impose | Partial | A real printer; letters stay letters only where the system has CUPS |
+| P08 | Stamp | Done | – |
+| P09 | Navigation and review | Done | – |
 | P10 | Inspect and repair | Partial | Fast web view |
-| P11 | Compare | Partial | Overlay slider, tolerance, report |
+| P11 | Compare | Done | – |
 | P12 | Metadata and accessibility | Partial | Correcting tags and alternatives, issue list export |
 | P13 | Preflight | Partial | Inks and overprint |
 | E01 | Inspect before editing | Done | – |

@@ -13,11 +13,20 @@
 - Align, distribute, snap, guides, groups, locks, exact positions, picture cropping, masks and gradients
 - Unsaved changes return after a crash, and the original can be compared at any time
 
+**Reading, pages and review**
+
+- Replies, decisions, filters and exchange of comments with other programs
+- Comparing side by side or laid over each other, with a tolerance, ignored areas and reports
+- Printing that keeps letters as letters, with a preview, several pages on a sheet, booklets and posters
+- Nested bookmarks, linked contents pages, named places, layers, page boxes, margins for binding and picture watermarks
+- Splitting shows its files before anything is written
+- Reading structure can be added to a document and corrected
+
 **Recognising text**
 
 - The installers contain the recognition engine and English. 128 languages and 37 writing systems can be added from files, checked and tried without a connection
 - Scans below typed text are read, and recognised words can be found in every script
-- Uncertain words can be checked before saving. Results can also be JSON, Markdown, a web page or Word
+- Uncertain words can be checked and missed ones added before saving. Results can also be JSON, Markdown, a web page or Word
 
 **Many files and requirements**
 
@@ -27,6 +36,12 @@
 - Command line: folders, `--recursive`, `--zip`, `prepare`, `recognise` and `languages`
 - Large tasks wait until enough memory is free
 - Fixed limits on files, pages and cells were removed. The remaining ones are listed in [docs/limits.md](docs/limits.md)
+
+**Pictures, video and installers**
+
+- Smaller PDFs and pictures at the same limit, and rebuilding of pages where that is chosen
+- Converting, trimming and cropping of video and sound, where FFmpeg is installed
+- Queue with an order that can be changed. Installers with pictures of their own, and a setup window for Linux
 
 **Fixed**
 

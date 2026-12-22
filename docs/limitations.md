@@ -19,13 +19,10 @@
 | Text in scans | Rebuilt text uses the closest of three bundled font families, not the scan's own letters. Turned text and text over a photograph are refused. A scan stored as JPEG is saved once more, at high quality |
 | Letters missing from a font | The same font is looked for in the document and then on this computer, if its licence allows embedding. Otherwise you see a similar one and decide. A PDF often holds only the letters it uses, so this can't be avoided without the original font |
 | Arranging a page | PDF has no groups, locks or guides, so they last while the document is open. Opacity applies to pictures and shapes. Things inside a clipped area can't leave it |
-| Comments | No replies, status or XFDF exchange |
 | Forms | Text, multi-line, checkbox and dropdown fields can be created. Existing radio groups and lists can be filled. No calculations, dates, or XFA |
 | Redaction | The result is pictures only, so text search is lost |
-| Watermarks | Text only |
-| Compare | Words and areas that differ, page by page. No overlay view or report file |
-| Accessibility | Checks and reports. It cannot add tags |
-| Printing | Pages are sent as pictures through the system dialog |
+| Accessibility | A reading structure is made from the layout, so check it before relying on it |
+| Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures |
 | Office files to PDF | No choice of sheets, notes or hidden slides |
 | PDF to Office | Fonts, columns and spacing differ. Complex tables may need work |
 | Background | Replaced by a colour or transparency, not a picture. No brush to correct the edge |

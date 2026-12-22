@@ -308,7 +308,13 @@ function read(t: string, installed: string[], usual: string[]): Part[] {
 
 const verbs =
   'extract|keep|save|take|remove|delete|drop|rotate|turn|compress|shrink|reduce|make|convert|change|export|recogni[sz]e|ocr|resize|scale|limit|cap|merge|join|combine';
-export const noun: Record<Kind, string> = { pdf: 'PDFs', image: 'Pictures', document: 'Documents', file: 'Files' };
+export const noun: Record<Kind, string> = {
+  pdf: 'PDFs',
+  image: 'Pictures',
+  media: 'Video and sound',
+  document: 'Documents',
+  file: 'Files',
+};
 
 /** Everything a request can mean, each with its steps. `usual` are the recognition languages in the settings. */
 export function understand(text: string, installed: string[], usual: string[] = installed): Reading {
