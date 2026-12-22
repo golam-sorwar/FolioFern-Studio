@@ -1790,7 +1790,9 @@ dependencies = [
  "pulldown-cmark",
  "roxmltree",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
+ "unicode-script",
  "zip",
 ]
 
@@ -1883,6 +1885,7 @@ dependencies = [
  "sha2 0.11.3",
  "subsetter",
  "tempfile",
+ "unicode-segmentation",
  "x509-cert",
 ]
 

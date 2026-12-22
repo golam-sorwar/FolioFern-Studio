@@ -17,6 +17,7 @@ pub mod geom;
 pub mod images;
 pub mod impose;
 pub mod inspect;
+pub mod layer;
 pub mod object;
 pub mod outline;
 pub mod pages;
