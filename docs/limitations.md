@@ -5,7 +5,7 @@
 | Requirement | Why | Next step |
 | --- | --- | --- |
 | Translation, written summaries, questions about a document (C03) | Needs a language model of several hundred megabytes. None could be downloaded or licence-checked where this was built | Choose a model and licence, then add it as an optional pack |
-| Scanner and camera capture (C01) | Needs Image Capture and WIA, which exist only on macOS and Windows | Build and test on those systems. Phone photos and scanner files work today |
+| Scanning on Windows, and photographing with a camera (C01) | Needs WIA, which exists only on Windows | Build and test there. Phone photos and scanner files work today |
 | Upscaling and restoring with a model (I03) | No suitable model was available | Enlarging uses a high-quality filter and is described as softer |
 | RAW and PSD files (I01) | Optional in the brief | Evaluate a decoder |
 | Import from a web address (C02) | Left out on purpose: the application makes no connection of its own | Save the page in a browser, then open it here |
@@ -23,8 +23,9 @@
 | Redaction | The result is pictures only, so text search is lost |
 | Accessibility | A reading structure is made from the layout, so check it before relying on it |
 | Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures |
-| Office files to PDF | No choice of sheets, notes or hidden slides |
-| PDF to Office | Fonts, columns and spacing differ. Complex tables may need work |
+| PDF to Office | Spacing differs in the version for writing on. The version that looks the same keeps every line where it was, so its text doesn't reflow. Results were opened in LibreOffice, not in Microsoft Office |
+| Tables from a PDF | Columns can be moved, rows can't. Doubtful cells and totals are named, never corrected |
+| Scanners | Tried with a simulated scanner only. Scanners in the network are not searched for |
 | Background | Replaced by a colour or transparency, not a picture. No brush to correct the edge |
 | Light and colour | No curves |
 | Signatures | Trust and revocation are reported as unknown, because checking needs the internet. No independent time stamp |

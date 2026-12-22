@@ -28,6 +28,15 @@
 - Scans below typed text are read, and recognised words can be found in every script
 - Uncertain words can be checked and missed ones added before saving. Results can also be JSON, Markdown, a web page or Word
 
+**Office files and scanners**
+
+- PDF to Word keeps lists, tables, merged cells and links, or places every line where it was printed
+- Tables can be marked by hand, their columns moved, and doubtful cells and totals are named before an Excel file is made
+- PDF to PowerPoint keeps text, shapes and pictures apart
+- Sheets, cells, repeated rows, notes and hidden slides can be chosen for PDF
+- Saved web pages take along the files you choose
+- Scanning from a device on Linux, with feeder and both sides
+
 **Many files and requirements**
 
 - Prepare for upload: written requirements, checked one by one on the saved file

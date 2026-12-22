@@ -15,7 +15,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 ## The original 85 entries
 
 <!-- totals -->
-85 entries: 62 done, 22 partial, 1 not built.
+85 entries: 64 done, 20 partial, 1 not built.
 
 | No. | Entry | Requirement | Status | What works, and what is missing | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -24,19 +24,19 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 03 | Remove pages | P04 | Done | – | page_operations_keep_geometry_links_and_counts |
 | 04 | Extract pages | P04 | Done | – | page_operations…, removed_pages_leave_no_pictures_behind |
 | 05 | Organise PDF | P04 | Done | Drag, keyboard, rotate, duplicate, insert | UI flow document |
-| 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. No scanner device access | finds_and_straightens_a_sheet, UI flow scan |
+| 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, UI flows scan, device |
 | 07 | Compress PDF | §8 | Done | Lossless and three presets | compression_and_grey |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
 | 11 | Word to PDF | C02 | Done | Needs LibreOffice | office_round_trip_and_reconstruction |
 | 12 | PowerPoint to PDF | C02 | Done | Needs LibreOffice | office_round_trip… |
-| 13 | Excel to PDF | C02 | Partial | Needs LibreOffice. No choice of sheets or ranges | office_round_trip… |
+| 13 | Excel to PDF | C02 | Done | Needs LibreOffice. Sheets, cells, width, repeated rows, direction | print_settings_of_a_workbook_are_followed |
 | 14 | HTML to PDF | C02 | Partial | Saved pages only; no web address | html_is_defused |
 | 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
-| 16 | PDF to Word | C02 | Partial | Editable, approximate layout | office_round_trip… |
+| 16 | PDF to Word | C02 | Partial | Lists, tables, links, or every line where it was printed. Spacing differs | word_files_hold_real_lists_merged_cells_and_links |
 | 17 | PDF to PowerPoint | C02 | Partial | Editable text over a page picture | office_round_trip… |
-| 18 | PDF to Excel | C02 | Partial | Found tables only; no manual table areas | literal_values_survive |
+| 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns moved, cells to check named | tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
 | 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, confirmed by veraPDF | archive_copies_are_complete, sign_check_and_archive |
 | 20 | Rotate PDF | P04 | Done | – | page_operations… |
 | 21 | Page numbers | P08 | Done | Arabic, Roman, Bates, start value | imposition_and_stamps |
@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-34 entries: 24 done, 9 partial, 1 not built.
+40 entries: 26 done, 13 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -132,6 +132,12 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | B2 | One catalogue of languages, added from files, checked, tried and removable; engine and English in the installers | Done | Untested | models_are_tried_before_they_are_kept_and_can_be_removed, UI flow languages, scripts/tesseract.mjs, every recognition test run with the bundled engine | – |
 | B3 | Review of uncertain words, languages per page, seven output formats | Partial | Untested | corrected_words_replace_what_the_engine_read, UI flow review, review.test.ts | Word lists, curved pages |
 | B4 | Every language model tried | Partial | Untested | [recognition.md](recognition.md): 162 load, 160 read a generated paragraph | No text reviewed by a speaker; Persian, Arabic, Thai and small Korean are weak |
+| E1.1 | Sheets, ranges, headings, notes, hidden slides and missing fonts of Office files | Done | Untested | print_settings_of_a_workbook_are_followed, notes_and_hidden_slides_are_printed_on_request | – |
+| E1.2 | PDF to Word, as flowing text or as printed | Partial | Untested | word_files_hold_real_lists_merged_cells_and_links | Not opened in Microsoft Word. Text as printed doesn't reflow |
+| E1.3 | PDF to PowerPoint with text, shapes and pictures apart | Partial | Untested | slides_keep_pictures_shapes_and_text_apart | Not opened in Microsoft PowerPoint |
+| E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, UI flow tables | Row lines can't be moved |
+| E1.5 | Web pages and Markdown with structure; saved pages with chosen files | Done | Untested | web_pages_and_markdown_keep_structure_and_escape_text, only_chosen_files_go_into_a_saved_page, UI flow webpage | Addresses are not fetched, on purpose |
+| E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, UI flow device | No real scanner was tried; Windows has no scanning |
 | G1.1 | Zoom to an area, jump to a page or label, fonts of a document | Done | Untested | fonts_are_listed_with_their_pages, UI flow assembling | – |
 | G1.2 | Nested bookmarks, linked contents, named places, layers | Done | Untested | places_labels_and_bookmarks_survive_page_changes, contents_pages_link_to_their_targets, layers_open_as_chosen | – |
 | G1.3 | Links, comments and bookmarks follow page changes | Done | Untested | page_changes_move_places_and_links | – |

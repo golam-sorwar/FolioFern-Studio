@@ -84,6 +84,6 @@ There are no quotas. Nothing is counted, sold or unlocked, and every copy can do
 | --- | --- | --- | --- |
 | An Office file after unpacking: 2 GB | safety measure | `crates/convert/src/office.rs` `total > 2 << 30` | A small archive can unpack to a huge one |
 | A data file for forms: 64 MB | safety measure | `crates/convert/src/formdata.rs` `const LIMIT: usize = 64 << 20` | About a million rows. Split the file |
-| Digits of a number in Excel: 15 | format limit | `crates/convert/src/ooxml.rs` `digits.len() > 15` | Longer ones stay text, so none is rounded |
+| Digits of a number in Excel: 15 | format limit | `crates/convert/src/values.rs` `whole.len() + part.len() > 15` | Longer ones stay text, so none is rounded |
 | Name of a sheet in Excel: 31 letters | format limit | `crates/convert/src/ooxml.rs` `.take(31)` | Excel refuses more |
 | Sentences compared with each other: 3,000 | safety measure | `crates/convert/src/digest.rs` `const COMPARED: usize = 3000` | Longer documents are compared by an even spread, and the result says so |

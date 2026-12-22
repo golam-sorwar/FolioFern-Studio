@@ -1383,7 +1383,7 @@ const one = async ([name, flow], port) => {
     console.log(`ok   ${name} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}: ${e.message}`, app.errors, 'unanswered:', app.waiting());
+    console.log(`FAIL ${name}: ${e.message}`, app.errors, 'unanswered:', app.waiting(), 'refused:', app.refused);
     if (shots) await app.page.screenshot({ path: join(shots, `failed-${name}.png`) });
   } finally {
     await app.close();

@@ -47,6 +47,7 @@ export async function launch({
     }),
     page = await ctx.newPage(),
     errors = [],
+    refused = [],
     remote = [],
     waiting = new Set();
   page.on('request', (r) => waiting.add(r));
@@ -60,14 +61,18 @@ export async function launch({
   });
   // The page recovers from a stopped worker with a message, which a flow could otherwise pass over.
   page.on('response', async (r) => {
-    if (r.status() === 400 && /workerCrashed|\"internal/.test(await r.text().catch(() => '')))
-      errors.push(`${r.request().postData()} failed`);
+    if (r.status() !== 400) return;
+    const said = await r.text().catch(() => '');
+    refused.push(`${JSON.parse(r.request().postData() ?? '{}').do}: ${said.slice(0, 200)}`);
+    if (/workerCrashed|\"internal/.test(said)) errors.push(`${r.request().postData()} failed`);
   });
   await page.goto(url);
   await page.getByRole('heading', { level: 1 }).waitFor();
   return {
     page,
     errors,
+    /** What the engine said no to, in case a flow stops because of it. */
+    refused,
     remote,
     /** Requests the harness has not answered, to tell a stuck server from a stuck page. */
     waiting: () => [...waiting].map((r) => r.url().replace(url, '')),
