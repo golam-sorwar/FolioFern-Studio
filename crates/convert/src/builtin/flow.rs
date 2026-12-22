@@ -1059,6 +1059,10 @@ impl<'a> Press<'a> {
         if !open {
             // Columns grow where a word would not fit, and the others give way.
             let mut w = t.grid.clone();
+            if let (Some(s), None) = (t.share, t.width) {
+                let k = s * room / known.max(0.01);
+                w.iter_mut().for_each(|w| *w *= k);
+            }
             let lack: f64 = w.iter().zip(&least).map(|(w, l)| (l - w).max(0.0)).sum();
             if lack < 0.01 {
                 return Ok(w);
@@ -1387,13 +1391,16 @@ impl<'a> Press<'a> {
                 let next = columns(s);
                 let kept = (b.columns == next && next.len() == 1).then(|| (std::mem::take(&mut b.notes), b.noted));
                 let taken = b.noted;
+                let after = area.after;
                 self.close(&mut area, &mut b);
                 match kept {
                     Some((n, h)) => (b.notes, b.noted) = (n, h),
                     // Notes of the part above stay at the foot of the page.
                     None => b.floor -= taken,
                 }
-                let low = b.low;
+                // Several columns all start below the distance the text above asked for.
+                let several = next.len() > 1;
+                let low = b.low + if several { after } else { 0.0 };
                 b.columns = next;
                 b.divided = s.divided;
                 b.column = 0;
@@ -1402,9 +1409,8 @@ impl<'a> Press<'a> {
                     self.next_page(&mut area, &mut b)?;
                 } else {
                     let (x, w) = b.columns[0];
-                    let after = area.after;
                     area = Area::new(x, low, w, b.floor - b.noted);
-                    area.after = after;
+                    area.after = if several { 0.0 } else { after };
                     // The paragraph before the break already asked for its distance.
                     area.fresh = low <= b.top && b.pages.last().is_some_and(|p| p.ops.is_empty());
                 }

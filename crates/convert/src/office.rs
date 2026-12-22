@@ -172,8 +172,13 @@ pub fn parts(b: &[u8], kind: &str) -> OfficeParts {
         }
         _ => {}
     }
+    p.missing_fonts = missing(fonts);
+    p
+}
+/// Fonts that are not on this computer, each with the one shown instead.
+pub(crate) fn missing(fonts: Vec<String>) -> Vec<String> {
     let have: std::collections::HashSet<String> = font::families().iter().map(|f| f.to_lowercase()).collect();
-    p.missing_fonts = fonts
+    fonts
         .into_iter()
         .filter(|f| !have.contains(&f.to_lowercase()))
         .map(|f| match font::twin(&f, false, false, "a") {
@@ -185,8 +190,7 @@ pub fn parts(b: &[u8], kind: &str) -> OfficeParts {
             None => f,
         })
         .take(40)
-        .collect();
-    p
+        .collect()
 }
 
 fn convert(b: &[u8], kind: &str, to: &str) -> Result<Vec<u8>> {
@@ -280,6 +284,11 @@ pub fn built_in(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec
         return Err(FfError::unsupported(format!(
             "the old .{kind} format; save the file as .{kind}x first"
         )));
+    }
+    if kind == "odp" {
+        return Err(FfError::unsupported(
+            "OpenDocument presentations; save the file as .pptx first",
+        ));
     }
     if !builtin::reads(kind) {
         return Err(FfError::unsupported("this file type"));

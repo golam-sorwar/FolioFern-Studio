@@ -3,8 +3,8 @@ use super::{
     css::{colour, declarations, length, split, Sheet, Tree},
     docx::gap,
     flow::{numbered, At, Block, Cell, Float, From, Row, Section, Story, Table, Wrap},
-    ink::{Caps, Fill, Ink, Look, Op, Rgb, Rule, Target},
-    lines::{Align, Edge, Inline, Para, Piece, Spacing, Stop, Tab},
+    ink::{dark, Caps, Fill, Ink, Look, Op, Rgb, Rule, Target},
+    lines::{Align, Edge, Inline, Number, Para, Piece, Spacing, Stop, Tab},
 };
 use ff_core::{FfError, Result};
 use std::{collections::HashMap, rc::Rc};
@@ -30,7 +30,7 @@ textarea{white-space:pre-wrap} small{font-size:.83em} big{font-size:1.17em}
 sub{vertical-align:sub;font-size:.75em} sup{vertical-align:super;font-size:.75em}
 mark{background-color:#ff0;color:#000} center{text-align:-center} th{text-align:center} caption{text-align:center}
 a[href]{color:#0000ee;text-decoration:underline}
-hr{border-top:1px solid #808080;margin-top:.5em;margin-bottom:.5em} fieldset{border:1px solid #c0c0c0;padding:.4em .75em}
+x-p{display:block} hr{border-top:1px solid #808080;margin-top:.5em;margin-bottom:.5em} fieldset{border:1px solid #c0c0c0;padding:.4em .75em}
 ";
 const NODES: usize = 1_000_000;
 const DEEP: usize = 120;
@@ -150,9 +150,9 @@ impl Dom {
                 rest = rest[i..].split_once('>').map_or("", |r| r.1);
                 continue;
             }
-            const VOID: [&str; 14] = [
+            const VOID: [&str; 20] = [
                 "br", "hr", "img", "input", "meta", "link", "col", "area", "base", "embed", "param", "source", "track",
-                "wbr",
+                "wbr", "x-tab", "x-s", "x-page", "x-pages", "x-note", "x-ref",
             ];
             if !VOID.contains(&tag.as_str()) && depth < DEEP {
                 open.push(n);
@@ -416,12 +416,17 @@ struct Style {
     place: Align,
     indent: f64,
     line: Option<(f64, bool)>,
+    /// Height of lines as a multiple of the usual one.
+    times: Option<f64>,
     pre: bool,
     nowrap: bool,
     upper: u8,
     mark: Rc<str>,
     hidden: bool,
     names: Rc<HashMap<String, String>>,
+    /// The colour behind the text, and whether the letters stand out against it by themselves.
+    ground: Option<Rgb>,
+    auto: bool,
     // From here on for the element alone.
     show: Show,
     margin: [Len; 4],
@@ -445,6 +450,12 @@ struct Style {
     down: bool,
     spread: bool,
     grow: bool,
+    /// Tab stops and the distance between the usual ones, for formats that have them.
+    tabs: Rc<Vec<Tab>>,
+    tab: f64,
+    /// Its name, if there is no room between paragraphs of the same style.
+    like: Rc<str>,
+    turn: i32,
 }
 impl Style {
     fn first() -> Self {
@@ -457,12 +468,15 @@ impl Style {
             place: Align::Start,
             indent: 0.0,
             line: None,
+            times: None,
             pre: false,
             nowrap: false,
             upper: 0,
             mark: "disc".into(),
             hidden: false,
             names: Rc::default(),
+            ground: None,
+            auto: false,
             show: Show::Inline,
             margin: [Len::Pt(0.0); 4],
             pad: [Len::Pt(0.0); 4],
@@ -485,6 +499,10 @@ impl Style {
             down: false,
             spread: false,
             grow: false,
+            tabs: Rc::default(),
+            tab: 36.0,
+            like: "".into(),
+            turn: 0,
         }
     }
     fn inside(&self) -> Self {
@@ -492,10 +510,13 @@ impl Style {
             look: self.look.clone(),
             mark: self.mark.clone(),
             names: self.names.clone(),
+            ground: self.ground,
+            auto: self.auto,
             align: self.align,
             place: self.place,
             indent: self.indent,
             line: self.line,
+            times: self.times,
             pre: self.pre,
             nowrap: self.nowrap,
             upper: self.upper,
@@ -535,7 +556,7 @@ struct Reader<'a> {
     fonts: HashMap<String, Rc<str>>,
     /// Waits for the next line of text: places, floating pictures and the sign of a list item.
     waiting: Vec<Piece>,
-    sign: Option<(String, Look)>,
+    sign: Option<(String, Look, bool)>,
     new_page: bool,
     line: Vec<Piece>,
     space: bool,
@@ -553,8 +574,6 @@ pub fn read(src: &str, paper: Option<[f64; 3]>, ink: &mut Ink) -> Result<Story> 
             own.add(&dom.inside(n), wide);
         }
     }
-    let mut browser = Sheet::default();
-    browser.add(BROWSER, wide);
     let mut section = Section {
         w: 595.28,
         h: 841.89,
@@ -566,56 +585,21 @@ pub fn read(src: &str, paper: Option<[f64; 3]>, ink: &mut Ink) -> Result<Story> 
         None => ask(&own.page, &mut section),
     }
     let room = section.w - section.margin[1] - section.margin[3];
-    let mut me = Reader {
-        tall: section.h - section.margin[0] - section.margin[2],
-        dom: &dom,
-        ink,
-        browser,
-        own,
-        fonts: HashMap::new(),
-        waiting: vec![],
-        sign: None,
-        new_page: false,
-        line: vec![],
-        space: true,
-    };
-    let spot = Spot {
-        left: 0.0,
-        right: 0.0,
-        room: Some(room),
-        boxes: 0,
-    };
-    let mut out = vec![];
-    // The colour behind the page belongs to the page itself, whose margins are those of the paper.
-    let mut base = Style::first();
-    let mut from = 0;
-    for tag in ["html", "body"] {
-        if let Some(n) = dom.0[from].kids.iter().copied().find(|k| dom.tag(*k) == tag) {
-            let st = me.style(n, &base);
-            section.back = st.back.map(|b| over(b, [255; 3])).or(section.back);
-            base = st;
-            from = n;
-        }
-    }
-    let start = if dom.tag(from) == "body" { from } else { 0 };
-    let kids = dom.0[start].kids.clone();
-    base.back = None;
-    me.kids(&kids, &base, spot, &mut out)?;
-    me.flush(&base, spot, &mut out);
-    if !me.waiting.is_empty() || out.is_empty() {
-        let pieces = std::mem::take(&mut me.waiting);
-        out.push(Block::Para(Rc::new(Para {
-            pieces,
-            ..Default::default()
-        })));
-    }
-    section.back = section.back.filter(|b| *b != [255; 3]);
-    section.blocks = out;
+    let tall = section.h - section.margin[0] - section.margin[2];
+    let (blocks, back) = Reader::new(&dom, own, tall, ink).all(room)?;
+    section.back = back.filter(|b| *b != [255; 3]);
+    section.blocks = blocks;
     Ok(Story {
         sections: vec![section],
         collapse: true,
         ..Default::default()
     })
+}
+/// Text of another format, written as HTML with a few tags of its own, in a room of a known size.
+pub fn blocks(src: &str, room: f64, tall: f64, ink: &mut Ink) -> Result<Vec<Block>> {
+    let dom = Dom::read(src)?;
+    let r = Reader::new(&dom, Sheet::default(), tall.max(40.0), ink).all(room.max(20.0))?;
+    Ok(r.0)
 }
 fn ask(page: &[(String, String)], s: &mut Section) {
     for (k, v) in page {
@@ -690,7 +674,59 @@ fn thickness(v: &str, em: f64) -> Option<f64> {
     }
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(dom: &'a Dom, own: Sheet, tall: f64, ink: &'a mut Ink) -> Self {
+        let mut browser = Sheet::default();
+        browser.add(BROWSER, 640.0);
+        Self {
+            dom,
+            ink,
+            browser,
+            own,
+            tall,
+            fonts: HashMap::new(),
+            waiting: vec![],
+            sign: None,
+            new_page: false,
+            line: vec![],
+            space: true,
+        }
+    }
+    /// The whole page, and the colour behind it.
+    fn all(mut self, room: f64) -> Result<(Vec<Block>, Option<Rgb>)> {
+        let dom = self.dom;
+        let spot = Spot {
+            left: 0.0,
+            right: 0.0,
+            room: Some(room),
+            boxes: 0,
+        };
+        let mut out = vec![];
+        let mut back = None;
+        // The colour behind the page belongs to the page itself, whose margins are those of the paper.
+        let mut base = Style::first();
+        let mut from = 0;
+        for tag in ["html", "body"] {
+            if let Some(n) = dom.0[from].kids.iter().copied().find(|k| dom.tag(*k) == tag) {
+                let st = self.style(n, &base);
+                back = st.back.map(|b| over(b, [255; 3])).or(back);
+                base = st;
+                from = n;
+            }
+        }
+        let start = if dom.tag(from) == "body" { from } else { 0 };
+        base.back = None;
+        self.kids(&dom.0[start].kids, &base, spot, &mut out)?;
+        self.flush(&base, spot, &mut out);
+        if !self.waiting.is_empty() || out.is_empty() {
+            let pieces = std::mem::take(&mut self.waiting);
+            out.push(Block::Para(Rc::new(Para {
+                pieces,
+                ..Default::default()
+            })));
+        }
+        Ok((out, back))
+    }
     fn style(&mut self, n: usize, up: &Style) -> Style {
         let mut s = up.inside();
         let d = self.dom;
@@ -755,6 +791,10 @@ impl Reader<'_> {
             if !matches!(k.as_str(), "font-size" | "font") && !k.starts_with("--") {
                 self.set(&mut s, up, k, v);
             }
+        }
+        s.ground = s.back.map(|b| over(b, [255; 3])).or(s.ground);
+        if s.auto {
+            s.look.colour = if s.ground.is_some_and(dark) { [255; 3] } else { [0; 3] };
         }
         if let Some(v) = d.attr(n, "dir") {
             s.look.rtl = v.eq_ignore_ascii_case("rtl");
@@ -1085,6 +1125,27 @@ impl Reader<'_> {
                 s.keep = low == "avoid";
             }
             "page-break-inside" | "break-inside" => s.whole = low.starts_with("avoid"),
+            "-times" => s.times = v.parse().ok(),
+            "-auto" => s.auto = low == "true",
+            "-like" => s.like = v.into(),
+            "-turn" => s.turn = v.parse().unwrap_or(0),
+            "-tab" => s.tab = length(v, em, REM).unwrap_or(s.tab),
+            "-tabs" => {
+                let read = |t: &str| {
+                    let mut p = t.split('|');
+                    Some(Tab {
+                        at: length(p.next()?, em, REM)?,
+                        stop: match p.next()? {
+                            "right" => Stop::Right,
+                            "center" => Stop::Centre,
+                            "char" => Stop::Decimal,
+                            _ => Stop::Left,
+                        },
+                        leader: p.next().and_then(|l| l.chars().next()),
+                    })
+                };
+                s.tabs = Rc::new(v.split(',').filter_map(read).take(200).collect());
+            }
             "gap" | "grid-gap" | "column-gap" => {
                 s.gap = low
                     .split_whitespace()
@@ -1172,7 +1233,7 @@ impl Reader<'_> {
         if let Some(i) = name.filter(|i| i.len() < 500) {
             self.waiting.push(Piece::Place(format!("#{i}")));
         }
-        if let Some(h) = d.attr(n, "href").filter(|_| tag == "a") {
+        if let Some(h) = d.attr(n, "href").filter(|_| matches!(tag, "a" | "x-a")) {
             let h = h.trim();
             st.look.link = Some(Rc::new(match h.strip_prefix('#') {
                 Some(_) => Target::Place(h.to_owned()),
@@ -1217,6 +1278,42 @@ impl Reader<'_> {
                 if let Some(k) = first {
                     self.words(&d.inside(*k), &st);
                 }
+                return Ok(());
+            }
+            "x-tab" => {
+                self.line.push(Piece::Tab(Rc::new(up.look.clone())));
+                self.space = false;
+                return Ok(());
+            }
+            "x-s" => {
+                let n = d.number(n, "n").unwrap_or(1).min(1000);
+                self.line.push(Piece::Text(" ".repeat(n), Rc::new(up.look.clone())));
+                self.space = false;
+                return Ok(());
+            }
+            "x-page" | "x-pages" => {
+                let what = if tag == "x-page" { Number::Page } else { Number::Pages };
+                self.line.push(Piece::Number(what, Rc::new(up.look.clone())));
+                self.space = false;
+                return Ok(());
+            }
+            "x-ref" => {
+                let what = Number::PageOf(
+                    format!("#{}", d.attr(n, "to").unwrap_or("")),
+                    d.attr(n, "was").unwrap_or("").to_owned(),
+                );
+                self.line.push(Piece::Number(what, Rc::new(up.look.clone())));
+                self.space = false;
+                return Ok(());
+            }
+            "x-note" => {
+                let label = d.attr(n, "label").unwrap_or("").to_owned();
+                let mut look = up.look.clone();
+                look.rise += look.size * 0.33;
+                look.size *= 0.6;
+                let count = d.number(n, "n").unwrap_or(0);
+                self.line.push(Piece::Note(count, label, Rc::new(look)));
+                self.space = false;
                 return Ok(());
             }
             "svg" | "canvas" => {
@@ -1316,12 +1413,27 @@ impl Reader<'_> {
         if line.is_empty() {
             return;
         }
-        if matches!(line.last(), Some(Piece::Break(_))) && line.len() > 1 {
+        if matches!(line.last(), Some(Piece::Break(_))) {
             line.pop();
         }
         let mut p = self.para(st, at);
         p.first += st.indent;
-        if let Some((sign, look)) = self.sign.take() {
+        if let Some((sign, look, true)) = &self.sign {
+            // The format says where the text begins.
+            let look = Rc::new(look.clone());
+            p.pieces.push(Piece::Text(sign.clone(), look.clone()));
+            if p.first < 0.0 {
+                let at = p.left;
+                p.tabs.push(Tab {
+                    at,
+                    stop: Stop::Left,
+                    leader: None,
+                });
+            }
+            p.pieces.push(Piece::Tab(look));
+            self.sign = None;
+        }
+        if let Some((sign, look, _)) = self.sign.take() {
             let w = self.ink.width(&sign, &look).unwrap_or(10.0) + look.size * 0.4;
             p.first = -w;
             p.tabs = vec![Tab {
@@ -1338,6 +1450,7 @@ impl Reader<'_> {
     }
     fn para(&mut self, st: &Style, at: Spot) -> Para {
         let line = match st.line {
+            None if st.times.is_some() => Spacing::Times(st.times.unwrap_or(1.0).clamp(0.1, 20.0)),
             Some((n, true)) => Spacing::AtLeast(n * st.look.size),
             Some((n, false)) => Spacing::AtLeast(n),
             None => Spacing::Times(1.0),
@@ -1355,6 +1468,10 @@ impl Reader<'_> {
                 ..st.look.clone()
             }),
             single: st.nowrap,
+            contextual: !st.like.is_empty(),
+            style: st.like.clone(),
+            tabs: (*st.tabs).clone(),
+            tab: st.tab.max(1.0),
             ..Default::default()
         }
     }
@@ -1495,7 +1612,9 @@ impl Reader<'_> {
             return Ok(());
         }
         if st.show == Show::Item {
-            self.sign = self.item(n, &st);
+            self.sign = self.item(n, &st).map(|s| (s.0, s.1, false));
+        } else if let Some(m) = d.attr(n, "mark").filter(|_| tag == "x-p") {
+            self.sign = Some((m.to_owned(), plain(&st.look), true));
         }
         let same = st.back.map(|b| over(b, [255; 3])) == up.back.map(|b| over(b, [255; 3]));
         let boxed = (st.framed() || !same) && at.boxes < BOXES;
@@ -1523,6 +1642,7 @@ impl Reader<'_> {
         }
         let heading = tag
             .strip_prefix('h')
+            .or(d.attr(n, "level").filter(|_| tag == "x-p"))
             .and_then(|l| l.parse::<usize>().ok())
             .filter(|l| (1..=6).contains(l));
         let last = inner.len().saturating_sub(1);
@@ -1938,7 +2058,7 @@ impl Reader<'_> {
                     edges,
                     back: s.back.or(r.back).or(st.back).map(|b| Fill::Flat(b.0, b.1)),
                     valign: s.valign.or(r.valign).unwrap_or(0.5),
-                    turn: 0,
+                    turn: s.turn,
                 });
             }
             // Rows of a few lines stay in one piece.

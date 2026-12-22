@@ -464,12 +464,178 @@ fn odd_web_pages_end_in_a_page() {
     }
 }
 
+const ODF: &str = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:number=\"urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0\"";
+/// An OpenDocument file with its own styles, body and page styles.
+fn open_document(kind: &str, own: &str, body: &str, pages: &str) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(vec![]);
+    let red = image::RgbImage::from_pixel(80, 40, image::Rgb([200, 30, 30]));
+    red.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let content = format!("<office:document-content {ODF}><office:automatic-styles>{own}</office:automatic-styles><office:body><office:{kind}>{body}</office:{kind}></office:body></office:document-content>");
+    let styles = format!("<office:document-styles {ODF}><office:automatic-styles><style:page-layout style:name=\"L\"><style:page-layout-properties fo:page-width=\"21cm\" fo:page-height=\"14.8cm\" fo:margin=\"2cm\"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name=\"Standard\" style:page-layout-name=\"L\">{pages}</style:master-page></office:master-styles></office:document-styles>");
+    package(&[
+        (
+            "mimetype".into(),
+            format!("application/vnd.oasis.opendocument.{kind}").into_bytes(),
+        ),
+        ("content.xml".into(), content.into_bytes()),
+        ("styles.xml".into(), styles.into_bytes()),
+        ("Pictures/p.png".into(), png.into_inner()),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn an_open_document_text_keeps_styles_lists_tables_and_notes() {
+    let own = "<style:style style:name=\"A\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"end\" fo:break-before=\"page\"/><style:text-properties fo:font-size=\"20pt\"/></style:style>\
+        <style:style style:name=\"B\" style:family=\"text\"><style:text-properties fo:font-weight=\"bold\" fo:color=\"#0000ff\"/></style:style>\
+        <style:style style:name=\"C\" style:family=\"table-cell\"><style:table-cell-properties fo:background-color=\"#203040\" fo:padding=\"0.1cm\"/></style:style>\
+        <style:style style:name=\"K\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"5cm\"/></style:style>\
+        <text:list-style style:name=\"N\"><text:list-level-style-number text:level=\"1\" style:num-format=\"a\" style:num-suffix=\")\"><style:list-level-properties><style:list-level-label-alignment fo:text-indent=\"-0.5cm\" fo:margin-left=\"1cm\"/></style:list-level-properties></text:list-level-style-number></text:list-style>";
+    let body = "<text:h text:outline-level=\"1\">Heading</text:h><text:p>Plain <text:span text:style-name=\"B\">bold</text:span><text:s text:c=\"3\"/>text<text:note text:note-class=\"footnote\"><text:note-citation>1</text:note-citation><text:note-body><text:p>Below here</text:p></text:note-body></text:note> <text:a xlink:href=\"https://example.org/o\">site</text:a><text:tab/>tabbed</text:p>\
+        <text:list text:style-name=\"N\"><text:list-item><text:p>first</text:p></text:list-item><text:list-item><text:p>second</text:p></text:list-item></text:list>\
+        <table:table><table:table-column table:style-name=\"K\" table:number-columns-repeated=\"2\"/><table:table-row><table:table-cell table:style-name=\"C\" table:number-columns-spanned=\"2\"><text:p>wide</text:p></table:table-cell><table:covered-table-cell/></table:table-row><table:table-row><table:table-cell><text:p>x1</text:p></table:table-cell><table:table-cell><text:p>x2</text:p></table:table-cell></table:table-row></table:table>\
+        <text:p><draw:frame text:anchor-type=\"as-char\" svg:width=\"3cm\" svg:height=\"1.5cm\"><draw:image xlink:href=\"Pictures/p.png\"/></draw:frame></text:p><text:p text:style-name=\"A\">Next</text:p>";
+    let head = "<style:header><text:p>Top <text:page-number/>/<text:page-count/></text:p></style:header>";
+    let r = Pages::new(&open_document("text", own, body, head), "odt", &Default::default());
+    assert_eq!(r.words.len(), 2);
+    near(r.sizes[0].0, 595.3, 1.0);
+    near(r.sizes[0].1, 419.5, 1.0);
+    let t = r.text(0);
+    for w in [
+        "Top 1/2",
+        "Heading",
+        "a) first",
+        "b) second",
+        "wide",
+        "tabbed",
+        "Below here",
+    ] {
+        assert!(t.contains(w), "{w}: {t}");
+    }
+    near(r.word(0, "first").area.x, 56.7 + 28.3, 1.0);
+    // A table without a width of its own is as wide as the text.
+    near(r.word(0, "x2").area.x - r.word(0, "x1").area.x, 240.9, 1.0);
+    let w = r.word(0, "wide").area;
+    assert_eq!(
+        r.colour(0, 300.0, w.y + 3.0),
+        [0x20, 0x30, 0x40],
+        "the wide cell covers both columns"
+    );
+    let x = r.word(0, "x1").area;
+    assert_eq!(r.colour(0, 80.0, x.y + 30.0), [200, 30, 30]);
+    let n = r.word(1, "Next").area;
+    near(n.x + n.w, 538.6, 1.5);
+    assert!(n.h > 12.0);
+    assert_eq!(r.links(), ["https://example.org/o"]);
+}
+
+#[test]
+fn an_open_document_workbook_shows_its_cells_as_they_were_stored() {
+    let own = "<style:style style:name=\"K\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"3cm\"/></style:style>\
+        <style:style style:name=\"H\" style:family=\"table\"><style:table-properties table:display=\"false\"/></style:style>\
+        <number:number-style style:name=\"R\"><style:text-properties fo:color=\"#ff0000\"/><style:map style:condition=\"value()&gt;=0\" style:apply-style-name=\"R0\"/></number:number-style><number:number-style style:name=\"R0\"/>\
+        <style:style style:name=\"C\" style:family=\"table-cell\" style:data-style-name=\"R\"><style:table-cell-properties fo:background-color=\"#aabbcc\"/></style:style>";
+    let body = "<table:table table:name=\"One\"><table:table-column table:style-name=\"K\" table:number-columns-repeated=\"3\"/>\
+        <table:table-row><table:table-cell table:style-name=\"C\" office:value-type=\"float\" office:value=\"-5\"><text:p>(5,00)</text:p></table:table-cell><table:table-cell table:number-columns-repeated=\"2\" office:value-type=\"string\"><text:p>twice</text:p></table:table-cell></table:table-row>\
+        <table:table-row table:number-rows-repeated=\"1048000\"><table:table-cell table:number-columns-repeated=\"16384\"/></table:table-row></table:table>\
+        <table:table table:name=\"Two\" table:style-name=\"H\"><table:table-row><table:table-cell><text:p>secret</text:p></table:table-cell></table:table-row></table:table>";
+    let b = open_document(
+        "spreadsheet",
+        own,
+        body,
+        "<style:header><text:p><text:sheet-name/> &amp; <text:page-number/></text:p></style:header>",
+    );
+    let r = Pages::new(&b, "ods", &Default::default());
+    assert_eq!(r.words.len(), 1);
+    let t = r.text(0);
+    assert_eq!(t.matches("twice").count(), 2, "{t}");
+    assert!(
+        t.contains("(5,00)") && t.contains("One & 1") && !t.contains("secret"),
+        "{t}"
+    );
+    let n = r.word(0, "(5,00)").area;
+    near(n.x + n.w, 56.7 + 85.0, 4.0);
+    assert_eq!(r.colour(0, 60.0, n.y + 4.0), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(r.note("sheets-hidden"), Some("Two"));
+}
+
+#[test]
+fn rich_text_keeps_looks_tables_fields_and_letters_of_old_alphabets() {
+    let t = r#"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset204 Arial;}}{\colortbl;\red32\green48\blue64;}{\*\generator Any program;}{\info{\author Somebody}}
+\paperw11906\paperh8391\margl1134\margr1134\margt1134\margb1134{\header\pard Top {\field{\*\fldinst PAGE}{\fldrslt 9}}/{\field{\*\fldinst NUMPAGES}{\fldrslt 9}}\par}
+\pard\fs24 Caf\'e9 {\b bold} \u8364? {\f1 \'cf\'f0} {\v unseen}{\field{\*\fldinst HYPERLINK "https://example.org/r"}{\fldrslt site}}{\super\chftn}{\footnote\pard {\super\chftn} Below here\par}\par
+\pard\li720\fi-360{\listtext 1.\tab}first\par
+\trowd\trgaph100\cellx2835\clcbpat1\cellx5670\pard\intbl x1\cell x2\cell\row
+\trowd\trgaph100\clmgf\cellx2835\clmrg\cellx5670\pard\intbl joined\cell\cell\row
+\pard\qr\page Next\par}"#;
+    let r = Pages::new(t.as_bytes(), "rtf", &Default::default());
+    assert_eq!(r.words.len(), 2);
+    near(r.sizes[0].1, 419.5, 1.0);
+    let t = r.text(0);
+    for w in [
+        "Top 1/2",
+        "Café bold € Пр site",
+        "1. first",
+        "x1 x2",
+        "joined",
+        "Below here",
+    ] {
+        assert!(t.contains(w), "{w}: {t}");
+    }
+    for w in ["unseen", "Any program", "Somebody", "PAGE", "Arial"] {
+        assert!(!t.contains(w), "{w}: {t}");
+    }
+    near(r.word(0, "first").area.x, 56.7 + 36.0, 1.0);
+    let x = r.word(0, "x2").area;
+    near(x.x, 56.7 + 141.75 + 5.0, 1.5);
+    assert_eq!(r.colour(0, x.x + 60.0, x.y + 4.0), [32, 48, 64]);
+    let n = r.word(1, "Next").area;
+    near(n.x + n.w, 538.6, 1.5);
+    assert_eq!(r.links(), ["https://example.org/r"]);
+}
+
+#[test]
+fn damaged_open_documents_and_rich_text_end_in_an_error_or_a_page() {
+    let loops = "<style:style style:name=\"A\" style:family=\"paragraph\" style:parent-style-name=\"A\"/>";
+    let body = "<text:p text:style-name=\"A\">Loop</text:p>";
+    let r = Pages::new(&open_document("text", loops, body, ""), "odt", &Default::default());
+    assert_eq!(r.text(0), "Loop");
+    let away = "<text:p><draw:frame svg:width=\"3cm\" svg:height=\"1cm\"><draw:image xlink:href=\"https://example.org/p.png\"/></draw:frame></text:p>";
+    let r = Pages::new(&open_document("text", "", away, ""), "odt", &Default::default());
+    assert!(r.note("office-left-out").unwrap().contains("pictures"));
+    let deep = "<text:section>".repeat(150) + "<text:p>x</text:p>" + &"</text:section>".repeat(150);
+    let _ = office::built_in(&open_document("text", "", &deep, ""), "odt", &Default::default());
+    let huge = "<table:table><table:table-row table:number-rows-repeated=\"9999999\"><table:table-cell table:number-columns-repeated=\"99999\"><text:p>x</text:p></table:table-cell></table:table-row></table:table>";
+    let _ = office::built_in(&open_document("spreadsheet", "", huge, ""), "ods", &Default::default());
+    for k in ["odt", "ods"] {
+        assert!(office::built_in(b"PK\x03\x04nothing", k, &Default::default()).is_err());
+    }
+    assert!(office::built_in(b"no", "rtf", &Default::default()).is_err());
+    let good = r"{\rtf1{\fonttbl{\f0 Arial;}}\pard a\'e9\u8364?{\footnote b\par}{\header c}\trowd\cellx900\intbl d\cell\row{\pict\pngblip 8950}{\field{\*\fldinst PAGE}{\fldrslt 1}}\sect\cols3 e\par}";
+    let mut seed = 11u32;
+    let mut next = |n: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 8) as usize % n
+    };
+    for _ in 0..300 {
+        let mut t = good.as_bytes().to_vec();
+        for _ in 0..3 {
+            let i = next(t.len());
+            t[i] = br"0159{}\-' ab"[next(12)];
+        }
+        let _ = office::built_in(&t, "rtf", &Default::default());
+        let _ = office::built_in(&good.as_bytes()[..next(good.len())], "rtf", &Default::default());
+    }
+    let open = "{\\rtf1".to_owned() + &"{".repeat(100_000);
+    let _ = office::built_in(open.as_bytes(), "rtf", &Default::default());
+}
+
 #[test]
 fn files_name_no_program_and_old_formats_say_what_to_do() {
     let r = Pages::new(&word(&p("Text"), &[]), "docx", &Default::default());
     let raw = String::from_utf8_lossy(&r.pdf);
     assert!(!raw.contains("/Producer") && !raw.contains("/Creator") && !raw.contains("/Author"));
-    for (kind, new) in [("doc", ".docx"), ("xls", ".xlsx"), ("ppt", ".pptx")] {
+    for (kind, new) in [("doc", ".docx"), ("xls", ".xlsx"), ("ppt", ".pptx"), ("odp", ".pptx")] {
         match office::built_in(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", kind, &Default::default()) {
             Err(FfError::UnsupportedFormat { what }) => assert!(what.contains(new), "{what}"),
             e => panic!("{kind}: {e:?}"),

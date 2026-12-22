@@ -10,8 +10,11 @@ pub mod html;
 pub mod ink;
 pub mod lines;
 pub mod numbers;
+pub mod ods;
+pub mod odt;
 pub mod pack;
 pub mod pptx;
+pub mod rtf;
 pub mod shapes;
 pub mod sheet;
 pub mod symbols;
@@ -22,7 +25,7 @@ use ff_pdf::Doc;
 
 /// Whether a format can be read here. The old binary ones can't.
 pub fn reads(kind: &str) -> bool {
-    matches!(kind, "docx" | "xlsx" | "csv" | "pptx")
+    matches!(kind, "docx" | "xlsx" | "csv" | "pptx" | "odt" | "ods" | "rtf")
 }
 /// Lays out a web page that was made harmless. `paper` is width, height and margin.
 pub fn page(src: &str, paper: Option<[f64; 3]>) -> Result<(Doc, Vec<Warning>)> {
@@ -39,8 +42,20 @@ pub fn to_pdf(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Doc, Vec<Warni
             let story = docx::read(b, &mut ink)?;
             flow::Press::story(&mut ink, &story)?
         }
+        "rtf" => {
+            let story = rtf::read(b, &mut ink)?;
+            flow::Press::story(&mut ink, &story)?
+        }
+        "odt" => {
+            let story = odt::read(b, &mut ink)?;
+            flow::Press::story(&mut ink, &story)?
+        }
         "xlsx" => {
             let sheets = xlsx::read(b, &mut ink)?;
+            sheet::print(&mut ink, &sheets)?
+        }
+        "ods" => {
+            let sheets = ods::read(b, &mut ink)?;
             sheet::print(&mut ink, &sheets)?
         }
         "csv" => {

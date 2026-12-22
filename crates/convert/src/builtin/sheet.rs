@@ -206,19 +206,13 @@ impl Sheet {
             self.lefts.push(self.lefts[c] + self.col(c));
         }
         let mut high: BTreeMap<usize, f64> = BTreeMap::new();
-        let joined: std::collections::HashSet<(usize, usize)> = self.merged.iter().map(|m| (m[0], m[1])).collect();
+        let joined: std::collections::HashMap<(usize, usize), Area> =
+            self.merged.iter().rev().map(|m| ((m[0], m[1]), *m)).collect();
         for (at, c) in &self.cells {
-            if self.rows.contains_key(&at.0)
-                || !c.words()
-                || joined.contains(at) && !self.merged.iter().any(|m| m[0] == at.0 && m[1] == at.1 && m[2] == m[0])
-            {
+            if self.rows.contains_key(&at.0) || !c.words() || joined.get(at).is_some_and(|m| m[2] != m[0]) {
                 continue;
             }
-            let span = self
-                .merged
-                .iter()
-                .find(|m| joined.contains(at) && (m[0], m[1]) == *at)
-                .map_or(at.1, |m| m[3]);
+            let span = joined.get(at).map_or(at.1, |m| m[3]);
             let w = (self.left(span + 1) - self.left(at.1) - 2.0 * PAD - c.format.indent).max(4.0);
             let block = [Block::Para(Rc::new(c.para(Align::Start, !c.format.wrap)))];
             let mut press = Press::new(ink);

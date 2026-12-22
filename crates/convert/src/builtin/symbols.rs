@@ -117,6 +117,15 @@ pub fn is_symbolic(font: &str) -> bool {
     let f = font.to_ascii_lowercase();
     f == "symbol" || f.starts_with("wingdings") || f == "webdings"
 }
+/// The sign of a list, whose font may be an ordinary one.
+pub fn sign(font: &str, text: &str) -> String {
+    let own = |c: char| matches!(c as u32, 0xF020..=0xF0FF);
+    if is_symbolic(font) {
+        plain(font, text)
+    } else {
+        text.chars().map(|c| if own(c) { '•' } else { c }).collect()
+    }
+}
 /// Text set in a symbol font, as ordinary characters.
 pub fn plain(font: &str, text: &str) -> String {
     let f = font.to_ascii_lowercase();
