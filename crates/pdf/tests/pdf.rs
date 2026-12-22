@@ -428,3 +428,20 @@ fn damaged_and_hostile_files() {
     d.d.save_to(&mut out).unwrap();
     assert!(Doc::open(&out, None).is_ok_and(|d| d.page_ids().is_empty()));
 }
+
+/// A page kept on its own must not carry pictures that only other pages showed.
+#[test]
+fn removed_pages_leave_no_pictures_behind() {
+    let mut d = Doc::blank();
+    let ids: Vec<_> = (0..2).map(|_| pages::blank_page(&mut d, 200.0, 200.0, None).unwrap()).collect();
+    d.set_pages(&ids).unwrap();
+    let mut x = lopdf::Dictionary::new();
+    for (k, v) in [("Type", name("XObject")), ("Subtype", name("Image")), ("ColorSpace", name("DeviceGray")), ("Width", 30.into()), ("Height", 30.into()), ("BitsPerComponent", 8.into())] { x.set(k, v); }
+    let img = d.add_stream(x, (0..900u32).map(|i| (i * 7919 >> 3) as u8).collect());
+    let shared = lopdf::Dictionary::from_iter([("XObject", lopdf::Object::Dictionary(lopdf::Dictionary::from_iter([("Im0", lopdf::Object::Reference(img))])))]);
+    for i in &ids { d.dict_mut(*i).unwrap().set("Resources", shared.clone()); }
+    d.draw(ids[0], "q 50 0 0 50 10 10 cm /Im0 Do Q", false).unwrap();
+    let src = d.save().unwrap();
+    let pictures = |keep: usize| { let mut d = Doc::open(&src, None).unwrap(); pages::arrange(&mut d, &[keep]).unwrap(); let b = d.save().unwrap(); Doc::open(&b, None).unwrap().d.objects.values().filter(|o| matches!(o, lopdf::Object::Stream(s) if s.dict.has(b"Width"))).count() };
+    assert_eq!((pictures(0), pictures(1)), (1, 0));
+}

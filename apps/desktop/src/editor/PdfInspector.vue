@@ -99,7 +99,7 @@ const openWith = (tool: string) => openTool(tool, [{ handle: ed.id, revision: ''
       <p class="hint">Automatic checks only. They don’t replace testing with assistive technology.</p>
       <hr class="rule" />
       <h3>Use this document in</h3>
-      <div class="tiles"><button v-for="[id, name, icon] in ([['compress-pdf', 'Compress', 'compress'], ['protect', 'Protect', 'lock'], ['number-pages', 'Number', 'hash'], ['pdf-to-word', 'To Word', 'doc'], ['pdf-details', 'Details', 'info'], ['ocr', 'Recognise', 'scan-text']] as [string, string, IconName][])" :key="id" type="button" @click="openWith(id)"><AppIcon :name="icon" />{{ name }}</button></div>
+      <div class="tiles"><button v-for="[id, name, icon] in ([['compress-pdf', 'Compress', 'compress'], ['protect', 'Protect', 'lock'], ['number-pages', 'Number', 'hash'], ['pdf-to-word', 'To Word', 'doc'], ['pdf-details', 'Details', 'info'], ['ocr', 'Recognise', 'scan-text'], ['check', 'Check', 'checklist'], ['sign', 'Sign', 'signature'], ['page-labels', 'Labels', 'page']] as [string, string, IconName][])" :key="id" type="button" @click="openWith(id)"><AppIcon :name="icon" />{{ name }}</button></div>
     </template>
 
     <template v-else-if="mode === 'edit'">

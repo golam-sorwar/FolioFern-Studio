@@ -267,6 +267,7 @@ impl Broker {
                 if kinds.is_empty() || kinds.contains(&Kind::Pdf) { e.push("pdf"); }
                 if kinds.is_empty() || kinds.contains(&Kind::Image) { e.extend(files::IMAGES); }
                 if kinds.is_empty() || kinds.contains(&Kind::Document) { e.extend(files::DOCUMENTS); }
+                if kinds.contains(&Kind::File) { e.extend(files::CERTIFICATES); }
                 to_json(self.add(self.shell.pick_files(many, &e)))
             }
             Command::PickInputFolder { recursive } => to_json(self.shell.pick_folder().map_or(vec![], |d| self.add(files::collect(&d, recursive)))),

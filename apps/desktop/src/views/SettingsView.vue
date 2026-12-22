@@ -35,8 +35,10 @@ const parts = computed(() => { const c = capabilities.value; return c ? [
   { name: 'PDF engine', ok: c.pdf, text: c.pdf ? 'Ready' : 'Missing. Reinstall the application.' }, { name: 'HEIC and HEIF photos', ok: c.heic, text: c.heic ? 'Ready' : 'Not included in this build.' },
   { name: 'Word, Excel and PowerPoint to PDF', ok: c.office, text: c.office ? 'Uses the LibreOffice already on this computer, kept offline and with macros off.' : 'Install LibreOffice from its official website, then restart this app.' },
   { name: 'Text recognition', ok: c.ocrLanguages.length > 0, text: c.ocrLanguages.length ? `Languages: ${c.ocrLanguages.map((l) => languages[l] ?? l).join(', ')}` : 'Install Tesseract with the languages you need, then restart this app.' },
+  { name: 'Background removal', ok: c.background, text: c.background ? 'Ready. Pictures are processed on this computer.' : 'Not included in this build.' },
+  { name: 'Archive validation', ok: c.archiveCheck, text: c.archiveCheck ? 'Archive copies are confirmed with the veraPDF on this computer.' : 'Optional. Install veraPDF to have archive copies independently confirmed.' },
 ] : []; });
-const credits = [['PDFium', 'BSD 3-Clause'], ['lopdf', 'MIT'], ['mozjpeg', 'BSD and IJG'], ['oxipng', 'MIT'], ['libwebp', 'BSD 3-Clause'], ['rav1e', 'BSD 2-Clause'], ['libheif', 'LGPL 3.0'], ['resvg', 'Apache 2.0 or MIT'], ['Liberation Fonts', 'SIL OFL 1.1'], ['Noto Fonts', 'SIL OFL 1.1'], ['Tauri', 'Apache 2.0 or MIT'], ['Vue', 'MIT']];
+const credits = [['PDFium', 'BSD 3-Clause'], ['lopdf', 'MIT'], ['mozjpeg', 'BSD and IJG'], ['oxipng', 'MIT'], ['libwebp', 'BSD 3-Clause'], ['rav1e', 'BSD 2-Clause'], ['libheif', 'LGPL 3.0'], ['resvg', 'Apache 2.0 or MIT'], ['Liberation Fonts', 'SIL OFL 1.1'], ['Noto Fonts', 'SIL OFL 1.1'], ['U²-Net', 'Apache 2.0'], ['tract', 'Apache 2.0 or MIT'], ['Tauri', 'Apache 2.0 or MIT'], ['Vue', 'MIT']];
 </script>
 <template>
   <div class="settings scroll">

@@ -22,9 +22,34 @@ pub fn arrange(doc: &mut Doc, order: &[usize]) -> Result<()> {
     doc.set_pages(&out)?;
     if removed {
         doc.drop_tags()?;
+        for id in &out { trim_resources(doc, *id)?; }
         crate::forms::drop_orphans(doc)?;
         outline::prune_targets(doc)?;
     }
+    Ok(())
+}
+
+/// Forgets pictures and fonts a page lists but never uses. Some programs give every page one shared
+/// list, which would otherwise carry the pictures of removed pages into the new file.
+fn trim_resources(doc: &mut Doc, page: ObjectId) -> Result<()> {
+    let Ok(ops) = crate::walk::decode(&doc.page_content(page)?) else { return Ok(()) };
+    let used = |op: &str| -> std::collections::HashSet<Vec<u8>> { ops.iter().filter(|o| o.operator == op).filter_map(|o| o.operands.first()?.as_name().ok().map(<[u8]>::to_vec)).collect() };
+    let mut res = doc.resources(page);
+    for (category, op) in [("XObject", "Do"), ("Font", "Tf")] {
+        let Some(mut list) = doc.sub(&res, category).cloned() else { continue };
+        let used = used(op);
+        // Parts without their own list borrow from the page, so nothing can be ruled out.
+        let borrows = list.iter().filter(|(k, _)| used.contains(k.as_slice())).any(|(_, o)| match doc.get(o) {
+            Object::Stream(s) => !s.dict.has(b"Resources") && s.dict.get(b"Subtype").is_ok_and(|t| t.as_name().is_ok_and(|n| n == b"Form")),
+            Object::Dictionary(f) => !f.has(b"Resources") && f.get(b"Subtype").is_ok_and(|t| t.as_name().is_ok_and(|n| n == b"Type3")),
+            _ => false,
+        });
+        if borrows { return Ok(()); }
+        let spare: Vec<Vec<u8>> = list.iter().map(|(k, _)| k.clone()).filter(|k| !used.contains(k)).collect();
+        for k in spare { list.remove(&k); }
+        res.set(category, list);
+    }
+    doc.dict_mut(page)?.set("Resources", res);
     Ok(())
 }
 

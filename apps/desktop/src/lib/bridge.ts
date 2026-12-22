@@ -1,6 +1,7 @@
 /** The only door to the native side. It carries typed commands and opaque handles, never paths. */
 import type { Capabilities } from '@/bindings/Capabilities';
 import type { Command } from '@/bindings/Command';
+import type { DocumentCheck } from '@/bindings/DocumentCheck';
 import type { Event as AppEvent } from '@/bindings/Event';
 import type { FfError } from '@/bindings/FfError';
 import type { Grant } from '@/bindings/Grant';
@@ -19,7 +20,7 @@ import type { WatchRule } from '@/bindings/WatchRule';
 interface Results {
   capabilities: Capabilities; pickFiles: OpenedFile[]; pickInputFolder: OpenedFile[]; pickFolder: Grant | null; pickSave: Grant | null; pasteImage: OpenedFile[];
   inspect: OpenedFile; forget: null; open: Session; close: null; edit: Session; undo: Session; redo: Session; page: PageContent; search: SearchHit[];
-  compare: PageDifference[]; saveSession: Session; start: string; snapshot: JobSnapshot; cancel: null; pause: null; retry: number; forgetJob: null; saveDrafts: Saved[];
+  compare: PageDifference[]; check: DocumentCheck; zipDrafts: null; saveSession: Session; start: string; snapshot: JobSnapshot; cancel: null; pause: null; retry: number; forgetJob: null; saveDrafts: Saved[];
   openOutput: null; revealOutput: null; useOutput: OpenedFile; settings: Settings; setSettings: null; recipes: RecipeList; saveRecipe: null; deleteRecipe: null;
   importRecipe: string | null; exportRecipe: null; watches: WatchRule[]; saveWatch: null; deleteWatch: null; recents: OpenedFile[]; clearRecents: null;
   cacheBytes: number; clearCache: number; releaseMemory: null;

@@ -4,28 +4,34 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import AppIcon from '@/components/AppIcon.vue';
 import FileList from '@/components/FileList.vue';
+import ResultPreview from '@/components/ResultPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
-import { capabilities, finished, report, settings, track } from '@/lib/store';
+import { capabilities, ended, finished, jobs, report, settings, track } from '@/lib/store';
 import { problems, start, type Tool } from '@/lib/tools';
 const props = defineProps<{ tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[] }>();
-const files = ref<OpenedFile[]>([...props.files]), values = ref(start(props.tool.fields)), job = ref(''), tried = ref(false), starting = ref(false), advanced = ref(false);
+const files = ref<OpenedFile[]>([...props.files]), values = ref(start(props.tool.fields)), job = ref(''), tried = ref(false), starting = ref(false), extra = ref<OpenedFile | null>(null), advanced = ref(false);
 if ('languages' in values.value) values.value.languages = settings.ocrLanguages.filter((l) => capabilities.value?.ocrLanguages.includes(l));
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
 const wrong = computed(() => problems(props.tool.fields, values.value));
-const need = computed(() => (props.tool.blank ? '' : usable.value.length < (props.tool.min ?? 1) ? (props.tool.min ? `Add at least ${props.tool.min} files` : 'Add a file to begin') : ''));
+const need = computed(() => (props.tool.blank ? '' : usable.value.length < (props.tool.min ?? 1) ? (props.tool.min ? `Add at least ${props.tool.min} files` : 'Add a file to begin') : props.tool.extra && !extra.value ? `Choose the ${props.tool.extra.label.toLowerCase()}` : ''));
+async function pickExtra() { try { const f = (await call('pickFiles', { many: false, kinds: props.tool.extra!.kinds }))[0]; if (f) extra.value = f; } catch (e) { report(e); } }
+const outputs = computed(() => { const s = job.value ? jobs.get(job.value) : undefined; return s && ended(s.state) ? s.items.flatMap((i) => i.outputs) : []; });
 const visible = computed(() => props.tool.fields.filter((f) => !f.when || f.when(values.value)));
-const missing = computed(() => (props.tool.id === 'office-to-pdf' && capabilities.value && !capabilities.value.office ? 'Word, Excel and PowerPoint files need LibreOffice on this computer. Text and Markdown files work without it.' : ''));
+const missing = computed(() => (props.tool.id === 'office-to-pdf' && capabilities.value && !capabilities.value.office ? 'Word, Excel and PowerPoint files need LibreOffice on this computer. Text and Markdown files work without it.' : props.tool.id === 'remove-background' && capabilities.value && !capabilities.value.background ? 'The background model isn’t included in this build.' : ''));
 async function run() {
   tried.value = true;
   if (need.value || Object.keys(wrong.value).length) return;
   starting.value = true;
   try {
-    const p = props.tool.build(values.value, usable.value);
-    const id = await call('start', { request: { schema: 1, inputs: usable.value.map((f) => ({ handle: f.handle, revision: f.revision })), steps: p.steps, pattern: p.pattern, combine: p.combine, resource: settings.resource } });
+    const inputs = extra.value ? [...usable.value, extra.value] : usable.value;
+    const p = props.tool.build(values.value, inputs);
+    const id = await call('start', { request: { schema: 1, inputs: inputs.map((f) => ({ handle: f.handle, revision: f.revision })), steps: p.steps, pattern: p.pattern, combine: p.combine, resource: settings.resource } });
     await track(id);
     job.value = id;
+    // Secrets stay only as long as they are needed.
+    for (const f of props.tool.fields) if (f.type === 'password' && props.tool.extra) values.value[f.key] = '';
     void finished(id).catch(report);
   } catch (e) { report(e); } finally { starting.value = false; }
 }
@@ -38,11 +44,13 @@ onUnmounted(() => { if (job.value) { const j = job.value; void call('cancel', { 
     <div class="work">
       <header><h1>{{ tool.name }}</h1><p class="muted">{{ tool.summary }}</p></header>
       <FileList v-if="!tool.blank" v-model="files" :kinds="tool.kinds" :many="tool.many" :ordered="tool.ordered" />
-      <div v-else class="sheetart" aria-hidden="true"><i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" /></div>
+      <div v-else-if="!outputs.length" class="sheetart" aria-hidden="true"><i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" /></div>
+      <ResultPreview v-if="outputs.length" :key="job" :outputs="outputs" />
     </div>
     <aside class="inspector scroll" aria-label="Settings">
       <ResultPanel v-if="job" :job="job" @again="again" />
       <form v-else class="stack form" @submit.prevent="run">
+        <div v-if="tool.extra" class="field"><span class="label">{{ tool.extra.label }}</span><button type="button" class="btn wide" @click="pickExtra"><AppIcon name="open" :size="18" /><span class="clip">{{ extra?.name ?? 'Choose…' }}</span></button><span class="hint">{{ tool.extra.hint }}</span></div>
         <template v-for="f in visible" :key="f.key"><ToolField v-if="!f.advanced || advanced" v-model="values[f.key]!" :field="f" :problem="tried ? wrong[f.key] : undefined" /></template>
         <button v-if="tool.fields.some((f) => f.advanced)" type="button" class="link start" :aria-expanded="advanced" @click="advanced = !advanced">{{ advanced ? 'Fewer options' : 'More options' }}</button>
         <p v-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>

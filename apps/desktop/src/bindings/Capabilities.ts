@@ -4,4 +4,8 @@ import type { ImageFormat } from "./ImageFormat";
 /**
  * Optional parts present on this machine.
  */
-export type Capabilities = { pdf: boolean, office: boolean, ocrLanguages: Array<string>, heic: boolean, encoders: Array<ImageFormat>, version: string, platform: string, };
+export type Capabilities = { pdf: boolean, office: boolean, ocrLanguages: Array<string>, heic: boolean, 
+/**
+ * The local subject separation model, and an independent PDF/A validator.
+ */
+background: boolean, archiveCheck: boolean, encoders: Array<ImageFormat>, version: string, platform: string, };

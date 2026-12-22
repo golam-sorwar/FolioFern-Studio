@@ -254,7 +254,10 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
         }
         SignPdf { certificate, password: pw, reason, location, page, area } => {
             // Working from the supplied bytes keeps earlier signatures valid.
-            let b = if c.only && !d.was_encrypted { read(c.input(0)?)? } else { d.was_encrypted = false; d.save()? };
+            let b = if c.only && !d.was_encrypted { read(c.input(0)?)? } else {
+                if d.was_encrypted { d.warn("protection-removed", "the signed copy opens without a password"); d.was_encrypted = false; }
+                d.save()?
+            };
             let count = d.page_ids().len();
             let who = sign::Identity::open(&read(c.input(*certificate)?)?, &pw.0)?;
             let place = area.map(|a| (page.unwrap_or(0), a));

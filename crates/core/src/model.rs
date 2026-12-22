@@ -250,6 +250,8 @@ pub struct Session {
 #[ts(export)]
 pub struct Capabilities {
     pub pdf: bool, pub office: bool, pub ocr_languages: Vec<String>, pub heic: bool,
+    /// The local subject separation model, and an independent PDF/A validator.
+    pub background: bool, pub archive_check: bool,
     pub encoders: Vec<ImageFormat>, pub version: String, pub platform: String,
 }
 

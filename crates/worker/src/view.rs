@@ -143,6 +143,7 @@ impl Viewer {
         match ask {
             Ask::Capabilities => just(Answer::Capabilities(Capabilities {
                 pdf: Pdfium::available(), office: ff_convert::engines::office().is_some(), ocr_languages: ff_convert::engines::ocr_languages(), heic: cfg!(feature = "heif"),
+                background: ff_convert::engines::model(crate::cutout::MODEL).is_some(), archive_check: ff_convert::engines::verapdf().is_some(),
                 encoders: vec![ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::Webp, ImageFormat::Avif, ImageFormat::Tiff, ImageFormat::Bmp, ImageFormat::Gif, ImageFormat::Ico], ..Default::default()
             })),
             Ask::Inspect { input } => just(Answer::Info { info: inspect(&input)?, warnings: vec![] }),

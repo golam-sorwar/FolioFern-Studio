@@ -35,7 +35,7 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function explain(e: FfError): { title: string; next: string } {
   switch (e.code) {
     case 'unsupportedFormat': return { title: 'This file type isn’t supported', next: 'Choose a PDF, image, Office, text or HTML file.' };
-    case 'unsupportedFont': return { title: `${e.font || 'The font'} can’t show this text`, next: 'Allow a substitute font, or use characters already in the document.' };
+    case 'unsupportedFont': return e.detail.includes('not included') ? { title: `${e.font || 'A font'} is missing from this file`, next: e.detail.includes('no matching') ? 'No similar font is available. Export the document again with its fonts included.' : 'Allow similar fonts, or export the document again with its fonts included.' } : { title: `${e.font || 'The font'} can’t show this text`, next: 'Allow a substitute font, or use characters already in the document.' };
     case 'unsupportedEdit': return { title: 'This part can’t be edited safely', next: `${capital(e.detail)}. Cover it or add new content instead.` };
     case 'passwordRequired': return { title: 'This file is protected', next: 'Enter its password to continue.' };
     case 'wrongPassword': return { title: 'That password didn’t work', next: 'Check it and try again. Passwords are case-sensitive.' };
@@ -55,7 +55,7 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'io': return { title: 'The file couldn’t be read or written', next: `Check that the folder is available and you have permission (${e.detail}).` };
   }
 }
-export const packName = (p: string) => (p === 'office' ? 'The Office converter' : p.startsWith('ocr') ? 'The recognition language' : p === 'heif' ? 'HEIC support' : p === 'pdfium' ? 'The PDF engine' : `The ${p} component`);
+export const packName = (p: string) => (p === 'office' ? 'The Office converter' : p.startsWith('ocr') ? 'The recognition language' : p === 'heif' ? 'HEIC support' : p === 'background' ? 'The background model' : p === 'pdfium' ? 'The PDF engine' : `The ${p} component`);
 
 const notes: Record<string, string> = {
   'alpha-flattened': 'Transparent areas were filled with the background colour', 'depth-reduced': '16-bit colour was reduced to 8-bit', 'cmyk-converted': 'Print colours were converted for screens',
@@ -65,11 +65,12 @@ const notes: Record<string, string> = {
   'small-print': 'Check that small text in pictures is still readable', 'crop-is-reversible': 'Cropped content is hidden, not deleted', 'text-became-pixels': 'The redacted copy is made of page pictures. Run text recognition to search it',
   'no-permissions-password': 'The limits can’t be lifted later', repaired: 'Compare the result with any other copy you have', 'pages-without-text': 'Some pages have no text', 'layout-approximated': 'Text stays editable, but fonts and spacing may differ',
   'no-tables': 'No tables were found, so each line became a row', 'macros-ignored': 'Macros were not run', 'active-content-removed': 'Scripts and linked files were not loaded', 'uneven-inputs': 'The files have different page counts',
-  'blank-pages-kept': 'Empty pages were not trimmed', 'skipped-existing': 'A file with this name already exists, so this one was skipped', 'no-scanned-pages': 'Every page already contains text', 'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
+  'blank-pages-kept': 'Empty pages were not trimmed', 'skipped-existing': 'A file with this name already exists, so this one was skipped', 'archive-validated': 'An independent check confirmed PDF/A-2b', 'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it', 'check-edges': 'Look closely at hair, glass and fine edges', 'no-scanned-pages': 'Every page already contains text', 'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
 export function note(w: Warning): string {
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
   if (w.code === 'replace-skipped') return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
+  if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
   if (w.code === 'recognised') return capital(w.detail);
   return notes[w.code] ?? capital(w.detail);
 }

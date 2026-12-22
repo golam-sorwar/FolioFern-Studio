@@ -3,7 +3,7 @@
 import { computed, ref } from 'vue';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import { call } from '@/lib/bridge';
-import { bytes, change, explain, note, plural } from '@/lib/format';
+import { bytes, change, explain, note, plural, stem } from '@/lib/format';
 import { ended, finished, jobs, notify, openFiles, report } from '@/lib/store';
 import AppIcon from './AppIcon.vue';
 const props = defineProps<{ job: string; compact?: boolean }>();
@@ -36,6 +36,15 @@ async function save() {
     if (bad) { const x = explain(bad); notify(x.title, x.next, 'error'); }
   } catch (e) { report(e); } finally { saving.value = false; }
 }
+async function zip() {
+  saving.value = true;
+  try {
+    const g = await call('pickSave', { name: `${stem(items.value[0]?.name ?? 'Untitled')}.zip` });
+    if (!g) return;
+    await call('zipDrafts', { handles: outputs.value.map((o) => o.handle), grant: g.grant });
+    notify('ZIP file saved', g.name);
+  } catch (e) { report(e); } finally { saving.value = false; }
+}
 const run = (p: Promise<unknown>) => void p.catch(report);
 async function openHere(handle: string) { try { await openFiles([await call('useOutput', { handle })]); } catch (e) { report(e); } }
 async function retry() { try { await call('retry', { job: props.job }); await finished(props.job); } catch (e) { report(e); } }
@@ -57,7 +66,8 @@ async function retry() { try { await call('retry', { job: props.job }); await fi
             <button v-if="o.saved" type="button" class="icon-btn" title="Show in folder" :aria-label="`Show ${o.name} in its folder`" @click="run(call('revealOutput', { handle: o.handle }))"><AppIcon name="folder" :size="18" /></button></li>
         </ul>
         <button v-if="drafts.length" type="button" class="btn primary big wide" :disabled="saving" @click="save"><AppIcon name="save" />{{ drafts.length === 1 ? 'Save as…' : `Save ${drafts.length} files…` }}</button>
-        <button v-else-if="outputs.length === 1" type="button" class="btn wide" @click="run(call('openOutput', { handle: outputs[0]!.handle }))">Open with default app</button>
+        <button v-if="outputs.length > 1" type="button" class="btn wide" :disabled="saving" @click="zip">Save as one ZIP file…</button>
+        <button v-if="!drafts.length && outputs.length === 1" type="button" class="btn wide" @click="run(call('openOutput', { handle: outputs[0]!.handle }))">Open with default app</button>
       </template>
       <div v-if="warnings.length" class="note warn"><AppIcon name="info" :size="18" /><ul><li v-for="w in warnings" :key="w">{{ w }}</li></ul></div>
       <div v-for="(f, i) in failures.slice(0, 4)" :key="i" class="note bad" role="alert"><AppIcon name="warning" :size="18" /><div><strong>{{ items.length > 1 ? `${f.name}: ` : '' }}{{ f.error ? explain(f.error).title : 'Failed' }}</strong><br />{{ f.error ? explain(f.error).next : '' }}</div></div>
