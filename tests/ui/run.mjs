@@ -1034,7 +1034,7 @@ const flows = {
     assert.equal(
       execFileSync('pdfimages', ['-list', pdf])
         .toString()
-        .match(/ image /g)?.length,
+        .match(/^ +\d+ +\d+ image /gm)?.length,
       1,
     );
   },
