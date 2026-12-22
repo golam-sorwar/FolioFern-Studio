@@ -44,7 +44,12 @@ fn second(b: &[u8]) -> Option<String> {
     let t = tempfile::tempdir().unwrap();
     let f = t.path().join("a.pdf");
     std::fs::write(&f, b).unwrap();
-    let o = std::process::Command::new("pdftotext").arg(&f).arg("-").output().ok()?;
+    let o = std::process::Command::new("pdftotext")
+        .args(["-enc", "UTF-8"])
+        .arg(&f)
+        .arg("-")
+        .output()
+        .ok()?;
     Some(
         String::from_utf8(o.stdout)
             .unwrap()

@@ -92,7 +92,12 @@ fn poppler(b: &[u8]) -> Option<String> {
     let t = tempfile::tempdir().unwrap();
     let f = t.path().join("a.pdf");
     std::fs::write(&f, b).unwrap();
-    let o = Command::new("pdftotext").arg(&f).arg("-").output().ok()?;
+    let o = Command::new("pdftotext")
+        .args(["-enc", "UTF-8"])
+        .arg(&f)
+        .arg("-")
+        .output()
+        .ok()?;
     Some(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 /// Two pages that share one picture of the page.

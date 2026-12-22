@@ -178,7 +178,9 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
     let mut room = max;
     for _ in 0..3 {
         // What the steps after it added last time, and a little for how much that varies.
-        room = max.saturating_sub(size.saturating_sub(packed) + 64).min(room.saturating_sub(64));
+        room = max
+            .saturating_sub(size.saturating_sub(packed) + 64)
+            .min(room.saturating_sub(64));
         if let Operation::CompressPdf { max_bytes, .. } = &mut steps[at] {
             *max_bytes = Some(room.max(1));
         }

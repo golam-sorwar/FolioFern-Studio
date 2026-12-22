@@ -63,7 +63,7 @@ fn words(b: &[u8]) -> Option<String> {
     let f = dir.path().join("t.pdf");
     std::fs::write(&f, b).unwrap();
     let out = Command::new("pdftotext")
-        .args(["-l", "1", "-raw"])
+        .args(["-enc", "UTF-8", "-l", "1", "-raw"])
         .arg(&f)
         .arg("-")
         .output()

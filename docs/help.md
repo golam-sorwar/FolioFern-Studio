@@ -92,7 +92,7 @@ To correct uncertain words, use **Check recognised text**. Enter confirms a word
 | --- | --- |
 | Office files need LibreOffice | Install LibreOffice, then restart the application |
 | A language for text recognition is missing | Add its file in Settings, Text recognition |
-| HEIC can't be opened | This build has no HEIC support. Export the photo as JPG from your phone |
+| HEIC can't be opened | The codec for HEIC is missing on this computer. Export the photo as JPG from your phone |
 
 ## Your data
 

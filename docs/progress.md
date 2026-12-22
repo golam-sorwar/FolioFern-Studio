@@ -4,9 +4,9 @@ Last updated 22 December 2026. Every requirement is listed in [coverage.md](cove
 
 ## Where things stand
 
-Version 0.1.0 is published with installers for [every system](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest).
+Installers for every system are on the [releases page](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest).
 
-The next version is complete in the source code and not published. Compared with 0.1.0 it adds paragraph editing in place, 128 recognition languages, forms and redaction review, table and slide conversion, scanning on Linux, translation, exact size limits and upload preparation. The [changelog](../CHANGELOG.md) has the list.
+Compared with 0.1.0, version 0.2.0 adds paragraph editing in place, 128 recognition languages, forms and redaction review, table and slide conversion, scanning on Linux, translation, exact size limits and upload preparation. The [changelog](../CHANGELOG.md) has the list.
 
 | Area | State on Linux |
 | --- | --- |

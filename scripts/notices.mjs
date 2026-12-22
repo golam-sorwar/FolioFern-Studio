@@ -204,7 +204,7 @@ const files = {
         bomFormat: 'CycloneDX',
         specVersion: '1.6',
         version: 1,
-        metadata: { component: { type: 'application', name: 'FolioFern Studio', version: '0.1.0' } },
+        metadata: { component: { type: 'application', name: 'FolioFern Studio', version: '0.2.0' } },
         components: all.map((p) => ({
           type: p.kind === 'generic' ? 'file' : 'library',
           name: p.name,

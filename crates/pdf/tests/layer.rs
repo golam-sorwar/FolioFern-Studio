@@ -32,7 +32,12 @@ fn poppler(b: &[u8]) -> Option<String> {
     let t = tempfile::tempdir().unwrap();
     let f = t.path().join("a.pdf");
     std::fs::write(&f, b).unwrap();
-    let o = std::process::Command::new("pdftotext").arg(&f).arg("-").output().ok()?;
+    let o = std::process::Command::new("pdftotext")
+        .args(["-enc", "UTF-8"])
+        .arg(&f)
+        .arg("-")
+        .output()
+        .ok()?;
     // Marks of direction are not part of the text.
     let s = String::from_utf8(o.stdout).unwrap();
     Some(s.replace(['\u{202A}', '\u{202B}', '\u{202C}'], ""))

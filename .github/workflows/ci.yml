@@ -74,6 +74,7 @@ jobs:
           choco install -y libreoffice-still || choco install -y libreoffice-fresh
           echo "C:\Program Files\Tesseract-OCR" >> "$GITHUB_PATH"
           echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+          echo "C:\Program Files\LibreOffice\program" >> "$GITHUB_PATH"
       - name: Python packages the tests use
         # The tests ignore packages of the user, so these go into an environment of their own.
         run: |

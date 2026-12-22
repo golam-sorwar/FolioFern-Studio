@@ -24,8 +24,10 @@ No account, no uploads, no limits, no tracking.
 ## Features
 
 - **PDFs:** read, search, rewrite paragraphs in their own fonts, move and restyle what is on the page, comment, fill and build forms, redact, organise, compress, protect, sign, compare, archive and print.
-- **Pictures:** resize to exact sizes, compress below an exact number of bytes, crop, straighten, adjust, mark up, remove backgrounds, clean up photographed pages, and convert JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, ICO and SVG. HEIC opens on Linux.
+- **Pictures:** resize to exact sizes, compress below an exact number of bytes, crop, straighten, adjust, mark up, remove backgrounds, clean up photographed pages, and convert JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, ICO and SVG. HEIC opens on Linux, and elsewhere with the codec of the system.
 - **Documents:** Office files, web pages and Markdown to PDF; PDF to Word, PowerPoint, Excel, CSV, Markdown, HTML and text.
+- **Reading and languages:** recognise text in scans, with English included and 128 languages to add, and translate documents with models you add.
+- **Uploads:** state the size, format and dimensions a website asks for, and each one is checked on the saved file.
 - **Many files at once:** batches, saved recipes, folder rules and a command line.
 
 Your originals are never changed unless you choose Replace.

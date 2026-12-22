@@ -19,7 +19,7 @@ fn python(code: &str, files: &[(&str, &[u8])]) -> String {
         std::fs::write(dir.path().join(n), b).unwrap();
     }
     let o = Command::new("python3")
-        .args(["-I", "-W", "error::UserWarning", "-c", code])
+        .args(["-I", "-X", "utf8", "-W", "error::UserWarning", "-c", code])
         .arg(dir.path())
         .output()
         .unwrap();

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 **Editing PDFs**
 
@@ -73,6 +73,8 @@
 
 **Fixed**
 
+- A PDF that is compressed and then protected keeps below its size limit
+- Arabic and Hebrew paragraphs keep their direction in PDF to Word
 - A full disk is named when a ZIP file can't be finished
 
 ## 0.1.0

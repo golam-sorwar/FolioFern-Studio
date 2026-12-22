@@ -7,8 +7,8 @@
 | JPG | Yes | Yes | CMYK is converted and reported. Rotation is applied once |
 | PNG | Yes | Yes | 16-bit and animated PNG are kept |
 | WebP | Yes | Yes | True lossless, and animation |
-| AVIF | Yes, in builds with libheif | Yes | Still pictures |
-| HEIC | Yes, in builds with libheif | No | Main picture only. Off in macOS and Windows packages |
+| AVIF | Yes | Yes | Still pictures |
+| HEIC | On Linux; on macOS and Windows with the codec of the system | No | Main picture only. Not tried yet in the macOS and Windows packages |
 | TIFF | Yes | Yes | Every page goes into a PDF. Picture tools use the first page and say so |
 | GIF | Yes | Yes | Animation is kept |
 | BMP, ICO | Yes | Yes | ICO is written in several sizes |

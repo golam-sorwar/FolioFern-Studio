@@ -65,7 +65,7 @@ fn external(b: &[u8], password: &str) -> String {
         String::from_utf8_lossy(&q.stderr)
     );
     let p = Command::new("pdftotext")
-        .args(["-upw", password, "-layout"])
+        .args(["-enc", "UTF-8", "-upw", password, "-layout"])
         .arg(&f)
         .arg("-")
         .output()
@@ -267,8 +267,12 @@ fn office_pdf_edits() {
     // A real producer's output: kerned fragments, subset fonts, ligatures.
     let t = tempfile::tempdir().unwrap();
     std::fs::write(t.path().join("a.html"), "<html><body style='font-family:Liberation Serif'><h1>Office notice</h1><p style='text-align:justify'>The efficient officer will meet you in Room 12 at the front desk, and the office will offer first coffee to everyone who arrives before nine. Please bring 25 forms.</p><table border=1><tr><td>Left cell</td><td>Right cell</td></tr></table></body></html>").unwrap();
+    let at = t.path().to_string_lossy().replace('\\', "/");
     let ok = Command::new("soffice")
-        .arg(format!("-env:UserInstallation=file://{}/p", t.path().display()))
+        .arg(format!(
+            "-env:UserInstallation=file://{}{at}/p",
+            if cfg!(windows) { "/" } else { "" }
+        ))
         .args(["--headless", "--convert-to", "pdf:writer_web_pdf_Export", "--outdir"])
         .arg(t.path())
         .arg(t.path().join("a.html"))
