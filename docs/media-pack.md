@@ -1,6 +1,6 @@
 # Optional offline FFmpeg pack
 
-FolioFern runs FFmpeg and FFprobe as separate local processes. Default builds ship neither executable. No download runs when a user opens a media file. The worker looks for a pair in the packaged `engines/ffmpeg` directory, then in fixed system directories. On Unix these are `/usr/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. On Windows the directory is `C:\Program Files\FFmpeg\bin`. PDF and picture tools work independently.
+QuireHut runs FFmpeg and FFprobe as separate local processes. Default builds ship neither executable. No download runs when a user opens a media file. The worker looks for a pair in the packaged `engines/ffmpeg` directory, then in fixed system directories. On Unix these are `/usr/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. On Windows the directory is `C:\Program Files\FFmpeg\bin`. PDF and picture tools work independently.
 
 ## Packaging a reviewed build
 

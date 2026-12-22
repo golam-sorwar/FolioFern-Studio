@@ -2,18 +2,20 @@
 
 <img src="apps/desktop/src-tauri/icons/128x128.png" width="88" alt="">
 
-# FolioFern Studio
+# QuireHut
+
+Previously FolioFern Studio. Existing downloads and screenshots show the earlier name until the next release.
 
 **Free PDF and picture tools that work entirely on your computer.**<br>
 No account, no uploads, no limits, no tracking.
 
-<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-windows-x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-116449?style=for-the-badge"></a>
-<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-apple-silicon.dmg"><img alt="Download for a Mac with Apple silicon" src="https://img.shields.io/badge/Mac_Apple_silicon-Download-116449?style=for-the-badge"></a>
-<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-intel.dmg"><img alt="Download for a Mac with Intel" src="https://img.shields.io/badge/Mac_Intel-Download-116449?style=for-the-badge"></a>
-<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.deb"><img alt="Download the Debian and Ubuntu package" src="https://img.shields.io/badge/Linux_.deb-Download-116449?style=for-the-badge"></a>
-<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.AppImage"><img alt="Download the AppImage" src="https://img.shields.io/badge/Linux_AppImage-Download-116449?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-windows-x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-0D5C36?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-apple-silicon.dmg"><img alt="Download for a Mac with Apple silicon" src="https://img.shields.io/badge/Mac_Apple_silicon-Download-0D5C36?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-intel.dmg"><img alt="Download for a Mac with Intel" src="https://img.shields.io/badge/Mac_Intel-Download-0D5C36?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.deb"><img alt="Download the Debian and Ubuntu package" src="https://img.shields.io/badge/Linux_.deb-Download-0D5C36?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.AppImage"><img alt="Download the AppImage" src="https://img.shields.io/badge/Linux_AppImage-Download-0D5C36?style=for-the-badge"></a>
 
-[![Version](https://img.shields.io/github/v/release/golam-sorwar/FolioFern-Studio?color=116449)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest) [![Tests](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-116449)](LICENSE)
+[![Version](https://img.shields.io/github/v/release/golam-sorwar/FolioFern-Studio?color=0D5C36)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest) [![Tests](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 
 [Install](#install) · [Features](#features) · [Help](docs/help.md) · [Build it yourself](#build-it-yourself) · [All versions](https://github.com/golam-sorwar/FolioFern-Studio/releases) · [Report a problem](https://github.com/golam-sorwar/FolioFern-Studio/issues/new/choose)
 
@@ -51,16 +53,16 @@ Nothing to register, and no developer tools needed. Choose the file for your com
 
 ### Opening it on a Mac
 
-The first time, macOS says **"FolioFern Studio" Not Opened**. This does not mean that something was found. It means that the application is not registered with Apple, which costs a yearly fee.
+The first time, macOS says **"QuireHut" Not Opened**. This does not mean that something was found. It means that the application is not registered with Apple, which costs a yearly fee.
 
 1. Choose **Done**, not *Move to Trash*.
 2. Open **System Settings → Privacy & Security** and scroll down to *Security*.
-3. Next to *"FolioFern Studio" was blocked*, choose **Open Anyway** and confirm. The button is there for about an hour after step 1.
+3. Next to *"QuireHut" was blocked*, choose **Open Anyway** and confirm. The button is there for about an hour after step 1.
 
 After that it opens normally. If the button is missing, run this in *Terminal* instead. It removes the mark that macOS puts on this one download:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/FolioFern Studio.app"
+xattr -dr com.apple.quarantine "/Applications/QuireHut.app"
 ```
 
 ### About the warnings
@@ -124,8 +126,8 @@ The command is installed with the application. On Linux it is ready to use after
 
 | System | Path |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\FolioFern Studio\foliofern.exe` |
-| Mac | `/Applications/FolioFern Studio.app/Contents/MacOS/foliofern` |
+| Windows | `%LOCALAPPDATA%\QuireHut\foliofern.exe` |
+| Mac | `/Applications/QuireHut.app/Contents/MacOS/foliofern` |
 
 `foliofern help` lists every command. Results can be printed as JSON, and passwords are asked for, never taken as arguments.
 

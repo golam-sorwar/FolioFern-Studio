@@ -2,7 +2,7 @@
 
 Rules for any AI agent that changes this repository. People follow the same ones; [CONTRIBUTING.md](CONTRIBUTING.md) explains the set-up. What the owner says in a conversation comes before this file, except that a safety rule is never dropped without saying so first.
 
-FolioFern Studio is a desktop application for PDFs and pictures. Three promises decide every design question: **it works offline, it never damages a person's file, and it says honestly what it could not do.**
+QuireHut is a desktop application for PDFs and pictures. Three promises decide every design question: **it works offline, it never damages a person's file, and it says honestly what it could not do.**
 
 ## Before you change anything
 

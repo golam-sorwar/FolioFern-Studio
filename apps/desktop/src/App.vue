@@ -111,7 +111,7 @@ useShortcuts({
   <div class="app" :class="{ collapsed }">
     <a class="skip" href="#main">Skip to content</a>
     <nav class="side" aria-label="Main">
-      <div class="brand"><BrandMark :size="28" /><span v-if="!collapsed">FolioFern Studio</span></div>
+      <div class="brand"><BrandMark :size="28" /><span v-if="!collapsed">QuireHut</span></div>
       <button type="button" class="find" :title="hint('palette')" aria-label="Find a tool" @click="palette = true">
         <AppIcon name="search" :size="18" /><span v-if="!collapsed">Find a tool</span>
       </button>

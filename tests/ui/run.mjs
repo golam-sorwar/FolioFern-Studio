@@ -183,7 +183,7 @@ const flows = {
     await page.getByRole('button', { name: 'Save a copy' }).click();
     for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
     const raw = readFileSync(join(out, 'edited.pdf'), 'latin1');
-    assert.ok(!raw.includes('01 555 0100') && !/foliofern|sorwar/i.test(raw), 'the copy contains text it must not');
+    assert.ok(!raw.includes('01 555 0100') && !/quirehut|foliofern|sorwar/i.test(raw), 'the copy contains text it must not');
   },
 
   async edit({ page, answer, shot, out }) {

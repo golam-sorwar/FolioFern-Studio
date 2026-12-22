@@ -107,7 +107,7 @@ jobs:
       - run: cd all && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish, or fill a release that was made by hand
         run: |
-          title="FolioFern Studio ${GITHUB_REF_NAME#v}"
+          title="QuireHut ${GITHUB_REF_NAME#v}"
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" all/* --clobber
             gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file docs/release-notes.md

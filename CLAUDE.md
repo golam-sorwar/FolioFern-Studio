@@ -1,3 +1,3 @@
-# FolioFern Studio
+# QuireHut
 
 @AGENTS.md

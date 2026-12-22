@@ -25,7 +25,7 @@ def install():
         path = path.replace(char, '\\' + char)
     entry = GLib.KeyFile()
     for key, value in {
-        "Type": "Application", "Name": "FolioFern Studio", "Icon": str(icon),
+        "Type": "Application", "Name": "QuireHut", "Icon": str(icon),
         "Exec": f'"{path}"', "Categories": "Office;Graphics;"
     }.items():
         entry.set_string("Desktop Entry", key, value)
@@ -43,7 +43,7 @@ def install():
 
 class Setup(Gtk.Window):
     def __init__(self):
-        super().__init__(title="FolioFern Studio")
+        super().__init__(title="QuireHut")
         self.connect("destroy", Gtk.main_quit)
         self.connect("delete-event", lambda *_: not self.action.get_sensitive())
         self.set_icon_from_file(str(SOURCE / "icon.png"))
@@ -53,11 +53,11 @@ class Setup(Gtk.Window):
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, border_width=28)
         row.pack_start(panel, True, True, 0)
         self.heading = Gtk.Label(xalign=0)
-        self.heading.set_markup("<big><b>Set up FolioFern Studio</b></big>")
+        self.heading.set_markup("<big><b>Set up QuireHut</b></big>")
         panel.pack_start(self.heading, False, False, 0)
         self.info = Gtk.Label(xalign=0, yalign=0, selectable=True, wrap=True,
                               max_width_chars=42, width_chars=34)
-        self.info.set_text("Edit PDFs and pictures offline. Setup adds FolioFern Studio "
+        self.info.set_text("Edit PDFs and pictures offline. Setup adds QuireHut "
                            "to your applications menu for this account only.\n\n" + str(APP.parent))
         panel.pack_start(self.info, True, True, 0)
         buttons = Gtk.Box(spacing=10, halign=Gtk.Align.END)
@@ -96,8 +96,8 @@ class Setup(Gtk.Window):
             self.action.set_label("Retry")
             return
         self.done = True
-        self.heading.set_markup("<big><b>FolioFern Studio is ready</b></big>")
-        self.info.set_text("Open FolioFern Studio from your applications menu. "
+        self.heading.set_markup("<big><b>QuireHut is ready</b></big>")
+        self.info.set_text("Open QuireHut from your applications menu. "
                            "You can now remove the extracted setup folder.")
         self.cancel.hide()
         self.action.set_label("Finish")

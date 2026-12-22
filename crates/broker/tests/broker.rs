@@ -501,7 +501,7 @@ fn every_pdf_tool_runs() {
             assert_eq!(b.len() as u64, o.facts.bytes);
             let l = String::from_utf8_lossy(&b).to_lowercase();
             assert!(
-                !l.contains("foliofern") && !l.contains("lopdf") && !l.contains("sorwar"),
+                !l.contains("quirehut") && !l.contains("foliofern") && !l.contains("lopdf") && !l.contains("sorwar"),
                 "{n}"
             );
         }
@@ -543,7 +543,9 @@ fn recognition_through_the_whole_application() {
                 assert!(t.contains("Page") && t.contains("text"), "{format}: {t}");
             }
             assert!(
-                !t.to_lowercase().contains("foliofern") && !t.contains("/tmp"),
+                !t.to_lowercase().contains("quirehut")
+                    && !t.to_lowercase().contains("foliofern")
+                    && !t.contains("/tmp"),
                 "{format}"
             );
         }
@@ -1240,7 +1242,10 @@ fn form_data_and_copies() {
             json!({"destination":{"grant":a.folder()},"pattern":"answers.{ext}"}),
         );
         let t = std::fs::read_to_string(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
-        assert!(t.contains("Ñandú") && !t.to_lowercase().contains("foliofern"), "{t}");
+        assert!(
+            t.contains("Ñandú") && !t.to_lowercase().contains("quirehut") && !t.to_lowercase().contains("foliofern"),
+            "{t}"
+        );
     }
 }
 

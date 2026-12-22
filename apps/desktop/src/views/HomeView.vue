@@ -81,7 +81,7 @@ const open = (f: OpenedFile) => void openFiles([f]);
     </section>
     <section v-if="leftovers.length" aria-labelledby="kept" class="kept">
       <h2 id="kept">Changes that weren’t saved</h2>
-      <p class="muted">FolioFern Studio ended before these documents were saved. The original files haven’t changed.</p>
+      <p class="muted">QuireHut ended before these documents were saved. The original files haven’t changed.</p>
       <ul>
         <li v-for="u in leftovers" :key="u.id" class="row wrap">
           <AppIcon name="page" :size="20" />

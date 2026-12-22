@@ -24,18 +24,18 @@ if (platform === 'linux') {
   const at = mkdtempSync(join(tmpdir(), 'ff-dmg-'));
   // An image that shows a licence asks for agreement first.
   run('hdiutil', ['attach', file('.dmg'), '-nobrowse', '-mountpoint', at], { input: 'Y\n', stdio: ['pipe', 'inherit', 'inherit'] });
-  run('cp', ['-R', join(at, 'FolioFern Studio.app'), '/Applications/']);
+  run('cp', ['-R', join(at, 'QuireHut.app'), '/Applications/']);
   run('hdiutil', ['detach', at]);
-  run('codesign', ['--verify', '--deep', '--strict', '/Applications/FolioFern Studio.app']);
+  run('codesign', ['--verify', '--deep', '--strict', '/Applications/QuireHut.app']);
   if (process.env.FF_NOTARISED) {
     // The same question a Mac asks before it opens a download.
-    run('xcrun', ['stapler', 'validate', '/Applications/FolioFern Studio.app']);
-    run('spctl', ['--assess', '--type', 'execute', '--verbose', '/Applications/FolioFern Studio.app']);
+    run('xcrun', ['stapler', 'validate', '/Applications/QuireHut.app']);
+    run('spctl', ['--assess', '--type', 'execute', '--verbose', '/Applications/QuireHut.app']);
   }
-  dir = '/Applications/FolioFern Studio.app/Contents/MacOS';
+  dir = '/Applications/QuireHut.app/Contents/MacOS';
 } else {
   run(file('-setup.exe'), ['/S']);
-  dir = join(process.env.LOCALAPPDATA, 'FolioFern Studio');
+  dir = join(process.env.LOCALAPPDATA, 'QuireHut');
   for (let i = 0; i < 60 && !existsSync(join(dir, 'foliofern.exe')); i++) await wait(1000);
 }
 console.log(readdirSync(dir).filter((f) => /folio/i.test(f)));

@@ -66,7 +66,7 @@ fn compare_mixed_page() {
     let reference = original.render(0, 144.).unwrap();
     let target = 100_000;
     println!("source={} bytes, target={} bytes", src.len(), target);
-    for engine in ["Ghostscript ebook", "FolioFern screen", "FolioFern target"] {
+    for engine in ["Ghostscript ebook", "QuireHut screen", "QuireHut target"] {
         let start = Instant::now();
         let data = if engine == "Ghostscript ebook" {
             let status = Command::new("gs")
@@ -86,7 +86,7 @@ fn compare_mixed_page() {
             assert!(status.success());
             fs::read(path.join("ebook.pdf")).unwrap()
         } else {
-            let limit = (engine == "FolioFern target").then_some(target);
+            let limit = (engine == "QuireHut target").then_some(target);
             let (data, _) = compress::compress(&src, Preset::Screen, limit, None, None, &|| false).unwrap();
             if let Some(max) = limit {
                 assert!(data.len() as u64 <= max);

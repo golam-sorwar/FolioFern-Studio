@@ -350,7 +350,7 @@ const credits = [
             <div class="about">
               <BrandMark :size="64" />
               <div>
-                <h2>FolioFern Studio</h2>
+                <h2>QuireHut</h2>
                 <p class="muted num">Version {{ capabilities?.version }}</p>
                 <p class="muted">Free PDF and image tools that work offline.</p>
               </div>

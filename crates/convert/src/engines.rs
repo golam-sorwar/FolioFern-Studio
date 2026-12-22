@@ -11,7 +11,7 @@ fn beside(names: &[&str]) -> Vec<PathBuf> {
     else {
         return vec![];
     };
-    ["", "engines", "../Resources/engines", "../lib/FolioFern Studio/engines"]
+    ["", "engines", "../Resources/engines", "../lib/QuireHut/engines"]
         .iter()
         .flat_map(|d| names.iter().map(|n| dir.join(d).join(n)).collect::<Vec<_>>())
         .collect()

@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "FolioFern Studio",
+  "productName": "QuireHut",
   "mainBinaryName": "foliofern-studio",
   "version": "../package.json",
   "identifier": "studio.foliofern.desktop",
@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "FolioFern Studio",
+        "title": "QuireHut",
         "width": 1280,
         "height": 800,
         "minWidth": 900,

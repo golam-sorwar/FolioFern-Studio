@@ -91,7 +91,7 @@ fn candidates() -> Vec<PathBuf> {
             dir.join(file),
             dir.join("engines").join(file),
             dir.join("../Frameworks").join(file),
-            dir.join("../lib/FolioFern Studio/engines").join(file),
+            dir.join("../lib/QuireHut/engines").join(file),
             dir.join("../Resources/engines").join(file),
         ]);
     }

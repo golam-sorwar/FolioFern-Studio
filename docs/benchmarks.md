@@ -9,10 +9,10 @@ The test generated one 894,762-byte PDF with a 1600 × 1200 textured JPEG and se
 | Method | Output bytes | Reduction | RGB PSNR | Elapsed |
 | --- | ---: | ---: | ---: | ---: |
 | Ghostscript 10.05.1 ebook | 71,987 | 91.95% | 29.82 dB | 337 ms |
-| FolioFern Screen | 66,400 | 92.58% | 32.11 dB | 79 ms |
-| FolioFern with a 100,000-byte target | 93,054 | 89.60% | 38.48 dB | 1,412 ms |
+| QuireHut Screen | 66,400 | 92.58% | 32.11 dB | 79 ms |
+| QuireHut with a 100,000-byte target | 93,054 | 89.60% | 38.48 dB | 1,412 ms |
 
-The target search kept more detail on this page and finished 6,946 bytes under budget. Ghostscript timing includes launching the process and reading the output. FolioFern ran in memory. The presets have different quality settings, so the timings cannot establish a general speed advantage. This fixture does not establish how small a particular customer PDF can get.
+The target search kept more detail on this page and finished 6,946 bytes under budget. Ghostscript timing includes launching the process and reading the output. QuireHut ran in memory. The presets have different quality settings, so the timings cannot establish a general speed advantage. This fixture does not establish how small a particular customer PDF can get.
 
 With the project PDFium engine and Ghostscript installed, run the following command.
 

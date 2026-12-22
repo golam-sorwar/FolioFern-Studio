@@ -23,7 +23,7 @@ fn location() -> Option<PathBuf> {
     let mut dirs = vec![
         dir.join("engines/ffmpeg"),
         dir.join("../Resources/engines/ffmpeg"),
-        dir.join("../lib/FolioFern Studio/engines/ffmpeg"),
+        dir.join("../lib/QuireHut/engines/ffmpeg"),
     ];
     #[cfg(unix)]
     dirs.extend(["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
