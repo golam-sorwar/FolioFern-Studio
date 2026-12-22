@@ -524,6 +524,10 @@ impl Viewer {
                 }
                 just(Answer::Hits(out))
             }
+            Ask::Replacements { id, op } => {
+                let mut d = self.pdf(&id)?.model()?.copy();
+                just(Answer::Replacements(pipeline::find_replace(&mut d, &op)?.list))
+            }
             Ask::Preview { id, steps, max } => match self.docs.get_mut(&id) {
                 Some(Open::Image(d)) => {
                     let (i, full, w) = d.preview(&steps, max)?;

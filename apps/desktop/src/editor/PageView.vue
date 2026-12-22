@@ -9,6 +9,7 @@ import type { TextBlock } from '@/bindings/TextBlock';
 import AreaBox from '@/components/AreaBox.vue';
 import TileSurface from '@/components/TileSurface.vue';
 import ArrangeLayer from './ArrangeLayer.vue';
+import PageRulers from './PageRulers.vue';
 import TextEditor from './TextEditor.vue';
 import { notify } from '@/lib/store';
 import { areasOf, editorKey, NOTE_LINE, NOTE_TEXT, wordAt } from '@/lib/editor';
@@ -290,6 +291,7 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
         :class="[mode === 'annotate' ? ed.noteTool.value : '']"
         :style="[at(a), mode === 'annotate' ? { '--mark': `${ed.style.mark}80` } : {}]"
       />
+      <PageRulers v-if="mode === 'edit' && ed.style.rulers" :page="page" :zoom="zoom" :width="size.width" :height="size.height" />
       <template v-if="mode === 'edit' && content">
         <ArrangeLayer
           v-if="ed.editTool.value === 'arrange'"

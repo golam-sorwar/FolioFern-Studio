@@ -226,12 +226,36 @@ fn overflow_is_reported_or_condensed() {
 #[test]
 fn find_and_replace_counts() {
     let mut d = sample(3);
-    let r = edit::find_replace(&mut d, &[0, 1, 2], "room 12", "Room 21", false, true, false).unwrap();
+    let r = edit::find_replace(
+        &mut d,
+        &[0, 1, 2],
+        &edit::Replace {
+            find: "room 12",
+            new: "Room 21",
+            case: false,
+            whole: true,
+            substitute: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!((r.done, r.skipped), (3, 0));
     let b = d.save().unwrap();
     assert_eq!(external(&b, "").matches("Room 21").count(), 3);
     assert!(
-        edit::find_replace(&mut d, &[0], "oom", "x", true, true, false).is_err(),
+        edit::find_replace(
+            &mut d,
+            &[0],
+            &edit::Replace {
+                find: "oom",
+                new: "x",
+                case: true,
+                whole: true,
+                substitute: false,
+                ..Default::default()
+            }
+        )
+        .is_err(),
         "whole word"
     );
     let v = view(&b);

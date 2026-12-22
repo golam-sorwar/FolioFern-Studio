@@ -3,7 +3,7 @@ import { asError, unpack } from '@/lib/bridge';
 import { describe as say } from '@/lib/describe';
 import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
 import { byteLimit, bytes, change, explain, stem, toPt } from '@/lib/format';
-import { follow, inside, union } from '@/lib/objects';
+import { aligned, follow, inside, magnets, matches, snap, spread, union } from '@/lib/objects';
 import { pageList } from '@/lib/print';
 import { changes, joined, restyle, split } from '@/lib/richtext';
 import { clamp, cropped, flat, fresh, inscribed, moved as turnedSheet, operations, simple, output, turned } from '@/lib/studio';
@@ -282,5 +282,40 @@ describe('things on a page', () => {
   it('knows what lies inside a dragged box', () => {
     expect(inside(box(1, 1), box(0, 0, 20, 20))).toBe(true);
     expect(inside(box(15, 1), box(0, 0, 20, 20))).toBe(false);
+  });
+});
+
+describe('arranging', () => {
+  const a = { x: 10, y: 10, w: 20, h: 10 },
+    b = { x: 50, y: 40, w: 40, h: 20 },
+    c = { x: 200, y: 90, w: 20, h: 30 };
+  it('lines things up with each other or with the page', () => {
+    expect(aligned([a, b], 'left').map((r) => r.x)).toEqual([10, 10]);
+    expect(aligned([a, b], 'right').map((r) => r.x)).toEqual([70, 50]);
+    expect(aligned([a, b], 'middle').map((r) => r.y)).toEqual([30, 25]);
+    expect(aligned([a], 'centre', { x: 0, y: 0, w: 100, h: 100 })[0]).toEqual({ ...a, x: 40 });
+  });
+  it('spreads with equal gaps and keeps the outer two', () => {
+    const r = spread([c, a, b], 'x');
+    expect(r[0]).toEqual(c);
+    expect(r[1]).toEqual(a);
+    expect(r[2]!.x - 30).toBeCloseTo(200 - (r[2]!.x + 40));
+  });
+  it('snaps the nearest edge or middle and says where', () => {
+    const to = magnets([b], 300, 300);
+    const r = snap({ ...a, x: 48, y: 200 }, to, 4);
+    expect(r.area.x).toBe(50);
+    expect(r.area.y).toBe(200);
+    expect(r.guides).toEqual([{ axis: 'x', at: 50 }]);
+    // Resizing moves only the edge being dragged.
+    const s = snap({ x: 10, y: 10, w: 38, h: 100 }, to, 4, { l: false, r: true, t: false, b: false });
+    expect(s.area).toEqual({ x: 10, y: 10, w: 40, h: 100 });
+    expect(snap({ ...a, x: 100 }, to, 4).guides).toEqual([]);
+  });
+  it('knows a thing by any place it has had', () => {
+    const k = { kind: 'text' as const, areas: [a, b] };
+    expect(matches(k, { kind: 'text', index: 4, area: { ...b, x: 50.2 } })).toBe(true);
+    expect(matches(k, { kind: 'picture', index: 4, area: b })).toBe(false);
+    expect(matches(k, { kind: 'text', index: 4, area: c })).toBe(false);
   });
 });

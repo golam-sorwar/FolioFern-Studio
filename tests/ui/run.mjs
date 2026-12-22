@@ -193,6 +193,109 @@ const flows = {
     assert.match(said.replace(/\s+/g, ' '), /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/);
   },
 
+  async objects({ page, answer, shot, out }) {
+    const panel = page.locator('.inspector');
+    // Nothing stands anywhere while a page is being read again.
+    const place = async (l) => (await l.boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN };
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
+    const title = page.getByRole('button', { name: /^Text: / }).first();
+    await pic.waitFor();
+
+    // One thing lines up with the page.
+    await pic.click();
+    await panel.getByRole('button', { name: 'Align left edges' }).click();
+    const edge = await page.locator('.pages .layer').first().boundingBox();
+    await until(async () => Math.abs((await place(pic)).x - edge.x) < 1.5, 'the picture stands at the left edge');
+
+    // Two things move as one once they are grouped, and undoing keeps them together.
+    await title.click({ modifiers: ['Shift'] });
+    await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
+    await panel.getByRole('button', { name: 'Group', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await title.click();
+    await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
+    const before = [await place(pic), await place(title)];
+    for (let i = 0; i < 6; i++) await page.locator('.held').press('Shift+ArrowDown');
+    await until(async () => (await place(pic)).y > before[0].y + 20, 'the group moves');
+    const moved = [await place(pic), await place(title)];
+    assert.ok(Math.abs(moved[0].y - before[0].y - (moved[1].y - before[1].y)) < 1.5, 'both by the same distance');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await until(async () => Math.abs((await place(pic)).y - before[0].y) < 1, 'undone');
+    await title.click();
+    await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
+    await panel.getByRole('button', { name: 'Ungroup' }).click();
+    await page.keyboard.press('Escape');
+
+    // Dragging near something shows a guide and lands exactly on it.
+    const goal = await place(title),
+      from = await place(pic);
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + goal.x - from.x + 3, from.y + from.height / 2 + 9, { steps: 5 });
+    await page.locator('.guide.x').waitFor();
+    await shot('snapping');
+    await page.mouse.up();
+    await until(async () => Math.abs((await place(pic)).x - goal.x) < 1, 'the picture lines up with the text');
+
+    // Locked things stay.
+    await panel.getByRole('button', { name: 'Lock', exact: true }).click();
+    const fixed = await place(pic);
+    await page.mouse.move(fixed.x + 30, fixed.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(fixed.x + 90, fixed.y + 60, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.press('Delete');
+    await page.waitForTimeout(400);
+    assert.deepEqual(await place(pic), fixed);
+    await panel.getByRole('button', { name: 'Unlock' }).click();
+
+    // A guide from the ruler, then a crop that can be taken back.
+    await panel.getByRole('button', { name: 'Rulers' }).click();
+    const ruler = await page.locator('.ruler.y').first().boundingBox();
+    await page.mouse.move(ruler.x + 8, ruler.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(ruler.x + 120, ruler.y + 200, { steps: 3 });
+    await page.mouse.up();
+    await page.getByRole('separator', { name: /^Guide at/ }).waitFor();
+    await shot('rulers');
+    await panel.getByRole('button', { name: 'Crop…' }).click();
+    const corner = page.getByRole('group', { name: /^Visible part/ }).getByRole('button', { name: /^bottom right/i });
+    const c = await corner.boundingBox();
+    await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(c.x + c.width / 2 - fixed.width / 2, c.y + c.height / 2 - fixed.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await shot('crop');
+    await panel.getByRole('button', { name: 'Crop', exact: true }).click();
+    await until(async () => Math.abs((await place(pic)).width - fixed.width / 2) < 3, 'half of the picture shows');
+    await pic.click();
+    await panel.getByRole('button', { name: 'Show all of it' }).click();
+    await until(async () => Math.abs((await place(pic)).width - fixed.width) < 1.5, 'all of it shows again');
+
+    // Every match is listed first; what is unticked stays.
+    await panel.getByRole('button', { name: 'Find and replace…' }).click();
+    await panel.getByLabel('Find', { exact: true }).fill('survey');
+    await panel.getByLabel('Replace with').fill('Moss');
+    await panel.getByRole('button', { name: 'List matches' }).click();
+    const said = panel.getByText(/\d+ match(es)?\. \d+ will be replaced/);
+    await said.waitFor();
+    const n = Number((await said.textContent()).match(/\d+/)[0]);
+    assert.ok(n > 1, 'several matches');
+    await panel.getByRole('checkbox', { name: /^Replace match 1 / }).uncheck();
+    await shot('replace');
+    await panel.getByRole('button', { name: `Replace ${n - 1}`, exact: true }).click();
+    await page.getByText(new RegExp(`${n - 1} match(es)? replaced`)).waitFor();
+    await answer(join(out, 'objects.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(join(out, 'objects.pdf')), 'saved');
+    const text = execFileSync('pdftotext', [join(out, 'objects.pdf'), '-']).toString();
+    assert.equal(text.match(/Moss/g)?.length, n - 1);
+    assert.equal(text.match(/survey/gi)?.length, 1);
+  },
   async trust({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
     const ssl = (...args) => execFileSync('openssl', args, { cwd: home, stdio: 'ignore' });
     ssl(

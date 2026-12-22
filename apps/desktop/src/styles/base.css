@@ -274,6 +274,11 @@ img {
   opacity: 0.45;
   box-shadow: none;
 }
+.btn[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--tint-ink);
+  border-color: var(--action);
+}
 .btn.primary {
   background: var(--action);
   border-color: transparent;

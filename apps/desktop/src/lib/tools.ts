@@ -378,6 +378,13 @@ export const tools: Tool[] = [
         value: false,
         hint: 'Used only when the original font lacks a character',
       },
+      {
+        key: 'push',
+        label: 'Make room below',
+        type: 'toggle',
+        value: false,
+        hint: 'Moves what follows when a paragraph grows',
+      },
     ],
     build: (v) => ({
       steps: [
@@ -389,6 +396,7 @@ export const tools: Tool[] = [
           matchCase: b(v, 'case'),
           wholeWord: b(v, 'whole'),
           allowSubstitute: b(v, 'sub'),
+          push: b(v, 'push'),
         },
       ],
       pattern: '{stem}-edited.pdf',

@@ -1,7 +1,8 @@
 //! Messages between the broker and its workers. Everything travels over standard input and
 //! output, so file names and passwords never appear on a command line.
 use crate::{
-    FfError, Inspection, Operation, OutputFacts, PageContent, PageDifference, SearchHit, Secret, TextDraft, Warning,
+    FfError, Inspection, Operation, OutputFacts, PageContent, PageDifference, Replacement, SearchHit, Secret,
+    TextDraft, Warning,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -110,6 +111,11 @@ pub enum Ask {
         case: bool,
         whole: bool,
     },
+    /// Tries a find and replace on a copy and tells what would happen to each match.
+    Replacements {
+        id: String,
+        op: Operation,
+    },
     /// Renders image steps on a reduced copy.
     Preview {
         id: String,
@@ -151,6 +157,7 @@ pub enum Answer {
     },
     Page(PageContent),
     Draft(TextDraft),
+    Replacements(Vec<Replacement>),
     Hits(Vec<SearchHit>),
     Corners(Option<Vec<crate::Point>>),
     Names(Vec<String>),

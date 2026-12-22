@@ -369,7 +369,7 @@ const openWith = async (tool: string) => {
       </div>
     </template>
 
-    <EditPanel v-else-if="mode === 'edit'" @find="openWith('find-replace')" />
+    <EditPanel v-else-if="mode === 'edit'" @find="openWith('find-replace')" @recognise="openWith('ocr')" />
 
     <template v-else-if="mode === 'add'">
       <h2>Add content</h2>

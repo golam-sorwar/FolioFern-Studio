@@ -19,7 +19,7 @@ import type { TextFit } from '@/bindings/TextFit';
 import type { Word } from '@/bindings/Word';
 import { asError, call } from './bridge';
 import { explain, note, stem } from './format';
-import { follow, things as thingsOf, union } from './objects';
+import { follow, known, matches, things as thingsOf, union, type Known } from './objects';
 import type { Look } from './richtext';
 import { notify, report, settings, type Tab } from './store';
 import { forget } from './tiles';
@@ -160,7 +160,15 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     ratio: true,
     fit: false,
     everywhere: false,
+    snap: true,
+    rulers: false,
   });
+  /** Things kept together or held still, for as long as the document is open. */
+  const groups = shallowReactive(new Map<number, Known[][]>()),
+    locks = shallowReactive(new Map<number, Known[]>()),
+    guides = reactive(new Map<number, { x: number[]; y: number[] }>()),
+    /** The part of a picture that will stay visible. */
+    cropping = ref<{ page: number; item: ObjectRef; area: Area; round: boolean } | null>(null);
   /** Fonts whose replacement was agreed to in this document. */
   const approved = reactive(new Set<string>()),
     painter = shallowRef<Look | null>(null);
@@ -208,13 +216,18 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
       return null;
     }
   }
-  function took(s: typeof tab.session, pagesMoved: boolean): void {
+  function took(s: typeof tab.session, pagesMoved: boolean, reset = pagesMoved): void {
     Object.assign(tab.session, s);
     contents.clear();
     loading.clear();
-    selection.value = picked.value = draft.value = things.value = null;
+    selection.value = picked.value = draft.value = things.value = cropping.value = null;
     hits.value = [];
     hit.value = -1;
+    if (reset) {
+      groups.clear();
+      locks.clear();
+      guides.clear();
+    }
     if (pagesMoved) {
       chosen.value = new Set();
       marks.value = [];
@@ -265,10 +278,75 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     const c = await load(t.page),
       items = c && mode.value === 'edit' && editTool.value === 'arrange' ? follow(t.items, thingsOf(c), m) : [];
     if (items.length) things.value = { page: t.page, items };
+    if (items.length === t.items.length && !change.copy) remember(t.page, t.items, items);
     return true;
+  }
+  const isLocked = (page: number, o: ObjectRef) => !!locks.get(page)?.some((k) => matches(k, o));
+  /** A thing together with everything in its group. */
+  function whole(page: number, o: ObjectRef): ObjectRef[] {
+    const g = groups.get(page)?.find((g) => g.some((k) => matches(k, o))),
+      c = contents.get(page);
+    if (!g || !c) return [o];
+    const all = thingsOf(c).filter((x) => g.some((k) => matches(k, x)));
+    return all.length ? all : [o];
+  }
+  /** Notes the new places of things, so that groups and locks survive the move and its undoing. */
+  function remember(page: number, before: ObjectRef[], after: ObjectRef[]): void {
+    const lists = [...(groups.get(page) ?? []), locks.get(page) ?? []];
+    before.forEach((b, i) => {
+      const a = after[i];
+      if (!a || a.kind !== b.kind) return;
+      for (const k of lists.flat()) if (matches(k, b) && !matches(k, a)) k.areas.push(a.area);
+    });
+  }
+  function group(on: boolean): void {
+    const t = things.value;
+    if (!t) return;
+    const rest = (groups.get(t.page) ?? []).filter((g) => !g.some((k) => t.items.some((o) => matches(k, o))));
+    groups.set(t.page, on ? [...rest, t.items.map(known)] : rest);
+  }
+  function lock(on: boolean): void {
+    const t = things.value;
+    if (!t) return;
+    const rest = (locks.get(t.page) ?? []).filter((k) => !t.items.some((o) => matches(k, o)));
+    locks.set(t.page, on ? [...rest, ...t.items.map(known)] : rest);
+  }
+  /** Gives each chosen thing its own new place, in one step. */
+  async function place(to: Area[]): Promise<boolean> {
+    const t = things.value;
+    if (!t || to.length !== t.items.length) return false;
+    const still = t.items.every((o, i) => Math.abs(o.area.x - to[i]!.x) + Math.abs(o.area.y - to[i]!.y) < 0.05);
+    if (still) return true;
+    if (!(await edit({ op: 'place-objects', page: t.page, items: t.items, to }))) return false;
+    const c = await load(t.page);
+    if (!c) return true;
+    const now = thingsOf(c),
+      items = t.items.map((o, i) => now.find((n) => matches({ kind: o.kind, areas: [to[i]!] }, n)));
+    const found = items.filter((o): o is ObjectRef => !!o);
+    if (found.length === t.items.length) {
+      remember(t.page, t.items, found);
+      if (mode.value === 'edit' && editTool.value === 'arrange') things.value = { page: t.page, items: found };
+    }
+    return true;
+  }
+  async function crop(whole = false): Promise<boolean> {
+    const k = cropping.value,
+      t = things.value,
+      page = k?.page ?? t?.page,
+      item = k?.item ?? t?.items[0];
+    if (page === undefined || !item) return false;
+    const ok = await edit({
+      op: 'change-objects',
+      page,
+      items: [item],
+      crop: whole ? { area: null, round: false } : { area: k!.area, round: k!.round },
+    });
+    if (ok) cropping.value = null;
+    return ok;
   }
   async function removeThings(): Promise<boolean> {
     const t = things.value;
+    if (t?.items.some((o) => isLocked(t.page, o))) return false;
     return !!t && edit({ op: 'delete-objects', page: t.page, items: t.items });
   }
   async function step(which: 'undo' | 'redo'): Promise<void> {
@@ -276,7 +354,10 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     busy.value = true;
     failure.value = null;
     try {
-      took(await call(which, { session: id }), true);
+      const n = info.value.pages.length,
+        s = await call(which, { session: id }),
+        moved = (s.info as PdfInfo).pages.length !== n;
+      took(s, true, moved);
     } catch (e) {
       report(e);
     } finally {
@@ -356,11 +437,11 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     return s && c ? { page: s.page, text: textOf(c.words, s.from, s.to), areas: areasOf(c.words, s.from, s.to) } : null;
   });
   watch(mode, () => {
-    selection.value = picked.value = draft.value = things.value = failure.value = null;
+    selection.value = picked.value = draft.value = things.value = cropping.value = failure.value = null;
   });
   watch(editTool, () => {
     painter.value = null;
-    picked.value = things.value = failure.value = null;
+    picked.value = things.value = cropping.value = failure.value = null;
   });
   watch([addTool, noteTool, formTool], () => {
     draft.value = null;
@@ -389,6 +470,16 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     approved,
     painter,
     arrange,
+    place,
+    groups,
+    locks,
+    guides,
+    cropping,
+    crop,
+    isLocked,
+    whole,
+    group,
+    lock,
     removeThings,
     style,
     contents,
@@ -417,8 +508,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     searching,
     secrets,
     author,
-    goTo: (p: number) => {
-      void p;
+    goTo: (p: number, y = 0) => {
+      void [p, y];
     },
   };
 }

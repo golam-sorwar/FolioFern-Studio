@@ -12,6 +12,7 @@ import type { Point } from '@/bindings/Point';
 import type { PageDifference } from '@/bindings/PageDifference';
 import type { RecipeList } from '@/bindings/RecipeList';
 import type { Saved } from '@/bindings/Saved';
+import type { Replacement } from '@/bindings/Replacement';
 import type { SearchHit } from '@/bindings/SearchHit';
 import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
@@ -41,6 +42,7 @@ interface Results {
   addFont: string[] | null;
   addedFonts: string[];
   removeFont: null;
+  replacements: Replacement[];
   compare: PageDifference[];
   check: DocumentCheck;
   zipDrafts: null;

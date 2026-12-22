@@ -92,6 +92,11 @@ pub enum Command {
         #[serde(default)]
         whole_word: bool,
     },
+    /// Tells what a find and replace would do to each match, without changing anything.
+    Replacements {
+        session: String,
+        op: Operation,
+    },
     Preview {
         session: String,
         steps: Vec<Operation>,

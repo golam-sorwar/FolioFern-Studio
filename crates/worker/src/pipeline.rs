@@ -1192,6 +1192,7 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             stroke,
             width,
             order,
+            crop,
             copy,
         } => object::change(
             &mut d,
@@ -1206,39 +1207,19 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
                 stroke: stroke.as_deref(),
                 width: width.map(f64::from),
                 order: *order,
+                crop: crop.as_ref(),
                 copy: *copy,
             },
         )?,
+        PlaceObjects { page, items, to } => object::place(&mut d, *page, items, to)?,
         DeleteObjects { page, items } => object::delete_refs(&mut d, *page, items)?,
-        FindReplace {
-            find,
-            replace,
-            pages: s,
-            match_case,
-            whole_word,
-            allow_substitute,
-        } => {
-            let r = edit::find_replace(
-                &mut d,
-                &set(s)?,
-                find,
-                replace,
-                *match_case,
-                *whole_word,
-                *allow_substitute,
-            )?;
-            if r.done == 0 && r.skipped == 0 {
-                return Err(FfError::invalid("the text was not found"));
-            }
-            if r.done == 0 {
+        FindReplace { .. } => {
+            let r = find_replace(&mut d, op)?;
+            if r.done == 0 && r.skipped > 0 {
                 return Err(FfError::edit(format!(
                     "{} matches could not be changed safely",
                     r.skipped
                 )));
-            }
-            d.warn("replaced", r.done.to_string());
-            if r.skipped > 0 {
-                d.warn("replace-skipped", r.skipped.to_string());
             }
         }
         AddText {
@@ -1348,4 +1329,39 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
         }
     }
     Ok(d)
+}
+
+/// Runs a find and replace and reports on every match. Also used to try one out.
+pub fn find_replace(d: &mut Doc, op: &Operation) -> Result<edit::Replaced> {
+    let Operation::FindReplace {
+        find,
+        replace,
+        pages,
+        match_case,
+        whole_word,
+        allow_substitute,
+        push,
+        fit,
+        skip,
+        expect,
+    } = op
+    else {
+        return Err(FfError::invalid("not a find and replace"));
+    };
+    let list = parse_set(pages, d.page_ids().len())?;
+    edit::find_replace(
+        d,
+        &list,
+        &edit::Replace {
+            find,
+            new: replace,
+            case: *match_case,
+            whole: *whole_word,
+            substitute: *allow_substitute,
+            push: *push,
+            fit: *fit,
+            skip,
+            expect: *expect,
+        },
+    )
 }

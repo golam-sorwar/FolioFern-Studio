@@ -4,7 +4,7 @@ use crate::{
     geom::{Matrix, PageGeo},
     walk::{Contents, Shape, Show},
 };
-use ff_core::{Script, ShapeObject, TextAlign, TextBlock, TextSpan};
+use ff_core::{FontUse, Script, ShapeObject, TextAlign, TextBlock, TextSpan};
 use std::rc::Rc;
 
 /// One glyph, or a gap that reads as a space.
@@ -171,6 +171,28 @@ impl Block {
             blocked: self.blocked.clone(),
             ..*self
         })
+    }
+    /// Where a part of the text stands, one box for each line, in user space. Offsets count UTF-16 units.
+    pub fn areas(&self, from: usize, to: usize) -> Vec<[f64; 4]> {
+        let rows = self.flow.as_ref().unwrap_or(&self.rows);
+        let back = turn(self.angle);
+        let (mut at, mut out) = (0, vec![]);
+        for (k, r) in rows.iter().enumerate() {
+            at += (k > 0 && !joins_without_space(&rows[k - 1])) as usize;
+            let mut b = [f64::MAX, r.y - 0.2 * r.size, f64::MIN, r.y + 0.8 * r.size];
+            for i in &r.items {
+                let n = i.text.encode_utf16().count();
+                if at < to && at + n > from {
+                    b[0] = b[0].min(i.real);
+                    b[2] = b[2].max(i.real + i.advance);
+                }
+                at += n;
+            }
+            if b[0] < b[2] {
+                out.push(back.bounds(b));
+            }
+        }
+        out
     }
     pub fn size(&self) -> f64 {
         self.rows.iter().map(|r| r.size).fold(0.0, f64::max)
@@ -766,6 +788,20 @@ pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
                 leading: (b.leading * geo.unit) as f32,
                 indent: (b.straight().map_or(b.first - b.left, |s| s.first - s.left) * geo.unit) as f32,
                 angle: angle(b, geo),
+                fonts: {
+                    let mut v: Vec<FontUse> = vec![];
+                    for i in b.rows.iter().flat_map(|r| &r.items) {
+                        let f = &c.shows[i.show].font;
+                        if !v.iter().any(|u| u.name == f.name && u.embedded == f.embedded) {
+                            v.push(FontUse {
+                                name: f.name.clone(),
+                                embedded: f.embedded,
+                                subset: f.subset,
+                            });
+                        }
+                    }
+                    v
+                },
                 spans,
                 blocked: b.blocked.clone(),
             }

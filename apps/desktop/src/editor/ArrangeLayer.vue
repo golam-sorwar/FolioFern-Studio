@@ -5,7 +5,7 @@ import type { Area } from '@/bindings/Area';
 import type { ObjectRef } from '@/bindings/ObjectRef';
 import AreaBox from '@/components/AreaBox.vue';
 import { editorKey } from '@/lib/editor';
-import { inside, isSame, SHOWN_SHAPES, things, union } from '@/lib/objects';
+import { inside, isSame, magnets, SHOWN_SHAPES, snap, things, union, type Guide } from '@/lib/objects';
 const props = defineProps<{ page: number; zoom: number; width: number; height: number }>();
 const emit = defineEmits<{ write: [number, MouseEvent] }>();
 const ed = inject(editorKey)!;
@@ -20,7 +20,34 @@ const shown = computed(() => {
 const mine = computed(() => (ed.things.value?.page === props.page ? ed.things.value.items : [])),
   from = computed(() => (mine.value.length ? union(mine.value.map((i) => i.area)) : null)),
   live = ref<Area | null>(null),
-  lasso = ref<Area | null>(null);
+  lasso = ref<Area | null>(null),
+  lines = ref<Guide[]>([]);
+const locked = (o: ObjectRef) => ed.isLocked(props.page, o),
+  held = computed(() => mine.value.some(locked));
+/** What the chosen things can snap to. */
+const spots = computed(() =>
+  magnets(
+    all.value
+      .filter((o) => !mine.value.some((i) => isSame(i, o)) && o.area.w * o.area.h > 0 && o.kind !== 'shape')
+      .map((o) => o.area),
+    props.width,
+    props.height,
+    ed.guides.get(props.page),
+  ),
+);
+function pull(a: Area, spot: string, on: boolean): Area {
+  lines.value = [];
+  // Holding the ratio and snapping one edge would contradict each other.
+  if (!on || !ed.style.snap || (spot !== 'move' && ratio.value)) return a;
+  const r = snap(
+    a,
+    spots.value,
+    6 / props.zoom,
+    spot === 'move' ? undefined : { l: spot.includes('w'), r: spot.includes('e'), t: spot.includes('n'), b: spot.includes('s') },
+  );
+  lines.value = r.guides;
+  return r.area;
+}
 const at = (a: Area) => ({
   left: `${a.x * props.zoom}px`,
   top: `${a.y * props.zoom}px`,
@@ -37,7 +64,10 @@ function name(o: ObjectRef) {
 function pick(o: ObjectRef, more: boolean) {
   const have = mine.value,
     on = have.some((i) => isSame(i, o));
-  const items = !more ? [o] : on ? have.filter((i) => !isSame(i, o)) : [...have, o];
+  // A group is chosen as one.
+  const set = ed.whole(props.page, o),
+    rest = have.filter((i) => !set.some((s) => isSame(i, s)));
+  const items = !more ? set : on ? rest : [...rest, ...set];
   ed.things.value = items.length ? { page: props.page, items } : null;
 }
 let timer = 0;
@@ -74,10 +104,10 @@ watch(
   },
 );
 
-function drag(e: PointerEvent, move: (dx: number, dy: number) => void, up: () => void) {
+function drag(e: PointerEvent, move: (dx: number, dy: number, free: boolean) => void, up: () => void) {
   const el = e.currentTarget as HTMLElement;
   el.setPointerCapture(e.pointerId);
-  const go = (m: PointerEvent) => move((m.clientX - e.clientX) / props.zoom, (m.clientY - e.clientY) / props.zoom);
+  const go = (m: PointerEvent) => move((m.clientX - e.clientX) / props.zoom, (m.clientY - e.clientY) / props.zoom, m.altKey);
   const end = () => {
     el.removeEventListener('pointermove', go);
     el.removeEventListener('lostpointercapture', end);
@@ -91,21 +121,31 @@ function press(e: PointerEvent, o: ObjectRef) {
   if (e.button !== 0) return;
   e.stopPropagation();
   pick(o, e.shiftKey || e.ctrlKey || e.metaKey);
-  if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+  if (e.shiftKey || e.ctrlKey || e.metaKey || held.value) return;
   let on = false;
+  const start = from.value!;
   drag(
     e,
-    (dx, dy) => {
+    (dx, dy, free) => {
       if (!on && Math.hypot(dx, dy) * props.zoom < 4) return;
       on = true;
-      const a = o.area;
-      change({
-        ...a,
-        x: Math.min(props.width - a.w, Math.max(0, a.x + dx)),
-        y: Math.min(props.height - a.h, Math.max(0, a.y + dy)),
-      });
+      const a = start;
+      change(
+        pull(
+          {
+            ...a,
+            x: Math.min(props.width - a.w, Math.max(0, a.x + dx)),
+            y: Math.min(props.height - a.h, Math.max(0, a.y + dy)),
+          },
+          'move',
+          !free,
+        ),
+      );
     },
-    () => on && done(),
+    () => {
+      lines.value = [];
+      if (on) done();
+    },
   );
 }
 function sweep(e: PointerEvent) {
@@ -124,7 +164,7 @@ function sweep(e: PointerEvent) {
       const b = lasso.value;
       lasso.value = null;
       if (!b || b.w + b.h < 4) return;
-      const items = [...before, ...all.value.filter((o) => inside(o.area, b) && !before.some((i) => isSame(i, o)))];
+      const items = [...before, ...all.value.filter((o) => inside(o.area, b) && !locked(o) && !before.some((i) => isSame(i, o)))];
       ed.things.value = items.length ? { page: props.page, items } : null;
     },
   );
@@ -133,6 +173,16 @@ const ratio = computed(() => {
   const a = from.value;
   return a && a.h > 1 && a.w > 1 && ed.style.ratio && mine.value.some((i) => i.kind !== 'shape') ? a.w / a.h : 0;
 });
+const crop = computed(() => (ed.cropping.value?.page === props.page ? ed.cropping.value : null));
+/** Cropping can only choose from what the picture shows now. */
+function trim(a: Area) {
+  const k = ed.cropping.value;
+  if (!k) return;
+  const b = k.item.area,
+    x = Math.max(b.x, Math.min(a.x, b.x + b.w - 4)),
+    y = Math.max(b.y, Math.min(a.y, b.y + b.h - 4));
+  k.area = { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y };
+}
 const only = computed(() => (mine.value.length === 1 && mine.value[0]!.kind === 'text' ? mine.value[0]! : null));
 </script>
 <template>
@@ -142,7 +192,7 @@ const only = computed(() => (mine.value.length === 1 && mine.value[0]!.kind === 
       :key="`${o.kind}${o.index}`"
       type="button"
       class="spot"
-      :class="[o.kind, { on: mine.some((i) => isSame(i, o)) }]"
+      :class="[o.kind, { on: mine.some((i) => isSame(i, o)), fixed: locked(o) }]"
       :style="at(o.area)"
       :aria-label="name(o)"
       :aria-pressed="mine.some((i) => isSame(i, o))"
@@ -152,7 +202,19 @@ const only = computed(() => (mine.value.length === 1 && mine.value[0]!.kind === 
       @dblclick="o.kind === 'text' && emit('write', o.index, $event)"
     />
     <AreaBox
-      v-if="from"
+      v-if="crop"
+      class="cropping"
+      :area="crop.area"
+      :zoom="zoom"
+      :max-w="width"
+      :max-h="height"
+      :min="4"
+      label="Visible part of the picture"
+      @change="trim"
+      ><i v-if="crop.round" class="oval"
+    /></AreaBox>
+    <AreaBox
+      v-else-if="from"
       class="held"
       :area="live ?? from"
       :zoom="zoom"
@@ -161,9 +223,20 @@ const only = computed(() => (mine.value.length === 1 && mine.value[0]!.kind === 
       :min="Math.min(2, from.w, from.h)"
       :ratio="ratio"
       :label="mine.length > 1 ? `${mine.length} selected items` : name(mine[0]!)"
-      @change="change"
-      @done="live && done()"
+      :fixed="held"
+      @change="(a, spot, on) => !held && change(pull(a, spot, on))"
+      @done="
+        lines = [];
+        live && done();
+      "
       @dblclick="only && emit('write', only.index, $event)"
+    />
+    <i
+      v-for="(g, i) in lines"
+      :key="`g${i}`"
+      class="guide"
+      :class="g.axis"
+      :style="g.axis === 'x' ? { left: `${g.at * zoom}px` } : { top: `${g.at * zoom}px` }"
     />
     <i v-if="lasso" class="lasso" :style="at(lasso)" />
   </div>
@@ -193,6 +266,38 @@ const only = computed(() => (mine.value.length === 1 && mine.value[0]!.kind === 
 }
 .spot.on {
   box-shadow: 0 0 0 1px #1a7fd4;
+}
+/* Drawn over any page colour, as a line with a light edge. */
+.guide {
+  position: absolute;
+  background: #d6336c;
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.8);
+  pointer-events: none;
+}
+.guide.x {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.guide.y {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.fixed {
+  cursor: default;
+  box-shadow: 0 0 0 1px rgb(120 120 120 / 0.45);
+}
+.cropping {
+  outline: 2px dashed #1a7fd4;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.8);
+}
+.oval {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid #1a7fd4;
+  border-radius: 50%;
+  pointer-events: none;
 }
 .held {
   background: rgb(26 127 212 / 0.06);

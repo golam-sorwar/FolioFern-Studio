@@ -20,6 +20,9 @@ pub struct Font {
     from_unicode: HashMap<char, u32>,
     /// Why text in this font cannot be rewritten; empty when it can.
     pub blocked: String,
+    pub embedded: bool,
+    /// Only some of its characters came with the document.
+    pub subset: bool,
     pub style: crate::font::Style,
     /// Indirect font object, so other text can use the same font.
     pub id: Option<ObjectId>,
@@ -100,7 +103,85 @@ pub struct Shape {
     pub clips: bool,
     /// Only straight, axis-parallel edges with a single outline.
     pub simple: bool,
+    /// A colour gradient that fills whatever limits it.
+    pub shade: bool,
+    pub cut: Option<Cut>,
     pub at: Place,
+}
+/// The surroundings that only one painted thing has, such as a limit that crops it. They go wherever it goes.
+#[derive(Clone)]
+pub struct Cut {
+    /// Operators before the painting one, starting with the first `q`.
+    pub lead: usize,
+    /// How many `q` those contain, each closed right after the thing.
+    pub depth: usize,
+    pub ctm: Matrix,
+    pub clip: Option<[f64; 4]>,
+    pub odd_clip: bool,
+    /// The same operators without the limits.
+    pub open: Vec<Operation>,
+}
+/// Looks for `q … paint Q` with nothing else painted in between.
+fn cut(ops: &[Operation], i: usize, stack: &[(usize, State)], at: &Place) -> Option<Cut> {
+    let mut depth = 0;
+    let mut low = i;
+    for (k, (q, _)) in stack.iter().rev().enumerate() {
+        let quiet = ops[q + 1..low].iter().all(|o| {
+            !matches!(
+                o.operator.as_str(),
+                "Q" | "BT"
+                    | "ET"
+                    | "Tj"
+                    | "TJ"
+                    | "'"
+                    | "\""
+                    | "Do"
+                    | "sh"
+                    | "BI"
+                    | "EI"
+                    | "f"
+                    | "F"
+                    | "f*"
+                    | "B"
+                    | "B*"
+                    | "b"
+                    | "b*"
+                    | "S"
+                    | "s"
+                    | "BMC"
+                    | "BDC"
+                    | "EMC"
+                    | "MP"
+                    | "DP"
+                    | "d0"
+                    | "d1"
+                    | "BX"
+                    | "EX"
+            )
+        });
+        if !quiet || ops.get(i + 1 + k).is_none_or(|o| o.operator != "Q") {
+            break;
+        }
+        depth = k + 1;
+        low = *q;
+    }
+    let (_, s) = stack.len().checked_sub(depth).and_then(|k| stack.get(k))?;
+    if depth == 0 || s.at.clip == at.clip && s.at.odd_clip == at.odd_clip {
+        return None;
+    }
+    let path = ["m", "l", "c", "v", "y", "re", "h", "W", "W*", "n"];
+    Some(Cut {
+        lead: i - low,
+        depth,
+        ctm: s.ctm,
+        clip: s.at.clip,
+        odd_clip: s.at.odd_clip,
+        open: ops[low..=i]
+            .iter()
+            .filter(|o| !path.contains(&o.operator.as_str()))
+            .cloned()
+            .collect(),
+    })
 }
 pub struct Picture {
     pub at: Place,
@@ -109,6 +190,7 @@ pub struct Picture {
     pub matrix: Matrix,
     pub width: u32,
     pub height: u32,
+    pub cut: Option<Cut>,
 }
 
 #[derive(Default)]
@@ -152,6 +234,19 @@ impl Font {
             to_unicode: HashMap::new(),
             from_unicode: HashMap::new(),
             blocked: String::new(),
+            embedded: {
+                let inner = doc
+                    .key(d, "DescendantFonts")
+                    .and_then(|a| a.as_array().ok())
+                    .and_then(|a| doc.get(a.first()?).as_dict().ok())
+                    .unwrap_or(d);
+                doc.sub(inner, "FontDescriptor").is_some_and(|f| {
+                    ["FontFile", "FontFile2", "FontFile3"]
+                        .iter()
+                        .any(|k| f.has(k.as_bytes()))
+                }) || d.has(b"CharProcs")
+            },
+            subset: base.split_once('+').is_some_and(|p| p.0.len() == 6),
             style: Default::default(),
             id: None,
         };
@@ -569,7 +664,7 @@ impl Walker<'_> {
             .budget
             .checked_sub(ops.len())
             .ok_or_else(|| FfError::damaged("the page is too complex"))?;
-        let mut stack: Vec<State> = vec![];
+        let mut stack: Vec<(usize, State)> = vec![];
         let (mut tm, mut tlm) = (Matrix::ID, Matrix::ID);
         let mut trace = Trace::default();
         for (i, op) in ops.iter().enumerate() {
@@ -581,11 +676,11 @@ impl Walker<'_> {
             match op.operator.as_str() {
                 "q" => {
                     if stack.len() < 4096 {
-                        stack.push(s.clone());
+                        stack.push((i, s.clone()));
                     }
                 }
                 "Q" => {
-                    if let Some(p) = stack.pop() {
+                    if let Some((_, p)) = stack.pop() {
                         s = p;
                     }
                 }
@@ -802,6 +897,7 @@ impl Walker<'_> {
                         matrix: s.ctm,
                         width: 0,
                         height: 0,
+                        cut: None,
                     });
                 }
                 "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" | "n" => {
@@ -821,12 +917,36 @@ impl Walker<'_> {
                             width: s.pen * (k[0] * k[3] - k[1] * k[2]).abs().sqrt(),
                             clips: t.clips,
                             simple: !t.curved && t.subpaths == 1,
+                            shade: false,
+                            cut: None,
                             at: s.at.clone(),
                         });
                     }
                     if t.clips {
                         s.at.odd_clip |= t.curved || t.subpaths > 1;
                         s.at.clip = Some(overlap(s.at.clip, b));
+                    }
+                }
+                "sh" => {
+                    // Without a limit of its own it paints the whole page, which nobody means to drag around.
+                    let c = cut(&ops, i, &stack, &s.at);
+                    if let (Some(b), Some(c)) = (s.at.clip.filter(|b| b[2] > b[0] && b[3] > b[1]), c) {
+                        self.out.shapes.push(Shape {
+                            path: path.iter().copied().chain([i]).collect(),
+                            lead: c.lead,
+                            bounds: b,
+                            filled: true,
+                            stroked: false,
+                            width: 0.0,
+                            clips: false,
+                            simple: false,
+                            shade: true,
+                            cut: Some(c),
+                            at: Place {
+                                fill: "".into(),
+                                ..s.at.clone()
+                            },
+                        });
                     }
                 }
                 "Do" => {
@@ -851,6 +971,7 @@ impl Walker<'_> {
                                 matrix: s.ctm,
                                 width: g("Width"),
                                 height: g("Height"),
+                                cut: cut(&ops, i, &stack, &s.at),
                             });
                         }
                         Some(b"Form") if path.len() < 12 => {
@@ -1053,6 +1174,7 @@ pub fn pictures(doc: &Doc, c: &Contents, geo: &PageGeo) -> Vec<ImageObject> {
             area: geo.user_to_area(p.bounds()),
             width: p.width,
             height: p.height,
+            cropped: p.cut.is_some(),
             shared: p.id.is_some_and(|id| {
                 uses.get(&id).copied().unwrap_or(0) > 1 || c.pictures.iter().filter(|q| q.id == Some(id)).count() > 1
             }),

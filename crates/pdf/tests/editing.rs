@@ -627,8 +627,19 @@ fn replacing_reaches_across_lines() {
         let mut d = made(n);
         let was = plain(&mut d);
         // The phrase is broken over two lines in some of these files.
-        let r =
-            ff_pdf::edit::find_replace(&mut d, &[0], "offer first coffee", "offer coffee", true, false, true).unwrap();
+        let r = ff_pdf::edit::find_replace(
+            &mut d,
+            &[0],
+            &ff_pdf::edit::Replace {
+                find: "offer first coffee",
+                new: "offer coffee",
+                case: true,
+                whole: false,
+                substitute: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(r.done, was.matches("offer first coffee").count() as u32 as usize, "{n}");
         assert!(r.done > 0 && r.skipped == 0, "{n}");
         assert_eq!(plain(&mut d), was.replace("offer first coffee", "offer coffee"), "{n}");

@@ -154,6 +154,9 @@ export function note(w: Warning): string {
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
   if (w.code === 'replace-skipped')
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
+  if (w.code === 'replace-overlaps') return `${plural(Number(w.detail), 'match', 'matches')} now run into something beside them`;
+  if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
+  if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
   if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;

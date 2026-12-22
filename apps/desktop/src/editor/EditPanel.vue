@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Settings for whatever is being changed in the document itself. */
 import { computed, inject, ref, watch } from 'vue';
+import type { PageKind } from '@/bindings/PageKind';
 import type { Script } from '@/bindings/Script';
 import type { TextAlign } from '@/bindings/TextAlign';
 import type { TextFit } from '@/bindings/TextFit';
@@ -12,12 +13,14 @@ import SliderField from '@/components/SliderField.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
 import { duplicate, editorKey, type EditTool } from '@/lib/editor';
+import { nice } from '@/lib/fonts';
 import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
-import { union } from '@/lib/objects';
+import { aligned, spread, union, type Align } from '@/lib/objects';
 import { report } from '@/lib/store';
 import FontPicker from './FontPicker.vue';
-defineEmits<{ find: [] }>();
+import ReplacePanel from './ReplacePanel.vue';
+defineEmits<{ find: []; recognise: [] }>();
 const ed = inject(editorKey)!,
   { style, text } = ed;
 const tools: { value: EditTool; label: string; title: string }[] = [
@@ -95,6 +98,58 @@ function measure(key: 'x' | 'y' | 'w' | 'h', v: number | null) {
   }
   void ed.arrange({ to });
 }
+const lining: { how: Align; label: string; icon: IconName }[] = [
+  { how: 'left', label: 'Align left edges', icon: 'edge-left' },
+  { how: 'centre', label: 'Align centres', icon: 'edge-centre' },
+  { how: 'right', label: 'Align right edges', icon: 'edge-right' },
+  { how: 'top', label: 'Align top edges', icon: 'edge-top' },
+  { how: 'middle', label: 'Align middles', icon: 'edge-middle' },
+  { how: 'bottom', label: 'Align bottom edges', icon: 'edge-bottom' },
+];
+const locked = computed(() => {
+    const t = ed.things.value;
+    return !!t && t.items.some((o) => ed.isLocked(t.page, o));
+  }),
+  grouped = computed(() => {
+    const t = ed.things.value;
+    return !!t && t.items.length > 1 && ed.whole(t.page, t.items[0]!).length > 1;
+  }),
+  still = computed(() => ed.busy.value || locked.value);
+/** One thing lines up with the page, several with each other. */
+function line(how: Align) {
+  const t = ed.things.value,
+    p = t && ed.info.value.pages[t.page];
+  if (!t || !p) return;
+  const l = t.items.map((i) => i.area);
+  void ed.place(aligned(l, how, l.length > 1 ? undefined : { x: 0, y: 0, w: p.width, h: p.height }));
+}
+function even(axis: 'x' | 'y') {
+  const t = ed.things.value;
+  if (t)
+    void ed.place(
+      spread(
+        t.items.map((i) => i.area),
+        axis,
+      ),
+    );
+}
+function startCrop() {
+  const t = ed.things.value,
+    item = t?.items[0];
+  if (t && item) ed.cropping.value = { page: t.page, item, area: { ...item.area }, round: false };
+}
+
+// What the page is made of
+const kinds: Partial<Record<PageKind, string>> = {
+  scan: 'This page is a picture of text, so there are no words to edit yet. Recognise the text to make it searchable.',
+  'scan-with-words':
+    'This page is a picture with recognised words behind it. Changing those words corrects what can be searched and copied, not the picture itself.',
+  outlines:
+    'The letters on this page are drawn as shapes, not stored as text. They can be moved and recoloured as shapes. Recognise the text to make it searchable.',
+};
+const kind = computed(() => ed.contents.get(ed.current.value)?.kind),
+  replacing = ref(false);
+
 const angle = ref<number | null>(0),
   opacity = ref(100);
 async function turn(by: number | null) {
@@ -129,10 +184,25 @@ const run = computed(() => {
 <template>
   <h2>Edit original</h2>
   <SegmentedControl v-model="ed.editTool.value" label="What to edit" :options="tools" />
+  <div v-if="!ed.info.value.mayEdit" class="note warn">
+    <AppIcon name="lock" :size="18" /><span
+      >The author restricted changes to this file. Open it with the permissions password to edit it.</span
+    >
+  </div>
+  <div v-else-if="ed.info.value.signed" class="note warn">
+    <AppIcon name="signature" :size="18" /><span
+      >This document is signed. Any change ends the signature, so changes are saved as a new copy.</span
+    >
+  </div>
+  <div v-if="kind && kinds[kind]" class="note">
+    <AppIcon name="info" :size="18" /><span
+      >{{ kinds[kind] }}<button type="button" class="link" @click="$emit('recognise')">Recognise text</button></span
+    >
+  </div>
 
   <template v-if="ed.editTool.value === 'text'">
     <p v-if="!text" class="muted">
-      Click a paragraph to rewrite it. Its own fonts, spacing and alignment are kept, and the text below makes room.
+      Click a paragraph to rewrite it. Its own fonts, spacing and alignment are kept, and nothing around it moves.
     </p>
     <template v-else>
       <div class="field">
@@ -218,6 +288,14 @@ const run = computed(() => {
           <option value="shrink">Make the text smaller</option>
         </select></label
       >
+      <ul class="fonts" aria-label="Fonts in this paragraph">
+        <li v-for="f in text.block.fonts" :key="f.name">
+          {{ nice(f.name) }}
+          <span class="muted">{{
+            f.embedded ? (f.subset ? 'in the file, only the characters used' : 'in the file, complete') : 'not in the file'
+          }}</span>
+        </li>
+      </ul>
       <p class="hint">Changes the selected words. Without a selection it counts for what you type next.</p>
       <div class="two">
         <button type="button" class="btn" @click="text.cancel()">Cancel</button
@@ -237,6 +315,19 @@ const run = computed(() => {
   </template>
 
   <template v-else-if="ed.editTool.value === 'arrange'">
+    <div class="two">
+      <button
+        type="button"
+        class="btn"
+        :aria-pressed="style.snap"
+        title="Hold Alt to move freely"
+        @click="style.snap = !style.snap"
+      >
+        Snap to things</button
+      ><button type="button" class="btn" :aria-pressed="style.rulers" @click="style.rulers = !style.rulers">
+        <AppIcon name="ruler" :size="18" />Rulers
+      </button>
+    </div>
     <p v-if="!things" class="muted">
       Click text, a picture or a shape to select it. Double-click text to type in it. Hold Shift to add more, or drag a box around
       them.
@@ -250,23 +341,53 @@ const run = computed(() => {
             :model-value="Math.round(things.box[f.key] * 10) / 10"
             unit="pt"
             :step="1"
-            :disabled="ed.busy.value"
+            :disabled="still"
             @change="measure(f.key, typedIn($event))"
             @focusout="measure(f.key, typedIn($event))"
         /></label>
       </div>
+      <div v-if="locked" class="note">
+        <AppIcon name="lock" :size="18" /><span>Locked, so it can’t be moved by accident.</span>
+      </div>
+      <div class="marks" role="group" :aria-label="things.items.length > 1 ? 'Align with each other' : 'Align on the page'">
+        <button
+          v-for="a in lining"
+          :key="a.how"
+          type="button"
+          :aria-label="a.label"
+          :title="things.items.length > 1 ? a.label : `${a.label} with the page`"
+          :disabled="still"
+          @click="line(a.how)"
+        >
+          <AppIcon :name="a.icon" :size="18" />
+        </button>
+      </div>
+      <div v-if="things.items.length > 2" class="two">
+        <button type="button" class="btn" :disabled="still" @click="even('x')">
+          <AppIcon name="spread-x" :size="18" />Space across</button
+        ><button type="button" class="btn" :disabled="still" @click="even('y')">
+          <AppIcon name="spread-y" :size="18" />Space down
+        </button>
+      </div>
+      <div class="two">
+        <button v-if="things.items.length > 1" type="button" class="btn" :aria-pressed="grouped" @click="ed.group(!grouped)">
+          <AppIcon name="group" :size="18" />{{ grouped ? 'Ungroup' : 'Group' }}</button
+        ><button type="button" class="btn" :aria-pressed="locked" @click="ed.lock(!locked)">
+          <AppIcon :name="locked ? 'unlock' : 'lock'" :size="18" />{{ locked ? 'Unlock' : 'Lock' }}
+        </button>
+      </div>
       <ToggleSwitch v-if="things.shapes.length < things.items.length" v-model="style.ratio" label="Keep proportions" />
       <div class="row">
         <div class="marks grow" role="group" aria-label="Turn and flip">
-          <button type="button" aria-label="Turn left" title="Turn left" :disabled="ed.busy.value" @click="turn(-90)">
+          <button type="button" aria-label="Turn left" title="Turn left" :disabled="still" @click="turn(-90)">
             <AppIcon name="rotate-left" :size="18" /></button
-          ><button type="button" aria-label="Turn right" title="Turn right" :disabled="ed.busy.value" @click="turn(90)">
+          ><button type="button" aria-label="Turn right" title="Turn right" :disabled="still" @click="turn(90)">
             <AppIcon name="rotate" :size="18" /></button
           ><button
             type="button"
             aria-label="Flip sideways"
             title="Flip sideways"
-            :disabled="ed.busy.value"
+            :disabled="still"
             @click="ed.arrange({ flipH: true })"
           >
             <AppIcon name="flip-h" :size="18" /></button
@@ -274,7 +395,7 @@ const run = computed(() => {
             type="button"
             aria-label="Flip upside down"
             title="Flip upside down"
-            :disabled="ed.busy.value"
+            :disabled="still"
             @click="ed.arrange({ flipV: true })"
           >
             <AppIcon name="flip-v" :size="18" />
@@ -285,19 +406,19 @@ const run = computed(() => {
         <NumberInput v-model="angle" class="grow" label="Turn by" unit="°" :min="-360" :max="360" /><button
           type="submit"
           class="btn"
-          :disabled="!angle || ed.busy.value"
+          :disabled="!angle || still"
         >
           Turn
         </button>
       </form>
       <div class="two">
-        <button type="button" class="btn" :disabled="ed.busy.value" @click="ed.arrange({ order: 'front' })">
+        <button type="button" class="btn" :disabled="still" @click="ed.arrange({ order: 'front' })">
           <AppIcon name="front" :size="18" />To front</button
-        ><button type="button" class="btn" :disabled="ed.busy.value" @click="ed.arrange({ order: 'back' })">
+        ><button type="button" class="btn" :disabled="still" @click="ed.arrange({ order: 'back' })">
           <AppIcon name="back" :size="18" />To back</button
-        ><button type="button" class="btn" :disabled="ed.busy.value" title="Ctrl+D" @click="duplicate(ed)">
+        ><button type="button" class="btn" :disabled="still" title="Ctrl+D" @click="duplicate(ed)">
           <AppIcon name="copy" :size="18" />Duplicate</button
-        ><button type="button" class="btn" :disabled="ed.busy.value" @click="ed.removeThings()">
+        ><button type="button" class="btn" :disabled="still" @click="ed.removeThings()">
           <AppIcon name="trash" :size="16" />Delete
         </button>
       </div>
@@ -333,6 +454,21 @@ const run = computed(() => {
       />
       <template v-if="things.items.length === 1 && things.pictures[0]">
         <hr class="rule" />
+        <template v-if="ed.cropping.value">
+          <p class="muted">Drag the edges to choose what stays visible.</p>
+          <ToggleSwitch v-model="ed.cropping.value.round" label="Cut to an ellipse" />
+          <div class="two">
+            <button type="button" class="btn" @click="ed.cropping.value = null">Cancel</button
+            ><button type="button" class="btn primary" :disabled="ed.busy.value" @click="ed.crop()">Crop</button>
+          </div>
+          <p class="hint">The hidden part stays in the file. To remove something for good, use Redact.</p>
+        </template>
+        <div v-else class="two">
+          <button type="button" class="btn" :disabled="still" @click="startCrop"><AppIcon name="crop" :size="18" />Crop…</button
+          ><button v-if="things.pictures[0].cropped" type="button" class="btn" :disabled="still" @click="ed.crop(true)">
+            Show all of it
+          </button>
+        </div>
         <p class="muted num">{{ things.pictures[0].width }} × {{ things.pictures[0].height }} pixels</p>
         <ToggleSwitch v-if="things.pictures[0].shared" v-model="style.everywhere" label="Replace everywhere it appears" />
         <button type="button" class="btn" :disabled="ed.busy.value" @click="replacePicture">Replace picture…</button>
@@ -365,7 +501,8 @@ const run = computed(() => {
     />
     <ToggleSwitch v-model="style.fit" label="Keep the line width" hint="Tightens longer text slightly" />
   </template>
-  <button type="button" class="link start" @click="$emit('find')">Find and replace throughout</button>
+  <button v-if="!replacing" type="button" class="link start" @click="replacing = true">Find and replace…</button>
+  <ReplacePanel v-else @close="replacing = false" @files="$emit('find')" />
   <p v-if="ed.things.value" class="hint" role="status">{{ plural(ed.things.value.items.length, 'item') }} selected</p>
 </template>
 <style scoped>
@@ -405,6 +542,12 @@ const run = computed(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.fonts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
 }
 .start {
   justify-self: start;

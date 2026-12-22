@@ -6,6 +6,7 @@ import type { Area } from "./Area";
 import type { AssembleItem } from "./AssembleItem";
 import type { Axis } from "./Axis";
 import type { ColourPolicy } from "./ColourPolicy";
+import type { Crop } from "./Crop";
 import type { FieldKind } from "./FieldKind";
 import type { FieldValue } from "./FieldValue";
 import type { Filter } from "./Filter";
@@ -94,11 +95,27 @@ to?: Area,
 /**
  * Degrees clockwise around the middle.
  */
-angle?: number, flipH?: boolean, flipV?: boolean, opacity?: number, fill?: string, stroke?: string, width?: number, order?: Order, 
+angle?: number, flipH?: boolean, flipV?: boolean, opacity?: number, fill?: string, stroke?: string, width?: number, order?: Order, crop?: Crop, 
 /**
  * Keep the originals and change a copy.
  */
-copy?: boolean, } | { "op": "delete-objects", page: number, items: Array<ObjectRef>, } | { "op": "find-replace", find: string, replace: string, pages?: string, matchCase?: boolean, wholeWord?: boolean, allowSubstitute?: boolean, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
+copy?: boolean, } | { "op": "place-objects", page: number, items: Array<ObjectRef>, 
+/**
+ * One box per thing, in the same order.
+ */
+to: Array<Area>, } | { "op": "delete-objects", page: number, items: Array<ObjectRef>, } | { "op": "find-replace", find: string, replace: string, pages?: string, matchCase?: boolean, wholeWord?: boolean, allowSubstitute?: boolean, 
+/**
+ * Move what follows in the same column when a paragraph grows.
+ */
+push?: boolean, fit?: TextFit, 
+/**
+ * Matches to leave alone, counted from 0 in reading order.
+ */
+skip?: Array<number>, 
+/**
+ * Matches seen when `skip` was chosen. The change is refused when there are now more or fewer.
+ */
+expect?: number, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
 /**
  * Indexes where the pen was lifted, for drawings such as signatures.
  */

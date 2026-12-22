@@ -92,6 +92,16 @@ pub struct TextBlock {
     pub spans: Vec<TextSpan>,
     /// Empty when the block can be rewritten; otherwise the reason it cannot.
     pub blocked: String,
+    pub fonts: Vec<FontUse>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FontUse {
+    pub name: String,
+    pub embedded: bool,
+    /// Only some of the characters came with the document.
+    pub subset: bool,
 }
 /// Offsets count UTF-16 units, as the interface does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -187,6 +197,8 @@ pub struct ImageObject {
     pub width: u32,
     pub height: u32,
     pub shared: bool,
+    /// Only a part of it shows, and the whole can be shown again.
+    pub cropped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -217,10 +229,56 @@ pub struct FormField {
     pub read_only: bool,
 }
 
+/// What a page is made of, which decides what can be done with its words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum PageKind {
+    #[default]
+    Text,
+    Empty,
+    /// A picture of a page, without words.
+    Scan,
+    /// A picture of a page with recognised words behind it.
+    ScanWithWords,
+    /// Letters drawn as shapes, without words.
+    Outlines,
+    /// Pictures and shapes only.
+    Graphics,
+}
+/// One place where find and replace would change text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Replacement {
+    pub page: usize,
+    pub areas: Vec<Area>,
+    /// Text around the match, then the match itself.
+    pub before: String,
+    pub found: String,
+    pub after: String,
+    pub outcome: Outcome,
+    /// More about an outcome other than `replaced`.
+    pub detail: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum Outcome {
+    Replaced,
+    /// Replaced, but the longer text now runs into something else.
+    Overlaps,
+    /// Replaced with a similar font for some characters.
+    SimilarFont,
+    LeftOut,
+    MissingFont,
+    Blocked,
+}
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct PageContent {
+    pub kind: PageKind,
     pub runs: Vec<TextRun>,
     pub blocks: Vec<TextBlock>,
     pub shapes: Vec<ShapeObject>,

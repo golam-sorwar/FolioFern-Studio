@@ -989,6 +989,14 @@ impl Broker {
                 Answer::Hits(h) => to_json(h),
                 _ => Err(FfError::WorkerCrashed),
             },
+            Command::Replacements { session, op } => match self
+                .viewer
+                .ask(Some(&self.doc(&session)?), Ask::Replacements { id: session, op })?
+                .0
+            {
+                Answer::Replacements(r) => to_json(r),
+                _ => Err(FfError::WorkerCrashed),
+            },
             Command::Preview { session, steps, max } => {
                 let d = self.doc(&session)?;
                 self.pixels(self.viewer.ask(

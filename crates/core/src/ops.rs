@@ -139,6 +139,16 @@ pub struct ObjectRef {
     pub index: usize,
     pub area: Area,
 }
+/// Limits a picture to a part of itself. Without an area the whole picture shows again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Crop {
+    pub area: Option<Area>,
+    /// Cuts to the largest ellipse in the area.
+    #[serde(default)]
+    pub round: bool,
+}
 choice!(FieldKind {
     Text,
     Multiline,
@@ -699,7 +709,7 @@ pub enum Operation {
         #[ts(as = "Option<_>")]
         allow_substitute: bool,
         /// Move what follows in the same column when the paragraph grows.
-        #[serde(default = "yes")]
+        #[serde(default)]
         #[ts(as = "Option<_>")]
         push: bool,
         #[serde(default)]
@@ -727,10 +737,18 @@ pub enum Operation {
         stroke: Option<String>,
         width: Option<f32>,
         order: Option<Order>,
+        crop: Option<Crop>,
         /// Keep the originals and change a copy.
         #[serde(default)]
         #[ts(as = "Option<_>")]
         copy: bool,
+    },
+    /// Gives each thing on a page a box of its own, as aligning and distributing do.
+    PlaceObjects {
+        page: usize,
+        items: Vec<ObjectRef>,
+        /// One box per thing, in the same order.
+        to: Vec<Area>,
     },
     DeleteObjects {
         page: usize,
@@ -751,6 +769,19 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         allow_substitute: bool,
+        /// Move what follows in the same column when a paragraph grows.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        push: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        fit: TextFit,
+        /// Matches to leave alone, counted from 0 in reading order.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        skip: Vec<usize>,
+        /// Matches seen when `skip` was chosen. The change is refused when there are now more or fewer.
+        expect: Option<usize>,
     },
     AddText {
         page: usize,
