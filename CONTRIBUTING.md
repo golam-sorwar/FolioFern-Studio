@@ -6,9 +6,11 @@ You need Rust (stable), Node 22, pnpm 10 and NASM.
 
 | System | Also install |
 | --- | --- |
-| Ubuntu 24.04 | `libwebkit2gtk-4.1-dev libheif-dev`; for tests `qpdf poppler-utils openssl tesseract-ocr{,-por,-spa,-ben} libreoffice python3-pil python3-numpy` |
+| Ubuntu 24.04 | `libwebkit2gtk-4.1-dev libheif-dev`; for tests `qpdf poppler-utils openssl tesseract-ocr{,-por,-spa,-ben} libreoffice` |
 | macOS 12 or later | Xcode command line tools, `brew install libheif nasm`; for tests `qpdf poppler openssl@3 tesseract tesseract-lang` and LibreOffice |
 | Windows 10 or later | Visual Studio Build Tools with the C++ workload, WebView2; for tests `qpdf poppler openssl tesseract` and LibreOffice |
+
+The tests also need Python 3 with `pip install python-docx python-pptx openpyxl pillow numpy`.
 
 ```sh
 node scripts/setup.mjs                 # pinned PDF engine and background model

@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm qpdf poppler-utils openssl \
-            tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben libreoffice python3-pil python3-numpy
+            tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben libreoffice
       - name: macOS libraries and checkers
         if: runner.os == 'macOS'
         run: |
@@ -50,6 +50,8 @@ jobs:
         run: |
           choco install -y nasm qpdf poppler openssl libreoffice-fresh tesseract
           echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+      - name: Python packages the tests use
+        run: python3 -m pip install --break-system-packages python-docx python-pptx openpyxl pillow numpy
       - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
       - run: node scripts/setup.mjs
       - run: pnpm install --frozen-lockfile
