@@ -61,8 +61,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, heif: true }
-          - { os: macos-15, heif: false }
+          - { os: ubuntu-24.04, heif: true, media: linux-x64 }
+          - { os: macos-15, heif: false, media: macos-apple-silicon }
           - { os: windows-2022, heif: false }
     runs-on: ${{ matrix.os }}
     env:
@@ -92,12 +92,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265 libheif-plugin-libde265 libheif-plugin-aomdec nasm qpdf poppler-utils openssl \
-            tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben tesseract-ocr-eng tesseract-ocr-osd \
+            meson ninja-build ffmpeg tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben tesseract-ocr-eng tesseract-ocr-osd \
             libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw fonts-liberation
       - name: macOS libraries and checkers
         if: runner.os == 'macOS'
         run: |
-          brew install nasm qpdf poppler openssl@3 tesseract tesseract-lang
+          brew install nasm meson pkgconf qpdf poppler openssl@3 tesseract tesseract-lang
           brew install --cask libreoffice
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
       - name: Windows checkers
@@ -137,6 +137,15 @@ jobs:
             heif-enc -q 90 fixture.png -o fixture.heic
           fi
       - run: node scripts/setup.mjs
+      # The engine for Windows is built and tried by the release workflow.
+      - if: matrix.media
+        name: The media engine, unless it was built before
+        uses: actions/cache@v6
+        with:
+          path: vendor/ffmpeg
+          key: media-${{ matrix.media }}-${{ hashFiles('scripts/ffmpeg.mjs', 'packaging/engines.json') }}
+      - if: matrix.media
+        run: node scripts/ffmpeg.mjs && echo "FF_NEEDS_MEDIA=1" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - run: pnpm build && pnpm test && pnpm format:check

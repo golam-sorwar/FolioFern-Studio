@@ -16,7 +16,7 @@ Choose **Compress image** and open a picture. Compare the preview with the origi
 
 ## Convert video or extract audio
 
-Open **Video Tools → Convert and compress video** or **Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Both tools need [local media engines](media-pack.md). To save the soundtrack, select a video in the audio tool.
+Open **Video Tools → Convert and compress video** or **Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Nothing else needs to be installed. To save the soundtrack, select a video in the audio tool.
 
 ## Manage background jobs
 
@@ -114,6 +114,7 @@ To correct uncertain words, use **Check recognised text**. Enter confirms a word
 | --- | --- |
 | Office files need LibreOffice | Install LibreOffice, then restart the application |
 | A language for text recognition is missing | Add its file in Settings, Text recognition |
+| A video is stored as HEVC | Choose Original to copy it into another format. To convert it, record with the phone's setting for the most compatible format |
 | HEIC can't be opened | The codec for HEIC is missing on this computer. Export the photo as JPG from your phone |
 
 ## Your data

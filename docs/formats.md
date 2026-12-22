@@ -30,11 +30,34 @@
 | PDF | PDF/A-2b | Checked by veraPDF when installed |
 | PDF forms | CSV, JSON, XFDF | And back, one finished form per row |
 
+## Video and sound
+
+The engine is part of the application. It reads most files of phones, cameras, old computers and the web, and writes these:
+
+| Format | Picture | Sound |
+| --- | --- | --- |
+| MP4, M4V | H.264, or AV1, VP9 and HEVC when chosen | AAC |
+| MOV, TS, FLV | H.264, or others the format can hold | AAC |
+| MKV | H.264, or any other when chosen | AAC |
+| WebM | VP9, or VP8 and AV1 when chosen | Opus |
+| AVI | MPEG-4 | MP3 |
+| MPEG | MPEG-2 | MP2 |
+| GIF | GIF | – |
+| MP3, AAC, M4A, OGG, Opus, FLAC, WAV | – | The one the format is named after; AAC in M4A, Vorbis in OGG |
+
+- **H.264** is written by the encoder of the system on macOS and Windows. Linux has no such encoder, so OpenH264 is included there. On Windows it also steps in when the system has none.
+- **HEVC** is written only by macOS, or on Windows by a graphics card that can. Linux does not offer it.
+- **HEVC videos, such as those of recent phones, can be copied into another format with Original, and their sound can be taken out. They cannot be converted or trimmed yet**, because the patents on HEVC need a decision first.
+- A codec you choose is never replaced by another. When the choice is left open and H.264 cannot be written, an MP4, M4V or MKV is saved as AV1 and the result says so.
+- The encoders of Windows, and of Intel Macs, know only bitrates, so a chosen quality is turned into a bitrate for them.
+- A size limit is met by measuring the finished file. VP8 and VP9 look at the video twice, the others once.
+- HDR video can only be copied.
+
 Text recognition works in every language Tesseract has files for. How well each one was read is in [recognition](recognition.md).
 
 ## Video and audio
 
-The desktop interface offers these output choices with the [optional local media engine](media-pack.md). Check the installed encoders before choosing a codec. Container support alone does not guarantee that all tracks can be copied into it.
+The desktop interface offers these output choices with the engine that is included. Not every codec can be copied into every kind of file; the application says so when it can't.
 
 | Tool | Output formats | Uses |
 | --- | --- | --- |

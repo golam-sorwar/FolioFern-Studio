@@ -12,7 +12,7 @@
 
 ## Media and background jobs
 
-Video and audio conversion require a compatible local [FFmpeg and FFprobe pair](media-pack.md). Available encoders depend on the build and device. Multi-clip editing, subtitle editing and moving backgrounds are still open.
+Multi-clip editing, subtitle editing and moving backgrounds are still open.
 
 Pausing the queue holds pending items. An active encode can continue. Interrupted jobs cannot be resumed from an arbitrary frame after restarting.
 
@@ -37,6 +37,7 @@ Pausing the queue holds pending items. An active encode can continue. Interrupte
 | Enlarging with a model | Fine detail is made up, and it is slow without a graphics card. Every result says so |
 | Prepare for upload | Checks files on this computer only and can't promise acceptance. Page corners can't be corrected there. Recognised words need a person's check |
 | Text recognition | 60 languages are included; others are added from files. Results were measured on generated pages only. Shaded Arabic and Persian, small Korean and Thai lose text. No handwriting. A word the engine misses entirely can't be added while checking. See [recognition](recognition.md) |
+| Video and sound | HEVC videos, such as those of recent phones, can only be copied, or have their sound taken out, until the patents on HEVC are decided. Writing HEVC needs macOS, or a graphics card on Windows. HDR video can only be copied. See [formats](formats.md) |
 | Folder rules | Run only while the application is open, and don't check requirements |
 | Language | English only |
 

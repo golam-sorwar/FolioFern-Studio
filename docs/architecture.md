@@ -30,6 +30,7 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 | SVG and text on pictures | resvg | No scripts, no external files |
 | Office to PDF | LibreOffice, if installed | Best available fidelity. Runs with a fresh private profile and macros disabled |
 | Text recognition | A small build of Tesseract, compiled by `scripts/tesseract.mjs` | Comes with the languages listed in `packaging/engines.json`; more are files. The system's Tesseract is used when there is no bundled one |
+| Video and sound | FFmpeg as two separate programs, compiled by `scripts/ffmpeg.mjs` | LGPL parts only, no network code, and only the formats that are offered or commonly read. H.264 comes from the system on macOS and Windows and from OpenH264 on Linux. FFmpeg on the computer is used only when ours is missing |
 | Background removal | U²-Net (small) through tract | 4.4 MiB model, runs on the processor |
 | Archive check | veraPDF, if installed | Independent of the code that writes PDF/A |
 | Signatures | RustCrypto (CMS, PKCS#12, RSA, ECDSA) | Maintained, no system dependency |

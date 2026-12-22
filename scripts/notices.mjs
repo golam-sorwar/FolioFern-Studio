@@ -101,6 +101,18 @@ function modules() {
   return [...out.values()];
 }
 
+const mediaNames = {
+  ffmpeg: 'FFmpeg',
+  lame: 'LAME',
+  libvpx: 'libvpx',
+  svtav1: 'SVT-AV1',
+  dav1d: 'dav1d',
+  openh264: 'OpenH264',
+  opus: 'Opus',
+  vorbis: 'libvorbis',
+  ogg: 'libogg',
+  zlib: 'zlib',
+};
 const others = [
   {
     kind: 'generic',
@@ -129,6 +141,20 @@ const others = [
     note: 'Part of Tesseract. The full text ships as engines/LICENSE-leptonica.',
     texts: [],
   },
+  ...Object.entries(pins.media).map(([id, p]) => ({
+    kind: 'generic',
+    name: mediaNames[id],
+    version: p.version,
+    license: p.license,
+    url: p.source,
+    note:
+      id === 'ffmpeg'
+        ? 'Included as the separate programs folio-ffmpeg and folio-ffprobe, built without changes, without GPL parts and without network code. They may be replaced by another build. The full texts ship as engines/ffmpeg/LICENSES.txt. The configure line and the address and digest of every source are in engines/ffmpeg/BUILD.txt, and the sources themselves are published beside the installers as QuireHut-media-source.tar. H.264, HEVC and AAC may be covered by patents in some countries.'
+        : id === 'openh264'
+          ? "Part of FFmpeg on Linux and Windows, compiled from source. Cisco pays the patent fees only for the programs it hands out itself, so that does not extend to this build. The full text ships in engines/ffmpeg/LICENSES.txt."
+          : 'Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.',
+    texts: [],
+  })),
   {
     kind: 'generic',
     name: 'U²-Net portable model',

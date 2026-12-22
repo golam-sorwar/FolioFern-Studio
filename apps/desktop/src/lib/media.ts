@@ -14,6 +14,17 @@ const knob = (key: string, label: string, unit: string, min: number, max?: numbe
   decimal,
 });
 const flag = (key: string, label: string): Field => ({ key, label, type: 'toggle', value: false, advanced: true });
+const mac = /Mac/.test(navigator.platform);
+const windows = /Win/.test(navigator.platform);
+/** The codecs this system can write. HEVC comes from macOS, or from the graphics card on Windows. */
+const codecs: [string, string][] = [
+  ['auto', 'Automatic'],
+  ['h264', 'H.264'],
+  ...(mac || windows ? [['hevc', windows ? 'HEVC · needs a graphics card that writes it' : 'HEVC'] as [string, string]] : []),
+  ['av1', 'AV1'],
+  ['vp8', 'VP8'],
+  ['vp9', 'VP9'],
+];
 const encoding = (v: Values) => v.preset !== 'original';
 const videoEdits: Field[] = [
   {
@@ -97,13 +108,25 @@ const video: Field[] = [
     type: 'select',
     value: 'auto',
     advanced: true,
-    options: [['auto', 'Automatic'], ...choices(['h264', 'hevc', 'av1', 'vp8', 'vp9'])],
+    options: codecs,
+    hint: 'H.264 plays almost everywhere. AV1 makes the smallest files but takes longer and needs newer players.',
   },
   knob('height', 'Maximum height', 'px', 2),
   knob('fps', 'Frame rate', 'fps', 1, undefined, true),
-  knob('quality', 'Constant quality (CRF)', '', 0, 51),
+  {
+    ...knob('quality', 'Constant quality', '', 0, 51),
+    hint: '0 looks best and 51 is smallest. The steps mean about the same for every codec.',
+  },
   knob('bitrateKbps', 'Video bitrate', 'kb/s', 1),
-  flag('hardware', 'Try hardware encoding'),
+  // macOS chooses its video chip by itself, and Linux has no encoder of this kind here.
+  ...(windows
+    ? [
+        {
+          ...flag('hardware', 'Use the graphics card'),
+          hint: 'Faster for H.264. If the card can’t do it, the processor does.',
+        },
+      ]
+    : []),
   flag('mute', 'Remove audio'),
 ];
 export function mediaTool(isVideo: boolean): Tool {
@@ -157,13 +180,12 @@ export function mediaTool(isVideo: boolean): Tool {
     aliases:
       formats.join(' ') +
       (isVideo ? ' rotate flip crop portrait landscape' : ' artist album title metadata') +
-      ' speed trim encode compress batch extract sound film movie ffmpeg',
+      ' speed trim encode compress batch extract sound film movie',
     summary: isVideo ? 'Change format, trim clips or fit a file size' : 'Trim sound, convert music or save audio from a video',
     view: 'form',
     many: true,
     kinds: isVideo ? ['media', 'image'] : ['media'],
     button: isVideo ? 'Process video' : 'Process audio',
-    caution: 'Uses local FFmpeg and FFprobe. Available formats depend on your installed codecs.',
     fields,
     build: (v: Values) => {
       const settings: Record<string, unknown> = {};

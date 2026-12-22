@@ -6,8 +6,8 @@ You need Rust (stable), Node 26, pnpm 12 and NASM.
 
 | System | Also install |
 | --- | --- |
-| Ubuntu 24.04 | `libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265`; for tests `qpdf poppler-utils openssl tesseract-ocr{,-por,-spa,-ben} libreoffice` |
-| macOS 12 or later | Xcode command line tools, `brew install libheif nasm`; for tests `qpdf poppler openssl@3 tesseract tesseract-lang` and LibreOffice |
+| Ubuntu 24.04 | `libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265`; for the video and sound engine `cmake meson ninja-build pkgconf`; for tests `qpdf poppler-utils openssl tesseract-ocr{,-por,-spa,-ben} libreoffice` |
+| macOS 12 or later | Xcode command line tools, `brew install libheif nasm cmake meson pkgconf`; for tests `qpdf poppler openssl@3 tesseract tesseract-lang` and LibreOffice |
 | Windows 10 or later | Visual Studio Build Tools with the C++ workload, WebView2; for tests `qpdf poppler openssl tesseract` and LibreOffice |
 
 The tests also need Python 3 with `pip install python-docx python-pptx openpyxl pillow numpy`.
@@ -16,6 +16,8 @@ The tests also need Python 3 with `pip install python-docx python-pptx openpyxl 
 node scripts/setup.mjs                 # pinned PDF engine and background model
 cd apps/desktop && pnpm install && cd ../..
 ```
+
+The video and sound engine is only needed to work on those tools and to build installers. `node scripts/ffmpeg.mjs` compiles it from pinned sources in about ten minutes and keeps it in `vendor/ffmpeg` until the script or `packaging/engines.json` changes. The Windows programs are built on Linux, with `g++-mingw-w64-x86-64-posix` and `node scripts/ffmpeg.mjs windows-x64`; to build an installer on Windows, copy `vendor/ffmpeg` over from there. Reading HEVC is switched off by `readHevc` in `packaging/engines.json` until the owner decides about its patents.
 
 ## Fast verification
 
