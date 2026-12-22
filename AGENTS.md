@@ -116,7 +116,7 @@ Report what you ran and what happened. If something failed or was not run, say s
 - Commit as the person you work for, with their own Git name and e-mail address. Do not set the author to a tool, and never publish an e-mail address they keep private.
 - Never commit personal files, keys, certificates, passwords or build results.
 - Do not rewrite or force-push shared history unless the owner asks for it.
-- A push cancels checks that are still running on the same branch. `[skip ci]` is only for documents, and **never on a commit that gets a version tag**, because the installers would not be built.
+- A push cancels checks that are still running on the same branch. Collect commits and push once, because a cancelled run saves nothing for the next one. A new trial build of the installers replaces the old one, but the build of a tag always finishes. `[skip ci]` is only for documents, and **never on a commit that gets a version tag**, because the installers would not be built.
 
 Use a branch and a pull request unless the owner asked for a direct push. Fill in the pull request template.
 
