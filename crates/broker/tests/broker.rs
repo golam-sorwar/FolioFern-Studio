@@ -304,3 +304,58 @@ fn settings_recipes_folders_and_paste() {
     assert!(serde_json::from_value::<Command>(json!({"do":"open","handle":"x","path":"/etc/passwd"})).is_err());
     assert!(a.call(json!({"do":"open","handle":"/etc/passwd"})).is_err());
 }
+
+/// T04 signatures and T11 archive copies through the whole application.
+#[test]
+fn sign_check_and_archive() {
+    let a = app();
+    let pdf = a.file("deed.pdf", &document(2));
+    let d = a.dir.path();
+    let ssl = |args: &[&str]| { let o = std::process::Command::new("openssl").args(args).current_dir(d).output().unwrap(); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); };
+    ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "k.pem", "-out", "c.pem", "-days", "9", "-subj", "/CN=Ada Example"]);
+    ssl(&["pkcs12", "-export", "-inkey", "k.pem", "-in", "c.pem", "-out", "id.p12", "-passout", "pass:synthetic"]);
+    let id = a.pick(&[a.path("id.p12")]);
+    let step = |p: &str| json!([{"op":"sign-pdf","certificate":1,"password":p,"reason":"Agreed","page":1,"area":{"x":50.0,"y":500.0,"w":200.0,"h":60.0}}]);
+    let bad = a.job(json!([pdf, id]), step("wrong"), json!({"combine":true}));
+    assert!(matches!(bad.items[0].error, Some(FfError::WrongPassword)), "{bad:?}");
+    let s = a.job(json!([pdf, id]), step("synthetic"), json!({"combine":true,"pattern":"{stem}-signed.pdf","destination":{"grant":a.folder()}}));
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let signed = a.pick(&[a.path("out/deed-signed.pdf")]);
+    let c = a.call(json!({"do":"check","handle":signed["handle"]})).unwrap();
+    assert_eq!((&c["signatures"][0]["signer"], &c["signatures"][0]["integrity"]), (&json!("Ada Example"), &json!("intact")));
+    // Neither the password nor the key reaches a recipe or the private folder.
+    assert!(a.call(json!({"do":"saveRecipe","name":"x","recipe":{"version":1,"input":"pdf","steps":step("synthetic"),"output":{"name":"{stem}.pdf","conflict":"number"}}})).is_err());
+
+    let s = a.job(json!([pdf]), json!([{"op":"archive-pdf"}]), json!({}));
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    assert!(s.items[0].outputs[0].facts.warnings.iter().any(|w| w.code.starts_with("archive-")));
+}
+
+#[test]
+fn several_results_in_one_archive() {
+    let a = app();
+    let f = a.file("Lease.pdf", &document(3));
+    let s = a.job(json!([f]), json!([{"op":"split","rule":{"by":"every","pages":1}}]), json!({}));
+    let handles: Vec<_> = s.items[0].outputs.iter().map(|o| o.handle.clone()).collect();
+    *a.shell.save.lock().unwrap() = Some(a.path("out/Lease.zip"));
+    let g = a.call(json!({"do":"pickSave","name":"Lease.zip"})).unwrap();
+    a.call(json!({"do":"zipDrafts","handles":handles,"grant":g["grant"]})).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(a.path("out/Lease.zip")).unwrap()).unwrap();
+    assert_eq!(z.len(), 3);
+    for i in 0..3 { let mut e = z.by_index(i).unwrap(); assert!(e.name().unwrap().starts_with("Lease")); let mut b = vec![]; std::io::Read::read_to_end(&mut e, &mut b).unwrap(); assert_eq!(ff_pdf::Doc::open(&b, None).unwrap().page_ids().len(), 1); }
+    assert_eq!(a.out(), ["Lease.zip"]);
+}
+
+/// T08: the subject stays solid and the backdrop becomes clear.
+#[test]
+fn background_removal_is_local() {
+    let a = app();
+    let img = image::RgbImage::from_fn(640, 480, |x, y| { let (dx, dy) = (x as f32 - 320.0, y as f32 - 250.0); if (dx / 130.0).powi(2) + (dy / 160.0).powi(2) < 1.0 { image::Rgb([200, 60 + (y / 8) as u8, 40]) } else { image::Rgb([205 + (y / 24) as u8, 225, 235]) } });
+    let mut c = std::io::Cursor::new(vec![]);
+    img.write_to(&mut c, image::ImageFormat::Png).unwrap();
+    let f = a.file("vase.png", c.get_ref());
+    let s = a.job(json!([f]), json!([{"op":"remove-background"},{"op":"encode","format":"png"}]), json!({"pattern":"{stem}.{ext}","destination":{"grant":a.folder()}}));
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let r = image::open(a.path("out/vase.png")).unwrap().to_rgba8();
+    assert!(r.get_pixel(320, 250)[3] > 240 && r.get_pixel(15, 15)[3] < 15 && r.get_pixel(620, 460)[3] < 15);
+}

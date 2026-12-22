@@ -143,8 +143,7 @@ pub fn embed_standard(doc: &mut Doc, font: ObjectId) -> Result<()> {
         Some(Object::Dictionary(e)) if !e.has(b"Differences") => doc.key(e, "BaseEncoding").and_then(|n| n.as_name().ok()).filter(|n| *n != b"MacExpertEncoding").unwrap_or(b"WinAnsiEncoding").to_vec(),
         _ => return Err(missing()),
     };
-    let mut probe = Dictionary::new();
-    probe.set("Encoding", Object::Name(enc.clone()));
+    let probe = Dictionary::from_iter([("Type", name("Font")), ("Subtype", name("TrueType")), ("Encoding", Object::Name(enc.clone()))]);
     let table = probe.get_font_encoding(&doc.d).map_err(|_| missing())?;
     let mut widths = vec![];
     for c in 32..=255u8 {

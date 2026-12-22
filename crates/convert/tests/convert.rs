@@ -88,3 +88,18 @@ fn scanned_page_becomes_searchable_in_place() {
     }
     assert!(matches!(ocr::recognise(&image::DynamicImage::new_rgb8(50, 50), &["xyz".into()]), Err(FfError::PackMissing { .. })));
 }
+
+#[test]
+fn key_sentences_are_quotes_with_pages() {
+    use ff_convert::layout::{Block, PageLayout, Span};
+    let page = |t: &str| PageLayout { width: 595.0, height: 842.0, vector: false, scanned: false, blocks: vec![Block::Paragraph { spans: vec![Span { text: t.into(), bold: false, italic: false }], area: Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, size: 11.0 }] };
+    let p = [
+        page("The river survey measured water levels at twelve sites along the northern valley. Lunch was provided by volunteers from a nearby bakery."),
+        page("Water levels at the northern sites rose during spring across the river valley. The survey recommends repairing paths beside the river before water levels rise again."),
+    ];
+    let s = ff_convert::digest::key_sentences(&p, 2).unwrap();
+    assert_eq!(s.lines().count(), 2);
+    for l in s.lines() { let (t, n) = l.trim_start_matches("- ").rsplit_once(" (page ").unwrap(); let i: usize = n.trim_end_matches(')').parse().unwrap(); assert!(p[i - 1].blocks[0].text().contains(t), "{t} is not a quote from page {i}"); }
+    assert!(!s.contains("bakery"));
+    assert!(ff_convert::digest::key_sentences(&[], 3).is_err());
+}

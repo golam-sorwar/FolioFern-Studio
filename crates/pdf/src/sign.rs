@@ -323,6 +323,7 @@ fn message(contents: &[u8], parts: &[&[u8]], s: &mut SignatureInfo, when: System
     // Contents are padded with zeros after the message.
     let head = contents.get(1).copied()?;
     let len = if head < 0x80 { 2 + head as usize } else { let n = (head & 0x7F) as usize; if !(1..=4).contains(&n) { return None; } 2 + n + contents.get(2..2 + n)?.iter().fold(0usize, |a, b| a << 8 | *b as usize) };
+    if contents.get(len..)?.iter().any(|b| *b != 0) { return Some(Integrity::Broken); }
     let info = ContentInfo::from_der(contents.get(..len)?).ok()?;
     if info.content_type != SIGNED { return None; }
     let data: SignedData = info.content.decode_as().ok()?;
