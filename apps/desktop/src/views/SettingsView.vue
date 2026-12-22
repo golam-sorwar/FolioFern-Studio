@@ -3,14 +3,17 @@ import { computed, onMounted, ref } from 'vue';
 import type { Settings } from '@/bindings/Settings';
 import AppIcon from '@/components/AppIcon.vue';
 import BrandMark from '@/components/BrandMark.vue';
+import LanguageField from '@/components/LanguageField.vue';
+import LanguageManager from '@/components/LanguageManager.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
-import { bytes } from '@/lib/format';
+import { bytes, plural } from '@/lib/format';
+import { languages, refreshLanguages } from '@/lib/languages';
 import { combo, commands, label, pressed, type CommandName } from '@/lib/shortcuts';
 import { capabilities, notify, refreshRecents, report, saveSettings, settings } from '@/lib/store';
 import { forgetAll } from '@/lib/tiles';
-const sections = ['General', 'Privacy', 'Shortcuts', 'Components', 'About'] as const,
+const sections = ['General', 'Privacy', 'Shortcuts', 'Text recognition', 'Components', 'About'] as const,
   section = ref<(typeof sections)[number]>('General'),
   cache = ref(0),
   author = ref(settings.author);
@@ -26,6 +29,7 @@ const theme = set('theme'),
   units = set('units'),
   resource = set('resource'),
   conflict = set('conflict'),
+  ocrLanguages = set('ocrLanguages'),
   recents = computed({
     get: () => settings.keepRecents,
     set: (v: boolean) => {
@@ -58,6 +62,7 @@ async function release() {
 }
 onMounted(() => {
   void measure();
+  void refreshLanguages().catch(report);
   author.value = settings.author;
 });
 const taking = ref<CommandName | null>(null);
@@ -85,7 +90,6 @@ function take(e: KeyboardEvent, c: CommandName) {
   taking.value = null;
   void saveSettings({ shortcuts: next });
 }
-const languages: Record<string, string> = { eng: 'English', por: 'Portuguese', spa: 'Spanish', ben: 'Bengali' };
 const parts = computed(() => {
   const c = capabilities.value;
   return c
@@ -101,10 +105,12 @@ const parts = computed(() => {
         },
         {
           name: 'Text recognition',
-          ok: c.ocrLanguages.length > 0,
-          text: c.ocrLanguages.length
-            ? `Languages: ${c.ocrLanguages.map((l) => languages[l] ?? l).join(', ')}`
-            : 'Install Tesseract with the languages you need, then restart this app.',
+          ok: c.ocrLanguages.length > 0 && !!languages.value?.engine,
+          text: !languages.value?.engine
+            ? 'Install Tesseract, then restart this app.'
+            : c.ocrLanguages.length
+              ? `Tesseract ${languages.value.engine} with ${plural(c.ocrLanguages.length, 'model')}. See Text recognition.`
+              : 'The engine is here, but it has no languages. Add them under Text recognition.',
         },
         {
           name: 'Background removal',
@@ -294,6 +300,14 @@ const credits = [
                 {{ taking === id ? 'Press keys' : label(combo(id)) }}
               </button>
             </div>
+          </template>
+          <template v-else-if="section === 'Text recognition'">
+            <div class="field">
+              <h3>Recognise text in</h3>
+              <LanguageField v-model="ocrLanguages" label="Recognise text in" plain />
+            </div>
+            <h3>Language files</h3>
+            <LanguageManager />
           </template>
           <template v-else-if="section === 'Components'">
             <p class="muted">Optional parts found on this computer. Nothing is downloaded by the app.</p>

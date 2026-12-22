@@ -23,7 +23,19 @@ import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { describe } from '@/lib/describe';
 import { bytes, change, explain, plural } from '@/lib/format';
-import { dropJob, ended, finished, handoff, jobs, notify, report, settings, track } from '@/lib/store';
+import {
+  dropJob,
+  ended,
+  finished,
+  firstValues,
+  handoff,
+  jobs,
+  notify,
+  rememberLanguages,
+  report,
+  settings,
+  track,
+} from '@/lib/store';
 import { problems, start, tools, type Tool } from '@/lib/tools';
 
 const files = ref<OpenedFile[]>([]),
@@ -38,7 +50,7 @@ const forms = tools.filter(
 const tool = computed(() => forms.find((t) => t.id === task.value)),
   values = ref(start([]));
 watch(task, () => {
-  values.value = start(tool.value?.fields ?? []);
+  values.value = firstValues(tool.value?.fields ?? []);
 });
 const im = reactive({
   resize: 'none' as 'none' | 'longest' | 'percent' | 'exact',
@@ -157,6 +169,7 @@ async function run() {
       },
     });
     await track(id);
+    if (tool.value) void rememberLanguages(values.value);
     filter.value = 'all';
     paused.value = false;
     job.value = id;

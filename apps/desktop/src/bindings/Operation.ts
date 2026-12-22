@@ -15,8 +15,11 @@ import type { MetadataPolicy } from "./MetadataPolicy";
 import type { NumberStyle } from "./NumberStyle";
 import type { ObjectRef } from "./ObjectRef";
 import type { ObscureMode } from "./ObscureMode";
+import type { OcrChoice } from "./OcrChoice";
 import type { OcrFormat } from "./OcrFormat";
 import type { OcrMode } from "./OcrMode";
+import type { OcrPage } from "./OcrPage";
+import type { OcrProfile } from "./OcrProfile";
 import type { Order } from "./Order";
 import type { OrientMode } from "./OrientMode";
 import type { OutlineItem } from "./OutlineItem";
@@ -106,4 +109,20 @@ breaks?: Array<number>, fill?: string, opacity?: number, } | { "op": "replace-im
 /**
  * Text that must not survive anywhere in the result.
  */
-mustNotContain?: Array<string>, } | { "op": "sanitise", } | { "op": "ocr", languages: Array<string>, mode: OcrMode, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };
+mustNotContain?: Array<string>, } | { "op": "sanitise", } | { "op": "ocr", 
+/**
+ * In order of importance.
+ */
+languages: Array<string>, mode: OcrMode, profile?: OcrProfile, 
+/**
+ * Finds out which way up each page is, and its writing system.
+ */
+detect?: boolean, 
+/**
+ * Pages that differ from the rest.
+ */
+pages?: Array<OcrChoice>, 
+/**
+ * Pages whose words somebody has read and corrected. They are written as they are.
+ */
+reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };

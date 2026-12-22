@@ -8,18 +8,29 @@ import ResultPreview from '@/components/ResultPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
-import { capabilities, dropJob, ended, finished, jobs, report, settings, track, unsaved } from '@/lib/store';
-import { problems, start, type Tool } from '@/lib/tools';
+import {
+  capabilities,
+  dropJob,
+  ended,
+  finished,
+  firstValues,
+  jobs,
+  openTool,
+  rememberLanguages,
+  report,
+  settings,
+  track,
+  unsaved,
+} from '@/lib/store';
+import { problems, type Tool } from '@/lib/tools';
 const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[] }>();
 const files = ref<OpenedFile[]>([...props.files]),
-  values = ref(start(props.tool.fields)),
+  values = ref(firstValues(props.tool.fields)),
   job = ref(''),
   tried = ref(false),
   starting = ref(false),
   extra = ref<OpenedFile | null>(null),
   advanced = ref(false);
-if ('languages' in values.value)
-  values.value.languages = settings.ocrLanguages.filter((l) => capabilities.value?.ocrLanguages.includes(l));
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
 const wrong = computed(() => problems(props.tool.fields, values.value));
 const need = computed(() =>
@@ -71,6 +82,7 @@ async function run() {
       },
     });
     await track(id);
+    void rememberLanguages(values.value);
     job.value = id;
     // Secrets stay only as long as they are needed.
     for (const f of props.tool.fields) if (f.type === 'password' && props.tool.extra) values.value[f.key] = '';
@@ -143,6 +155,14 @@ onUnmounted(() => {
         <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
         <button type="submit" class="btn primary big wide" :disabled="starting || !!need">{{ tool.button }}</button>
+        <button
+          v-if="tool.id === 'ocr' && usable.length === 1"
+          type="button"
+          class="link"
+          @click="openTool('review-ocr', usable)"
+        >
+          Check the words first
+        </button>
         <p class="hint centre">{{ need || 'Runs on this computer. Your originals stay unchanged.' }}</p>
       </form>
     </aside>

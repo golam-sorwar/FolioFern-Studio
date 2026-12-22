@@ -8,6 +8,7 @@ const BatchView = defineAsyncComponent(() => import('./BatchView.vue')),
   CheckDocs = defineAsyncComponent(() => import('./CheckDocs.vue')),
   CompareDocs = defineAsyncComponent(() => import('./CompareDocs.vue')),
   CompressView = defineAsyncComponent(() => import('./CompressView.vue'));
+const ReviewText = defineAsyncComponent(() => import('./ReviewText.vue'));
 const ImageStudio = defineAsyncComponent(() => import('./ImageStudio.vue')),
   PdfEditor = defineAsyncComponent(() => import('./PdfEditor.vue')),
   ToolView = defineAsyncComponent(() => import('./ToolView.vue'));
@@ -30,11 +31,10 @@ const form = computed(() => {
     <template v-else-if="tab.kind === 'tool'"
       ><CompressView v-if="tab.tool === 'compress-image'" :files="tab.files" /><CompareDocs
         v-else-if="tab.tool === 'compare'"
-        :files="tab.files" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><ToolView
-        v-else-if="form"
+        :files="tab.files" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><ReviewText
+        v-else-if="tab.tool === 'review-ocr'"
         :id="tab.id"
-        :tool="form"
-        :files="tab.files"
+        :files="tab.files" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files"
     /></template>
   </div>
 </template>
