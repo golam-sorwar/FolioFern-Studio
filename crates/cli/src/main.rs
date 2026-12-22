@@ -101,6 +101,16 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+    /// Sign PDFs with a certificate file; its password is asked for
+    Sign {
+        /// PKCS #12 file (.p12 or .pfx)
+        #[arg(long)]
+        certificate: PathBuf,
+        #[arg(long, default_value = "")]
+        reason: String,
+        #[command(flatten)]
+        c: Common,
+    },
     /// Run a recipe file
     Run {
         #[arg(long)]
@@ -193,6 +203,7 @@ fn run(cmd: Cmd) -> Result<bool> {
         progressive: true,
         full_chroma: false,
     };
+    let mut certificate = None;
     let (c, steps, combine, pattern): (Common, Vec<Vec<Operation>>, bool, String) = match cmd {
         Cmd::Inspect { files, json } => return inspect(files, json),
         Cmd::Resize {
@@ -346,6 +357,27 @@ fn run(cmd: Cmd) -> Result<bool> {
                 "{stem}-protected.{ext}".into(),
             )
         }
+        Cmd::Sign {
+            certificate: file,
+            reason,
+            c,
+        } => {
+            certificate = Some(file);
+            let password = if c.dry_run {
+                Secret::default()
+            } else {
+                secret("Certificate password: ")?
+            };
+            let op = Operation::SignPdf {
+                certificate: 1,
+                password,
+                reason,
+                location: String::new(),
+                page: None,
+                area: None,
+            };
+            (c, vec![vec![op]], false, "{stem}-signed.{ext}".into())
+        }
         Cmd::Run { recipe, c } => {
             let r = Recipe::parse(&std::fs::read_to_string(recipe)?)?;
             (c, vec![r.steps], false, r.output.name)
@@ -358,10 +390,11 @@ fn run(cmd: Cmd) -> Result<bool> {
             } else {
                 steps
             };
-            let typed = s;
-            let ops: Vec<Operation> = serde_json::from_str(&typed).map_err(|e| FfError::invalid(e.to_string()))?;
+            let ops: Vec<Operation> = serde_json::from_str(&s).map_err(|e| FfError::invalid(e.to_string()))?;
             if ops.iter().any(Operation::holds_secret) {
-                return Err(FfError::invalid("use the protect command, which asks for the password"));
+                return Err(FfError::invalid(
+                    "use the protect or sign command, which asks for the password",
+                ));
             }
             (c, vec![ops], combine, "{stem}.{ext}".into())
         }
@@ -390,18 +423,19 @@ fn run(cmd: Cmd) -> Result<bool> {
     } else {
         std::fs::canonicalize(&c.out)?
     };
-    let mut own = vec![];
-    for f in &c.files {
+    let identify = |f: &PathBuf| -> Result<(Input, (PathBuf, Identity))> {
         let p = std::fs::canonicalize(f).map_err(|_| FfError::invalid(format!("{} cannot be read", f.display())))?;
-        own.push((
+        Ok((
             Input {
                 name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                 path: p.clone(),
                 password: password.clone(),
             },
             (p.clone(), Identity::of(&p)?),
-        ));
-    }
+        ))
+    };
+    let own = c.files.iter().map(identify).collect::<Result<Vec<_>>>()?;
+    let certificate = certificate.as_ref().map(identify).transpose()?;
     let make = |v: Vec<(Input, (PathBuf, Identity))>, s: &Vec<Operation>| {
         let (inputs, guards): (Vec<_>, Vec<_>) = v.into_iter().unzip();
         Item {
@@ -418,7 +452,10 @@ fn run(cmd: Cmd) -> Result<bool> {
     } else {
         own.into_iter()
             .enumerate()
-            .map(|(i, f)| make(vec![f], steps.get(i).unwrap_or(&steps[0])))
+            .map(|(i, f)| {
+                let inputs = [Some(f), certificate.clone()].into_iter().flatten().collect();
+                make(inputs, steps.get(i).unwrap_or(&steps[0]))
+            })
             .collect()
     };
     if c.dry_run {

@@ -1,81 +1,53 @@
 #!/usr/bin/env node
-// Builds installers for this computer: `node scripts/package.mjs [bundle,…]`. Signing is left to the owner's own keys.
-import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+// Builds installers for this computer: `node scripts/package.mjs [bundle,…]`.
+// Signing and notarisation use the owner's own keys and are not part of this script.
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), ".."),
-  app = join(root, "apps/desktop"),
-  shell = join(app, "src-tauri");
-const run = (file, args, cwd = root) =>
-  execFileSync(file, args, {
-    cwd,
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  });
-const triple = /host: (\S+)/.exec(
-    execFileSync("rustc", ["-vV"], { encoding: "utf8" }),
-  )[1],
-  exe = process.platform === "win32" ? ".exe" : "";
-// HEIC needs the libheif library; builds without it say so in Settings.
-const heif =
-  process.env.FF_HEIF === "0" ? [] : ["--features", "ff-worker/heif"];
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const app = join(root, 'apps/desktop');
+const shell = join(app, 'src-tauri');
+const { platform } = process;
+const run = (file, args, cwd = root) => execFileSync(file, args, { cwd, stdio: 'inherit', shell: platform === 'win32' });
+const triple = /host: (\S+)/.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
+const exe = platform === 'win32' ? '.exe' : '';
 
-run("node", ["scripts/setup.mjs"]);
+// HEIC uses the system's libheif on Linux. Elsewhere the library must first be supplied by the packager.
+const heif = (process.env.FF_HEIF ?? (platform === 'linux' ? '1' : '0')) === '1';
+
+run('node', ['scripts/setup.mjs']);
+run('node', ['scripts/notices.mjs']);
+
 // Build paths would otherwise reveal the builder's user name through panic messages.
-process.env.RUSTFLAGS = [
-  process.env.RUSTFLAGS,
-  `--remap-path-prefix=${root}=/app`,
-  `--remap-path-prefix=${process.env.CARGO_HOME ?? join(process.env.HOME ?? process.env.USERPROFILE, ".cargo")}=/cargo`,
-]
+const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
+process.env.RUSTFLAGS = [process.env.RUSTFLAGS, `--remap-path-prefix=${root}=/app`, `--remap-path-prefix=${cargoHome}=/cargo`]
   .filter(Boolean)
-  .join(" ");
-run("cargo", [
-  "build",
-  "--release",
-  "-p",
-  "ff-worker",
-  "-p",
-  "ff-cli",
-  ...heif,
-]);
-mkdirSync(join(shell, "binaries"), { recursive: true });
-for (const name of ["folio-worker", "foliofern"])
-  copyFileSync(
-    join(root, "target/release", name + exe),
-    join(shell, "binaries", `${name}-${triple}${exe}`),
-  );
+  .join(' ');
+run('cargo', ['build', '--release', '-p', 'ff-worker', '-p', 'ff-cli', ...(heif ? ['--features', 'ff-worker/heif'] : [])]);
+mkdirSync(join(shell, 'binaries'), { recursive: true });
+for (const name of ['folio-worker', 'foliofern']) {
+  copyFileSync(join(root, 'target/release', name + exe), join(shell, 'binaries', `${name}-${triple}${exe}`));
+}
 
-const files = {
-  "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-  "../../../NOTICE": "NOTICE",
-  "../../../LICENSE": "LICENSE",
-  "../../../vendor/pdfium/LICENSE": "engines/LICENSE-pdfium",
+// Paths in the bundle configuration are relative to src-tauri.
+const top = '../../../';
+const resources = {
+  [`${top}THIRD_PARTY_NOTICES.md`]: 'THIRD_PARTY_NOTICES.md',
+  [`${top}NOTICE`]: 'NOTICE',
+  [`${top}LICENSE`]: 'LICENSE',
+  [`${top}vendor/pdfium/LICENSE`]: 'engines/LICENSE-pdfium',
+  [`${top}vendor/models/u2netp.onnx`]: 'engines/u2netp.onnx',
 };
-const engine = "../../../vendor/pdfium/";
-if (process.platform === "linux")
-  files[engine + "lib/libpdfium.so"] = "engines/libpdfium.so";
-if (process.platform === "win32")
-  files[engine + "bin/pdfium.dll"] = "engines/pdfium.dll";
-const bundle = {
-  externalBin: ["binaries/folio-worker", "binaries/foliofern"],
-  resources: files,
-};
-if (process.platform === "darwin")
-  bundle.macOS = { frameworks: [engine + "lib/libpdfium.dylib"] };
-const config = join(shell, "binaries/bundle.json");
+if (platform === 'linux') resources[`${top}vendor/pdfium/lib/libpdfium.so`] = 'engines/libpdfium.so';
+if (platform === 'win32') resources[`${top}vendor/pdfium/bin/pdfium.dll`] = 'engines/pdfium.dll';
+const bundle = { externalBin: ['binaries/folio-worker', 'binaries/foliofern'], resources };
+if (platform === 'darwin') bundle.macOS = { frameworks: [`${top}vendor/pdfium/lib/libpdfium.dylib`] };
+if (platform === 'linux' && heif) bundle.linux = { deb: { depends: ['libheif1 (>= 1.17)'] } };
+const config = join(shell, 'binaries/bundle.json');
 writeFileSync(config, JSON.stringify({ bundle }));
-run(
-  "pnpm",
-  [
-    "tauri",
-    "build",
-    "--config",
-    config,
-    "--bundles",
-    process.argv[2] ??
-      { linux: "deb", darwin: "app,dmg", win32: "nsis" }[process.platform],
-  ],
-  app,
-);
+
+const wanted = process.argv[2] ?? { linux: 'deb', darwin: 'app,dmg', win32: 'nsis' }[platform];
+run('pnpm', ['tauri', 'build', '--config', config, '--bundles', wanted], app);

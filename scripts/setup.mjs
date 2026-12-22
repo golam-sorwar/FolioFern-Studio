@@ -1,46 +1,53 @@
 #!/usr/bin/env node
-// Downloads the pinned PDFium build for this computer and checks it against a recorded digest.
-import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+// Downloads the pinned PDF engine and background model, and checks each against its recorded digest.
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), ".."),
-  pins = JSON.parse(readFileSync(join(root, "packaging/pdfium.json"), "utf8"));
-const system = { darwin: "mac", win32: "win", linux: "linux" }[
-    process.platform
-  ],
-  name = `${system}-${process.env.FF_ARCH ?? process.arch}`,
-  digest = pins.sha256[name],
-  out = join(root, "vendor/pdfium"),
-  mark = join(out, ".digest");
-if (!digest) throw new Error(`No PDFium build is recorded for ${name}.`);
-if (existsSync(mark) && readFileSync(mark, "utf8") === digest) {
-  console.log("PDFium is ready.");
-  process.exit(0);
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const pins = JSON.parse(readFileSync(join(root, 'packaging/engines.json'), 'utf8'));
+const digestOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+/** Leaves nothing behind unless the bytes are exactly the recorded ones. */
+function download(url, to, digest) {
+  const part = `${to}.part`;
+  mkdirSync(dirname(to), { recursive: true });
+  console.log(`Downloading ${url}`);
+  execFileSync('curl', ['-fsSL', '--retry', '3', '-o', part, url], { stdio: 'inherit' });
+  const got = digestOf(part);
+  if (got !== digest) {
+    rmSync(part);
+    throw new Error(`${url} does not match its recorded digest (got ${got}).`);
+  }
+  renameSync(part, to);
 }
-const url = `https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${pins.build}/pdfium-${name}.tgz`,
-  file = join(tmpdir(), `pdfium-${process.pid}.tgz`);
-console.log(`Downloading ${url}`);
-execFileSync("curl", ["-fsSL", "--retry", "3", "-o", file, url], {
-  stdio: "inherit",
-});
-const got = createHash("sha256").update(readFileSync(file)).digest("hex");
-if (got !== digest) {
-  rmSync(file);
-  throw new Error(`PDFium does not match its recorded digest (got ${got}).`);
+
+function pdfium() {
+  const system = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
+  const name = `${system}-${process.env.FF_ARCH ?? process.arch}`;
+  const digest = pins.pdfium.sha256[name];
+  if (!digest) throw new Error(`No PDFium build is recorded for ${name}.`);
+  const out = join(root, 'vendor/pdfium');
+  const mark = join(out, '.digest');
+  if (existsSync(mark) && readFileSync(mark, 'utf8') === digest) return;
+  const archive = join(root, 'vendor', `pdfium-${name}.tgz`);
+  const release = `chromium%2F${pins.pdfium.build}`;
+  download(`https://github.com/bblanchon/pdfium-binaries/releases/download/${release}/pdfium-${name}.tgz`, archive, digest);
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  execFileSync('tar', ['-xzf', archive, '-C', out]);
+  rmSync(archive);
+  writeFileSync(mark, digest);
 }
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
-execFileSync("tar", ["-xzf", file, "-C", out]);
-rmSync(file);
-writeFileSync(mark, digest);
-console.log("PDFium is ready.");
+
+function background() {
+  const { file, url, sha256 } = pins.background;
+  const out = join(root, 'vendor/models', file);
+  if (!existsSync(out) || digestOf(out) !== sha256) download(url, out, sha256);
+}
+
+pdfium();
+background();
+console.log('The PDF engine and background model are ready.');

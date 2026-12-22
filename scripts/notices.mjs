@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+// Writes THIRD_PARTY_NOTICES.md and sbom.cdx.json from the locked dependencies. `--check` only compares.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const pins = JSON.parse(readFileSync(join(root, 'packaging/engines.json'), 'utf8'));
+const text = (dir) =>
+  readdirSync(dir)
+    .filter((f) => /^(licen[cs]e|copying|notice|unlicense)/i.test(f) && !/\.(rs|json|toml|html)$/i.test(f))
+    .sort()
+    .map((f) => {
+      try {
+        return readFileSync(join(dir, f), 'utf8').replaceAll('\r\n', '\n').trim();
+      } catch {
+        return '';
+      }
+    })
+    .filter((t) => t && t.length < 60000);
+
+/** Crates that end up in a shipped program on any supported system. Build tools and tests are left out. */
+function crates() {
+  const found = new Map();
+  for (const target of ['x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-pc-windows-msvc']) {
+    const m = JSON.parse(
+      execFileSync(
+        'cargo',
+        ['metadata', '--format-version', '1', '--locked', '--features', 'ff-worker/heif', '--filter-platform', target],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          maxBuffer: 1 << 28,
+          stdio: ['ignore', 'pipe', 'inherit'],
+        },
+      ),
+    );
+    const nodes = new Map(m.resolve.nodes.map((n) => [n.id, n])),
+      packages = new Map(m.packages.map((p) => [p.id, p]));
+    const todo = m.packages
+        .filter((p) => ['ff-worker', 'ff-cli', 'foliofern-studio'].includes(p.name) && !p.source)
+        .map((p) => p.id),
+      seen = new Set(todo);
+    while (todo.length) {
+      const id = todo.pop();
+      for (const d of nodes.get(id).deps)
+        if (!seen.has(d.pkg) && d.dep_kinds.some((k) => k.kind === null)) {
+          seen.add(d.pkg);
+          todo.push(d.pkg);
+        }
+    }
+    for (const id of seen) {
+      const p = packages.get(id);
+      if (p.source && !p.targets.some((t) => t.kind.includes('proc-macro')))
+        found.set(`${p.name} ${p.version}`, {
+          kind: 'cargo',
+          name: p.name,
+          version: p.version,
+          license: p.license ?? 'See text',
+          url: p.repository ?? '',
+          texts: text(dirname(p.manifest_path)),
+        });
+    }
+  }
+  return [...found.values()];
+}
+
+/** The page contains only Vue and the Tauri bridge. */
+function modules() {
+  const out = new Map();
+  const visit = (name, from) => {
+    let dir = from;
+    while (!existsSync(join(dir, 'node_modules', name, 'package.json'))) {
+      const up = dirname(dir);
+      if (up === dir) return;
+      dir = up;
+    }
+    const at = realpathSync(join(dir, 'node_modules', name)),
+      p = JSON.parse(readFileSync(join(at, 'package.json'), 'utf8'));
+    // The compiler half of Vue runs at build time only.
+    if (out.has(p.name) || /compiler|server-renderer/.test(p.name)) return;
+    out.set(p.name, {
+      kind: 'npm',
+      name: p.name,
+      version: p.version,
+      license: p.license,
+      url: (typeof p.repository === 'string' ? p.repository : (p.repository?.url ?? '')).replace(/^git\+|\.git$/g, ''),
+      texts: text(at),
+    });
+    for (const d of Object.keys(p.dependencies ?? {})) visit(d, at);
+  };
+  visit('vue', join(root, 'apps/desktop'));
+  visit('@tauri-apps/api', join(root, 'apps/desktop'));
+  return [...out.values()];
+}
+
+const others = [
+  {
+    kind: 'generic',
+    name: 'PDFium',
+    version: pins.pdfium.build,
+    license: 'BSD-3-Clause AND Apache-2.0',
+    url: 'https://pdfium.googlesource.com/pdfium',
+    note: 'The full text ships as engines/LICENSE-pdfium.',
+    texts: [],
+  },
+  {
+    kind: 'generic',
+    name: 'U²-Net portable model',
+    version: '1',
+    license: pins.background.license,
+    url: pins.background.source,
+    note: 'Trained by the U²-Net authors. Unmodified.',
+    texts: [],
+  },
+  {
+    kind: 'generic',
+    name: 'Liberation Fonts',
+    version: '2',
+    license: 'OFL-1.1',
+    url: 'https://github.com/liberationfonts/liberation-fonts',
+    note: 'Embedded in documents when text is added.',
+    texts: [],
+  },
+  {
+    kind: 'generic',
+    name: 'Noto Sans Bengali',
+    version: '2',
+    license: 'OFL-1.1',
+    url: 'https://github.com/notofonts/bengali',
+    note: 'Embedded in documents when Bengali text is added.',
+    texts: [],
+  },
+  {
+    kind: 'generic',
+    name: 'libheif',
+    version: 'system',
+    license: 'LGPL-3.0-or-later',
+    url: 'https://github.com/strukturag/libheif',
+    note: 'Linked dynamically and only on Linux. It can be replaced by the user. HEVC may be covered by patents in some countries.',
+    texts: [],
+  },
+];
+const all = [...others, ...modules(), ...crates()].sort(
+  (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase(), 'en') || a.version.localeCompare(b.version),
+);
+const texts = new Map();
+for (const p of all)
+  for (const t of p.texts) {
+    const k = createHash('sha256').update(t).digest('hex');
+    texts.set(k, { t, by: [...(texts.get(k)?.by ?? []), `${p.name} ${p.version}`] });
+  }
+
+const lines = [
+  '# Third-party notices',
+  '',
+  'Generated by `scripts/notices.mjs` from the locked dependencies. Do not edit by hand.',
+  '',
+  'LibreOffice, Tesseract and veraPDF are separate programs. They are not included; the application can use them when the person has installed them.',
+  '',
+  '| Component | Version | Licence |',
+  '| --- | --- | --- |',
+  ...all.map((p) => `| ${p.url ? `[${p.name}](${p.url})` : p.name} | ${p.version} | ${p.license} |`),
+  '',
+  '## Notes',
+  '',
+  ...all.filter((p) => p.note).map((p) => `- ${p.name}: ${p.note}`),
+  '',
+  '## Licence texts',
+  '',
+];
+for (const { t, by } of [...texts.values()].sort((a, b) => a.by[0].localeCompare(b.by[0], 'en')))
+  lines.push(`### ${by.join(', ')}`, '', '~~~text', t, '~~~', '');
+const files = {
+  'THIRD_PARTY_NOTICES.md': lines.join('\n'),
+  'sbom.cdx.json':
+    JSON.stringify(
+      {
+        bomFormat: 'CycloneDX',
+        specVersion: '1.6',
+        version: 1,
+        metadata: { component: { type: 'application', name: 'FolioFern Studio', version: '0.1.0' } },
+        components: all.map((p) => ({
+          type: p.kind === 'generic' ? 'file' : 'library',
+          name: p.name,
+          version: p.version,
+          licenses: [{ expression: String(p.license).replaceAll('/', ' OR ') }],
+          ...(p.kind === 'generic' ? {} : { purl: `pkg:${p.kind}/${p.name.replace('@', '%40')}@${p.version}` }),
+        })),
+      },
+      null,
+      1,
+    ) + '\n',
+};
+for (const [name, body] of Object.entries(files)) {
+  const file = join(root, name);
+  if (!process.argv.includes('--check')) writeFileSync(file, body);
+  else if (!existsSync(file) || readFileSync(file, 'utf8') !== body) {
+    console.error(`${name} is out of date. Run node scripts/notices.mjs.`);
+    process.exitCode = 1;
+  }
+}
+const count = new Map();
+for (const p of all) count.set(p.license, (count.get(p.license) ?? 0) + 1);
+console.log(
+  [...count]
+    .sort((a, b) => b[1] - a[1])
+    .map(([l, n]) => `${n}\t${l}`)
+    .join('\n'),
+);

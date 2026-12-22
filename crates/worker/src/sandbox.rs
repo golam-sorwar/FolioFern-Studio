@@ -27,22 +27,36 @@ pub fn enter(limit_memory: bool) {
     }
 }
 
-/// Seccomp filter: `socket()` for anything but local sockets fails with EACCES.
+/// The only instruction set the filter understands; calls made through another one are refused.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const ARCH: u32 = 0xC000_003E;
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const ARCH: u32 = 0xC000_00B7;
+
+/// Seccomp filter: `socket()` for anything but local sockets fails with EACCES, as do the ways around it
+/// (another call convention, io_uring) and reading other processes.
 #[cfg(target_os = "linux")]
 unsafe fn no_network() {
     const LD: u16 = 0x20; // load a 32-bit word of the call data
     const JEQ: u16 = 0x15;
+    const JGE: u16 = 0x35;
     const RET: u16 = 0x06;
     const ALLOW: u32 = 0x7fff_0000;
     const DENY: u32 = 0x0005_0000 | libc::EACCES as u32;
     let f = |code, jt, jf, k| libc::sock_filter { code, jt, jf, k };
     let mut p = [
-        f(LD, 0, 0, 0), // system call number
-        f(JEQ, 0, 3, libc::SYS_socket as u32),
+        f(LD, 0, 0, 4), // call convention
+        f(JEQ, 0, 9, ARCH),
+        f(LD, 0, 0, 0),            // system call number
+        f(JGE, 7, 0, 0x4000_0000), // the x32 variant of every call
+        f(JEQ, 6, 0, libc::SYS_io_uring_setup as u32),
+        f(JEQ, 5, 0, libc::SYS_ptrace as u32),
+        f(JEQ, 4, 0, libc::SYS_process_vm_readv as u32),
+        f(JEQ, 0, 2, libc::SYS_socket as u32),
         f(LD, 0, 0, 16), // first argument: address family
-        f(JEQ, 1, 0, libc::AF_UNIX as u32),
-        f(RET, 0, 0, DENY),
+        f(JEQ, 0, 1, libc::AF_UNIX as u32),
         f(RET, 0, 0, ALLOW),
+        f(RET, 0, 0, DENY),
     ];
     let prog = libc::sock_fprog {
         len: p.len() as u16,
@@ -82,6 +96,9 @@ mod tests {
                 std::net::TcpStream::connect("127.0.0.1:9").unwrap_err().kind(),
                 std::io::ErrorKind::PermissionDenied
             );
+            // SAFETY: refused before the arguments are read.
+            assert_eq!(unsafe { libc::syscall(libc::SYS_io_uring_setup, 1, 0) }, -1);
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EACCES));
             assert!(std::net::UdpSocket::bind("0.0.0.0:0").is_err());
             assert!(std::os::unix::net::UnixStream::pair().is_ok() && std::fs::read("/proc/self/stat").is_ok());
         })
