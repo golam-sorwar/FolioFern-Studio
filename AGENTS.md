@@ -41,7 +41,7 @@ FolioFern Studio is a desktop application for PDFs and pictures. Three promises 
 | `apps/desktop/src/bindings` | Types generated from Rust | Be edited by hand |
 | `apps/desktop/src-tauri` | The window, menus and packaging | Have document logic |
 | `tests/ui` | Complete workflows in a browser | |
-| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `models`, `measure`, `coverage`, `rules`, `tesseract`, `media-pack`, `installer-art`, `collect`, `try-package`; checks: `test-cli`, `media-pack.test`, `test-linux-setup`, `check-agent-docs` | |
+| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `models`, `measure`, `coverage`, `rules`, `tesseract`, `ffmpeg`, `installer-art`, `collect`, `try-package`; checks: `test-cli`, `test-linux-setup`, `check-agent-docs` | |
 
 Do not add a crate, a top-level folder or a dependency when an existing one will do. A new dependency needs a permissive licence, must work offline, and is followed by `node scripts/notices.mjs`.
 

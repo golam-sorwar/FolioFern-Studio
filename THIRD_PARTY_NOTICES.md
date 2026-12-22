@@ -123,6 +123,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [darling_core](https://github.com/TedDriggs/darling) | 0.24.1 | MIT |
 | [data-encoding](https://github.com/ia0/data-encoding) | 2.11.1 | MIT |
 | [data-url](https://github.com/servo/rust-url) | 0.3.2 | MIT OR Apache-2.0 |
+| [dav1d](https://code.videolan.org/videolan/dav1d) | 1.5.5 | BSD-2-Clause |
 | [dbus](https://github.com/diwic/dbus-rs) | 0.9.12 | Apache-2.0/MIT |
 | [der](https://github.com/RustCrypto/formats) | 0.8.3 | Apache-2.0 OR MIT |
 | [der-parser](https://github.com/rusticata/der-parser.git) | 10.0.0 | MIT OR Apache-2.0 |
@@ -165,6 +166,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [fdeflate](https://github.com/image-rs/fdeflate) | 0.3.7 | MIT OR Apache-2.0 |
 | [fearless_simd](https://github.com/linebender/fearless_simd) | 1.4.0 | Apache-2.0 OR MIT |
 | [ff](https://github.com/zkcrypto/ff) | 0.14.0 | MIT/Apache-2.0 |
+| [FFmpeg](https://ffmpeg.org) | 8.1.4 | LGPL-2.1-or-later |
 | [field-offset](https://github.com/Diggsey/rust-field-offset) | 0.3.7 | MIT OR Apache-2.0 |
 | [filetime](https://github.com/alexcrichton/filetime) | 0.2.30 | MIT/Apache-2.0 |
 | [filtra](https://github.com/LaurenzV/filtra) | 0.1.1 | Apache-2.0 OR MIT |
@@ -261,6 +263,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [kamadak-exif](https://github.com/kamadak/exif-rs) | 0.6.2 | BSD-2-Clause |
 | [keyboard-types](https://github.com/rust-windowing/keyboard-types) | 0.8.3 | MIT OR Apache-2.0 |
 | [kurbo](https://github.com/linebender/kurbo) | 0.13.2 | Apache-2.0 OR MIT |
+| [LAME](https://lame.sourceforge.io) | 3.100 | LGPL-2.0-or-later |
 | [lazy_static](https://github.com/rust-lang-nursery/lazy-static.rs) | 1.5.1 | MIT OR Apache-2.0 |
 | [Leptonica](https://github.com/DanBloomberg/leptonica) | 1.85.0 | BSD-2-Clause |
 | libappindicator | 0.10.0 | Apache-2.0 OR MIT |
@@ -276,6 +279,9 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [libloading](https://github.com/nagisa/rust_libloading/) | 0.8.9 | ISC |
 | [libloading](https://github.com/nagisa/rust_libloading/) | 0.9.1 | ISC |
 | [libm](https://github.com/rust-lang/compiler-builtins) | 0.2.16 | MIT |
+| [libogg](https://github.com/xiph/ogg) | 1.3.6 | BSD-3-Clause |
+| [libvorbis](https://github.com/xiph/vorbis) | 1.3.7 | BSD-3-Clause |
+| [libvpx](https://github.com/webmproject/libvpx) | 1.17.0 | BSD-3-Clause |
 | [libwebp-sys](https://github.com/NoXF/libwebp-sys) | 0.9.6 | MIT |
 | [linux-raw-sys](https://github.com/sunfishcode/linux-raw-sys) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [litemap](https://github.com/unicode-org/icu4x) | 0.8.3 | Unicode-3.0 |
@@ -334,7 +340,9 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [once_cell](https://github.com/matklad/once_cell) | 1.21.4 | MIT OR Apache-2.0 |
 | [once_cell_polyfill](https://github.com/polyfill-rs/once_cell_polyfill) | 1.70.2 | MIT OR Apache-2.0 |
 | [open](https://github.com/Byron/open-rs) | 5.4.5 | MIT |
+| [OpenH264](https://github.com/cisco/openh264) | 2.7.0 | BSD-2-Clause |
 | [option-ext](https://github.com/soc/option-ext.git) | 0.2.0 | MPL-2.0 |
+| [Opus](https://github.com/xiph/opus) | 1.6.1 | BSD-3-Clause |
 | [ordered-stream](https://github.com/z-galaxy/ordered-stream) | 0.2.1 | MIT OR Apache-2.0 |
 | [oxipng](https://github.com/oxipng/oxipng) | 10.2.1 | MIT |
 | [p12-keystore](https://github.com/ancwrd1/p12-keystore) | 0.4.3 | MIT/Apache-2.0 |
@@ -466,6 +474,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [subsetter](https://github.com/typst/subsetter) | 0.2.6 | MIT OR Apache-2.0 |
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
 | [svgtypes](https://github.com/linebender/svgtypes) | 0.16.2 | Apache-2.0 OR MIT |
+| [SVT-AV1](https://gitlab.com/AOMediaCodec/SVT-AV1) | 4.3.0 | BSD-3-Clause-Clear |
 | [swift-rs](https://github.com/Brendonovich/swift-rs) | 1.0.9 | MIT OR Apache-2.0 |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 |
 | [syn](https://github.com/dtolnay/syn) | 3.0.10 | MIT OR Apache-2.0 |
@@ -595,6 +604,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [zerotrie](https://github.com/unicode-org/icu4x) | 0.2.5 | Unicode-3.0 |
 | [zerovec](https://github.com/unicode-org/icu4x) | 0.11.9 | Unicode-3.0 |
 | [zip](https://github.com/zip-rs/zip2) | 9.10.1 | MIT |
+| [zlib](https://github.com/madler/zlib) | 1.3.1 | Zlib |
 | [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | 0.6.10 | Zlib |
 | [zmij](https://github.com/dtolnay/zmij) | 1.0.23 | MIT |
 | [zopfli](https://github.com/zopfli-rs/zopfli) | 0.8.4 | Apache-2.0 |
@@ -605,13 +615,23 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 
 ## Notes
 
+- dav1d: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
+- FFmpeg: Included as the separate programs folio-ffmpeg and folio-ffprobe, built without changes, without GPL parts and without network code. They may be replaced by another build. The full texts ship as engines/ffmpeg/LICENSES.txt. The configure line and the address and digest of every source are in engines/ffmpeg/BUILD.txt, and the sources themselves are published beside the installers as FolioFern-Studio-media-source.tar. H.264, HEVC and AAC may be covered by patents in some countries.
+- LAME: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
 - Leptonica: Part of Tesseract. The full text ships as engines/LICENSE-leptonica.
 - Liberation Fonts: Embedded in documents when text is added.
 - libheif: Linked dynamically and only on Linux. It can be replaced by the user. HEVC may be covered by patents in some countries.
+- libogg: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
+- libvorbis: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
+- libvpx: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
 - Noto Sans Bengali: Embedded in documents when Bengali text is added.
+- OpenH264: Part of FFmpeg on Linux and Windows, compiled from source. Cisco pays the patent fees only for the programs it hands out itself, so that does not extend to this build. The full text ships in engines/ffmpeg/LICENSES.txt.
+- Opus: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
 - PDFium: The full text ships as engines/LICENSE-pdfium.
+- SVT-AV1: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
 - Tesseract: Built without changes. The full text ships as engines/LICENSE-tesseract, also for its English and orientation models.
 - U²-Net portable model: Trained by the U²-Net authors. Unmodified.
+- zlib: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
 
 ## Licence texts
 
