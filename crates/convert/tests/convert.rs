@@ -101,10 +101,11 @@ fn scanned_page_becomes_searchable_in_place() {
         assert!(text_of(&scan).trim().is_empty());
         for mode in [OcrMode::Missing, OcrMode::Replace] {
             let mut d = Doc::open(&scan, None).unwrap();
-            ocr::searchable(&mut d, &scan, &["eng".into()], OcrMode::Missing, &|_, _| {}).unwrap();
+            let o = ocr::Options::new(&["eng".into()], Default::default(), false);
+            ocr::searchable(&mut d, &scan, &o, OcrMode::Missing, &[], &[], &|_, _| {}).unwrap();
             if mode == OcrMode::Replace {
                 let b = d.save().unwrap();
-                ocr::searchable(&mut d, &b, &["eng".into()], mode, &|_, _| {}).unwrap();
+                ocr::searchable(&mut d, &b, &o, mode, &[], &[], &|_, _| {}).unwrap();
             }
             let out = d.save().unwrap();
             let t = text_of(&out);
@@ -131,7 +132,12 @@ fn scanned_page_becomes_searchable_in_place() {
         }
     }
     assert!(matches!(
-        ocr::recognise(&image::DynamicImage::new_rgb8(50, 50), &["xyz".into()]),
+        ocr::read(
+            &image::DynamicImage::new_rgb8(50, 50),
+            &ocr::Options::new(&["xyz".into()], Default::default(), false),
+            None,
+            300.0
+        ),
         Err(FfError::PackMissing { .. })
     ));
 }

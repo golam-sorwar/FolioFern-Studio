@@ -1,6 +1,7 @@
 import type { FfError } from '@/bindings/FfError';
 import type { LengthUnit } from '@/bindings/LengthUnit';
 import type { Warning } from '@/bindings/Warning';
+import { languageName } from './languages';
 
 const digits = (n: number, max: number) => n.toLocaleString(undefined, { maximumFractionDigits: max });
 export function bytes(n: number): string {
@@ -73,7 +74,10 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'destinationExists':
       return { title: 'A file with this name already exists', next: 'Keep both, or choose another name.' };
     case 'packMissing':
-      return { title: `${packName(e.pack)} isn’t installed`, next: 'See Settings, then Components, for how to add it.' };
+      return {
+        title: `${packName(e.pack)} isn’t installed`,
+        next: `See Settings, then ${/^ocr-/.test(e.pack) ? 'Text recognition' : 'Components'}, for how to add it.`,
+      };
     case 'verificationFailed':
       return { title: 'The result didn’t pass its check', next: `Nothing was saved: ${e.detail}.` };
     case 'cancelled':
@@ -98,11 +102,16 @@ export function explain(e: FfError): { title: string; next: string } {
       };
   }
 }
+/** `ocr` is the engine; `ocr-ben` and `ocr-ben (fast)` name a language and the kind of file. */
+function recognition(p: string): string {
+  const [, id, kind] = /^ocr-([^ ]+)(?: \((\w+)\))?$/.exec(p) ?? [];
+  return id ? `Text recognition for ${languageName(id)}${kind ? ` (${kind})` : ''}` : 'The text recognition engine';
+}
 export const packName = (p: string) =>
   p === 'office'
     ? 'The Office converter'
     : p.startsWith('ocr')
-      ? 'The recognition language'
+      ? recognition(p)
       : p === 'heif'
         ? 'HEIC support'
         : p === 'background'
@@ -161,6 +170,6 @@ export function note(w: Warning): string {
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
   if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
-  if (w.code === 'recognised') return capital(w.detail);
+  if (w.code === 'recognised' || w.code === 'ocr-omitted') return capital(w.detail);
   return notes[w.code] ?? capital(w.detail);
 }

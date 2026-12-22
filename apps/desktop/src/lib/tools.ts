@@ -3,6 +3,7 @@ import type { Anchor } from '@/bindings/Anchor';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Kind } from '@/bindings/Kind';
 import type { OcrFormat } from '@/bindings/OcrFormat';
+import type { OcrProfile } from '@/bindings/OcrProfile';
 import type { NumberStyle } from '@/bindings/NumberStyle';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
@@ -12,6 +13,7 @@ import type { ScanLook } from '@/bindings/ScanLook';
 import type { FormDataFormat } from '@/bindings/FormDataFormat';
 import type { SplitBy } from '@/bindings/SplitBy';
 import type { IconName } from './icons';
+import { choices, profiles, readChoice } from './languages';
 
 export type Value = string | number | boolean | string[] | null;
 export type Values = Record<string, Value>;
@@ -44,6 +46,7 @@ export type Field = Base &
     | { type: 'choice' | 'select'; value: string; options: [string, string, string?][] }
     | { type: 'limit'; value: null }
     | { type: 'languages'; value: string[]; optional?: boolean }
+    | { type: 'page-languages'; value: string[] }
   );
 export interface Plan {
   steps: Operation[];
@@ -77,13 +80,33 @@ export type Tool = Common &
       }
     | { view: 'document'; mode: Mode }
     | { view: 'image'; panel: 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export' }
-    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' }
+    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' | 'review' }
   );
 
 const n = (v: Values, k: string) => Number(v[k] ?? 0);
 const s = (v: Values, k: string) => String(v[k] ?? '').trim();
 const b = (v: Values, k: string) => v[k] === true;
 const some = (v: Values, k: string) => (v[k] === null || v[k] === '' || v[k] === undefined ? undefined : Number(v[k]));
+
+/** Settings shared by everything that recognises text. */
+const reading = (when?: (v: Values) => boolean): Field[] => [
+  { key: 'languages', label: 'Languages in the document', type: 'languages', value: ['eng'], when },
+  {
+    key: 'detect',
+    label: 'Find the direction of each page',
+    type: 'toggle',
+    value: false,
+    hint: 'For pages scanned sideways or upside down',
+    when,
+  },
+  { key: 'profile', label: 'Language files', type: 'select', value: 'any', options: profiles, when, advanced: true },
+  { key: 'pages', label: 'Pages that differ', type: 'page-languages', value: [], when, advanced: true },
+];
+const asked = (v: Values) => ({
+  languages: v.languages as string[],
+  profile: s(v, 'profile') as OcrProfile,
+  detect: b(v, 'detect'),
+});
 
 export const papers: Record<string, [number, number]> = {
   a4: [595.28, 841.89],
@@ -992,23 +1015,30 @@ export const tools: Tool[] = [
     aliases: 'ocr make searchable scan text recognition',
     many: true,
     button: 'Recognise text',
-    fields: [
-      { key: 'languages', label: 'Languages in the document', type: 'languages', value: ['eng'] },
-      { key: 'replace', label: 'Redo earlier recognition', type: 'toggle', value: false },
-    ],
+    fields: [...reading(), { key: 'replace', label: 'Redo earlier recognition', type: 'toggle', value: false }],
     build: (v) => ({
-      steps: [{ op: 'ocr', languages: v.languages as string[], mode: b(v, 'replace') ? 'replace' : 'missing' }],
+      steps: [{ op: 'ocr', ...asked(v), pages: choices(v.pages as string[]), mode: b(v, 'replace') ? 'replace' : 'missing' }],
       pattern: '{stem}-searchable.pdf',
     }),
   }),
 
+  {
+    id: 'review-ocr',
+    view: 'review',
+    name: 'Check recognised text',
+    summary: 'Correct uncertain words before saving',
+    icon: 'checklist',
+    group: 'Convert',
+    aliases: 'ocr review correct proofread uncertain words confidence',
+    kinds: ['pdf'],
+  },
   form({
     id: 'ocr-data',
     name: 'Text and positions from scans',
-    summary: 'Plain text, hOCR or TSV with word positions',
+    summary: 'Text, tables of words, web pages or Word documents',
     icon: 'scan-text',
     group: 'Convert',
-    aliases: 'ocr hocr tsv data recognise receipt',
+    aliases: 'ocr hocr tsv json markdown html docx word data recognise receipt',
     kinds: ['pdf', 'image'],
     many: true,
     button: 'Recognise text',
@@ -1022,12 +1052,16 @@ export const tools: Tool[] = [
           ['text', 'Plain text'],
           ['hocr', 'hOCR, text with layout'],
           ['tsv', 'TSV, one word per row with confidence'],
+          ['json', 'JSON, words with places and confidence'],
+          ['markdown', 'Markdown'],
+          ['html', 'Web page'],
+          ['docx', 'Word document'],
         ],
       },
-      { key: 'languages', label: 'Languages in the document', type: 'languages', value: ['eng'] },
+      ...reading().filter((f) => f.key !== 'pages'),
     ],
     build: (v) => ({
-      steps: [{ op: 'ocr-data', languages: v.languages as string[], format: s(v, 'format') as OcrFormat }],
+      steps: [{ op: 'ocr-data', ...asked(v), format: s(v, 'format') as OcrFormat }],
       pattern: '{stem}-{part}.{ext}',
     }),
   }),
@@ -1087,13 +1121,10 @@ export const tools: Tool[] = [
       { key: 'margin', label: 'Margin', type: 'length', value: 0, min: 0 },
       ...scanFields,
       { key: 'ocr', label: 'Recognise text', type: 'toggle', value: false, hint: 'Makes the PDF searchable' },
-      { key: 'languages', label: 'Languages', type: 'languages', value: ['eng'], when: (v) => b(v, 'ocr') },
+      ...reading((v) => b(v, 'ocr')).filter((f) => f.key !== 'pages'),
     ],
     build: (v, f) => ({
-      steps: [
-        assemble(f, v),
-        ...(b(v, 'ocr') ? [{ op: 'ocr', languages: v.languages as string[], mode: 'missing' } satisfies Operation] : []),
-      ],
+      steps: [assemble(f, v), ...(b(v, 'ocr') ? [{ op: 'ocr', ...asked(v), mode: 'missing' } satisfies Operation] : [])],
       combine: true,
       pattern: '{stem}.pdf',
     }),
@@ -1632,7 +1663,11 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
     } else if ((f.type === 'text' || f.type === 'password') && !f.optional && !String(x ?? '').trim())
       out[f.key] = 'This can’t be empty';
     else if (f.type === 'pages' && !String(x ?? '').trim()) out[f.key] = 'Enter pages, or all';
-    else if (f.type === 'languages' && !f.optional && !(x as string[]).length) out[f.key] = 'Choose at least one language';
+    else if (f.type === 'page-languages') {
+      const c = (x as string[]).map(readChoice);
+      if (c.some((r) => !r.pages.trim() || !(r.languages.length || r.turn)))
+        out[f.key] = 'Enter the pages and what differs on them';
+    } else if (f.type === 'languages' && !f.optional && !(x as string[]).length) out[f.key] = 'Choose at least one language';
   }
   return out;
 }

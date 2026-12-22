@@ -2,7 +2,7 @@
 //! after the worker verified it.
 use crate::{
     id,
-    process::{start, stop},
+    process::{start, stop, Program},
 };
 use ff_core::{
     protocol::{receive, send, Input, Produced, Report, Work},
@@ -73,7 +73,7 @@ type Listener = Box<dyn Fn(JobEvent) + Send + Sync>;
 struct Inner {
     state: Mutex<State>,
     wake: Condvar,
-    exe: PathBuf,
+    exe: Program,
     scratch: PathBuf,
     listen: Listener,
 }
@@ -90,14 +90,14 @@ pub fn permits(r: Resource) -> usize {
 }
 
 impl Queue {
-    pub fn new(exe: PathBuf, scratch: PathBuf, listen: Listener) -> Self {
+    pub fn new(exe: impl Into<Program>, scratch: PathBuf, listen: Listener) -> Self {
         let q = Self(Arc::new(Inner {
             state: Mutex::new(State {
                 limit: permits(Resource::Balanced),
                 ..Default::default()
             }),
             wake: Condvar::new(),
-            exe,
+            exe: exe.into(),
             scratch,
             listen,
         }));

@@ -297,20 +297,11 @@ impl Fonts {
                 cid.set("CIDToGIDMap", name("Identity"));
             }
             let cid = doc.d.add_object(cid);
-            let mut map = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
-            let entries: Vec<_> = u.unicode.iter().filter(|e| !e.1.is_empty()).collect();
-            for c in entries.chunks(100) {
-                map += &format!("{} beginbfchar\n", c.len());
-                for (g, t) in c {
-                    map += &format!(
-                        "<{g:04X}> <{}>\n",
-                        t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>()
-                    );
-                }
-                map += "endbfchar\n";
-            }
-            map += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
-            let uni = doc.add_stream(Dictionary::new(), map.into_bytes());
+            let entries = u.unicode.iter().filter(|e| !e.1.is_empty());
+            let uni = doc.add_stream(
+                Dictionary::new(),
+                unicode_map(entries.map(|(g, t)| (*g as usize, t.as_str()))),
+            );
             doc.d.objects.insert(
                 id,
                 Object::Dictionary(Dictionary::from_iter([
@@ -345,6 +336,24 @@ fn runs(t: &str) -> Vec<(usize, &str, bool)> {
         }
     }
     out
+}
+
+/// The table that turns two-byte codes back into characters.
+pub(crate) fn unicode_map<'a>(entries: impl Iterator<Item = (usize, &'a str)>) -> Vec<u8> {
+    let mut map = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+    let entries: Vec<_> = entries.collect();
+    for c in entries.chunks(100) {
+        map += &format!("{} beginbfchar\n", c.len());
+        for (g, t) in c {
+            map += &format!(
+                "<{g:04X}> <{}>\n",
+                t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>()
+            );
+        }
+        map += "endbfchar\n";
+    }
+    map += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    map.into_bytes()
 }
 
 static SYSTEM: OnceLock<fontdb::Database> = OnceLock::new();

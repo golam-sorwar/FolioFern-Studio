@@ -1,8 +1,8 @@
 //! Messages between the broker and its workers. Everything travels over standard input and
 //! output, so file names and passwords never appear on a command line.
 use crate::{
-    FfError, Inspection, Operation, OutputFacts, PageContent, PageDifference, Replacement, SearchHit, Secret,
-    TextDraft, Warning,
+    AddedModel, FfError, Inspection, InstalledModel, LanguageGuess, Languages, OcrPage, OcrProfile, Operation,
+    OutputFacts, PageContent, PageDifference, Replacement, SearchHit, Secret, TextDraft, Tier, Warning,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -155,6 +155,32 @@ pub enum Ask {
         /// Quality it was saved with, which can't be read from the file.
         quality: Option<u8>,
     },
+    /// The known recognition models and those on this computer.
+    Languages,
+    /// Checks, tries and keeps model files, or the model files of folders.
+    AddModels {
+        paths: Vec<PathBuf>,
+    },
+    RemoveModel {
+        id: String,
+        tier: Tier,
+    },
+    CheckModels,
+    /// Words of one page or picture, for review.
+    Recognise {
+        input: Input,
+        page: usize,
+        languages: Vec<String>,
+        profile: OcrProfile,
+        detect: bool,
+        turn: Option<u16>,
+    },
+    GuessLanguage {
+        input: Input,
+        page: usize,
+        /// Languages to try first.
+        prefer: Vec<String>,
+    },
     /// Writes the current state to a private file.
     Save {
         id: String,
@@ -181,6 +207,11 @@ pub enum Answer {
     Differences(Vec<PageDifference>),
     Checked(crate::DocumentCheck),
     Verdicts(Vec<crate::ready::Verdict>),
+    Languages(Languages),
+    Added(Vec<AddedModel>),
+    Models(Vec<InstalledModel>),
+    Recognised(OcrPage),
+    Guess(LanguageGuess),
     /// RGBA pixels follow. `full` is the true result size for previews.
     Pixels {
         width: u32,

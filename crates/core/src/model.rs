@@ -620,3 +620,49 @@ pub struct Expected {
     /// The file lies in the results folder, so it is probably an earlier result.
     pub inside: bool,
 }
+/// One recognised word, in display points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OcrWord {
+    pub text: String,
+    pub area: crate::Area,
+    /// The engine's own mark from 0 to 100. It is not a probability.
+    pub confidence: f32,
+    pub line: u32,
+    pub block: u32,
+    /// A gap follows. Languages written without spaces have none inside a line.
+    pub space: bool,
+}
+/// The words of one page in the order they are read.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export)]
+pub struct OcrPage {
+    /// Counts from zero.
+    pub page: usize,
+    pub width: f32,
+    pub height: f32,
+    /// Clockwise degrees that bring the text upright.
+    pub turn: u16,
+    /// Writing system that was detected; empty when that was not asked or not certain.
+    pub script: String,
+    pub languages: Vec<String>,
+    /// Lines run from top to bottom.
+    pub vertical: bool,
+    pub words: Vec<OcrWord>,
+}
+/// Languages that could suit a page, best first. A suggestion, never a decision.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LanguageGuess {
+    pub turn: u16,
+    pub script: String,
+    pub ranked: Vec<RankedLanguage>,
+}
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RankedLanguage {
+    pub id: String,
+    /// Average mark of the words on a sample of the page.
+    pub score: f32,
+}

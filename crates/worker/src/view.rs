@@ -1,5 +1,6 @@
 //! The long-lived worker behind the viewer: open documents, tiles, search and reversible edits.
 use crate::pipeline::{self, Context};
+use ff_convert::{models, ocr};
 use ff_core::protocol::{Answer, Ask, Edit, Input};
 use ff_core::*;
 use ff_imaging::{decode, geometry, metadata, scan, Picture};
@@ -325,6 +326,26 @@ fn px(v: u32, k: f32) -> u32 {
     ((v as f32 * k).round() as u32).max(1)
 }
 
+fn own_models() -> Result<std::path::PathBuf> {
+    models::root().ok_or_else(|| FfError::invalid("there is no folder for languages"))
+}
+/// A page or picture at the resolution recognition needs.
+fn picture_of(input: &Input, page: usize) -> Result<(DynamicImage, f32)> {
+    let b = pipeline::read(input)?;
+    if pipeline::is_pdf(&b) {
+        let pw = (!input.password.0.is_empty()).then_some(input.password.0.as_str());
+        let v = Pdfium::get()?.open(b, pw)?;
+        let dpi = ocr::dpi(v.size(page)?);
+        return Ok((DynamicImage::ImageRgba8(v.render(page, dpi)?), dpi));
+    }
+    let mut p = decode::decode(&b, None)?;
+    ff_imaging::apply(&mut p, &Operation::Orient { mode: OrientMode::Auto })?;
+    if page >= p.frames.len() {
+        return Err(FfError::invalid("that page does not exist"));
+    }
+    Ok((p.frames.swap_remove(page).image, 300.0))
+}
+
 impl Viewer {
     fn pdf(&mut self, id: &str) -> Result<&mut PdfDoc> {
         match self.docs.get_mut(id) {
@@ -363,7 +384,7 @@ impl Viewer {
             Ask::Capabilities => just(Answer::Capabilities(Capabilities {
                 pdf: Pdfium::available(),
                 office: ff_convert::engines::office().is_some(),
-                ocr_languages: ff_convert::engines::ocr_languages(),
+                ocr_languages: models::ready(models::root().as_deref()),
                 heic: cfg!(feature = "heif"),
                 background: ff_convert::engines::model(crate::cutout::MODEL).is_some(),
                 archive_check: ff_convert::engines::verapdf().is_some(),
@@ -560,6 +581,31 @@ impl Viewer {
             },
             Ask::Fonts => just(Answer::Names(ff_pdf::font::families())),
             Ask::FontFile { input } => just(Answer::Names(ff_pdf::font::check_file(&pipeline::read(&input)?)?)),
+            Ask::Languages => just(Answer::Languages(models::languages(models::root().as_deref()))),
+            Ask::AddModels { paths } => just(Answer::Added(models::add(&own_models()?, &paths, &|_, _| {})?)),
+            Ask::RemoveModel { id, tier } => {
+                models::remove(&own_models()?, &id, tier)?;
+                just(Answer::Done)
+            }
+            Ask::CheckModels => just(Answer::Models(models::check(models::root().as_deref(), &|_, _| {}))),
+            Ask::Recognise {
+                input,
+                page,
+                languages,
+                profile,
+                detect,
+                turn,
+            } => {
+                let (img, dpi) = picture_of(&input, page)?;
+                let o = ocr::Options::new(&languages, profile, detect);
+                let mut r = ocr::read(&img, &o, turn.map(|t| t % 360), dpi)?;
+                r.page = page;
+                just(Answer::Recognised(r))
+            }
+            Ask::GuessLanguage { input, page, prefer } => {
+                let (img, _) = picture_of(&input, page)?;
+                just(Answer::Guess(ocr::guess(&img, &prefer, models::root())?))
+            }
             Ask::Compare { left, right } => {
                 let plain = |i: &Input| -> Result<Vec<u8>> { pipeline::open_pdf(i)?.save() };
                 just(Answer::Differences(ff_pdf::compare::compare(

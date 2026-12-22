@@ -1,5 +1,6 @@
 //! Every processing command as constrained data. The editor, quick tools, batch
 //! jobs and the command line all submit these same values.
+use crate::{OcrPage, OcrProfile};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -77,7 +78,15 @@ choice!(Preset {
     Lossless
 });
 choice!(OcrMode { Missing, Replace });
-choice!(OcrFormat { Text, Hocr, Tsv });
+choice!(OcrFormat {
+    Text,
+    Hocr,
+    Tsv,
+    Json,
+    Markdown,
+    Html,
+    Docx
+});
 choice!(AnnotKind {
     Highlight,
     Underline,
@@ -894,13 +903,35 @@ pub enum Operation {
 
     // ---- conversion ----
     Ocr {
+        /// In order of importance.
         languages: Vec<String>,
         mode: OcrMode,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        profile: OcrProfile,
+        /// Finds out which way up each page is, and its writing system.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        detect: bool,
+        /// Pages that differ from the rest.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        pages: Vec<OcrChoice>,
+        /// Pages whose words somebody has read and corrected. They are written as they are.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        reviewed: Vec<OcrPage>,
     },
     /// Recognised words of pictures or pages, as plain text or with positions.
     OcrData {
         languages: Vec<String>,
         format: OcrFormat,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        profile: OcrProfile,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        detect: bool,
     },
     /// Saves what is filled in.
     FormData {
@@ -940,6 +971,19 @@ pub enum Operation {
         height: f32,
         margin: f32,
     },
+}
+
+/// How some pages are recognised, when they differ from the rest.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, optional_fields)]
+pub struct OcrChoice {
+    pub pages: String,
+    /// Empty for the languages of the document.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// Clockwise degrees that bring the page upright, when that was not detected correctly.
+    #[serde(default)]
+    pub turn: Option<u16>,
 }
 
 /// What a step consumes or produces, used to validate recipes before running.

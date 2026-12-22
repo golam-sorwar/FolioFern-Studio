@@ -10,7 +10,8 @@ import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
 import { asError, call, listen, windowDo } from './bridge';
 import { explain, note } from './format';
-import { toolById, type Values } from './tools';
+import { remembered } from './languages';
+import { start as first, toolById, type Field, type Values } from './tools';
 
 export type Tab =
   | { id: string; kind: 'home' | 'tools' | 'batch' | 'settings'; title: string }
@@ -31,6 +32,9 @@ const defaults: Settings = {
   shortcuts: {},
   sidebarCollapsed: false,
   ocrLanguages: ['eng'],
+  ocrFavourites: [],
+  ocrRecent: [],
+  ocrProfile: 'any',
 };
 export const settings = reactive<Settings>({ ...defaults });
 export const capabilities = ref<Capabilities | null>(null);
@@ -348,6 +352,22 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
     Object.assign(settings, old);
     report(e);
   }
+}
+
+/** First settings of a tool, with the recognition languages chosen last time. */
+export function firstValues(fields: Field[]): Values {
+  const v = first(fields);
+  if ('languages' in v && settings.ocrLanguages.length) v.languages = [...settings.ocrLanguages];
+  if ('profile' in v) v.profile = settings.ocrProfile;
+  return v;
+}
+/** Remembers what was chosen for recognition, installed or not. */
+export async function rememberLanguages(v: Values): Promise<void> {
+  if (!Array.isArray(v.languages) || !v.languages.length || v.ocr === false) return;
+  const now = v.languages.slice(0, 16);
+  const profile = typeof v.profile === 'string' ? (v.profile as Settings['ocrProfile']) : settings.ocrProfile;
+  if (now.join() === settings.ocrLanguages.join() && profile === settings.ocrProfile) return;
+  await saveSettings({ ocrLanguages: now, ocrRecent: remembered(now, settings.ocrRecent), ocrProfile: profile });
 }
 
 /** Steps prepared elsewhere for the batch view to pick up. */

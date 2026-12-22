@@ -1,4 +1,5 @@
 /** The only door to the native side. It carries typed commands and opaque handles, never paths. */
+import type { AddedModel } from '@/bindings/AddedModel';
 import type { Capabilities } from '@/bindings/Capabilities';
 import type { Command } from '@/bindings/Command';
 import type { DocumentCheck } from '@/bindings/DocumentCheck';
@@ -8,7 +9,11 @@ import type { Verdict } from '@/bindings/Verdict';
 import type { Event as AppEvent } from '@/bindings/Event';
 import type { FfError } from '@/bindings/FfError';
 import type { Grant } from '@/bindings/Grant';
+import type { InstalledModel } from '@/bindings/InstalledModel';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
+import type { LanguageGuess } from '@/bindings/LanguageGuess';
+import type { Languages } from '@/bindings/Languages';
+import type { OcrPage } from '@/bindings/OcrPage';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PageContent } from '@/bindings/PageContent';
 import type { Point } from '@/bindings/Point';
@@ -87,6 +92,12 @@ interface Results {
   cacheBytes: number;
   clearCache: number;
   releaseMemory: null;
+  languages: Languages;
+  addLanguages: AddedModel[];
+  removeLanguage: null;
+  checkLanguages: InstalledModel[];
+  recognise: OcrPage;
+  guessLanguage: LanguageGuess;
 }
 type Args<K extends Command['do']> = Omit<Extract<Command, { do: K }>, 'do'>;
 type Drawn = 'thumb' | 'tile' | 'preview';

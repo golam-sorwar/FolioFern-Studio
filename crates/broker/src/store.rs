@@ -11,7 +11,7 @@ use ff_core::{
     *,
 };
 use ff_export::{files, is_one_of, publish, Identity, Outcome};
-use ff_jobs::{id, viewer::Doc, Item, Queue, Target, Viewer};
+use ff_jobs::{id, viewer::Doc, Item, Program, Queue, Target, Viewer};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -69,6 +69,8 @@ pub struct Broker {
     checks: Viewer,
     /// The file being checked, then those whose check was given up before it began.
     checking: Mutex<(String, HashSet<String>)>,
+    /// Recognition takes long, so it never holds up the other two.
+    reader: Viewer,
 }
 
 pub(crate) fn revision(i: &Identity) -> String {
@@ -132,13 +134,17 @@ impl Broker {
             .filter(|s: &Settings| s.check().is_ok())
             .unwrap_or_default();
         let out = shell.clone();
+        let program = Program {
+            exe: places.worker.clone(),
+            languages: Some(places.config.join("languages")),
+        };
         let queue = Queue::new(
-            places.worker.clone(),
+            program.clone(),
             scratch.clone(),
             Box::new(move |e| out.emit(Event::Job(e))),
         );
         queue.set_limit(settings.resource);
-        let viewer = |s: &Path| Viewer::new(places.worker.clone(), s.to_path_buf());
+        let viewer = |s: &Path| Viewer::new(program.clone(), s.to_path_buf());
         let run = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let b = Arc::new(Self {
             recovery: Recovery::new(&places.cache, &run),
@@ -146,6 +152,7 @@ impl Broker {
             thumbs: viewer(&scratch),
             checks: viewer(&scratch),
             checking: Mutex::default(),
+            reader: viewer(&scratch),
             shell,
             scratch,
             _lock: lock,
@@ -167,6 +174,7 @@ impl Broker {
                     b.viewer.tend();
                     b.thumbs.tend();
                     b.checks.tend();
+                    b.reader.tend();
                 }
                 None => return,
             }
@@ -1259,6 +1267,60 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
+            Command::Languages => match self.reader.ask(None, Ask::Languages)?.0 {
+                Answer::Languages(l) => to_json(l),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::AddLanguages { folder } => {
+                let paths = if folder {
+                    self.shell.pick_folder().into_iter().collect()
+                } else {
+                    self.shell.pick_files(true, &["traineddata"])
+                };
+                if paths.is_empty() {
+                    return to_json(Vec::<AddedModel>::new());
+                }
+                match self.reader.ask(None, Ask::AddModels { paths })?.0 {
+                    Answer::Added(a) => to_json(a),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::RemoveLanguage { id, tier } => {
+                self.reader.ask(None, Ask::RemoveModel { id, tier })?;
+                done()
+            }
+            Command::CheckLanguages => match self.reader.ask(None, Ask::CheckModels)?.0 {
+                Answer::Models(m) => to_json(m),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::Recognise {
+                handle,
+                page,
+                languages,
+                profile,
+                detect,
+                turn,
+            } => {
+                let ask = |input| Ask::Recognise {
+                    input,
+                    page,
+                    languages,
+                    profile,
+                    detect,
+                    turn,
+                };
+                match self.briefly(handle, |input| self.reader.ask(None, ask(input)))?.0 {
+                    Answer::Recognised(p) => to_json(p),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::GuessLanguage { handle, page, prefer } => {
+                let ask = |input| Ask::GuessLanguage { input, page, prefer };
+                match self.briefly(handle, |input| self.reader.ask(None, ask(input)))?.0 {
+                    Answer::Guess(g) => to_json(g),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
             Command::SaveSession {
                 session,
                 grant,
@@ -1451,6 +1513,7 @@ impl Broker {
                 self.viewer.release();
                 self.thumbs.release();
                 self.checks.release();
+                self.reader.release();
                 let drafts = self.queue.drafts();
                 let used: Vec<PathBuf> = {
                     let s = self.lock();
@@ -1485,6 +1548,7 @@ impl Broker {
                 self.viewer.release();
                 self.thumbs.release();
                 self.checks.release();
+                self.reader.release();
                 done()
             }
         }
@@ -1496,6 +1560,7 @@ impl Broker {
         self.thumbs.end();
         self.recovery.end();
         self.checks.end();
+        self.reader.end();
         let _ = fs::remove_dir_all(&self.scratch);
     }
 }

@@ -2,6 +2,7 @@
 import type { Conflict } from "./Conflict";
 import type { LengthUnit } from "./LengthUnit";
 import type { Motion } from "./Motion";
+import type { OcrProfile } from "./OcrProfile";
 import type { Resource } from "./Resource";
 import type { Theme } from "./Theme";
 
@@ -21,4 +22,8 @@ author: string,
 /**
  * Command name to key combination, only for changed shortcuts.
  */
-shortcuts: { [key in string]: string }, sidebarCollapsed: boolean, ocrLanguages: Array<string>, };
+shortcuts: { [key in string]: string }, sidebarCollapsed: boolean, 
+/**
+ * Languages offered first when text is recognised. One that is not installed stays chosen.
+ */
+ocrLanguages: Array<string>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, };

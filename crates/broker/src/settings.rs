@@ -1,7 +1,7 @@
 //! Settings, recipes and folder rules as small private JSON files.
 use ff_core::{
     recipe::{Conflict, Recipe},
-    FfError, Resource, Result,
+    FfError, OcrProfile, Resource, Result,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -47,7 +47,11 @@ pub struct Settings {
     /// Command name to key combination, only for changed shortcuts.
     pub shortcuts: BTreeMap<String, String>,
     pub sidebar_collapsed: bool,
+    /// Languages offered first when text is recognised. One that is not installed stays chosen.
     pub ocr_languages: Vec<String>,
+    pub ocr_favourites: Vec<String>,
+    pub ocr_recent: Vec<String>,
+    pub ocr_profile: OcrProfile,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -74,6 +78,9 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             sidebar_collapsed: false,
             ocr_languages: vec!["eng".into()],
+            ocr_favourites: vec![],
+            ocr_recent: vec![],
+            ocr_profile: OcrProfile::Any,
         }
     }
 }
@@ -83,7 +90,10 @@ impl Settings {
             && !self.author.chars().any(char::is_control)
             && self.favourites.len() <= 1000
             && self.shortcuts.len() <= 100
-            && self.language.len() <= 12;
+            && self.language.len() <= 12
+            && [&self.ocr_languages, &self.ocr_favourites, &self.ocr_recent]
+                .iter()
+                .all(|l| l.len() <= 400 && l.iter().all(|i| ff_core::languages::valid_id(i)));
         if ok {
             Ok(())
         } else {

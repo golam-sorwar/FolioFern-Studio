@@ -1,7 +1,7 @@
 //! Starts workers with a clean environment and platform limits, and ends whole process trees.
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
 
@@ -15,7 +15,20 @@ pub struct Worker {
 #[cfg(target_os = "macos")]
 const PROFILE: &str = "(version 1)(allow default)(deny network*)(allow network* (local unix-socket))";
 
-pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
+/// The worker program and the folder it finds recognition models in.
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub exe: PathBuf,
+    pub languages: Option<PathBuf>,
+}
+impl From<PathBuf> for Program {
+    fn from(exe: PathBuf) -> Self {
+        Self { exe, languages: None }
+    }
+}
+
+pub fn start(program: &Program, mode: &str, scratch: &Path) -> io::Result<Worker> {
+    let exe = &program.exe;
     #[cfg(target_os = "macos")]
     let mut c = {
         let mut c = Command::new("/usr/bin/sandbox-exec");
@@ -36,6 +49,9 @@ pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
         .env("HOME", scratch)
         .env("LANG", "C.UTF-8")
         .env("FF_FONTS", own_fonts());
+    if let Some(l) = &program.languages {
+        c.env("FF_LANGUAGES", l);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

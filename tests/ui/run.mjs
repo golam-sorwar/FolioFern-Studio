@@ -868,6 +868,88 @@ const flows = {
     assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
   },
 
+  /** A missing language keeps its place, files are tried before they are kept, and nothing else stands in. */
+  async languages({ page, answer, shot, out, post, tool, choose, press, view }) {
+    const model = '/usr/share/tesseract-ocr/5/tessdata/por.traineddata';
+    assert.ok(existsSync(model), 'this flow needs the Portuguese model of the system');
+    await post('/call', {
+      do: 'setSettings',
+      settings: { ...(await post('/call', { do: 'settings' })), ocrLanguages: ['cym', 'eng'], ocrFavourites: ['ben'] },
+    });
+    await tool('Recognise text');
+    await choose('scans.pdf');
+    const chosen = view().getByRole('group', { name: 'Languages in the document' });
+    await chosen.getByText('Welsh').waitFor();
+    await chosen.getByText('Not installed').waitFor();
+    await press('Recognise text');
+    await view().getByText('Text recognition for Welsh isn’t installed').waitFor();
+    await press('Back to settings');
+    await view().getByRole('button', { name: 'Remove Welsh' }).click();
+    const add = view().getByRole('searchbox', { name: 'Add a language' });
+    await add.fill('bangla');
+    await page.keyboard.press('Enter');
+    await view().getByRole('button', { name: 'Move Bengali up' }).click();
+    await shot('languages-chosen');
+    await add.fill('gaeilge');
+    await view().getByRole('button', { name: /^Irish/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Recognition languages' });
+    assert.equal(await dialog.getByRole('searchbox').inputValue(), 'gaeilge');
+    await dialog.getByText(/^Not installed/).first().waitFor();
+    writeFileSync(join(out, 'gle.traineddata'), 'this is no model');
+    await answer(join(out, 'gle.traineddata'), model);
+    await dialog.getByRole('button', { name: 'Add files…' }).click();
+    await dialog.getByText('gle.traineddata wasn’t added').waitFor({ timeout: 30000 });
+    await dialog.getByRole('searchbox').fill('português');
+    await dialog.getByRole('button', { name: 'Remove Portuguese, Fast' }).waitFor();
+    await shot('languages-dialog');
+    await dialog.getByRole('button', { name: 'Remove Portuguese, Fast' }).click();
+    await dialog.getByRole('button', { name: 'Remove Portuguese, Fast' }).waitFor({ state: 'detached' });
+    assert.ok(existsSync(model), 'the file of the system was removed');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Text recognition' }).click();
+    await page.getByRole('radio', { name: 'All', exact: true }).click();
+    await page.getByRole('button', { name: 'Yiddish is a favourite' }).waitFor();
+    await page.getByRole('button', { name: 'Check all' }).click();
+    await page.getByText('Every language works').waitFor({ timeout: 60000 });
+    await shot('settings-languages');
+  },
+
+  /** Uncertain words are shown with their picture, and what was typed is what the PDF says. */
+  async review({ page, shot, tool, choose, press, saveAs, view }) {
+    await tool('Check recognised text');
+    await choose('scans.pdf');
+    await press('Read the first page');
+    const word = view().getByRole('textbox', { name: 'Text of this word' });
+    await view().getByText(/\d+ uncertain word/).waitFor({ timeout: 60000 });
+    await page.waitForTimeout(900);
+    await shot('review');
+    for (let i = 0; i < 40 && (await word.count()); i++) {
+      const on = (await view().locator('.word.on').boundingBox()).y;
+      const sheet = await view().locator('.surface').boundingBox();
+      // Only the worn line is wrong; its first damaged word gets the name.
+      await word.fill((on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count()) ? 'Margareta' : '');
+      await word.press('Enter');
+      await page.waitForTimeout(60);
+    }
+    await view().getByText(/none uncertain/).waitFor();
+    assert.ok(await view().getByRole('button', { name: 'Margareta' }).count(), 'the worn word was never offered');
+    await view().getByRole('button', { name: 'Next page' }).click();
+    await view().getByText('Page 2 of 2').waitFor();
+    await view().getByRole('button', { name: 'Delivery', exact: true }).waitFor({ timeout: 60000 });
+    await page.waitForTimeout(900);
+    await view().getByRole('button', { name: 'receipt', exact: true }).click();
+    await word.fill('receipt-two');
+    await page.waitForTimeout(300);
+    await shot('review-sideways');
+    await word.press('Enter');
+    await press('Create searchable PDF');
+    const text = execFileSync('pdftotext', [await saveAs('checked.pdf'), '-']).toString();
+    assert.equal(text.match(/Margareta/g)?.length, 1);
+    assert.equal(text.match(/receipt-two/g)?.length, 1);
+    assert.equal(text.match(/Delivery/g)?.length, 2);
+  },
+
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
   async access({ page, shot, tool, view }) {
     await page.setViewportSize({ width: 1024, height: 640 });

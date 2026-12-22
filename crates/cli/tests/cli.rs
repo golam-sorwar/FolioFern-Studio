@@ -197,3 +197,22 @@ fn folders_requirements_and_archives_work_without_the_window() {
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("full quality") && !at("never").exists());
 }
+
+#[test]
+fn languages_are_listed_and_missing_ones_are_named() {
+    let t = folder();
+    let o = run(t.path(), &["languages", "--search", "bangla", "--json"]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = json(&o);
+    assert_eq!(v["languages"]["models"][0]["id"], "ben");
+    assert_eq!(v["languages"]["models"].as_array().unwrap().len(), 1);
+    assert_eq!(v["sources"].as_array().unwrap().len(), 3);
+    let o = run(
+        t.path(),
+        &["recognise", "chart.png", "-l", "eng,cym", "--to", "text", "-o", "out"],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("ocr-cym"));
+    let o = run(t.path(), &["recognise", "chart.png", "-l", "../eng", "-o", "out"]);
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+}

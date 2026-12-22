@@ -567,6 +567,10 @@ impl Needs {
             v.push(Operation::Ocr {
                 languages: self.languages.clone(),
                 mode: OcrMode::default(),
+                profile: Default::default(),
+                detect: false,
+                pages: vec![],
+                reviewed: vec![],
             });
         }
         let whole = self.max_bytes.filter(|_| !self.split);

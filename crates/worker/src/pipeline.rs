@@ -253,13 +253,22 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 crate::cutout::remove(&mut p, background.as_deref())?;
                 Ok(Value::Image(p, b))
             }
-            Operation::OcrData { languages, format } => {
+            Operation::OcrData {
+                languages,
+                format,
+                profile,
+                detect,
+            } => {
                 ff_imaging::apply(&mut p, &Operation::Orient { mode: OrientMode::Auto })?;
-                let Some(f) = p.frames.first() else {
-                    return Err(FfError::damaged("picture"));
-                };
-                let r = ocr::report(&f.image, languages, *format)?;
-                c.emit("", ocr_ext(*format), None, &r, OutputFacts::default())?;
+                let o = ocr::Options::new(languages, *profile, *detect);
+                let mut frames = std::mem::take(&mut p.frames);
+                // Only this format keeps pages; others hold the steps of an animation.
+                if p.source_format != "tiff" {
+                    frames.truncate(1);
+                }
+                recognised_text(c, &o, *format, frames.len(), &mut |i| {
+                    Ok((frames[i].image.clone(), 300.0))
+                })?;
                 Ok(Value::Nothing)
             }
             Operation::Metadata {
@@ -534,7 +543,69 @@ fn ocr_ext(f: OcrFormat) -> &'static str {
         OcrFormat::Text => "txt",
         OcrFormat::Hocr => "hocr",
         OcrFormat::Tsv => "tsv",
+        OcrFormat::Json => "json",
+        OcrFormat::Markdown => "md",
+        OcrFormat::Html => "html",
+        OcrFormat::Docx => "docx",
     }
+}
+type PageAt<'a> = &'a mut dyn FnMut(usize) -> Result<(image::DynamicImage, f32)>;
+/// Recognises every page and writes one file for each page, or one for all where the format can hold them.
+fn recognised_text(c: &mut Context, o: &ocr::Options, format: OcrFormat, pages: usize, at: PageAt) -> Result<()> {
+    let wide = pages.to_string().len().max(3);
+    let ext = ocr_ext(format);
+    let mut read = vec![];
+    let mut found = false;
+    for i in 0..pages {
+        c.say("recognising", i, Some(pages));
+        let (img, dpi) = at(i)?;
+        if matches!(format, OcrFormat::Text | OcrFormat::Hocr | OcrFormat::Tsv) {
+            let mut r = ocr::report(&img, o, format)?;
+            let blank = format == OcrFormat::Text && r.iter().all(|b| b.is_ascii_whitespace());
+            found |= !blank;
+            if blank {
+                if i + 1 == pages && !found {
+                    return Err(FfError::invalid("no text was found"));
+                }
+                // An empty page among others still gets its file, so the numbers stay complete.
+                r = b"\n".to_vec();
+            }
+            let part = if pages == 1 {
+                String::new()
+            } else {
+                format!("page-{:0wide$}", i + 1)
+            };
+            c.emit(&part, ext, (pages > 1).then_some(i + 1), &r, OutputFacts::default())?;
+        } else {
+            let mut p = ocr::read(&img, o, None, dpi)?;
+            p.page = i;
+            read.push(p);
+        }
+    }
+    if read.is_empty() {
+        return Ok(());
+    }
+    let mut w = vec![];
+    let bytes = if format == OcrFormat::Json {
+        serde_json::to_vec_pretty(&serde_json::json!({ "version": 1, "unit": "point", "pages": read }))
+            .map_err(|_| FfError::verify("the words could not be written"))?
+    } else {
+        w.push(Warning::new(
+            "layout-approximated",
+            "text stays editable; fonts, columns and spacing may differ from the original",
+        ));
+        let l: Vec<_> = read.iter().map(layout::recognised).collect();
+        match format {
+            OcrFormat::Markdown => text::markdown(&l).into_bytes(),
+            OcrFormat::Html => text::html(&l, &ff_convert_stem(&c.inputs[0].name)).into_bytes(),
+            _ => ooxml::docx(&l, &mut |i| png(&at(i)?.0.to_rgba8()))?,
+        }
+    };
+    let facts = OutputFacts {
+        warnings: w,
+        ..Default::default()
+    };
+    c.emit("", ext, None, &bytes, facts)
 }
 fn ff_convert_stem(n: &str) -> String {
     n.rsplit_once('.').map_or(n, |x| x.0).to_owned()
@@ -676,23 +747,18 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             }
             c.emit_pdf("", &b, n, None, w)?;
         }
-        OcrData { languages, format } => {
+        OcrData {
+            languages,
+            format,
+            profile,
+            detect,
+        } => {
             let v = Pdfium::get()?.open(d.save()?, None)?;
-            let wide = v.pages.to_string().len().max(3);
-            for i in 0..v.pages {
-                c.say("recognising", i, Some(v.pages));
-                let r = ocr::report(
-                    &image::DynamicImage::ImageRgba8(v.render(i, 300.0)?),
-                    languages,
-                    *format,
-                )?;
-                let part = if v.pages == 1 {
-                    String::new()
-                } else {
-                    format!("page-{:0wide$}", i + 1)
-                };
-                c.emit(&part, ocr_ext(*format), Some(i + 1), &r, OutputFacts::default())?;
-            }
+            let o = ocr::Options::new(languages, *profile, *detect);
+            recognised_text(c, &o, *format, v.pages, &mut |i| {
+                let dpi = ocr::dpi(v.size(i)?);
+                Ok((image::DynamicImage::ImageRgba8(v.render(i, dpi)?), dpi))
+            })?;
         }
         ExtractImages {} => {
             let (all, skipped) = images::extract(&d)?;
@@ -1333,10 +1399,18 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             );
         }
         Sanitise {} => redact::sanitise(&mut d)?,
-        Ocr { languages, mode } => {
+        Ocr {
+            languages,
+            mode,
+            profile,
+            detect,
+            pages,
+            reviewed,
+        } => {
             let b = d.save()?;
             let say = |n: usize, t: usize| c.say("recognising", n, Some(t));
-            ocr::searchable(&mut d, &b, languages, *mode, &say)?;
+            let o = ocr::Options::new(languages, *profile, *detect);
+            ocr::searchable(&mut d, &b, &o, *mode, pages, reviewed, &say)?;
         }
         _ => {
             return Err(FfError::invalid(format!(

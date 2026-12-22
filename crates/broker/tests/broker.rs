@@ -505,6 +505,113 @@ fn every_pdf_tool_runs() {
     }
 }
 
+/// Recognised text leaves in every format, an empty page does not stop the others, and the settings
+/// of an older version still open.
+#[test]
+fn recognition_through_the_whole_application() {
+    let a = app();
+    let s: Settings = serde_json::from_str(r#"{"theme":"dark","ocrLanguages":["por","eng"]}"#).unwrap();
+    assert_eq!(s.ocr_languages, ["por", "eng"], "languages chosen before stay chosen");
+    assert!(s.ocr_favourites.is_empty() && s.ocr_profile == OcrProfile::Any);
+
+    let mut d = ff_pdf::Doc::open(&document(3), None).unwrap();
+    let empty = ff_pdf::pages::blank_page(&mut d, 595.0, 842.0, None).unwrap();
+    let ids = d.page_ids();
+    d.set_pages(&[ids[0], empty, ids[2]]).unwrap();
+    let f = a.file("three.pdf", &d.save().unwrap());
+    let g = a.folder();
+    for format in ["text", "hocr", "tsv", "json", "markdown", "html", "docx"] {
+        let s = a.job(
+            json!([f]),
+            json!([{"op":"ocr-data","languages":["eng"],"format":format}]),
+            json!({"destination":{"grant":g},"pattern":format!("{format}-{{part}}.{{ext}}")}),
+        );
+        assert_eq!(s.state, JobState::Completed, "{format}: {:?}", s.items[0].error);
+        let n = if ["text", "hocr", "tsv"].contains(&format) {
+            3
+        } else {
+            1
+        };
+        assert_eq!(s.items[0].outputs.len(), n, "{format}");
+        for (i, o) in s.items[0].outputs.iter().enumerate() {
+            let b = std::fs::read(a.path("out").join(&o.name)).unwrap();
+            let t = String::from_utf8_lossy(&b);
+            if format != "docx" && i == 0 {
+                assert!(t.contains("Page") && t.contains("text"), "{format}: {t}");
+            }
+            assert!(
+                !t.to_lowercase().contains("foliofern") && !t.contains("/tmp"),
+                "{format}"
+            );
+        }
+    }
+    let mut none = ff_pdf::Doc::blank();
+    let p = ff_pdf::pages::blank_page(&mut none, 300.0, 300.0, None).unwrap();
+    none.set_pages(&[p]).unwrap();
+    let f = a.file("none.pdf", &none.save().unwrap());
+    let s = a.job(
+        json!([f]),
+        json!([{"op":"ocr-data","languages":["eng"],"format":"text"}]),
+        json!({}),
+    );
+    assert!(
+        format!("{:?}", s.items[0].error).contains("no text was found"),
+        "{:?}",
+        s.items[0].error
+    );
+}
+
+/// Languages are added from this computer only, and a missing one is named instead of replaced.
+#[test]
+fn languages_are_added_used_and_removed() {
+    let a = app();
+    let l = a.call(json!({"do":"languages"})).unwrap();
+    assert!(l["models"].as_array().unwrap().len() > 160);
+    let f = a.file("a.pdf", &document(1));
+    let read = |id: &str, profile: &str| {
+        a.call(json!({"do":"recognise","handle":f["handle"],"page":0,"languages":[id],"profile":profile}))
+    };
+    match read("cym", "any") {
+        Err(FfError::PackMissing { pack }) => assert_eq!(pack, "ocr-cym"),
+        o => panic!("{o:?}"),
+    }
+    let model = std::path::PathBuf::from("/usr/share/tesseract-ocr/5/tessdata/eng.traineddata");
+    if !model.is_file() {
+        return;
+    }
+    // The copy gets its place from its content, whatever the file is called.
+    let mine = a.path("somebody.traineddata");
+    std::fs::copy(&model, &mine).unwrap();
+    *a.shell.files.lock().unwrap() = vec![mine];
+    let added = a.call(json!({"do":"addLanguages"})).unwrap();
+    assert_eq!(
+        (&added[0]["id"], &added[0]["error"]),
+        (&json!("eng"), &Value::Null),
+        "{added}"
+    );
+    let tier = added[0]["tier"].as_str().unwrap().to_owned();
+    assert!(a.path("config/languages").is_dir());
+    let page = read("eng", &tier).unwrap();
+    let words: Vec<_> = page["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["text"].clone())
+        .collect();
+    assert_eq!(words, ["Page", "1", "text"]);
+    let g = a
+        .call(json!({"do":"guessLanguage","handle":f["handle"],"page":0,"prefer":["eng"]}))
+        .unwrap();
+    assert!(!g["ranked"].as_array().unwrap().is_empty());
+    a.call(json!({"do":"removeLanguage","id":"eng","tier":tier})).unwrap();
+    let l = a.call(json!({"do":"languages"})).unwrap();
+    assert!(l["installed"].as_array().unwrap().iter().all(|i| i["ours"] == false));
+    assert!(model.is_file());
+    assert!(a
+        .call(json!({"do":"removeLanguage","id":"../eng","tier":"fast"}))
+        .is_err());
+}
+
 /// Preview geometry equals the real export.
 #[test]
 fn preview_matches_export() {

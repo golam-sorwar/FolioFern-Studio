@@ -1,5 +1,5 @@
 //! Reading order, paragraphs, headings, lists and tables from positioned text.
-use ff_core::{Area, Result};
+use ff_core::{Area, OcrPage, Result};
 use ff_pdf::{render::union, walk, Doc, Pdfium};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +128,46 @@ pub fn pages(bytes: &[u8]) -> Result<Vec<PageLayout>> {
             })
         })
         .collect()
+}
+
+/// Paragraphs, lists and tables of a recognised page.
+pub fn recognised(p: &OcrPage) -> PageLayout {
+    let mut segs: Vec<Seg> = vec![];
+    let mut last = None;
+    for w in &p.words {
+        let a = w.area;
+        // Lines that run from right to left stay whole, because pieces are put in order from the left.
+        let whole = w.text.chars().any(|c| matches!(c, '\u{590}'..='\u{8FF}'));
+        match segs.last_mut() {
+            Some(s)
+                if last.is_some_and(|(line, space, rtl): (u32, bool, bool)| {
+                    let gap = a.x - s.area.right();
+                    line == w.line && (rtl || whole || !space || gap > -a.h && gap < a.h * 1.4)
+                }) =>
+            {
+                if last.is_some_and(|l| l.1) {
+                    s.text.push(' ');
+                }
+                s.text += &w.text;
+                s.area = union(&s.area, &a);
+            }
+            _ => segs.push(Seg {
+                text: w.text.clone(),
+                area: a,
+                size: (a.h * 0.72).round().max(4.0),
+                bold: false,
+                italic: false,
+            }),
+        }
+        last = Some((w.line, w.space, whole));
+    }
+    PageLayout {
+        width: p.width,
+        height: p.height,
+        blocks: blocks(segs),
+        vector: false,
+        scanned: true,
+    }
 }
 
 fn bounds(s: &[Seg]) -> Area {

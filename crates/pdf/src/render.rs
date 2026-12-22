@@ -336,7 +336,25 @@ impl View {
                 (dx as f32 / K, dy as f32 / K)
             };
             for n in 0..(a.FPDFText_CountChars)(t).max(0) {
-                let c = char::from_u32((a.FPDFText_GetUnicode)(t, n)).unwrap_or('\u{FFFD}');
+                let unit = (a.FPDFText_GetUnicode)(t, n);
+                // Rare characters arrive as two halves.
+                let c = match unit {
+                    0xDC00..=0xDFFF if n > 0 => {
+                        let high = (a.FPDFText_GetUnicode)(t, n - 1);
+                        if (0xD800..0xDC00).contains(&high) {
+                            continue;
+                        }
+                        None
+                    }
+                    0xD800..0xDC00 => {
+                        let low = (a.FPDFText_GetUnicode)(t, n + 1);
+                        char::decode_utf16([unit as u16, low as u16])
+                            .next()
+                            .and_then(|c| c.ok())
+                    }
+                    u => char::from_u32(u),
+                }
+                .unwrap_or('\u{FFFD}');
                 // left, top, right, bottom in page space
                 let mut r = [0f32; 4];
                 (a.FPDFText_GetLooseCharBox)(t, n, &mut r);
@@ -448,7 +466,12 @@ impl PageText {
                     }
                     let a = self.chars[*k].1;
                     match areas.last_mut() {
-                        Some(l) if (l.y - a.y).abs() < l.h * 0.6 && a.x >= l.x - 1.0 => *l = union(l, &a),
+                        // Text from right to left continues on the other side.
+                        Some(l)
+                            if (l.y - a.y).abs() < l.h * 0.6 && (a.x >= l.x - 1.0 || (l.x - a.right()).abs() < l.h) =>
+                        {
+                            *l = union(l, &a)
+                        }
                         _ => areas.push(a),
                     }
                 }
