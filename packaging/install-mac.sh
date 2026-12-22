@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs QuireHut, or updates it, on a Mac:
-#   curl -fsSL https://raw.githubusercontent.com/golam-sorwar/FolioFern-Studio/main/packaging/install-mac.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/golam-sorwar/QuireHut/main/packaging/install-mac.sh | bash
 # A browser marks its downloads, and macOS then refuses applications that are not registered with Apple.
 # A file fetched by this command carries no such mark. Instead, it is compared with the published checksum.
 # Settings, history and unsaved work stand elsewhere and are not touched.
@@ -8,11 +8,11 @@ set -euo pipefail
 
 main() {
   [ "$(uname)" = Darwin ] || { echo "This is for Macs. See the install guide for other systems." >&2; exit 1; }
-  local from="${QUIREHUT_FROM:-https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download}"
+  local from="${QUIREHUT_FROM:-https://github.com/golam-sorwar/QuireHut/releases/latest/download}"
   local to="${QUIREHUT_TO:-/Applications}" kind=intel
   # A terminal running under Rosetta calls itself Intel, so the processor is asked.
   [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] && kind=apple-silicon
-  local file="FolioFern-Studio-macos-$kind.dmg"
+  local file="QuireHut-macos-$kind.dmg"
   [ -w "$to" ] || { to="$HOME/Applications"; mkdir -p "$to"; }
   if pgrep -xq foliofern-studio; then
     echo "QuireHut is open. Save your work, close it and run this again." >&2

@@ -21,7 +21,7 @@ for (const [dir, end] of Object.entries(kinds)) {
   }
   if (!files.length) continue;
   if (files.length > 1) throw new Error(`More than one installer in ${dir}: ${files.join(', ')}`);
-  copyFileSync(join(bundle, dir, files[0]), join(root, 'installers', `FolioFern-Studio-${name}${end}`));
+  copyFileSync(join(bundle, dir, files[0]), join(root, 'installers', `QuireHut-${name}${end}`));
   console.log(files[0]);
   if (dir === 'appimage') appImage = true;
   found++;
@@ -30,10 +30,10 @@ if (!found) throw new Error('No installer was built.');
 
 // Ship a self-contained setup folder alongside the portable Linux download.
 if (name === 'linux-x64' && appImage) {
-  const base = `FolioFern-Studio-${name}`;
+  const base = `QuireHut-${name}`;
   execFileSync('tar', [
     '-czf', `installers/${base}-setup.tar.gz`,
-    '--transform=s|.*/|FolioFern-Setup/|',
+    '--transform=s|.*/|QuireHut-Setup/|',
     `--transform=s|${base}.AppImage|FolioFern-Studio.AppImage|`,
     `installers/${base}.AppImage`,
     'packaging/install.py',

@@ -12,13 +12,13 @@ import { fileURLToPath } from 'node:url';
 if (!process.env.CI) throw new Error('This installs software. Set CI=1 to run it on a machine you can throw away.');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const [name] = process.argv.slice(2);
-const file = (end) => join(root, 'installers', `FolioFern-Studio-${name}${end}`);
+const file = (end) => join(root, 'installers', `QuireHut-${name}${end}`);
 const run = (f, a, o = {}) => execFileSync(f, a, { stdio: 'inherit', ...o });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const { platform } = process;
 
 // A person who updates has an earlier version, with settings, a recipe and a list of files. All of it must survive.
-const former = 'https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0';
+const former = 'https://github.com/golam-sorwar/QuireHut/releases/download/v0.2.0';
 const earlier = mkdtempSync(join(tmpdir(), 'ff-old-'));
 const old = async (end) => {
   const n = `FolioFern-Studio-${name}${end}`;
@@ -65,7 +65,7 @@ if (platform === 'linux') {
   // The command from the README, fed with the image that was just built.
   const served = mkdtempSync(join(tmpdir(), 'ff-serve-'));
   const data = readFileSync(file('.dmg'));
-  const n = `FolioFern-Studio-${name}.dmg`;
+  const n = `QuireHut-${name}.dmg`;
   writeFileSync(join(served, n), data);
   writeFileSync(join(served, 'SHA256SUMS.txt'), `${'0'.repeat(64)}  ${n}\n`);
   const install = () =>

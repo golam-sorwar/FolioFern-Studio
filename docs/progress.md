@@ -4,7 +4,7 @@ Last updated 22 December 2026. Every requirement is listed in [coverage.md](cove
 
 ## Where things stand
 
-The [0.2.0 installers](https://github.com/golam-sorwar/FolioFern-Studio/releases/tag/v0.2.0) predate the QuireHut branding. The installation checks below apply to those packages. See [unreleased changes](../CHANGELOG.md#unreleased--quirehut) for the current branch.
+The [0.2.0 installers](https://github.com/golam-sorwar/QuireHut/releases/tag/v0.2.0) predate the QuireHut branding. The installation checks below apply to those packages. See [unreleased changes](../CHANGELOG.md#unreleased--quirehut) for the current branch.
 
 Compared with 0.1.0, version 0.2.0 adds paragraph editing in place, 128 recognition languages, forms and redaction review, table and slide conversion, scanning on Linux, translation, exact size limits and upload preparation. The [changelog](../CHANGELOG.md) has the list.
 

@@ -78,8 +78,8 @@ jobs:
       - name: Test the Linux setup wizard
         if: runner.os == 'Linux'
         run: |
-          tar xzf installers/FolioFern-Studio-linux-x64-setup.tar.gz -C "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP/FolioFern-Setup"
+          tar xzf installers/QuireHut-linux-x64-setup.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/QuireHut-Setup"
           xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/scripts/test-linux-setup.py"
       - name: Install it and try it
         run: node scripts/try-package.mjs ${{ matrix.name }}
