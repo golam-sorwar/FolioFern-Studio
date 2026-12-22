@@ -45,6 +45,14 @@ const helpers = (app) => {
   };
 };
 
+async function until(test, what) {
+  for (let i = 0; i < 60; i++) {
+    if (await test()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`never happened: ${what}`);
+}
+
 const flows = {
   async images({ page, answer, shot, fx, view }) {
     const before = digest(join(fx, 'hills.jpg'));
@@ -109,12 +117,32 @@ const flows = {
     await answer('survey.pdf');
     await page.getByRole('button', { name: 'Open files' }).click();
     await page.locator('.pages canvas').first().waitFor();
+    // The tiles of the first page as one text, whatever order they were drawn in.
+    const pixels = `[...document.querySelector('.pages canvas').parentElement.querySelectorAll('canvas')]
+      .map((c) => c.style.cssText + c.toDataURL()).sort().join()`;
+    await page.waitForTimeout(400);
+    const seen = await page.evaluate(pixels);
     await mode('Edit original');
+    // A double-click on text starts typing at that place, and nothing on the page moves.
+    await page.getByRole('button', { name: /^Text: Fern cover/ }).dblclick();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.waitFor();
+    await page.locator('.edit .caret').waitFor();
+    await page.waitForTimeout(400);
+    assert.ok((await page.evaluate(pixels)) === seen, 'the page looks the same while a paragraph is open');
+    await page.keyboard.type('x');
+    await until(async () => (await page.evaluate(pixels)) !== seen, 'typing shows on the page');
+    await page.keyboard.press('Control+z');
+    await until(async () => (await page.evaluate(pixels)) === seen, 'undoing brings the exact page back');
+    await page.keyboard.press('Escape');
+    await typing.waitFor({ state: 'detached' });
+
+    await radio('Type');
+    await page.getByRole('switch', { name: 'Make room below' }).click();
     const para = page.getByRole('button', { name: /^Edit paragraph: Fern cover/ });
     const low = page.getByRole('button', { name: /^Edit paragraph: Contact the survey/ });
     const before = await low.boundingBox();
     await para.click();
-    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
     await typing.press('End');
     await typing.press('Control+End');
     await page.keyboard.type(' Volunteers from three villages have offered to help with the work, and tools are ready.');
@@ -130,12 +158,13 @@ const flows = {
     const after = await low.boundingBox();
     assert.ok(after.y > before.y + 10, 'the text below makes room');
     await now.click();
+    await typing.press('Control+Home');
     assert.equal(await panel.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed'), 'true');
     await typing.press('Escape');
     await typing.waitFor({ state: 'detached' });
     await shot('edit-done');
 
-    await radio('Arrange');
+    await radio('Select');
     const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
     const was = await pic.boundingBox();
     await page.mouse.move(was.x + was.width / 2, was.y + was.height / 2);
@@ -398,7 +427,7 @@ await Promise.all(
   [0, 1].map(async () => {
     while (next < list.length) {
       const i = next++;
-      await one(list[i], 4820 + i);
+      await one(list[i], (Number(process.env.FF_PORT) || 4820) + i);
     }
   }),
 );
