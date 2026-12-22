@@ -156,6 +156,8 @@ pub enum Command {
     RevealOutput {
         handle: String,
     },
+    /// Opens the author's website in the default browser. There is deliberately no address to pass.
+    OpenWebsite,
     /// Makes a result available as an input, for comparison or further work.
     UseOutput {
         handle: String,

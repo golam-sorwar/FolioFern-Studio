@@ -13,6 +13,7 @@ struct Fake {
     files: Mutex<Vec<PathBuf>>,
     folder: Mutex<Option<PathBuf>>,
     save: Mutex<Option<PathBuf>>,
+    visits: Mutex<usize>,
     events: Mutex<Option<mpsc::Sender<Event>>>,
 }
 impl Shell for Fake {
@@ -29,6 +30,10 @@ impl Shell for Fake {
         Ok(())
     }
     fn reveal(&self, _: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn open_website(&self) -> std::io::Result<()> {
+        *self.visits.lock().unwrap() += 1;
         Ok(())
     }
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> {
@@ -900,4 +905,27 @@ fn form_data_and_copies() {
         let t = std::fs::read_to_string(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
         assert!(t.contains("Ñandú") && !t.to_lowercase().contains("foliofern"), "{t}");
     }
+}
+
+/// The page can ask for the website, but never say which one, and nothing else asks for it.
+#[test]
+fn only_a_direct_request_opens_the_website() {
+    let a = app();
+    let f = a.file("a.md", b"# Title\n\nWords");
+    let id = a
+        .call(json!({"do":"start","request":{"schema":1,"inputs":[f],"steps":[{"op":"markup-to-pdf","width":300,"height":300,"margin":20}]}}))
+        .unwrap();
+    let s = a.wait(id.as_str().unwrap());
+    let h = &s.items[0].outputs[0].handle;
+    a.call(json!({"do":"saveDrafts","handles":[h],"grant":a.folder()}))
+        .unwrap();
+    assert_eq!(*a.shell.visits.lock().unwrap(), 0);
+    a.call(json!({"do":"openWebsite"})).unwrap();
+    assert_eq!(*a.shell.visits.lock().unwrap(), 1);
+    assert_eq!(WEBSITE, "https://golamsorwar.com/");
+    let other = json!({"do":"openUrl","url":"https://example.com/"});
+    assert!(serde_json::from_value::<ff_broker::Command>(other).is_err());
+    let saved = std::fs::read(a.path("out/a.pdf")).unwrap();
+    let text = String::from_utf8_lossy(&saved).to_lowercase();
+    assert!(!text.contains("sorwar") && !text.contains("golam"));
 }

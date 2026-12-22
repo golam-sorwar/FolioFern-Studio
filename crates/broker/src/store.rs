@@ -1043,6 +1043,10 @@ impl Broker {
                 self.shell.reveal(&o.path)?;
                 done()
             }
+            Command::OpenWebsite => {
+                self.shell.open_website()?;
+                done()
+            }
             Command::UseOutput { handle, keep } => {
                 let mut o = self
                     .queue

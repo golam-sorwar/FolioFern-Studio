@@ -331,6 +331,102 @@ const flows = {
     await shot('compare');
   },
 
+  /** The sidebar credit opens one fixed page, once for each deliberate activation, and stays out of results. */
+  async credit({ page, log, tool, choose, press, saveAs, shot, post }) {
+    const visits = async () => (await log()).filter((l) => l.startsWith('visit ')),
+      link = page.getByRole('link', { name: '© Golam Sorwar', exact: true });
+    const contrast = () =>
+      link.evaluate((e) => {
+        const light = (c) => {
+          const [r, g, b] = c.match(/[\d.]+/g).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const [a, b] = [getComputedStyle(e).color, getComputedStyle(e.closest('nav')).backgroundColor].map(light).sort((x, y) => y - x);
+        return (a + 0.05) / (b + 0.05);
+      });
+    await link.waitFor();
+    assert.equal(await link.innerText(), '© Golam Sorwar');
+    assert.equal(await link.getAttribute('href'), 'https://golamsorwar.com/');
+    assert.equal(await page.locator('nav.side footer').innerText(), '© Golam Sorwar', 'nothing else in the footer');
+    const below = async () => {
+      const lowest = await page.locator('nav.side ul').last().boundingBox();
+      return (await link.boundingBox()).y >= lowest.y + lowest.height;
+    };
+    assert.ok(await below(), 'below Settings and Collapse');
+    await link.hover();
+    await shot('credit-light');
+    await tool('Merge');
+    await choose('survey.pdf', 'hills.jpg');
+    await press('Merge');
+    const made = readFileSync(await saveAs('merged.pdf'), 'latin1');
+    assert.ok(!/golam|sorwar/i.test(made), 'the credit is in a result');
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    assert.deepEqual(await visits(), [], 'nothing opens at start, on hover, on saving or on changing tabs');
+
+    await link.click();
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 1);
+    await link.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    assert.deepEqual(await visits(), Array(2).fill('visit https://golamsorwar.com/'));
+    await link.click({ button: 'middle' });
+    await link.click({ button: 'right' });
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 2, 'other mouse buttons do nothing');
+    assert.equal(page.context().pages().length, 1, 'no page opens inside the application');
+
+    await page.getByRole('button', { name: 'Collapse the sidebar' }).click();
+    assert.equal(await link.innerText(), '©');
+    assert.equal(await link.getAttribute('title'), '© Golam Sorwar');
+    await link.press('Enter');
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 3);
+    await shot('credit-collapsed');
+    await page.getByRole('button', { name: 'Expand the sidebar' }).click();
+    assert.equal(await link.innerText(), '© Golam Sorwar');
+
+    // 200% zoom of the smallest window leaves half its size in each direction.
+    for (const [width, height] of [
+      [1024, 640],
+      [640, 400],
+      [512, 320],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.locator('.credit.compact').waitFor();
+      assert.equal(await link.innerText(), '©');
+      for (const it of [link, page.getByRole('button', { name: 'Settings', exact: true })]) {
+        const b = await it.boundingBox();
+        assert.ok(b.y >= 0 && b.y + b.height <= height, `out of reach at ${width} × ${height}`);
+      }
+      assert.ok(await below());
+      await page.getByRole('button', { name: 'Batch', exact: true }).focus();
+      const b = await page.getByRole('button', { name: 'Batch', exact: true }).boundingBox();
+      assert.ok(b.y + b.height <= height, 'the places scroll into view');
+      await shot(`credit-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.credit:not(.compact)').waitFor();
+    assert.ok((await contrast()) >= 4.5);
+    const now = await post('/call', { do: 'settings' });
+    await post('/call', { do: 'setSettings', settings: { ...now, theme: 'dark' } });
+    await page.waitForTimeout(300);
+    assert.ok((await contrast()) >= 4.5);
+    await shot('credit-dark');
+
+    // Without a browser the address can be copied.
+    await page.route('**/call', (r) =>
+      r.request().postData()?.includes('openWebsite')
+        ? r.fulfill({ status: 400, json: { code: 'io', detail: 'not found' } })
+        : r.continue(),
+    );
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await link.click();
+    await page.getByRole('button', { name: 'Copy link' }).click();
+    await page.getByText('Link copied').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'https://golamsorwar.com/');
+  },
+
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
   async access({ page, shot }) {
     await page.setViewportSize({ width: 1024, height: 640 });
@@ -398,7 +494,7 @@ await Promise.all(
   [0, 1].map(async () => {
     while (next < list.length) {
       const i = next++;
-      await one(list[i], 4820 + i);
+      await one(list[i], (Number(process.env.FF_PORT) || 4820) + i);
     }
   }),
 );

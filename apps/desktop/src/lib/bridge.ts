@@ -51,6 +51,7 @@ interface Results {
   saveDrafts: Saved[];
   openOutput: null;
   revealOutput: null;
+  openWebsite: null;
   useOutput: OpenedFile;
   settings: Settings;
   setSettings: null;

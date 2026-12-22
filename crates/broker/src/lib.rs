@@ -13,6 +13,9 @@ pub use store::Broker;
 
 use std::path::{Path, PathBuf};
 
+/// The only address the application can open, and only when the person activates the credit in the sidebar.
+pub const WEBSITE: &str = "https://golamsorwar.com/";
+
 /// What the surrounding application provides: native dialogs and the desktop.
 pub trait Shell: Send + Sync {
     fn pick_files(&self, many: bool, extensions: &[&str]) -> Vec<PathBuf>;
@@ -21,6 +24,8 @@ pub trait Shell: Send + Sync {
     fn pick_save(&self, name: &str) -> Option<PathBuf>;
     fn open(&self, path: &Path) -> std::io::Result<()>;
     fn reveal(&self, path: &Path) -> std::io::Result<()>;
+    /// Opens [`WEBSITE`] in the default browser. It takes no address, so no other one can be asked for.
+    fn open_website(&self) -> std::io::Result<()>;
     /// RGBA pixels of a picture on the clipboard.
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)>;
     fn emit(&self, event: Event);
