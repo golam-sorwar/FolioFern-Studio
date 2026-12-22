@@ -6,7 +6,7 @@ Every requirement of the brief, checked on 22 December 2026 against the tests in
 - **Partial:** useful and tested, with the named gap.
 - **Not built:** missing, with the reason.
 
-**No entry is verified on macOS or Windows**, so none meets the brief's final acceptance yet. All operations are defined in `crates/core/src/ops.rs` and run by `crates/worker/src/pipeline.rs`. The engine for each area is listed in [architecture.md](architecture.md).
+**Only installing, opening and a few conversions are checked on macOS and Windows**, so no entry meets the brief's final acceptance yet. All operations are defined in `crates/core/src/ops.rs` and run by `crates/worker/src/pipeline.rs`. The engine for each area is listed in [architecture.md](architecture.md).
 
 ## The original 85 entries
 
@@ -136,7 +136,7 @@ Every requirement of the brief, checked on 22 December 2026 against the tests in
 
 | Test | Status on Linux | Evidence and gaps |
 | --- | --- | --- |
-| T01 Offline installation | Partial | Linux package started without developer tools in the path. No clean machine, macOS or Windows |
+| T01 Offline installation | Partial | Every installer was installed and tried on a fresh build server, which also has developer tools. Not tried on an ordinary offline computer |
 | T02 File integrity | Partial | Changed input, collisions, partial files, lost worker. Not tested: full disk, power loss, missing drive |
 | T03 Attribution | Done | every_pdf_tool_runs, neutral() in the PDF and image tests |
 | T04 Page geometry | Done | page_operations…, unusual_boxes_and_user_unit |

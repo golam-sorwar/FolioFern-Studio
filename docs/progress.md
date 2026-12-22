@@ -4,20 +4,32 @@ Last updated 22 December 2026. Every requirement is listed in [coverage.md](cove
 
 ## Where things stand
 
-| Milestone | State on Linux | macOS and Windows |
-| --- | --- | --- |
-| M0 Feasibility | Done | Files, saving and queue code type-checks; nothing has run |
-| M1 First usable application | Done | Not run |
-| M2 PDF essentials | Working, with gaps in P01, P04–P10 | Not run |
-| M3 Full editor | Working, with gaps in E01–E04, P11, P12, S01, S02 | Not run |
-| M4 Conversion and scanning | Working; no scanner devices | Not run |
-| M5 Pictures and workflows | Working; no curves, brush or model upscaling | Not run |
-| M6 Local intelligence | Quoted key sentences only | Not run |
-| M7 Release readiness | Linux package and documents | Not started |
+Version 0.1.0 is published with installers for [every system](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest).
+
+| Milestone | State on Linux |
+| --- | --- |
+| M0 Feasibility | Done |
+| M1 First usable application | Done |
+| M2 PDF essentials | Working, with gaps in P01, P04–P10 |
+| M3 Full editor | Working, with gaps in E01–E04, P11, P12, S01, S02 |
+| M4 Conversion and scanning | Working; no scanner devices |
+| M5 Pictures and workflows | Working; no curves, brush or model upscaling |
+| M6 Local intelligence | Quoted key sentences only |
+| M7 Release readiness | Published, unsigned |
+
+What was tried with the published 0.1.0 installers, on 22 December 2026:
+
+| System | Installed, inspected and compressed a PDF, converted a picture | Opened a PDF and stayed open | Used by hand |
+| --- | --- | --- | --- |
+| Ubuntu 24.04 (.deb) | Yes | Yes, and the window was looked at | No |
+| Linux AppImage | Not tried | Yes | No |
+| Windows Server 2022 | Yes | Yes | No |
+| macOS 15, Apple silicon | Yes | Yes | No |
+| macOS 15, Intel | Yes | Yes | No |
 
 Screenshots are in [screenshots](screenshots).
 
-**This is not a release candidate.** The brief requires evidence on both target systems.
+**The brief asks for more evidence on macOS and Windows** than these automatic checks: the T01 to T14 checks by hand, screen readers and printing.
 
 ## Checks
 
@@ -38,8 +50,8 @@ The engine and the interface were each reviewed for defects and security. The de
 
 ## Next steps, in order
 
-1. Push to a private repository and let the CI workflow run on macOS and Windows. Fix what it finds.
-2. Start the packaged application on both systems and repeat the T01 to T14 checks by hand, including screen readers and printing.
+1. Repeat the T01 to T14 checks by hand on macOS and Windows, including screen readers and printing.
+2. Buy certificates and sign the installers, so the warnings at the first start disappear.
 3. Close Windows network isolation for workers with an AppContainer.
 4. Choose a language model and licence for translation and summaries (C03).
 5. Work through the "Still missing" column in the coverage page.

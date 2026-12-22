@@ -36,8 +36,8 @@
 
 ## Not verified
 
-- **macOS and Windows:** the code for files, saving and the queue type-checks for both, but nothing has run there.
-- **Installers:** only the Linux package has been built and started. Nothing is signed or notarised.
+- **macOS and Windows:** every installer was installed, converted files and opened a PDF in an automatic check. Nobody has used the application there by hand.
+- **Installers** are not signed or notarised, so both systems ask for confirmation at the first start.
 - **Screen readers:** names, roles and keyboard order are tested automatically. VoiceOver and NVDA have not been used.
 - **Printing** on a real printer.
 - **Memory at rest** is 211 MiB on Linux, slightly above the 200 MiB target.
