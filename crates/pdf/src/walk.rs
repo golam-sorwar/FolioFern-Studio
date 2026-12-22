@@ -286,7 +286,7 @@ pub fn lines(c: &Contents) -> Vec<Line> {
             let em = f.size.abs() * f.stretch.abs();
             let last = l.glyphs.last()?;
             let gap = along - (last.x + last.advance);
-            (off < em * unit * 0.05 && gap > -0.3 * em && gap < 1.2 * em).then_some((along, gap, em, l))
+            (off < em * unit * 0.05 && gap > -0.3 * em && gap < 0.5 * em).then_some((along, gap, em, l))
         });
         match joined {
             Some((along, gap, em, l)) => {
