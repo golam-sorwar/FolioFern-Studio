@@ -48,7 +48,10 @@ jobs:
       - name: Windows checkers
         if: runner.os == 'Windows'
         run: |
-          choco install -y nasm qpdf poppler openssl libreoffice-fresh tesseract
+          choco install -y nasm qpdf poppler openssl tesseract
+          # Each of these packages stops working for a while when its download is replaced.
+          choco install -y libreoffice-still || choco install -y libreoffice-fresh
+          echo "C:\Program Files\Tesseract-OCR" >> "$GITHUB_PATH"
           echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - name: Python packages the tests use
         run: python3 -m pip install --break-system-packages python-docx python-pptx openpyxl pillow numpy
