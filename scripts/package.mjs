@@ -38,6 +38,8 @@ const resources = {
   [`${top}THIRD_PARTY_NOTICES.md`]: 'THIRD_PARTY_NOTICES.md',
   [`${top}NOTICE`]: 'NOTICE',
   [`${top}LICENSE`]: 'LICENSE',
+  [`${top}assets/fonts/LICENSE-Liberation.txt`]: 'licences/Liberation.txt',
+  [`${top}assets/fonts/LICENSE-Noto.txt`]: 'licences/Noto.txt',
   [`${top}vendor/pdfium/LICENSE`]: 'engines/LICENSE-pdfium',
   [`${top}vendor/models/u2netp.onnx`]: 'engines/u2netp.onnx',
 };

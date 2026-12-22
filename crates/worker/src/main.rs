@@ -93,6 +93,10 @@ fn job() {
         Err(e) => Report::Failed(e),
     });
     let _ = stdout().flush();
+    // An engine that ran out of time can leave a helper of its own behind. The answer is already sent.
+    if external {
+        stop_group()
+    }
 }
 
 /// Ends this process together with any engine it started.
