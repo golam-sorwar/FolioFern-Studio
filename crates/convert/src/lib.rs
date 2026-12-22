@@ -1,4 +1,5 @@
 //! Conversion between documents, text, spreadsheets, slides and pictures.
+pub mod builtin;
 pub mod components;
 pub mod digest;
 pub mod engines;
