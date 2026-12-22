@@ -3,8 +3,9 @@
 // Meant for build servers. It changes the computer it runs on.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,16 +17,68 @@ const run = (f, a, o = {}) => execFileSync(f, a, { stdio: 'inherit', ...o });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const { platform } = process;
 
+// A person who updates has an earlier version, with settings, a recipe and a list of files. All of it must survive.
+const former = 'https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0';
+const earlier = mkdtempSync(join(tmpdir(), 'ff-old-'));
+const old = async (end) => {
+  const n = `FolioFern-Studio-${name}${end}`;
+  const get = async (f) => {
+    for (let i = 1; ; i++) {
+      const a = await fetch(`${former}/${f}`).catch((e) => ({ ok: false, status: e.message }));
+      if (a.ok) return Buffer.from(await a.arrayBuffer());
+      if (i === 4) throw new Error(`${f}: ${a.status}`);
+      await wait(5000 * i);
+    }
+  };
+  const [data, sums] = [await get(n), String(await get('SHA256SUMS.txt'))];
+  assert.ok(sums.includes(`${createHash('sha256').update(data).digest('hex')}  ${n}`), `${n} is not the published file`);
+  writeFileSync(join(earlier, n), data);
+  return join(earlier, n);
+};
+const image = (f, app) => {
+  const at = mkdtempSync(join(tmpdir(), 'ff-dmg-'));
+  // An image that shows a licence asks for agreement first.
+  run('hdiutil', ['attach', f, '-nobrowse', '-mountpoint', at], { input: 'Y\n', stdio: ['pipe', 'inherit', 'inherit'] });
+  run('cp', ['-R', join(at, app), '/Applications/']);
+  run('hdiutil', ['detach', at]);
+};
+const base = { linux: join(homedir(), '.config'), darwin: join(homedir(), 'Library/Application Support'), win32: process.env.APPDATA }[platform];
+const config = join(base, 'studio.foliofern.desktop');
+const kept = { theme: 'dark', keepRecents: true, author: 'Reviewer' };
+const listed = join(root, 'crates/pdf/tests/made/writer.pdf');
+const windows = platform === 'win32' && join(process.env.LOCALAPPDATA, 'FolioFern Studio');
+if (platform === 'linux') run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', await old('.deb')]);
+else if (platform === 'darwin') image(await old('.dmg'), 'FolioFern Studio.app');
+else {
+  run(await old('-setup.exe'), ['/S']);
+  assert.ok(existsSync(join(windows, 'foliofern-studio.exe')), 'the earlier version was not installed');
+}
+mkdirSync(config, { recursive: true });
+writeFileSync(join(config, 'settings.json'), JSON.stringify(kept));
+writeFileSync(join(config, 'recents.json'), JSON.stringify([listed]));
+
 let dir;
 if (platform === 'linux') {
   run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', file('.deb')]);
   dir = '/usr/bin';
 } else if (platform === 'darwin') {
-  const at = mkdtempSync(join(tmpdir(), 'ff-dmg-'));
-  // An image that shows a licence asks for agreement first.
-  run('hdiutil', ['attach', file('.dmg'), '-nobrowse', '-mountpoint', at], { input: 'Y\n', stdio: ['pipe', 'inherit', 'inherit'] });
-  run('cp', ['-R', join(at, 'QuireHut.app'), '/Applications/']);
-  run('hdiutil', ['detach', at]);
+  // The command from the README, fed with the image that was just built.
+  const served = mkdtempSync(join(tmpdir(), 'ff-serve-'));
+  const data = readFileSync(file('.dmg'));
+  const n = `FolioFern-Studio-${name}.dmg`;
+  writeFileSync(join(served, n), data);
+  writeFileSync(join(served, 'SHA256SUMS.txt'), `${'0'.repeat(64)}  ${n}\n`);
+  const install = () =>
+    run('bash', [join(root, 'packaging/install-mac.sh')], { env: { ...process.env, QUIREHUT_FROM: `file://${served}`, QUIREHUT_QUIET: '1' } });
+  assert.throws(install, 'a changed download was accepted');
+  assert.ok(!existsSync('/Applications/QuireHut.app') && existsSync('/Applications/FolioFern Studio.app'));
+  writeFileSync(join(served, 'SHA256SUMS.txt'), `${createHash('sha256').update(data).digest('hex')}  ${n}\n`);
+  install();
+  // Once more, as an update, and once by hand as most people do it.
+  install();
+  assert.ok(!existsSync('/Applications/FolioFern Studio.app'), 'the earlier version is still there');
+  run('rm', ['-rf', '/Applications/QuireHut.app']);
+  image(file('.dmg'), 'QuireHut.app');
   run('codesign', ['--verify', '--deep', '--strict', '/Applications/QuireHut.app']);
   if (process.env.FF_NOTARISED) {
     // The same question a Mac asks before it opens a download.
@@ -38,6 +91,7 @@ if (platform === 'linux') {
   dir = join(process.env.LOCALAPPDATA, 'QuireHut');
   for (let i = 0; i < 60 && !existsSync(join(dir, 'foliofern.exe')); i++) await wait(1000);
 }
+if (windows) assert.ok(!existsSync(join(windows, 'foliofern-studio.exe')), 'the earlier version is still there');
 console.log(readdirSync(dir).filter((f) => /folio/i.test(f)));
 const exe = platform === 'win32' ? '.exe' : '';
 const cli = join(dir, `foliofern${exe}`);
@@ -97,5 +151,10 @@ try {
   console.log(`No picture of the screen: ${e.message}`);
 }
 close(child);
-console.log('Installed, converted, opened and stayed open.');
+await wait(2000);
+for (const [k, v] of Object.entries(kept))
+  assert.deepEqual(JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))[k], v, `the update lost the setting ${k}`);
+const seen = JSON.parse(readFileSync(join(config, 'history.json'), 'utf8')).map((e) => e.path);
+assert.ok(seen.includes(page) && seen.includes(listed), `the update lost the history: ${seen}`);
+console.log('Updated from 0.2.0 with its settings and history, converted, opened and stayed open.');
 process.exit(0);

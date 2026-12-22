@@ -1,6 +1,6 @@
 # Signing the installers
 
-Without a signature, macOS says *Apple could not verify…* and Windows says *Windows protected your PC*. Nothing in the application can switch these messages off. Only a certificate can, and only the owner of the project can get one.
+Without a signature, macOS says *Apple could not verify…* and Windows says *Windows protected your PC*. Nothing in the application can switch these messages off. Only a certificate can, and only the owner of the project can get one. The system stops the application before any of its own code runs, so it can't show a question of its own first. Until then, `packaging/install-mac.sh` installs it on a Mac without the message.
 
 ## macOS
 

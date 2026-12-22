@@ -843,6 +843,45 @@ fn the_history_can_be_seen_opened_and_cleared() {
     assert!(list().is_empty() && !a.path("config/history.json").exists());
 }
 
+/// The files are as version 0.2.0 wrote them, when the application still had another name.
+#[test]
+fn an_update_keeps_settings_recipes_and_the_list_of_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = dir.path().join("config");
+    std::fs::create_dir_all(c.join("recipes")).unwrap();
+    let f = dir.path().join("old.pdf");
+    std::fs::write(&f, b"%PDF-1.4").unwrap();
+    std::fs::write(
+        c.join("settings.json"),
+        r#"{"theme":"dark","motion":"system","units":"in","keepRecents":true,"favourites":["merge"],"author":"Reviewer"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        c.join("recents.json"),
+        json!([f, dir.path().join("gone.pdf")]).to_string(),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let b = start(Arc::default(), dir.path());
+        let ask = |v: Value| match b.run(serde_json::from_value(v).unwrap()).unwrap() {
+            Reply::Json(v) => v,
+            Reply::Pixels(_) => panic!(),
+        };
+        let s = ask(json!({"do":"settings"}));
+        assert_eq!((s["theme"].as_str(), s["units"].as_str()), (Some("dark"), Some("in")));
+        assert_eq!(
+            (&s["favourites"], &s["author"]),
+            (&json!(["merge"]), &json!("Reviewer"))
+        );
+        let h = ask(json!({"do":"history"}));
+        assert_eq!(
+            (h[0]["name"].as_str(), h[1]["name"].as_str()),
+            (Some("old.pdf"), Some("gone.pdf"))
+        );
+        assert!(h[0]["file"].is_object() && h[1]["file"].is_null());
+    }
+}
+
 /// T04 signatures and T11 archive copies through the whole application.
 #[test]
 fn sign_check_and_archive() {

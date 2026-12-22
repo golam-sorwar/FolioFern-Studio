@@ -106,6 +106,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "installer.nsh",
         "headerImage": "artwork/header.bmp",
         "sidebarImage": "artwork/sidebar.bmp",
         "installerIcon": "icons/icon.ico"
@@ -116,8 +117,14 @@
     },
     "linux": {
       "deb": {
-        "recommends": [
-          "libreoffice-core"
+        "provides": [
+          "folio-fern-studio"
+        ],
+        "conflicts": [
+          "folio-fern-studio"
+        ],
+        "replaces": [
+          "folio-fern-studio"
         ]
       }
     },

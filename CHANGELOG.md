@@ -3,6 +3,8 @@
 ## 0.3.0 · QuireHut
 
 - Renamed FolioFern Studio to QuireHut across the desktop interface and installer artwork. The settings identifier and `foliofern` command stay the same.
+- Installing it replaces FolioFern Studio and keeps settings, history, recipes and unsaved work
+- One line in the Mac's Terminal installs or updates it without a visit to System Settings
 - Updated the [screenshots](docs/screenshots) to show the current interface in both themes and at 1024 × 640.
 - Bank statements become one Excel sheet with a row for every entry. Days without a year, two-digit years, CR and DR marks and wrapped descriptions are understood, and the printed balances are used to check every amount
 - History: the files you opened and saved, by day, to open again, show in their folder, remove or clear
