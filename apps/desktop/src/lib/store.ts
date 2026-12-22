@@ -7,7 +7,7 @@ import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
 import type { Unsaved } from '@/bindings/Unsaved';
 import type { Settings } from '@/bindings/Settings';
-import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
+import { computed, reactive, ref, shallowReactive, shallowRef, watchEffect } from 'vue';
 import { asError, call, listen, windowDo } from './bridge';
 import { explain, note } from './format';
 import { remembered } from './languages';
@@ -318,6 +318,9 @@ function takeIn() {
   fresh.clear();
 }
 
+/** The view that waits for pages from a scanner. */
+export const scanned = shallowRef<((file: OpenedFile, blank: boolean) => void) | null>(null);
+
 export async function start(): Promise<void> {
   const listening = listen((e) => {
     if (e.type === 'job') {
@@ -333,7 +336,8 @@ export async function start(): Promise<void> {
     } else if (e.type === 'opened') {
       if (dropped.value) dropped.value(e.data);
       else void openFiles(e.data);
-    } else Object.assign(settings, e.data);
+    } else if (e.type === 'scanned') scanned.value?.(e.data.file, e.data.blank);
+    else Object.assign(settings, e.data);
   }, leave);
   try {
     Object.assign(settings, await call('settings'));

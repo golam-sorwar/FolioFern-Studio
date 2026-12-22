@@ -1,5 +1,7 @@
-//! `folio-worker view` serves the viewer; `folio-worker job` runs one task and exits.
-use ff_core::{protocol::*, FfError, Operation};
+//! `folio-worker view` serves the viewer; `folio-worker job` runs one task and exits, and
+//! `folio-worker scan` talks to a scanner once.
+use ff_convert::scanner;
+use ff_core::{protocol::*, FfError, Operation, ScanAnswer, ScanAsk};
 use ff_worker::{pipeline, sandbox, view::Viewer};
 use std::io::{stdin, stdout, Read, Write};
 
@@ -12,6 +14,10 @@ fn main() {
             view()
         }
         Some("job") => job(),
+        Some("scan") => {
+            sandbox::enter_for_devices();
+            scan()
+        }
         _ => {
             eprintln!("This helper is started by the application.");
             std::process::exit(2)
@@ -45,6 +51,36 @@ fn view() {
     }
 }
 
+fn scan() {
+    let Ok((ask, _)) = receive::<ScanAsk>(&mut stdin().lock()) else {
+        return;
+    };
+    std::thread::spawn(|| {
+        let _ = stdin().lock().read(&mut [0u8; 1]);
+        stop_group()
+    });
+    let mut out = stdout();
+    let mut say = |a: &ScanAnswer| send(&mut out, a, &[]).map_err(|_| FfError::Cancelled);
+    let answer = guarded(|| {
+        let here = std::env::current_dir()?;
+        Ok(match &ask {
+            ScanAsk::List => ScanAnswer::List(scanner::scanners(&here)?),
+            ask => {
+                let sane = scanner::Sane::find().ok_or(FfError::PackMissing { pack: "scanner".into() })?;
+                match ask {
+                    ScanAsk::Abilities(d) => ScanAnswer::Abilities(sane.abilities(&here, d)?),
+                    ScanAsk::Scan(o) => {
+                        sane.scan(&here, o, &mut |p| say(&ScanAnswer::Page(p)))?;
+                        ScanAnswer::Done(None)
+                    }
+                    ScanAsk::List => ScanAnswer::Done(None),
+                }
+            }
+        })
+    });
+    let _ = say(&answer.unwrap_or_else(|e| ScanAnswer::Done(Some(e))));
+}
+
 fn job() {
     let Ok((work, _)) = receive::<Work>(&mut stdin().lock()) else {
         return;
@@ -54,7 +90,7 @@ fn job() {
         matches!(
             s,
             Operation::Media { .. }
-                | Operation::OfficeToPdf {}
+                | Operation::OfficeToPdf { .. }
                 | Operation::MarkupToPdf { .. }
                 | Operation::Ocr { .. }
                 | Operation::OcrData { .. }

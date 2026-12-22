@@ -2,18 +2,23 @@ import { mediaTool } from './media';
 /** Every tool in the catalogue. Form tools describe their settings and the operations they build. */
 import type { Anchor } from '@/bindings/Anchor';
 import type { CommentFormat } from '@/bindings/CommentFormat';
+import type { DateOrder } from '@/bindings/DateOrder';
+import type { DecimalMark } from '@/bindings/DecimalMark';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Kind } from '@/bindings/Kind';
 import type { OcrFormat } from '@/bindings/OcrFormat';
 import type { OcrProfile } from '@/bindings/OcrProfile';
 import type { NumberStyle } from '@/bindings/NumberStyle';
 import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { OfficeOptions } from '@/bindings/OfficeOptions';
 import type { Operation } from '@/bindings/Operation';
 import type { PageFit } from '@/bindings/PageFit';
+import type { PageLook } from '@/bindings/PageLook';
 import type { Preset } from '@/bindings/Preset';
 import type { ScanLook } from '@/bindings/ScanLook';
 import type { FormDataFormat } from '@/bindings/FormDataFormat';
 import type { SplitBy } from '@/bindings/SplitBy';
+import type { TableOptions } from '@/bindings/TableOptions';
 import type { IconName } from './icons';
 import { choices, profiles, readChoice } from './languages';
 
@@ -78,12 +83,14 @@ export type Tool = Common &
         fields: Field[];
         button: string;
         extra?: { label: string; hint: string; kinds: Kind[] };
+        /** Files that go with every input, such as the pictures of a saved web page. */
+        beside?: { label: string; hint: string; kinds: Kind[] };
         caution?: string;
-        build: (v: Values, files: OpenedFile[]) => Plan;
+        build: (v: Values, files: OpenedFile[], beside?: OpenedFile[]) => Plan;
       }
     | { view: 'document'; mode: Mode }
     | { view: 'image'; panel: 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export' }
-    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' | 'review' }
+    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' | 'review' | 'tables' | 'scan' }
   );
 
 const n = (v: Values, k: string) => Number(v[k] ?? 0);
@@ -235,19 +242,93 @@ const scanFields: Field[] = [
     ],
   },
 ];
-const office = (id: string, name: string, icon: IconName, aliases: string): Tool =>
+const look: Field = {
+  key: 'look',
+  label: 'What matters most',
+  type: 'choice',
+  value: 'flow',
+  options: [
+    ['flow', 'Easy to edit', 'Text flows in paragraphs, lists and tables'],
+    ['exact', 'Same look', 'Every line stays in its place; drawings become a picture'],
+  ],
+};
+/** Settings for reading tables, shared by the forms and the table view. */
+export const tableFields: Field[] = [
+  {
+    key: 'decimal',
+    label: 'Numbers are written as',
+    type: 'select',
+    value: 'auto',
+    options: [
+      ['auto', 'Find out from the document'],
+      ['point', '1,234.50'],
+      ['comma', '1.234,50'],
+    ],
+  },
+  {
+    key: 'dates',
+    label: 'Dates are written as',
+    type: 'select',
+    value: 'auto',
+    options: [
+      ['auto', 'Find out from the document'],
+      ['day-first', 'Day, month, year'],
+      ['month-first', 'Month, day, year'],
+      ['year-first', 'Year, month, day'],
+    ],
+  },
+  {
+    key: 'join',
+    label: 'Join tables that go on over pages',
+    type: 'toggle',
+    value: true,
+    hint: 'Repeated headings are left out',
+  },
+];
+const typed: Field = {
+  key: 'values',
+  label: 'Write numbers and dates as values',
+  type: 'toggle',
+  value: true,
+  hint: 'Codes, long numbers and leading zeros stay text',
+};
+const listed: Field = {
+  key: 'review',
+  label: 'Add a sheet of cells to check',
+  type: 'toggle',
+  value: true,
+  hint: 'Unclear values, and totals that don’t add up',
+};
+export const tableOptions = (v: Values): TableOptions => ({
+  decimal: s(v, 'decimal') as DecimalMark,
+  dates: s(v, 'dates') as DateOrder,
+  join: b(v, 'join'),
+  values: b(v, 'values'),
+  review: b(v, 'review'),
+});
+const office = (id: string, name: string, icon: IconName, aliases: string, summary: string, fields: Field[] = []): Tool =>
   form({
     id,
     name,
-    summary: 'Turn documents into PDFs on this computer',
+    summary,
     icon,
     group: 'Convert',
     aliases,
     kinds: D,
     many: true,
-    fields: [],
+    fields,
     button: 'Convert to PDF',
-    build: () => ({ steps: [{ op: 'office-to-pdf' }], pattern: '{stem}.pdf' }),
+    build: (v) => {
+      const office: OfficeOptions = {};
+      if (s(v, 'sheets')) office.sheets = s(v, 'sheets');
+      if (s(v, 'range')) office.range = s(v, 'range');
+      if (b(v, 'fitWidth')) office.fitWidth = true;
+      if (n(v, 'headingRows')) office.headingRows = n(v, 'headingRows');
+      if (s(v, 'turned')) office.landscape = v.turned === 'landscape';
+      if (b(v, 'notes')) office.notes = true;
+      if (b(v, 'hiddenSlides')) office.hiddenSlides = true;
+      return { steps: [{ op: 'office-to-pdf', ...(Object.keys(office).length ? { office } : {}) }], pattern: '{stem}.pdf' };
+    },
   });
 
 export const tools: Tool[] = [
@@ -1272,6 +1353,16 @@ export const tools: Tool[] = [
     fields: [{ key: 'count', label: 'Sentences', type: 'number', value: 8, min: 1 }],
     build: (v) => ({ steps: [{ op: 'key-sentences', count: n(v, 'count') }], pattern: '{stem}-key-sentences.md' }),
   }),
+  {
+    id: 'scan',
+    view: 'scan',
+    name: 'Scan from a device',
+    summary: 'Use a scanner connected to this computer',
+    icon: 'scan',
+    group: 'Convert',
+    aliases: 'scanner sane twain wia feeder duplex flatbed paper',
+    kinds: [],
+  },
   form({
     id: 'images-to-pdf',
     name: 'Images to PDF',
@@ -1302,21 +1393,95 @@ export const tools: Tool[] = [
       pattern: '{stem}.pdf',
     }),
   }),
-  office('office-to-pdf', 'Documents to PDF', 'doc', 'word excel powerpoint docx xlsx pptx odt rtf office'),
+  office(
+    'office-to-pdf',
+    'Documents to PDF',
+    'doc',
+    'word excel powerpoint docx xlsx pptx odt rtf office',
+    'Turn documents into PDFs on this computer',
+  ),
+  office(
+    'sheets-to-pdf',
+    'Spreadsheet to PDF',
+    'table',
+    'excel xlsx xls ods csv print range area fit width landscape headings',
+    'Choose the sheets, cells and page direction',
+    [
+      {
+        key: 'sheets',
+        label: 'Sheets',
+        type: 'text',
+        value: '',
+        optional: true,
+        placeholder: 'All visible sheets',
+        hint: 'Names or numbers, separated by commas',
+      },
+      {
+        key: 'range',
+        label: 'Cells to print',
+        type: 'text',
+        value: '',
+        optional: true,
+        placeholder: 'As set in the file',
+        hint: 'For example A1:F40',
+      },
+      {
+        key: 'turned',
+        label: 'Orientation',
+        type: 'select',
+        value: '',
+        options: [
+          ['', 'As set in the file'],
+          ['portrait', 'Portrait'],
+          ['landscape', 'Landscape'],
+        ],
+      },
+      { key: 'fitWidth', label: 'Fit all columns on the page width', type: 'toggle', value: false },
+      {
+        key: 'headingRows',
+        label: 'Heading rows on every page',
+        type: 'number',
+        value: 0,
+        min: 0,
+        max: 20,
+        hint: '0 keeps what the file says',
+      },
+    ],
+  ),
+  office(
+    'slides-to-pdf',
+    'Slides to PDF',
+    'slides',
+    'powerpoint pptx ppt odp notes hidden speaker presentation',
+    'With or without notes and hidden slides',
+    [
+      { key: 'notes', label: 'Add pages with speaker notes', type: 'toggle', value: false },
+      { key: 'hiddenSlides', label: 'Include hidden slides', type: 'toggle', value: false },
+    ],
+  ),
   form({
     id: 'text-to-pdf',
     name: 'Web page or text to PDF',
     summary: 'HTML, Markdown and plain text files',
     icon: 'code',
     group: 'Convert',
-    aliases: 'html markdown md txt',
+    aliases: 'html markdown md txt saved page offline',
+    beside: {
+      label: 'Pictures and styles of a saved web page',
+      hint: 'Only files you choose here are used. Nothing is loaded from the internet.',
+      kinds: ['image', 'document'],
+    },
     kinds: D,
     many: true,
     button: 'Convert to PDF',
     fields: [paper(), turned, { key: 'margin', label: 'Margin', type: 'length', value: 56.7, min: 0 }],
-    build: (v) => {
-      const [width, height] = sheet(v);
-      return { steps: [{ op: 'markup-to-pdf', width, height, margin: n(v, 'margin') }], pattern: '{stem}.pdf' };
+    build: (v, _, beside = []) => {
+      const [width, height] = sheet(v),
+        files = beside.map((_, i) => i + 1);
+      return {
+        steps: [{ op: 'markup-to-pdf', width, height, margin: n(v, 'margin'), ...(files.length ? { files } : {}) }],
+        pattern: '{stem}.pdf',
+      };
     },
   }),
   images('pdf-to-jpg', 'jpeg', 'JPG', 'jpeg picture export pages'),
@@ -1333,50 +1498,75 @@ export const tools: Tool[] = [
     { op: 'extract-images' },
     '{stem}-{part}.{ext}',
   ),
-  simple(
-    'pdf-to-word',
-    'PDF to Word',
-    'An editable document with approximate layout',
-    'doc',
-    'Convert',
-    'docx',
-    'Convert',
-    { op: 'pdf-to-docx' },
-    '{stem}.docx',
-  ),
-  simple(
-    'pdf-to-excel',
-    'PDF to Excel',
-    'Tables become spreadsheet cells',
-    'table',
-    'Convert',
-    'xlsx spreadsheet',
-    'Convert',
-    { op: 'pdf-to-xlsx' },
-    '{stem}.xlsx',
-  ),
-  simple(
-    'pdf-to-csv',
-    'PDF to CSV',
-    'Tables as plain data',
-    'table',
-    'Convert',
-    'data',
-    'Convert',
-    { op: 'pdf-to-csv' },
-    '{stem}-{part}.csv',
-  ),
-  simple(
-    'pdf-to-powerpoint',
-    'PDF to PowerPoint',
-    'One slide per page with editable text',
-    'slides',
-    'Convert',
-    'pptx slides',
-    'Convert',
-    { op: 'pdf-to-pptx' },
-    '{stem}.pptx',
-  ),
+  form({
+    id: 'pdf-to-word',
+    name: 'PDF to Word',
+    summary: 'Editable paragraphs, lists, tables and pictures',
+    icon: 'doc',
+    group: 'Convert',
+    aliases: 'docx',
+    many: true,
+    button: 'Convert',
+    fields: [look],
+    build: (v) => ({ steps: [{ op: 'pdf-to-docx', look: s(v, 'look') as PageLook }], pattern: '{stem}.docx' }),
+  }),
+  form({
+    id: 'pdf-to-excel',
+    name: 'PDF to Excel',
+    summary: 'Tables become spreadsheet cells',
+    icon: 'table',
+    group: 'Convert',
+    aliases: 'xlsx spreadsheet',
+    many: true,
+    button: 'Convert',
+    fields: [...tableFields, typed, listed],
+    build: (v) => ({ steps: [{ op: 'pdf-to-xlsx', tables: tableOptions(v) }], pattern: '{stem}.xlsx' }),
+  }),
+  {
+    id: 'tables',
+    view: 'tables',
+    name: 'Choose tables in a PDF',
+    summary: 'Mark tables, move column lines, check the cells',
+    icon: 'table',
+    group: 'Convert',
+    aliases: 'xlsx csv excel columns area region extract merged totals',
+    kinds: P,
+  },
+  form({
+    id: 'pdf-to-csv',
+    name: 'PDF to CSV',
+    summary: 'Tables as plain data',
+    icon: 'table',
+    group: 'Convert',
+    aliases: 'data',
+    many: true,
+    button: 'Convert',
+    fields: [...tableFields],
+    build: (v) => ({
+      steps: [{ op: 'pdf-to-csv', tables: { ...tableOptions(v), values: false } }],
+      pattern: '{stem}-{part}.csv',
+    }),
+  }),
+  form({
+    id: 'pdf-to-powerpoint',
+    name: 'PDF to PowerPoint',
+    summary: 'One slide per page with editable text',
+    icon: 'slides',
+    group: 'Convert',
+    aliases: 'pptx slides',
+    many: true,
+    button: 'Convert',
+    fields: [
+      {
+        key: 'background',
+        label: 'Keep other drawings as a background',
+        type: 'toggle',
+        value: true,
+        hint: 'Text, tables, pictures and plain shapes stay editable on top of it',
+      },
+    ],
+    build: (v) => ({ steps: [{ op: 'pdf-to-pptx', background: b(v, 'background') }], pattern: '{stem}.pptx' }),
+  }),
   simple(
     'pdf-to-text',
     'PDF to text',
@@ -1388,28 +1578,30 @@ export const tools: Tool[] = [
     { op: 'pdf-to-text' },
     '{stem}.txt',
   ),
-  simple(
-    'pdf-to-markdown',
-    'PDF to Markdown',
-    'Headings, lists and tables as Markdown',
-    'code',
-    'Convert',
-    'md notes',
-    'Convert',
-    { op: 'pdf-to-markdown' },
-    '{stem}.md',
-  ),
-  simple(
-    'pdf-to-html',
-    'PDF to web page',
-    'A simple HTML version',
-    'code',
-    'Convert',
-    'html',
-    'Convert',
-    { op: 'pdf-to-html' },
-    '{stem}.html',
-  ),
+  form({
+    id: 'pdf-to-markdown',
+    name: 'PDF to Markdown',
+    summary: 'Headings, lists and tables as Markdown',
+    icon: 'code',
+    group: 'Convert',
+    aliases: 'md notes',
+    many: true,
+    button: 'Convert',
+    fields: [{ key: 'pictures', label: 'Put pictures into the file', type: 'toggle', value: false }],
+    build: (v) => ({ steps: [{ op: 'pdf-to-markdown', pictures: b(v, 'pictures') }], pattern: '{stem}.md' }),
+  }),
+  form({
+    id: 'pdf-to-html',
+    name: 'PDF to web page',
+    summary: 'One HTML file with its pictures inside',
+    icon: 'code',
+    group: 'Convert',
+    aliases: 'html',
+    many: true,
+    button: 'Convert',
+    fields: [look],
+    build: (v) => ({ steps: [{ op: 'pdf-to-html', look: s(v, 'look') as PageLook }], pattern: '{stem}.html' }),
+  }),
 
   {
     id: 'resize-image',

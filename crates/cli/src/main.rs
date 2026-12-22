@@ -494,7 +494,9 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                                 look: Default::default(),
                             }]
                         } else {
-                            vec![Operation::OfficeToPdf {}]
+                            vec![Operation::OfficeToPdf {
+                                office: Default::default(),
+                            }]
                         }
                     }
                 })

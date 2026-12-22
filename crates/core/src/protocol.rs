@@ -166,6 +166,11 @@ pub enum Ask {
     Check {
         input: Input,
     },
+    /// Tables as they would be written.
+    Tables {
+        input: Input,
+        options: crate::TableOptions,
+    },
     /// Compares a finished file with what was asked for.
     Verify {
         input: Input,
@@ -228,6 +233,7 @@ pub enum Answer {
     Details(Box<crate::PdfDetails>),
     Parts(Vec<crate::SplitPart>),
     Checked(crate::DocumentCheck),
+    Tables(Vec<crate::FoundTable>),
     Verdicts(Vec<crate::ready::Verdict>),
     Languages(Languages),
     Added(Vec<AddedModel>),

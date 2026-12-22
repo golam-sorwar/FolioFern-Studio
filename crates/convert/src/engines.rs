@@ -54,6 +54,17 @@ pub fn page(img: &image::GrayImage, dir: &Path) -> Result<PathBuf> {
     std::fs::write(&f, [head.as_bytes(), img.as_raw()].concat())?;
     Ok(f)
 }
+/// The scanning program that comes with SANE.
+pub fn scanimage() -> Option<PathBuf> {
+    pick(
+        &[],
+        &[
+            "/usr/bin/scanimage",
+            "/opt/homebrew/bin/scanimage",
+            "/usr/local/bin/scanimage",
+        ],
+    )
+}
 /// First line of an engine's answer that satisfies a test; it may use either output.
 fn line(exe: &Path, arg: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
     let o = Command::new(exe).arg(arg).stdin(Stdio::null()).output().ok()?;

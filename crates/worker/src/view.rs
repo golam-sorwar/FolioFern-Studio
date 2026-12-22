@@ -70,7 +70,10 @@ pub fn inspect(i: &Input) -> Result<Inspection> {
         return Ok(Inspection::Image(decode::inspect(&b, &i.name)?));
     }
     ff_convert::office::sniff(&b, &i.name)
-        .map(|f| Inspection::Document { format: f.into() })
+        .map(|f| Inspection::Document {
+            format: f.into(),
+            parts: ff_convert::office::parts(&b, f),
+        })
         .ok_or_else(|| FfError::unsupported("this file type"))
 }
 
@@ -409,6 +412,14 @@ impl Viewer {
             )
         };
         match ask {
+            Ask::Tables { input, options } => {
+                let b = pipeline::read(&input)?;
+                let d = pipeline_open(&input, &b)?.save()?;
+                just(Answer::Tables(ff_convert::tables::collect(
+                    &ff_convert::layout::pages(&d)?,
+                    &options,
+                )))
+            }
             Ask::Capabilities => just(Answer::Capabilities(Capabilities {
                 pdf: Pdfium::available(),
                 office: ff_convert::engines::office().is_some(),

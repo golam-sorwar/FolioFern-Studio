@@ -332,6 +332,9 @@ pub enum Inspection {
     Pdf(PdfInfo),
     Document {
         format: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        parts: crate::OfficeParts,
     },
     Media {
         #[ts(

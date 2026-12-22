@@ -1,4 +1,5 @@
 //! Text and Markdown laid out directly; HTML is cleaned and handed to the office engine.
+use crate::office::{attribute, unescape};
 use ff_core::{FfError, Result, Warning};
 use ff_pdf::{
     draw::{self, Canvas},
@@ -189,8 +190,69 @@ pub fn to_pdf(src: &str, markdown: bool, w: f64, h: f64, margin: f64) -> Result<
     Ok((d.save()?, d.warnings))
 }
 
+/// Files that were chosen to go with a saved web page.
+#[derive(Default)]
+pub struct Beside {
+    pub files: Vec<(String, Vec<u8>)>,
+    /// Names the page asked for in vain.
+    pub missing: Vec<String>,
+    /// How many were used.
+    pub used: usize,
+}
+impl Beside {
+    /// Finds a file by the last part of its address. Folders and hosts are ignored, and nothing is loaded.
+    fn find(&mut self, address: &str) -> Option<&(String, Vec<u8>)> {
+        let a = address.trim().split(['?', '#']).next().unwrap_or("");
+        let last = a.rsplit(['/', '\\']).next().unwrap_or("");
+        let mut name = vec![];
+        let mut b = last.bytes();
+        while let Some(c) = b.next() {
+            let two = (c == b'%').then(|| b.clone().take(2).collect::<Vec<u8>>());
+            let code = two.and_then(|t| u8::from_str_radix(std::str::from_utf8(&t).ok()?, 16).ok());
+            match code {
+                Some(v) => {
+                    b.nth(1);
+                    name.push(v);
+                }
+                None => name.push(c),
+            }
+        }
+        let name = String::from_utf8_lossy(&name).into_owned();
+        let i = self.files.iter().position(|f| f.0.eq_ignore_ascii_case(&name));
+        if i.is_some() {
+            self.used += 1;
+        } else if !name.is_empty() && !self.missing.contains(&name) {
+            self.missing.push(name);
+        }
+        i.map(|i| &self.files[i])
+    }
+    /// A chosen picture as part of the page. Formats that could load something themselves are drawn first.
+    fn picture(&mut self, address: &str) -> Option<String> {
+        let b = &self.find(address)?.1;
+        let kind = match b.as_slice() {
+            [0x89, b'P', b'N', b'G', ..] => "png",
+            [0xFF, 0xD8, ..] => "jpeg",
+            [b'G', b'I', b'F', ..] => "gif",
+            _ => "",
+        };
+        Some(if kind.is_empty() {
+            let p = ff_imaging::decode::decode(b, None).ok()?;
+            format!(
+                "data:image/png;base64,{}",
+                crate::text::base64(&crate::scene::png(p.image()).ok()?)
+            )
+        } else {
+            format!("data:image/{kind};base64,{}", crate::text::base64(b))
+        })
+    }
+}
+
 /// Removes active content and anything that would load another resource.
 pub fn clean_html(src: &str) -> (String, bool) {
+    clean(src, &mut Beside::default())
+}
+/// The same, with the chosen files put into the page.
+fn clean(src: &str, beside: &mut Beside) -> (String, bool) {
     let mut out = String::with_capacity(src.len());
     let mut rest = src;
     let mut changed = false;
@@ -207,6 +269,14 @@ pub fn clean_html(src: &str) -> (String, bool) {
             .collect::<String>()
             .to_ascii_lowercase();
         if DROP.contains(&name.as_str()) {
+            if name == "link" && attribute(tag, "rel").is_some_and(|r| r.eq_ignore_ascii_case("stylesheet")) {
+                let css = attribute(tag, "href").and_then(|h| beside.find(&unescape(h)));
+                if let Some(css) = css.map(|f| String::from_utf8_lossy(&f.1).replace('<', " ")) {
+                    out += &format!("<style>{css}</style>");
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+            }
             changed |= name != "meta";
             let close = format!("</{name}");
             let has_body = matches!(name.as_str(), "script" | "iframe" | "object" | "applet") && !tag.starts_with('/');
@@ -236,6 +306,26 @@ pub fn clean_html(src: &str) -> (String, bool) {
         ]
         .iter()
         .any(|k| low.contains(k));
+        if name == "img" && !low.contains("src=\"data:") {
+            if let Some(d) = attribute(tag, "src").and_then(|a| beside.picture(&unescape(a))) {
+                out += &format!("<img src=\"{d}\"");
+                for k in ["alt", "width", "height"] {
+                    if let Some(v) = attribute(tag, k).filter(|v| !v.contains(['<', '"'])) {
+                        out += &format!(" {k}=\"{v}\"");
+                    }
+                }
+                out.push('>');
+                rest = &rest[end + 1..];
+                continue;
+            }
+            if attribute(tag, "src").is_some() {
+                // Its description stands in for a picture that is not there.
+                changed = true;
+                out += &attribute(tag, "alt").unwrap_or("").replace(['<', '>'], "");
+                rest = &rest[end + 1..];
+                continue;
+            }
+        }
         // Embedded pictures are kept; every other loading or active attribute goes with its tag's attributes.
         if risky && !(name == "img" && low.contains("src=\"data:image/") && !low.contains(" on")) {
             changed = true;
@@ -258,6 +348,15 @@ pub fn clean_html(src: &str) -> (String, bool) {
             if find == "url(" && inside.starts_with("data:") {
                 continue;
             }
+            let end = low[at..].find(')').map(|e| at + e);
+            if let Some(end) = end.filter(|_| find == "url(") {
+                let name = out[at + find.len()..end].trim_matches([' ', '\'', '"']).to_owned();
+                if let Some(d) = beside.picture(&name) {
+                    safe += &format!("{}url({d})", &out[from..at]);
+                    from = end + 1;
+                    continue;
+                }
+            }
             safe += &out[from..at];
             safe += put;
             from = at + find.len();
@@ -268,10 +367,38 @@ pub fn clean_html(src: &str) -> (String, bool) {
     }
     ("<meta charset=\"utf-8\">".to_owned() + &out, changed)
 }
-pub fn html_to_pdf(src: &str) -> Result<(Vec<u8>, Vec<Warning>)> {
-    let (h, changed) = clean_html(src);
-    let (b, mut w) = crate::office::to_pdf(h.as_bytes(), "html")?;
-    if changed {
+/// Text of a saved page. Old pages are not in UTF-8, and then every byte is a letter.
+fn decoded(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) => s.trim_start_matches('\u{FEFF}').to_owned(),
+        Err(_) => b
+            .iter()
+            .map(|c| match c {
+                0x91 | 0x92 => '’',
+                0x93 => '“',
+                0x94 => '”',
+                0x96 => '–',
+                0x97 => '—',
+                0x80 => '€',
+                c => *c as char,
+            })
+            .collect(),
+    }
+}
+/// `paper` is width, height and margin; without it the page keeps the size it asks for.
+pub fn html_to_pdf(src: &[u8], paper: Option<[f64; 3]>, mut beside: Beside) -> Result<(Vec<u8>, Vec<Warning>)> {
+    let (mut h, changed) = clean(&decoded(src), &mut beside);
+    if let Some([w, t, m]) = paper {
+        if w - 2.0 * m < 72.0 || t - 2.0 * m < 72.0 {
+            return Err(FfError::invalid("the margins leave no room for text"));
+        }
+        h = format!("<style>@page{{size:{w:.2}pt {t:.2}pt;margin:{m:.2}pt}}</style>{h}");
+    }
+    let (b, mut w) = crate::office::to_pdf(h.as_bytes(), "html", &Default::default())?;
+    let left: Vec<String> = beside.missing.iter().take(12).cloned().collect();
+    if !left.is_empty() {
+        w.push(Warning::new("files-not-chosen", left.join(", ")));
+    } else if changed {
         w.push(Warning::new(
             "active-content-removed",
             "scripts and linked files were not loaded",
@@ -291,5 +418,29 @@ mod tests {
             assert!(!h.contains(bad), "{bad}: {h}");
         }
         assert!(h.contains("data:image/png") && h.contains("<b>ok</b>"));
+    }
+    #[test]
+    fn only_chosen_files_go_into_a_saved_page() {
+        let png = crate::scene::png(&image::DynamicImage::new_rgb8(2, 2)).unwrap();
+        let mut b = Beside {
+            files: vec![
+                ("my photo.png".into(), png),
+                (
+                    "look.css".into(),
+                    b"p{color:red;background:url(img/my%20photo.png)}</style><script>x".to_vec(),
+                ),
+            ],
+            ..Default::default()
+        };
+        let (h, _) = clean(
+            "<link rel=\"stylesheet\" href=\"Page_files/look.css?v=2\"><img alt='A' onerror=x() src=\"https://a.example/i/My%20Photo.png\"><img src=\"../../etc/passwd\">",
+            &mut b,
+        );
+        assert_eq!(h.matches("data:image/png;base64,").count(), 2, "{h}");
+        for bad in ["onerror", "a.example", "passwd", "<script", "href"] {
+            assert!(!h.contains(bad), "{bad}: {h}");
+        }
+        assert_eq!((b.missing.as_slice(), b.used), (["passwd".to_string()].as_slice(), 3));
+        assert_eq!(decoded(b"caf\xe9"), "café");
     }
 }

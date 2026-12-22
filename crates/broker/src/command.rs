@@ -210,6 +210,21 @@ pub enum Command {
     /// Compares every model with its published digest and tries it.
     CheckLanguages,
     /// Words of one page, for review.
+    /// Finds the tables that an export would write, or reads those that were marked.
+    Tables {
+        handle: String,
+        #[serde(default)]
+        options: TableOptions,
+    },
+    Scanners,
+    ScannerAbilities {
+        device: String,
+    },
+    /// Scans until the paper ends. Each page arrives as an event.
+    Scan {
+        order: ScanOrder,
+    },
+    CancelScan,
     Recognise {
         handle: String,
         page: usize,
@@ -354,6 +369,7 @@ pub enum Event {
     Job(JobEvent),
     Opened(Vec<OpenedFile>),
     SettingsChanged(Settings),
+    Scanned { file: Box<OpenedFile>, blank: bool },
 }
 
 /// A folder or file the user chose in a dialog.

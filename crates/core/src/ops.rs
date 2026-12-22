@@ -1,7 +1,8 @@
 //! Every processing command as constrained data. The editor, quick tools, batch
 //! jobs and the command line all submit these same values.
 use crate::{
-    BoxKind, CommentFormat, CompareOptions, OcrPage, OcrProfile, PrintSetup, RebuiltLine, ReportFormat, ReviewStatus,
+    BoxKind, CommentFormat, CompareOptions, OcrPage, OcrProfile, OfficeOptions, PageLook, PrintSetup, RebuiltLine,
+    ReportFormat, ReviewStatus, TableOptions,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -1159,17 +1160,51 @@ pub enum Operation {
     },
     ExtractImages {},
     PdfToText {},
-    PdfToMarkdown {},
-    PdfToHtml {},
-    PdfToDocx {},
-    PdfToXlsx {},
-    PdfToCsv {},
-    PdfToPptx {},
-    OfficeToPdf {},
+    PdfToMarkdown {
+        /// Stores pictures inside the text.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        pictures: bool,
+    },
+    PdfToHtml {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        look: PageLook,
+    },
+    PdfToDocx {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        look: PageLook,
+    },
+    PdfToXlsx {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tables: TableOptions,
+    },
+    PdfToCsv {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tables: TableOptions,
+    },
+    PdfToPptx {
+        /// Puts what cannot be edited behind the slide as a picture of its own.
+        #[serde(default = "yes")]
+        #[ts(as = "Option<_>")]
+        background: bool,
+    },
+    OfficeToPdf {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        office: OfficeOptions,
+    },
     MarkupToPdf {
         width: f32,
         height: f32,
         margin: f32,
+        /// Chosen files that a saved web page may use. Nothing else is loaded.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        files: Vec<usize>,
     },
 }
 
@@ -1276,12 +1311,12 @@ impl Operation {
             RenderPages { .. }
             | ExtractImages {}
             | PdfToText {}
-            | PdfToMarkdown {}
-            | PdfToHtml {}
-            | PdfToDocx {}
-            | PdfToXlsx {}
-            | PdfToCsv {}
-            | PdfToPptx {}
+            | PdfToMarkdown { .. }
+            | PdfToHtml { .. }
+            | PdfToDocx { .. }
+            | PdfToXlsx { .. }
+            | PdfToCsv { .. }
+            | PdfToPptx { .. }
             | FormData { .. }
             | ExportComments { .. }
             | CompareReport { .. }
@@ -1289,7 +1324,7 @@ impl Operation {
             | KeySentences { .. } => (Kind::Pdf, Kind::File),
             Media { .. } => (Kind::Media, Kind::File),
             OcrData { .. } => (Kind::File, Kind::File),
-            OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
+            OfficeToPdf { .. } | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
             _ => (Kind::Pdf, Kind::Pdf),
         }
     }

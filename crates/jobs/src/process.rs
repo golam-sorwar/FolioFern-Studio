@@ -52,6 +52,10 @@ pub fn start(program: &Program, mode: &str, scratch: &Path) -> io::Result<Worker
     if let Some(l) = &program.languages {
         c.env("FF_LANGUAGES", l);
     }
+    // Where somebody keeps the settings of their scanners.
+    if let Some(d) = std::env::var_os("SANE_CONFIG_DIR").filter(|_| mode == "scan") {
+        c.env("SANE_CONFIG_DIR", d);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

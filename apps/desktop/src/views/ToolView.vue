@@ -11,6 +11,7 @@ import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { describe } from '@/lib/describe';
+import { plural } from '@/lib/format';
 import {
   capabilities,
   dropJob,
@@ -33,6 +34,7 @@ const files = ref<OpenedFile[]>([...props.files]),
   tried = ref(false),
   starting = ref(false),
   extra = ref<OpenedFile | null>(null),
+  beside = ref<OpenedFile[]>([]),
   advanced = ref(false);
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
 const media = computed(() => props.tool.id === 'convert-video' || props.tool.id === 'convert-audio');
@@ -83,13 +85,37 @@ async function pickExtra() {
     report(e);
   }
 }
+/** What was found inside spreadsheets and presentations, so that choices can be made by name. */
+const inside = computed(() =>
+  usable.value.flatMap((f) => {
+    const p = f.info?.type === 'document' ? f.info.parts : undefined;
+    if (!p) return [];
+    const t = [
+      p.sheets.length ? `Sheets: ${p.sheets.map(([n, hidden]) => (hidden ? `${n} (hidden)` : n)).join(', ')}.` : '',
+      p.hiddenSlides ? `${plural(p.hiddenSlides, 'slide is', 'slides are')} hidden.` : '',
+      p.notes ? `${plural(p.notes, 'slide has', 'slides have')} notes.` : '',
+      p.missingFonts.length ? `Fonts that aren’t on this computer: ${p.missingFonts.join(', ')}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return t ? [{ name: f.name, text: t }] : [];
+  }),
+);
+async function pickBeside() {
+  try {
+    const more = await call('pickFiles', { many: true, kinds: props.tool.beside!.kinds });
+    beside.value.push(...more.filter((f) => f.handle && !beside.value.some((o) => o.name === f.name)));
+  } catch (e) {
+    report(e);
+  }
+}
 const outputs = computed(() => {
   const s = job.value ? jobs.get(job.value) : undefined;
   return s && ended(s.state) ? s.items.flatMap((i) => i.outputs) : [];
 });
 const visible = computed(() => props.tool.fields.filter((f) => !f.when || f.when(values.value)));
 const missing = computed(() =>
-  props.tool.id === 'office-to-pdf' && capabilities.value && !capabilities.value.office
+  ['office-to-pdf', 'sheets-to-pdf', 'slides-to-pdf'].includes(props.tool.id) && capabilities.value && !capabilities.value.office
     ? 'Word, Excel and PowerPoint files need LibreOffice on this computer. Text and Markdown files work without it.'
     : props.tool.id === 'remove-background' && capabilities.value && !capabilities.value.background
       ? 'The background model isn’t included in this build.'
@@ -100,7 +126,7 @@ async function run() {
   if (need.value || Object.keys(wrong.value).length) return;
   starting.value = true;
   try {
-    const p = props.tool.build(values.value, extra.value ? [...usable.value, extra.value] : usable.value),
+    const p = props.tool.build(values.value, extra.value ? [...usable.value, extra.value] : usable.value, beside.value),
       // Files that are worked on one by one all get the extra file as their second.
       shared = extra.value && !p.combine ? [extra.value] : [],
       inputs = extra.value && p.combine ? [...usable.value, extra.value] : usable.value;
@@ -108,7 +134,7 @@ async function run() {
       request: {
         schema: 1,
         inputs: inputs.map((f) => ({ handle: f.handle, revision: f.revision })),
-        extras: shared.map((f) => ({ handle: f.handle, revision: f.revision })),
+        extras: [...shared, ...beside.value].map((f) => ({ handle: f.handle, revision: f.revision })),
         steps: p.steps,
         pattern: p.pattern,
         combine: p.combine,
@@ -187,6 +213,27 @@ onUnmounted(() => {
             <AppIcon name="open" :size="18" /><span class="clip">{{ extra?.name ?? 'Choose…' }}</span></button
           ><span class="hint">{{ tool.extra.hint }}</span>
         </div>
+        <div v-if="tool.beside" class="field">
+          <span class="label">{{ tool.beside.label }}</span><button type="button" class="btn wide" @click="pickBeside">
+            <AppIcon name="plus" :size="18" />Choose files…
+          </button>
+          <ul v-if="beside.length" class="beside">
+            <li v-for="(f, i) in beside" :key="f.handle">
+              <span class="clip">{{ f.name }}</span><button
+                type="button"
+                class="icon-btn"
+                :aria-label="`Remove ${f.name}`"
+                @click="beside.splice(i, 1)"
+              >
+                <AppIcon name="close" :size="16" />
+              </button>
+            </li>
+          </ul>
+          <span class="hint">{{ tool.beside.hint }}</span>
+        </div>
+        <p v-for="x in inside" :key="x.name" class="hint">
+          <template v-if="usable.length > 1">{{ x.name }}. </template>{{ x.text }}
+        </p>
         <template v-for="f in visible" :key="f.key"
           ><ToolField
             v-if="!f.advanced || advanced"
@@ -220,6 +267,14 @@ onUnmounted(() => {
           @click="openTool('review-ocr', usable)"
         >
           Check the words first
+        </button>
+        <button
+          v-if="['pdf-to-excel', 'pdf-to-csv'].includes(tool.id) && usable.length === 1"
+          type="button"
+          class="link"
+          @click="openTool('tables', usable)"
+        >
+          Choose tables and columns first
         </button>
         <p class="hint centre">{{ need || 'Runs on this computer. Your originals stay unchanged.' }}</p>
       </form>
@@ -261,6 +316,12 @@ header {
 }
 .form {
   gap: 18px;
+}
+.beside li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .start {
   justify-self: start;
