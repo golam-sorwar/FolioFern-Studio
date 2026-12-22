@@ -554,3 +554,20 @@ pub struct DocumentCheck {
     pub findings: Vec<Finding>,
     pub signatures: Vec<SignatureInfo>,
 }
+
+/// What a request would make, before anything runs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Expected {
+    /// Parts that only the work itself can tell are shown as "…".
+    pub name: String,
+    pub exact: bool,
+    /// More than one file may come out.
+    pub several: bool,
+    /// A file with this name is already in the results folder.
+    pub taken: bool,
+    /// An earlier file of the same request gets this name too.
+    pub repeated: bool,
+    /// The file lies in the results folder, so it is probably an earlier result.
+    pub inside: bool,
+}

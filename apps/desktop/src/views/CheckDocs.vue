@@ -1,6 +1,6 @@
 <script setup lang="ts">
-/** Automatic observations about one PDF, grouped by what they matter for. */
-import { computed, ref, watch } from 'vue';
+/** Facts about one file at once, and observations about every page of a PDF when asked. */
+import { computed, onUnmounted, ref, watch } from 'vue';
 import type { CheckArea } from '@/bindings/CheckArea';
 import type { DocumentCheck } from '@/bindings/DocumentCheck';
 import type { Finding } from '@/bindings/Finding';
@@ -10,10 +10,11 @@ import type { SignatureInfo } from '@/bindings/SignatureInfo';
 import AppIcon from '@/components/AppIcon.vue';
 import FileList from '@/components/FileList.vue';
 import { call } from '@/lib/bridge';
-import { explainFinding } from '@/lib/findings';
-import { plural } from '@/lib/format';
+import { formatName } from '@/lib/describe';
+import { explainFinding, pageGroups, pictureFindings } from '@/lib/findings';
+import { bytes, exact, fromPt, plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
-import { openTool, report } from '@/lib/store';
+import { openTool, report, settings } from '@/lib/store';
 const props = defineProps<{ files: OpenedFile[] }>();
 const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   result = ref<DocumentCheck | null>(null),
@@ -47,38 +48,143 @@ function verdict(s: SignatureInfo): { title: string; tone: Level; text: string }
       : 'The whole file is covered by this signature.',
   };
 }
-let turn = 0;
-watch(
-  file,
-  async (f) => {
-    const mine = ++turn;
-    result.value = null;
-    if (!f) return;
-    busy.value = true;
-    try {
-      const r = await call('check', { handle: f.handle });
-      if (mine === turn) result.value = r;
-    } catch (e) {
-      if (mine === turn) {
-        report(e);
-        files.value = [];
-      }
-    } finally {
-      if (mine === turn) busy.value = false;
+/** Known from opening the file, without going through its pages. */
+const facts = computed(() => {
+  const f = file.value,
+    i = f?.info;
+  if (!f || !i) return [];
+  const rows: [string, string][] = [];
+  const add = (name: string, value: string | false | null | undefined) => {
+    if (value) rows.push([name, value]);
+  };
+  if (i.type === 'pdf') {
+    const p = i.pages[0],
+      u = settings.units;
+    add('Type', `PDF ${i.version}`);
+    add('Pages', i.pages.length.toLocaleString());
+    if (p) {
+      const same = i.pages.every((x) => Math.abs(x.width - p.width) < 1 && Math.abs(x.height - p.height) < 1);
+      add('Page size', `${fromPt(p.width, u)} × ${fromPt(p.height, u)} ${u}${same ? '' : ', others differ'}`);
     }
-  },
-  { immediate: true },
-);
+    add('Title', i.title);
+    add('Author', i.author);
+    add('Language', i.language);
+    add(
+      'Fonts',
+      i.fonts.length > 0 && `${i.fonts.slice(0, 4).join(', ')}${i.fonts.length > 4 ? ` and ${i.fonts.length - 4} more` : ''}`,
+    );
+    add('Form', i.formFields > 0 && plural(i.formFields, 'field'));
+    add('Protected', i.encrypted && (i.mayEdit ? 'With a password' : 'With a password, changes are restricted'));
+    add('Signed', i.signed && 'Yes. Any change needs a new copy');
+    add('Attached files', i.attachments.length > 0 && String(i.attachments.length));
+  } else if (i.type === 'image') {
+    add('Type', formatName[i.format] ?? i.format.toUpperCase());
+    add('Dimensions', `${i.width.toLocaleString()} × ${i.height.toLocaleString()} px`);
+    if (i.ppi) {
+      const at = (px: number) => fromPt((px / i.ppi!) * 72, settings.units);
+      add('Print size', `${at(i.width)} × ${at(i.height)} ${settings.units} at ${Math.round(i.ppi)} PPI`);
+    }
+    add('Colour', `${i.profile ?? 'No profile, usually shown as sRGB'}, ${i.bitDepth}-bit`);
+    add('Transparency', i.alpha && 'Yes');
+  }
+  add('File size', `${bytes(f.bytes)} (${exact(f.bytes)})`);
+  return rows;
+});
+const pictures = computed(() => (file.value?.info?.type === 'image' ? pictureFindings(file.value.info) : []));
+const groups = computed(() => pageGroups(result.value?.pages ?? []));
+const readable = computed(() => {
+  const all = result.value?.pages ?? [];
+  return all.length
+    ? `${all.filter((p) => p.letters > 0).length} of ${plural(all.length, 'page')} have text that can be selected`
+    : '';
+});
+const lowest = computed(() => {
+  const all = (result.value?.pages ?? []).flatMap((p) => (p.dpi ? [p.dpi] : []));
+  return all.length ? `, and the coarsest picture has ${Math.round(Math.min(...all))} DPI` : '';
+});
+
+let turn = 0;
+function stop() {
+  turn++;
+  if (busy.value && looking) void call('cancelCheck', { handle: looking }).catch(() => undefined);
+  busy.value = false;
+}
+let looking = '';
+watch(file, () => {
+  stop();
+  result.value = null;
+});
+onUnmounted(stop);
+async function look() {
+  const f = file.value;
+  if (!f) return;
+  const mine = ++turn;
+  busy.value = true;
+  looking = f.handle;
+  try {
+    const r = await call('check', { handle: f.handle });
+    if (mine === turn) result.value = r;
+  } catch (e) {
+    if (mine === turn) report(e);
+  } finally {
+    if (mine === turn) busy.value = false;
+  }
+}
 </script>
 <template>
   <div class="check scroll">
     <header>
       <h1>Check document</h1>
-      <p class="muted">Finds likely problems before you share, print or archive a PDF.</p>
+      <p class="muted">See what is in a PDF or picture, and find likely problems before you share, print or archive it.</p>
     </header>
-    <FileList v-model="files" :kinds="['pdf']" title="Add a PDF" />
-    <p v-if="busy" class="muted" role="status">Checking every page…</p>
+    <FileList v-model="files" :kinds="['pdf', 'image']" title="Add a PDF or picture" />
+    <section v-if="facts.length" class="card stack">
+      <dl class="facts">
+        <template v-for="[name, value] in facts" :key="name"
+          ><dt>{{ name }}</dt>
+          <dd class="selectable num">{{ value }}</dd></template
+        >
+      </dl>
+      <div v-if="file?.info?.type === 'pdf' && !result" class="row">
+        <template v-if="busy"
+          ><div class="progress unknown wait" aria-hidden="true"><i /></div>
+          <p class="muted grow" role="status">Looking through every page…</p>
+          <button type="button" class="btn" @click="stop">Cancel</button></template
+        ><template v-else
+          ><button type="button" class="btn primary" @click="look">Check every page</button>
+          <p class="hint grow">Text, scans, picture resolution, missing letters, signatures and hidden data.</p></template
+        >
+      </div>
+      <ul v-if="pictures.length">
+        <li v-for="p in pictures" :key="p.key">
+          <span class="mark small" :class="p.serious ? 'warning' : 'info'"
+            ><AppIcon :name="p.serious ? 'warning' : 'info'" :size="15"
+          /></span>
+          <div>
+            <strong>{{ p.title }}</strong>
+            <p v-if="p.text" class="muted">{{ p.text }}</p>
+            <button v-if="p.tool" type="button" class="link" @click="openTool(p.tool, files, p.values)">{{ p.action }}</button>
+          </div>
+        </li>
+      </ul>
+    </section>
     <template v-if="result">
+      <section v-if="groups.length" class="card stack">
+        <div>
+          <h2>Pages</h2>
+          <p class="hint">{{ readable }}{{ lowest }}.</p>
+        </div>
+        <ul class="pages">
+          <li v-for="g in groups" :key="g.key">
+            <div>
+              <strong>{{ g.title }}</strong>
+              <p class="muted num">{{ g.pages.length > 90 ? `${g.pages.slice(0, 90)}…` : g.pages }}</p>
+              <p v-if="g.text" class="muted">{{ g.text }}</p>
+              <button v-if="g.tool" type="button" class="link" @click="openTool(g.tool, files, g.values)">{{ g.action }}</button>
+            </div>
+          </li>
+        </ul>
+      </section>
       <section v-if="result.signatures.length" class="card stack">
         <h2>{{ plural(result.signatures.length, 'signature') }}</h2>
         <article v-for="(s, i) in result.signatures" :key="i" class="sign">
@@ -130,7 +236,7 @@ watch(
                   v-if="explainFinding(f).tool"
                   type="button"
                   class="link"
-                  @click="openTool(explainFinding(f).tool!, files)"
+                  @click="openTool(explainFinding(f).tool!, files, explainFinding(f).values)"
                 >
                   {{ explainFinding(f).action }}
                 </button>
@@ -199,6 +305,17 @@ li > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.pages {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+.wait {
+  width: 90px;
+  align-self: center;
+}
+.row p {
+  align-self: center;
+}
 .sign {
   gap: 14px;
 }
@@ -239,6 +356,14 @@ dl {
   gap: 4px 16px;
   margin-top: 8px;
   font-size: 13px;
+}
+.facts {
+  margin: 0;
+}
+@media (min-width: 1000px) {
+  .facts {
+    grid-template-columns: repeat(2, max-content minmax(0, 1fr));
+  }
 }
 dt {
   color: var(--muted);

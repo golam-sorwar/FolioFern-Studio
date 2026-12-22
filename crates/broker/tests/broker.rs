@@ -1259,3 +1259,74 @@ fn phone_scans_become_a_searchable_document_below_a_size() {
         assert!(!v.iter().any(|x| x.ends_with("failed")), "{v:?}");
     }
 }
+
+#[test]
+fn names_and_collisions_are_known_before_anything_runs() {
+    let a = app();
+    std::fs::create_dir_all(a.path("in/out")).unwrap();
+    for n in ["in/a.png", "in/b.png", "in/out/a.jpg"] {
+        std::fs::write(a.path(n), photo(60, 40)).unwrap();
+    }
+    *a.shell.folder.lock().unwrap() = Some(a.path("in"));
+    let list = a.call(json!({"do":"pickInputFolder","recursive":true})).unwrap();
+    let inputs: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| json!({"handle":f["handle"],"revision":f["revision"]}))
+        .collect();
+    *a.shell.folder.lock().unwrap() = Some(a.path("in/out"));
+    let request = json!({"schema":1,"inputs":inputs,"pattern":"{stem}.{ext}","steps":[{"op":"encode","format":"jpeg"}],
+        "destination":{"grant":a.folder()},"exceptions":[{"input":1}]});
+    let f = a.call(json!({"do":"forecast","request":request})).unwrap();
+    let row = |i: usize| {
+        (
+            f[i]["name"].as_str().unwrap(),
+            f[i]["taken"] == true,
+            f[i]["inside"] == true,
+        )
+    };
+    assert_eq!(
+        [row(0), row(1), row(2)],
+        [("a.jpg", true, false), ("b.png", false, false), ("a.jpg", true, true)]
+    );
+    assert_eq!(f[2]["repeated"], true);
+    // The file that is left out takes no number.
+    let mut numbered = request.clone();
+    numbered["pattern"] = json!("photo-{n}.{ext}");
+    let f = a.call(json!({"do":"forecast","request":numbered})).unwrap();
+    assert_eq!(
+        [&f[0]["name"], &f[1]["name"], &f[2]["name"]],
+        ["photo-1.jpg", "b.png", "photo-2.jpg"]
+    );
+
+    let s = a.job(json!([inputs[0]]), json!([{"op":"encode","format":"jpeg"}]), json!({}));
+    let h = &s.items[0].outputs[0].handle;
+    let taken = a.call(json!({"do":"taken","handles":[h],"grant":a.folder()})).unwrap();
+    assert_eq!(taken, json!(["a.jpg"]));
+}
+
+#[test]
+fn a_long_check_can_be_given_up_and_started_again() {
+    let a = app();
+    let s = a.job(
+        json!([]),
+        json!([{"op":"blank-document","width":200,"height":200,"pages":3000}]),
+        json!({"destination":{"grant":a.folder()},"pattern":"many.pdf"}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let h = a.pick(&[a.path("out/many.pdf")])["handle"].clone();
+    let (b, c) = (
+        a.b.clone(),
+        serde_json::from_value(json!({"do":"check","handle":h})).unwrap(),
+    );
+    let check = std::thread::spawn(move || b.run(c).err());
+    while !check.is_finished() {
+        a.call(json!({"do":"cancelCheck","handle":h})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let r = check.join().unwrap();
+    assert!(matches!(r, Some(FfError::Cancelled)), "{r:?}");
+    let c = a.call(json!({"do":"check","handle":h})).unwrap();
+    assert_eq!(c["pages"].as_array().unwrap().len(), 3000);
+}

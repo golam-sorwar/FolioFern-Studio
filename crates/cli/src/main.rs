@@ -4,10 +4,11 @@
 use clap::{Args, Parser, Subcommand};
 use ff_core::{
     protocol::{Answer, Ask, Input},
+    ready::{self, Needs, Source},
     recipe::{validate_pattern, validate_steps, Conflict, Recipe},
     *,
 };
-use ff_export::Identity;
+use ff_export::{files::collect, names::forecast, publish, Identity, Outcome};
 use ff_jobs::{Item, Queue, Target, Viewer};
 use serde_json::json;
 use std::{io::Read, path::PathBuf, process::ExitCode, sync::mpsc};
@@ -25,9 +26,15 @@ struct Cli {
 
 #[derive(Args)]
 struct Common {
-    /// Input files
+    /// Input files or folders
     #[arg(required = true)]
     files: Vec<PathBuf>,
+    /// Also take files from folders inside the given folders
+    #[arg(long)]
+    recursive: bool,
+    /// Pack all results into one ZIP file with this name in the results folder
+    #[arg(long)]
+    zip: Option<String>,
     /// Folder for the results
     #[arg(short, long)]
     out: PathBuf,
@@ -40,7 +47,7 @@ struct Common {
     /// eco, balanced or fast
     #[arg(long, default_value = "balanced")]
     speed: String,
-    /// Check everything and list the work without doing it
+    /// Check everything and list the results without making them
     #[arg(long)]
     dry_run: bool,
     /// Print one JSON document instead of text
@@ -118,6 +125,14 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+    /// Meet written requirements and check every result against them
+    Prepare {
+        /// JSON file with the requirements, or a preset exported from the application
+        #[arg(long)]
+        needs: PathBuf,
+        #[command(flatten)]
+        c: Common,
+    },
     /// Run operations given as a JSON list; use - to read them from standard input
     Do {
         #[arg(long)]
@@ -143,7 +158,8 @@ fn bytes(s: &str) -> Result<u64> {
         "MB" | "M" => "MB",
         "KIB" => "KiB",
         "MIB" => "MiB",
-        _ => return Err(FfError::invalid("use B, KB, MB, KiB or MiB")),
+        "GB" | "G" => return bytes(&format!("{}MB", n * 1000.0)),
+        _ => return Err(FfError::invalid("use B, KB, MB, GB, KiB or MiB")),
     };
     units::byte_limit(n, unit, false).ok_or_else(|| FfError::invalid("the size is out of range"))
 }
@@ -152,6 +168,13 @@ fn is_pdf(p: &PathBuf) -> bool {
         let mut b = vec![];
         f.take(1024).read_to_end(&mut b).is_ok() && b.windows(5).any(|w| w == b"%PDF-")
     })
+}
+/// Enough to plan with: whether the file brings pages of its own.
+fn source(p: &PathBuf) -> Source {
+    Source {
+        pages: is_pdf(p) as u32,
+        ..Default::default()
+    }
 }
 fn secret(prompt: &str) -> Result<Secret> {
     rpassword::prompt_password(prompt)
@@ -207,7 +230,37 @@ fn worker() -> Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)))
 }
 
-fn run(cmd: Cmd) -> Result<bool> {
+/// Puts the files of folders in the place of the folders, without earlier results.
+fn expand_folders(c: &mut Common) -> Result<()> {
+    let mut all = vec![];
+    for f in std::mem::take(&mut c.files) {
+        if f.is_dir() {
+            all.extend(collect(&f, c.recursive, Some(&c.out))?);
+        } else {
+            all.push(f);
+        }
+    }
+    if all.is_empty() {
+        return Err(FfError::invalid("the folders hold no files that can be used"));
+    }
+    c.files = all;
+    Ok(())
+}
+
+fn run(mut cmd: Cmd) -> Result<bool> {
+    if let Cmd::Resize { c, .. }
+    | Cmd::Compress { c, .. }
+    | Cmd::Convert { c, .. }
+    | Cmd::Merge { c }
+    | Cmd::Protect { c }
+    | Cmd::Sign { c, .. }
+    | Cmd::Run { c, .. }
+    | Cmd::Prepare { c, .. }
+    | Cmd::Do { c, .. } = &mut cmd
+    {
+        expand_folders(c)?;
+    }
+    let mut needs = None;
     let encode = |format, quality, lossless, max_bytes| Operation::Encode {
         format,
         quality,
@@ -401,7 +454,29 @@ fn run(cmd: Cmd) -> Result<bool> {
         }
         Cmd::Run { recipe, c } => {
             let r = Recipe::parse(&std::fs::read_to_string(recipe)?)?;
-            (c, vec![r.steps], false, r.output.name)
+            let sources: Vec<_> = c.files.iter().map(source).collect();
+            let p = r.plan(&sources)?;
+            needs = r.needs;
+            (c, vec![p.steps], p.combine, r.output.name)
+        }
+        Cmd::Prepare { needs: file, c } => {
+            let text = std::fs::read_to_string(file)?;
+            let (n, name) = match Recipe::parse(&text) {
+                Ok(Recipe {
+                    needs: Some(n), output, ..
+                }) => (n, output.name),
+                _ => (
+                    serde_json::from_str::<Needs>(&text).map_err(|e| FfError::invalid(e.to_string()))?,
+                    "{stem}.{ext}".into(),
+                ),
+            };
+            let sources: Vec<_> = c.files.iter().map(source).collect();
+            let p = n.agreed(&sources)?;
+            for x in &p.clashes {
+                eprintln!("note: {}", x.message);
+            }
+            needs = Some(n);
+            (c, vec![p.steps], p.combine, name)
         }
         Cmd::Do { steps, combine, c } => {
             let s = if steps == "-" {
@@ -465,7 +540,11 @@ fn run(cmd: Cmd) -> Result<bool> {
             guards,
             steps: s.clone(),
             pattern: pattern.clone(),
-            target: Target::Folder(out.clone(), conflict),
+            target: if c.zip.is_some() {
+                Target::Draft
+            } else {
+                Target::Folder(out.clone(), conflict)
+            },
             private: vec![],
         }
     };
@@ -481,7 +560,12 @@ fn run(cmd: Cmd) -> Result<bool> {
             .collect()
     };
     if c.dry_run {
-        let plan: Vec<_> = items.iter().map(|i| json!({"input": i.inputs.iter().map(|x| &x.name).collect::<Vec<_>>(), "steps": i.steps.iter().map(Operation::name).collect::<Vec<_>>(), "name": i.pattern})).collect();
+        let mut plan = vec![];
+        for (n, i) in items.iter().enumerate() {
+            let e = forecast(&i.pattern, &i.name, n + 1, &i.steps)?;
+            let taken = e.exact && c.zip.is_none() && out.join(&e.name).exists();
+            plan.push(json!({"input": i.inputs.iter().map(|x| &x.name).collect::<Vec<_>>(), "steps": i.steps.iter().map(Operation::name).collect::<Vec<_>>(), "name": e.name, "exact": e.exact, "several": e.several, "exists": taken}));
+        }
         if c.json {
             println!("{}", json!({"dryRun": true, "items": plan}));
         } else {
@@ -521,14 +605,55 @@ fn run(cmd: Cmd) -> Result<bool> {
         }
     }
     let r = q.snapshot(&job)?;
+    let made = || r.items.iter().flat_map(|i| &i.outputs);
+    let mut verdicts = std::collections::HashMap::new();
+    if let Some(n) = &needs {
+        let v = Viewer::new(worker()?, s.0.clone());
+        for o in made() {
+            let Some(f) = q.output(&o.handle) else { continue };
+            let input = Input {
+                path: f.path,
+                name: f.name,
+                password: Secret::default(),
+            };
+            let ask = Ask::Verify {
+                input,
+                needs: n.clone(),
+                quality: o.facts.quality,
+            };
+            if let (Answer::Verdicts(list), _) = v.ask(None, ask)? {
+                if !c.json {
+                    for x in &list {
+                        println!("  {}: {:?}, wanted {}, found {}", x.check, x.state, x.wanted, x.found);
+                    }
+                }
+                verdicts.insert(o.handle.clone(), list);
+            }
+        }
+    }
+    let met = verdicts.values().flatten().all(|v| v.state != ready::Standing::Failed);
+    if let Some(name) = c.zip.as_ref().filter(|_| made().next().is_some()) {
+        let parts: Vec<_> = made()
+            .filter_map(|o| q.output(&o.handle))
+            .map(|o| (o.path, o.name))
+            .collect();
+        let tmp = s.0.join("results.zip");
+        ff_export::pack::pack(&parts, &tmp)?;
+        let name = ff_export::sanitise(name.trim_end_matches(".zip")) + ".zip";
+        if let Outcome::Saved(p) = publish(&tmp, &out, &name, conflict, &[])? {
+            if !c.json {
+                println!("{}", p.file_name().unwrap_or_default().to_string_lossy());
+            }
+        }
+    }
     if c.json {
         println!(
             "{}",
-            json!({"items": r.items.iter().map(|i| json!({"input": i.name, "state": i.state, "error": i.error, "outputs": i.outputs.iter().map(|o| json!({"name": o.name, "facts": o.facts})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+            json!({"items": r.items.iter().map(|i| json!({"input": i.name, "state": i.state, "error": i.error, "outputs": i.outputs.iter().map(|o| json!({"name": o.name, "facts": o.facts, "checks": verdicts.get(&o.handle)})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
         );
     }
     q.close();
-    Ok(r.state == JobState::Completed)
+    Ok(r.state == JobState::Completed && met)
 }
 
 fn inspect(files: Vec<PathBuf>, as_json: bool) -> Result<bool> {

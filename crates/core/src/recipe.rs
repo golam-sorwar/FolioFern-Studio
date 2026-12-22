@@ -1,7 +1,7 @@
 //! Versioned declarative recipes.
 use crate::{
-    ready::{Needs, Plan, Source},
-    FfError, Kind, Operation, Result,
+    ready::{Needs, NeedsPlan, Source},
+    FfError, Kind, OcrFormat, Operation, Result,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -94,6 +94,57 @@ pub fn validate_steps(input: Kind, steps: &[Operation]) -> Result<Kind> {
     Ok(kind)
 }
 
+/// Ending of the results and whether there may be several from one file.
+pub fn result_ending(name: &str, steps: &[Operation]) -> (String, bool) {
+    use Operation::*;
+    let own = name.rsplit_once('.').map_or("", |n| n.1).to_lowercase();
+    let mut end = match own.as_str() {
+        "jpeg" | "jfif" => "jpg".to_owned(),
+        // These are read but not written.
+        "heic" | "heif" | "svg" => "png".into(),
+        _ => own,
+    };
+    let mut many = false;
+    for s in steps {
+        end = match s {
+            Encode { format, .. } => format.ext().into(),
+            RenderPages { format, pages, .. } => {
+                many |= pages.trim().parse::<usize>().is_err();
+                format.ext().into()
+            }
+            ExtractImages {} => {
+                many = true;
+                "…".into()
+            }
+            PdfToText {} => "txt".into(),
+            PdfToMarkdown {} | KeySentences { .. } => "md".into(),
+            PdfToHtml {} => "html".into(),
+            PdfToDocx {} => "docx".into(),
+            PdfToXlsx {} => "xlsx".into(),
+            PdfToPptx {} => "pptx".into(),
+            PdfToCsv {} => {
+                many = true;
+                "csv".into()
+            }
+            OcrData { format, .. } => match format {
+                OcrFormat::Text => "txt".into(),
+                OcrFormat::Hocr => "hocr".into(),
+                OcrFormat::Tsv => "tsv".into(),
+            },
+            FormData { format } => format!("{format:?}").to_lowercase(),
+            s => {
+                many |= matches!(s, Split { .. } | FillFromData { .. });
+                if s.kinds().1 == Kind::Pdf {
+                    "pdf".into()
+                } else {
+                    end
+                }
+            }
+        };
+    }
+    (end, many)
+}
+
 impl Recipe {
     pub fn parse(json: &str) -> Result<Self> {
         if json.len() > 1 << 20 {
@@ -104,10 +155,10 @@ impl Recipe {
         Ok(r)
     }
     /// What to do with these files. Requirements lead to steps that suit the number and shape of the files.
-    pub fn plan(&self, sources: &[Source]) -> Result<Plan> {
+    pub fn plan(&self, sources: &[Source]) -> Result<NeedsPlan> {
         match &self.needs {
             Some(n) => n.agreed(sources),
-            None => Ok(Plan {
+            None => Ok(NeedsPlan {
                 clashes: vec![],
                 steps: self.steps.clone(),
                 exceptions: vec![],

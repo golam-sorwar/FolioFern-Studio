@@ -43,7 +43,7 @@ export type Field = Base &
     | { type: 'anchor'; value: Anchor }
     | { type: 'choice' | 'select'; value: string; options: [string, string, string?][] }
     | { type: 'limit'; value: null }
-    | { type: 'languages'; value: string[] }
+    | { type: 'languages'; value: string[]; optional?: boolean }
   );
 export interface Plan {
   steps: Operation[];
@@ -77,7 +77,7 @@ export type Tool = Common &
       }
     | { view: 'document'; mode: Mode }
     | { view: 'image'; panel: 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export' }
-    | { view: 'compress' | 'batch' | 'compare' | 'check' }
+    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' }
   );
 
 const n = (v: Values, k: string) => Number(v[k] ?? 0);
@@ -1508,11 +1508,11 @@ export const tools: Tool[] = [
     id: 'check',
     view: 'check',
     name: 'Check document',
-    summary: 'Signatures, reading, printing and privacy',
+    summary: 'Contents, signatures, printing and privacy',
     icon: 'checklist',
     group: 'Protect and review',
-    aliases: 'accessibility preflight verify signature inspect audit fonts dpi',
-    kinds: P,
+    aliases: 'accessibility preflight verify signature inspect audit fonts dpi properties facts',
+    kinds: ['pdf', 'image'],
   },
   simple(
     'unlock',
@@ -1548,6 +1548,17 @@ export const tools: Tool[] = [
     many: true,
   },
 
+  {
+    id: 'prepare-upload',
+    view: 'prepare',
+    name: 'Prepare for upload',
+    summary: 'Meet written requirements and check every one',
+    icon: 'checklist',
+    group: 'Automate',
+    aliases: 'requirements form portal application photo passport visa id size limit under kb scan rules preset',
+    kinds: ['image', 'pdf'],
+    many: true,
+  },
   {
     id: 'batch',
     view: 'batch',
@@ -1613,7 +1624,7 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
     } else if ((f.type === 'text' || f.type === 'password') && !f.optional && !String(x ?? '').trim())
       out[f.key] = 'This can’t be empty';
     else if (f.type === 'pages' && !String(x ?? '').trim()) out[f.key] = 'Enter pages, or all';
-    else if (f.type === 'languages' && !(x as string[]).length) out[f.key] = 'Choose at least one language';
+    else if (f.type === 'languages' && !f.optional && !(x as string[]).length) out[f.key] = 'Choose at least one language';
   }
   return out;
 }

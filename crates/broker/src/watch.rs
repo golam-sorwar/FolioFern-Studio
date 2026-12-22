@@ -1,12 +1,11 @@
 //! Folder rules: polls enabled folders and runs a recipe on files that have finished arriving.
 use crate::{
-    files,
     settings::{read, write},
     store::Broker,
     WatchRule,
 };
 use ff_core::{FfError, Result};
-use ff_export::Identity;
+use ff_export::{files, Identity};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -21,6 +20,8 @@ pub struct Stored {
     pub name: String,
     pub recipe: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub recursive: bool,
     pub source: PathBuf,
     pub target: PathBuf,
 }
@@ -35,6 +36,7 @@ impl Stored {
             name: self.name.clone(),
             recipe: self.recipe.clone(),
             enabled: self.enabled,
+            recursive: self.recursive,
             source: n(&self.source),
             target: n(&self.target),
         }
@@ -56,7 +58,7 @@ impl Broker {
         }
         self.recipe(&r.recipe)?;
         if let Some(old) = all.iter_mut().find(|w| w.id == r.id) {
-            (old.name, old.recipe, old.enabled) = (r.name, r.recipe, r.enabled);
+            (old.name, old.recipe, old.enabled, old.recursive) = (r.name, r.recipe, r.enabled, r.recursive);
         } else {
             let (source, target) = (self.folder(&r.source)?, self.folder(&r.target)?);
             let real = |p: &PathBuf| std::fs::canonicalize(p);
@@ -69,6 +71,7 @@ impl Broker {
                 name: r.name,
                 recipe: r.recipe,
                 enabled: r.enabled,
+                recursive: r.recursive,
                 source,
                 target,
             });
@@ -94,7 +97,7 @@ pub fn run(b: Weak<Broker>) {
         seen.retain(|k, _| rules.iter().any(|r| r.enabled && r.id == *k));
         for r in rules.iter().filter(|r| r.enabled) {
             // A disconnected drive is not an empty folder; everything already known stays known.
-            let Ok(list) = files::collect(&r.source, false) else {
+            let Ok(list) = files::collect(&r.source, r.recursive, None) else {
                 continue;
             };
             let now: Vec<(PathBuf, Identity)> = list

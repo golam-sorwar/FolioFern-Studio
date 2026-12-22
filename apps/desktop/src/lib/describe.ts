@@ -32,6 +32,15 @@ const names: Partial<Record<Operation['op'], string>> = {
   ocr: 'Recognise text',
   'pdf-info': 'Set details',
 };
+/** A limit one byte short of a round size was asked for as “below”. */
+const limit = (n: number) => ((n + 1) % 1000 === 0 ? `below ${bytes(n + 1)}` : `to at most ${bytes(n)}`);
+const languageOf = (code: string): string => {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code.split('_')[0]!) ?? code;
+  } catch {
+    return code;
+  }
+};
 export const formatName: Record<string, string> = {
   jpeg: 'JPG',
   png: 'PNG',
@@ -53,7 +62,7 @@ export function describe(o: Operation): string {
             ? `Resize to ${o.width} × ${o.height} px`
             : `Resize to ${o.width ? `${o.width} px wide` : `${o.height} px high`}`;
     case 'encode':
-      return `Save as ${formatName[o.format] ?? o.format}${o.lossless ? ', lossless' : o.maxBytes ? `, at most ${bytes(o.maxBytes)}` : o.quality ? `, quality ${o.quality}` : ''}`;
+      return `Save as ${formatName[o.format] ?? o.format}${o.lossless ? ', lossless' : o.maxBytes ? `, ${limit(o.maxBytes)}` : o.quality ? `, quality ${o.quality}` : ''}`;
     case 'rotate':
       return `Rotate ${o.degrees}°`;
     case 'adjust':
@@ -61,13 +70,27 @@ export function describe(o: Operation): string {
     case 'text-overlay':
       return `Add “${o.text}”`;
     case 'metadata':
-      return o.policy === 'preserve' ? 'Keep photo details' : 'Remove personal details';
+      return o.policy === 'preserve'
+        ? 'Keep photo details'
+        : o.policy === 'keep-date'
+          ? 'Keep only the capture date'
+          : 'Remove personal details';
     case 'compress-pdf':
       return o.maxBytes
-        ? `Compress to ${bytes(o.maxBytes)}`
+        ? `Compress ${limit(o.maxBytes)}`
         : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss' }[o.preset]}`;
     case 'render-pages':
       return `Pages to ${formatName[o.format] ?? o.format}, ${o.dpi} DPI`;
+    case 'keep-pages':
+      return `Keep pages ${o.pages}`;
+    case 'delete-pages':
+      return `Remove pages ${o.pages}`;
+    case 'rotate-pages':
+      return o.pages === 'all' ? `Turn every page ${o.degrees}°` : `Turn pages ${o.pages} by ${o.degrees}°`;
+    case 'crop-to-ratio':
+      return `Crop to the shape ${o.width} to ${o.height}`;
+    case 'ocr':
+      return `Recognise text in ${o.languages.map(languageOf).join(' and ')}`;
     case 'stamp':
       return `Add “${o.text}”`;
     default: {

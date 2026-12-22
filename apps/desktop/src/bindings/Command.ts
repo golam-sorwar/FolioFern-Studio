@@ -2,17 +2,19 @@
 import type { Conflict } from "./Conflict";
 import type { JobRequest } from "./JobRequest";
 import type { Kind } from "./Kind";
+import type { Needs } from "./Needs";
 import type { Operation } from "./Operation";
 import type { Recipe } from "./Recipe";
 import type { Secret } from "./Secret";
 import type { Settings } from "./Settings";
+import type { Source } from "./Source";
 import type { WatchRule } from "./WatchRule";
 
 export type Command = { "do": "capabilities" } | { "do": "pickFiles", many: boolean, kinds: Array<Kind>, } | { "do": "pickInputFolder", recursive: boolean, } | { "do": "pickFolder" } | { "do": "pickSave", name: string, } | { "do": "pasteImage" } | { "do": "inspect", handle: string, password?: Secret, } | { "do": "forget", handles: Array<string>, } | { "do": "thumb", handle: string, max: number, } | { "do": "open", handle: string, } | { "do": "close", session: string, } | { "do": "edit", session: string, op: Operation, extras: Array<string>, } | { "do": "undo", session: string, } | { "do": "redo", session: string, } | { "do": "page", session: string, page: number, } | { "do": "tile", session: string, page: number, scale: number, x: number, y: number, w: number, h: number, 
 /**
  * Shows the page with the paragraph being typed.
  */
-draft?: boolean, } | { "do": "draft", session: string, op?: Operation, } | { "do": "search", session: string, text: string, matchCase: boolean, wholeWord: boolean, } | { "do": "preview", session: string, steps: Array<Operation>, max: number, } | { "do": "findPage", session: string, } | { "do": "fonts" } | { "do": "compare", left: string, right: string, } | { "do": "check", handle: string, } | { "do": "saveSession", session: string, grant: string, replaceOriginal: boolean, } | { "do": "start", request: JobRequest, } | { "do": "snapshot", job: string, } | { "do": "cancel", job: string, item?: number, } | { "do": "pause", job: string, on: boolean, } | { "do": "retry", job: string, conflict?: Conflict, } | { "do": "forgetJob", job: string, } | { "do": "saveDrafts", handles: Array<string>, grant: string, conflict: Conflict, } | { "do": "zipDrafts", handles: Array<string>, grant: string, } | { "do": "openOutput", handle: string, } | { "do": "revealOutput", handle: string, } | { "do": "openWebsite" } | { "do": "useOutput", handle: string, 
+draft?: boolean, } | { "do": "draft", session: string, op?: Operation, } | { "do": "search", session: string, text: string, matchCase: boolean, wholeWord: boolean, } | { "do": "preview", session: string, steps: Array<Operation>, max: number, } | { "do": "findPage", session: string, } | { "do": "fonts" } | { "do": "compare", left: string, right: string, } | { "do": "check", handle: string, } | { "do": "cancelCheck", handle: string, } | { "do": "forecast", request: JobRequest, } | { "do": "taken", handles: Array<string>, grant: string, } | { "do": "planNeeds", needs: Needs, sources?: Array<Source>, } | { "do": "verify", handle: string, needs: Needs, } | { "do": "saveSession", session: string, grant: string, replaceOriginal: boolean, } | { "do": "start", request: JobRequest, } | { "do": "snapshot", job: string, } | { "do": "cancel", job: string, item?: number, } | { "do": "pause", job: string, on: boolean, } | { "do": "retry", job: string, conflict?: Conflict, } | { "do": "forgetJob", job: string, } | { "do": "saveDrafts", handles: Array<string>, grant: string, conflict: Conflict, } | { "do": "zipDrafts", handles: Array<string>, grant: string, } | { "do": "openOutput", handle: string, } | { "do": "revealOutput", handle: string, } | { "do": "openWebsite" } | { "do": "useOutput", handle: string, 
 /**
  * Keep an unsaved result readable after its job is forgotten.
  */

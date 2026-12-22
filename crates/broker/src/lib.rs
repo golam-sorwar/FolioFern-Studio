@@ -1,13 +1,12 @@
 //! The trusted side of the application: file access, sessions, jobs and settings.
 //! The interface sends `Command`s holding opaque handles and never sees a path.
 mod command;
-mod files;
 mod settings;
 mod store;
 mod watch;
 
 pub use command::{Command, Event, Reply, Saved};
-pub use files::natural;
+pub use ff_export::files::natural;
 pub use settings::{SavedRecipe, Settings, WatchRule};
 pub use store::Broker;
 

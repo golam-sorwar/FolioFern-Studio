@@ -110,6 +110,19 @@ pub enum Command {
     Check {
         handle: String,
     },
+    /// Gives up a check that is running or waiting.
+    CancelCheck {
+        handle: String,
+    },
+    /// Names the results of a request would get. Nothing is read or written.
+    Forecast {
+        request: JobRequest,
+    },
+    /// Names of results that already exist in a folder.
+    Taken {
+        handles: Vec<String>,
+        grant: String,
+    },
     /// Steps that meet requirements, and what stands in the way. Reads no files.
     PlanNeeds {
         needs: Needs,

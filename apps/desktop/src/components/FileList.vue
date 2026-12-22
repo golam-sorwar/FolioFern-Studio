@@ -6,6 +6,7 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import { call } from '@/lib/bridge';
 import { useVisible } from '@/lib/shortcuts';
 import { bytes, explain, plural } from '@/lib/format';
+import { useSome } from '@/lib/some';
 import { dropped, identify, notify, report } from '@/lib/store';
 import AppIcon from './AppIcon.vue';
 import FileThumb from './FileThumb.vue';
@@ -14,6 +15,7 @@ const props = withDefaults(
   { title: '' },
 );
 const files = defineModel<OpenedFile[]>({ required: true });
+const rows = useSome(files, 'end');
 const emit = defineEmits<{ added: [OpenedFile[]] }>();
 const over = ref(false),
   drag = ref(-1),
@@ -26,7 +28,7 @@ async function add(list: OpenedFile[]) {
   if (!list.length) return;
   const wrong: string[] = [],
     taken = props.many ? list : list.slice(0, 1);
-  const rows: OpenedFile[] = [];
+  const good: OpenedFile[] = [];
   loading.value++;
   try {
     for (const raw of taken) {
@@ -34,15 +36,15 @@ async function add(list: OpenedFile[]) {
       const f = taken.length > 40 ? raw : await identify(raw),
         k = type(f);
       if (k && props.kinds.length && !props.kinds.includes(k)) wrong.push(f.name);
-      else rows.push(f);
+      else good.push(f);
     }
-    files.value = props.many ? [...files.value, ...rows] : rows.length ? rows : files.value;
+    files.value = props.many ? [...files.value, ...good] : good.length ? good : files.value;
     if (wrong.length)
       notify(
         wrong.length === 1 ? `${wrong[0]} wasn’t added` : `${plural(wrong.length, 'file')} weren’t added`,
         `This tool works with ${what.value}.`,
       );
-    if (rows.length) emit('added', rows);
+    if (good.length) emit('added', good);
   } catch (e) {
     report(e);
   } finally {
@@ -127,7 +129,7 @@ defineExpose({ add, pick });
       <p v-if="ordered && files.length > 1" class="muted order">Files are used from top to bottom. Drag to change the order.</p>
       <ul class="list scroll">
         <li
-          v-for="(f, i) in files"
+          v-for="(f, i) in rows"
           :key="f.handle || i"
           :draggable="ordered"
           :class="{ lifted: drag === i }"
@@ -160,6 +162,7 @@ defineExpose({ add, pick });
               ><span v-if="f.info?.type === 'image' && f.info.hasGps" class="badge warn">Contains location</span>
             </div>
           </div>
+          <slot name="row" :file="f" :index="i" />
           <template v-if="ordered && files.length > 1"
             ><button type="button" class="icon-btn" :disabled="i === 0" :aria-label="`Move ${f.name} up`" @click="move(i, i - 1)">
               <AppIcon name="up" :size="17" /></button
@@ -181,6 +184,9 @@ defineExpose({ add, pick });
           >
             <AppIcon name="close" :size="17" />
           </button>
+        </li>
+        <li v-if="rows.length < files.length" ref="end" class="more muted" aria-hidden="true">
+          {{ plural(files.length - rows.length, 'more file') }}
         </li>
       </ul>
     </template>

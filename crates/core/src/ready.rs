@@ -50,7 +50,6 @@ pub struct Needs {
     #[ts(as = "Option<_>")]
     pub replace_background: bool,
     pub ppi: Option<f32>,
-    #[ts(type = "number")]
     pub max_bytes: Option<u64>,
     pub min_quality: Option<u8>,
     #[ts(as = "Option<_>")]
@@ -147,7 +146,7 @@ pub struct Clash {
 /// Everything a job needs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct Plan {
+pub struct NeedsPlan {
     pub clashes: Vec<Clash>,
     pub steps: Vec<Operation>,
     /// Files with steps of their own, because they were cropped by hand.
@@ -170,7 +169,7 @@ pub struct Exception {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
-pub enum State {
+pub enum Standing {
     Passed,
     Failed,
     Review,
@@ -180,7 +179,7 @@ pub enum State {
 #[ts(export)]
 pub struct Verdict {
     pub check: String,
-    pub state: State,
+    pub state: Standing,
     pub wanted: String,
     pub found: String,
 }
@@ -584,9 +583,9 @@ impl Needs {
         }
         v
     }
-    pub fn plan(&self, sources: &[Source]) -> Plan {
+    pub fn plan(&self, sources: &[Source]) -> NeedsPlan {
         let pdf = self.kind == Kind::Pdf;
-        Plan {
+        NeedsPlan {
             clashes: self.clashes(sources),
             steps: if pdf {
                 self.document_steps(sources)
@@ -606,7 +605,7 @@ impl Needs {
         }
     }
     /// The steps, or the first reason why there can't be any.
-    pub fn agreed(&self, sources: &[Source]) -> Result<Plan> {
+    pub fn agreed(&self, sources: &[Source]) -> Result<NeedsPlan> {
         if !matches!(self.kind, Kind::Image | Kind::Pdf) {
             return Err(FfError::invalid("choose pictures or a PDF"));
         }

@@ -2,9 +2,11 @@
 /** One open tab. Hidden tabs keep their state; closing a tab releases everything it held. */
 import { computed, defineAsyncComponent, provide } from 'vue';
 import { tabVisible } from '@/lib/shortcuts';
-import { activeId, type Tab } from '@/lib/store';
+import { commandTool, understand } from '@/lib/commands';
+import { activeId, capabilities, settings, type Tab } from '@/lib/store';
 import { toolById } from '@/lib/tools';
 const BatchView = defineAsyncComponent(() => import('./BatchView.vue')),
+  PrepareView = defineAsyncComponent(() => import('./PrepareView.vue')),
   CheckDocs = defineAsyncComponent(() => import('./CheckDocs.vue')),
   CompareDocs = defineAsyncComponent(() => import('./CompareDocs.vue')),
   CompressView = defineAsyncComponent(() => import('./CompressView.vue'));
@@ -16,7 +18,12 @@ provide(
   tabVisible,
   computed(() => props.tab.id === activeId.value),
 );
+const asked = props.tab.kind === 'tool' && props.tab.tool === 'command' ? props.tab.values : undefined;
+const command = asked
+  ? understand(String(asked.text), capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages).commands[Number(asked.option)]
+  : undefined;
 const form = computed(() => {
+  if (command) return commandTool(command);
   const t = props.tab.kind === 'tool' ? toolById(props.tab.tool) : undefined;
   return t?.view === 'form' ? t : undefined;
 });
@@ -30,11 +37,16 @@ const form = computed(() => {
     <template v-else-if="tab.kind === 'tool'"
       ><CompressView v-if="tab.tool === 'compress-image'" :files="tab.files" /><CompareDocs
         v-else-if="tab.tool === 'compare'"
-        :files="tab.files" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><ToolView
+        :files="tab.files" /><PrepareView
+        v-else-if="tab.tool === 'prepare-upload'"
+        :id="tab.id"
+        :files="tab.files"
+        :preset="String(tab.values?.preset ?? '')" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><ToolView
         v-else-if="form"
         :id="tab.id"
         :tool="form"
         :files="tab.files"
+        :values="tab.values ?? {}"
     /></template>
   </div>
 </template>

@@ -161,7 +161,10 @@ const flows = {
     await page.getByRole('button', { name: 'Save a copy' }).click();
     for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
     const said = execFileSync('pdftotext', ['-layout', join(out, 'edited.pdf'), '-']).toString();
-    assert.match(said.replace(/\s+/g, ' '), /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/);
+    assert.match(
+      said.replace(/\s+/g, ' '),
+      /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/,
+    );
   },
 
   async trust({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
@@ -191,6 +194,7 @@ const flows = {
     const signed = await saveAs('signed.pdf');
     await tool('Check document');
     await choose(signed);
+    await press('Check every page');
     await view().getByText('Unchanged since signing').waitFor();
     await shot('check');
     await tool('Split');
@@ -338,10 +342,14 @@ const flows = {
     const contrast = () =>
       link.evaluate((e) => {
         const light = (c) => {
-          const [r, g, b] = c.match(/[\d.]+/g).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          const [r, g, b] = c
+            .match(/[\d.]+/g)
+            .map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
           return 0.2126 * r + 0.7152 * g + 0.0722 * b;
         };
-        const [a, b] = [getComputedStyle(e).color, getComputedStyle(e.closest('nav')).backgroundColor].map(light).sort((x, y) => y - x);
+        const [a, b] = [getComputedStyle(e).color, getComputedStyle(e.closest('nav')).backgroundColor]
+          .map(light)
+          .sort((x, y) => y - x);
         return (a + 0.05) / (b + 0.05);
       });
     await link.waitFor();
@@ -425,6 +433,169 @@ const flows = {
     await page.getByRole('button', { name: 'Copy link' }).click();
     await page.getByText('Link copied').waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'https://golamsorwar.com/');
+  },
+
+  /** Written requirements are planned, met and checked on the saved file, and a failure is never shown as success. */
+  async prepare({ page, tool, choose, press, view, saveAs, shot, out, post }) {
+    await tool('Prepare for upload');
+    await choose('portrait.jpg');
+    const field = (name) => view().getByLabel(name, { exact: true });
+    await field('Hidden details').selectOption('keep-date');
+    await field('Format').selectOption('bmp');
+    await view()
+      .getByText(/files are written without a capture date/)
+      .first()
+      .waitFor();
+    assert.ok(await view().getByRole('button', { name: 'Prepare', exact: true }).isDisabled(), 'contradictions stop the run');
+    await shot('prepare-clash');
+    await field('Hidden details').selectOption('remove');
+    await field('Format').selectOption('jpeg');
+    await field('Largest file').fill('60');
+    await view().getByRole('switch', { name: 'Must stay below this size' }).click();
+    await view().getByRole('switch', { name: 'Plain background' }).click();
+    await field('For you to check').fill('Eyes are open');
+    await press('Crop portrait.jpg');
+    await page.getByRole('dialog').getByRole('button', { name: 'Use this crop' }).waitFor();
+    await page.waitForTimeout(500);
+    await page.locator('.dialog [aria-label^="Part to keep"]').first().focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowUp');
+    await shot('prepare-crop');
+    await page.getByRole('button', { name: 'Use this crop' }).click();
+    await view().getByText('Cropped').waitFor();
+    await press('Save as a preset');
+    await page.getByLabel('Name', { exact: true }).fill('Badge photo');
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Preset saved').waitFor();
+    await page.waitForTimeout(300);
+    await shot('prepare');
+    await press('Prepare');
+    await view().getByText('1 point for you to check').waitFor({ timeout: 60000 });
+    assert.equal(await view().getByText('Meets everything you asked for').count(), 0);
+    await view().getByLabel('I checked this').check();
+    await view().getByText('Meets everything you asked for').waitFor();
+    await shot('prepare-done');
+    await page.waitForTimeout(100);
+    const at = await (async () => {
+      await page.evaluate(() => 0);
+      const to = join(out, 'badge.jpg');
+      await post('/shell', [to]);
+      await press('Save as…');
+      await view().getByText('Checked again on the saved file.').waitFor();
+      return to;
+    })();
+    const made = readFileSync(at);
+    assert.ok(made.length < 60_000 && made[0] === 0xff && made[1] === 0xd8);
+    assert.ok(!made.includes('Exif'), 'hidden details are gone');
+
+    // A result that fails a check is not offered as a success.
+    await page.route('**/call', (r) =>
+      r.request().postData()?.includes('"verify"')
+        ? r.fulfill({ json: [{ check: 'pixels', state: 'failed', wanted: '600 × 600', found: '599 × 600' }] })
+        : r.continue(),
+    );
+    await press('Change settings');
+    await press('Prepare');
+    await view().getByText('1 requirement not met').waitFor({ timeout: 60000 });
+    assert.equal(
+      await view()
+        .getByText(/Ready to save|Meets everything/)
+        .count(),
+      0,
+    );
+    assert.equal(await view().locator('.tick.good, .btn.primary').count(), 0);
+    await shot('prepare-failed');
+    await page.unroute('**/call');
+
+    // The preset opens from the batch page, where the same requirements are listed as a recipe.
+    await page.getByRole('button', { name: 'Batch', exact: true }).click();
+    await view().locator('summary').filter({ hasText: 'Recipes' }).click();
+    await page
+      .getByRole('button', { name: /^Badge photo/ })
+      .first()
+      .click();
+    await view().getByRole('heading', { name: 'Prepare for upload' }).waitFor();
+    assert.equal(await field('Largest file').inputValue(), '59.999');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(300);
+    await shot('prepare-small');
+  },
+
+  /** A typed request shows its steps, files and result before it runs; other words only search. */
+  async ask({ page, answer, view, press, saveAs, shot, fx, tool, choose }) {
+    const ask = async (text) => {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type(text);
+      await page.waitForTimeout(200);
+    };
+    await answer('survey.pdf');
+    await page.keyboard.press('Control+o');
+    await page.getByRole('button', { name: 'Save a copy' }).waitFor();
+    await ask('extract pages 2-3 then compress below 1 MB');
+    const row = page.getByRole('option').first();
+    assert.match(await row.innerText(), /Keep pages 2-3, then Compress below 1 MB\s+survey\.pdf/s);
+    await shot('ask');
+    await page.keyboard.press('Enter');
+    await view().getByRole('heading', { name: 'Steps' }).waitFor();
+    assert.equal(await view().locator('ol.steps li').count(), 2);
+    await shot('ask-steps');
+    await press('Run these steps');
+    const f = await saveAs('part.pdf');
+    assert.match(execFileSync('pdfinfo', [f]).toString(), /Pages:\s+2\b/);
+    await ask('extract pages 2-3 and send them away');
+    await page.getByText(/isn’t something this box understands/).waitFor();
+    await page.keyboard.press('Escape');
+
+    // The same facts by hand: what is in a file, then every page on request.
+    await tool('Check document');
+    await choose('survey.pdf');
+    await view().getByText('Page size', { exact: true }).waitFor();
+    assert.equal(
+      await view()
+        .getByText(/can be selected/)
+        .count(),
+      0,
+      'pages are only read when asked',
+    );
+    await press('Check every page');
+    await view()
+      .getByText(/pages? have text that can be selected/)
+      .waitFor();
+    await page.waitForTimeout(200);
+    await shot('inspect');
+    await page.keyboard.press('Control+w');
+    await tool('Check document');
+    await choose('hills.jpg');
+    await view().getByText('Dimensions', { exact: true }).waitFor();
+    await shot('inspect-picture');
+  },
+
+  /** Names and collisions are shown before a run, single files can differ, and results can go into one ZIP file. */
+  async foresee({ page, answer, shot, out, view }) {
+    writeFileSync(join(out, 'hills.jpg'), 'older');
+    await page.getByRole('button', { name: 'Batch', exact: true }).click();
+    await answer('hills.jpg', 'valley.png', 'mark.png');
+    await page.getByRole('button', { name: 'Choose files' }).click();
+    await view().getByText('valley.png').waitFor();
+    await view().getByRole('switch', { name: 'Treat some files differently' }).click();
+    await view().getByLabel('Steps for mark.png').selectOption('skip');
+    await answer(out);
+    await page.getByRole('button', { name: 'Show the results first, without running' }).click();
+    const list = page.getByRole('list', { name: 'Expected names' });
+    await list.waitFor();
+    assert.match(await list.innerText(), /hills\.jpg\s+hills\.jpg\s+Exists\s+valley\.png\s+valley\.jpg\s+mark\.png\s+Left out/);
+    assert.deepEqual(readdirSync(out), ['hills.jpg'], 'nothing ran');
+    await shot('foresee');
+    await page.getByRole('button', { name: 'Run now' }).click();
+    await page.getByText('2 files completed').waitFor({ timeout: 30000 });
+    assert.equal(readdirSync(out).length, 3);
+    assert.equal(readFileSync(join(out, 'hills.jpg'), 'utf8'), 'older', 'the older file is kept');
+    await shot('foresee-done');
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await view().getByRole('radio', { name: 'One ZIP file' }).click();
+    await answer(join(out, 'all.zip'));
+    await page.getByRole('button', { name: /^Run on 3 files/ }).click();
+    await page.getByText('saved in all.zip').waitFor({ timeout: 30000 });
+    assert.match(execFileSync('unzip', ['-Z1', join(out, 'all.zip')]).toString(), /hills\.jpg\nvalley\.jpg/);
   },
 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */

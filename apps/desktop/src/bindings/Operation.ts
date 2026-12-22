@@ -34,7 +34,7 @@ import type { TextAlign } from "./TextAlign";
 import type { TextFit } from "./TextFit";
 import type { TextStyle } from "./TextStyle";
 
-export type Operation = { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "resize", width?: number, height?: number, percent?: number, 
+export type Operation = { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "crop-to-ratio", width: number, height: number, anchor?: Anchor, } | { "op": "resize", width?: number, height?: number, percent?: number, 
 /**
  * Longest or shortest edge in pixels; an alternative to width/height.
  */

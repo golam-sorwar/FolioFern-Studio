@@ -3,7 +3,7 @@ use crate::pipeline;
 use exif::{Context, In, Tag};
 use ff_core::{
     protocol::Input,
-    ready::{name_pages, part, Needs, NeedsColour, NeedsMetadata, NeedsTurn, State, Verdict},
+    ready::{name_pages, part, Needs, NeedsColour, NeedsMetadata, NeedsTurn, Standing, Verdict},
     *,
 };
 use ff_imaging::{decode, metadata, Picture};
@@ -65,9 +65,14 @@ pub fn keep_date(p: &mut Picture) {
 struct Report(Vec<Verdict>);
 impl Report {
     fn say(&mut self, check: &str, ok: bool, wanted: impl Into<String>, found: impl Into<String>) {
-        self.put(check, if ok { State::Passed } else { State::Failed }, wanted, found);
+        self.put(
+            check,
+            if ok { Standing::Passed } else { Standing::Failed },
+            wanted,
+            found,
+        );
     }
-    fn put(&mut self, check: &str, state: State, wanted: impl Into<String>, found: impl Into<String>) {
+    fn put(&mut self, check: &str, state: Standing, wanted: impl Into<String>, found: impl Into<String>) {
         self.0.push(Verdict {
             check: check.into(),
             state,
@@ -110,7 +115,7 @@ pub fn verify(i: &Input, needs: &Needs, quality: Option<u8>) -> Result<Vec<Verdi
         r.say("bytes", n <= max, format!("at most {}", bytes(max)), bytes(n));
     }
     for s in &needs.review {
-        r.put("person", State::Review, s.clone(), "");
+        r.put("person", Standing::Review, s.clone(), "");
     }
     Ok(r.0)
 }
@@ -208,7 +213,7 @@ fn picture(b: &[u8], name: &str, n: &Needs, quality: Option<u8>, r: &mut Report)
         });
         r.put(
             "background",
-            State::Review,
+            Standing::Review,
             n.background
                 .clone()
                 .map_or("transparent".into(), |b| format!("even, {b}")),
@@ -267,7 +272,11 @@ fn picture(b: &[u8], name: &str, n: &Needs, quality: Option<u8>, r: &mut Report)
             // A photo that never had a date is for a person to judge, not a fault of the file.
             r.put(
                 "date",
-                if day.is_some() { State::Passed } else { State::Review },
+                if day.is_some() {
+                    Standing::Passed
+                } else {
+                    Standing::Review
+                },
                 "capture date",
                 day.map_or("the photo has none".into(), |f| f.display_value().to_string()),
             );
@@ -278,7 +287,7 @@ fn picture(b: &[u8], name: &str, n: &Needs, quality: Option<u8>, r: &mut Report)
             Some(v) => r.say("quality", v >= q, format!("at least {q}"), v.to_string()),
             None => r.put(
                 "quality",
-                State::Review,
+                Standing::Review,
                 format!("at least {q}"),
                 "can't be read from the file",
             ),
@@ -387,10 +396,10 @@ fn document(b: &[u8], name: &str, n: &Needs, r: &mut Report) -> Result<()> {
             }
         }
         let state = match bare.len() {
-            0 => State::Passed,
+            0 => Standing::Passed,
             // An empty or purely pictorial page has nothing to find.
-            k if k < view.pages => State::Review,
-            _ => State::Failed,
+            k if k < view.pages => Standing::Review,
+            _ => Standing::Failed,
         };
         r.put(
             "text",
@@ -404,7 +413,7 @@ fn document(b: &[u8], name: &str, n: &Needs, r: &mut Report) -> Result<()> {
         );
         r.put(
             "spelling",
-            State::Review,
+            Standing::Review,
             "recognised words are right",
             "compare names and numbers yourself",
         );

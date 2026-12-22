@@ -105,6 +105,9 @@ pub struct WatchRule {
     pub name: String,
     pub recipe: String,
     pub enabled: bool,
+    /// Also looks in folders inside the folder.
+    #[serde(default)]
+    pub recursive: bool,
     /// Folder grants when saving; display names when listing.
     pub source: String,
     pub target: String,
