@@ -530,7 +530,7 @@ fn parse_cmap(b: &[u8]) -> HashMap<u32, String> {
     }
     let code = |h: &[u8]| h.iter().take(4).fold(0u32, |a, b| a << 8 | *b as u32);
     let uni = |h: &[u8]| {
-        char::decode_utf16(h.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])))
+        char::decode_utf16(h.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])))
             .filter_map(|r| r.ok())
             .collect::<String>()
     };
@@ -562,7 +562,12 @@ fn parse_cmap(b: &[u8]) -> HashMap<u32, String> {
                 let (lo, hi) = (code(a), code(e).min(code(a).saturating_add(65535)));
                 match toks.get(i + 2) {
                     Some(T::Hex(t)) => {
-                        let mut u: Vec<u16> = t.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+                        let mut u: Vec<u16> = t
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                            .collect();
                         for c in lo..=hi {
                             m.insert(
                                 c,
@@ -777,7 +782,7 @@ impl Walker<'_> {
                                 trace.home = Some(to);
                             }
                             trace.pen = Some(to);
-                            for p in op.operands.chunks_exact(2) {
+                            for p in op.operands.as_chunks::<2>().0.iter() {
                                 trace.point(s.ctm.apply(num(&p[0]).unwrap_or(0.0), num(&p[1]).unwrap_or(0.0)));
                             }
                         }

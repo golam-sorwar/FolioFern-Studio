@@ -173,7 +173,7 @@ fn read(doc: &Doc, font: &Dictionary, wide: bool) -> Option<HashMap<u32, char>> 
         Some(o) if o.as_stream().is_ok() => {
             let m = doc.stream_data(o.as_stream().ok()?).ok()?;
             let mut out = HashMap::new();
-            for (c, g) in m.chunks_exact(2).enumerate() {
+            for (c, g) in m.as_chunks::<2>().0.iter().enumerate() {
                 if let Some(ch) = glyphs.get(&(u16::from_be_bytes([g[0], g[1]]) as u32)) {
                     out.insert(c as u32, *ch);
                 }

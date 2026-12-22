@@ -382,7 +382,7 @@ pub fn change(doc: &mut Doc, field: &str, c: &Change) -> Result<()> {
     let Some(new) = c.rename.map(str::trim).filter(|n| *n != field) else {
         return Ok(());
     };
-    let (lead, last) = new.rsplit_once('.').map_or(("", new), |p| p);
+    let (lead, last) = new.rsplit_once('.').unwrap_or(("", new));
     let same = field.rsplit_once('.').map_or("", |p| p.0);
     if last.is_empty() || lead != same {
         return Err(FfError::invalid("only the last part of a field’s name can change"));

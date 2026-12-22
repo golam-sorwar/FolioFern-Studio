@@ -2268,7 +2268,9 @@ fn link_moves(doc: &Doc, page: ObjectId, ed: &Editor, g: &[Glyph], lines: &[Line
 fn link_areas(doc: &Doc, d: &Dictionary) -> Vec<[f64; 4]> {
     let q = doc.key(d, "QuadPoints").map(|q| doc.numbers(q)).unwrap_or_default();
     let v: Vec<[f64; 4]> = q
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|c| {
             let (x, y) = ([c[0], c[2], c[4], c[6]], [c[1], c[3], c[5], c[7]]);
             let f = |v: [f64; 4], g: fn(f64, f64) -> f64| v.into_iter().reduce(g).unwrap_or(0.0);

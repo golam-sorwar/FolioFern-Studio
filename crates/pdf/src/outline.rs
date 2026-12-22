@@ -23,7 +23,7 @@ fn named(doc: &Doc) -> HashMap<Vec<u8>, Object> {
             break;
         }
         if let Some(Object::Array(a)) = doc.key(&n, "Names") {
-            for p in a.chunks_exact(2) {
+            for p in a.as_chunks::<2>().0.iter() {
                 if let Object::String(k, _) = doc.get(&p[0]) {
                     m.insert(k.clone(), doc.get(&p[1]).clone());
                 }
@@ -426,7 +426,9 @@ fn label_ranges<'a>(doc: &'a Doc, root: &'a Dictionary) -> Vec<(usize, &'a Dicti
         }
         if let Some(Object::Array(a)) = doc.key(d, "Nums") {
             out.extend(
-                a.chunks_exact(2)
+                a.as_chunks::<2>()
+                    .0
+                    .iter()
                     .filter_map(|p| Some((num(doc.get(&p[0]))?.max(0.0) as usize, doc.get(&p[1]).as_dict().ok()?))),
             );
         }

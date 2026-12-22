@@ -222,7 +222,9 @@ impl Rules {
         let t = b.get(4..4usize.checked_add(n)?)?;
         Some(Self {
             tree: t
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect(),
             texts: b[4 + n..].to_vec(),

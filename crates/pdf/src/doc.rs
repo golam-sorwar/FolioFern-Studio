@@ -55,7 +55,7 @@ pub fn read_text(o: &Object) -> Option<String> {
         _ => return None,
     };
     let wide = |be: bool| {
-        char::decode_utf16(b[2..].chunks_exact(2).map(|c| {
+        char::decode_utf16(b[2..].as_chunks::<2>().0.iter().map(|c| {
             if be {
                 u16::from_be_bytes([c[0], c[1]])
             } else {

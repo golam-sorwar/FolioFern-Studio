@@ -95,7 +95,7 @@ macro_rules! kernel {
                     for (k, part) in panel.chunks_exact(l.from * LANES).enumerate() {
                         let at = (k / 3 * wide + x + k % 3) * l.from;
                         let source = &rows[at..at + $n * l.from];
-                        for (c, weights) in part.chunks_exact(LANES).enumerate() {
+                        for (c, weights) in part.as_chunks::<LANES>().0.iter().enumerate() {
                             // SAFETY: `weights` holds sixteen numbers, which are `$r` times `$k`.
                             let g: [_; $r] = std::array::from_fn(|r| unsafe { $load(weights.as_ptr().add(r * $k)) });
                             for i in 0..$n {
@@ -155,7 +155,7 @@ fn plain(l: &Layer, wide: usize, rows: &[f32], out: &mut [f32]) {
             let mut sum = [0f32; LANES];
             for (k, part) in panel.chunks_exact(l.from * LANES).enumerate() {
                 let at = (k / 3 * wide + x + k % 3) * l.from;
-                for (v, weights) in rows[at..at + l.from].iter().zip(part.chunks_exact(LANES)) {
+                for (v, weights) in rows[at..at + l.from].iter().zip(part.as_chunks::<LANES>().0.iter()) {
                     for (s, g) in sum.iter_mut().zip(weights) {
                         *s += v * g;
                     }

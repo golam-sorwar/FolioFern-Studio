@@ -133,7 +133,7 @@ fn ranges(doc: &Doc, s: &Stream, n: usize, indexed: bool, depth: u32) -> Option<
     if a.len() != n * 2 {
         return None;
     }
-    for (r, pair) in result.iter_mut().zip(a.chunks_exact(2)) {
+    for (r, pair) in result.iter_mut().zip(a.as_chunks::<2>().0.iter()) {
         *r = [num(doc.get(&pair[0]))?, num(doc.get(&pair[1]))?];
         if indexed {
             if *r != [0., ((1u16 << depth) - 1) as f64] {

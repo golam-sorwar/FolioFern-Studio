@@ -38,7 +38,9 @@ pub fn quality(b: &[u8]) -> Option<u8> {
                     b.get(i + 5..i + 69)?.iter().map(|v| *v as f64).sum::<f64>()
                 } else {
                     b.get(i + 5..i + 133)?
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|c| u16::from_be_bytes([c[0], c[1]]) as f64)
                         .sum::<f64>()
                 } / 64.0;
@@ -100,14 +102,14 @@ pub fn ink_to_colour(px: &[u8], w: u32, h: u32, icc: Option<&[u8]>) -> Result<(D
         })
         .is_some();
     if !done {
-        for (o, p) in out.chunks_exact_mut(4).zip(px.chunks_exact(4)) {
+        for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(px.as_chunks::<4>().0.iter()) {
             let k = 255 - p[3] as u32;
             for c in 0..3 {
                 o[c] = ((255 - p[c] as u32) * k / 255) as u8;
             }
         }
     }
-    out.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    out.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     let img = image::RgbaImage::from_raw(w, h, out).ok_or_else(|| FfError::damaged("CMYK picture"))?;
     Ok((DynamicImage::ImageRgba8(img), done))
 }

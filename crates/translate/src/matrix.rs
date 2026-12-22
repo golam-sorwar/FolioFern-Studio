@@ -62,10 +62,10 @@ pub fn multiply(a: &[i16], n: usize, weights: &[i8], scale: f32, out: &mut [f32]
 /// Sum of products, in lanes so that the compiler can use wide registers.
 #[inline]
 pub fn dot(a: &[f32], b: &[f32]) -> f32 {
-    let (x, y) = (a.chunks_exact(8), b.chunks_exact(8));
-    let rest: f32 = x.remainder().iter().zip(y.remainder()).map(|(a, b)| a * b).sum();
+    let ((x, end), (y, last)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    let rest: f32 = end.iter().zip(last).map(|(a, b)| a * b).sum();
     let mut l = [0f32; 8];
-    for (x, y) in x.zip(y) {
+    for (x, y) in x.iter().zip(y) {
         for i in 0..8 {
             l[i] += x[i] * y[i];
         }

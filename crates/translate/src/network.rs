@@ -101,8 +101,8 @@ impl Items<'_> {
                     return Err(BAD);
                 }
                 let b = &data[part(h[2] * 4)?];
-                let four = |c: &[u8]| i32::from_le_bytes([c[0], c[1], c[2], c[3]]).max(0) as usize;
-                Ok(b.chunks_exact(4).map(four).collect::<Vec<_>>())
+                let four = |c: &[u8; 4]| i32::from_le_bytes(*c).max(0) as usize;
+                Ok(b.as_chunks::<4>().0.iter().map(four).collect::<Vec<_>>())
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let gap = &data[part(8)?];

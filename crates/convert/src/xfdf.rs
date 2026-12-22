@@ -38,7 +38,12 @@ fn list(v: &[f64], sep: &str) -> String {
     v.iter().map(|n| format!("{n:.2}")).collect::<Vec<_>>().join(sep)
 }
 fn pairs(v: &[f64]) -> String {
-    v.chunks_exact(2).map(|p| list(p, ",")).collect::<Vec<_>>().join(";")
+    v.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| list(p, ","))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 pub fn status(s: ReviewStatus) -> &'static str {
     match s {

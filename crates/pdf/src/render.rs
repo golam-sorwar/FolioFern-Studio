@@ -300,7 +300,7 @@ impl View {
             }
             (a.FPDFBitmap_Destroy)(b);
         }
-        buf.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        buf.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
         image::RgbaImage::from_raw(w, h, buf).ok_or_else(|| FfError::invalid("the requested view is too large"))
     }
     /// Decode an isolated, unmasked image on transparent paper. A failed
@@ -320,7 +320,7 @@ impl View {
             (a.FPDF_RenderPageBitmap)(b, p.h, 0, 0, w as c_int, h as c_int, 0, 0x10);
             (a.FPDFBitmap_Destroy)(b);
         }
-        if buf.chunks_exact(4).any(|p| p[3] != 255) {
+        if buf.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
             return Ok(None);
         }
         Ok(image::RgbaImage::from_raw(w, h, buf).map(image::DynamicImage::ImageRgba8))

@@ -570,7 +570,7 @@ fn move_annotations(doc: &mut Doc, page: ObjectId, areas: &[[f64; 4]], u: Matrix
         let mut new: Vec<(&str, Object)> = vec![("Rect", crate::doc::rect(u.bounds(r)))];
         for k in ["QuadPoints", "L", "Vertices"] {
             if let Some(v) = doc.key(d, k).map(|v| doc.numbers(v)) {
-                let p = v.chunks_exact(2).flat_map(|p| {
+                let p = v.as_chunks::<2>().0.iter().flat_map(|p| {
                     let (x, y) = u.apply(p[0], p[1]);
                     [Object::Real(x), Object::Real(y)]
                 });
@@ -581,7 +581,9 @@ fn move_annotations(doc: &mut Doc, page: ObjectId, areas: &[[f64; 4]], u: Matrix
             let lists = v.iter().map(|l| {
                 let p = doc.numbers(doc.get(l));
                 Object::Array(
-                    p.chunks_exact(2)
+                    p.as_chunks::<2>()
+                        .0
+                        .iter()
                         .flat_map(|p| {
                             let (x, y) = u.apply(p[0], p[1]);
                             [Object::Real(x), Object::Real(y)]

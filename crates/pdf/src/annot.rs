@@ -685,7 +685,9 @@ fn draw_remark(doc: &mut Doc, r: &Remark) -> Result<Option<ObjectId>> {
     let place = g.user_to_area(r.rect);
     let marked = || -> Vec<Area> {
         r.points
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|q| {
                 let f = |g: fn(f64, f64) -> f64, s, i: usize| q.iter().skip(i).step_by(2).copied().fold(s, g);
                 g.user_to_area([
@@ -698,7 +700,9 @@ fn draw_remark(doc: &mut Doc, r: &Remark) -> Result<Option<ObjectId>> {
             .collect()
     };
     let points = |v: &[f64]| -> Vec<Point> {
-        v.chunks_exact(2)
+        v.as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| {
                 let (x, y) = g.to_display().apply(p[0], p[1]);
                 Point {
@@ -767,7 +771,13 @@ fn outline_shape(doc: &mut Doc, r: &Remark, colour: &str) -> Result<Option<Objec
     let width = r.width.clamp(0.25, 24.0);
     let b = up.bounds(r.rect);
     let half = width / 2.0;
-    let mut p: Vec<(f64, f64)> = r.points.chunks_exact(2).map(|p| up.apply(p[0], p[1])).collect();
+    let mut p: Vec<(f64, f64)> = r
+        .points
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| up.apply(p[0], p[1]))
+        .collect();
     let kind = match r.kind.as_str() {
         "Square" => ShapeKind::Rectangle,
         "Circle" => ShapeKind::Ellipse,

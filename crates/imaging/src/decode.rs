@@ -51,17 +51,13 @@ impl Source {
 pub fn sniff(b: &[u8]) -> Option<Source> {
     if b.len() > 12 && &b[4..8] == b"ftyp" {
         let end = (u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize).clamp(12, b.len().min(256));
-        let brands: Vec<&[u8]> = b[8..end].chunks_exact(4).collect();
-        if brands.iter().any(|x| *x == b"avif" || *x == b"avis") {
+        let brands = b[8..end].as_chunks::<4>().0;
+        if brands.iter().any(|x| x == b"avif" || x == b"avis") {
             return Some(Source::Avif);
         }
         return brands
             .iter()
-            .any(|x| {
-                [b"heic", b"heix", b"hevc", b"mif1", b"heim", b"msf1"]
-                    .iter()
-                    .any(|k| *x == *k)
-            })
+            .any(|x| [b"heic", b"heix", b"hevc", b"mif1", b"heim", b"msf1"].contains(&x))
             .then_some(Source::Heif);
     }
     if crate::psd::is(b) {

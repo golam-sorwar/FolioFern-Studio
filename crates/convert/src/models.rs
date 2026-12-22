@@ -58,9 +58,11 @@ fn facts(path: &Path) -> Result<Facts> {
     let mut t = vec![0; count as usize * 8];
     f.read_exact(&mut t).map_err(|_| bad())?;
     let at: Vec<i64> = t
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|c| {
-            let b: [u8; 8] = c.try_into().unwrap_or_default();
+            let b = *c;
             if swap {
                 i64::from_be_bytes(b)
             } else {

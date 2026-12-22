@@ -59,7 +59,9 @@ fn read(bytes: &[u8], pic: &mut Picture) -> Result<()> {
         let bits = p.bits_per_pixel.clamp(9, 16) as u32;
         let max = (1u32 << bits) - 1;
         let v = out
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| (u16::from_le_bytes([c[0], c[1]]) as u32 * 65535 / max).min(65535) as u16)
             .collect();
         DynamicImage::ImageRgba16(image::ImageBuffer::from_raw(w, hh, v).ok_or_else(|| FfError::damaged("short data"))?)

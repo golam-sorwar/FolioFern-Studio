@@ -15,7 +15,12 @@ fn failed() -> FfError {
 
 fn build(w: u32, h: u32, deep: bool, px: Vec<u8>) -> Result<DynamicImage> {
     if deep {
-        let v = px.chunks_exact(2).map(|c| u16::from_ne_bytes([c[0], c[1]])).collect();
+        let v = px
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_ne_bytes([c[0], c[1]]))
+            .collect();
         ImageBuffer::from_raw(w, h, v).map(DynamicImage::ImageRgba16)
     } else {
         ImageBuffer::from_raw(w, h, px).map(DynamicImage::ImageRgba8)

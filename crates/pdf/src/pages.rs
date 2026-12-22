@@ -318,7 +318,9 @@ pub fn transform(doc: &mut Doc, id: ObjectId, g: &PageGeo, m: Matrix, media: [f6
                     .map(|s| {
                         Object::Array(
                             doc.numbers(s)
-                                .chunks_exact(2)
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
                                 .flat_map(|p| {
                                     let (x, y) = m.apply(p[0], p[1]);
                                     [Object::Real(x), Object::Real(y)]
