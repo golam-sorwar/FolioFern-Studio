@@ -90,6 +90,11 @@ fn arguments(list: impl Iterator<Item = String>, folder: PathBuf) -> Vec<PathBuf
 }
 
 fn main() {
+    // Without a graphics device the web view would emulate one, which costs about 170 MiB and is slower.
+    #[cfg(target_os = "linux")]
+    if !std::path::Path::new("/dev/dri").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
             if let Some(w) = app.get_webview_window("main") {

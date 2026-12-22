@@ -1,0 +1,51 @@
+# Architecture
+
+## Processes
+
+```
+Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──framed messages──▶  Workers
+   handles only                   files, sessions, queue, saving                       parse and process
+```
+
+- **Page** (`apps/desktop/src`): draws the interface. It holds random handles, never paths, and cannot reach files, the shell or the network.
+- **Broker** (`crates/broker`): owns opened files, document sessions, settings, recipes and folder rules. It is the only part that turns a handle into a path.
+- **Queue** (`crates/jobs`): runs one worker per item, limits how many run together, and handles pause, cancel and retry.
+- **Workers** (`crates/worker`): `folio-worker view` keeps open documents ready; `folio-worker job` does one task and exits, which returns all of its memory. Untrusted files are parsed only here.
+- **Export** (`crates/export`): writes beside the destination, reads back, compares and moves into place.
+- **Command line** (`crates/cli`): the same operations, queue and saving, without the page.
+
+`crates/core/src/ops.rs` defines every operation as plain data. The editor, tools, batches, recipes and the command line all send these values to `crates/worker/src/pipeline.rs`, so a result never depends on where it was started. TypeScript types are generated from Rust by the tests.
+
+`crates/harness` serves the real page and broker to a browser for tests. It is never packaged.
+
+## Engines
+
+| Need | Choice | Why |
+| --- | --- | --- |
+| PDF structure and editing | lopdf, with our own content walker | Real edits need the exact operators and shared resources, which rendering libraries hide |
+| PDF drawing and text positions | PDFium | Fast, permissive licence. It is also the second opinion that reopens every PDF we write |
+| JPEG, PNG, WebP, AVIF | mozjpeg, oxipng, libwebp, ravif | Small files, permissive licences |
+| HEIC | libheif, linked dynamically | Reading only. LGPL, and HEVC patents need a decision by the owner, so it is off in macOS and Windows packages |
+| Colour | moxcms | Pure Rust profile conversion |
+| SVG and text on pictures | resvg | No scripts, no external files |
+| Office to PDF | LibreOffice, if installed | Best available fidelity. Runs with a fresh private profile and macros disabled |
+| Text recognition | Tesseract, if installed | Offline with separate language files |
+| Background removal | U²-Net (small) through tract | 4.4 MiB model, runs on the processor |
+| Archive check | veraPDF, if installed | Independent of the code that writes PDF/A |
+| Signatures | RustCrypto (CMS, PKCS#12, RSA, ECDSA) | Maintained, no system dependency |
+
+## Decisions worth knowing
+
+- **Text replacement** rewrites only the chosen operator. Shared page content is copied first, so a change on one page never appears on another. If the font lacks a letter, the edit stops and offers a substitute.
+- **Redaction** rebuilds marked documents from pictures. Text and vectors are lost, which the interface says. A mode that keeps vectors would need independent proof for every hiding place first.
+- **Size limits** are met by searching encoder settings and measuring finished files, never by estimating. If nothing fits, the smallest measured result is reported and nothing is relaxed silently.
+- **Undo** replays edits from the original and keeps recent states ready. A worker crash loses nothing that was accepted.
+- **Editing and saving** a session exclude each other, so a change can never be lost or wrongly shown as saved.
+- **Signatures** in an edited copy are removed and reported, because editing breaks them. Signing is always the last step.
+- **Finding a sheet of paper** refuses to guess. It needs a convex, filled, bright shape with an abrupt edge, otherwise the picture is left alone.
+
+## Known risks
+
+- The RSA implementation is not constant-time in every step. Someone would need to measure precisely on the same computer during the moment of signing. Moving to system keychains would remove the risk.
+- Windows workers are not cut off from the network by the system.
+- PDFs vary without limit. The test files are synthetic, so real documents will show cases these tests do not.

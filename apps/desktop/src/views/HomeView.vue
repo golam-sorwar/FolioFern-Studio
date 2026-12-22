@@ -205,7 +205,7 @@ const open = (f: OpenedFile) => void openFiles([f]);
 }
 .art {
   position: absolute;
-  right: 0;
+  right: -64px;
   bottom: 0;
   height: 100%;
   z-index: -1;

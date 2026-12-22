@@ -1,0 +1,153 @@
+# Coverage
+
+Every requirement of the brief, checked on 22 December 2026 against the tests in this repository.
+
+- **Done:** works and has automatic tests on Linux.
+- **Partial:** useful and tested, with the named gap.
+- **Not built:** missing, with the reason.
+
+**No entry is verified on macOS or Windows**, so none meets the brief's final acceptance yet. All operations are defined in `crates/core/src/ops.rs` and run by `crates/worker/src/pipeline.rs`. The engine for each area is listed in [architecture.md](architecture.md).
+
+## The original 85 entries
+
+57 done, 27 partial, 1 not built.
+
+| No. | Entry | Requirement | Status | What works, and what is missing | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| 01 | Merge PDF | P02 | Done | Files and pictures in any order, bookmarks per file | merge_keeps_forms_bookmarks_and_text |
+| 02 | Split PDF | P05 | Done | Ranges, every N, bookmarks, size, blank pages, text change, spreads | split_rules |
+| 03 | Remove pages | P04 | Done | – | page_operations_keep_geometry_links_and_counts |
+| 04 | Extract pages | P04 | Done | – | page_operations…, removed_pages_leave_no_pictures_behind |
+| 05 | Organise PDF | P04 | Done | Drag, keyboard, rotate, duplicate, insert | UI flow document |
+| 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. No scanner device access | finds_and_straightens_a_sheet, UI flow scan |
+| 07 | Compress PDF | §8 | Done | Lossless and three presets | compression_and_grey |
+| 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
+| 09 | OCR PDF | C01 | Done | Invisible text in place; four languages tested | scanned_page_becomes_searchable_in_place |
+| 10 | JPG to PDF | C02 | Done | – | UI flow scan |
+| 11 | Word to PDF | C02 | Done | Needs LibreOffice | office_round_trip_and_reconstruction |
+| 12 | PowerPoint to PDF | C02 | Done | Needs LibreOffice | office_round_trip… |
+| 13 | Excel to PDF | C02 | Partial | Needs LibreOffice. No choice of sheets or ranges | office_round_trip… |
+| 14 | HTML to PDF | C02 | Partial | Saved pages only; no web address | html_is_defused |
+| 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
+| 16 | PDF to Word | C02 | Partial | Editable, approximate layout | office_round_trip… |
+| 17 | PDF to PowerPoint | C02 | Partial | Editable text over a page picture | office_round_trip… |
+| 18 | PDF to Excel | C02 | Partial | Found tables only; no manual table areas | literal_values_survive |
+| 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, confirmed by veraPDF | archive_copies_are_complete, sign_check_and_archive |
+| 20 | Rotate PDF | P04 | Done | – | page_operations… |
+| 21 | Page numbers | P08 | Done | Arabic, Roman, Bates, start value | imposition_and_stamps |
+| 22 | Watermark PDF | P08 | Partial | Text only | imposition_and_stamps |
+| 23 | Crop PDF | P06 | Done | By margins or automatically | unusual_boxes_and_user_unit |
+| 24 | Edit PDF | E01–E03 | Partial | See 34–37 and the limits page | edit_changes_one_page_of_a_shared_object |
+| 25 | PDF forms | S01 | Partial | Fill, build, export, bulk fill. Four field types can be created | forms_round_trip, form_data_and_copies |
+| 26 | Unlock PDF | S03 | Done | Only with the password | protection_round_trip |
+| 27 | Protect PDF | S03 | Done | AES-256 | protection_round_trip |
+| 28 | Sign PDF | S02 | Partial | Drawn, imported and certificate signatures. No system keychain | signatures_hold_and_changes_show |
+| 29 | Redact PDF | S04 | Done | Picture-based and verified | redaction_removes_every_copy, field_values_are_drawn… |
+| 30 | Compare PDF | P11 | Partial | Words and areas. No overlay or report | comparison_aligns_inserted_pages |
+| 31 | AI summary | C03 | Partial | Quoted key sentences with pages; nothing is written by a model | key_sentences_are_quotes_with_pages |
+| 32 | Translate PDF | C03 | Not built | No model could be obtained | – |
+| 33 | PDF to Markdown | C02 | Done | Headings, lists and tables where recoverable | office_round_trip… |
+| 34 | PDF viewer | P01 | Partial | Tiles, search, facing pages, full screen, bookmarks. No zoom to area | UI flows document, scan |
+| 35 | Edit original text | E02 | Partial | Single lines; no reflow | subset_fonts…, overflow_is_reported…, office_pdf_edits |
+| 36 | Replace image in PDF | E03 | Partial | Replace and delete; no moving | a_deleted_picture_leaves_the_file |
+| 37 | Find and replace | E02 | Done | Case, whole word, pages, counts of skipped matches | find_and_replace_counts |
+| 38 | Highlight | E04 | Done | Highlight, underline, squiggle, strike | review_marks |
+| 39 | Comments | E04 | Partial | Notes, text, ink. No replies or status | review_marks |
+| 40 | Blank PDF | P02 | Done | Plain or squared | every_pdf_tool_runs |
+| 41 | Duplicate pages | P04 | Done | – | page_operations… |
+| 42 | Resize pages | P06 | Done | – | resizing_keeps_cropped_content_out_of_sight |
+| 43 | Flatten PDF | E04 | Done | – | forms_round_trip |
+| 44 | Remove PDF metadata | S04 | Done | With scripts, attachments and hidden data | sanitising_reaches_nested_actions… |
+| 45 | PDF to PNG | C02 | Done | – | every_pdf_tool_runs |
+| 46 | PNG to PDF | C02 | Done | – | UI flow scan |
+| 47 | PDF to text | C02 | Done | – | every_pdf_tool_runs |
+| 48 | PDF to HTML | C02 | Partial | Readable page, not a copy of the layout | every_pdf_tool_runs |
+| 49 | PDF to WebP | C02 | Done | – | every_pdf_tool_runs |
+| 50 | PDF to a target size | §8 | Done | Strict limit or an honest failure | compression_and_grey |
+| 51 | Image viewer | I01 | Partial | Zoom, pan, facts. No pixel grid or colour picker | UI flow images |
+| 52 | Lossless compression | §8 | Done | Decoded pixels compared | lossless_keeps_every_pixel |
+| 53 | Smart compression | §8 | Done | – | already_small_file_is_returned_unchanged |
+| 54 | Image to a target size | §8 | Done | – | byte_limits_are_strict |
+| 55 | Resize image | I02 | Done | px, %, mm, cm, in | specification_geometry |
+| 56 | Bulk resize | §9 | Done | – | batch_isolates_failures_and_retries |
+| 57 | Bulk compress | §9 | Done | – | batch_isolates_failures_and_retries |
+| 58 | Upscale image | I03 | Partial | High-quality filter, no model | specification_geometry |
+| 59 | Enhance image | I03 | Partial | Light, colour, sharpness, noise. No curves or model | edits_overlay_and_obscure |
+| 60 | Crop image | I02 | Done | – | edits_overlay_and_obscure |
+| 61 | Rotate image | I03 | Done | Quarter turns and free angle | all_orientations_become_upright |
+| 62 | Flip image | I03 | Done | – | all_orientations_become_upright |
+| 63 | Watermark image | I03 | Partial | Text only | edits_overlay_and_obscure |
+| 64 | Text and shapes | I03 | Done | – | shapes_scale_with_the_picture |
+| 65 | Remove background | I03 | Partial | No brush to correct edges | background_removal_is_local |
+| 66 | Replace background | I03 | Partial | Colour, not a picture | background_removal_is_local |
+| 67 | Blur or pixelate | I03 | Done | And solid cover. Areas are drawn by hand | edits_overlay_and_obscure |
+| 68 | Remove photo details | I03 | Done | – | lossless_jpeg_removes_gps_but_keeps_rotation |
+| 69 | Adjust colour | I03 | Done | – | edits_overlay_and_obscure |
+| 70 | ID photo size | I02 | Done | – | id_photo_flow, id_photo_print_size |
+| 71 | JPG ↔ PNG | I01 | Done | – | alpha_depth_and_density |
+| 72 | WebP | I01 | Done | – | animation_is_kept_or_reported |
+| 73 | HEIC | I01 | Partial | Reading, in builds with libheif | heic_input |
+| 74 | SVG to picture | I01 | Done | – | hostile_inputs_fail_cleanly |
+| 75 | AVIF | I01 | Partial | Writing everywhere; reading in builds with libheif | heic_input |
+| 76 | Drag and drop | §2 | Partial | Built; tested only through the test bridge | – |
+| 77 | Several files | §9 | Done | – | batch_isolates_failures_and_retries |
+| 78 | Download as ZIP | §9 | Done | – | several_results_in_one_archive |
+| 79 | Quality comparison | §8 | Done | Split view at the same zoom | UI flow images |
+| 80 | Size comparison | §8 | Done | – | UI flow batch |
+| 81 | Recipes | §9 | Done | – | rejects_unsafe, specification_example |
+| 82 | Undo and redo | §2 | Done | – | document_sessions |
+| 83 | Paste | §2 | Partial | Built; the system clipboard was not exercised by a person | settings_recipes_folders_and_paste |
+| 84 | Automatic clean-up | §11 | Done | – | private_copies_are_released |
+| 85 | Local processing | §11 | Done | Workers have no network on Linux; Windows is not enforced | network_is_denied_but_files_work |
+
+## Detailed requirements
+
+| ID | Requirement | Status | Still missing |
+| --- | --- | --- | --- |
+| P01 | Read and navigate | Partial | Zoom to area, jump box, font list |
+| P02 | Create and combine | Done | – |
+| P03 | Interleave | Done | – |
+| P04 | Manage pages | Partial | Dragging between tabs, near-blank page review |
+| P05 | Split | Partial | Preview of boundaries before splitting |
+| P06 | Geometry | Partial | Alternating margins, reset, editing of print boxes |
+| P07 | Print and impose | Partial | Pages print as pictures; no greyscale or annotation switch |
+| P08 | Stamp | Partial | Picture watermarks, numbering that continues across files |
+| P09 | Navigation and review | Partial | Table of contents, layers, renaming and nesting bookmarks |
+| P10 | Inspect and repair | Partial | Fast web view |
+| P11 | Compare | Partial | Overlay slider, tolerance, report |
+| P12 | Metadata and accessibility | Partial | Correcting tags and alternatives, issue list export |
+| P13 | Preflight | Partial | Inks and overprint |
+| E01 | Inspect before editing | Partial | Vector outlines and clipping are not selectable |
+| E02 | Change original text | Partial | Reflow, multi-line blocks, rebuilt scan regions |
+| E03 | Objects and new content | Partial | Moving existing pictures, grouping, snapping, stacking order |
+| E04 | Review | Partial | Replies, status, comment search, XFDF |
+| S01 | Forms | Partial | Radio, list, date and signature creation; calculations; tab order |
+| S02 | Sign and verify | Partial | System keychains, time stamps, trust lists |
+| S03 | Protect and unlock | Done | – |
+| S04 | Redaction and sanitising | Partial | Vector-preserving mode; patterns and repeated areas |
+| C01 | Capture and OCR | Partial | Devices, page curvature, review of uncertain words |
+| C02 | Conversion matrix | Partial | See entries 10–19 and 45–49 |
+| C03 | Local intelligence | Partial | Only quoted key sentences |
+| I01 | Open and convert | Partial | RAW, PSD, frame timeline, pixel grid |
+| I02 | Exact image size | Partial | Headroom guides, own saved sizes |
+| I03 | Edit and enhance | Partial | Curves, brush, model upscaling, face suggestions |
+
+## Acceptance tests
+
+| Test | Status on Linux | Evidence and gaps |
+| --- | --- | --- |
+| T01 Offline installation | Partial | Linux package started without developer tools in the path. No clean machine, macOS or Windows |
+| T02 File integrity | Partial | Changed input, collisions, partial files, lost worker. Not tested: full disk, power loss, missing drive |
+| T03 Attribution | Done | every_pdf_tool_runs, neutral() in the PDF and image tests |
+| T04 Page geometry | Done | page_operations…, unusual_boxes_and_user_unit |
+| T05 Real edit | Done | edit_changes_one_page_of_a_shared_object, subset_fonts…, office_pdf_edits |
+| T06 Redaction | Done | redaction_removes_every_copy, regressions.rs |
+| T07 Forms and signatures | Done | forms_round_trip, a_radio_button_may_be_called_no, trust.rs. Second viewers: Poppler, qpdf, OpenSSL |
+| T08 Image geometry | Partial | images.rs. Not tested: real wide-gamut camera files |
+| T09 Compression | Done | byte_limits_are_strict, lossless_keeps_every_pixel |
+| T10 Document conversion | Partial | convert.rs, veraPDF. Reopened with LibreOffice, not Microsoft Office |
+| T11 OCR | Partial | See performance.md. Synthetic pages only |
+| T12 Batch | Partial | 500 files measured in performance.md. Not tested: long Windows paths |
+| T13 UX and performance | Partial | Automatic checks of names, order and small windows. No people, VoiceOver or NVDA |
+| T14 Untrusted inputs | Done | hostile_inputs_fail_cleanly, damaged_and_hostile_files, html_is_defused |
+| T15 AI | Not built | There is no language model to test |

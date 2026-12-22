@@ -1225,7 +1225,7 @@ export const tools: Tool[] = [
     view: 'image',
     panel: 'export',
     name: 'Convert',
-    summary: 'JPG, PNG, WebP, AVIF, TIFF, HEIC and more',
+    summary: 'JPG, PNG, WebP, AVIF and more',
     icon: 'convert',
     group: 'Images',
     aliases: 'heic format jpg png webp avif svg tiff ico change',
