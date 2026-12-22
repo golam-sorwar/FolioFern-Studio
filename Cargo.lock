@@ -1895,6 +1895,7 @@ dependencies = [
  "ff-imaging",
  "ff-pdf",
  "image",
+ "kamadak-exif",
  "libc",
  "lopdf",
  "serde",

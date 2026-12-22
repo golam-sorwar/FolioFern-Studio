@@ -59,7 +59,8 @@ choice!(Axis { Horizontal, Vertical });
 choice!(MetadataPolicy {
     Preserve,
     RemovePersonal,
-    Strip
+    Strip,
+    KeepDate
 });
 choice!(ColourPolicy { Keep, Srgb });
 choice!(ObscureMode { Opaque, Blur, Pixelate });
@@ -346,6 +347,14 @@ pub enum Operation {
         y: u32,
         width: u32,
         height: u32,
+    },
+    /// The largest part with this shape, whatever the size of the picture.
+    CropToRatio {
+        width: f32,
+        height: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        anchor: Anchor,
     },
     Resize {
         width: Option<u32>,
@@ -934,6 +943,7 @@ impl Operation {
         match self {
             Orient { .. }
             | Crop { .. }
+            | CropToRatio { .. }
             | Resize { .. }
             | Canvas { .. }
             | Rotate { .. }

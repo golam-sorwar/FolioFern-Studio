@@ -233,7 +233,7 @@ impl ImageDoc {
         };
         let (mut p, mut k, mut full) = (p.clone(), *k, *size);
         for s in steps {
-            let mut s = s.clone();
+            let mut s = crate::ready::exact(s, full)?;
             match &mut s {
                 Operation::Encode { .. } | Operation::Orient { .. } | Operation::Density { .. } => continue,
                 Operation::Crop { x, y, width, height } => {
@@ -555,6 +555,9 @@ impl Viewer {
                     &b,
                     (!input.password.0.is_empty()).then_some(input.password.0.as_str()),
                 )?))
+            }
+            Ask::Verify { input, needs, quality } => {
+                just(Answer::Verdicts(crate::ready::verify(&input, &needs, quality)?))
             }
             Ask::Save { id, to } => {
                 match self.docs.get_mut(&id) {

@@ -1,5 +1,8 @@
 //! Versioned declarative recipes.
-use crate::{FfError, Kind, Operation, Result};
+use crate::{
+    ready::{Needs, Plan, Source},
+    FfError, Kind, Operation, Result,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,6 +34,10 @@ pub struct Recipe {
     pub input: Kind,
     pub steps: Vec<Operation>,
     pub output: RecipeOutput,
+    /// Requirements the steps were made from. They are checked on every result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub needs: Option<Needs>,
 }
 
 const TOKENS: [&str; 7] = ["stem", "ext", "n", "page", "width", "height", "part"];
@@ -96,6 +103,18 @@ impl Recipe {
         r.validate()?;
         Ok(r)
     }
+    /// What to do with these files. Requirements lead to steps that suit the number and shape of the files.
+    pub fn plan(&self, sources: &[Source]) -> Result<Plan> {
+        match &self.needs {
+            Some(n) => n.agreed(sources),
+            None => Ok(Plan {
+                clashes: vec![],
+                steps: self.steps.clone(),
+                exceptions: vec![],
+                combine: false,
+            }),
+        }
+    }
     pub fn validate(&self) -> Result<()> {
         if self.version != 1 {
             return Err(FfError::invalid(format!(
@@ -107,6 +126,9 @@ impl Recipe {
             return Err(FfError::invalid("recipes cannot store passwords"));
         }
         validate_pattern(&self.output.name)?;
+        if let Some(n) = &self.needs {
+            n.agreed(&[])?;
+        }
         validate_steps(self.input, &self.steps).map(|_| ())
     }
 }

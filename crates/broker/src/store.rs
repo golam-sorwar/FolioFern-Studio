@@ -304,7 +304,7 @@ impl Broker {
             }],
             guards: vec![(file.into(), Identity::of(file)?)],
             name: n,
-            steps: r.steps,
+            steps: r.plan(&[])?.steps,
             pattern: r.output.name,
             target: Target::Folder(to.into(), r.output.conflict),
             private: vec![],
@@ -460,12 +460,31 @@ impl Broker {
         } else {
             validate_steps(Kind::Pdf, &r.steps)?;
         }
-        let items = if r.combine || blank {
+        let mut other = HashMap::new();
+        for e in &r.exceptions {
+            if r.combine || e.input >= own.len() {
+                return Err(FfError::invalid("a file with its own steps is missing"));
+            }
+            if let Some(s) = e.steps.first() {
+                validate_steps(s.kinds().0, &e.steps)?;
+            }
+            other.insert(e.input, &e.steps);
+        }
+        let items: Vec<Item> = if r.combine || blank {
             vec![item(own)]
         } else {
-            own.into_iter().map(|f| item(vec![f])).collect()
+            own.into_iter()
+                .enumerate()
+                .filter_map(|(n, f)| match other.get(&n) {
+                    Some(s) if s.is_empty() => None,
+                    Some(s) => Some(Item {
+                        steps: s.to_vec(),
+                        ..item(vec![f])
+                    }),
+                    None => Some(item(vec![f])),
+                })
+                .collect()
         };
-        let items: Vec<Item> = items;
         if let Target::File(p) = &target {
             if items.len() > 1 {
                 return Err(FfError::invalid("choose a folder for several files"));
@@ -970,6 +989,20 @@ impl Broker {
                     .0
                 {
                     Answer::Checked(r) => to_json(r),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::PlanNeeds { needs, sources } => to_json(needs.plan(&sources)),
+            Command::Verify { handle, needs } => {
+                let o = self.queue.output(&handle).ok_or_else(|| missing("result"))?;
+                let input = Input {
+                    path: o.path,
+                    name: o.name,
+                    password: Secret::default(),
+                };
+                let quality = o.facts.quality;
+                match self.thumbs.ask(None, Ask::Verify { input, needs, quality })?.0 {
+                    Answer::Verdicts(v) => to_json(v),
                     _ => Err(FfError::WorkerCrashed),
                 }
             }

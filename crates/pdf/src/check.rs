@@ -9,9 +9,58 @@ use ff_core::{
     CheckArea::{self, *},
     DocumentCheck, Finding,
     Level::{self, *},
-    Result,
+    PageKind, PageNote, Result,
 };
 use lopdf::Object;
+
+/// What every page is made of. Pages that can't be read count as empty.
+pub fn pages(doc: &Doc) -> Vec<PageNote> {
+    let one = |id| -> Option<PageNote> {
+        let c = walk::walk(doc, id).ok()?;
+        let area = doc.geo(id).map(|g| g.size()).map_or(1.0, |(w, h)| w * h);
+        let glyphs = || {
+            c.shows
+                .iter()
+                .flat_map(|s| s.glyphs.iter().map(move |g| (g, s)))
+                .filter(|(g, _)| !g.text.trim().is_empty())
+        };
+        let letters = glyphs().count();
+        let side = |p: &walk::Picture| {
+            let m = p.matrix.0;
+            (m[0].hypot(m[1]), m[2].hypot(m[3]))
+        };
+        let dpi = c
+            .pictures
+            .iter()
+            .filter(|p| p.width > 16 && p.height > 16)
+            .map(|p| {
+                let (w, h) = side(p);
+                (p.width as f64 * 72.0 / w.max(1e-6)).min(p.height as f64 * 72.0 / h.max(1e-6))
+            })
+            .fold(f64::MAX, f64::min);
+        let covered = c.pictures.iter().map(|p| side(p)).any(|(w, h)| w * h > area * 0.5);
+        let kind = match (letters > 0, !c.pictures.is_empty()) {
+            (true, true) if covered && glyphs().all(|(_, s)| s.mode == 3) => PageKind::SearchableScan,
+            (true, _) => PageKind::Text,
+            (false, true) => PageKind::Scan,
+            _ if !c.shapes.is_empty() => PageKind::Drawing,
+            _ => PageKind::Empty,
+        };
+        Some(PageNote {
+            kind,
+            letters,
+            unknown: glyphs().filter(|(g, _)| g.text.contains('\u{FFFD}')).count(),
+            boxes: glyphs()
+                .filter(|(g, s)| g.code == 0 && s.font.is_wide() && s.mode != 3)
+                .count(),
+            dpi: (dpi < f64::MAX).then_some(dpi as f32),
+        })
+    };
+    doc.page_ids()
+        .into_iter()
+        .map(|id| one(id).unwrap_or_default())
+        .collect()
+}
 
 /// Below this many pixels per inch a printed picture looks soft.
 const SOFT: f64 = 150.0;
@@ -31,30 +80,23 @@ pub fn check(source: &[u8], password: Option<&str>) -> Result<DocumentCheck> {
     };
 
     // One pass over the pages for everything that depends on their content.
+    let notes = pages(&doc);
     let (mut no_text, mut soft, mut lowest, mut clear) = (vec![], vec![], f64::MAX, vec![]);
+    let (mut unknown, mut boxes) = (vec![], vec![]);
     for (i, id) in doc.page_ids().into_iter().enumerate() {
-        let Ok(c) = walk::walk(&doc, id) else { continue };
-        if !c.pictures.is_empty()
-            && !c
-                .shows
-                .iter()
-                .any(|s| s.glyphs.iter().any(|g| !g.text.trim().is_empty()))
-        {
+        let n = &notes[i];
+        if n.kind == PageKind::Scan {
             no_text.push(i);
         }
-        let low = c
-            .pictures
-            .iter()
-            .filter(|p| p.width > 16 && p.height > 16)
-            .map(|p| {
-                let m = p.matrix.0;
-                let (w, h) = (m[0].hypot(m[1]) / 72.0, m[2].hypot(m[3]) / 72.0);
-                (p.width as f64 / w.max(1e-6)).min(p.height as f64 / h.max(1e-6))
-            })
-            .fold(f64::MAX, f64::min);
-        if low < SOFT {
+        if let Some(low) = n.dpi.map(f64::from).filter(|d| *d < SOFT) {
             soft.push(i);
             lowest = lowest.min(low);
+        }
+        if n.unknown > 0 {
+            unknown.push(i);
+        }
+        if n.boxes > 0 {
+            boxes.push(i);
         }
         let res = doc.resources(id);
         let see_through = doc.sub(&res, "ExtGState").is_some_and(|g| {
@@ -156,6 +198,14 @@ pub fn check(source: &[u8], password: Option<&str>) -> Result<DocumentCheck> {
         n.dedup();
         add(Printing, Problem, "fonts-missing", n.join(", "), vec![]);
     }
+    if !boxes.is_empty() {
+        let n: usize = notes.iter().map(|p| p.boxes).sum();
+        add(Printing, Problem, "empty-boxes", n.to_string(), boxes);
+    }
+    if !unknown.is_empty() {
+        let n: usize = notes.iter().map(|p| p.unknown).sum();
+        add(Reading, Problem, "unknown-letters", n.to_string(), unknown);
+    }
     if !soft.is_empty() {
         add(Printing, Warning, "soft-pictures", format!("{lowest:.0}"), soft);
     }
@@ -212,11 +262,11 @@ pub fn check(source: &[u8], password: Option<&str>) -> Result<DocumentCheck> {
     if !info.layers.is_empty() {
         add(Privacy, Warning, "layers", info.layers.join(", "), vec![]);
     }
-    let notes: Vec<usize> = (0..count)
+    let commented: Vec<usize> = (0..count)
         .filter(|i| crate::annot::list(&doc, *i).is_ok_and(|a| !a.is_empty()))
         .collect();
-    if !notes.is_empty() {
-        add(Privacy, Warning, "comments", String::new(), notes);
+    if !commented.is_empty() {
+        add(Privacy, Warning, "comments", String::new(), commented);
     }
     // Each saved update leaves the previous version readable. Linearised files hold two markers from the start.
     let ends = source.windows(5).filter(|w| *w == b"%%EOF").count();
@@ -243,6 +293,7 @@ pub fn check(source: &[u8], password: Option<&str>) -> Result<DocumentCheck> {
     }
     v.sort_by_key(|f| std::cmp::Reverse(f.level));
     Ok(DocumentCheck {
+        pages: notes,
         findings: v,
         signatures: if password.is_some() {
             vec![]

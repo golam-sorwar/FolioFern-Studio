@@ -58,6 +58,7 @@ fn limit(a: &Ask) -> u64 {
         | Ask::Save { .. }
         | Ask::Compare { .. }
         | Ask::Check { .. }
+        | Ask::Verify { .. }
         | Ask::Search { .. } => LONG,
         _ => HANG,
     }

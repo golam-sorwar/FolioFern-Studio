@@ -351,6 +351,10 @@ pub struct JobRequest {
     #[serde(default)]
     #[ts(as = "Option<_>")]
     pub combine: bool,
+    /// Files that need other steps than the rest, or are left out.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub exceptions: Vec<crate::ready::Exception>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
@@ -506,6 +510,32 @@ pub enum Level {
     Warning,
     Problem,
 }
+/// What a page is made of.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PageNote {
+    pub kind: PageKind,
+    /// Letters that can be selected, and how many of them have no known meaning.
+    pub letters: usize,
+    pub unknown: usize,
+    /// Letters the font has no shape for, which usually show as empty boxes.
+    pub boxes: usize,
+    /// Lowest resolution of a picture on the page, at its printed size.
+    pub dpi: Option<f32>,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum PageKind {
+    #[default]
+    Empty,
+    Text,
+    /// A picture of a page without text that can be selected.
+    Scan,
+    /// A picture of a page with recognised text behind it.
+    SearchableScan,
+    Drawing,
+}
 /// One automatic observation. Pages count from zero; none means the whole document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -519,6 +549,8 @@ pub struct Finding {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DocumentCheck {
+    /// What each page is made of.
+    pub pages: Vec<PageNote>,
     pub findings: Vec<Finding>,
     pub signatures: Vec<SignatureInfo>,
 }

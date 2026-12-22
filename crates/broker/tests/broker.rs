@@ -929,3 +929,333 @@ fn only_a_direct_request_opens_the_website() {
     let text = String::from_utf8_lossy(&saved).to_lowercase();
     assert!(!text.contains("sorwar") && !text.contains("golam"));
 }
+
+/// Camera data as a phone writes it: maker, how it was held, when and where.
+fn camera_data(taken: Option<&str>) -> Vec<u8> {
+    fn entry(tag: u16, kind: u16, count: u32, value: u32) -> Vec<u8> {
+        let v = if kind == 3 { value << 16 } else { value };
+        [
+            &tag.to_be_bytes()[..],
+            &kind.to_be_bytes(),
+            &count.to_be_bytes(),
+            &v.to_be_bytes(),
+        ]
+        .concat()
+    }
+    fn directory(entries: Vec<Vec<u8>>) -> Vec<u8> {
+        [&(entries.len() as u16).to_be_bytes()[..], &entries.concat(), &[0; 4]].concat()
+    }
+    // Header 8, main directory 2 + 4 × 12 + 4, date directory 2 + 12 + 4, place directory 2 + 2 × 12 + 4.
+    let (dates, places, data) = (8 + 54, 8 + 54 + 18, 8 + 54 + 18 + 30);
+    let taken_at = taken.unwrap_or("2024:05:06 07:08:09");
+    let tag = if taken.is_some() { 0x9003 } else { 0x9000 };
+    let mut t = b"MM\0*\0\0\0\x08".to_vec();
+    t.extend(directory(vec![
+        entry(0x010F, 2, 6, data + 20),
+        entry(0x0112, 3, 1, 6),
+        entry(0x8769, 4, 1, dates),
+        entry(0x8825, 4, 1, places),
+    ]));
+    t.extend(directory(vec![entry(tag, 2, 20, data)]));
+    t.extend(directory(vec![
+        entry(0x0001, 2, 2, u32::from_be_bytes(*b"N\0\0\0")),
+        entry(0x0002, 5, 3, data + 26),
+    ]));
+    t.extend(format!("{taken_at}\0Maker\0").bytes());
+    for n in [23u32, 1, 48, 1, 0, 1] {
+        t.extend(n.to_be_bytes());
+    }
+    t
+}
+fn with_camera_data(jpeg: &[u8], taken: Option<&str>) -> Vec<u8> {
+    let body = [b"Exif\0\0".to_vec(), camera_data(taken)].concat();
+    let mut v = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    v.extend((body.len() as u16 + 2).to_be_bytes());
+    v.extend(body);
+    v.extend(&jpeg[2..]);
+    v
+}
+impl App {
+    fn plan(&self, needs: &Value, sources: Value) -> Value {
+        self.call(json!({"do":"planNeeds","needs":needs,"sources":sources}))
+            .unwrap()
+    }
+    fn prepare(&self, inputs: Value, needs: &Value, sources: Value, pattern: &str) -> JobSnapshot {
+        let p = self.plan(needs, sources);
+        assert!(!p["clashes"].to_string().contains("\"blocks\":true"), "{p}");
+        self.job(
+            inputs,
+            p["steps"].clone(),
+            json!({"pattern":pattern,"combine":p["combine"],"exceptions":p["exceptions"]}),
+        )
+    }
+    /// Results as "check state", for a result or a saved file.
+    fn verdicts(&self, handle: &str, needs: &Value) -> Vec<String> {
+        self.call(json!({"do":"verify","handle":handle,"needs":needs}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| format!("{} {}", v["check"].as_str().unwrap(), v["state"].as_str().unwrap()))
+            .collect()
+    }
+}
+fn installed(program: &str) -> bool {
+    std::process::Command::new(program).arg("--version").output().is_ok()
+}
+
+#[test]
+fn a_phone_photo_becomes_a_picture_that_meets_every_requirement() {
+    let a = app();
+    // Held upright: stored sideways, 1600 × 1200, shown as 1200 × 1600.
+    let shot = image::RgbImage::from_fn(1600, 1200, |x, y| {
+        // A head and shoulders in front of a plain wall, lying on their side.
+        let (u, v) = (x as f32 / 1600.0, y as f32 / 1200.0);
+        let head = ((u - 0.38) / 0.17).powi(2) + ((v - 0.5) / 0.16).powi(2) < 1.0;
+        let body = u > 0.56 && (v - 0.5).abs() < 0.32;
+        let n = (x * 7 ^ y * 13) as u8 & 7;
+        image::Rgb(match (head, body) {
+            (true, _) => [214 + n, 170 + n, 140 + n],
+            (_, true) => [30 + n, 40 + n, 90 + n],
+            _ => [120 + n, 170 + n, 190 + n],
+        })
+    });
+    let mut c = std::io::Cursor::new(vec![]);
+    shot.write_to(&mut c, image::ImageFormat::Jpeg).unwrap();
+    let jpg = with_camera_data(&c.into_inner(), Some("2024:05:06 07:08:09"));
+    let mut f = a.file("IMG_0001.jpg", &jpg);
+    if installed("heif-enc") {
+        let heic = a.path("IMG_0001.heic");
+        let ok = std::process::Command::new("heif-enc")
+            .args(["-q", "80", "-o"])
+            .args([&heic, &a.path("IMG_0001.jpg")])
+            .output();
+        assert!(ok.unwrap().status.success());
+        let h = a.pick(&[heic]);
+        let i = a.call(json!({"do":"inspect","handle":h["handle"]})).unwrap();
+        // Builds without the decoder say so, and the rest is tried with the JPG.
+        if i["error"].is_null() {
+            assert_eq!(i["info"]["format"], "heic");
+            f = h;
+        }
+    }
+    let i = a.call(json!({"do":"inspect","handle":f["handle"]})).unwrap();
+    assert_eq!(
+        (&i["info"]["width"], &i["info"]["height"], &i["info"]["hasGps"]),
+        (&json!(1200), &json!(1600), &json!(true))
+    );
+
+    let replace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../vendor/models/u2netp.onnx")
+        .is_file();
+    let needs = json!({"format":"jpeg","width":600,"height":600,"background":"#ffffff","replaceBackground":replace,
+        "maxBytes":199_999,"minQuality":60,"colour":"srgb","ppi":300,"review":["The face is centred"]});
+    let sources = json!([{"width":1200,"height":1600,"crop":[100, 200, 1000, 1000]}]);
+    let s = a.prepare(json!([f]), &needs, sources, "photo.{ext}");
+    assert_eq!(s.items[0].error, None);
+    let o = &s.items[0].outputs[0];
+    let expected = |v: Vec<String>| {
+        let failed: Vec<_> = v.iter().filter(|x| x.ends_with("failed")).collect();
+        assert!(failed.is_empty(), "{failed:?}");
+        for c in [
+            "format", "opens", "pixels", "bytes", "density", "opaque", "colour", "metadata", "quality",
+        ] {
+            assert!(v.contains(&format!("{c} passed")), "{c}: {v:?}");
+        }
+        assert!(v.contains(&"person review".into()), "{v:?}");
+        assert_eq!(v.contains(&"background review".into()), replace);
+    };
+    expected(a.verdicts(&o.handle, &needs));
+    a.call(json!({"do":"saveDrafts","handles":[o.handle],"grant":a.folder()}))
+        .unwrap();
+    // The same handle now stands for the saved file.
+    expected(a.verdicts(&o.handle, &needs));
+    let b = std::fs::read(a.path("out/photo.jpg")).unwrap();
+    assert!(b.starts_with(&[0xFF, 0xD8, 0xFF]) && b.len() < 200_000);
+    let px = image::load_from_memory(&b).unwrap().to_rgb8();
+    assert_eq!(px.dimensions(), (600, 600));
+    let has = |n: &[u8]| b.windows(n.len()).any(|w| w == n);
+    assert!(!has(b"Exif") && !has(b"Maker") && !has(b"2024:05"));
+
+    // A file changed behind our back is noticed, and every broken rule is named.
+    std::fs::write(a.path("out/photo.jpg"), with_camera_data(&photo(1600, 1200), None)).unwrap();
+    let v = a.verdicts(&o.handle, &needs);
+    for c in ["pixels", "bytes", "metadata", "density"] {
+        assert!(v.contains(&format!("{c} failed")), "{c}: {v:?}");
+    }
+    // A PNG with the ending of a JPG fails too.
+    let mut png = std::io::Cursor::new(vec![]);
+    px.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    std::fs::write(a.path("out/photo.jpg"), png.into_inner()).unwrap();
+    assert!(a.verdicts(&o.handle, &needs).contains(&"format failed".into()));
+
+    // A limit nobody can meet ends in an error, not in a result that looks finished.
+    let hard = json!({"format":"jpeg","width":600,"height":600,"maxBytes":2000,"minQuality":80});
+    let s = a.prepare(json!([f]), &hard, json!([]), "");
+    assert!(matches!(
+        s.items[0].error,
+        Some(FfError::SizeUnreachable { max_bytes: 2000, .. })
+    ));
+}
+
+#[test]
+fn many_photos_keep_their_capture_date_and_only_failures_run_again() {
+    let a = app();
+    let plain = photo(900, 600);
+    let mut paths = vec![];
+    for n in 0..24 {
+        let p = a.path(&format!("Holiday {n:02}.jpg"));
+        let b = match n {
+            5 => b"not a picture".to_vec(),
+            7 => with_camera_data(&plain, None),
+            _ => with_camera_data(&plain, Some(&format!("2024:05:06 07:08:{n:02}"))),
+        };
+        std::fs::write(&p, b).unwrap();
+        paths.push(p);
+    }
+    let list = a.pick(&paths);
+    let inputs: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| json!({"handle":f["handle"]  ,"revision":""}))
+        .collect();
+    let needs = json!({"format":"jpeg","longest":320,"metadata":"keep-date"});
+    let p = a.plan(&needs, json!([]));
+    // One file is left out, one gets steps of its own.
+    let own = json!([{"input":3},{"input":4,"steps":[{"op":"resize","longest":100},{"op":"metadata","policy":"strip"},{"op":"encode","format":"png"}]}]);
+    let job = a
+        .start(
+            json!(inputs),
+            p["steps"].clone(),
+            json!({"pattern":"photo-{n}.{ext}","exceptions":own}),
+        )
+        .unwrap();
+    let s = a.wait(&job);
+    assert_eq!(s.items.len(), 23);
+    let failed: Vec<_> = s
+        .items
+        .iter()
+        .filter(|i| i.error.is_some())
+        .map(|i| i.name.clone())
+        .collect();
+    assert_eq!(failed, ["Holiday 05.jpg"]);
+    let own = s.items.iter().find(|i| i.name == "Holiday 04.jpg").unwrap();
+    assert_eq!(own.outputs[0].facts.width.max(own.outputs[0].facts.height), Some(100));
+
+    std::fs::write(&paths[5], with_camera_data(&plain, Some("2024:05:06 07:08:05"))).unwrap();
+    // A changed file is refused rather than quietly used, so it is chosen again.
+    assert_eq!(a.call(json!({"do":"retry","job":job})).unwrap(), 1);
+    let s = a.wait(&job);
+    let one = |n: &str| s.items.iter().find(|i| i.name == n).unwrap();
+    assert_eq!(one("Holiday 05.jpg").error, Some(FfError::InputChanged));
+
+    let v = |n: &str| a.verdicts(&one(n).outputs[0].handle, &needs);
+    let dated = v("Holiday 09.jpg");
+    assert!(
+        dated.iter().all(|x| x.ends_with("passed")) && dated.contains(&"date passed".into()),
+        "{dated:?}"
+    );
+    assert!(v("Holiday 07.jpg").contains(&"date review".into()));
+
+    let good: Vec<_> = s
+        .items
+        .iter()
+        .flat_map(|i| &i.outputs)
+        .map(|o| o.handle.clone())
+        .collect();
+    *a.shell.save.lock().unwrap() = Some(a.path("photos.zip"));
+    let g = a.call(json!({"do":"pickSave","name":"photos.zip"})).unwrap()["grant"].clone();
+    a.call(json!({"do":"zipDrafts","handles":good,"grant":g})).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(a.path("photos.zip")).unwrap()).unwrap();
+    assert_eq!(z.len(), 22);
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let name = f.name().unwrap().into_owned();
+        assert!(name.starts_with("photo-") && !name.contains("Holiday"));
+        let mut b = vec![];
+        std::io::Read::read_to_end(&mut f, &mut b).unwrap();
+        assert!(!b.windows(5).any(|w| w == b"Maker"));
+        let i = image::load_from_memory(&b).unwrap();
+        assert!(i.width().max(i.height()) <= 320);
+    }
+}
+
+#[test]
+fn phone_scans_become_a_searchable_document_below_a_size() {
+    let a = app();
+    let text = "Invoice for Example Company\n\nপরীক্ষার জন্য লেখা বাংলা বাক্য\n\nThe total amount is due within thirty days";
+    let can = a.call(json!({"do":"capabilities"})).unwrap();
+    let have = |l: &str| can["ocrLanguages"].as_array().is_some_and(|v| v.iter().any(|x| x == l));
+    let languages: Vec<&str> = ["eng", "ben"].into_iter().filter(|l| have(l)).collect();
+    let mut files = vec![];
+    for n in 1..=3 {
+        let f = a.file(
+            &format!("page{n}.txt"),
+            format!("Sheet number {n}\n\n{text}").as_bytes(),
+        );
+        // A sheet photographed at a slight angle on a dark table.
+        let s = a.job(json!([f]), json!([{"op":"markup-to-pdf","width":595,"height":842,"margin":50},{"op":"render-pages","pages":"all","dpi":170,"format":"png"}]), json!({}));
+        let sheet = a
+            .call(json!({"do":"useOutput","handle":s.items[0].outputs[0].handle}))
+            .unwrap();
+        let s = a.job(
+            json!([{"handle":sheet["handle"],"revision":""}]),
+            json!([{"op":"canvas","width":1650,"height":2250,"background":"#2b2b2b"},{"op":"rotate","degrees":2.0,"background":"#2b2b2b"},{"op":"encode","format":"jpeg","quality":88}]),
+            json!({"pattern":format!("scan{n}.{{ext}}")}),
+        );
+        assert_eq!(s.state, JobState::Completed, "{s:?}");
+        let shot = a
+            .call(json!({"do":"useOutput","handle":s.items[0].outputs[0].handle}))
+            .unwrap();
+        files.push(json!({"handle":shot["handle"],"revision":""}));
+    }
+    // Chosen in the order 3, 1, 2 and put right by hand.
+    let order = json!([files[0], files[1], files[2]]);
+    let mut needs = json!({"kind":"pdf","paper":[595.28,841.89],"straighten":true,"languages":languages,"minDpi":130,
+        "maxBytes":700_000,"minPages":3,"maxPages":3,"turn":"portrait"});
+    let sources = json!([{"width":1650,"height":2250},{"width":1650,"height":2250},{"width":1650,"height":2250}]);
+    let s = a.prepare(order.clone(), &needs, sources.clone(), "scans.{ext}");
+    assert_eq!(s.items.len(), 1);
+    assert!(s.items[0].error.is_none(), "{s:?}");
+    let o = &s.items[0].outputs[0];
+    let v = a.verdicts(&o.handle, &needs);
+    assert!(!v.iter().any(|x| x.ends_with("failed")), "{v:?}");
+    for c in ["format", "opens", "pages", "paper", "turn", "dpi", "bytes", "metadata"] {
+        assert!(v.contains(&format!("{c} passed")), "{c}: {v:?}");
+    }
+    a.call(json!({"do":"saveDrafts","handles":[o.handle],"grant":a.folder()}))
+        .unwrap();
+    let b = std::fs::read(a.path("out/scans.pdf")).unwrap();
+    assert!(b.len() <= 700_000);
+    if languages.contains(&"eng") {
+        assert!(v.contains(&"text passed".into()), "{v:?}");
+        let d = ff_pdf::Pdfium::get().unwrap().open(b, None).unwrap();
+        for p in 0..3 {
+            let t = d.text(p).unwrap().plain();
+            assert!(
+                t.contains(&format!("number {}", p + 1)) && t.contains("Invoice"),
+                "{p}: {t}"
+            );
+            let bengali = t.chars().filter(|c| ('\u{0980}'..='\u{09FF}').contains(c)).count();
+            assert!(!have("ben") || bengali > 15, "{t}");
+        }
+    }
+    // A limit that would need fewer pixels than allowed is refused; several files are the way out.
+    needs["maxBytes"] = json!(25_000);
+    needs["languages"] = json!([]);
+    let s = a.prepare(order.clone(), &needs, sources.clone(), "");
+    assert!(
+        matches!(s.items[0].error, Some(FfError::SizeUnreachable { .. })),
+        "{s:?}"
+    );
+    needs["split"] = json!(true);
+    needs["minPages"] = json!(1);
+    let s = a.prepare(order, &needs, sources, "part.{ext}");
+    let parts = &s.items[0].outputs;
+    assert!(parts.len() > 1, "{s:?}");
+    for o in parts {
+        let v = a.verdicts(&o.handle, &needs);
+        assert!(!v.iter().any(|x| x.ends_with("failed")), "{v:?}");
+    }
+}

@@ -262,6 +262,24 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 c.emit("", ocr_ext(*format), None, &r, OutputFacts::default())?;
                 Ok(Value::Nothing)
             }
+            Operation::Metadata {
+                policy: MetadataPolicy::KeepDate,
+                colour,
+            } => {
+                crate::ready::keep_date(&mut p);
+                let op = Operation::Metadata {
+                    policy: MetadataPolicy::Preserve,
+                    colour: *colour,
+                };
+                ff_imaging::apply(&mut p, &op)?;
+                Ok(Value::Image(p, b))
+            }
+            Operation::CropToRatio { .. } => {
+                ff_imaging::geometry::orient(&mut p)?;
+                let op = crate::ready::exact(op, p.size())?;
+                ff_imaging::apply(&mut p, &op)?;
+                Ok(Value::Image(p, b))
+            }
             _ => {
                 ff_imaging::apply(&mut p, op)?;
                 Ok(Value::Image(p, b))
