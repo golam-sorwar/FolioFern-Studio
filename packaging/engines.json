@@ -16,5 +16,15 @@
     "sha256": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8",
     "license": "Apache-2.0",
     "source": "https://github.com/xuebinqin/U-2-Net"
+  },
+  "tesseract": {
+    "version": "5.5.1",
+    "sha256": "a7a3f2a7420cb6a6a94d80c24163e183cf1d2f1bed2df3bbc397c81808a57237",
+    "license": "Apache-2.0"
+  },
+  "leptonica": {
+    "version": "1.85.0",
+    "sha256": "c01376bce0379d4ea4bc2ec5d5cbddaa49e2f06f88242619ab8c059e21adf233",
+    "license": "BSD-2-Clause"
   }
 }

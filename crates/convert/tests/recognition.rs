@@ -390,7 +390,7 @@ fn a_language_that_is_missing_is_named_and_nothing_else_is_used() {
 // ---- adding and removing models ----
 
 fn system(id: &str) -> PathBuf {
-    engines::tessdata().unwrap().join(format!("{id}.traineddata"))
+    engines::tessdata()[0].join(format!("{id}.traineddata"))
 }
 fn add(root: &Path, p: &Path) -> ff_core::AddedModel {
     models::add(root, &[p.to_path_buf()], &|_, _| {}).unwrap().remove(0)

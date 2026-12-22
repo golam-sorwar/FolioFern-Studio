@@ -12,7 +12,10 @@ pub fn pack(list: &[(PathBuf, String)], to: &Path) -> Result<()> {
     if list.is_empty() {
         return Err(FfError::invalid("there is nothing to pack"));
     }
-    let failed = |_| FfError::damaged("the archive could not be written");
+    let failed = |e| match e {
+        zip::result::ZipError::Io(e) => e.into(),
+        _ => FfError::damaged("the archive could not be written"),
+    };
     let mut z = zip::ZipWriter::new(File::create(to)?);
     // Pictures and PDFs are already compressed; packing them again only costs time.
     let how = zip::write::SimpleFileOptions::default()

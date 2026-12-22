@@ -66,12 +66,13 @@ xattr -dr com.apple.quarantine "/Applications/FolioFern Studio.app"
 
 The Windows file is about 310 MB because it carries Microsoft's WebView2, so it installs without internet. The others are 30 to 105 MB.
 
-**Two optional extras**, found automatically once installed:
+**One optional extra**, found automatically once installed:
 
 | For | Install |
 | --- | --- |
 | Converting Word, Excel and PowerPoint files | [LibreOffice](https://www.libreoffice.org/download/) |
-| Recognising text in scans | [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) |
+
+Recognising text in scans works at once in English. [Other languages](docs/help.md#recognise-text-in-scans) are added from files.
 
 **Update:** download the new version and install it over the old one. The application never goes online, so it does not look for updates. To hear about new versions, choose **Watch → Custom → Releases** on GitHub.
 

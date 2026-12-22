@@ -30,4 +30,4 @@
 | PDF | PDF/A-2b | Checked by veraPDF when installed |
 | PDF forms | CSV, JSON, XFDF | And back, one finished form per row |
 
-Text recognition works in every language Tesseract has files for. English, Portuguese, Spanish and Bengali are tested.
+Text recognition works in every language Tesseract has files for. How well each one was read is in [recognition](recognition.md).

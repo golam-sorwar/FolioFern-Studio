@@ -14,7 +14,7 @@ use ff_pdf::{
 use image::{DynamicImage, GrayImage};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 use unicode_script::{Script, UnicodeScript};
@@ -55,11 +55,6 @@ pub fn dpi(size: (f32, f32)) -> f32 {
 
 // ---- the engine ----
 
-fn write(img: &GrayImage, dir: &Path) -> Result<PathBuf> {
-    let f = dir.join("page.png");
-    img.save(&f).map_err(|_| FfError::damaged("picture"))?;
-    Ok(f)
-}
 /// One run of the engine with exactly the chosen languages.
 fn run(
     img: &GrayImage,
@@ -72,7 +67,7 @@ fn run(
     let exe = engines::tesseract().ok_or(FfError::PackMissing { pack: "ocr".into() })?;
     let t = tempfile::Builder::new().prefix("oc").tempdir()?;
     let m = models::choose(o.models.as_deref(), languages, o.profile, t.path())?;
-    let f = write(img, t.path())?;
+    let f = engines::page(img, t.path())?;
     let (l, d) = (m.ids.join("+"), (dpi.round() as u32).to_string());
     let make = match kind {
         OcrFormat::Hocr => "tessedit_create_hocr=1",
@@ -128,7 +123,7 @@ fn orientation(img: &GrayImage, o: &Options) -> Option<(u16, String)> {
     let exe = engines::tesseract()?;
     let t = tempfile::Builder::new().prefix("od").tempdir().ok()?;
     let dir = models::helper(o.models.as_deref(), "osd", t.path())?;
-    let f = write(img, t.path()).ok()?;
+    let f = engines::page(img, t.path()).ok()?;
     let args: [&std::ffi::OsStr; 8] = [
         f.as_os_str(),
         "stdout".as_ref(),

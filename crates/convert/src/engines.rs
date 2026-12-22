@@ -11,7 +11,7 @@ fn beside(names: &[&str]) -> Vec<PathBuf> {
     else {
         return vec![];
     };
-    ["engines", "../Resources/engines", "../lib/FolioFern Studio/engines"]
+    ["", "engines", "../Resources/engines", "../lib/FolioFern Studio/engines"]
         .iter()
         .flat_map(|d| names.iter().map(|n| dir.join(d).join(n)).collect::<Vec<_>>())
         .collect()
@@ -39,7 +39,8 @@ pub fn office() -> Option<PathBuf> {
 }
 pub fn tesseract() -> Option<PathBuf> {
     pick(
-        &["tesseract/tesseract", "tesseract/tesseract.exe"],
+        // Installers put their own small build beside the application. See scripts/tesseract.mjs.
+        &["folio-tesseract", "folio-tesseract.exe"],
         &[
             "/usr/bin/tesseract",
             "/opt/homebrew/bin/tesseract",
@@ -47,6 +48,13 @@ pub fn tesseract() -> Option<PathBuf> {
             r"C:\Program Files\Tesseract-OCR\tesseract.exe",
         ],
     )
+}
+/// Writes a picture for the recognition engine in the one format every build of it reads.
+pub fn page(img: &image::GrayImage, dir: &Path) -> Result<PathBuf> {
+    let f = dir.join("page.pgm");
+    let head = format!("P5\n{} {}\n255\n", img.width(), img.height());
+    std::fs::write(&f, [head.as_bytes(), img.as_raw()].concat())?;
+    Ok(f)
 }
 /// First line of an engine's answer that satisfies a test; it may use either output.
 fn line(arg: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -61,8 +69,9 @@ pub fn tesseract_version() -> Option<String> {
             .map(|v| v.trim().trim_start_matches('v').to_owned())
     })
 }
-/// Folder with the models that came with the recognition engine.
-pub fn tessdata() -> Option<PathBuf> {
+/// Folders with the models of the installer and of the system's recognition engine.
+pub fn tessdata() -> Vec<PathBuf> {
+    let own = beside(&["tessdata"]).into_iter().find(|d| d.is_dir());
     let told = line("--list-langs", |l| l.split('"').nth(1).map(str::to_owned)).map(PathBuf::from);
     let near = tesseract().and_then(|t| t.parent().map(|d| d.join("tessdata")));
     let usual = [
@@ -72,10 +81,12 @@ pub fn tessdata() -> Option<PathBuf> {
         "/opt/homebrew/share/tessdata",
         "/usr/local/share/tessdata",
     ];
-    told.into_iter()
+    let system = told
+        .into_iter()
         .chain(near)
         .chain(usual.map(PathBuf::from))
-        .find(|d| d.is_dir())
+        .find(|d| d.is_dir());
+    own.into_iter().chain(system).collect()
 }
 
 /// The independent PDF/A validator, where one is installed.

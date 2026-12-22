@@ -99,8 +99,7 @@
     "linux": {
       "deb": {
         "recommends": [
-          "libreoffice-core",
-          "tesseract-ocr"
+          "libreoffice-core"
         ]
       }
     }

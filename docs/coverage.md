@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-20 entries: 12 done, 8 partial.
+23 entries: 16 done, 7 partial.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -129,11 +129,14 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | A1.12 | Scanned text and letters drawn as shapes become real text, taken out of the picture itself | Done | Untested | a_scanned_paragraph_becomes_text_that_can_be_edited, letters_drawn_as_shapes_can_be_rebuilt_and_photographs_are_refused, UI flow rebuild | Text that is turned, or lies over a photograph, is refused with a reason |
 | A1.13 | Unsaved changes return after a crash; the original can be compared | Done | Untested | unsaved_changes_survive_a_crash, UI flow recovery | Protected documents are not kept, on purpose |
 | B1 | Scans below typed text are read; words count only when a reader finds them | Done | Untested | a_typed_page_number_does_not_hide_the_scan_below_it, words_of_any_script_count_as_added_only_when_a_reader_finds_them | – |
-| B2 | One catalogue of languages, added from files, checked, tried and removable | Partial | Untested | models_are_tried_before_they_are_kept_and_can_be_removed, UI flow languages | Engine and language files are not in the installers |
+| B2 | One catalogue of languages, added from files, checked, tried and removable; engine and English in the installers | Done | Untested | models_are_tried_before_they_are_kept_and_can_be_removed, UI flow languages, scripts/tesseract.mjs, every recognition test run with the bundled engine | – |
 | B3 | Review of uncertain words, languages per page, seven output formats | Partial | Untested | corrected_words_replace_what_the_engine_read, UI flow review | Adding a missed word, word lists, curved pages |
 | B4 | Every language model tried | Partial | Untested | [recognition.md](recognition.md): 162 load, 160 read a generated paragraph | No text reviewed by a speaker; Persian, Arabic, Thai and small Korean are weak |
 | H1 | Prepare for upload | Partial | Untested | a_phone_photo_becomes_a_picture_that_meets_every_requirement, phone_scans_become_a_searchable_document_below_a_size, many_photos_keep_their_capture_date_and_only_failures_run_again, UI flow prepare | Correcting page corners by hand |
 | H2 | Inspector, typed requests, preview, exceptions, ZIP, collisions | Partial | Untested | UI flows ask, foresee and collide, commands.test.ts | Folder rules don't check requirements |
+| I1.1 | Large tasks wait for memory | Done | Untested | heavy_tasks_count_for_more | – |
+| I1.2 | No network for what opens documents | Done | Partial | network_is_denied_but_files_work; notices.mjs refuses networking libraries | Block by Windows itself |
+| I1.3 | Full disk, collisions, very large archives | Done | Untested | a_full_disk_is_named_and_leaves_nothing_behind, simultaneous_saves_never_overwrite, an_archive_holds_more_files_than_the_old_format_allows, an_archive_holds_files_above_four_gigabytes | – |
 
 ## Detailed requirements
 

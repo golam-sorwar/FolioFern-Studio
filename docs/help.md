@@ -20,6 +20,20 @@ Check the rules of whoever asked for the photo. The passport sizes are common si
 
 Open it and choose **Scan**, then **Straighten the page**. Drag the corners if needed, choose **Show the result**, and pick a **White paper** setting. For many photos at once, use **Images to PDF** and turn on **Straighten photographed pages** and **Recognise text**.
 
+## Meet the rules of an upload form
+
+**Prepare for upload** makes files that meet written requirements and checks each one. It only saves files on this computer.
+
+1. Add the files and enter the rules, such as "PDF, at most 2 MB, searchable".
+2. Check the plan and start.
+3. Every requirement shows whether the saved file meets it. Check the rules of the website too.
+
+## Type what you want
+
+Press **Ctrl+K** (**⌘K**) and type a request, such as "compress below 2 MB" or "extract pages 5-12". The steps are shown before anything runs.
+
+**Check document** shows what is in a PDF or picture. Choose **Check every page** for scans, resolution, missing letters and signatures.
+
 ## Edit a PDF
 
 | Mode | Use it to |
@@ -32,7 +46,7 @@ Open it and choose **Scan**, then **Straighten the page**. Drag the corners if n
 | Redact | Mark what must disappear, then **Remove marked content** |
 | Pages | Drag to reorder, rotate, delete or insert |
 
-A line that can't be changed safely says why. If the font lacks a letter, you can allow a similar font.
+Text that can't be changed safely says why.
 
 **Covering is not removing.** A black box or a highlight leaves the text in the file. Only Redact removes it. Redacted documents become pictures, so they can't be searched afterwards.
 
@@ -40,13 +54,20 @@ A line that can't be changed safely says why. If the font lacks a letter, you ca
 
 | Choose | To |
 | --- | --- |
-| **Text** | Rewrite a paragraph. The text wraps again, keeps its fonts, and what follows makes room. Select words to change font, size, colour or style. Drag the handle on the right to change the width |
-| **Arrange** | Move, resize, turn, flip, copy, recolour, stack or delete text, pictures and shapes. Hold Shift or drag a box to choose several. Double-click text to rewrite it |
+| **Type** | Click into text and change it where it stands. **Layout: Preserve** keeps every other line and object in place, **Flexible** lets the text wrap. When it doesn't fit, you choose how to continue. Select words to change font, size, colour or style. Drag the handle on the right to change the width |
+| **Select** | Move, resize, turn, flip, copy, recolour, stack or delete text, pictures and shapes. Hold Shift or drag a box to choose several. Double-click text to rewrite it |
 | **Lines** | Change one line exactly where it stands, for forms and labels |
 
 - **Ctrl+Enter** (⌘ Return) applies a paragraph and **Escape** leaves it unchanged. Arrow keys move a chosen item by one point, or ten with Shift.
-- When a letter is in neither the document nor your computer in the right font, a similar one is used and you are told which. Turn off **Allow a similar font** to be stopped instead.
-- Text in a scan is a picture. Recognise it first, or cover it and add new text.
+- When a letter is in neither the document nor your computer in the right font, you see a similar one and decide. You can also add the font from a file.
+- **Find and replace** shows every match. Untick those you want to keep.
+- On a scan, choose **Turn into editable text…**, pick the paragraphs and check the words. The old letters are taken out of the picture.
+
+## Recognise text in scans
+
+English is included. To add another language, open **Settings**, **Text recognition**, and choose **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
+
+To correct uncertain words, use **Check recognised text**. Enter confirms a word, and Shift+Enter goes back.
 
 ## Fill many forms from a spreadsheet
 
@@ -70,7 +91,7 @@ A line that can't be changed safely says why. If the font lacks a letter, you ca
 | Message | What to do |
 | --- | --- |
 | Office files need LibreOffice | Install LibreOffice, then restart the application |
-| No languages for text recognition | Install Tesseract and its language files |
+| A language for text recognition is missing | Add its file in Settings, Text recognition |
 | HEIC can't be opened | This build has no HEIC support. Export the photo as JPG from your phone |
 
 ## Your data

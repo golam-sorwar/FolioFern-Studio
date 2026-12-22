@@ -156,11 +156,11 @@ pub fn installed(root: Option<&Path>) -> Vec<Found> {
             .into_iter()
             .filter_map(move |(id, p)| describe(id, p, Some(t), true))
     });
-    let system = engines::tessdata()
-        .map(|d| listed(&d))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(id, p)| describe(id, p, None, false));
+    let mut system: Vec<_> = engines::tessdata().iter().flat_map(|d| listed(d)).collect();
+    // The installer's own files come first; a stable order keeps them there.
+    system.sort_by(|a, b| a.0.cmp(&b.0));
+    system.dedup_by(|a, b| a.0 == b.0);
+    let system = system.into_iter().filter_map(|(id, p)| describe(id, p, None, false));
     own.chain(system).collect()
 }
 pub fn languages(root: Option<&Path>) -> Languages {
@@ -301,8 +301,7 @@ fn try_out(id: &str, path: &Path, f: &Facts) -> Result<()> {
             }
         }
     }
-    let pic = t.path().join("page.png");
-    p.save(&pic).map_err(|_| FfError::damaged("picture"))?;
+    let pic = engines::page(&p, t.path())?;
     let detects = id == "osd";
     let r = engines::ask(
         &exe,

@@ -19,6 +19,7 @@ const exe = platform === 'win32' ? '.exe' : '';
 const heif = (process.env.FF_HEIF ?? (platform === 'linux' ? '1' : '0')) === '1';
 
 run('node', ['scripts/setup.mjs']);
+run('node', ['scripts/tesseract.mjs']);
 run('node', ['scripts/notices.mjs']);
 
 // Build paths would otherwise reveal the builder's user name through panic messages.
@@ -31,6 +32,7 @@ mkdirSync(join(shell, 'binaries'), { recursive: true });
 for (const name of ['folio-worker', 'foliofern']) {
   copyFileSync(join(root, 'target/release', name + exe), join(shell, 'binaries', `${name}-${triple}${exe}`));
 }
+copyFileSync(join(root, 'vendor/tesseract', `folio-tesseract${exe}`), join(shell, 'binaries', `folio-tesseract-${triple}${exe}`));
 
 // Paths in the bundle configuration are relative to src-tauri.
 const top = '../../../';
@@ -42,10 +44,14 @@ const resources = {
   [`${top}assets/fonts/LICENSE-Noto.txt`]: 'licences/Noto.txt',
   [`${top}vendor/pdfium/LICENSE`]: 'engines/LICENSE-pdfium',
   [`${top}vendor/models/u2netp.onnx`]: 'engines/u2netp.onnx',
+  [`${top}vendor/tesseract/LICENSE-tesseract`]: 'engines/LICENSE-tesseract',
+  [`${top}vendor/tesseract/LICENSE-leptonica`]: 'engines/LICENSE-leptonica',
+  [`${top}vendor/tesseract/tessdata/eng.traineddata`]: 'engines/tessdata/eng.traineddata',
+  [`${top}vendor/tesseract/tessdata/osd.traineddata`]: 'engines/tessdata/osd.traineddata',
 };
 if (platform === 'linux') resources[`${top}vendor/pdfium/lib/libpdfium.so`] = 'engines/libpdfium.so';
 if (platform === 'win32') resources[`${top}vendor/pdfium/bin/pdfium.dll`] = 'engines/pdfium.dll';
-const bundle = { externalBin: ['binaries/folio-worker', 'binaries/foliofern'], resources };
+const bundle = { externalBin: ['binaries/folio-worker', 'binaries/foliofern', 'binaries/folio-tesseract'], resources };
 if (platform === 'darwin') bundle.macOS = { frameworks: [`${top}vendor/pdfium/lib/libpdfium.dylib`] };
 if (platform === 'linux' && heif) bundle.linux = { deb: { depends: ['libheif1 (>= 1.17)'] } };
 const config = join(shell, 'binaries/bundle.json');
