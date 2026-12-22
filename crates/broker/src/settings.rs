@@ -78,7 +78,7 @@ impl Settings {
     pub fn check(&self) -> Result<()> {
         let ok = self.author.len() <= 80
             && !self.author.chars().any(char::is_control)
-            && self.favourites.len() <= 12
+            && self.favourites.len() <= 1000
             && self.shortcuts.len() <= 100
             && self.language.len() <= 12;
         if ok {

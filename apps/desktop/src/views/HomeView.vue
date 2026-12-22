@@ -45,11 +45,7 @@ function edit() {
   editing.value = true;
 }
 function flip(id: string) {
-  picked.value = picked.value.includes(id)
-    ? picked.value.filter((x) => x !== id)
-    : picked.value.length < 6
-      ? [...picked.value, id]
-      : picked.value;
+  picked.value = picked.value.includes(id) ? picked.value.filter((x) => x !== id) : [...picked.value, id];
 }
 async function done() {
   editing.value = false;
@@ -97,7 +93,7 @@ const open = (f: OpenedFile) => void openFiles([f]);
           </button>
         </li>
       </ul>
-      <p v-if="!favourites.length" class="muted">No favourites yet. Choose Change to pick up to six.</p>
+      <p v-if="!favourites.length" class="muted">No favourites yet. Choose Change to pick some.</p>
     </section>
     <section v-if="settings.keepRecents" aria-labelledby="rec">
       <header class="row">
@@ -117,16 +113,9 @@ const open = (f: OpenedFile) => void openFiles([f]);
       <p v-else class="muted">Files you open will appear here.</p>
     </section>
     <ModalDialog v-if="editing" title="Choose favourites" @close="editing = false">
-      <p class="muted">Pick up to six tools for Home. {{ picked.length }} of 6 chosen.</p>
+      <p class="muted">Pick the tools you want on Home. {{ picked.length }} chosen.</p>
       <div class="pick scroll">
-        <button
-          v-for="t in tools"
-          :key="t.id"
-          type="button"
-          :aria-pressed="picked.includes(t.id)"
-          :disabled="picked.length >= 6 && !picked.includes(t.id)"
-          @click="flip(t.id)"
-        >
+        <button v-for="t in tools" :key="t.id" type="button" :aria-pressed="picked.includes(t.id)" @click="flip(t.id)">
           <AppIcon :name="t.icon" :size="18" /><span class="grow">{{ t.name }}</span
           ><AppIcon v-if="picked.includes(t.id)" name="check" :size="18" />
         </button>
@@ -142,6 +131,7 @@ const open = (f: OpenedFile) => void openFiles([f]);
 .home {
   height: 100%;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 30px;
   align-content: start;
   padding: 28px clamp(20px, 3.5vw, 48px) 40px;
@@ -291,16 +281,13 @@ header.row {
   border-radius: var(--r);
   text-align: left;
 }
-.pick button:hover:not(:disabled) {
+.pick button:hover {
   background: var(--sunken);
 }
 .pick [aria-pressed='true'] {
   background: var(--tint);
   color: var(--tint-ink);
   font-weight: 550;
-}
-.pick button:disabled {
-  opacity: 0.5;
 }
 @media (max-width: 1100px) {
   .home {
@@ -316,6 +303,14 @@ header.row {
   /* Keeps the drawing clear of the buttons. */
   .art {
     right: -90px;
+  }
+}
+@media (max-width: 860px) {
+  .hero {
+    min-height: 0;
+  }
+  .art {
+    display: none;
   }
 }
 </style>

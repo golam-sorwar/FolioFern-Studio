@@ -12,7 +12,6 @@ pub const IMAGES: [&str; 14] = [
 pub const DOCUMENTS: [&str; 15] = [
     "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp", "html", "htm", "md", "txt",
 ];
-const MOST: usize = 20_000;
 
 /// Orders `page2` before `page10`.
 pub fn natural(a: &str, b: &str) -> Ordering {
@@ -81,9 +80,6 @@ pub fn collect(root: &Path, recursive: bool) -> std::io::Result<Vec<PathBuf>> {
                 }
             } else if m.is_file() && supported(&p) {
                 out.push(p);
-            }
-            if out.len() >= MOST {
-                return Ok(out);
             }
         }
     }

@@ -66,15 +66,17 @@ fn cell(form: (ObjectId, f64, f64), x: f64, y: f64, w: f64, h: f64) -> Placed {
 }
 
 pub fn n_up(doc: &mut Doc, cols: u32, rows: u32, w: f64, h: f64, gap: f64) -> Result<()> {
-    if !(1..=10).contains(&cols) || !(1..=10).contains(&rows) || cols * rows < 2 {
-        return Err(FfError::invalid("choose 2 to 100 pages per sheet"));
+    if cols == 0 || rows == 0 || cols == 1 && rows == 1 {
+        return Err(FfError::invalid("choose 2 or more pages per sheet"));
     }
     let (cw, ch) = (
         (w - gap * (cols + 1) as f64) / cols as f64,
         (h - gap * (rows + 1) as f64) / rows as f64,
     );
     if cw < 5.0 || ch < 5.0 || gap < 0.0 {
-        return Err(FfError::invalid("the gaps leave no room for the pages"));
+        return Err(FfError::invalid(
+            "so many columns, rows and gaps leave less than 2 mm for each page; use fewer or a larger sheet",
+        ));
     }
     let f = forms(doc)?;
     let sheets = f
@@ -130,9 +132,14 @@ pub fn booklet(doc: &mut Doc, w: f64, h: f64, rtl: bool) -> Result<()> {
 }
 
 pub fn poster(doc: &mut Doc, cols: u32, rows: u32, w: f64, h: f64, overlap: f64, marks: bool) -> Result<()> {
-    if !(1..=20).contains(&cols) || !(1..=20).contains(&rows) {
-        return Err(FfError::invalid("choose up to 20 sheets each way"));
+    if cols == 0 || rows == 0 {
+        return Err(FfError::invalid("choose 1 or more sheets each way"));
     }
+    crate::pages::check_count(
+        (cols as usize)
+            .saturating_mul(rows as usize)
+            .saturating_mul(doc.page_ids().len().max(1)),
+    )?;
     let (tw, th) = (
         cols as f64 * w - (cols - 1) as f64 * overlap,
         rows as f64 * h - (rows - 1) as f64 * overlap,

@@ -383,9 +383,7 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
             pages: n,
             grid,
         } => {
-            if !(1..=2000).contains(n) {
-                return Err(FfError::invalid("create between 1 and 2000 pages"));
-            }
+            pages::check_count(*n)?;
             let ids = (0..*n)
                 .map(|_| pages::blank_page(&mut d, *width as f64, *height as f64, grid.map(|g| g as f64)))
                 .collect::<Result<Vec<_>>>()?;
@@ -569,8 +567,8 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             format,
             quality,
         } => {
-            if !(18.0..=1200.0).contains(dpi) {
-                return Err(FfError::invalid("choose a resolution from 18 to 1200 DPI"));
+            if !dpi.is_finite() || *dpi < 18.0 {
+                return Err(FfError::invalid("choose a resolution of 18 DPI or more"));
             }
             let b = d.save()?;
             drop(d);
@@ -734,9 +732,6 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
 /// One finished form per record. Any record that does not fit stops the job, naming its row.
 fn fill_copies(c: &mut Context, mut d: Doc, input: usize, name_by: Option<&str>, flat: bool) -> Result<()> {
     let records = formdata::read(&read(c.input(input)?)?)?;
-    if records.len() > 5000 {
-        return Err(FfError::invalid("fill at most 5000 copies at a time"));
-    }
     let known: std::collections::HashSet<String> = forms::fields(&d).into_iter().map(|f| f.name).collect();
     if known.is_empty() {
         return Err(FfError::invalid("this document has no form fields"));
@@ -854,18 +849,22 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
     };
     let dpi = |i: usize| (1600.0 / (l[i].width.max(l[i].height) / 72.0)).clamp(36.0, 150.0);
     match op {
-        Operation::KeySentences { count } => c.emit(
-            "",
-            "md",
-            None,
-            format!(
-                "# {}\n\n{}",
-                title.trim(),
-                ff_convert::digest::key_sentences(&l, *count)?
+        Operation::KeySentences { count } => {
+            let (text, compared, all) = ff_convert::digest::key_sentences(&l, *count)?;
+            if compared < all {
+                w.push(Warning::new(
+                    "sentences-sampled",
+                    format!("{compared} of {all} sentences were compared, spread evenly over the document"),
+                ));
+            }
+            c.emit(
+                "",
+                "md",
+                None,
+                format!("# {}\n\n{text}", title.trim()).as_bytes(),
+                facts(w),
             )
-            .as_bytes(),
-            facts(w),
-        ),
+        }
         Operation::PdfToText {} => c.emit("", "txt", None, text::plain(&l).as_bytes(), facts(w)),
         Operation::PdfToMarkdown {} => {
             approx(&mut w);

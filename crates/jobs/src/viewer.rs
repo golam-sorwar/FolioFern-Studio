@@ -100,6 +100,10 @@ impl Viewer {
                     last = FfError::WorkerCrashed;
                     // Asking again would only take as long again.
                     if self.late.swap(false, SeqCst) {
+                        last = FfError::invalid(format!(
+                            "this took longer than {} minutes and was stopped",
+                            limit(&ask) / 60_000
+                        ));
                         break;
                     }
                 }

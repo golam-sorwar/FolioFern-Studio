@@ -7,6 +7,8 @@ use ff_pdf::{inspect, reflow, render::View, Doc, Pdfium};
 use image::DynamicImage;
 use std::{collections::HashMap, sync::Arc};
 
+/// All matches travel to the page in one message, which has to stay below 64 MiB.
+const MOST_HITS: usize = 100_000;
 /// Earlier states kept ready for instant undo; older ones are rebuilt from the original.
 const SNAPSHOTS: usize = 6;
 const SNAPSHOT_BYTES: usize = 192 << 20;
@@ -518,8 +520,10 @@ impl Viewer {
                             .into_iter()
                             .map(|(areas, context)| SearchHit { page, areas, context }),
                     );
-                    if out.len() >= 5000 {
-                        break;
+                    if out.len() > MOST_HITS {
+                        return Err(FfError::invalid(format!(
+                            "this occurs more than {MOST_HITS} times; search for a longer text"
+                        )));
                     }
                 }
                 just(Answer::Hits(out))

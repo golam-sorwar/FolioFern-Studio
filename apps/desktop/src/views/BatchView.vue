@@ -64,7 +64,7 @@ const plan = computed<{ steps: Operation[]; pattern: string } | null>(() => {
       return null;
     }
   }
-  const whole = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1 && n <= 65000;
+  const whole = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1;
   const steps: Operation[] = [{ op: 'orient', mode: 'auto' }];
   if (im.resize === 'longest') {
     if (!whole(im.longest)) return null;
@@ -410,7 +410,7 @@ watch(
               label="Longest side"
               unit="px"
               :min="1"
-            /><NumberInput v-if="im.resize === 'percent'" v-model="im.percent" label="Percentage" unit="%" :min="1" :max="1000" />
+            /><NumberInput v-if="im.resize === 'percent'" v-model="im.percent" label="Percentage" unit="%" :min="1" :max="2000" />
             <template v-if="im.resize === 'exact'"
               ><div class="two">
                 <NumberInput v-model="im.w" label="Width" unit="px" :min="1" /><NumberInput
