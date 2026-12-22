@@ -48,19 +48,34 @@ pub fn tesseract() -> Option<PathBuf> {
         ],
     )
 }
-pub fn ocr_languages() -> Vec<String> {
-    let Some(t) = tesseract() else { return vec![] };
-    let Ok(o) = Command::new(t).arg("--list-langs").stdin(Stdio::null()).output() else {
-        return vec![];
-    };
+/// First line of an engine's answer that satisfies a test; it may use either output.
+fn line(arg: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let o = Command::new(tesseract()?).arg(arg).stdin(Stdio::null()).output().ok()?;
     let all = [o.stdout, o.stderr].concat();
-    String::from_utf8_lossy(&all)
-        .lines()
-        .skip(1)
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "osd" && !l.contains(' '))
-        .map(str::to_owned)
-        .collect()
+    let r = String::from_utf8_lossy(&all).lines().find_map(f);
+    r
+}
+pub fn tesseract_version() -> Option<String> {
+    line("--version", |l| {
+        l.strip_prefix("tesseract ")
+            .map(|v| v.trim().trim_start_matches('v').to_owned())
+    })
+}
+/// Folder with the models that came with the recognition engine.
+pub fn tessdata() -> Option<PathBuf> {
+    let told = line("--list-langs", |l| l.split('"').nth(1).map(str::to_owned)).map(PathBuf::from);
+    let near = tesseract().and_then(|t| t.parent().map(|d| d.join("tessdata")));
+    let usual = [
+        "/usr/share/tesseract-ocr/5/tessdata",
+        "/usr/share/tesseract-ocr/4.00/tessdata",
+        "/usr/share/tessdata",
+        "/opt/homebrew/share/tessdata",
+        "/usr/local/share/tessdata",
+    ];
+    told.into_iter()
+        .chain(near)
+        .chain(usual.map(PathBuf::from))
+        .find(|d| d.is_dir())
 }
 
 /// The independent PDF/A validator, where one is installed.
@@ -119,15 +134,30 @@ pub fn model(file: &str) -> Option<PathBuf> {
 
 /// Runs a helper with a clean environment, a time limit and no inherited input.
 pub fn run(program: &Path, args: &[&std::ffi::OsStr], scratch: &Path, limit: Duration) -> Result<Vec<u8>> {
+    let r = ask(program, args, scratch, limit)?;
+    if !r.ok {
+        return Err(FfError::damaged("the converter could not read this file"));
+    }
+    Ok(r.out)
+}
+/// What a helper answered, and what it said about it.
+pub struct Reply {
+    pub ok: bool,
+    pub out: Vec<u8>,
+    pub notes: String,
+}
+/// The same as [`run`], for callers that need the remarks of the helper too.
+pub fn ask(program: &Path, args: &[&std::ffi::OsStr], scratch: &Path, limit: Duration) -> Result<Reply> {
     let fail = |d: &str| FfError::damaged(d.to_owned());
     let out = std::fs::File::create(scratch.join("helper.out"))?;
+    let notes = std::fs::File::create(scratch.join("helper.err"))?;
     let mut c = Command::new(program);
     c.args(args)
         .env_clear()
         .current_dir(scratch)
         .stdin(Stdio::null())
         .stdout(out)
-        .stderr(Stdio::null());
+        .stderr(notes);
     // A dead proxy keeps helpers that honour it off the network.
     c.env("HOME", scratch)
         .env("TMPDIR", scratch)
@@ -157,8 +187,9 @@ pub fn run(program: &Path, args: &[&std::ffi::OsStr], scratch: &Path, limit: Dur
         }
         std::thread::sleep(Duration::from_millis(30));
     };
-    if !status.success() {
-        return Err(fail("the converter could not read this file"));
-    }
-    Ok(std::fs::read(scratch.join("helper.out"))?)
+    Ok(Reply {
+        ok: status.success(),
+        out: std::fs::read(scratch.join("helper.out"))?,
+        notes: String::from_utf8_lossy(&std::fs::read(scratch.join("helper.err"))?).into_owned(),
+    })
 }

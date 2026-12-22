@@ -1,6 +1,6 @@
 //! Client of the viewing worker. Sessions live in the broker, so a crashed or idle worker is
 //! replaced and its documents reopened without the user losing an edit.
-use crate::process::{start, stop, Worker};
+use crate::process::{start, stop, Program, Worker};
 use ff_core::{
     protocol::{receive, send, Answer, Ask, Edit, Input},
     FfError, Result,
@@ -33,7 +33,7 @@ struct Live {
     open: HashSet<String>,
 }
 pub struct Viewer {
-    exe: PathBuf,
+    exe: Program,
     scratch: PathBuf,
     live: Mutex<Option<Live>>,
     pid: AtomicU32,
@@ -58,15 +58,19 @@ fn limit(a: &Ask) -> u64 {
         | Ask::Save { .. }
         | Ask::Compare { .. }
         | Ask::Check { .. }
+        | Ask::AddModels { .. }
+        | Ask::CheckModels
+        | Ask::Recognise { .. }
+        | Ask::GuessLanguage { .. }
         | Ask::Search { .. } => LONG,
         _ => HANG,
     }
 }
 
 impl Viewer {
-    pub fn new(exe: PathBuf, scratch: PathBuf) -> Self {
+    pub fn new(exe: impl Into<Program>, scratch: PathBuf) -> Self {
         Self {
-            exe,
+            exe: exe.into(),
             scratch,
             live: Mutex::new(None),
             pid: AtomicU32::new(0),

@@ -1,5 +1,6 @@
 //! Shared contracts: operations, page selections, units, errors and recipes.
 pub mod error;
+pub mod languages;
 pub mod model;
 pub mod ops;
 pub mod pages;
@@ -8,5 +9,6 @@ pub mod recipe;
 pub mod units;
 
 pub use error::{FfError, Result};
+pub use languages::{AddedModel, InstalledModel, LanguageModel, Languages, ModelFile, ModelKind, OcrProfile, Tier};
 pub use model::*;
 pub use ops::*;

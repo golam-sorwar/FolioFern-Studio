@@ -106,6 +106,14 @@ impl Recipe {
         if self.steps.iter().any(Operation::holds_secret) {
             return Err(FfError::invalid("recipes cannot store passwords"));
         }
+        // Corrected words are the text of one document, so they never go into a file made to be shared.
+        if self
+            .steps
+            .iter()
+            .any(|o| matches!(o, Operation::Ocr { reviewed, .. } if !reviewed.is_empty()))
+        {
+            return Err(FfError::invalid("recipes cannot store the text of a document"));
+        }
         validate_pattern(&self.output.name)?;
         validate_steps(self.input, &self.steps).map(|_| ())
     }
@@ -125,6 +133,19 @@ mod tests {
         let r = Recipe::parse(SPEC).unwrap();
         assert_eq!(r.steps.len(), 4);
         assert_eq!(Recipe::parse(&serde_json::to_string(&r).unwrap()).unwrap(), r);
+    }
+    #[test]
+    fn a_recipe_never_holds_the_words_of_a_document() {
+        let with = |extra: &str| {
+            Recipe::parse(&format!(
+                r#"{{"version":1,"input":"pdf","steps":[{{"op":"ocr","languages":["eng"],"mode":"missing"{extra}}}],
+                "output":{{"name":"{{stem}}.pdf","conflict":"number"}}}}"#
+            ))
+        };
+        // As written before profiles, directions and page lists existed.
+        assert!(with("").is_ok());
+        assert!(with(r#","profile":"fast","detect":true,"pages":[{"pages":"2","languages":["ben"]}]"#).is_ok());
+        assert!(with(r#","reviewed":[{"page":0,"words":[]}]"#).is_err());
     }
     #[test]
     fn rejects_unsafe() {

@@ -8,7 +8,7 @@ use ff_core::{
     *,
 };
 use ff_export::Identity;
-use ff_jobs::{Item, Queue, Target, Viewer};
+use ff_jobs::{Item, Program, Queue, Target, Viewer};
 use serde_json::json;
 use std::{io::Read, path::PathBuf, process::ExitCode, sync::mpsc};
 
@@ -111,6 +111,39 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+    /// Recognise the text of scans: searchable PDFs, or text in another format
+    Recognise {
+        /// Model identifiers in order of importance, such as eng,ben; see the languages command
+        #[arg(short, long, value_delimiter = ',', default_value = "eng")]
+        languages: Vec<String>,
+        /// pdf, text, hocr, tsv, json, markdown, html or docx
+        #[arg(long, default_value = "pdf")]
+        to: String,
+        /// Which files to use: any, fast, accurate or own
+        #[arg(long, default_value = "any")]
+        profile: String,
+        /// Find out which way up each page is
+        #[arg(long)]
+        detect: bool,
+        /// Read pages again that already have recognised text
+        #[arg(long)]
+        again: bool,
+        #[command(flatten)]
+        c: Common,
+    },
+    /// List, add, check or remove recognition languages
+    Languages {
+        #[command(subcommand)]
+        action: Option<LanguageCmd>,
+        /// Only those with this in a name, tag or identifier
+        #[arg(long)]
+        search: Option<String>,
+        /// Only those on this computer
+        #[arg(long)]
+        installed: bool,
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Run a recipe file
     Run {
         #[arg(long)]
@@ -127,6 +160,24 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+}
+
+#[derive(Subcommand)]
+enum LanguageCmd {
+    /// Add .traineddata files, or folders that hold them
+    Add {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Remove a language that was added here
+    Remove {
+        id: String,
+        /// fast, accurate, standard or own
+        #[arg(long)]
+        kind: String,
+    },
+    /// Compare every model with its published digest and try it
+    Check,
 }
 
 fn parse<T: serde::de::DeserializeOwned>(v: &str, what: &str) -> Result<T> {
@@ -203,8 +254,23 @@ fn scratch() -> Result<Scratch> {
     std::fs::rename(made, d.join("lock"))?;
     Ok(Scratch(d, lock))
 }
-fn worker() -> Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)))
+fn worker() -> Result<Program> {
+    Ok(Program {
+        exe: std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)),
+        languages: shared_languages(),
+    })
+}
+/// The folder the application keeps added languages in, so both use the same ones.
+fn shared_languages() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let config = if cfg!(windows) {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
+    };
+    config.map(|c| c.join("studio.foliofern.desktop").join("languages"))
 }
 
 fn run(cmd: Cmd) -> Result<bool> {
@@ -223,6 +289,44 @@ fn run(cmd: Cmd) -> Result<bool> {
     let mut certificate = None;
     let (c, steps, combine, pattern): (Common, Vec<Vec<Operation>>, bool, String) = match cmd {
         Cmd::Inspect { files, json } => return inspect(files, json),
+        Cmd::Languages {
+            action,
+            search,
+            installed,
+            json,
+        } => return languages(action, search.unwrap_or_default(), installed, json),
+        Cmd::Recognise {
+            languages,
+            to,
+            profile,
+            detect,
+            again,
+            c,
+        } => {
+            if let Some(l) = languages.iter().find(|l| !languages::valid_id(l)) {
+                return Err(FfError::invalid(format!("{l} is not a recognition language")));
+            }
+            let profile = parse(&profile, "profile")?;
+            if to == "pdf" {
+                let op = Operation::Ocr {
+                    languages,
+                    mode: if again { OcrMode::Replace } else { OcrMode::Missing },
+                    profile,
+                    detect,
+                    pages: vec![],
+                    reviewed: vec![],
+                };
+                (c, vec![vec![op]], false, "{stem}-searchable.{ext}".into())
+            } else {
+                let op = Operation::OcrData {
+                    languages,
+                    format: parse(&to, "format")?,
+                    profile,
+                    detect,
+                };
+                (c, vec![vec![op]], false, "{stem}.{ext}".into())
+            }
+        }
         Cmd::Resize {
             width,
             height,
@@ -529,6 +633,95 @@ fn run(cmd: Cmd) -> Result<bool> {
     }
     q.close();
     Ok(r.state == JobState::Completed)
+}
+
+fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: bool) -> Result<bool> {
+    let s = scratch()?;
+    let v = Viewer::new(worker()?, s.0.clone());
+    let put = |x: serde_json::Value| println!("{}", serde_json::to_string_pretty(&x).unwrap_or_default());
+    match action {
+        None => {
+            let Answer::Languages(mut l) = v.ask(None, Ask::Languages)?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            let here = |id: &str| l.installed.iter().filter(|i| i.id == id).collect::<Vec<_>>();
+            let keep: Vec<_> = l
+                .models
+                .iter()
+                .filter(|m| languages::matches(m, &search) && (!only || !here(&m.id).is_empty()))
+                .cloned()
+                .collect();
+            if as_json {
+                l.installed.retain(|i| keep.iter().any(|m| m.id == i.id));
+                l.models = keep;
+                put(
+                    json!({"version": 1, "sources": languages::SOURCES.map(|s| json!({"tier": s.0, "project": s.1, "revision": s.2})), "languages": l}),
+                );
+            } else {
+                for m in keep {
+                    let on: Vec<_> = here(&m.id)
+                        .iter()
+                        .map(|i| {
+                            let bad = if i.problem.is_empty() { "" } else { " (damaged)" };
+                            format!("{}{bad}", i.tier.folder())
+                        })
+                        .collect();
+                    let on = if on.is_empty() {
+                        "not installed".into()
+                    } else {
+                        on.join(", ")
+                    };
+                    println!("{:28} {:36} {:24} {on}", m.id, m.name, m.script);
+                }
+            }
+            Ok(true)
+        }
+        Some(LanguageCmd::Add { files }) => {
+            let paths = files
+                .iter()
+                .map(|f| {
+                    std::fs::canonicalize(f).map_err(|_| FfError::invalid(format!("{} cannot be read", f.display())))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let Answer::Added(a) = v.ask(None, Ask::AddModels { paths })?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            let good = a.iter().all(|x| x.error.is_none());
+            if as_json {
+                put(json!({ "files": a }));
+            } else {
+                for x in a {
+                    match (&x.error, &x.id, x.tier) {
+                        (None, Some(id), Some(t)) => {
+                            println!("{} -> {} ({}, {})", x.file, id, languages::name(id), t.folder())
+                        }
+                        (e, ..) => eprintln!("{}: {}", x.file, e.as_ref().map_or_else(String::new, |e| e.to_string())),
+                    }
+                }
+            }
+            Ok(good)
+        }
+        Some(LanguageCmd::Remove { id, kind }) => {
+            let tier = parse(&kind, "kind")?;
+            v.ask(None, Ask::RemoveModel { id, tier })?;
+            Ok(true)
+        }
+        Some(LanguageCmd::Check) => {
+            let Answer::Models(m) = v.ask(None, Ask::CheckModels)?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            let good = m.iter().all(|i| i.problem.is_empty());
+            if as_json {
+                put(json!({ "installed": m }));
+            } else {
+                for i in m {
+                    let r = if i.problem.is_empty() { "works" } else { &i.problem };
+                    println!("{:28} {:10} {r}", i.id, i.tier.folder());
+                }
+            }
+            Ok(good)
+        }
+    }
 }
 
 fn inspect(files: Vec<PathBuf>, as_json: bool) -> Result<bool> {

@@ -2,6 +2,7 @@
 pub mod process;
 pub mod queue;
 pub mod viewer;
+pub use process::Program;
 pub use queue::{Item, Queue, Target};
 pub use viewer::Viewer;
 

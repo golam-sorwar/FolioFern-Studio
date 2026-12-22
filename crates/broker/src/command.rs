@@ -109,6 +109,36 @@ pub enum Command {
     Check {
         handle: String,
     },
+    /// Known recognition models, and which of them are on this computer.
+    Languages,
+    /// Asks for model files, or for a folder that holds them, and keeps a copy of each that works.
+    AddLanguages {
+        #[serde(default)]
+        folder: bool,
+    },
+    RemoveLanguage {
+        id: String,
+        tier: Tier,
+    },
+    /// Compares every model with its published digest and tries it.
+    CheckLanguages,
+    /// Words of one page, for review.
+    Recognise {
+        handle: String,
+        page: usize,
+        languages: Vec<String>,
+        #[serde(default)]
+        profile: OcrProfile,
+        #[serde(default)]
+        detect: bool,
+        turn: Option<u16>,
+    },
+    /// Installed languages that read a sample of the page best.
+    GuessLanguage {
+        handle: String,
+        page: usize,
+        prefer: Vec<String>,
+    },
     /// Writes the edited document to an exact file grant.
     SaveSession {
         session: String,
