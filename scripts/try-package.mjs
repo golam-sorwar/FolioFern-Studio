@@ -75,7 +75,7 @@ for (const [format, video, sound] of [
   const recipe = join(media, `${format}.json`);
   const steps = [{ op: 'media', format, settings: {} }];
   writeFileSync(recipe, JSON.stringify({ version: 1, input: 'media', steps, output: { name: '{stem}.{ext}' } }));
-  run(cli, ['run', recipe, clip, '-o', to]);
+  run(cli, ['run', '--recipe', recipe, clip, '-o', to]);
   const [result] = readdirSync(to);
   const told = execFileSync(join(dir, `folio-ffprobe${exe}`), ['-v', 'error', '-of', 'json', '-show_streams', join(to, result)], { encoding: 'utf8' });
   const codecs = JSON.parse(told).streams.map((s) => s.codec_name);
