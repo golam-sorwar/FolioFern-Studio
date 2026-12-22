@@ -106,7 +106,8 @@ jobs:
           choco install -y nasm qpdf poppler openssl tesseract
           # Git brings an old reader of the same name, which comes first here and turns Arabic around.
           rm -f /mingw64/bin/pdftotext.exe
-          pdftotext -v 2>&1 | grep -i poppler
+          # Other tools of the machine bring one as well, so the folder of these packages goes first.
+          echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
           # Each of these packages stops working for a while when its download is replaced.
           choco install -y libreoffice-still || choco install -y libreoffice-fresh
           echo "C:\Program Files\Tesseract-OCR" >> "$GITHUB_PATH"
@@ -126,6 +127,10 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
       - name: Check fixtures before compiling Rust
         run: |
+          type -a pdftotext
+          said=$(pdftotext -v 2>&1 || true)
+          echo "$said"
+          grep -qi poppler <<< "$said"
           python3 -I -c "import docx, pptx, openpyxl, PIL, numpy"
           if [ -n "$FEATURES" ]; then
             python3 -I -c "from PIL import Image; Image.new('RGB',(64,64)).save('fixture.png')"
