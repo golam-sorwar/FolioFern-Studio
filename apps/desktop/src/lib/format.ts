@@ -25,9 +25,11 @@ export const perPoint: Record<LengthUnit, number> = { mm: 25.4 / 72, cm: 2.54 / 
 export const fromPt = (pt: number, u: LengthUnit) =>
   Math.round(pt * perPoint[u] * (u === 'mm' ? 10 : 100)) / (u === 'mm' ? 10 : 100);
 export const toPt = (v: number, u: LengthUnit) => v / perPoint[u];
+export const byteUnits = { KB: 1e3, MB: 1e6, GB: 1e9, KiB: 1024, MiB: 1048576, GiB: 1073741824 };
+export type ByteUnit = keyof typeof byteUnits;
 /** Byte limit for a size such as 200 KB. Strictly below when asked. */
-export function byteLimit(value: number, unit: 'KB' | 'MB' | 'KiB' | 'MiB', strict = false): number | null {
-  const n = value * { KB: 1e3, MB: 1e6, KiB: 1024, MiB: 1048576 }[unit];
+export function byteLimit(value: number, unit: ByteUnit, strict = false): number | null {
+  const n = value * byteUnits[unit];
   if (!Number.isFinite(n) || n < 1) return null;
   const r = strict ? Math.ceil(n - 1) : Math.floor(n);
   return r >= 1 ? r : null;
@@ -64,7 +66,13 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'sizeUnreachable':
       return {
         title: `The smallest acceptable result is ${bytes(e.smallestBytes)}`,
-        next: 'Raise the size limit, lower the minimum quality, or allow smaller dimensions.',
+        next: e.dpi
+          ? `That is with pictures at ${e.dpi} DPI and quality ${e.quality}. Raise the size limit, choose a lower quality, or split the document.`
+          : e.height
+            ? `That is ${e.width} × ${e.height} pixels${e.quality ? ` at quality ${e.quality}` : ''}. Raise the size limit, lower the minimum quality, or allow smaller dimensions.`
+            : e.width
+              ? `Page ${e.width} alone is that large. Raise the size limit, or compress the document first.`
+              : 'That is without lowering the quality of pictures. Raise the size limit, choose a smaller profile, or split the document.',
       };
     case 'diskFull':
       return { title: 'The disk is full', next: 'Free some space or choose another folder, then try again.' };

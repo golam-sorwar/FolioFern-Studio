@@ -17,8 +17,10 @@ pub fn byte_limit(value: f64, unit: &str, strict: bool) -> Option<u64> {
         "B" => 1.0,
         "KB" => 1e3,
         "MB" => 1e6,
+        "GB" => 1e9,
         "KiB" => 1024.0,
         "MiB" => 1024.0 * 1024.0,
+        "GiB" => 1024.0 * 1024.0 * 1024.0,
         _ => return None,
     };
     let raw = value * mult;
@@ -43,6 +45,9 @@ mod tests {
         assert_eq!(byte_limit(1.5, "KiB", true), Some(1535));
         assert_eq!(byte_limit(2.0, "MiB", false), Some(2_097_152));
         assert_eq!(byte_limit(0.0, "KB", false), None);
-        assert_eq!(byte_limit(1.0, "GB", false), None);
+        assert_eq!(byte_limit(200.0, "KiB", false), Some(204_800));
+        assert_eq!(byte_limit(1.5, "GB", false), Some(1_500_000_000));
+        assert_eq!(byte_limit(2.0, "GiB", true), Some(2_147_483_647));
+        assert_eq!(byte_limit(1.0, "TB", false), None);
     }
 }

@@ -120,6 +120,78 @@ impl Context<'_> {
 }
 
 pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Result<Vec<Produced>> {
+    let made = once(work, progress)?;
+    // A password adds bytes after a size limit was met, so the finished file is measured again.
+    let limit = work
+        .steps
+        .iter()
+        .position(|s| matches!(s, Operation::CompressPdf { max_bytes: Some(_), .. }));
+    let (Some(at), [one]) = (limit, &made[..]) else {
+        return Ok(made);
+    };
+    let Operation::CompressPdf {
+        max_bytes: Some(max), ..
+    } = work.steps[at]
+    else {
+        return Ok(made);
+    };
+    // Results of another kind, such as pictures of the pages, were never meant to meet it.
+    if one.ext != "pdf" || one.facts.bytes <= max {
+        return Ok(made);
+    }
+    let too_large = |n| FfError::SizeUnreachable {
+        max_bytes: max,
+        smallest_bytes: n,
+        width: 0,
+        height: 0,
+        quality: None,
+        dpi: None,
+    };
+    // Signing again and again only to save bytes would be wrong.
+    if work.steps[at..].iter().any(|s| matches!(s, Operation::SignPdf { .. })) {
+        return Err(too_large(one.facts.bytes));
+    }
+    let mut steps = work.steps.clone();
+    let mut size = one.facts.bytes;
+    let mut room = max;
+    for _ in 0..3 {
+        room = room.saturating_sub(size - max + 256);
+        if let Operation::CompressPdf { max_bytes, .. } = &mut steps[at] {
+            *max_bytes = Some(room.max(1));
+        }
+        let tighter = Work {
+            inputs: work.inputs.clone(),
+            steps: steps.clone(),
+            out: work.out.clone(),
+        };
+        let made = once(&tighter, progress).map_err(|e| match e {
+            FfError::SizeUnreachable {
+                smallest_bytes,
+                width,
+                height,
+                quality,
+                dpi,
+                ..
+            } => FfError::SizeUnreachable {
+                max_bytes: max,
+                // What the later steps add belongs to the closest result too.
+                smallest_bytes: smallest_bytes + (max - room),
+                width,
+                height,
+                quality,
+                dpi,
+            },
+            e => e,
+        })?;
+        size = made.first().map_or(0, |m| m.facts.bytes);
+        if size <= max {
+            return Ok(made);
+        }
+    }
+    Err(too_large(size))
+}
+
+fn once(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Result<Vec<Produced>> {
     let mut c = Context {
         inputs: &work.inputs,
         out: Some(&work.out),
@@ -642,6 +714,20 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
                 },
             )?;
             c.emit_pdf("", &out, count, None, d.warnings.clone())?;
+        }
+        CompressPdf {
+            preset,
+            max_bytes,
+            dpi,
+            quality,
+        } if c.only && !d.was_encrypted => {
+            // Working from the supplied bytes lets a file that is already small enough stay exactly as it is.
+            let given = read(c.input(0)?)?;
+            let count = d.page_ids().len();
+            let (b, found) = compress::compress(&given, *preset, *max_bytes, *dpi, *quality, &|| false)?;
+            let mut warnings = d.warnings.clone();
+            warnings.extend(found.into_iter().filter(|w| !d.warnings.contains(w)));
+            c.emit_pdf("", &b, count, None, warnings)?;
         }
         ArchivePdf { allow_substitute } => {
             inspect::strip_signatures(&mut d)?;

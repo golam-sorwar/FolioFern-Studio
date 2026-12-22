@@ -658,6 +658,25 @@ fn sign_check_and_archive() {
         (&c["signatures"][0]["signer"], &c["signatures"][0]["integrity"]),
         (&json!("Ada Example"), &json!("intact"))
     );
+    // A signed file that already meets a limit is returned with its signature intact.
+    let n = std::fs::metadata(a.path("out/deed-signed.pdf")).unwrap().len();
+    let fit = |max: u64| json!([{"op":"compress-pdf","preset":"screen","maxBytes":max}]);
+    let s = a.job(
+        json!([signed]),
+        fit(n),
+        json!({"pattern":"kept.pdf","destination":{"grant":a.folder()}}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    assert_eq!(
+        std::fs::read(a.path("out/kept.pdf")).unwrap(),
+        std::fs::read(a.path("out/deed-signed.pdf")).unwrap()
+    );
+    let s = a.job(json!([signed]), fit(n * 2 / 3), json!({}));
+    assert!(s.items[0].outputs[0]
+        .facts
+        .warnings
+        .iter()
+        .any(|w| w.code == "signature-removed"));
     // Neither the password nor the key reaches a recipe or the private folder.
     assert!(a.call(json!({"do":"saveRecipe","name":"x","recipe":{"version":1,"input":"pdf","steps":step("synthetic"),"output":{"name":"{stem}.pdf","conflict":"number"}}})).is_err());
 
@@ -668,6 +687,41 @@ fn sign_check_and_archive() {
         .warnings
         .iter()
         .any(|w| w.code.starts_with("archive-")));
+}
+
+/// The limit holds for the finished file, including what a password adds to it.
+#[test]
+fn a_protected_copy_meets_the_limit_too() {
+    let a = app();
+    let mut d = ff_pdf::Doc::open(&document(3), None).unwrap();
+    let area = ff_core::Area {
+        x: 40.0,
+        y: 200.0,
+        w: 400.0,
+        h: 300.0,
+    };
+    let mut c = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_fn(1200, 900, |x, y| {
+        let g = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)).wrapping_mul(2_654_435_761) >> 27;
+        image::Rgb([(x / 6) as u8 + g as u8, (y / 5) as u8 + g as u8, g as u8])
+    })
+    .write_to(&mut c, image::ImageFormat::Png)
+    .unwrap();
+    ff_pdf::draw::add_image(&mut d, 1, &area, c.get_ref(), 1.0).unwrap();
+    let f = a.file("album.pdf", &d.save().unwrap());
+    let protect =
+        json!({"op":"protect","user":"open sesame","owner":"","allow":{"print":true,"copy":true,"edit":true}});
+    let max = 60_000;
+    let s = a.job(
+        json!([f]),
+        json!([{"op":"compress-pdf","preset":"screen","maxBytes":max}, protect]),
+        json!({"pattern":"locked.pdf","destination":{"grant":a.folder()}}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let b = std::fs::read(a.path("out/locked.pdf")).unwrap();
+    assert!(b.len() as u64 <= max && b.len() as u64 > max * 9 / 10, "{}", b.len());
+    assert!(matches!(ff_pdf::Doc::open(&b, None), Err(FfError::PasswordRequired)));
+    assert_eq!(ff_pdf::Doc::open(&b, Some("open sesame")).unwrap().page_ids().len(), 3);
 }
 
 #[test]

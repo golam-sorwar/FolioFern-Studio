@@ -72,6 +72,45 @@ fn a_failed_file_does_not_stop_the_rest() {
 }
 
 #[test]
+fn a_document_meets_a_limit_or_says_what_was_closest() {
+    let t = folder();
+    let ok = |args: &[&str]| assert_eq!(run(t.path(), args).status.code(), Some(0), "{args:?}");
+    ok(&["merge", "chart.png", "-o", "in", "--name", "chart.pdf"]);
+    let size = |f: &str| std::fs::metadata(t.path().join(f)).unwrap().len();
+    ok(&["compress", "--under", "40KB", "in/chart.pdf", "-o", "under"]);
+    let n = size("under/chart-compressed.pdf");
+    assert!(n < 40_000 && n > 36_000, "{n}");
+    let o = run(
+        t.path(),
+        &[
+            "compress",
+            "--max",
+            "20KB",
+            "--dpi",
+            "96",
+            "--quality",
+            "75",
+            "in/chart.pdf",
+            "-o",
+            "kept",
+            "--json",
+        ],
+    );
+    let e = &json(&o)["items"][0]["error"];
+    assert_eq!(
+        (o.status.code(), &e["code"]),
+        (Some(1), &serde_json::json!("sizeUnreachable"))
+    );
+    assert_eq!(
+        (&e["dpi"], &e["quality"]),
+        (&serde_json::json!(96), &serde_json::json!(75))
+    );
+    assert!(e["smallestBytes"].as_u64().unwrap() > 20_000);
+    let both = ["compress", "--max", "1KB", "--under", "1KB", "in/chart.pdf", "-o", "x"];
+    assert_eq!(run(t.path(), &both).status.code(), Some(2));
+}
+
+#[test]
 fn dry_runs_write_nothing_and_bad_requests_exit_with_2() {
     let t = folder();
     let o = run(

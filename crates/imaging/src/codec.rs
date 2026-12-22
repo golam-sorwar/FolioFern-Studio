@@ -146,6 +146,20 @@ fn jpeg(img: &RgbImage, s: &Settings) -> Result<Vec<u8>> {
     .map_err(fail)
 }
 
+/// One value per pixel, for pictures that were stored that way.
+pub fn jpeg_grey(img: &image::GrayImage, quality: u8) -> Result<Vec<u8>> {
+    std::panic::catch_unwind(|| -> std::io::Result<Vec<u8>> {
+        let mut c = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_GRAYSCALE);
+        c.set_size(img.width() as usize, img.height() as usize);
+        c.set_quality(quality as f32);
+        let mut c = c.start_compress(Vec::new())?;
+        c.write_scanlines(img)?;
+        c.finish()
+    })
+    .map_err(|_| fail("JPEG"))?
+    .map_err(fail)
+}
+
 fn oxi(level: u8) -> oxipng::Options {
     let mut o = oxipng::Options::from_preset(level);
     o.strip = oxipng::StripChunks::None;

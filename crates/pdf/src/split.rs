@@ -151,6 +151,8 @@ pub fn plan(doc: &Doc, bytes: &[u8], rule: &SplitBy) -> Result<Vec<Part>> {
                         smallest_bytes: size(a)?,
                         width: a as u32 + 1,
                         height: 0,
+                        quality: None,
+                        dpi: None,
                     });
                 }
                 while good + step < n {

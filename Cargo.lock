@@ -1877,6 +1877,7 @@ dependencies = [
  "p256",
  "p384",
  "rand 0.9.5",
+ "rayon",
  "rsa",
  "rustybuzz",
  "sha1",

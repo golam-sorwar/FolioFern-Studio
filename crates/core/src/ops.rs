@@ -73,7 +73,10 @@ choice!(Preset {
     Print,
     Screen,
     Smallest,
-    Lossless
+    Lossless,
+    High,
+    Email,
+    Scan
 });
 choice!(OcrMode { Missing, Replace });
 choice!(OcrFormat { Text, Hocr, Tsv });
@@ -627,6 +630,7 @@ pub enum Operation {
         keywords: Option<String>,
         language: Option<String>,
     },
+    /// With `maxBytes`, `dpi` and `quality` are the lowest accepted; without it they are used as given.
     CompressPdf {
         preset: Preset,
         max_bytes: Option<u64>,

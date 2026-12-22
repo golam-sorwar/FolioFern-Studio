@@ -72,6 +72,11 @@ pub fn encode(
     };
     let same_format = pic.source_format == label;
     let stem_policy = pic.policy == MetadataPolicy::Preserve;
+    // The supplied file already holds exactly what is wanted, apart from details that may have to go.
+    let as_supplied = !pic.touched
+        && same_format
+        && pic.ppi == metadata::ppi(original, pic.exif.as_deref())
+        && !matches!(pic.source_format.as_str(), "avif");
 
     // Unmodified pixels: work on the original file so nothing is re-encoded lossily.
     if *lossless && !pic.touched && same_format {
@@ -92,8 +97,22 @@ pub fn encode(
     }
     // An untouched file already inside the limit is the best possible answer.
     if let Some(max) = max_bytes {
-        if !pic.touched && pic.orientation == 1 && same_format && stem_policy && original.len() as u64 <= *max {
+        if as_supplied && pic.orientation == 1 && stem_policy && original.len() as u64 <= *max {
             return finish(pic, original.to_vec(), f, None, Some(*max), true);
+        }
+    }
+    // A lossy file is not saved with loss again when repacking the same pixels does the job.
+    let repacked = if as_supplied && pic.orientation == 1 && f.has_quality() {
+        lossless_same(&pic, original, f)
+            .ok()
+            .filter(|b| same_pixels(b, original))
+    } else {
+        None
+    };
+    if let (Some(max), Some(b)) = (max_bytes, &repacked) {
+        if b.len() as u64 <= *max {
+            let unchanged = b == original;
+            return finish(pic, b.clone(), f, None, Some(*max), unchanged);
         }
     }
 
@@ -138,6 +157,11 @@ pub fn encode(
 
     let Some(max) = *max_bytes else {
         let bytes = run(&pic, set.quality)?;
+        if let Some(b) = repacked.filter(|b| b.len() <= bytes.len()) {
+            pic.warn("already-small", "no smaller version was found");
+            let unchanged = b == original;
+            return finish(pic, b, f, None, None, unchanged);
+        }
         return finish(
             pic,
             bytes,
@@ -151,17 +175,17 @@ pub fn encode(
     let top = if lossy { quality.unwrap_or(95).max(floor) } else { 100 };
     let (full_w, full_h) = pic.size();
     let mut cur = pic.clone();
-    let mut smallest = (u64::MAX, full_w, full_h);
+    let mut smallest = (u64::MAX, full_w, full_h, 100);
     for _ in 0..24 {
-        let (best, least) = if lossy {
+        let (best, (least, at)) = if lossy {
             search(&cur, floor, top, max, &run)?
         } else {
             let b = run(&cur, 100)?;
             let n = b.len() as u64;
-            ((n <= max).then_some((100, b)), n)
+            ((n <= max).then_some((100, b)), (n, 100))
         };
         if least < smallest.0 {
-            smallest = (least, cur.size().0, cur.size().1);
+            smallest = (least, cur.size().0, cur.size().1, at);
         }
         if let Some((q, b)) = best {
             if cur.size() != (full_w, full_h) {
@@ -191,15 +215,18 @@ pub fn encode(
         smallest_bytes: smallest.0,
         width: smallest.1,
         height: smallest.2,
+        quality: lossy.then_some(smallest.3),
+        dpi: None,
     })
 }
 
 type Run<'a> = dyn Fn(&Picture, u8) -> Result<Vec<u8>> + Sync + 'a;
-type Best = (Option<(u8, Vec<u8>)>, u64);
+/// The best file that fits, and the size and quality of the smallest one made.
+type Best = (Option<(u8, Vec<u8>)>, (u64, u8));
 /// Three probes per round. Size is not assumed monotonic, so neighbours of the winner are checked too.
 fn search(pic: &Picture, lo: u8, hi: u8, max: u64, run: &Run) -> Result<Best> {
     let mut best: Option<(u8, Vec<u8>)> = None;
-    let mut least = u64::MAX;
+    let mut least = (u64::MAX, lo);
     let mut tried = vec![];
     let mut probe = |qs: Vec<u8>, best: &mut Option<(u8, Vec<u8>)>| -> Result<()> {
         let qs: Vec<u8> = qs.into_iter().filter(|q| !tried.contains(q)).collect();
@@ -209,7 +236,7 @@ fn search(pic: &Picture, lo: u8, hi: u8, max: u64, run: &Run) -> Result<Best> {
             .map(|&q| run(pic, q).map(|b| (q, b)))
             .collect::<Result<Vec<_>>>()?
         {
-            least = least.min(b.len() as u64);
+            least = least.min((b.len() as u64, q));
             if b.len() as u64 <= max && best.as_ref().is_none_or(|x| x.0 < q) {
                 *best = Some((q, b));
             }
@@ -321,6 +348,8 @@ fn finish(
             smallest_bytes: n,
             width: w,
             height: h,
+            quality,
+            dpi: None,
         });
     }
     Ok(Encoded {

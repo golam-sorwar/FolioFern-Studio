@@ -935,23 +935,60 @@ export const tools: Tool[] = [
         value: 'screen',
         options: [
           ['lossless', 'No quality loss'],
+          ['high', 'High quality, 300 DPI'],
           ['print', 'Printing, 300 DPI'],
-          ['screen', 'Email and screens, 150 DPI'],
+          ['screen', 'Balanced, 150 DPI'],
+          ['email', 'Email, 120 DPI'],
+          ['scan', 'Scanned pages, 200 DPI'],
           ['smallest', 'Smallest file, 96 DPI'],
+          ['custom', 'My own settings'],
         ],
+        hint: 'Text and drawings always stay sharp',
+      },
+      {
+        key: 'dpi',
+        label: 'Resolution of pictures',
+        type: 'number',
+        value: 150,
+        min: 36,
+        max: 1200,
+        unit: 'DPI',
+        when: (v) => v.preset === 'custom',
+        hint: 'With a size limit, this is the lowest allowed',
+      },
+      {
+        key: 'quality',
+        label: 'Quality of pictures',
+        type: 'number',
+        value: 75,
+        min: 1,
+        max: 100,
+        when: (v) => v.preset === 'custom',
+        hint: 'With a size limit, this is the lowest allowed',
       },
       {
         key: 'limit',
         label: 'Size limit',
         type: 'limit',
         value: null,
-        hint: 'Optional. The clearest version under the limit is chosen',
+        hint: 'Optional. The clearest version within the limit is chosen',
       },
     ],
-    build: (v) => ({
-      steps: [{ op: 'compress-pdf', preset: s(v, 'preset') as Preset, maxBytes: some(v, 'limit') }],
-      pattern: '{stem}-compressed.pdf',
-    }),
+    build: (v) => {
+      const own = v.preset === 'custom';
+      return {
+        steps: [
+          {
+            op: 'compress-pdf',
+            preset: own ? 'screen' : (s(v, 'preset') as Preset),
+            maxBytes: some(v, 'limit'),
+            dpi: own ? n(v, 'dpi') : undefined,
+            quality: own ? n(v, 'quality') : undefined,
+          },
+        ],
+        pattern: '{stem}-compressed.pdf',
+      };
+    },
   }),
   simple(
     'grayscale-pdf',

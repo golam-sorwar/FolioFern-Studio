@@ -61,6 +61,11 @@ describe('SizeLimit', () => {
     await w.get('select').setValue('KiB');
     expect(w.props('modelValue')).toBe(204_800);
     expect(w.text()).toContain('204,800 bytes');
+    // "Under" a size is one byte less than "at most" that size.
+    await w.findAll('select')[1]!.setValue('under');
+    expect(w.props('modelValue')).toBe(204_799);
+    await w.get('select').setValue('GB');
+    expect(w.props('modelValue')).toBe(199_999_999_999);
   });
 });
 describe('ModalDialog', () => {

@@ -255,6 +255,8 @@ fn byte_limits_are_strict() {
             smallest_bytes,
             width: 800,
             height: 800,
+            quality: Some(75),
+            ..
         } => assert!(smallest_bytes > 20000),
         e => panic!("{e:?}"),
     }
@@ -280,6 +282,43 @@ fn already_small_file_is_returned_unchanged() {
     )
     .unwrap();
     assert!(!e.facts.unchanged && !decode::inspect(&e.bytes, "").unwrap().has_gps);
+}
+
+/// Saving a JPEG again with loss is pointless when it doesn't get smaller, or when repacking is enough.
+#[test]
+fn a_lossy_file_is_not_saved_with_loss_twice() {
+    let img = photo(600, 400);
+    let mut src = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut src, 60)
+        .encode_image(&img)
+        .unwrap();
+    let same = |b: &[u8]| decode(b, None).unwrap().image() == decode(&src, None).unwrap().image();
+    let e = run(&src, r#"[{"op":"encode","format":"jpeg","quality":95}]"#).unwrap();
+    assert!(e.bytes.len() <= src.len() && same(&e.bytes));
+    assert!(e.facts.warnings.iter().any(|w| w.code == "already-small"));
+    // Just below the original: the same pixels in fewer bytes.
+    let max = src.len() - 1;
+    let e = run(
+        &src,
+        &format!(r#"[{{"op":"encode","format":"jpeg","maxBytes":{max}}}]"#),
+    )
+    .unwrap();
+    assert!(e.bytes.len() <= max && same(&e.bytes) && e.facts.quality.is_none());
+    // Far below it, quality has to give way.
+    let max = src.len() / 2;
+    let e = run(
+        &src,
+        &format!(r#"[{{"op":"encode","format":"jpeg","maxBytes":{max},"minQuality":5}}]"#),
+    )
+    .unwrap();
+    assert!(e.bytes.len() <= max && !same(&e.bytes) && e.facts.quality.is_some());
+    // A new print resolution is a change, so the original isn't good enough.
+    let e = run(
+        &src,
+        r#"[{"op":"density","ppi":300},{"op":"encode","format":"jpeg","maxBytes":9000000}]"#,
+    )
+    .unwrap();
+    assert_eq!(decode(&e.bytes, None).unwrap().ppi, Some(300.0));
 }
 
 #[test]

@@ -23,6 +23,9 @@ describe('sizes', () => {
     expect(byteLimit(200, 'KB')).toBe(200_000);
     expect(byteLimit(200, 'KiB')).toBe(204_800);
     expect(byteLimit(1, 'KB', true)).toBe(999);
+    expect(byteLimit(200, 'KB', true)).toBe(199_999);
+    expect(byteLimit(1.5, 'GB')).toBe(1_500_000_000);
+    expect(byteLimit(2, 'GiB', true)).toBe(2_147_483_647);
     expect(byteLimit(0, 'KB')).toBeNull();
     expect(byteLimit(NaN, 'MB')).toBeNull();
   });
@@ -113,6 +116,20 @@ describe('catalogue', () => {
       ).toContain(id);
     expect(findTools('HEIC').length).toBeGreaterThan(0);
     expect(findTools('zzzz')).toEqual([]);
+  });
+  it('sends own quality settings for a PDF only when they were chosen', () => {
+    const t = tools.find((x) => x.id === 'compress-pdf')!;
+    if (t.view !== 'form') throw new Error('not a form');
+    const v = start(t.fields);
+    expect(t.build(v, []).steps[0]).toEqual({ op: 'compress-pdf', preset: 'screen' });
+    Object.assign(v, { preset: 'custom', dpi: 200, quality: 80, limit: 500_000 });
+    expect(t.build(v, []).steps[0]).toEqual({
+      op: 'compress-pdf',
+      preset: 'screen',
+      maxBytes: 500_000,
+      dpi: 200,
+      quality: 80,
+    });
   });
   it('has unique tools whose first settings are complete or explained', () => {
     expect(new Set(tools.map((t) => t.id)).size).toBe(tools.length);

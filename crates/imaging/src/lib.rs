@@ -3,7 +3,7 @@ pub mod adjust;
 pub mod codec;
 pub mod decode;
 pub mod geometry;
-mod jpeg;
+pub mod jpeg;
 pub mod metadata;
 pub mod overlay;
 pub mod scan;

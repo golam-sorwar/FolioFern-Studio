@@ -65,7 +65,7 @@ export function describe(o: Operation): string {
     case 'compress-pdf':
       return o.maxBytes
         ? `Compress to ${bytes(o.maxBytes)}`
-        : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss' }[o.preset]}`;
+        : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss', high: 'high quality', email: 'email', scan: 'scanned pages' }[o.preset]}`;
     case 'render-pages':
       return `Pages to ${formatName[o.format] ?? o.format}, ${o.dpi} DPI`;
     case 'stamp':

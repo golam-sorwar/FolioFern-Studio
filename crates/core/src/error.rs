@@ -28,6 +28,13 @@ pub enum FfError {
         smallest_bytes: u64,
         width: u32,
         height: u32,
+        /// How the closest result was made, when pictures were saved with loss.
+        #[serde(default)]
+        #[ts(optional)]
+        quality: Option<u8>,
+        #[serde(default)]
+        #[ts(optional)]
+        dpi: Option<u32>,
     },
     #[error("not enough free disk space")]
     DiskFull,

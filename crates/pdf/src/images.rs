@@ -190,6 +190,16 @@ pub fn is_rgb(doc: &Doc, s: &Stream) -> bool {
         Some((3, None))
     )
 }
+/// Numbers stored for each pixel: 1 for grey or a palette, 3 for RGB.
+pub fn components(doc: &Doc, s: &Stream) -> Option<usize> {
+    space(doc, doc.key(&s.dict, "ColorSpace")?).map(|x| x.0)
+}
+pub fn has_palette(doc: &Doc, s: &Stream) -> bool {
+    matches!(
+        doc.key(&s.dict, "ColorSpace").and_then(|c| space(doc, c)),
+        Some((_, Some(_)))
+    )
+}
 /// Grey or RGB numbers, whatever profile describes them.
 pub fn plain_space(doc: &Doc, o: &Object) -> bool {
     matches!(space(doc, o), Some((_, None)))
