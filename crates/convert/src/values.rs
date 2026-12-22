@@ -440,6 +440,222 @@ fn serial(y: u32, m: u32, d: u32) -> Option<i64> {
     Some(y0 * 365 + y0 / 4 - y0 / 100 + y0 / 400 + (m0 * 153 + 2) / 5 + d as i64 - 1 - 693_899)
 }
 
+/// Month names of statements in other languages. Three letters or more of one are enough.
+const ABROAD: [&str; 12] = [
+    "januar jänner janvier enero gennaio janeiro januari",
+    "februar février fevrier febrero febbraio fevereiro februari",
+    "märz mrz mars marzo março maart mrt",
+    "avril abril aprile",
+    "mai mayo maggio maio mei",
+    "juin junio giugno junho juni",
+    "juillet julio luglio julho juli",
+    "août aout agosto augustus",
+    "septembre septiembre settembre setembro",
+    "oktober octobre octubre ottobre outubro",
+    "novembre noviembre novembro",
+    "dezember décembre decembre diciembre dicembre dezembro",
+];
+const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// A day as statements print it, perhaps without its year.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Day {
+    pub year: Option<u32>,
+    /// Day and month, or two numbers in the order they are printed when `open`.
+    pub a: u32,
+    pub b: u32,
+    pub open: bool,
+    named: bool,
+    mark: char,
+}
+impl Day {
+    fn parts(&self, day_first: Option<bool>) -> (u32, u32) {
+        if self.open && day_first == Some(false) {
+            (self.b, self.a)
+        } else {
+            (self.a, self.b)
+        }
+    }
+    pub fn serial(&self, year: u32, day_first: Option<bool>) -> Option<i64> {
+        let (d, m) = self.parts(day_first);
+        serial(year, m, d)
+    }
+    /// The year that brings the day closest to one of these, if it is at most half a year away.
+    pub fn nearest(&self, days: &[i64], day_first: Option<bool>) -> Option<u32> {
+        let best = days.iter().flat_map(|n| {
+            let about = (1900.0 + *n as f64 / 365.2425) as u32;
+            (about.saturating_sub(1)..=about + 1).filter_map(move |y| Some(((self.serial(y, day_first)? - n).abs(), y)))
+        });
+        best.min().filter(|b| b.0 < 184).map(|b| b.1)
+    }
+    pub fn format(&self, day_first: Option<bool>) -> String {
+        if self.named {
+            return "[$-409]d mmm yyyy".into();
+        }
+        let m = if self.mark == '/' {
+            "/".into()
+        } else {
+            format!("\\{}", self.mark)
+        };
+        match (self.open, day_first) {
+            (false, _) => "yyyy\\-mm\\-dd".into(),
+            (_, Some(false)) => format!("mm{m}dd{m}yyyy"),
+            _ => format!("dd{m}mm{m}yyyy"),
+        }
+    }
+}
+/// Reads a text that is nothing but a day, such as `02/11/26`, `2 Nov`, `02NOV26` or `02.11.`
+pub fn day(t: &str) -> Option<Day> {
+    let t = t.trim().to_lowercase();
+    if t.is_empty() || t.chars().count() > 24 || !t.contains(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut w: Vec<String> = vec![String::new()];
+    let mut mark = '/';
+    let mut kind = 0;
+    for c in t.chars() {
+        let k = if c.is_ascii_digit() {
+            1
+        } else if c.is_alphabetic() {
+            2
+        } else if matches!(c, '/' | '-' | '.' | ',' | ' ' | '’' | '\'') {
+            if matches!(c, '/' | '-' | '.') {
+                mark = c;
+            }
+            0
+        } else {
+            return None;
+        };
+        if k != kind {
+            w.push(String::new());
+        }
+        if let Some(l) = w.last_mut().filter(|_| k > 0) {
+            l.push(c);
+        }
+        kind = k;
+    }
+    w.retain(|x| !x.is_empty());
+    if w.len() > 1 && WEEKDAYS.iter().any(|d| w[0].starts_with(d)) && w[0].len() <= 9 {
+        w.remove(0);
+    }
+    if w.len() > 2 && matches!(w[1].as_str(), "st" | "nd" | "rd" | "th") {
+        w.remove(1);
+    }
+    let num = |s: &str| (s.len() <= 4).then(|| s.parse::<u32>().ok()).flatten();
+    let month = |s: &str| {
+        let fits = |m: &str| *m == *s || s.chars().count() >= 3 && m.starts_with(s);
+        let here = MONTHS.iter().position(|m| fits(m));
+        here.or_else(|| ABROAD.iter().position(|l| l.split(' ').any(fits)))
+            .map(|i| i as u32 + 1)
+    };
+    let year = |s: Option<&String>| -> Option<Option<u32>> {
+        match s {
+            None => Some(None),
+            Some(s) => match (num(s)?, s.len()) {
+                (y, 4) if (1950..2100).contains(&y) => Some(Some(y)),
+                (y, 2) if y < 80 => Some(Some(2000 + y)),
+                _ => None,
+            },
+        }
+    };
+    if !(2..=3).contains(&w.len()) {
+        return None;
+    }
+    let made = |year, a, b, open, named| {
+        let good = if open {
+            (1..=31).contains(&a) && (1..=31).contains(&b) && (a <= 12 || b <= 12)
+        } else {
+            (1..=31).contains(&a) && (1..=12).contains(&b)
+        };
+        good.then_some(Day {
+            year,
+            a,
+            b,
+            open,
+            named,
+            mark,
+        })
+    };
+    if w[0].len() == 4 && w.len() == 3 {
+        return made(year(Some(&w[0]))?, num(&w[2])?, num(&w[1])?, false, false);
+    }
+    if let (Some(d), Some(m)) = (num(&w[0]), month(&w[1])) {
+        return made(year(w.get(2))?, d, m, false, true);
+    }
+    if let (Some(m), Some(d)) = (month(&w[0]), num(&w[1])) {
+        return made(year(w.get(2))?, d, m, false, true);
+    }
+    // 12.50 is an amount and 02.11. a day.
+    let dots = t.matches(['/', '-', '.']).count();
+    if w.iter().any(|x| x.len() > 2 && x.len() != 4) || w[0].len() > 2 || w[1].len() > 2 || dots < 2 && mark != '/' {
+        return None;
+    }
+    made(year(w.get(2))?, num(&w[0])?, num(&w[1])?, true, false)
+}
+
+/// An amount with the marks that statements add.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Booked {
+    /// The amount without them.
+    pub core: String,
+    /// 1 for credit, -1 for debit, 0 without a mark.
+    pub mark: i8,
+    pub after: String,
+    /// A minus behind the amount.
+    pub minus: bool,
+}
+const CREDIT: [&str; 5] = ["CR", "Cr", "cr", "H", "C"];
+const DEBIT: [&str; 7] = ["DR", "Dr", "dr", "OD", "S", "D", "Od"];
+/// Whether a text is only a mark or a currency that belongs to the amount beside it.
+pub fn mark(t: &str) -> bool {
+    CREDIT.contains(&t) || DEBIT.contains(&t) || MONEY.contains(&t) || matches!(t, "-" | "+" | "−")
+}
+pub fn booked(t: &str) -> Option<Booked> {
+    let t = t.trim();
+    if t.len() > 40 || !t.contains(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut b = Booked {
+        core: t.into(),
+        mark: 0,
+        after: String::new(),
+        minus: false,
+    };
+    let digit = |s: &str| s.trim_end().ends_with(|c: char| c.is_ascii_digit() || c == ')');
+    for (list, m) in [(&CREDIT[..], 1), (&DEBIT[..], -1)] {
+        if let Some((x, r)) = list.iter().find_map(|x| Some((*x, t.strip_suffix(*x)?))) {
+            if digit(r) && b.mark == 0 {
+                (b.core, b.mark, b.after) = (r.trim_end().into(), m, x.into());
+            }
+        }
+    }
+    if let Some(r) = b.core.strip_suffix(['-', '−']).filter(|r| digit(r)) {
+        (b.core, b.minus) = (r.trim_end().into(), true);
+    } else if let Some(r) = b.core.strip_suffix('+').or_else(|| b.core.strip_prefix('+')) {
+        b.core = r.trim().into();
+    }
+    let f = figure(&b.core)?;
+    // Codes and references are digits too.
+    let good =
+        !f.percent && split(f.body, if comma(f.body) { ',' } else { '.' }).is_some() && !f.body.starts_with("00");
+    good.then_some(b)
+}
+/// Whether a comma stands before the decimals of a number.
+fn comma(body: &str) -> bool {
+    let end = body.rsplit(',').next().map_or(0, str::len);
+    match (body.rfind(','), body.rfind('.')) {
+        (Some(c), Some(p)) => c > p,
+        (Some(_), None) => end != 3 && body.matches(',').count() == 1,
+        _ => body.matches('.').count() > 1,
+    }
+}
+/// Whether a line gives a total of others.
+pub fn total(t: &str) -> bool {
+    let l = t.to_lowercase();
+    l.split(|c: char| !c.is_alphabetic() && c != '-')
+        .any(|w| TOTALS.contains(&w))
+}
+
 /// Whether a column holds codes such as article numbers, which must not lose a digit.
 pub fn codes(column: &[String]) -> bool {
     let whole = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
@@ -462,7 +678,7 @@ pub fn codes(column: &[String]) -> bool {
         && column.iter().skip(1).all(|t| whole(t) || figure(t).is_none())
 }
 
-fn scaled(n: &str) -> Option<i128> {
+pub(crate) fn scaled(n: &str) -> Option<i128> {
     let (a, b) = n
         .trim_start_matches('-')
         .split_once('.')
@@ -672,6 +888,40 @@ mod tests {
         let mut n = vec![];
         totals(&mut v, &r, &mut n);
         (v, n)
+    }
+    #[test]
+    fn days_and_amounts_of_statements() {
+        let d = |t: &str| day(t).map(|d| (d.year, d.a, d.b, d.open));
+        for (t, want) in [
+            ("02/11/26", Some((Some(2026), 2, 11, true))),
+            ("2 Nov", Some((None, 2, 11, false))),
+            ("02NOV26", Some((Some(2026), 2, 11, false))),
+            ("02.11.", Some((None, 2, 11, true))),
+            ("Mon 2nd November 2026", Some((Some(2026), 2, 11, false))),
+            ("Dec 24, 2026", Some((Some(2026), 24, 12, false))),
+            ("15 déc. 2026", Some((Some(2026), 15, 12, false))),
+            ("2026-11-02", Some((Some(2026), 2, 11, false))),
+            ("12.50", None),
+            ("31/31/26", None),
+            ("12 MAIN", None),
+            ("1.2.3", None),
+            ("ATM 12", None),
+        ] {
+            assert_eq!(d(t), want, "{t}");
+        }
+        let b = |t: &str| booked(t).map(|b| (b.core, b.mark, b.minus));
+        for (t, want) in [
+            ("3,466.65 CR", Some(("3,466.65", 1, false))),
+            ("12.50DR", Some(("12.50", -1, false))),
+            ("1.250,00 S", Some(("1.250,00", -1, false))),
+            ("56.69-", Some(("56.69", 0, true))),
+            ("+€12.00", Some(("€12.00", 0, false))),
+            ("IE24120309123456", None),
+            ("50%", None),
+            ("00123", None),
+        ] {
+            assert_eq!(b(t), want.map(|w| (w.0.to_owned(), w.1, w.2)), "{t}");
+        }
     }
     #[test]
     fn printed_totals_are_compared_and_never_corrected() {

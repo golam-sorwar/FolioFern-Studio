@@ -15,6 +15,7 @@ pub mod scene;
 pub mod sheet;
 pub mod sheets;
 pub mod slides;
+pub mod statements;
 pub mod tables;
 pub mod text;
 pub mod translate;

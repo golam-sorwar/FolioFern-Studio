@@ -603,6 +603,11 @@ struct Source {
 /// The tables of a document as they will be written, each cell with its meaning.
 pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
     let mut list: Vec<Source> = vec![];
+    let mut books = if o.areas.is_empty() {
+        crate::statements::collect(pages, o)
+    } else {
+        vec![]
+    };
     if o.areas.is_empty() {
         let running = crate::layout::running(pages);
         for (p, l) in pages.iter().enumerate() {
@@ -611,6 +616,10 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
                 .collect();
             for (n, b) in own.iter().enumerate() {
                 if let Block::Table { grid, .. } = &l.blocks[*b] {
+                    let taken = |t: &TableArea| t.page == p && shared(&t.area, &grid.area) > 0.0;
+                    if books.iter().flat_map(|b| &b.parts).any(taken) {
+                        continue;
+                    }
                     list.push(Source {
                         page: p,
                         grid: grid.clone(),
@@ -680,8 +689,38 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
         o.decimal,
         o.dates,
     );
+    // A statement prints the details of the account again on every page.
+    if let Some(b) = books.first_mut() {
+        let plain = |g: &Grid| -> Vec<Vec<String>> {
+            let bare = |t: String| t.chars().filter(|c| !c.is_ascii_digit()).collect();
+            g.table()
+                .into_iter()
+                .map(|r| r.into_iter().map(bare).collect())
+                .collect()
+        };
+        let mut seen: Vec<(Vec<Vec<String>>, usize)> = vec![];
+        let mut left: Vec<String> = vec![];
+        out.retain(|t| {
+            let (now, page) = (plain(&t.1), t.0[0].page);
+            let again = seen.iter().any(|s| s.0 == now && s.1 != page);
+            if again {
+                left.push((page + 1).to_string());
+            } else {
+                seen.push((now, page));
+            }
+            !again
+        });
+        left.dedup();
+        if !left.is_empty() {
+            b.notes.push(format!(
+                "Details printed again beside the entries on page {} were left out",
+                left.join(", ")
+            ));
+        }
+    }
     let mut names = std::collections::HashMap::new();
-    out.into_iter()
+    let others = out
+        .into_iter()
         .map(|(parts, grid, scanned, mut notes)| {
             let mut cells = typed(&grid, &reader, o.values);
             crate::values::totals(&mut cells, &reader, &mut notes);
@@ -704,7 +743,9 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
                 notes,
             }
         })
-        .collect()
+        .collect::<Vec<_>>();
+    books.extend(others);
+    books
 }
 fn figure(t: &str) -> bool {
     t.chars().any(|c| c.is_ascii_digit()) && !t.chars().any(char::is_alphabetic)

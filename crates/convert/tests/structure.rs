@@ -157,6 +157,34 @@ assert b.sheetnames[-1]=='To check'
     assert!(t.len() > 1 && t.iter().flat_map(|t| &t.cells).all(|c| c.value.is_none()));
 }
 
+/// A list that starts with the day is read as entries. Nothing may be lost on the way.
+#[test]
+fn a_ruled_list_of_dated_amounts_keeps_every_row() {
+    let rows: String = (0..70)
+        .map(|i| {
+            let (d, v) = (i % 28 + 1, 1000 + i);
+            format!("<tr><td>{d:02}.03.2024</td><td>Item {i}</td><td align=right>{v},50</td><td>ok {i}</td></tr>")
+        })
+        .collect();
+    let html = format!("<table border=1 cellspacing=0 cellpadding=3 width='100%'><thead><tr><th>Datum</th><th>Text</th><th>Betrag</th><th>Notiz</th></tr></thead>{rows}</table>");
+    let pdf = markup::html_to_pdf(html.as_bytes(), Some([595.28, 841.89, 56.0]), Default::default())
+        .unwrap()
+        .0;
+    let l = layout::pages(&pdf).unwrap();
+    assert!(l.len() > 1);
+    let t = tables::collect(&l, &Default::default());
+    assert_eq!((t.len(), t[0].rows, t[0].columns), (1, 71, 4), "{:?}", t[0].notes);
+    for (i, r) in tables::rows(&t[0]).iter().skip(1).enumerate() {
+        let want = [
+            format!("{:02}.03.2024", i % 28 + 1),
+            format!("Item {i}"),
+            format!("{},50", 1000 + i),
+            format!("ok {i}"),
+        ];
+        assert_eq!(r[..], want);
+    }
+}
+
 #[test]
 fn a_marked_area_is_read_with_its_own_column_lines() {
     let l = layout::pages(&source()).unwrap();

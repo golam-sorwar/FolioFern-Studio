@@ -25,7 +25,7 @@
 | Pictures, including multi-page TIFF | PDF | Built in, with optional straightening, clean-up and text recognition |
 | PDF | JPG, PNG, WebP, TIFF, AVIF, BMP | Pages at a chosen resolution, or the pictures inside |
 | PDF | Word, PowerPoint | Editable text, tables and pictures. The layout is approximate |
-| PDF | Excel, CSV | Tables that are found. Leading zeros and long numbers stay as written |
+| PDF | Excel, CSV | Tables that are found, and bank statements as one list of entries. Leading zeros and long numbers stay as written |
 | PDF | Text, Markdown, HTML | In reading order |
 | PDF | PDF/A-2b | Checked by veraPDF when installed |
 | PDF forms | CSV, JSON, XFDF | And back, one finished form per row |
