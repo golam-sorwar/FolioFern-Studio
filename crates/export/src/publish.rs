@@ -60,13 +60,14 @@ fn file_index(p: &Path) -> Option<(u64, u64)> {
     // SAFETY: the handle is open for the whole call and the structure is plain data filled by it.
     unsafe {
         let mut i: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        (GetFileInformationByHandle(f.as_raw_handle(), &mut i) != 0).then(|| {
-            (
-                // Never (0, 0), which stands for unknown.
-                i.dwVolumeSerialNumber as u64 | 1 << 32,
-                (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64,
-            )
-        })
+        if GetFileInformationByHandle(f.as_raw_handle(), &mut i) == 0 {
+            return None;
+        }
+        Some((
+            // Never (0, 0), which stands for unknown.
+            i.dwVolumeSerialNumber as u64 | 1 << 32,
+            (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64,
+        ))
     }
 }
 
