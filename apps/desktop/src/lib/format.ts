@@ -97,7 +97,7 @@ export function explain(e: FfError): { title: string; next: string } {
       if (e.pack === 'media')
         return {
           title: 'The video and sound engine is missing',
-          next: 'It is part of FolioFern Studio, so some of its files were lost. Run its installer again.',
+          next: 'It is part of this application, so some of its files were lost. Run its installer again.',
         };
       return {
         title: `${packName(e.pack)} isn’t installed`,

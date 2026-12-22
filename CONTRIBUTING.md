@@ -17,7 +17,7 @@ node scripts/setup.mjs                 # pinned PDF engine and background model
 cd apps/desktop && pnpm install && cd ../..
 ```
 
-The video and sound engine is only needed to work on those tools and to build installers. `node scripts/ffmpeg.mjs` compiles it from pinned sources in a few minutes and keeps it in `vendor/ffmpeg` until the script or `packaging/engines.json` changes. The Windows programs are built on Linux, with `g++-mingw-w64-x86-64-posix` and `node scripts/ffmpeg.mjs windows-x64`; to build an installer on Windows, copy `vendor/ffmpeg` over from there. Reading HEVC is switched off by `readHevc` in `packaging/engines.json` until the owner decides about its patents.
+The video and sound engine is only needed to work on those tools and to build installers. `node scripts/ffmpeg.mjs` compiles it from pinned sources in about ten minutes and keeps it in `vendor/ffmpeg` until the script or `packaging/engines.json` changes. The Windows programs are built on Linux, with `g++-mingw-w64-x86-64-posix` and `node scripts/ffmpeg.mjs windows-x64`; to build an installer on Windows, copy `vendor/ffmpeg` over from there. Reading HEVC is switched off by `readHevc` in `packaging/engines.json` until the owner decides about its patents.
 
 ## Fast verification
 

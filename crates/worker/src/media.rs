@@ -895,7 +895,7 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
             let output = plan.verify()?;
             if index >= stand_in {
                 warnings.push(Warning::new("av1-instead", ""));
-            } else if encoder.card != s.hardware && encoder.name == "h264_mf" {
+            } else if s.hardware && !encoder.card && list[0].card {
                 warnings.push(Warning::new("card-not-used", ""));
             }
             return Ok(vec![Produced {

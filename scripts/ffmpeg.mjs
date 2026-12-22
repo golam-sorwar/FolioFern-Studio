@@ -209,7 +209,7 @@ function build(at) {
   const convert = [...common, '--disable-ffplay', '--disable-ffprobe', ...libraries, ...makes, ...reads];
   if (used.includes('openh264')) convert.push('--enable-libopenh264', '--enable-encoder=libopenh264');
   if (mac) convert.push('--enable-videotoolbox', '--enable-encoder=h264_videotoolbox,hevc_videotoolbox');
-  if (windows) convert.push('--enable-mediafoundation', '--enable-encoder=h264_mf,hevc_mf');
+  if (windows) convert.push('--enable-mediafoundation', '--enable-d3d11va', '--enable-encoder=h264_mf,hevc_mf');
   // Looking at a file takes a fraction of the parts, so that program is built apart and stays small.
   const look = [...common, '--disable-programs', '--enable-ffprobe', ...['avfilter', 'swscale', 'swresample'].map((n) => `--disable-${n}`), glance];
   const lines = { ffmpeg: convert, ffprobe: look };
@@ -249,7 +249,7 @@ function about(lines) {
   const quoted = Object.entries(lines).map(
     ([program, flags]) => `${program}:\n../ffmpeg/configure ${flags.map((f) => (/\s/.test(f) ? `'${f}'` : f)).join(' \\\n  ')}\n`,
   );
-  return `The media engine of FolioFern Studio (${system})
+  return `The video and sound engine of this application (${system})
 
 folio-ffmpeg and folio-ffprobe are the programs ffmpeg and ffprobe of the FFmpeg project, under
 the GNU Lesser General Public License, version 2.1 or later. The application starts them as
