@@ -191,6 +191,7 @@ impl PdfDoc {
                     progress: &quiet,
                     made: vec![],
                     notes: vec![],
+                    packed: Default::default(),
                     only: false,
                     forbidden: vec![],
                     cleaned: vec![],

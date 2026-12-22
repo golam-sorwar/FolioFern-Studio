@@ -16,6 +16,8 @@ use std::path::Path;
 const FILE_LIMIT: u64 = 2 << 30;
 
 pub struct Context<'a> {
+    /// Size of the file right after a compression step, for limits that later steps must keep.
+    pub packed: std::cell::Cell<u64>,
     pub inputs: &'a [Input],
     pub out: Option<&'a Path>,
     pub progress: &'a (dyn Fn(&str, u32, Option<u32>) + Sync),
@@ -140,7 +142,7 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
     if let [Operation::Media { format, settings }] = work.steps.as_slice() {
         return crate::media::run(work, format, settings, progress);
     }
-    let made = once(work, progress)?;
+    let (made, mut packed) = once(work, progress)?;
     // A password adds bytes after a size limit was met, so the finished file is measured again.
     let limit = work
         .steps
@@ -175,7 +177,8 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
     let mut size = one.facts.bytes;
     let mut room = max;
     for _ in 0..3 {
-        room = room.saturating_sub(size - max + 256);
+        // What the steps after it added last time, and a little for how much that varies.
+        room = max.saturating_sub(size.saturating_sub(packed) + 64).min(room.saturating_sub(64));
         if let Operation::CompressPdf { max_bytes, .. } = &mut steps[at] {
             *max_bytes = Some(room.max(1));
         }
@@ -184,7 +187,7 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
             steps: steps.clone(),
             out: work.out.clone(),
         };
-        let made = once(&tighter, progress).map_err(|e| match e {
+        let (made, now) = once(&tighter, progress).map_err(|e| match e {
             FfError::SizeUnreachable {
                 smallest_bytes,
                 width,
@@ -203,6 +206,7 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
             },
             e => e,
         })?;
+        packed = now;
         size = made.first().map_or(0, |m| m.facts.bytes);
         if size <= max {
             return Ok(made);
@@ -211,13 +215,15 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
     Err(too_large(size))
 }
 
-fn once(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Result<Vec<Produced>> {
+/// The results, and how large the file was right after it was compressed.
+fn once(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Result<(Vec<Produced>, u64)> {
     let mut c = Context {
         inputs: &work.inputs,
         out: Some(&work.out),
         progress,
         made: vec![],
         notes: vec![],
+        packed: Default::default(),
         only: work.steps.len() == 1,
         forbidden: work
             .steps
@@ -321,7 +327,7 @@ fn once(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Resu
     if c.made.is_empty() {
         return Err(FfError::verify("nothing was produced"));
     }
-    Ok(c.made)
+    Ok((c.made, c.packed.get()))
 }
 
 fn encode(c: &mut Context, p: Picture, original: &[u8], op: &Operation, part: &str, page: Option<usize>) -> Result<()> {
@@ -1832,6 +1838,7 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             let (b, w) = compress::compress(&d.save()?, *preset, *max_bytes, *dpi, *quality, &|| false)?;
             let mut warnings = d.warnings;
             warnings.extend(w);
+            c.packed.set(b.len() as u64);
             d = Doc::open(&b, None)?;
             d.warnings = warnings;
         }

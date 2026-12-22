@@ -36,6 +36,13 @@
 - Redaction by pattern, repeated area and whole page, with a searchable copy made from the finished pictures
 - Signatures: allowed changes, trust, revocation lists and time stamps, judged from files you add
 
+**Translation, questions and enlarging**
+
+- Translating PDF, text and Markdown on this computer in 111 directions, with models you add. Doubtful sentences are named with their page
+- Ask a document quotes the passages that share most with a question
+- Enlarging and cleaning pictures with a model you add
+- All of them are added from files, checked and tried under Settings. See [docs/models.md](docs/models.md)
+
 **Office files and scanners**
 
 - PDF to Word keeps lists, tables, merged cells and links, or places every line where it was printed

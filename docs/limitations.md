@@ -4,9 +4,8 @@
 
 | Requirement | Why | Next step |
 | --- | --- | --- |
-| Translation, written summaries, questions about a document (C03) | Needs a language model of several hundred megabytes. None could be downloaded or licence-checked where this was built | Choose a model and licence, then add it as an optional pack |
+| Written answers and summaries (C03) | Models small enough for an ordinary computer invent facts | Passages and key sentences are quoted from the document with their pages |
 | Scanning on Windows, and photographing with a camera (C01) | Needs WIA, which exists only on Windows | Build and test there. Phone photos and scanner files work today |
-| Upscaling and restoring with a model (I03) | No suitable model was available | Enlarging uses a high-quality filter and is described as softer |
 | Camera RAW files (I01) | The available decoders have a licence that doesn't fit this project | Develop the photo in another program first |
 | Import from a web address (C02) | Left out on purpose: the application makes no connection of its own | Save the page in a browser, then open it here |
 | Signing with a system keychain (S02) | macOS and Windows only | A .p12 or .pfx file works |
@@ -28,6 +27,8 @@
 | Scanners | Tried with a simulated scanner only. Scanners in the network are not searched for |
 | Photoshop files | The finished picture is read, not single layers |
 | Signatures | Trust, revocation lists and time stamps are judged from files you add, never through the internet. Without them the answer is “unknown”. OCSP answers aren't read |
+| Translation | Small models, added by you. Numbers, references and lost text are checked, wrong words are not. Not fit for contracts or medicine without a person who reads both languages. The page layout is not rebuilt |
+| Enlarging with a model | Fine detail is made up, and it is slow without a graphics card. Every result says so |
 | Prepare for upload | Checks files on this computer only and can't promise acceptance. Page corners can't be corrected there. Recognised words need a person's check |
 | Text recognition | English is included; other languages are added by hand. Results were measured on generated pages only. Shaded Arabic and Persian, small Korean and Thai lose text. No handwriting. A word the engine misses entirely can't be added while checking. See [recognition](recognition.md) |
 | Folder rules | Run only while the application is open, and don't check requirements |

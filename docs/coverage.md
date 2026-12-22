@@ -15,7 +15,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 ## The original 85 entries
 
 <!-- totals -->
-85 entries: 70 done, 14 partial, 1 not built.
+85 entries: 72 done, 13 partial.
 
 | No. | Entry | Requirement | Status | What works, and what is missing | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -49,8 +49,8 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 28 | Sign PDF | S02 | Partial | Drawn, imported and certificate signatures; allowed changes, trust and time stamps from files. No system keychain | certification_tells_allowed_changes_from_others, trust_needs_a_chosen_certificate_and_evidence_in_the_file, UI flow trust |
 | 29 | Redact PDF | S04 | Done | Picture-based and verified | redaction_removes_every_copy, field_values_are_drawn… |
 | 30 | Compare PDF | P11 | Done | Side by side, overlay, tolerance, ignored areas, reports | small_shifts_are_no_difference…, the_comparison_report_keeps_letters, UI flow comparing |
-| 31 | AI summary | C03 | Partial | Quoted key sentences with pages; nothing is written by a model | key_sentences_are_quotes_with_pages |
-| 32 | Translate PDF | C03 | Not built | No model could be obtained | – |
+| 31 | AI summary | C03 | Partial | Key sentences for the whole document or every part, and passages for a question, all quoted with pages; nothing is written by a model | key_sentences_are_quotes_with_pages, UI flow models |
+| 32 | Translate PDF | C03 | Partial | 111 directions with models you add. Text, Markdown, or both languages side by side; the page layout is not rebuilt | nothing_is_dropped_from_a_document, UI flow models |
 | 33 | PDF to Markdown | C02 | Done | Headings, lists and tables where recoverable | office_round_trip… |
 | 34 | PDF viewer | P01 | Done | Tiles, search, facing pages, full screen, bookmarks, zoom to area, jump | UI flows document, scan, assembling |
 | 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text; not across pages | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, edit flow |
@@ -76,8 +76,8 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 55 | Resize image | I02 | Done | px, %, mm, cm, in | specification_geometry |
 | 56 | Bulk resize | §9 | Done | – | batch_isolates_failures_and_retries |
 | 57 | Bulk compress | §9 | Done | – | batch_isolates_failures_and_retries |
-| 58 | Upscale image | I03 | Partial | High-quality filter, no model | specification_geometry |
-| 59 | Enhance image | I03 | Partial | Light, colour, curves, sharpness, noise. No model | a_curve_maps_tones_smoothly_and_channels_apart |
+| 58 | Upscale image | I03 | Done | 2 or 4 times with a model you add, or a high-quality filter | UI flow models, specification_geometry |
+| 59 | Enhance image | I03 | Done | Light, colour, curves, sharpness, noise, and cleaning with a model you add | a_curve_maps_tones_smoothly_and_channels_apart |
 | 60 | Crop image | I02 | Done | – | edits_overlay_and_obscure |
 | 61 | Rotate image | I03 | Done | Quarter turns and free angle | all_orientations_become_upright |
 | 62 | Flip image | I03 | Done | – | all_orientations_become_upright |
@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-53 entries: 35 done, 17 partial, 1 not built.
+57 entries: 37 done, 19 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -164,6 +164,10 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | G1.11 | Dragging pages between tabs, ink and overprint view, fast web view | Not built | Not built | – | Copying pages through Merge works |
 | H1 | Prepare for upload | Partial | Untested | a_phone_photo_becomes_a_picture_that_meets_every_requirement, phone_scans_become_a_searchable_document_below_a_size, many_photos_keep_their_capture_date_and_only_failures_run_again, UI flow prepare | Correcting page corners by hand |
 | H2 | Inspector, typed requests, preview, exceptions, ZIP, collisions | Partial | Untested | UI flows ask, foresee and collide, commands.test.ts | Folder rules don't check requirements |
+| K1.1 | One list of optional models: added from files, known by digest, tried, checked and removable | Done | Untested | crates/convert/tests/components.rs, UI flow models | – |
+| K1.2 | Translation with doubtful sentences named by page | Partial | Untested | nothing_is_dropped_from_a_document, numbers_are_compared_as_each_language_writes_them, references_must_survive | Not judged by readers of both languages; Office files and scans need a step before |
+| K1.3 | Enlarging and cleaning pictures, with a note that detail is made up | Done | Untested | UI flow models, restore.rs | About 2 minutes of processor time per million pixels |
+| K1.4 | Questions and overviews | Partial | Untested | UI flow models | Quotes only; no model writes answers |
 | I1.1 | Large tasks wait for memory | Done | Untested | heavy_tasks_count_for_more | – |
 | I1.2 | No network for what opens documents | Done | Partial | network_is_denied_but_files_work; notices.mjs refuses networking libraries | Block by Windows itself |
 | I1.3 | Full disk, collisions, very large archives | Done | Untested | a_full_disk_is_named_and_leaves_nothing_behind, simultaneous_saves_never_overwrite, an_archive_holds_more_files_than_the_old_format_allows, an_archive_holds_files_above_four_gigabytes | – |
@@ -195,10 +199,10 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | S04 | Redaction and sanitising | Partial | Mode that keeps text as text |
 | C01 | Capture and OCR | Partial | Real scanners, scanning on Windows, curved pages |
 | C02 | Conversion matrix | Partial | See entries 10–19 and 45–49 |
-| C03 | Local intelligence | Partial | Only quoted key sentences |
+| C03 | Local intelligence | Partial | Written answers and summaries |
 | I01 | Open and convert | Partial | RAW |
 | I02 | Exact image size | Done | – |
-| I03 | Edit and enhance | Partial | Model upscaling |
+| I03 | Edit and enhance | Done | – |
 
 ## Acceptance tests
 
@@ -218,7 +222,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | T12 Batch | Partial | 500 files measured in performance.md. Not tested: long Windows paths |
 | T13 UX and performance | Partial | Automatic checks of names, order and small windows. No people, VoiceOver or NVDA |
 | T14 Untrusted inputs | Done | hostile_inputs_fail_cleanly, damaged_and_hostile_files, html_is_defused |
-| T15 AI | Not built | There is no language model to test |
+| T15 AI | Partial | Translation is compared with the reference engine of the same models in [models.md](models.md). Not judged by people who read both languages |
 | T16 Limits | Done | limits.rs, [limits.md](limits.md) |
 | T17 Language models | Partial | [recognition.md](recognition.md). Loaded and tried; not judged by speakers |
 | T18 Credit link | Done | only_a_direct_request_opens_the_website, UI flow credit |

@@ -4,6 +4,7 @@ use crate::{
     ooxml::{emu, package, rels, types, x, HEAD, REL},
     scene::{Media, Seg},
     tables::Grid,
+    text::rtl,
 };
 use ff_core::Result;
 use std::{collections::HashMap, fmt::Write, sync::Arc};
@@ -54,11 +55,13 @@ fn properties(s: &Span, bold: bool) -> String {
         let f = x(&f);
         let _ = write!(p, "<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:cs=\"{f}\"/>");
     }
+    // Bold and italic of right-to-left letters are settings of their own.
+    let back = rtl(&s.text);
     if s.bold || bold {
-        p += "<w:b/>";
+        p += if back { "<w:b/><w:bCs/>" } else { "<w:b/>" };
     }
     if s.italic {
-        p += "<w:i/>";
+        p += if back { "<w:i/><w:iCs/>" } else { "<w:i/>" };
     }
     if s.colour.len() == 7 && s.colour != "#000000" {
         let _ = write!(p, "<w:color w:val=\"{}\"/>", s.colour[1..].to_uppercase());
@@ -74,6 +77,9 @@ fn properties(s: &Span, bold: bool) -> String {
         -1 => "<w:vertAlign w:val=\"subscript\"/>",
         _ => "",
     };
+    if back {
+        p += "<w:rtl/>";
+    }
     p
 }
 fn half(size: f32) -> u32 {
@@ -258,14 +264,20 @@ impl Parts {
                     let (l, t) = (a.x - g.xs[k.col], g.xs[k.col + k.across] - a.right());
                     k.across > 1 && (l - t).abs() < 4.0 && l > 8.0
                 });
+                let back = rtl(&k.text());
                 let jc = if middle {
                     "<w:jc w:val=\"center\"/>"
-                } else if right[k.col] && k.across == 1 {
+                } else if (right[k.col] && k.across == 1) != back {
                     "<w:jc w:val=\"right\"/>"
                 } else {
                     ""
                 };
-                let _ = write!(o, "<w:pPr>{}{jc}</w:pPr>", lead.take().unwrap_or(""));
+                let _ = write!(
+                    o,
+                    "<w:pPr>{}{}{jc}</w:pPr>",
+                    if back { "<w:bidi/>" } else { "" },
+                    lead.take().unwrap_or("")
+                );
                 if k.row == r {
                     let size = k.spans.iter().map(|s| s.size).fold(0.0, f32::max);
                     o += &self.runs(&k.spans, size, None);
@@ -324,6 +336,11 @@ impl Parts {
             }
             p += "</w:tabs>";
         }
+        // In a paragraph that reads from the right, Word counts sides from the start of the line.
+        let back = rtl(&b.text());
+        if back {
+            p += "<w:bidi/>";
+        }
         let mut space = format!(
             "<w:spacing w:before=\"{}\" w:after=\"0\"",
             twips(at.before.clamp(0.0, 400.0))
@@ -335,6 +352,12 @@ impl Parts {
         let (left, right) = match b {
             Block::Item { .. } | Block::Picture { .. } | Block::Table { .. } => (0.0, 0.0),
             _ => (form.indent + at.inset, at.narrow(form.align)),
+        };
+        let (left, right) = if back { (right, left) } else { (left, right) };
+        // The first line was measured from the left edge, which is where these lines end.
+        let form = Form {
+            first: if back { 0.0 } else { form.first },
+            ..form
         };
         if left > 1.0 || right > 1.0 || form.first.abs() > 1.0 {
             let _ = write!(indent, "<w:ind w:left=\"{}\"", twips(left));
@@ -350,6 +373,8 @@ impl Parts {
         }
         p += &indent;
         p += match form.align {
+            Align::Left if back => "<w:jc w:val=\"right\"/>",
+            Align::Right if back => "",
             Align::Left => "",
             Align::Centre => "<w:jc w:val=\"center\"/>",
             Align::Right => "<w:jc w:val=\"right\"/>",
@@ -898,4 +923,58 @@ fn finish(p: Parts, body: &str, extra: Vec<(&str, &str, String)>) -> Result<Vec<
         all.push((format!("word/{n}"), m.data.clone()));
     }
     package(&all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Zone;
+
+    #[test]
+    fn text_from_the_right_keeps_its_direction() {
+        let line = |t: &str, y: f32, align| Block::Paragraph {
+            spans: vec![Span {
+                text: t.into(),
+                bold: true,
+                ..Default::default()
+            }],
+            area: ff_core::Area {
+                x: 60.0,
+                y,
+                w: 400.0,
+                h: 14.0,
+            },
+            size: 12.0,
+            form: Form {
+                align,
+                ..Default::default()
+            },
+        };
+        let page = PageLayout {
+            width: 595.0,
+            height: 842.0,
+            blocks: vec![
+                line("مرحبا بكم.", 60.0, Align::Right),
+                line("שלום לכם.", 100.0, Align::Left),
+                line("Hello.", 140.0, Align::Right),
+            ],
+            zones: vec![Zone {
+                columns: vec![(60.0, 535.0)],
+                counts: vec![3],
+            }],
+            ..Default::default()
+        };
+        let b = flowing(&[page], &mut |_| unreachable!()).unwrap().bytes;
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).unwrap();
+        let mut d = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut d).unwrap();
+        let of = |t: &str| {
+            let end = d.find(t).unwrap();
+            &d[d[..end].rfind("<w:p>").unwrap()..end]
+        };
+        let (right, left, plain) = (of("مرحبا"), of("שלום"), of("Hello"));
+        assert!(right.contains("<w:bidi/>") && right.contains("<w:bCs/>") && right.contains("<w:rtl/>"));
+        assert!(!right.contains("<w:jc") && left.contains("<w:bidi/>") && left.contains("w:val=\"right\""));
+        assert!(!plain.contains("bidi") && plain.contains("w:val=\"right\""));
+    }
 }
