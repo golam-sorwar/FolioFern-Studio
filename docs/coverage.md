@@ -25,7 +25,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 04 | Extract pages | P04 | Done | – | page_operations…, removed_pages_leave_no_pictures_behind |
 | 05 | Organise PDF | P04 | Done | Drag, keyboard, rotate, duplicate, insert | UI flow document |
 | 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, UI flows scan, device |
-| 07 | Compress PDF | §8 | Done | Lossless and three presets | compression_and_grey |
+| 07 | Compress PDF | §8 | Done | Lossless, quality presets and target size | compression_and_grey |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
@@ -235,7 +235,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | Area | Coverage and remaining work |
 | --- | --- |
 | PDF | Adaptive search, Decode arrays, additional image decoders and optional raster output. Test broader colour profiles, masks, forms and signed document derivatives. |
-| Pictures | Target-size, animation timing, lossless and HEIC regressions. All-platform HEIC packaging and manual cutout correction remain open. |
+| Pictures | Target-size, animation timing, lossless and HEIC regressions. Manual cutout correction and picture replacement are covered by rows 65–66. Packaged HEIC and AVIF verification remains open. |
 | Video and audio | Local FFmpeg conversion, target encoding, audio extraction, trim, speed, crop and rotation. Multi-clip editing, subtitle editing, moving backgrounds and device testing remain open. |
 | Queue | Priority ordering, pause between files and retry. In-flight suspension, recovery, transfers, tray controls and battery-aware scheduling remain open. |
 | Validation | [Synthetic fixtures and limits](benchmarks.md). Large-file performance, accessibility and full packaged validation remain open. |

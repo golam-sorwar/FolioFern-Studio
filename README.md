@@ -4,9 +4,9 @@
 
 # QuireHut
 
-Previously FolioFern Studio. Existing downloads and screenshots show the earlier name until the next release.
+The screenshots below show QuireHut on the current main branch. The [published 0.2.0 installers](https://github.com/golam-sorwar/FolioFern-Studio/releases/tag/v0.2.0) still use the name **FolioFern Studio**.
 
-**Free PDF and picture tools that work entirely on your computer.**<br>
+**Edit PDFs and pictures offline. Convert video and audio with an optional local engine.**<br>
 No account, no uploads, no limits, no tracking.
 
 <a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-windows-x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-0D5C36?style=for-the-badge"></a>
@@ -29,14 +29,17 @@ No account, no uploads, no limits, no tracking.
 - **Pictures:** resize to exact sizes, compress below an exact number of bytes, crop, straighten, adjust, mark up, remove backgrounds, clean up photographed pages, and convert JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, ICO and SVG. HEIC opens on Linux, and elsewhere with the codec of the system.
 - **Documents:** Office files, web pages and Markdown to PDF; PDF to Word, PowerPoint, Excel, CSV, Markdown, HTML and text.
 - **Reading and languages:** recognise text in scans, with English included and 128 languages to add, and translate documents with models you add.
-- **Uploads:** state the size, format and dimensions a website asks for, and each one is checked on the saved file.
-- **Many files at once:** batches, saved recipes, folder rules and a command line.
+- **Prepare for upload** checks the size, format and dimensions of a local copy. You decide where to send it.
+- **Video and audio** tools use [local FFmpeg and FFprobe](docs/media-pack.md) to trim clips, compress video or extract audio. Default packages omit these engines.
+- **Many files at once:** queue batches, change priority, pause between files and retry failures. Saved recipes, folder rules and the command line support repeat jobs.
 
 Your originals are never changed unless you choose Replace.
 
 | Resize a picture | Home, dark |
 | --- | --- |
 | ![Resizing a picture](docs/screenshots/resize-dark.png) | ![The home page in dark colours](docs/screenshots/home-dark.png) |
+
+[Home in light mode](docs/screenshots/home-light.png) · [Image compression](docs/screenshots/compress.png) · [Compact layout](docs/screenshots/small-1024x640.png) · [User guide](docs/help.md)
 
 ## Install
 
@@ -53,17 +56,7 @@ Nothing to register, and no developer tools needed. Choose the file for your com
 
 ### Opening it on a Mac
 
-The first time, macOS says **"QuireHut" Not Opened**. This does not mean that something was found. It means that the application is not registered with Apple, which costs a yearly fee.
-
-1. Choose **Done**, not *Move to Trash*.
-2. Open **System Settings → Privacy & Security** and scroll down to *Security*.
-3. Next to *"QuireHut" was blocked*, choose **Open Anyway** and confirm. The button is there for about an hour after step 1.
-
-After that it opens normally. If the button is missing, run this in *Terminal* instead. It removes the mark that macOS puts on this one download:
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/QuireHut.app"
-```
+The published 0.2.0 disk image contains **FolioFern Studio.app**. A build from current source uses **QuireHut.app**. Check the version and checksum before opening a downloaded app. If macOS blocks it, review [Apple’s guidance for opening apps safely](https://support.apple.com/en-us/102445).
 
 ### About the warnings
 
@@ -71,11 +64,13 @@ xattr -dr com.apple.quarantine "/Applications/QuireHut.app"
 
 The Windows file is about 320 MB because it carries Microsoft's WebView2, so it installs without internet. The others are 40 to 120 MB.
 
-**One optional extra**, found automatically once installed:
+**Optional local components**
 
 | For | Install |
 | --- | --- |
 | Converting Word, Excel and PowerPoint files | [LibreOffice](https://www.libreoffice.org/download/) |
+| Video and audio conversion | [FFmpeg and FFprobe](docs/media-pack.md) |
+| Translation | [Offline models](docs/models.md) |
 
 Recognising text in scans works at once in English. [Other languages](docs/help.md#recognise-text-in-scans) are added from files.
 
@@ -122,7 +117,7 @@ foliofern compress --max 200KB scan.pdf -o out
 foliofern run --recipe recipe.json *.jpg -o out --dry-run
 ```
 
-The command is installed with the application. On Linux it is ready to use after installing the `.deb`. Elsewhere, use its full path:
+The command keeps the name `foliofern` so existing scripts work. For the published 0.2.0 builds, substitute `FolioFern Studio` for `QuireHut` in the paths below. On Linux it is ready to use after installing the `.deb`. Elsewhere, use its full path:
 
 | System | Path |
 | --- | --- |

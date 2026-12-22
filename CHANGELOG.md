@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · QuireHut
+
+- Renamed FolioFern Studio to QuireHut across the desktop interface and installer artwork. The settings identifier and `foliofern` command stay the same.
+- Updated the [screenshots](docs/screenshots) to show the current interface in both themes and at 1024 × 640.
+
 ## 0.2.0
 
 **Editing PDFs**

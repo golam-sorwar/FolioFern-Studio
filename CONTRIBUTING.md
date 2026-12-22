@@ -54,3 +54,15 @@ The Office test uses Python isolated mode. Install packages in an activated virt
 3. Push a tag such as `v0.2.0`. The same workflow then publishes the installers with their checksums.
 
 The installers are signed once the owner adds certificates. See [signing](docs/signing.md).
+
+## Refresh the screenshots
+
+Run the normal project setup first. From the repository root, build the desktop interface and the two native programs used by the browser tests. Use the same feature flags as your development build.
+
+```sh
+pnpm --dir apps/desktop build
+cargo build --locked -p ff-harness -p ff-worker
+node tests/ui/screenshots.mjs
+```
+
+The script uses Playwright, Chromium and the synthetic files from `tests/fixtures/make.py`. Set `FF_CHROMIUM` to use an existing Chromium executable. Set `FF_SHOTS` to preview in another directory. Check the six captures for loaded previews, correct branding, accidental personal details and readable labels before committing. Keep the filenames stable because the installer smoke test also uses `home-light.png` for image conversion and OCR.

@@ -1,4 +1,4 @@
-# Supported formats
+# QuireHut supported formats
 
 ## Pictures
 
@@ -31,3 +31,12 @@
 | PDF forms | CSV, JSON, XFDF | And back, one finished form per row |
 
 Text recognition works in every language Tesseract has files for. How well each one was read is in [recognition](recognition.md).
+
+## Video and audio
+
+The desktop interface offers these output choices with the [optional local media engine](media-pack.md). Check the installed encoders before choosing a codec. Container support alone does not guarantee that all tracks can be copied into it.
+
+| Tool | Output formats | Uses |
+| --- | --- | --- |
+| Convert and compress video | MP4, MOV, MKV, AVI, WebM, M4V, MPEG, TS, FLV, GIF | Trim, change resolution, convert or target a file size |
+| Convert and extract audio | MP3, WAV, FLAC, AAC, M4A, OGG, Opus | Convert an audio file or extract sound from a video |

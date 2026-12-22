@@ -1,10 +1,10 @@
-# Progress
+# QuireHut progress
 
 Last updated 22 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md).
 
 ## Where things stand
 
-Installers for every system are on the [releases page](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest).
+The [0.2.0 installers](https://github.com/golam-sorwar/FolioFern-Studio/releases/tag/v0.2.0) predate the QuireHut branding. The installation checks below apply to those packages. See [unreleased changes](../CHANGELOG.md#unreleased--quirehut) for the current branch.
 
 Compared with 0.1.0, version 0.2.0 adds paragraph editing in place, 128 recognition languages, forms and redaction review, table and slide conversion, scanning on Linux, translation, exact size limits and upload preparation. The [changelog](../CHANGELOG.md) has the list.
 
@@ -29,7 +29,7 @@ What was tried with the published 0.2.0 installers, on 22 December 2026:
 | macOS 15, Apple silicon | Yes | Yes | No |
 | macOS 15, Intel | Yes | Yes | No |
 
-Screenshots are in [screenshots](screenshots).
+The [current screenshots](screenshots) use the built Vue interface, the local Rust test harness and synthetic files. [Capture instructions](../CONTRIBUTING.md#refresh-the-screenshots).
 
 **The brief asks for more evidence on macOS and Windows** than these automatic checks: the T01 to T14 checks by hand, screen readers and printing.
 

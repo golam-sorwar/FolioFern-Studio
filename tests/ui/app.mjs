@@ -40,7 +40,7 @@ export async function launch({
     do: 'setSettings',
     settings: { ...now, theme, ...settings },
   });
-  const browser = await chromium.launch(),
+  const browser = await chromium.launch({ executablePath: process.env.FF_CHROMIUM }),
     ctx = await browser.newContext({
       viewport: { width, height },
       deviceScaleFactor: scale,

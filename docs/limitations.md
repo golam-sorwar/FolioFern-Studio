@@ -1,4 +1,4 @@
-# Limits
+# QuireHut limits
 
 ## Not built
 
@@ -9,6 +9,12 @@
 | Camera RAW files (I01) | The available decoders have a licence that doesn't fit this project | Develop the photo in another program first |
 | Import from a web address (C02) | Left out on purpose: the application makes no connection of its own | Save the page in a browser, then open it here |
 | Signing with a system keychain (S02) | macOS and Windows only | A .p12 or .pfx file works |
+
+## Media and background jobs
+
+Video and audio conversion require a compatible local [FFmpeg and FFprobe pair](media-pack.md). Available encoders depend on the build and device. Multi-clip editing, subtitle editing and moving backgrounds are still open.
+
+Pausing the queue holds pending items. An active encode can continue. Interrupted jobs cannot be resumed from an arbitrary frame after restarting.
 
 ## Works with gaps
 
@@ -37,7 +43,7 @@
 ## Not verified
 
 - **Network block on Windows:** Linux and macOS refuse connections to the process that opens documents. Windows has no such block yet; building one needs a Windows computer to test it. That process contains no code for networking, and every build checks this.
-- **macOS and Windows:** every installer was installed, converted files and opened a PDF in an automatic check. Nobody has used the application there by hand.
+- **macOS and Windows:** the published 0.2.0 packages passed automated installation, conversion and PDF opening checks. The rebranded packages need separate verification. Nobody has used the application there by hand.
 - **Installers** are not signed or notarised, so both systems ask for confirmation at the first start.
 - **Screen readers:** names, roles and keyboard order are tested automatically. VoiceOver and NVDA have not been used.
 - **Printing** on a real printer.

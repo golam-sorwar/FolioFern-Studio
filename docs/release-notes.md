@@ -1,3 +1,7 @@
+# Version 0.2.0
+
+This release shipped as **FolioFern Studio**. [QuireHut changes](../CHANGELOG.md) are listed separately.
+
 Free PDF and picture tools that work entirely on your computer. No account, no uploads, no tracking.
 
 ## Download
@@ -18,7 +22,7 @@ Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Appl
 The installers are not signed, so your computer asks you to confirm once.
 
 - **Windows:** at *Windows protected your PC*, choose **More info**, then **Run anyway**.
-- **Mac:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. [Step by step](https://github.com/golam-sorwar/FolioFern-Studio#opening-it-on-a-mac)
+- **Mac:** at *"FolioFern Studio" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. [Step by step](https://github.com/golam-sorwar/FolioFern-Studio#opening-it-on-a-mac)
 
 Something else? See the [install guide](https://github.com/golam-sorwar/FolioFern-Studio#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/SHA256SUMS.txt).
 

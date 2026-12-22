@@ -1,10 +1,26 @@
-# Help
+# QuireHut help
 
 Everything happens on this computer. Results are new files unless you choose Replace.
 
 ## Start
 
 Drop a file on the window, or choose **Open files**. To find any tool, press **Ctrl+K** (**⌘K** on a Mac) and type what you want to do, such as "smaller" or "sign".
+
+![QuireHut home and tool shortcuts](screenshots/home-light.png)
+
+## Compress a picture
+
+Choose **Compress image** and open a picture. Compare the preview with the original before saving a copy. For a strict limit, “under 200 KB” allows at most 199,999 bytes. If keeping the selected quality prevents a match, review the dimensions and quality before changing them.
+
+![Image compression settings and preview](screenshots/compress.png)
+
+## Convert video or extract audio
+
+Open **Video Tools → Convert and compress video** or **Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Both tools need [local media engines](media-pack.md). To save the soundtrack, select a video in the audio tool.
+
+## Manage background jobs
+
+Use **Pause queue** to hold pending files. Work already running can finish. Choose **Resume** to continue, or **Retry** after correcting a failed or cancelled job.
 
 ## Make a photo an exact size
 
