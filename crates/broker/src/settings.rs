@@ -39,6 +39,8 @@ pub struct Settings {
     pub conflict: Conflict,
     /// Off by default: a list of opened files is private information.
     pub keep_recents: bool,
+    /// Keeps the list of unsaved edits until a document is saved or closed, so a crash loses nothing.
+    pub keep_unsaved: bool,
     pub favourites: Vec<String>,
     /// Name written on new comments.
     pub author: String,
@@ -57,6 +59,7 @@ impl Default for Settings {
             resource: Resource::Balanced,
             conflict: Conflict::Number,
             keep_recents: false,
+            keep_unsaved: true,
             favourites: [
                 "edit-pdf",
                 "merge",
@@ -135,8 +138,11 @@ pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
     r
 }
 pub fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    read_up_to(path, 4 << 20)
+}
+pub fn read_up_to<T: DeserializeOwned>(path: &Path, limit: u64) -> Option<T> {
     let m = fs::metadata(path).ok()?;
-    if m.len() > 4 << 20 {
+    if m.len() > limit {
         return None;
     }
     serde_json::from_slice(&fs::read(path).ok()?).ok()

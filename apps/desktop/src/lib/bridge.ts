@@ -17,6 +17,7 @@ import type { SearchHit } from '@/bindings/SearchHit';
 import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
 import type { TextDraft } from '@/bindings/TextDraft';
+import type { Unsaved } from '@/bindings/Unsaved';
 import type { Warning } from '@/bindings/Warning';
 import type { WatchRule } from '@/bindings/WatchRule';
 
@@ -31,6 +32,9 @@ interface Results {
   forget: null;
   open: Session;
   close: null;
+  unsaved: Unsaved[];
+  recover: { file: OpenedFile; session: Session };
+  forgetUnsaved: null;
   edit: Session;
   undo: Session;
   redo: Session;

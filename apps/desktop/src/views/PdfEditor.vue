@@ -377,6 +377,21 @@ useShortcuts({
       >
         <AppIcon name="redo" />
       </button>
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Compare with the original"
+        :aria-pressed="ed.comparing.value !== null"
+        :disabled="!props.tab.session.undo || !props.tab.session.samePages"
+        :title="
+          props.tab.session.samePages
+            ? 'Compare with the original'
+            : 'Pages were moved, added or removed, so they can’t be laid over the original'
+        "
+        @click="ed.comparing.value = ed.comparing.value === null ? 0.5 : null"
+      >
+        <AppIcon name="compare" />
+      </button>
       <button type="button" class="icon-btn" aria-label="Print" :title="hint('print')" @click="printing = true">
         <AppIcon name="print" />
       </button>

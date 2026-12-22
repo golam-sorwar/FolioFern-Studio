@@ -13,15 +13,19 @@ export async function launch({ port = Number(process.env.FF_PORT) || 4801, width
     out = join(home, 'out');
   mkdirSync(out);
   if (!existsSync(join(fx, 'survey.pdf'))) execFileSync('python3', [join(root, 'tests/fixtures/make.py'), fx]);
-  const server = spawn(
-    join(root, 'target', process.env.FF_PROFILE ?? 'debug', 'ff-harness'),
-    [join(root, 'apps/desktop/dist'), join(home, 'state'), String(port)],
-    { stdio: ['ignore', 'pipe', 'inherit'] },
-  );
-  await new Promise((ok, no) => {
-    server.stdout.once('data', ok);
-    server.once('exit', () => no(new Error('the harness stopped')));
-  });
+  const start = async () => {
+    const s = spawn(
+      join(root, 'target', process.env.FF_PROFILE ?? 'debug', 'ff-harness'),
+      [join(root, 'apps/desktop/dist'), join(home, 'state'), String(port)],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    await new Promise((ok, no) => {
+      s.stdout.once('data', ok);
+      s.once('exit', () => no(new Error('the harness stopped')));
+    });
+    return s;
+  };
+  let server = await start();
   const url = `http://127.0.0.1:${port}`,
     post = async (p, b) => (await fetch(url + p, { method: 'POST', body: JSON.stringify(b) })).json();
   const now = await post('/call', { do: 'settings' });
@@ -74,6 +78,16 @@ export async function launch({ port = Number(process.env.FF_PORT) || 4801, width
         '/drop',
         files.map((f) => (f.startsWith('/') ? f : join(fx, f))),
       ),
+    /** Ends the application the hard way, as a crash would, and starts it again. */
+    crash: async () => {
+      await page.goto('about:blank');
+      const gone = new Promise((ok) => server.once('exit', ok));
+      server.kill('SIGKILL');
+      await gone;
+      server = await start();
+      await page.goto(url);
+      await page.getByRole('heading', { level: 1 }).waitFor();
+    },
     log: () => post('/log', null),
     close: async () => {
       await browser.close();

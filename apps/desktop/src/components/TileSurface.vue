@@ -8,6 +8,8 @@ const props = defineProps<{
   version: number;
   /** A paragraph being typed: a number for its state, and the part of the page that may differ. */
   draft?: { n: number; area: Area } | null;
+  /** Shows the page as it was when the document was opened. */
+  before?: boolean;
   page: number;
   width: number;
   height: number;
@@ -64,7 +66,18 @@ async function refresh() {
       if ([...host.children].some((c) => (c as HTMLElement).dataset.id === id)) continue;
       jobs.push(
         tile(
-          { session: props.session, version: props.version, draft: same ? 0 : draft, page: props.page, scale: s, x, y, w, h },
+          {
+            session: props.session,
+            version: props.version,
+            draft: same ? 0 : draft,
+            before: props.before,
+            page: props.page,
+            scale: s,
+            x,
+            y,
+            w,
+            h,
+          },
           () => alive && mine === round,
         ).then((c) => {
           if (!c || !alive || mine !== round) return;

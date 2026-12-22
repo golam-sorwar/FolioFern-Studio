@@ -5,6 +5,7 @@ import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
+import type { Unsaved } from '@/bindings/Unsaved';
 import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
 import { asError, call, listen, windowDo } from './bridge';
@@ -24,6 +25,7 @@ const defaults: Settings = {
   resource: 'balanced',
   conflict: 'number',
   keepRecents: false,
+  keepUnsaved: true,
   favourites: [],
   author: 'Reviewer',
   shortcuts: {},
@@ -161,12 +163,33 @@ export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
   if (documents.length) openTool('office-to-pdf', documents);
 }
 export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {
-  const session = await call('open', { handle: f.handle });
+  adopt(f, await call('open', { handle: f.handle }), mode);
+}
+function adopt(f: OpenedFile, session: Session, mode = ''): void {
   const id = `doc-${session.session}`;
   tabs.push({ id, kind: 'document', title: f.name, session, file: f, mode });
   activeId.value = id;
   if (session.warnings.length) notify(f.name, session.warnings.map(note).join('. '), 'error');
   void refreshRecents();
+}
+/** Documents whose changes were not saved when the application last ended unexpectedly. */
+export const leftovers = ref<Unsaved[]>([]);
+export async function recover(u: Unsaved): Promise<void> {
+  try {
+    const r = await call('recover', { id: u.id });
+    leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
+    adopt(r.file, r.session);
+  } catch (e) {
+    report(e);
+  }
+}
+export async function forgetUnsaved(u: Unsaved): Promise<void> {
+  try {
+    await call('forgetUnsaved', { id: u.id });
+    leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
+  } catch (e) {
+    report(e);
+  }
 }
 export async function pickAndOpen(): Promise<void> {
   try {
@@ -282,6 +305,7 @@ export async function start(): Promise<void> {
   await listening;
   void windowDo('ready');
   void refreshRecents();
+  leftovers.value = await call('unsaved').catch(() => []);
   capabilities.value = await call('capabilities').catch(() => null);
 }
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {

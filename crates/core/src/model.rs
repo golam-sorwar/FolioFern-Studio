@@ -497,6 +497,8 @@ pub struct Session {
     pub undo: Option<String>,
     pub redo: Option<String>,
     pub dirty: bool,
+    /// Every page still stands where it was when the document was opened.
+    pub same_pages: bool,
     pub warnings: Vec<Warning>,
 }
 

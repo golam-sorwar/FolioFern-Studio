@@ -11,9 +11,12 @@ import type { IconName } from '@/lib/icons';
 import {
   notify,
   openFiles,
+  forgetUnsaved,
+  leftovers,
   openTool,
   pickAndOpen,
   recents,
+  recover,
   refreshRecents,
   report,
   saveSettings,
@@ -79,6 +82,27 @@ const open = (f: OpenedFile) => void openFiles([f]);
         </div>
       </div>
       <FernArt class="art" />
+    </section>
+    <section v-if="leftovers.length" aria-labelledby="kept" class="kept">
+      <h2 id="kept">Changes that weren’t saved</h2>
+      <p class="muted">FolioFern Studio ended before these documents were saved. The original files haven’t changed.</p>
+      <ul>
+        <li v-for="u in leftovers" :key="u.id" class="row wrap">
+          <AppIcon name="page" :size="20" />
+          <span class="grow clip"
+            >{{ u.name }}
+            <span class="muted"
+              >{{ u.changes === 1 ? 'One change' : `${u.changes} changes` }},
+              {{ new Date(u.when).toLocaleString(settings.language, { dateStyle: 'medium', timeStyle: 'short' }) }}</span
+            ></span
+          >
+          <button type="button" class="btn" :aria-label="`Discard the changes to ${u.name}`" @click="forgetUnsaved(u)">
+            Discard</button
+          ><button type="button" class="btn primary" :aria-label="`Open ${u.name} with its changes`" @click="recover(u)">
+            Open with changes
+          </button>
+        </li>
+      </ul>
     </section>
     <section aria-labelledby="fav">
       <header class="row">
@@ -150,6 +174,18 @@ const open = (f: OpenedFile) => void openFiles([f]);
   max-width: 1120px;
   width: 100%;
   margin: 0 auto;
+}
+.kept {
+  display: grid;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raised);
+}
+.kept ul {
+  display: grid;
+  gap: 8px;
 }
 .hero {
   position: relative;

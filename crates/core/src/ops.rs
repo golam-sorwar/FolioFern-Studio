@@ -953,6 +953,28 @@ impl Operation {
         )
     }
 
+    /// Whether pages may stand elsewhere, or have another size, afterwards.
+    pub fn moves_pages(&self) -> bool {
+        matches!(
+            self,
+            Self::Assemble { .. }
+                | Self::Interleave { .. }
+                | Self::DeletePages { .. }
+                | Self::KeepPages { .. }
+                | Self::ReorderPages { .. }
+                | Self::DuplicatePages { .. }
+                | Self::RotatePages { .. }
+                | Self::InsertBlank { .. }
+                | Self::InsertFrom { .. }
+                | Self::CropPages { .. }
+                | Self::AutoTrim { .. }
+                | Self::ResizePages { .. }
+                | Self::NUp { .. }
+                | Self::Booklet { .. }
+                | Self::Poster { .. }
+        )
+    }
+
     pub fn name(&self) -> String {
         serde_json::to_value(self)
             .ok()

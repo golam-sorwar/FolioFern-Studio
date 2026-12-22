@@ -22,6 +22,8 @@ struct PdfDoc {
     view: View,
     model: Option<Doc>,
     draft: Option<Draft>,
+    /// The document as it was opened, for comparing.
+    before: Option<View>,
 }
 /// One page of a document with a paragraph that is still being typed.
 struct Draft {
@@ -82,6 +84,7 @@ impl PdfDoc {
             view,
             model: None,
             draft: None,
+            before: None,
         };
         if at > 0 {
             p.goto(at)?;
@@ -461,11 +464,20 @@ impl Viewer {
                 w,
                 h,
                 draft,
+                before,
             } => {
                 if w == 0 || h == 0 || w > 4096 || h > 4096 || !(scale > 0.0 && scale <= 64.0) {
                     return Err(FfError::invalid("the requested view is too large"));
                 }
                 match self.docs.get_mut(&id) {
+                    Some(Open::Pdf(p)) if before && p.at > 0 => {
+                        let view = match p.before.take() {
+                            Some(v) => v,
+                            None => Pdfium::get()?.open(p.source.to_vec(), None)?,
+                        };
+                        let i = p.before.insert(view).tile(page, scale, x, y, w, h, true)?;
+                        Ok(pixels(DynamicImage::ImageRgba8(i), (w, h), vec![]))
+                    }
                     Some(Open::Pdf(p)) => {
                         let typed = p.draft.as_ref().filter(|d| draft && d.page == page);
                         let (view, page) = match typed.and_then(|d| d.view.as_ref()) {

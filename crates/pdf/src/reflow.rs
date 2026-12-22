@@ -1937,13 +1937,13 @@ fn carets(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line], places: &[usize
             // Glyphs with text, and where each begins; what follows the visible part trails after it.
             let mut spots: Vec<(usize, f64)> = vec![];
             let mut pen = end;
-            for k in l.glyphs.start..stop {
-                let at = x.get(k - l.glyphs.start).copied().unwrap_or(pen);
-                if k - l.glyphs.start >= x.len() {
-                    pen = at + g[k].advance;
+            for (i, q) in g[l.glyphs.start..stop].iter().enumerate() {
+                let at = x.get(i).copied().unwrap_or(pen);
+                if i >= x.len() {
+                    pen = at + q.advance;
                 }
-                if !g[k].text.is_empty() {
-                    spots.push((k, at));
+                if !q.text.is_empty() {
+                    spots.push((l.glyphs.start + i, at));
                 }
             }
             let origin = spots.first().map_or(end, |s| s.1) * if b.rtl { -1.0 } else { 1.0 };

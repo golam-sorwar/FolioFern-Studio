@@ -9,6 +9,7 @@ import type { TextBlock } from '@/bindings/TextBlock';
 import AreaBox from '@/components/AreaBox.vue';
 import TileSurface from '@/components/TileSurface.vue';
 import ArrangeLayer from './ArrangeLayer.vue';
+import OriginalView from './OriginalView.vue';
 import PageRulers from './PageRulers.vue';
 import TextEditor from './TextEditor.vue';
 import { notify } from '@/lib/store';
@@ -494,6 +495,14 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
         />
       </svg>
     </div>
+    <OriginalView
+      v-if="ed.comparing.value !== null"
+      :page="page"
+      :zoom="zoom"
+      :width="size.width"
+      :height="size.height"
+      :root="root"
+    />
   </TileSurface>
 </template>
 <style scoped>

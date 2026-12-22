@@ -99,6 +99,9 @@ pub enum Ask {
         /// Shows the page with the paragraph being typed.
         #[serde(default)]
         draft: bool,
+        /// Shows the page as it was when the document was opened.
+        #[serde(default)]
+        before: bool,
     },
     /// Lays out a paragraph that is still being typed, on a copy of its page. None forgets the copy.
     Draft {

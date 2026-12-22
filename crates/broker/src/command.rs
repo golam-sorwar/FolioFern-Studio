@@ -50,6 +50,15 @@ pub enum Command {
     Close {
         session: String,
     },
+    /// Documents with changes that an unexpected end has left unsaved.
+    Unsaved,
+    /// Opens such a document again, with its changes.
+    Recover {
+        id: String,
+    },
+    ForgetUnsaved {
+        id: String,
+    },
     Edit {
         session: String,
         op: Operation,
@@ -78,6 +87,10 @@ pub enum Command {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         draft: bool,
+        /// Shows the page as it was when the document was opened.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        before: bool,
     },
     /// Lays out a paragraph that is still being typed. Without a change the typing has ended.
     Draft {

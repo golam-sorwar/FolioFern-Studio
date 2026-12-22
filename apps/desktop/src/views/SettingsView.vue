@@ -27,6 +27,7 @@ const theme = set('theme'),
   units = set('units'),
   resource = set('resource'),
   conflict = set('conflict'),
+  unsavedKept = set('keepUnsaved'),
   recents = computed({
     get: () => settings.keepRecents,
     set: (v: boolean) => {
@@ -251,6 +252,11 @@ const credits = [
               v-model="recents"
               label="Show recent files on Home"
               hint="Off by default. Turning this off deletes the list."
+            />
+            <ToggleSwitch
+              v-model="unsavedKept"
+              label="Keep unsaved changes in case the app stops"
+              hint="A private list of your edits, never a copy of the document. It’s deleted when you save or close. Protected documents are left out."
             />
             <div class="item">
               <div>

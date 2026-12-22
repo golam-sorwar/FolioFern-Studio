@@ -2,6 +2,7 @@
 use crate::{
     command::{Command, Event, Grant, RecipeList, Reply, Saved},
     files,
+    recovery::Recovery,
     settings::{self, read, write, Settings},
     watch, Places, Shell,
 };
@@ -58,6 +59,7 @@ pub struct Broker {
     shell: Arc<dyn Shell>,
     places: Places,
     scratch: PathBuf,
+    recovery: Recovery,
     _lock: fs::File,
     state: Mutex<State>,
     queue: Queue,
@@ -65,7 +67,7 @@ pub struct Broker {
     thumbs: Viewer,
 }
 
-fn revision(i: &Identity) -> String {
+pub(crate) fn revision(i: &Identity) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     format!("{i:?}").hash(&mut h);
@@ -133,7 +135,9 @@ impl Broker {
         );
         queue.set_limit(settings.resource);
         let viewer = |s: &Path| Viewer::new(places.worker.clone(), s.to_path_buf());
+        let run = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let b = Arc::new(Self {
+            recovery: Recovery::new(&places.cache, &run),
             viewer: viewer(&scratch),
             thumbs: viewer(&scratch),
             shell,
@@ -393,8 +397,43 @@ impl Broker {
             undo: x.at.checked_sub(1).map(|i| x.edits[i].op.name()),
             redo: x.edits.get(x.at).map(|e| e.op.name()),
             dirty: x.at != x.saved_at,
+            same_pages: !x.edits[..x.at].iter().any(|e| e.op.moves_pages()),
             warnings,
         })
+    }
+    fn open(&self, handle: &str, edits: Vec<Edit>, at: usize) -> Result<(String, Answer)> {
+        let f = self.file(handle)?;
+        f.identity.check(&f.path)?;
+        let s = id();
+        let input = Self::input(&f);
+        let d = Doc {
+            id: s.clone(),
+            input: input.clone(),
+            edits: edits.clone(),
+            at,
+        };
+        let (a, _) = self.viewer.ask(
+            Some(&d),
+            Ask::Open {
+                id: s.clone(),
+                input,
+                edits: edits.clone(),
+                at,
+            },
+        )?;
+        self.remember(&f.path);
+        self.lock().sessions.insert(
+            s.clone(),
+            Sess {
+                file: f,
+                edits,
+                at,
+                saved_at: 0,
+                version: 1,
+                saving: false,
+            },
+        );
+        Ok((s, a))
     }
     /// The present state, unless it is being saved and so must not change.
     fn editable(&self, s: &str) -> Result<Doc> {
@@ -402,6 +441,67 @@ impl Broker {
             return Err(busy());
         }
         self.doc(s)
+    }
+    /// Notes the unsaved edits of a document, so they survive if the application ends unexpectedly.
+    fn keep(&self, s: &str) {
+        let it = {
+            let st = self.lock();
+            st.sessions
+                .get(s)
+                .filter(|x| st.settings.keep_unsaved && x.at != x.saved_at)
+                .map(|x| (x.file.clone(), x.edits[..x.at].to_vec()))
+        };
+        // Editing goes on when the note cannot be written, for example on a full disk.
+        let _ = match it {
+            Some((f, edits)) => self
+                .recovery
+                .keep(s, &Self::input(&f), revision(&f.identity), &edits, &self.scratch),
+            None => {
+                self.recovery.drop(s);
+                Ok(())
+            }
+        };
+    }
+    fn recover(&self, id: &str) -> Result<Reply> {
+        let mut k = self.recovery.get(id)?;
+        let mut file = self.add(vec![k.path.clone()]).pop().ok_or_else(|| missing("file"))?;
+        if let Some(e) = file.error {
+            return Err(e);
+        }
+        if file.revision != k.revision {
+            return Err(FfError::InputChanged);
+        }
+        // Pictures that were kept along move to the working folder of this run.
+        let here = |p: &mut PathBuf| -> Result<bool> {
+            let kept = p.starts_with(self.recovery.root());
+            if kept {
+                let to = self.scratch.join(ff_jobs::id());
+                fs::copy(&*p, &to)?;
+                *p = to;
+            }
+            Ok(kept)
+        };
+        for i in k.edits.iter_mut().flat_map(|e| &mut e.extras) {
+            here(&mut i.path)?;
+        }
+        if here(&mut k.path)? {
+            let mut st = self.lock();
+            let f = st.files.get_mut(&file.handle).ok_or_else(|| missing("file"))?;
+            (f.identity, f.path) = (Identity::of(&k.path)?, k.path);
+            file.revision = revision(&f.identity);
+        }
+        if let Some(f) = self.lock().files.get_mut(&file.handle) {
+            f.name.clone_from(&k.name);
+        }
+        file.name = k.name;
+        let at = k.edits.len();
+        let (session, a) = self.open(&file.handle, k.edits, at)?;
+        self.keep(&session);
+        self.recovery.forget(id)?;
+        let Reply::Json(s) = self.show(&session, a)? else {
+            return Err(FfError::WorkerCrashed);
+        };
+        to_json(json!({ "file": file, "session": s }))
     }
     fn goto(&self, s: &str, step: isize) -> Result<Reply> {
         let d = self.editable(s)?;
@@ -420,6 +520,7 @@ impl Broker {
             x.at = at;
             x.version += 1;
         }
+        self.keep(s);
         self.show(s, a)
     }
     /// Runs a request on one file, then removes the private copy that was made for it.
@@ -722,6 +823,7 @@ impl Broker {
         } else if let Some(x) = self.lock().sessions.get_mut(s) {
             x.saved_at = x.at;
         }
+        self.keep(s);
         self.remember(&to);
         self.show(s, a)
     }
@@ -854,39 +956,17 @@ impl Broker {
             }
 
             Command::Open { handle } => {
-                let f = self.file(&handle)?;
-                f.identity.check(&f.path)?;
-                let s = id();
-                let d = Doc {
-                    id: s.clone(),
-                    input: Self::input(&f),
-                    edits: vec![],
-                    at: 0,
-                };
-                let (a, _) = self.viewer.ask(
-                    Some(&d),
-                    Ask::Open {
-                        id: s.clone(),
-                        input: d.input.clone(),
-                        edits: vec![],
-                        at: 0,
-                    },
-                )?;
-                self.remember(&f.path);
-                self.lock().sessions.insert(
-                    s.clone(),
-                    Sess {
-                        file: f,
-                        edits: vec![],
-                        at: 0,
-                        saved_at: 0,
-                        version: 1,
-                        saving: false,
-                    },
-                );
+                let (s, a) = self.open(&handle, vec![], 0)?;
                 self.show(&s, a)
             }
+            Command::Unsaved => to_json(self.recovery.list(&self.places.cache.join("work"))),
+            Command::Recover { id } => self.recover(&id),
+            Command::ForgetUnsaved { id } => {
+                self.recovery.forget(&id)?;
+                done()
+            }
             Command::Close { session } => {
+                self.recovery.drop(&session);
                 if self.lock().sessions.remove(&session).is_some() && self.viewer.running() {
                     let _ = self.viewer.ask(None, Ask::Close { id: session });
                 }
@@ -922,6 +1002,7 @@ impl Broker {
                     x.at += 1;
                     x.version += 1;
                 }
+                self.keep(&session);
                 self.show(&session, a)
             }
             Command::Undo { session } => self.goto(&session, -1),
@@ -943,6 +1024,7 @@ impl Broker {
                 w,
                 h,
                 draft,
+                before,
             } => {
                 let d = self.doc(&session)?;
                 self.pixels(self.viewer.ask(
@@ -956,6 +1038,7 @@ impl Broker {
                         w,
                         h,
                         draft,
+                        before,
                     },
                 )?)
             }
@@ -1157,6 +1240,9 @@ impl Broker {
                 settings.check()?;
                 write(&self.config().join("settings.json"), &settings)?;
                 self.queue.set_limit(settings.resource);
+                if !settings.keep_unsaved {
+                    self.recovery.end();
+                }
                 if !settings.keep_recents {
                     let _ = fs::remove_file(self.recents_file());
                 }
@@ -1273,6 +1359,7 @@ impl Broker {
         self.queue.close();
         self.viewer.end();
         self.thumbs.end();
+        self.recovery.end();
         let _ = fs::remove_dir_all(&self.scratch);
     }
 }

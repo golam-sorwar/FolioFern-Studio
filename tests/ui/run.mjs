@@ -159,7 +159,10 @@ const flows = {
     assert.ok(after.y > before.y + 10, 'the text below makes room');
     await now.click();
     await typing.press('Control+Home');
-    assert.equal(await panel.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed'), 'true');
+    await until(
+      async () => (await panel.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed')) === 'true',
+      'the bar shows that the text is bold',
+    );
     await typing.press('Escape');
     await typing.waitFor({ state: 'detached' });
     await shot('edit-done');
@@ -191,6 +194,60 @@ const flows = {
     for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
     const said = execFileSync('pdftotext', ['-layout', join(out, 'edited.pdf'), '-']).toString();
     assert.match(said.replace(/\s+/g, ' '), /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/);
+  },
+
+  /** Changes laid over the original, and still there after the application was killed. */
+  async recovery({ page, answer, shot, crash }) {
+    const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    const compare = page.getByRole('button', { name: 'Compare with the original' });
+    assert.ok(await compare.isDisabled(), 'nothing to compare yet');
+    await mode('Edit original');
+    await page.getByRole('button', { name: /^Text: Annual report/ }).click();
+    await page.keyboard.press('Delete');
+    await page.getByRole('button', { name: /^Text: Annual report/ }).waitFor({ state: 'detached' });
+    await mode('Read');
+    await compare.click();
+    const divider = page.getByRole('slider', { name: 'Original and edited' }).first();
+    await page.locator('.was canvas').first().waitFor();
+    await divider.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await divider.getAttribute('aria-valuenow'), '52');
+    await page.waitForTimeout(400);
+    await shot('compare');
+    // The two sides show the page before and after: the deleted line is there on one side only.
+    const dark = (before) =>
+      page.evaluate((b) => {
+        const first = document.querySelector('.pages .page');
+        let n = 0;
+        for (const c of first.querySelectorAll('canvas')) {
+          if (!!c.closest('.was') !== b) continue;
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          for (let i = 0; i < d.length; i += 4) if (d[i] < 160 && d[i + 1] < 160) n++;
+        }
+        return n;
+      }, before);
+    await until(async () => (await dark(true)) > (await dark(false)) + 50, 'the original has more on it');
+    await page.keyboard.press('Escape');
+    await divider.waitFor({ state: 'detached' });
+
+    await crash();
+    await page.getByRole('heading', { name: 'Changes that weren’t saved' }).waitFor();
+    await shot('recovery');
+    await page.getByRole('button', { name: 'Open survey.pdf with its changes' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.getByText('Unsaved changes', { exact: true }).waitFor();
+    await mode('Edit original');
+    await page.getByRole('button', { name: /^Text: Valley Survey/ }).waitFor();
+    assert.equal(await page.getByRole('button', { name: /^Text: Annual report/ }).count(), 0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: /^Text: Annual report/ }).waitFor();
+    // With everything undone nothing is kept.
+    await crash();
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByRole('heading', { name: 'Changes that weren’t saved' }).count(), 0);
   },
 
   async objects({ page, answer, shot, out }) {

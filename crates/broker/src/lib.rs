@@ -2,12 +2,14 @@
 //! The interface sends `Command`s holding opaque handles and never sees a path.
 mod command;
 mod files;
+mod recovery;
 mod settings;
 mod store;
 mod watch;
 
 pub use command::{Command, Event, Reply, Saved};
 pub use files::natural;
+pub use recovery::Unsaved;
 pub use settings::{SavedRecipe, Settings, WatchRule};
 pub use store::Broker;
 

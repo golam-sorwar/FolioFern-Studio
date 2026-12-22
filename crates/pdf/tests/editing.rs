@@ -311,9 +311,17 @@ fn alignment_width_and_spacing() {
 
 #[test]
 fn missing_characters_are_never_dropped() {
+    // This very font comes with the application, so nothing is replaced and nothing has to be approved.
     let mut d = made("browser");
     let b = block(&d, "Second paragraph");
-    let text = b.text.replace("rainfall", "ŽÆ§ rainfall");
+    write(&mut d, &b, &b.text.replace("rainfall", "ŽÆ§ rainfall"), &PLAIN).unwrap();
+    let n = block(&d, "Second paragraph");
+    assert!(n.text.contains("ŽÆ§ rainfall") && n.spans.iter().all(|s| s.font.contains("LiberationSerif")));
+
+    // This one does not.
+    let mut d = made("typeset");
+    let b = block(&d, "Second point");
+    let text = b.text.replacen("Second point", "ŽÆ§ Second point", 1);
     let was = d.save().unwrap();
     assert!(matches!(
         write(&mut d, &b, &text, &PLAIN),
@@ -330,10 +338,10 @@ fn missing_characters_are_never_dropped() {
         },
     )
     .unwrap();
-    assert!(plain(&mut d).contains("ŽÆ§ rainfall"));
+    assert!(plain(&mut d).contains("ŽÆ§"));
     // Not in any included font: refused rather than shown as empty boxes.
-    let b = block(&d, "Second paragraph");
-    let t = b.text.replace("rainfall", "\u{13000}");
+    let b = block(&d, "ŽÆ§");
+    let t = b.text.replace("ŽÆ§", "\u{13000}");
     assert!(write(
         &mut d,
         &b,

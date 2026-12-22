@@ -166,6 +166,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   /** Things kept together or held still, for as long as the document is open. */
   const groups = shallowReactive(new Map<number, Known[][]>()),
     locks = shallowReactive(new Map<number, Known[]>()),
+    /** Where the divider between the original and the edited page stands, from 0 to 1, while they are compared. */
+    comparing = ref<number | null>(null),
     guides = reactive(new Map<number, { x: number[]; y: number[] }>()),
     /** The part of a picture that will stay visible. */
     cropping = ref<{ page: number; item: ObjectRef; area: Area; round: boolean } | null>(null);
@@ -223,6 +225,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     selection.value = picked.value = draft.value = things.value = cropping.value = null;
     hits.value = [];
     hit.value = -1;
+    if (!s.samePages || !s.undo) comparing.value = null;
     if (reset) {
       groups.clear();
       locks.clear();
@@ -474,6 +477,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     groups,
     locks,
     guides,
+    comparing,
     cropping,
     crop,
     isLocked,

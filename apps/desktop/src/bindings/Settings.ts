@@ -9,7 +9,11 @@ export type Settings = { theme: Theme, motion: Motion, language: string, units: 
 /**
  * Off by default: a list of opened files is private information.
  */
-keepRecents: boolean, favourites: Array<string>, 
+keepRecents: boolean, 
+/**
+ * Keeps the list of unsaved edits until a document is saved or closed, so a crash loses nothing.
+ */
+keepUnsaved: boolean, favourites: Array<string>, 
 /**
  * Name written on new comments.
  */

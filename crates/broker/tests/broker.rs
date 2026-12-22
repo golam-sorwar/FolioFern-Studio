@@ -47,12 +47,21 @@ struct App {
     events: mpsc::Receiver<Event>,
 }
 
-fn app() -> App {
-    let dir = tempfile::tempdir().unwrap();
+fn start(shell: Arc<Fake>, dir: &Path) -> Arc<Broker> {
     let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/debug")
         .join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
     assert!(worker.is_file(), "build ff-worker first");
+    let places = Places {
+        worker,
+        config: dir.join("config"),
+        cache: dir.join("cache"),
+        version: "test".into(),
+    };
+    Broker::new(shell, places).unwrap()
+}
+fn app() -> App {
+    let dir = tempfile::tempdir().unwrap();
     let (tx, events) = mpsc::channel();
     let shell = Arc::new(Fake {
         events: Mutex::new(Some(tx)),
@@ -61,16 +70,7 @@ fn app() -> App {
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
     *shell.folder.lock().unwrap() = Some(out);
-    let b = Broker::new(
-        shell.clone(),
-        Places {
-            worker,
-            config: dir.path().join("config"),
-            cache: dir.path().join("cache"),
-            version: "test".into(),
-        },
-    )
-    .unwrap();
+    let b = start(shell.clone(), dir.path());
     App { b, shell, dir, events }
 }
 impl App {
@@ -900,4 +900,73 @@ fn form_data_and_copies() {
         let t = std::fs::read_to_string(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
         assert!(t.contains("Ñandú") && !t.to_lowercase().contains("foliofern"), "{t}");
     }
+}
+
+/// Edits outlive a run that ended without closing, and nothing is left behind otherwise.
+#[test]
+fn unsaved_changes_survive_a_crash() {
+    let mut a = app();
+    let f = a.file("report.pdf", &document(3));
+    let id = a.call(json!({"do":"open","handle":f["handle"]})).unwrap()["session"].clone();
+    let kept = a.path("cache/unsaved");
+    a.call(json!({"do":"edit","session":id,"op":{"op":"rotate-pages","pages":"1","degrees":90}}))
+        .unwrap();
+    assert!(kept.exists());
+    let u = a.call(json!({"do":"undo","session":id})).unwrap();
+    assert!(
+        !kept.exists() && u["samePages"] == true,
+        "nothing unsaved, nothing kept"
+    );
+    assert_eq!(a.call(json!({"do":"redo","session":id})).unwrap()["samePages"], false);
+    // A pasted picture has no file of its own.
+    let pic = a.call(json!({"do":"pasteImage"})).unwrap()[0]["handle"].clone();
+    let add = json!({"op":"add-image","page":1,"area":{"x":20,"y":20,"w":60,"h":60},"input":1});
+    a.call(json!({"do":"edit","session":id,"op":add,"extras":[pic]}))
+        .unwrap();
+    assert_eq!(
+        a.call(json!({"do":"unsaved"})).unwrap(),
+        json!([]),
+        "this run is still at work"
+    );
+    let tile = |a: &App, id: &Value, before: bool| {
+        a.raw(json!({"do":"tile","session":id,"page":1,"scale":1.0,"x":0,"y":0,"w":200,"h":200,"before":before}))
+    };
+    let looks = tile(&a, &id, false);
+    assert!(looks != tile(&a, &id, true), "the page as it was opened");
+
+    // What a crash leaves: the notes, but no working folder.
+    let restart = |a: &mut App| {
+        let left = a.path("left");
+        std::fs::rename(&kept, &left).unwrap();
+        a.b.close();
+        std::fs::rename(&left, &kept).unwrap();
+        a.b = start(a.shell.clone(), a.dir.path());
+    };
+    restart(&mut a);
+    let l = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(
+        (l[0]["name"].as_str(), l[0]["changes"].as_u64()),
+        (Some("report.pdf"), Some(2))
+    );
+    let r = a.call(json!({"do":"recover","id":l[0]["id"]})).unwrap();
+    let s = &r["session"];
+    assert_eq!(
+        (s["dirty"].as_bool(), s["undo"].as_str()),
+        (Some(true), Some("add-image"))
+    );
+    assert!(tile(&a, &s["session"], false) == looks);
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap(), json!([]));
+
+    // A file that changed meanwhile cannot take the old edits; the note stays until it is dismissed.
+    restart(&mut a);
+    std::fs::write(a.path("report.pdf"), document(2)).unwrap();
+    let l = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(
+        a.call(json!({"do":"recover","id":l[0]["id"]})),
+        Err(FfError::InputChanged)
+    );
+    a.call(json!({"do":"forgetUnsaved","id":l[0]["id"]})).unwrap();
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap(), json!([]));
+    a.b.close();
+    assert!(!kept.exists());
 }
