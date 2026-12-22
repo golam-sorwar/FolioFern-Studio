@@ -37,17 +37,15 @@ pub fn office() -> Option<PathBuf> {
         ],
     )
 }
+const SYSTEM: [&str; 4] = [
+    "/usr/bin/tesseract",
+    "/opt/homebrew/bin/tesseract",
+    "/usr/local/bin/tesseract",
+    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+];
 pub fn tesseract() -> Option<PathBuf> {
-    pick(
-        // Installers put their own small build beside the application. See scripts/tesseract.mjs.
-        &["folio-tesseract", "folio-tesseract.exe"],
-        &[
-            "/usr/bin/tesseract",
-            "/opt/homebrew/bin/tesseract",
-            "/usr/local/bin/tesseract",
-            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-        ],
-    )
+    // Installers put their own small build beside the application. See scripts/tesseract.mjs.
+    pick(&["folio-tesseract", "folio-tesseract.exe"], &SYSTEM)
 }
 /// Writes a picture for the recognition engine in the one format every build of it reads.
 pub fn page(img: &image::GrayImage, dir: &Path) -> Result<PathBuf> {
@@ -57,14 +55,14 @@ pub fn page(img: &image::GrayImage, dir: &Path) -> Result<PathBuf> {
     Ok(f)
 }
 /// First line of an engine's answer that satisfies a test; it may use either output.
-fn line(arg: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let o = Command::new(tesseract()?).arg(arg).stdin(Stdio::null()).output().ok()?;
+fn line(exe: &Path, arg: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let o = Command::new(exe).arg(arg).stdin(Stdio::null()).output().ok()?;
     let all = [o.stdout, o.stderr].concat();
     let r = String::from_utf8_lossy(&all).lines().find_map(f);
     r
 }
 pub fn tesseract_version() -> Option<String> {
-    line("--version", |l| {
+    line(&tesseract()?, "--version", |l| {
         l.strip_prefix("tesseract ")
             .map(|v| v.trim().trim_start_matches('v').to_owned())
     })
@@ -72,8 +70,13 @@ pub fn tesseract_version() -> Option<String> {
 /// Folders with the models of the installer and of the system's recognition engine.
 pub fn tessdata() -> Vec<PathBuf> {
     let own = beside(&["tessdata"]).into_iter().find(|d| d.is_dir());
-    let told = line("--list-langs", |l| l.split('"').nth(1).map(str::to_owned)).map(PathBuf::from);
-    let near = tesseract().and_then(|t| t.parent().map(|d| d.join("tessdata")));
+    // Only the system's engine knows where the system keeps its models.
+    let other = pick(&[], &SYSTEM);
+    let told = other
+        .as_deref()
+        .and_then(|t| line(t, "--list-langs", |l| l.split('"').nth(1).map(str::to_owned)))
+        .map(PathBuf::from);
+    let near = other.as_deref().and_then(|t| t.parent().map(|d| d.join("tessdata")));
     let usual = [
         "/usr/share/tesseract-ocr/5/tessdata",
         "/usr/share/tesseract-ocr/4.00/tessdata",

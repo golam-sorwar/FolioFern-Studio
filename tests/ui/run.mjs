@@ -984,6 +984,15 @@ const flows = {
       .getByText(/none uncertain/)
       .waitFor();
     assert.ok(await view().getByRole('button', { name: 'Margareta' }).count(), 'the worn word was never offered');
+    // A word the engine never saw is drawn on the page and lands on its line.
+    await view().getByRole('button', { name: 'Add a missed word' }).click();
+    const by = await view().getByRole('button', { name: 'Margareta' }).boundingBox();
+    await page.mouse.move(by.x + by.width + 6, by.y);
+    await page.mouse.down();
+    await page.mouse.move(by.x + by.width + 60, by.y + by.height, { steps: 3 });
+    await page.mouse.up();
+    await word.fill('overlooked');
+    await word.press('Enter');
     await view().getByRole('button', { name: 'Next page' }).click();
     await view().getByText('Page 2 of 2').waitFor();
     await view().getByRole('button', { name: 'Delivery', exact: true }).waitFor({ timeout: 60000 });
@@ -996,6 +1005,7 @@ const flows = {
     await press('Create searchable PDF');
     const text = execFileSync('pdftotext', [await saveAs('checked.pdf'), '-']).toString();
     assert.equal(text.match(/Margareta/g)?.length, 1);
+    assert.match(text, /Margareta overlooked/);
     assert.equal(text.match(/receipt-two/g)?.length, 1);
     assert.equal(text.match(/Delivery/g)?.length, 2);
   },

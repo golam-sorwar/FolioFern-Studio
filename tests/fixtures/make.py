@@ -28,7 +28,7 @@ scan = Image.new('L', (1654, 2339), 244); d = ImageDraw.Draw(scan); d.text((160,
 for i, t in enumerate(['Received from: Harbour Supplies', 'Order number: 48213', 'Twelve boxes of paper, size A4', 'Four boxes of envelopes', 'Total due: 186.40 euro', 'Checked and signed at the front desk']): d.text((160, 330 + i * 80), t, 40, font(40))
 Image.fromarray(np.clip(np.asarray(scan.rotate(.4, fillcolor=244)) + rng.normal(0, 5, (2339, 1654)), 0, 255).astype(np.uint8)).save(out / 'receipt.png', dpi=(200, 200))
 # Two scanned pages: one with a word that is hard to read, one lying on its side.
-worn = scan.copy(); d = ImageDraw.Draw(worn); d.text((160, 1500), 'Checked by Marguerite Oakes', 30, font(46)); worn.paste(worn.crop((380, 1490, 700, 1570)).filter(ImageFilter.GaussianBlur(7)), (380, 1490))
+worn = scan.copy(); d = ImageDraw.Draw(worn); d.text((160, 1500), 'Checked by Marguerite Oakes', 30, font(46)); worn.paste(worn.crop((380, 1490, 700, 1570)).filter(ImageFilter.GaussianBlur(4)), (380, 1490))
 worn.save(out / 'scans.pdf', save_all=True, append_images=[scan.rotate(90, expand=True)], resolution=200)
 # The receipt photographed at an angle on a table, with a shadow, and a three-page fax.
 size, corners = (1500, 2000), [(250, 190), (1240, 280), (1370, 1830), (130, 1740)]

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Recognises one page at a time and lets every uncertain word be corrected before it is saved. */
 import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import type { Area } from '@/bindings/Area';
 import type { OcrPage } from '@/bindings/OcrPage';
 import type { OcrProfile } from '@/bindings/OcrProfile';
 import type { OpenedFile } from '@/bindings/OpenedFile';
@@ -15,7 +16,7 @@ import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
 import { plural } from '@/lib/format';
 import { isReady, languageName, profiles } from '@/lib/languages';
-import { checked, nextUnsure, settle, unsure } from '@/lib/review';
+import { addWord, checked, nextUnsure, settle, unsure } from '@/lib/review';
 import { dropJob, ended, finished, jobs, notify, rememberLanguages, report, settings, track, unsaved } from '@/lib/store';
 import { forget, tile } from '@/lib/tiles';
 const props = defineProps<{ id: string; files: OpenedFile[] }>();
@@ -31,6 +32,8 @@ const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   word = ref(-1),
   text = ref(''),
   busy = ref(''),
+  adding = ref(false),
+  drawn = ref<Area | null>(null),
   job = ref(''),
   pane = ref<HTMLElement | null>(null),
   crop = useTemplateRef<HTMLCanvasElement>('crop'),
@@ -89,6 +92,7 @@ async function go(n: number, again = false) {
   }
   const mine = ++turn;
   word.value = -1;
+  adding.value = false;
   if (!read.has(n)) {
     const c = choice.value;
     busy.value = `Reading page ${n + 1}`;
@@ -130,6 +134,31 @@ function accept() {
   read.set(page.value, settle(p, word.value, text.value));
   corrected.add(page.value);
   step(1);
+}
+let from: { x: number; y: number } | null = null;
+const place = (e: PointerEvent) => {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  return { x: (e.clientX - r.left) / zoom.value, y: (e.clientY - r.top) / zoom.value };
+};
+function draw(e: PointerEvent) {
+  const p = place(e);
+  if (e.type === 'pointerdown') {
+    from = p;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  if (from)
+    drawn.value = { x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) };
+}
+const giveUp = () => (from = drawn.value = null);
+function drawnNow() {
+  const a = drawn.value,
+    p = now.value;
+  giveUp();
+  if (!a || !p || a.w < 2 || a.h < 2) return;
+  adding.value = false;
+  const added = addWord(p, a);
+  read.set(page.value, added.page);
+  select(added.at);
 }
 /** The word as it stands on the page, turned upright and enlarged. */
 watch([current, crop], async ([w]) => {
@@ -299,7 +328,26 @@ onUnmounted(() => {
             height: `${w.area.h * zoom + 2}px`,
           }"
           @click="select(i)"
-      /></TileSurface>
+        />
+        <div
+          v-if="adding"
+          class="draw"
+          @pointerdown.prevent="draw"
+          @pointermove="draw"
+          @pointerup="drawnNow"
+          @pointercancel="giveUp"
+        >
+          <span
+            v-if="drawn"
+            :style="{
+              left: `${drawn.x * zoom}px`,
+              top: `${drawn.y * zoom}px`,
+              width: `${drawn.w * zoom}px`,
+              height: `${drawn.h * zoom}px`,
+            }"
+          />
+        </div>
+      </TileSurface>
     </div>
     <aside class="inspector scroll" aria-label="Words">
       <ResultPanel v-if="job" :job="job" @again="back" />
@@ -352,6 +400,9 @@ onUnmounted(() => {
           <p class="hint">Enter confirms. Shift and Enter goes back. Click any word on the page to change it.</p>
         </form>
         <p v-else-if="now?.words.length" class="hint">Click any word on the page to change it.</p>
+        <button v-if="now" type="button" class="btn quiet" :aria-pressed="adding" @click="adding = !adding">
+          {{ adding ? 'Drag over the missed word…' : 'Add a missed word' }}
+        </button>
         <details>
           <summary>This page is different</summary>
           <div class="stack">
@@ -438,6 +489,17 @@ header {
 .word.on {
   outline: 2px solid #1a7fd4;
   outline-offset: 1px;
+}
+.draw {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.draw span {
+  position: absolute;
+  outline: 2px solid #1a7fd4;
+  background: rgb(26 127 212 / 0.16);
 }
 .crop {
   max-width: 100%;

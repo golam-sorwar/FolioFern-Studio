@@ -502,3 +502,14 @@ fn a_folder_is_added_as_a_whole_and_bad_files_do_not_stop_the_good_ones() {
     assert!(l.models.iter().any(|m| m.id == "one") && !l.engine.is_empty());
     assert!(models::add(&root, &[t.path().join("nothing")], &|_, _| {}).is_err());
 }
+
+/// The installer's own English must not hide the languages of the system's engine.
+#[test]
+fn the_folders_of_the_system_are_found_beside_the_bundled_engine() {
+    let near = Path::new("/usr/share/tesseract-ocr/5/tessdata");
+    if near.is_dir() {
+        assert!(engines::tessdata()
+            .iter()
+            .any(|d| d.canonicalize().unwrap() == near.canonicalize().unwrap()));
+    }
+}
