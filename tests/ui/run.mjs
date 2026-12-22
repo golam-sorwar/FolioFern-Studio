@@ -651,7 +651,7 @@ const flows = {
   },
 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
-  async access({ page, shot }) {
+  async access({ page, shot, tool, view }) {
     await page.setViewportSize({ width: 1024, height: 640 });
     for (const name of ['Home', 'All tools', 'Batch', 'Settings']) {
       await page.getByRole('button', { name, exact: true }).first().click();
@@ -676,6 +676,21 @@ const flows = {
       assert.deepEqual(nameless, [], `${name} has controls without a name`);
       await shot(`small-${name.replace(' ', '-').toLowerCase()}`);
     }
+    // 200% zoom of this window: settings move below the work, and everything can be scrolled to.
+    await page.setViewportSize({ width: 512, height: 320 });
+    for (const name of ['Batch', 'Prepare for upload', 'Compress PDF', 'Compress image', 'Check document']) {
+      if (name === 'Batch') await page.getByRole('button', { name, exact: true }).click();
+      else await tool(name);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wide <= 0, `${name} is ${wide}px too wide at 200%`);
+      const add = view().getByRole('button', { name: /^Choose (files|a file)$/ });
+      await add.scrollIntoViewIfNeeded();
+      const [b, box] = [await add.boundingBox(), await view().locator('.files.empty').boundingBox()];
+      assert.ok(b.y >= box.y && b.y + b.height <= box.y + box.height, `${name} cuts its file area off`);
+      assert.ok(b.x >= 0 && b.x + b.width <= 512 && b.y >= 0 && b.y + b.height <= 320, `${name} can’t be scrolled to`);
+      await shot(`zoom-${name.split(' ').join('-').toLowerCase()}`);
+    }
+    await page.setViewportSize({ width: 1024, height: 640 });
     await page.getByRole('button', { name: 'Home', exact: true }).click();
     const reached = new Set();
     for (let i = 0; i < 40; i++) {

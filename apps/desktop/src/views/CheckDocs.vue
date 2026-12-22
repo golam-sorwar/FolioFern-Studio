@@ -265,7 +265,7 @@ header {
   flex: none;
 }
 .check > :deep(.files.empty) {
-  flex: 1;
+  flex: 1 0 auto;
 }
 .card {
   padding: 20px;

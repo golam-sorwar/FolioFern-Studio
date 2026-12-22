@@ -167,7 +167,7 @@ useShortcuts({
 });
 </script>
 <template>
-  <div class="compress">
+  <div class="compress split">
     <div v-if="!file" class="start">
       <header>
         <h1>Compress image</h1>

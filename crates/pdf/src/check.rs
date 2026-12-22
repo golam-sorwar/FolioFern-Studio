@@ -38,7 +38,7 @@ pub fn pages(doc: &Doc) -> Vec<PageNote> {
                 (p.width as f64 * 72.0 / w.max(1e-6)).min(p.height as f64 * 72.0 / h.max(1e-6))
             })
             .fold(f64::MAX, f64::min);
-        let covered = c.pictures.iter().map(|p| side(p)).any(|(w, h)| w * h > area * 0.5);
+        let covered = c.pictures.iter().map(side).any(|(w, h)| w * h > area * 0.5);
         let kind = match (letters > 0, !c.pictures.is_empty()) {
             (true, true) if covered && glyphs().all(|(_, s)| s.mode == 3) => PageKind::SearchableScan,
             (true, _) => PageKind::Text,

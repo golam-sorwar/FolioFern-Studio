@@ -105,7 +105,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div class="tool">
+  <div class="tool split">
     <div class="work">
       <header>
         <h1>{{ tool.name }}</h1>

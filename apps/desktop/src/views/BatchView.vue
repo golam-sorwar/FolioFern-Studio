@@ -374,7 +374,7 @@ watch(
 );
 </script>
 <template>
-  <div class="batch">
+  <div class="batch split">
     <div class="work">
       <header class="row">
         <div class="grow">

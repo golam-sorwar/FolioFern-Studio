@@ -257,7 +257,7 @@ function cropped(a: Area | null) {
 }
 </script>
 <template>
-  <div class="prepare">
+  <div class="prepare split">
     <div class="work">
       <header>
         <h1>Prepare for upload</h1>

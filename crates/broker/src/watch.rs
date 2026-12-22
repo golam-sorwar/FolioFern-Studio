@@ -126,3 +126,16 @@ pub fn run(b: Weak<Broker>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rules_saved_before_folders_inside_were_offered_still_load() {
+        let r: Stored = serde_json::from_str(
+            r#"{"id":"1","name":"Scans","recipe":"Small","enabled":true,"source":"/in","target":"/out"}"#,
+        )
+        .unwrap();
+        assert!(r.enabled && !r.recursive);
+    }
+}

@@ -1013,7 +1013,7 @@ fn a_phone_photo_becomes_a_picture_that_meets_every_requirement() {
         let (u, v) = (x as f32 / 1600.0, y as f32 / 1200.0);
         let head = ((u - 0.38) / 0.17).powi(2) + ((v - 0.5) / 0.16).powi(2) < 1.0;
         let body = u > 0.56 && (v - 0.5).abs() < 0.32;
-        let n = (x * 7 ^ y * 13) as u8 & 7;
+        let n = ((x * 7) ^ (y * 13)) as u8 & 7;
         image::Rgb(match (head, body) {
             (true, _) => [214 + n, 170 + n, 140 + n],
             (_, true) => [30 + n, 40 + n, 90 + n],
