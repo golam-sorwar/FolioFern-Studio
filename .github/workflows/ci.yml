@@ -57,8 +57,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265 nasm qpdf poppler-utils openssl \
-            tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben libreoffice
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265 libheif-plugin-libde265 libheif-plugin-aomdec nasm qpdf poppler-utils openssl \
+            tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben tesseract-ocr-eng tesseract-ocr-osd \
+            libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw fonts-liberation
       - name: macOS libraries and checkers
         if: runner.os == 'macOS'
         run: |
