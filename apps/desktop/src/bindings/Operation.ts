@@ -31,6 +31,7 @@ import type { Secret } from "./Secret";
 import type { ShapeKind } from "./ShapeKind";
 import type { SplitBy } from "./SplitBy";
 import type { TextAlign } from "./TextAlign";
+import type { TextFit } from "./TextFit";
 import type { TextStyle } from "./TextStyle";
 
 export type Operation = { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "resize", width?: number, height?: number, percent?: number, 
@@ -85,7 +86,7 @@ allowSubstitute?: boolean,
 /**
  * Move what follows in the same column when the paragraph grows.
  */
-push?: boolean, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
+push?: boolean, fit?: TextFit, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
 /**
  * New box for everything together, before turning.
  */

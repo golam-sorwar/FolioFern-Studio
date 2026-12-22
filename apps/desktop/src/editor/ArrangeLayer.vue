@@ -7,7 +7,7 @@ import AreaBox from '@/components/AreaBox.vue';
 import { editorKey } from '@/lib/editor';
 import { inside, isSame, SHOWN_SHAPES, things, union } from '@/lib/objects';
 const props = defineProps<{ page: number; zoom: number; width: number; height: number }>();
-const emit = defineEmits<{ write: [number] }>();
+const emit = defineEmits<{ write: [number, MouseEvent] }>();
 const ed = inject(editorKey)!;
 const all = computed(() => {
   const c = ed.contents.get(props.page);
@@ -149,7 +149,7 @@ const only = computed(() => (mine.value.length === 1 && mine.value[0]!.kind === 
       @pointerdown="press($event, o)"
       @keydown.enter.prevent="pick(o, $event.shiftKey)"
       @keydown.space.prevent="pick(o, $event.shiftKey)"
-      @dblclick="o.kind === 'text' && emit('write', o.index)"
+      @dblclick="o.kind === 'text' && emit('write', o.index, $event)"
     />
     <AreaBox
       v-if="from"
@@ -163,7 +163,7 @@ const only = computed(() => (mine.value.length === 1 && mine.value[0]!.kind === 
       :label="mine.length > 1 ? `${mine.length} selected items` : name(mine[0]!)"
       @change="change"
       @done="live && done()"
-      @dblclick="only && emit('write', only.index)"
+      @dblclick="only && emit('write', only.index, $event)"
     />
     <i v-if="lasso" class="lasso" :style="at(lasso)" />
   </div>

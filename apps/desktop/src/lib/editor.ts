@@ -1,9 +1,10 @@
 /** State and actions of one open PDF, shared by the page views, rail and inspector. */
-import { computed, reactive, ref, shallowReactive, shallowRef, watch, type InjectionKey } from 'vue';
+import { computed, reactive, ref, shallowReactive, shallowRef, watch, type ComputedRef, type InjectionKey } from 'vue';
 import type { AnnotKind } from '@/bindings/AnnotKind';
 import type { Area } from '@/bindings/Area';
 import type { FfError } from '@/bindings/FfError';
 import type { FieldKind } from '@/bindings/FieldKind';
+import type { MissingFont } from '@/bindings/MissingFont';
 import type { ObjectRef } from '@/bindings/ObjectRef';
 import type { Operation } from '@/bindings/Operation';
 import type { PageContent } from '@/bindings/PageContent';
@@ -14,6 +15,7 @@ import type { SearchHit } from '@/bindings/SearchHit';
 import type { ShapeKind } from '@/bindings/ShapeKind';
 import type { TextAlign } from '@/bindings/TextAlign';
 import type { TextBlock } from '@/bindings/TextBlock';
+import type { TextFit } from '@/bindings/TextFit';
 import type { Word } from '@/bindings/Word';
 import { asError, call } from './bridge';
 import { explain, note, stem } from './format';
@@ -30,12 +32,34 @@ export type Target = { page: number; type: 'run' | 'annotation'; index: number }
 /** The paragraph being typed in, for the panel beside the page. */
 export interface TextControl {
   block: TextBlock;
-  state: { look: Required<Look>; align: TextAlign; leading: number; dirty: boolean };
+  state: {
+    look: Required<Look>;
+    align: TextAlign;
+    leading: number;
+    fit: TextFit;
+    dirty: boolean;
+    /** Fonts that lack characters of the new text, with what is shown instead. */
+    missing: MissingFont[];
+    problem: string;
+    undo: boolean;
+    redo: boolean;
+    selected: number;
+  };
+  /** Missing fonts whose replacement nobody has agreed to yet. */
+  waiting: ComputedRef<MissingFont[]>;
   set(change: Look): void;
-  shape(change: { align?: TextAlign; leading?: number }): void;
+  shape(change: { align?: TextAlign; leading?: number; fit?: TextFit }): void;
   apply(): Promise<boolean>;
   cancel(): void;
+  undo(): void;
+  redo(): void;
+  /** Agrees to the font shown instead of a missing one, or names another. */
+  approve(font: string, use?: string): void;
+  /** Picks up the look of the selection for the next text that is chosen. */
+  paint(): void;
 }
+/** Text copied from a paragraph together with its looks. */
+export const clip = shallowRef<{ text: string; parts: { text: string; look: Look }[] } | null>(null);
 export type Arrange = Omit<Extract<Operation, { op: 'change-objects' }>, 'op' | 'page' | 'items'>;
 export interface Selection {
   page: number;
@@ -121,7 +145,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     addTool = ref<AddTool>('text'),
     noteTool = ref<NoteTool>('highlight'),
     formTool = ref<'fill' | FieldKind>('fill'),
-    editTool = ref<EditTool>('text');
+    editTool = ref<EditTool>('arrange');
   const style = reactive({
     colour: '#1b4f8f',
     size: 12,
@@ -131,12 +155,15 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     opacity: 1,
     text: '',
     mark: pale,
-    substitute: true,
-    push: true,
+    substitute: false,
+    push: false,
     ratio: true,
     fit: false,
     everywhere: false,
   });
+  /** Fonts whose replacement was agreed to in this document. */
+  const approved = reactive(new Set<string>()),
+    painter = shallowRef<Look | null>(null);
   const contents = shallowReactive(new Map<number, PageContent>()),
     loading = new Map<number, Promise<PageContent | null>>();
   const current = ref(0),
@@ -332,6 +359,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     selection.value = picked.value = draft.value = things.value = failure.value = null;
   });
   watch(editTool, () => {
+    painter.value = null;
     picked.value = things.value = failure.value = null;
   });
   watch([addTool, noteTool, formTool], () => {
@@ -358,6 +386,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     editTool,
     things,
     text,
+    approved,
+    painter,
     arrange,
     removeThings,
     style,

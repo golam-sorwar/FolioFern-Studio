@@ -1,10 +1,13 @@
 <script setup lang="ts">
 /** One page or picture drawn from tiles that cover only what is visible. */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import type { Area } from '@/bindings/Area';
 import { TILE, tile } from '@/lib/tiles';
 const props = defineProps<{
   session: string;
   version: number;
+  /** A paragraph being typed: a number for its state, and the part of the page that may differ. */
+  draft?: { n: number; area: Area } | null;
   page: number;
   width: number;
   height: number;
@@ -12,6 +15,7 @@ const props = defineProps<{
   root?: HTMLElement | null;
   label: string;
 }>();
+const emit = defineEmits<{ painted: [number] }>();
 const box = useTemplateRef<HTMLElement>('box'),
   layer = useTemplateRef<HTMLElement>('layer');
 const failed = ref(false),
@@ -39,7 +43,12 @@ async function refresh() {
     x1 = Math.min(Math.ceil(W / TILE), Math.ceil(((v.right - r.left + pad) * k) / TILE));
   const y0 = Math.max(0, Math.floor(((v.top - r.top - pad) * k) / TILE)),
     y1 = Math.min(Math.ceil(H / TILE), Math.ceil(((v.bottom - r.top + pad) * k) / TILE));
-  const stamp = `${props.session}/${props.version}/${props.page}/${s.toFixed(4)}`;
+  const draft = props.draft?.n ?? 0,
+    stamp = `${props.session}/${props.version}/${props.page}/${s.toFixed(4)}`,
+    a = props.draft?.area,
+    // Tiles that the typing does not reach stay as they are.
+    settled = (x: number, y: number, w: number, h: number) =>
+      !a || a.x * s >= x + w + 2 || (a.x + a.w) * s <= x - 2 || a.y * s >= y + h + 2 || (a.y + a.h) * s <= y - 2;
   const jobs: Promise<void>[] = [];
   const keep = new Set<string>();
   for (let ty = y0; ty < y1; ty++)
@@ -48,13 +57,14 @@ async function refresh() {
         y = ty * TILE,
         w = Math.min(TILE, W - x),
         h = Math.min(TILE, H - y),
-        id = `${stamp}/${tx}/${ty}`;
+        same = settled(x, y, w, h),
+        id = `${stamp}/${tx}/${ty}/${same ? 0 : draft}`;
       if (w <= 0 || h <= 0) continue;
       keep.add(id);
       if ([...host.children].some((c) => (c as HTMLElement).dataset.id === id)) continue;
       jobs.push(
         tile(
-          { session: props.session, version: props.version, page: props.page, scale: s, x, y, w, h },
+          { session: props.session, version: props.version, draft: same ? 0 : draft, page: props.page, scale: s, x, y, w, h },
           () => alive && mine === round,
         ).then((c) => {
           if (!c || !alive || mine !== round) return;
@@ -78,7 +88,9 @@ async function refresh() {
     if (alive && mine === round) failed.value = true;
   }
   // Old tiles stay underneath until their replacements have arrived.
-  if (alive && mine === round) for (const c of [...host.children]) if (!keep.has((c as HTMLElement).dataset.id ?? '')) c.remove();
+  if (!alive || mine !== round) return;
+  for (const c of [...host.children]) if (!keep.has((c as HTMLElement).dataset.id ?? '')) c.remove();
+  emit('painted', draft);
 }
 function copy(c: HTMLCanvasElement) {
   const n = document.createElement('canvas');
@@ -115,7 +127,7 @@ watch(
   },
 );
 watch(
-  () => [props.session, props.version, props.page],
+  () => [props.session, props.version, props.page, props.draft?.n],
   () => soon(0),
 );
 watch(

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** One page with whatever the current mode lets you select, type or draw on it. */
-import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { Area } from '@/bindings/Area';
 import type { FormField } from '@/bindings/FormField';
 import type { Point } from '@/bindings/Point';
@@ -169,8 +169,24 @@ const line = (pts: Point[], breaks: number[] = []) =>
   pts.map((p, i) => `${i === 0 || breaks.includes(i) ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('');
 
 // Paragraphs of the document
-const paragraph = ref<TextBlock | null>(null);
-async function open(b: TextBlock) {
+const paragraph = ref<TextBlock | null>(null),
+  /** Where the caret goes first; without a point the whole text is selected. */
+  aim = ref<Point | null>(null),
+  /** The page as it looks while a paragraph is typed. */
+  state = shallowRef<{ n: number; area: Area } | null>(null),
+  painted = ref(0);
+let home = ed.editTool.value;
+/** Typing that began with a double-click ends where it began. */
+function leave() {
+  if (!paragraph.value) return;
+  paragraph.value = null;
+  if (home === 'arrange' && ed.editTool.value === 'text') ed.editTool.value = home;
+}
+async function open(b: TextBlock, e?: MouseEvent) {
+  const layer = (e?.currentTarget as HTMLElement | null)?.closest('.layer')?.getBoundingClientRect();
+  // A key press has no place on the page.
+  const point =
+    layer && e!.detail ? { x: (e!.clientX - layer.left) / props.zoom, y: (e!.clientY - layer.top) / props.zoom } : null;
   const wanted = b.index;
   if (ed.pendingText.value) {
     if (!(await ed.pendingText.value())) return;
@@ -179,19 +195,19 @@ async function open(b: TextBlock) {
     if (!same) return;
     b = same;
   }
+  const from = ed.editTool.value;
   ed.editTool.value = 'text';
   await nextTick();
   ed.failure.value = null;
   ed.picked.value = null;
   if (b.blocked) notify('This text can’t be rewritten', `${b.blocked}. It can still be moved or deleted under Arrange.`, 'error');
-  else paragraph.value = b;
+  else {
+    aim.value = point;
+    home = from;
+    paragraph.value = b;
+  }
 }
-watch(
-  () => ed.tab.session.version,
-  () => {
-    paragraph.value = null;
-  },
-);
+watch(() => ed.tab.session.version, leave);
 
 // Single lines
 const typing = ref<{ run: TextRun; text: string } | null>(null),
@@ -256,12 +272,14 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
     class="page"
     :session="ed.id"
     :version="ed.tab.session.version"
+    :draft="state"
     :page="page"
     :width="size.width"
     :height="size.height"
     :zoom="zoom"
     :root="root"
     :label="`Page ${page + 1}`"
+    @painted="painted = $event"
   >
     <div class="layer" :class="[gesture, mode]" @pointerdown="down">
       <i v-for="(h, i) in found" :key="`h${i}`" class="hit" :class="{ on: h.on }" :style="at(h.area)" />
@@ -279,7 +297,13 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
           :zoom="zoom"
           :width="size.width"
           :height="size.height"
-          @write="open(content.blocks.find((b) => b.index === $event)!)"
+          @write="
+            (i, e) =>
+              open(
+                content!.blocks.find((b) => b.index === i)!,
+                e,
+              )
+          "
         />
         <template v-else-if="ed.editTool.value === 'text'">
           <button
@@ -291,7 +315,7 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
             :style="at(b.area)"
             :title="b.blocked && `This text can’t be rewritten: ${b.blocked}`"
             :aria-label="`Edit paragraph: ${b.text}`"
-            @click="open(b)"
+            @click="open(b, $event)"
           />
           <TextEditor
             v-if="paragraph"
@@ -299,8 +323,12 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
             :page="page"
             :block="paragraph"
             :zoom="zoom"
-            :max="size.width"
-            @close="paragraph = null"
+            :width="size.width"
+            :height="size.height"
+            :at="aim"
+            :painted="painted"
+            @drawn="state = $event"
+            @close="leave"
           />
         </template>
         <button

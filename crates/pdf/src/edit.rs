@@ -641,9 +641,10 @@ pub fn find_replace(
                 area: None,
                 substitute,
                 push: true,
+                fit: Default::default(),
             };
             match crate::reflow::edit_text(doc, &q) {
-                Ok(()) => r.done += n,
+                Ok(_) => r.done += n,
                 Err(FfError::UnsupportedFont { .. } | FfError::UnsupportedEdit { .. }) => {
                     r.skipped += n;
                 }

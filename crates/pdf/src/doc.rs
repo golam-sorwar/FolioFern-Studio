@@ -388,8 +388,87 @@ impl Doc {
         self.set_page_content(page, data)
     }
 
+    /// A document of its own holding one page and only what that page needs, with the same object numbers.
+    pub fn single(&self, page: usize) -> Result<Doc> {
+        let id = self.page(page)?;
+        let mut out = Doc::blank();
+        out.may_edit = self.may_edit;
+        let mut cat = self.catalog()?.clone();
+        for k in [
+            "Pages",
+            "Names",
+            "Dests",
+            "Outlines",
+            "StructTreeRoot",
+            "OpenAction",
+            "AA",
+            "Metadata",
+            "Threads",
+            "PageLabels",
+            "MarkInfo",
+        ] {
+            cat.remove(k.as_bytes());
+        }
+        // Fields on other pages would bring those pages along.
+        if let Some(mut f) = self.sub(&cat, "AcroForm").cloned() {
+            f.set("Fields", Object::Array(vec![]));
+            f.remove(b"XFA");
+            cat.set("AcroForm", f);
+        }
+        let mut todo = vec![id];
+        let refs = |o: &Object, todo: &mut Vec<ObjectId>| {
+            let mut v = vec![o];
+            while let Some(o) = v.pop() {
+                match o {
+                    Object::Reference(r) => todo.push(*r),
+                    Object::Array(a) => v.extend(a),
+                    Object::Dictionary(d) => v.extend(d.iter().filter(|e| e.0 != b"Parent").map(|e| e.1)),
+                    Object::Stream(s) => v.extend(s.dict.iter().map(|e| e.1)),
+                    _ => {}
+                }
+            }
+        };
+        refs(&Object::Dictionary(cat.clone()), &mut todo);
+        out.d.objects.clear();
+        out.d.max_id = self.d.max_id;
+        while let Some(r) = todo.pop() {
+            let Some(o) = self.d.objects.get(&r).filter(|_| !out.d.objects.contains_key(&r)) else {
+                continue;
+            };
+            let kind = o.as_dict().ok().and_then(|d| d.get(b"Type").ok()?.as_name().ok());
+            if r != id && matches!(kind, Some(b"Page" | b"Pages" | b"StructElem")) {
+                continue;
+            }
+            refs(o, &mut todo);
+            out.d.objects.insert(r, o.clone());
+        }
+        let root = out.d.add_object(Dictionary::new());
+        cat.set("Pages", root);
+        let cat = out.d.add_object(cat);
+        out.d.trailer.set("Root", cat);
+        out.set_pages(&[id])?;
+        Ok(out)
+    }
+    /// A working copy, for a change that may be thrown away.
+    pub fn copy(&self) -> Doc {
+        Doc {
+            d: self.d.clone(),
+            warnings: vec![],
+            may_edit: self.may_edit,
+            was_encrypted: self.was_encrypted,
+            recovered: self.recovered,
+        }
+    }
+
     /// Serialises a compact copy with unreachable objects and earlier revisions removed.
     pub fn save(&mut self) -> Result<Vec<u8>> {
+        self.write(6)
+    }
+    /// The same document with less effort spent on its size, for pictures of it.
+    pub fn save_quickly(&mut self) -> Result<Vec<u8>> {
+        self.write(1)
+    }
+    fn write(&mut self, level: u32) -> Result<Vec<u8>> {
         self.d.prune_objects();
         self.d.trailer.remove(b"Prev");
         self.d.trailer.remove(b"XRefStm");
@@ -404,7 +483,7 @@ impl Doc {
                 SaveOptions::builder()
                     .use_object_streams(true)
                     .use_xref_streams(true)
-                    .compression_level(6)
+                    .compression_level(level)
                     .build(),
             )
             .map_err(|_| FfError::damaged("the document could not be written"))?;

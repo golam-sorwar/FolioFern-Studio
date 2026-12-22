@@ -557,6 +557,25 @@ impl Walker<'_> {
                     let l = &mut Rc::make_mut(&mut s.at.look).lines;
                     l.retain(|o| o.operator != op.operator);
                     l.push(op.clone());
+                    // A font chosen this way has no name that new text could use.
+                    let font = op
+                        .operands
+                        .first()
+                        .and_then(|n| n.as_name().ok())
+                        .and_then(|n| {
+                            self.doc
+                                .sub(self.doc.sub(res, "ExtGState")?, std::str::from_utf8(n).ok()?)
+                        })
+                        .and_then(|g| self.doc.key(g, "Font")?.as_array().ok());
+                    if let Some(a) = font {
+                        if let (Some(Ok(d)), Some(z)) =
+                            (a.first().map(|o| self.doc.get(o).as_dict()), a.get(1).and_then(num))
+                        {
+                            let mut f = Font::load(self.doc, d);
+                            f.blocked = "its font is set in an unusual way".into();
+                            (s.font, s.size) = (Some((Rc::new(f), vec![])), z);
+                        }
+                    }
                 }
                 "gs" => {
                     let l = &mut Rc::make_mut(&mut s.at.look).states;

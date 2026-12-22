@@ -106,6 +106,9 @@ impl Fonts {
             None => (FACES[i].0, FACES[i].1, 0),
         }
     }
+    pub fn name(&self, i: usize) -> String {
+        self.face(i).0.to_owned()
+    }
     /// Makes an installed font available for [`Fonts::shape_in`].
     pub fn install(&mut self, f: Installed) -> usize {
         let i = self.extra.iter().position(|x| x.name == f.name).unwrap_or_else(|| {

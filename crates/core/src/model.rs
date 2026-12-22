@@ -108,6 +108,55 @@ pub struct TextSpan {
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
+    /// Extra distance between letters, in points.
+    pub spacing: f32,
+    /// Extra distance between words, in points.
+    pub words: f32,
+    /// Width of the letters in percent of their natural width.
+    pub stretch: f32,
+    pub script: crate::ops::Script,
+}
+/// Where a line of an edited paragraph stands, for the caret and the selection.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TextLine {
+    /// First and last position in the text, in UTF-16 units. The end includes the space or break after the line.
+    pub from: usize,
+    pub to: usize,
+    /// Start of the baseline on the page as displayed.
+    pub x: f32,
+    pub y: f32,
+    pub up: f32,
+    pub down: f32,
+    /// Start and end of each unit, as distances along the baseline. The end comes first for right-to-left text.
+    pub chars: Vec<[f32; 2]>,
+}
+/// Characters the document's own font cannot show, and the font used to show them for now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MissingFont {
+    pub font: String,
+    pub text: String,
+    pub used: String,
+    /// Other fonts that hold the characters, closest first.
+    pub offers: Vec<String>,
+}
+/// A paragraph while it is being typed, exactly as it would be saved.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TextDraft {
+    pub lines: Vec<TextLine>,
+    /// Degrees, clockwise as displayed.
+    pub angle: f32,
+    pub area: Area,
+    /// The part of the page that may look different from before the change.
+    pub changed: Area,
+    pub warnings: Vec<Warning>,
+    /// Set while a replacement font waits for approval.
+    pub missing: Vec<MissingFont>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

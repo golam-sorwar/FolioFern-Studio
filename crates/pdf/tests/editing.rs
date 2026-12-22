@@ -30,6 +30,7 @@ struct Ask<'a> {
     area: Option<Area>,
     substitute: bool,
     push: bool,
+    fit: ff_core::TextFit,
 }
 const PLAIN: Ask = Ask {
     styles: &[],
@@ -38,6 +39,7 @@ const PLAIN: Ask = Ask {
     area: None,
     substitute: false,
     push: true,
+    fit: ff_core::TextFit::Wrap,
 };
 fn write(d: &mut Doc, b: &TextBlock, text: &str, a: &Ask) -> Result<()> {
     reflow::edit_text(
@@ -53,8 +55,10 @@ fn write(d: &mut Doc, b: &TextBlock, text: &str, a: &Ask) -> Result<()> {
             area: a.area,
             substitute: a.substitute,
             push: a.push,
+            fit: a.fit,
         },
     )
+    .map(|_| ())
 }
 fn swap(d: &mut Doc, find: &str, with: &str, a: &Ask) -> TextBlock {
     let b = block(d, find);

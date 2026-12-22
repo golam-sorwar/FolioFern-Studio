@@ -5,9 +5,10 @@ import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
 import { byteLimit, bytes, change, explain, stem, toPt } from '@/lib/format';
 import { follow, inside, union } from '@/lib/objects';
 import { pageList } from '@/lib/print';
-import { behind, changes, joined, restyle, screenFont, split } from '@/lib/richtext';
+import { changes, joined, restyle, split } from '@/lib/richtext';
 import { clamp, cropped, flat, fresh, inscribed, moved as turnedSheet, operations, simple, output, turned } from '@/lib/studio';
 import { findTools, problems, start, toolById, tools } from '@/lib/tools';
+import { covered, difference, fromHtml, hit, splice, typedPiece, vertical, wordAround } from '@/lib/typing';
 
 describe('sizes', () => {
   it('uses decimal units and never rounds a change to all or nothing', () => {
@@ -193,30 +194,77 @@ describe('text with looks', () => {
     italic: false,
     underline: false,
     strike: false,
+    spacing: 0,
+    words: 0,
+    stretch: 100,
+    script: 'normal' as const,
   });
   const spans = [span(0, 6), span(6, 10, true), span(10, 14)],
     text = 'Hello bold end';
   it('changes only the chosen part', () => {
     const p = restyle(split(text, spans), 8, 12, { italic: true }, spans);
     expect(joined(p)).toBe(text);
-    expect(changes(p)).toEqual([
+    expect(changes(p, spans)).toEqual([
       { from: 8, to: 10, italic: true },
       { from: 10, to: 12, italic: true },
     ]);
   });
   it('sees going back as no change', () => {
     const p = restyle(restyle(split(text, spans), 0, 14, { bold: true }, spans), 0, 14, { bold: false }, spans);
-    expect(changes(p)).toEqual([{ from: 6, to: 10, bold: false }]);
-    expect(changes(restyle(p, 6, 10, { bold: true }, spans))).toEqual([]);
+    expect(changes(p, spans)).toEqual([{ from: 6, to: 10, bold: false }]);
+    expect(changes(restyle(p, 6, 10, { bold: true }, spans), spans)).toEqual([]);
   });
   it('counts characters the way the engine does', () => {
     const s = [span(0, 4)];
-    expect(changes(restyle(split('a😀b', s), 3, 4, { size: 20 }, s))).toEqual([{ from: 3, to: 4, size: 20 }]);
+    expect(changes(restyle(split('a😀b', s), 3, 4, { size: 20 }, s), s)).toEqual([{ from: 3, to: 4, size: 20 }]);
   });
-  it('keeps text readable while typing', () => {
-    expect(behind('#ffffff')).not.toBe('#ffffff');
-    expect(behind('#102030')).toBe('#ffffff');
-    expect(screenFont('ABCDEF+TimesNewRomanPS-BoldMT')).toContain('serif');
+  it('says what new letters look like', () => {
+    const p = splice(split(text, spans), 8, 8, [typedPiece(split(text, spans), 8, 8, 'xx')]);
+    expect(joined(p)).toBe('Hello boxxld end');
+    expect(changes(p, spans)).toEqual([{ from: 8, to: 10, like: 6 }]);
+  });
+});
+
+describe('typing on laid-out lines', () => {
+  const chars = (n: number) => Array.from({ length: n }, (_, k) => [k * 10, k * 10 + 10] as [number, number]);
+  const text = 'Hello\nworld',
+    lines = [
+      { from: 0, to: 6, x: 100, y: 50, up: 9, down: 3, chars: chars(6) },
+      { from: 6, to: 11, x: 100, y: 70, up: 9, down: 3, chars: chars(5) },
+    ];
+  it('finds the character under the pointer, also on turned text', () => {
+    expect(hit(lines, 0, 121, 48, text)).toBe(2);
+    expect(hit(lines, 0, 126, 72, text)).toBe(9);
+    expect(hit(lines, 0, 900, 50, text)).toBe(5);
+    const turned = [{ ...lines[0]! }];
+    expect(hit(turned, 90, 103, 71, text)).toBe(2);
+  });
+  it('moves up and down in a straight line', () => {
+    expect(vertical(lines, 0, 3, 1, null, text)).toEqual({ at: 9, goal: 30 });
+    expect(vertical(lines, 0, 9, -1, 30, text)).toEqual({ at: 3, goal: 30 });
+    expect(vertical(lines, 0, 9, 1, null, text).at).toBe(11);
+  });
+  it('covers a selection line by line', () => {
+    expect(covered(lines, 3, 8)).toEqual([
+      { line: 0, a: 30, b: 60 },
+      { line: 1, a: 0, b: 20 },
+    ]);
+  });
+  it('sees what was typed', () => {
+    expect(difference('aaa', 'aaaa', 2)).toEqual({ from: 1, to: 1, text: 'a' });
+    expect(difference('hello', 'hexlo', 3)).toEqual({ from: 2, to: 3, text: 'x' });
+    expect(difference('hello', 'heo', 2)).toEqual({ from: 2, to: 4, text: '' });
+  });
+  it('keeps looks of text pasted from elsewhere', () => {
+    expect(fromHtml('<p>One <b>two</b></p><p style="color:rgb(255, 0, 0)">three</p>')).toEqual([
+      { text: 'One ', set: {} },
+      { text: 'two', set: { bold: true } },
+      { text: '\n', set: {} },
+      { text: 'three', set: { colour: '#ff0000' } },
+    ]);
+  });
+  it('selects whole words in any script', () => {
+    expect(wordAround('ação, é', 1)).toEqual([0, 4]);
   });
 });
 

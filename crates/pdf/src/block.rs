@@ -4,7 +4,7 @@ use crate::{
     geom::{Matrix, PageGeo},
     walk::{Contents, Shape, Show},
 };
-use ff_core::{ShapeObject, TextAlign, TextBlock, TextSpan};
+use ff_core::{Script, ShapeObject, TextAlign, TextBlock, TextSpan};
 use std::rc::Rc;
 
 /// One glyph, or a gap that reads as a space.
@@ -508,6 +508,25 @@ pub fn blocks(c: &Contents, geo: &PageGeo) -> Vec<Block> {
                 d(a.1).total_cmp(&d(b.1))
             })
             .map(|x| x.0);
+        // A line set further from the one above than from this one starts the paragraph instead of ending one.
+        let start = at.is_none().then(|| {
+            chains.iter().rposition(|h| {
+                let n = h.rows.len();
+                n > 1
+                    && h.home == o.home
+                    && same_angle(h.angle, o.angle)
+                    && h.rows[n - 2].y - h.rows[n - 1].y > h.rows[n - 1].y - o.row.y
+                    && follows(c, &h.rows[n - 1..], &o.row, h.angle)
+            })
+        });
+        if let Some(l) = start.flatten().and_then(|i| chains[i].rows.pop()) {
+            chains.push(Chain {
+                rows: vec![l, o.row],
+                angle: o.angle,
+                home: o.home,
+            });
+            continue;
+        }
         match at {
             Some(i) => chains[i].rows.push(o.row),
             None => chains.push(Chain {
@@ -527,6 +546,9 @@ pub fn blocks(c: &Contents, geo: &PageGeo) -> Vec<Block> {
             } else {
                 first
             };
+            let aligned = align(&rows, [page[0], page[2]]);
+            // Only text that reads from the left has an indent.
+            let upright = matches!(aligned, TextAlign::Left | TextAlign::Justify);
             let mut blocked = String::new();
             for r in &rows {
                 if r.twin {
@@ -546,9 +568,9 @@ pub fn blocks(c: &Contents, geo: &PageGeo) -> Vec<Block> {
             out.push(Block {
                 angle: h.angle,
                 home: h.home.clone(),
-                align: align(&rows, [page[0], page[2]]),
-                left,
-                first,
+                align: aligned,
+                left: if upright { left } else { left.min(first) },
+                first: if upright { first } else { left.min(first) },
                 right: rows.iter().map(Row::right).fold(f64::MIN, f64::max),
                 leading: if n > 1 {
                     (rows[0].y - rows[n - 1].y) / (n - 1) as f64
@@ -561,6 +583,37 @@ pub fn blocks(c: &Contents, geo: &PageGeo) -> Vec<Block> {
         }
     }
     out
+}
+
+/// Direction of a paragraph in degrees, clockwise as displayed.
+pub fn angle(b: &Block, geo: &PageGeo) -> f32 {
+    let down = geo.to_display().0;
+    let (x, y) = (b.angle.cos(), b.angle.sin());
+    let a = (down[1] * x + down[3] * y)
+        .atan2(down[0] * x + down[2] * y)
+        .to_degrees();
+    if a.abs() < 0.05 {
+        0.0
+    } else {
+        a as f32
+    }
+}
+/// A distance in text space as points along the line.
+fn across(s: &Show, v: f64, geo: &PageGeo) -> f32 {
+    let m = s.matrix.0;
+    ((v * s.stretch * m[0].hypot(m[1]) * geo.unit * 100.0).round() / 100.0) as f32
+}
+/// Whether text stands above or below the baseline of its row.
+pub fn script(r: &Row, s: &Show, angle: f64) -> Script {
+    let m = s.matrix.0;
+    let y = turn(-angle).apply(m[4], m[5]).1 + s.rise * m[2].hypot(m[3]) - r.y;
+    if em(s).abs() > 0.88 * r.size || y.abs() < 0.04 * r.size {
+        Script::Normal
+    } else if y > 0.0 {
+        Script::Raised
+    } else {
+        Script::Lowered
+    }
 }
 
 pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
@@ -590,6 +643,14 @@ pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
                         italic: s.font.style.italic,
                         underline: i.under.is_some(),
                         strike: i.strike.is_some(),
+                        spacing: across(s, s.char_space, geo),
+                        words: if s.font.is_wide() {
+                            0.0
+                        } else {
+                            across(s, s.word_space, geo)
+                        },
+                        stretch: (s.stretch * 1000.0).round() as f32 / 10.0,
+                        script: script(r, s, b.angle),
                     };
                     at += n;
                     match spans.last_mut() {
@@ -606,11 +667,6 @@ pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
                     }
                 }
             }
-            let down = geo.to_display().0;
-            let (x, y) = (b.angle.cos(), b.angle.sin());
-            let turned = (down[1] * x + down[3] * y)
-                .atan2(down[0] * x + down[2] * y)
-                .to_degrees();
             TextBlock {
                 index,
                 text: b.text(),
@@ -619,7 +675,7 @@ pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
                 align: b.align,
                 leading: (b.leading * geo.unit) as f32,
                 indent: ((b.first - b.left) * geo.unit) as f32,
-                angle: if turned.abs() < 0.05 { 0.0 } else { turned as f32 },
+                angle: angle(b, geo),
                 spans,
                 blocked: b.blocked.clone(),
             }

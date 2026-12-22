@@ -40,6 +40,8 @@ export function paint(p: Pixels): HTMLCanvasElement {
 export interface TileAsk {
   session: string;
   version: number;
+  /** Counts the states of a paragraph being typed; zero for the document itself. */
+  draft?: number;
   page: number;
   scale: number;
   x: number;
@@ -49,7 +51,7 @@ export interface TileAsk {
 }
 /** Resolves with null when the tile is no longer wanted. */
 export function tile(t: TileAsk, wanted: () => boolean): Promise<HTMLCanvasElement | null> {
-  const key = [t.session, t.version, t.page, t.scale.toFixed(4), t.x, t.y, t.w, t.h].join();
+  const key = [t.session, t.version, t.draft ?? 0, t.page, t.scale.toFixed(4), t.x, t.y, t.w, t.h].join();
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -64,9 +66,18 @@ export function tile(t: TileAsk, wanted: () => boolean): Promise<HTMLCanvasEleme
       run: async () => {
         try {
           const c = paint(
-            await draw('tile', { session: t.session, page: t.page, scale: t.scale, x: t.x, y: t.y, w: t.w, h: t.h }),
+            await draw('tile', {
+              session: t.session,
+              page: t.page,
+              scale: t.scale,
+              x: t.x,
+              y: t.y,
+              w: t.w,
+              h: t.h,
+              draft: !!t.draft,
+            }),
           );
-          cache.set(key, c);
+          if (!t.draft) cache.set(key, c);
           while (cache.size > LIMIT) {
             const first = cache.keys().next().value;
             if (first === undefined) break;

@@ -125,6 +125,7 @@ fn main() {
                     area: None,
                     substitute: true,
                     push: r.next(2) == 0,
+                    fit: Default::default(),
                 },
             )
             .map(|_| text.clone())

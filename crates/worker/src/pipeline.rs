@@ -1176,32 +1176,10 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             allow_substitute,
             fit_width,
         } => edit::replace_run(&mut d, *page, *run, old, text, *allow_substitute, *fit_width)?,
-        EditText {
-            page,
-            block,
-            old,
-            text,
-            styles,
-            align,
-            leading,
-            area,
-            allow_substitute,
-            push,
-        } => reflow::edit_text(
-            &mut d,
-            &reflow::Request {
-                page: *page,
-                block: *block,
-                old,
-                text,
-                styles,
-                align: *align,
-                leading: *leading,
-                area: *area,
-                substitute: *allow_substitute,
-                push: *push,
-            },
-        )?,
+        EditText { .. } => {
+            let q = reflow::Request::of(op).ok_or_else(|| FfError::invalid("not a text change"))?;
+            reflow::edit_text(&mut d, &q)?;
+        }
         ChangeObjects {
             page,
             items,

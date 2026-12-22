@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /** Settings for whatever is being changed in the document itself. */
 import { computed, inject, ref, watch } from 'vue';
+import type { Script } from '@/bindings/Script';
 import type { TextAlign } from '@/bindings/TextAlign';
+import type { TextFit } from '@/bindings/TextFit';
 import AppIcon from '@/components/AppIcon.vue';
 import ColourField from '@/components/ColourField.vue';
 import NumberInput from '@/components/NumberInput.vue';
@@ -14,47 +16,33 @@ import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { union } from '@/lib/objects';
 import { report } from '@/lib/store';
+import FontPicker from './FontPicker.vue';
 defineEmits<{ find: [] }>();
 const ed = inject(editorKey)!,
   { style, text } = ed;
 const tools: { value: EditTool; label: string; title: string }[] = [
-  { value: 'text', label: 'Text', title: 'Rewrite paragraphs' },
-  { value: 'arrange', label: 'Arrange', title: 'Move, resize and restyle text, pictures and shapes' },
+  { value: 'arrange', label: 'Select', title: 'Click to select, double-click text to type in it' },
+  { value: 'text', label: 'Type', title: 'Click straight into text to change it' },
   { value: 'lines', label: 'Lines', title: 'Change single lines without moving anything else' },
 ];
 
 // Text
-const bundled = ['Liberation Sans', 'Liberation Serif', 'Liberation Mono'];
-const installed = ref<string[]>([]);
-let asked = false;
-watch(
-  text,
-  (t) => {
-    if (!t || asked) return;
-    asked = true;
-    call('fonts', {}).then(
-      (l) => {
-        installed.value = l.filter((n) => !bundled.includes(n));
-      },
-      (e) => {
-        asked = false;
-        report(e);
-      },
-    );
-  },
-  { immediate: true },
-);
-const own = computed(() => [...new Set(ed.info.value.fonts)]),
-  listed = computed(() => {
-    const f = text.value?.state.look.font ?? '';
-    return own.value.includes(f) || bundled.includes(f) || installed.value.includes(f) ? '' : f;
-  });
 const marks = [
   { key: 'bold', icon: 'bold', label: 'Bold' },
   { key: 'italic', icon: 'italic', label: 'Italic' },
   { key: 'underline', icon: 'underline', label: 'Underline' },
   { key: 'strike', icon: 'strike', label: 'Strike through' },
 ] as const;
+const gaps = [
+  { key: 'spacing', label: 'Between letters', unit: 'pt', step: 0.1, min: -20, max: 200 },
+  { key: 'words', label: 'Between words', unit: 'pt', step: 0.5, min: -20, max: 200 },
+  { key: 'stretch', label: 'Letter width', unit: '%', step: 1, min: 10, max: 1000 },
+] as const;
+const scripts: { value: Script; label: string; icon?: IconName }[] = [
+  { value: 'normal', label: 'On the line' },
+  { value: 'raised', label: 'Superscript', icon: 'raised' },
+  { value: 'lowered', label: 'Subscript', icon: 'lowered' },
+];
 const aligns: { value: TextAlign; label: string; icon: IconName }[] = [
   { value: 'left', label: 'Align left', icon: 'align-left' },
   { value: 'centre', label: 'Centre', icon: 'align-centre' },
@@ -147,25 +135,9 @@ const run = computed(() => {
       Click a paragraph to rewrite it. Its own fonts, spacing and alignment are kept, and the text below makes room.
     </p>
     <template v-else>
-      <label class="field"
-        ><span class="label">Font</span
-        ><select
-          class="input"
-          :value="text.state.look.font"
-          @change="text.set({ font: ($event.target as HTMLSelectElement).value })"
-        >
-          <option v-if="listed" :value="listed">{{ listed }}</option>
-          <optgroup v-if="own.length" label="In this document">
-            <option v-for="f in own" :key="f" :value="f">{{ f }}</option>
-          </optgroup>
-          <optgroup label="Included">
-            <option v-for="f in bundled.filter((x) => !own.includes(x))" :key="f" :value="f">{{ f }}</option>
-          </optgroup>
-          <optgroup v-if="installed.length" label="On this computer">
-            <option v-for="f in installed.filter((x) => !own.includes(x))" :key="f" :value="f">{{ f }}</option>
-          </optgroup>
-        </select></label
-      >
+      <div class="field">
+        <span class="label">Font</span><FontPicker :value="text.state.look.font" @pick="text.set({ font: $event })" />
+      </div>
       <div class="row">
         <div class="marks" role="group" aria-label="Style">
           <button
@@ -212,7 +184,41 @@ const run = computed(() => {
           :step="0.5"
           @update:model-value="$event && $event >= 1 && text.shape({ leading: $event })"
       /></label>
-      <p class="hint">Applies to the selected words, or to the whole paragraph when none are selected.</p>
+      <details class="more">
+        <summary>Spacing and position</summary>
+        <div class="two">
+          <label v-for="f in gaps" :key="f.key" class="field"
+            ><span class="label">{{ f.label }}</span
+            ><NumberInput
+              :model-value="text.state.look[f.key]"
+              :unit="f.unit"
+              :step="f.step"
+              :min="f.min"
+              :max="f.max"
+              @update:model-value="$event !== null && text.set({ [f.key]: $event })"
+          /></label>
+        </div>
+        <SegmentedControl
+          :model-value="text.state.look.script"
+          label="Position"
+          :options="scripts"
+          @update:model-value="text.set({ script: $event })"
+        />
+      </details>
+      <label class="field"
+        ><span class="label">When it gets too long</span
+        ><select
+          class="input"
+          :value="text.state.fit"
+          @change="text.shape({ fit: ($event.target as HTMLSelectElement).value as TextFit })"
+        >
+          <option value="wrap">Continue on a new line</option>
+          <option value="extend">Make the box wider</option>
+          <option value="tighten">Tighten the letters slightly</option>
+          <option value="shrink">Make the text smaller</option>
+        </select></label
+      >
+      <p class="hint">Changes the selected words. Without a selection it counts for what you type next.</p>
       <div class="two">
         <button type="button" class="btn" @click="text.cancel()">Cancel</button
         ><button type="button" class="btn primary" :disabled="ed.busy.value" title="Ctrl+Enter" @click="text.apply()">
@@ -225,14 +231,15 @@ const run = computed(() => {
     <ToggleSwitch v-model="style.push" label="Make room below" hint="Moves what follows when a paragraph grows" />
     <ToggleSwitch
       v-model="style.substitute"
-      label="Allow a similar font"
+      label="Use a similar font without asking"
       hint="Only for characters that neither the document nor this computer has in the right font"
     />
   </template>
 
   <template v-else-if="ed.editTool.value === 'arrange'">
     <p v-if="!things" class="muted">
-      Click text, a picture or a shape. Hold Shift to add more, or drag a box around them. Double-click text to rewrite it.
+      Click text, a picture or a shape to select it. Double-click text to type in it. Hold Shift to add more, or drag a box around
+      them.
     </p>
     <template v-else>
       <h3>{{ title }}</h3>

@@ -886,6 +886,7 @@ impl Broker {
                 y,
                 w,
                 h,
+                draft,
             } => {
                 let d = self.doc(&session)?;
                 self.pixels(self.viewer.ask(
@@ -898,9 +899,19 @@ impl Broker {
                         y,
                         w,
                         h,
+                        draft,
                     },
                 )?)
             }
+            Command::Draft { session, op } => match self
+                .viewer
+                .ask(Some(&self.doc(&session)?), Ask::Draft { id: session, op })?
+                .0
+            {
+                Answer::Draft(d) => to_json(d),
+                Answer::Done => to_json(()),
+                _ => Err(FfError::WorkerCrashed),
+            },
             Command::Search {
                 session,
                 text,

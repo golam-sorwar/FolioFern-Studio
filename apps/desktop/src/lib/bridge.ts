@@ -15,6 +15,7 @@ import type { Saved } from '@/bindings/Saved';
 import type { SearchHit } from '@/bindings/SearchHit';
 import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
+import type { TextDraft } from '@/bindings/TextDraft';
 import type { Warning } from '@/bindings/Warning';
 import type { WatchRule } from '@/bindings/WatchRule';
 
@@ -33,6 +34,7 @@ interface Results {
   undo: Session;
   redo: Session;
   page: PageContent;
+  draft: TextDraft | null;
   search: SearchHit[];
   findPage: Point[] | null;
   fonts: string[];

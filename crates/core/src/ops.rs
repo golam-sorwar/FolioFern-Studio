@@ -108,7 +108,28 @@ pub struct TextStyle {
     pub italic: Option<bool>,
     pub underline: Option<bool>,
     pub strike: Option<bool>,
+    /// Extra distance between letters, in points.
+    pub spacing: Option<f32>,
+    /// Extra distance between words, in points.
+    pub words: Option<f32>,
+    /// Width of the letters in percent of their natural width.
+    pub stretch: Option<f32>,
+    pub script: Option<Script>,
+    /// For new text: a position in the old text whose look it takes.
+    pub like: Option<usize>,
 }
+choice!(Script {
+    Normal,
+    Raised,
+    Lowered
+});
+// What to do with text that has become too long for its place.
+choice!(TextFit {
+    Wrap,
+    Extend,
+    Tighten,
+    Shrink
+});
 /// Something on a page. The area is where it was when it was chosen, which guards against stale choices.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -183,7 +204,7 @@ pub struct Point {
 
 /// Page rectangle in points measured from the top-left of the page as displayed.
 /// For images the same shape holds pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Area {
     pub x: f32,
@@ -681,6 +702,9 @@ pub enum Operation {
         #[serde(default = "yes")]
         #[ts(as = "Option<_>")]
         push: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        fit: TextFit,
     },
     /// Moves, resizes, turns or restyles things on a page, together.
     ChangeObjects {

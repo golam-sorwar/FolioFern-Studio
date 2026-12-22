@@ -39,7 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm qpdf poppler-utils openssl \
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev libheif-examples nasm qpdf poppler-utils openssl \
             tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben libreoffice
       - name: macOS libraries and checkers
         if: runner.os == 'macOS'
@@ -56,7 +56,16 @@ jobs:
           echo "C:\Program Files\Tesseract-OCR" >> "$GITHUB_PATH"
           echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - name: Python packages the tests use
-        run: python3 -m pip install --break-system-packages python-docx python-pptx openpyxl pillow numpy
+        # The tests ignore packages of the user, so these go into an environment of their own.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          bin="$RUNNER_TEMP/py/bin"
+          if [ "$RUNNER_OS" = Windows ]; then
+            bin="$RUNNER_TEMP/py/Scripts"
+            cp "$bin/python.exe" "$bin/python3.exe"
+          fi
+          "$bin/python3" -m pip install python-docx python-pptx openpyxl pillow numpy
+          echo "$bin" >> "$GITHUB_PATH"
       - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@v2
       - run: node scripts/setup.mjs

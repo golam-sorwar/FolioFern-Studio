@@ -2,14 +2,28 @@
 import type { TextSpan } from '@/bindings/TextSpan';
 import type { TextStyle } from '@/bindings/TextStyle';
 
-export type Look = Omit<TextStyle, 'from' | 'to'>;
+export type Look = Omit<TextStyle, 'from' | 'to' | 'like'>;
 /** A part of a paragraph: the original span it looks like, and what was changed on top. */
 export interface Piece {
   text: string;
   span: number;
   set: Look;
+  /** Not in the document yet, so the engine is told what it looks like. */
+  typed?: boolean;
 }
-const keys = ['font', 'size', 'colour', 'bold', 'italic', 'underline', 'strike'] as const;
+const keys = [
+  'font',
+  'size',
+  'colour',
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'spacing',
+  'words',
+  'stretch',
+  'script',
+] as const;
 const same = (a: Look, b: Look) => keys.every((k) => a[k] === b[k]);
 
 export const split = (text: string, spans: TextSpan[]): Piece[] =>
@@ -26,16 +40,20 @@ export function lookOf(p: Piece | undefined, spans: TextSpan[]): Required<Look> 
     italic = false,
     underline = false,
     strike = false,
+    spacing = 0,
+    words = 0,
+    stretch = 100,
+    script = 'normal',
   } = s ?? {};
   const set = Object.fromEntries(keys.filter((k) => p?.set[k] !== undefined).map((k) => [k, p!.set[k]]));
-  return { font, size, colour, bold, italic, underline, strike, ...set };
+  return { font, size, colour, bold, italic, underline, strike, spacing, words, stretch, script, ...set };
 }
 /** Joins neighbours that look the same and drops empty ones. */
 export function tidy(list: Piece[]): Piece[] {
   const out: Piece[] = [];
   for (const p of list) {
     const l = out.at(-1);
-    if (l && (!p.text || (l.span === p.span && same(l.set, p.set)))) l.text += p.text;
+    if (l && (!p.text || (l.span === p.span && !l.typed === !p.typed && same(l.set, p.set)))) l.text += p.text;
     else if (l && !l.text) out[out.length - 1] = { ...p };
     else out.push({ ...p });
   }
@@ -58,11 +76,12 @@ export function restyle(list: Piece[], from: number, to: number, change: Look, s
   return tidy(out.filter((p) => p.text));
 }
 /** What the engine needs to know: changed looks with their places in the new text. */
-export function changes(list: Piece[]): TextStyle[] {
+export function changes(list: Piece[], spans: TextSpan[]): TextStyle[] {
   let at = 0;
   const out: TextStyle[] = [];
   for (const p of tidy(list)) {
-    if (p.text && Object.keys(p.set).length) out.push({ from: at, to: at + p.text.length, ...p.set });
+    if (p.text && (p.typed || Object.keys(p.set).length))
+      out.push({ from: at, to: at + p.text.length, ...(p.typed ? { like: spans[p.span]?.from ?? 0 } : {}), ...p.set });
     at += p.text.length;
   }
   return out;
@@ -76,21 +95,4 @@ export function pieceAt(list: Piece[], from: number, to = from): Piece | undefin
     at = end;
   }
   return list.at(-1);
-}
-/** Closest screen fonts for a document font, for typing only; the page keeps the real one. */
-export function screenFont(name: string): string {
-  const base = name.replace(/^[A-Z]{6}\+/, '').replace(/["\\;{}]/g, ''),
-    plain = base.replace(/[-,].*$|(PS)?MT$/g, '').replace(/([a-z])([A-Z])/g, '$1 $2');
-  const kind = /mono|courier|consol/i.test(base)
-    ? "'Liberation Mono', 'Courier New', monospace"
-    : /times|serif|roman|georgia|garamond|cambria|book|palatino|minion|cmr/i.test(base) && !/sans/i.test(base)
-      ? "'Liberation Serif', 'Times New Roman', serif"
-      : "'Liberation Sans', Arial, sans-serif";
-  return `"${plain}", "${base}", ${kind}`;
-}
-/** A page colour on which text of this colour can be read. */
-export function behind(colour: string): string {
-  const n = parseInt(colour.slice(1), 16);
-  const light = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  return light > 0.72 ? '#2b3330' : '#ffffff';
 }

@@ -3,7 +3,7 @@ use crate::pipeline::{self, Context};
 use ff_core::protocol::{Answer, Ask, Edit, Input};
 use ff_core::*;
 use ff_imaging::{decode, geometry, metadata, scan, Picture};
-use ff_pdf::{inspect, render::View, Doc, Pdfium};
+use ff_pdf::{inspect, reflow, render::View, Doc, Pdfium};
 use image::DynamicImage;
 use std::{collections::HashMap, sync::Arc};
 
@@ -21,6 +21,13 @@ struct PdfDoc {
     found: Vec<Warning>,
     view: View,
     model: Option<Doc>,
+    draft: Option<Draft>,
+}
+/// One page of a document with a paragraph that is still being typed.
+struct Draft {
+    page: usize,
+    base: Doc,
+    view: Option<View>,
 }
 struct ImageDoc {
     source: Vec<u8>,
@@ -74,6 +81,7 @@ impl PdfDoc {
             found,
             view,
             model: None,
+            draft: None,
         };
         if at > 0 {
             p.goto(at)?;
@@ -159,8 +167,31 @@ impl PdfDoc {
         let view = Pdfium::get()?
             .open(bytes.to_vec(), None)
             .map_err(|_| FfError::verify("the edited document could not be reopened"))?;
-        (self.view, self.at, self.model) = (view, at, None);
+        (self.view, self.at, self.model, self.draft) = (view, at, None, None);
         Ok(())
+    }
+    /// Lays out a paragraph on a copy of its page alone, so the time does not depend on the document.
+    fn type_in(&mut self, op: &Operation) -> Result<TextDraft> {
+        let mut q = reflow::Request::of(op).ok_or_else(|| FfError::invalid("not a text change"))?;
+        if self.draft.as_ref().is_none_or(|d| d.page != q.page) {
+            let base = self.model()?.single(q.page)?;
+            self.draft = Some(Draft {
+                page: q.page,
+                base,
+                view: None,
+            });
+        }
+        let draft = self.draft.as_mut().ok_or(FfError::WorkerCrashed)?;
+        if !draft.base.may_edit {
+            return Err(FfError::PermissionDenied);
+        }
+        let mut d = draft.base.copy();
+        // The caller learns which fonts were replaced and asks before it saves.
+        (q.page, q.substitute) = (0, true);
+        let mut t = reflow::edit_text(&mut d, &q)?;
+        t.warnings = std::mem::take(&mut d.warnings);
+        draft.view = Some(Pdfium::get()?.open(d.save_quickly()?, None)?);
+        Ok(t)
     }
 }
 fn pipeline_open(i: &Input, b: &[u8]) -> Result<Doc> {
@@ -429,13 +460,19 @@ impl Viewer {
                 y,
                 w,
                 h,
+                draft,
             } => {
                 if w == 0 || h == 0 || w > 4096 || h > 4096 || !(scale > 0.0 && scale <= 64.0) {
                     return Err(FfError::invalid("the requested view is too large"));
                 }
                 match self.docs.get_mut(&id) {
                     Some(Open::Pdf(p)) => {
-                        let i = p.view.tile(page, scale, x, y, w, h, true)?;
+                        let typed = p.draft.as_ref().filter(|d| draft && d.page == page);
+                        let (view, page) = match typed.and_then(|d| d.view.as_ref()) {
+                            Some(v) => (v, 0),
+                            None => (&p.view, page),
+                        };
+                        let i = view.tile(page, scale, x, y, w, h, true)?;
                         Ok(pixels(DynamicImage::ImageRgba8(i), (w, h), vec![]))
                     }
                     Some(Open::Image(d)) => {
@@ -458,6 +495,16 @@ impl Viewer {
                         Ok(pixels(t, (w, h), vec![]))
                     }
                     None => Err(FfError::invalid("the document is not open")),
+                }
+            }
+            Ask::Draft { id, op } => {
+                let p = self.pdf(&id)?;
+                match op {
+                    Some(op) => just(Answer::Draft(p.type_in(&op)?)),
+                    None => {
+                        p.draft = None;
+                        just(Answer::Done)
+                    }
                 }
             }
             Ask::Search { id, text, case, whole } => {

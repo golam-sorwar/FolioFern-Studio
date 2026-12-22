@@ -4,10 +4,11 @@ use crate::{
     doc::Doc,
     edit::{apply, Patch},
     font::{self, Fonts, Style as Face},
-    geom::Matrix,
+    geom::{Matrix, PageGeo},
+    render::union,
     walk::{self, Contents, Font},
 };
-use ff_core::{Area, FfError, Result, TextAlign, TextStyle};
+use ff_core::{Area, FfError, MissingFont, Result, Script, TextAlign, TextDraft, TextFit, TextLine, TextStyle};
 use lopdf::{content::Operation, Dictionary, Object, ObjectId};
 use std::{collections::HashMap, rc::Rc};
 
@@ -22,6 +23,41 @@ pub struct Request<'a> {
     pub area: Option<Area>,
     pub substitute: bool,
     pub push: bool,
+    pub fit: TextFit,
+}
+
+impl<'a> Request<'a> {
+    pub fn of(op: &'a ff_core::Operation) -> Option<Self> {
+        let ff_core::Operation::EditText {
+            page,
+            block,
+            old,
+            text,
+            styles,
+            align,
+            leading,
+            area,
+            allow_substitute,
+            push,
+            fit,
+        } = op
+        else {
+            return None;
+        };
+        Some(Self {
+            page: *page,
+            block: *block,
+            old,
+            text,
+            styles,
+            align: *align,
+            leading: *leading,
+            area: *area,
+            substitute: *allow_substitute,
+            push: *push,
+            fit: *fit,
+        })
+    }
 }
 
 /// How a character looks: that of an existing one, with changes on top.
@@ -35,8 +71,32 @@ struct Look {
     colour: Option<String>,
     under: Option<Rule>,
     strike: Option<Rule>,
+    /// Distances between letters and words along the line, in the turned frame.
+    spacing: Option<f64>,
+    words: Option<f64>,
+    /// Width of the letters as a factor.
+    stretch: Option<f64>,
+    /// Height above the baseline, in the turned frame.
+    rise: Option<f64>,
 }
 impl Look {
+    fn of(b: &Block, at: (usize, usize)) -> Self {
+        let i = &b.rows[at.0].items[at.1];
+        Self {
+            show: i.show,
+            family: None,
+            bold: None,
+            italic: None,
+            size: None,
+            colour: None,
+            under: i.under,
+            strike: i.strike,
+            spacing: None,
+            words: None,
+            stretch: None,
+            rise: None,
+        }
+    }
     fn new_font(&self) -> bool {
         self.family.is_some() || self.bold.is_some() || self.italic.is_some()
     }
@@ -49,6 +109,8 @@ struct Cell {
     /// Row and position in the original.
     from: Option<(usize, usize)>,
     face: Option<Source>,
+    /// First character in the new text.
+    at: usize,
 }
 /// Where the glyphs of a cell come from.
 #[derive(Clone)]
@@ -75,6 +137,8 @@ struct Glyph {
     ink: Ink,
     /// Advance in the turned frame.
     advance: f64,
+    /// First character in the new text.
+    at: usize,
 }
 #[derive(Clone)]
 enum Ink {
@@ -169,7 +233,13 @@ struct Editor<'a> {
     known: Option<Vec<(ObjectId, Rc<Font>)>>,
     faces: HashMap<(String, bool, bool, String), Option<usize>>,
     /// Fonts that had to be replaced by a similar one.
-    similar: Vec<String>,
+    similar: Vec<MissingFont>,
+    /// Factor and spacing that make long text fit.
+    shrink: f64,
+    tighten: f64,
+    /// Even extra distance between the letters of each row, in units of the size.
+    tracks: Vec<f64>,
+    last: std::cell::Cell<usize>,
 }
 
 impl Editor<'_> {
@@ -190,13 +260,59 @@ impl Editor<'_> {
     }
     /// Font size in text space.
     fn size(&self, l: &Look) -> f64 {
-        l.size.unwrap_or(self.c.shows[l.show].size)
+        l.size.unwrap_or(self.c.shows[l.show].size) * self.shrink
+    }
+    fn stretch(&self, l: &Look) -> f64 {
+        l.stretch.unwrap_or(self.c.shows[l.show].stretch)
+    }
+    /// Distance between letters in text space, which grows with the letters.
+    fn spacing(&self, l: &Look) -> f64 {
+        let s = &self.c.shows[l.show];
+        let v = match l.spacing {
+            Some(v) => v / (self.ux(l) * self.stretch(l)),
+            None => s.char_space * self.size(l) / s.size,
+        };
+        v - self.tighten * self.size(l)
+    }
+    /// The code this page uses for a space in a font. Other codes may draw something.
+    fn blank(&self, f: &Font) -> Option<u32> {
+        let mine = |s: &&walk::Show| s.font.id == f.id && s.font.name == f.name;
+        let seen = |g: &walk::Glyph| (g.text == " " || g.text == "\u{A0}") && f.width(g.code) > 1.0;
+        self.c
+            .shows
+            .iter()
+            .filter(mine)
+            .find_map(|s| s.glyphs.iter().find(|g| seen(g)).map(|g| g.code))
+    }
+    /// Width of a space in 1/1000 of the size, from what the paragraph does when its font has none.
+    fn space(&self, f: &Font) -> f64 {
+        if let Some(k) = self.blank(f) {
+            return f.width(k);
+        }
+        let mut v: Vec<f64> = self
+            .b
+            .rows
+            .iter()
+            .flat_map(|r| {
+                r.items
+                    .iter()
+                    .filter(|i| i.code.is_none())
+                    .map(|i| i.advance / r.size * 1000.0)
+            })
+            .filter(|w| *w < 600.0)
+            .collect();
+        v.sort_by(f64::total_cmp);
+        let plain = f.encode(' ').map(|k| f.width(k)).filter(|w| *w > 1.0).unwrap_or(250.0);
+        v.get(v.len() / 2).copied().unwrap_or(plain)
     }
     fn em(&self, l: &Look) -> f64 {
         self.size(l) * self.uy(l)
     }
     /// Offset from the row's baseline, for raised and lowered text.
     fn lift(&self, l: &Look) -> f64 {
+        if let Some(v) = l.rise {
+            return v * self.shrink;
+        }
         let s = &self.c.shows[l.show];
         let row = self.b.rows.iter().find(|r| r.items.iter().any(|i| i.show == l.show));
         let m = s.matrix.0;
@@ -332,14 +448,28 @@ impl Editor<'_> {
                     let word: String = cells[i..j].iter().map(|c| c.text.as_str()).collect();
                     // Fails here, before anything is changed, when no font has a character.
                     let faces = self.fonts.faces(&word, st)?;
+                    let used = self.fonts.name(faces[0]);
                     let mut at = 0;
                     for c in cells[i..j].iter_mut() {
                         c.face = Some(Source::Face(faces[at.min(faces.len() - 1)]));
                         at += c.text.chars().count();
                     }
                     let known = plain_match(&name, st);
-                    if !known && !self.similar.contains(&name) {
-                        self.similar.push(name);
+                    match self.similar.iter_mut().find(|m| m.font == name) {
+                        Some(m) => {
+                            for c in text.chars() {
+                                if !m.text.contains(c) {
+                                    m.text.push(c);
+                                }
+                            }
+                        }
+                        None if !known => self.similar.push(MissingFont {
+                            font: name,
+                            text,
+                            used,
+                            offers: vec![],
+                        }),
+                        None => {}
                     }
                 }
             }
@@ -348,16 +478,16 @@ impl Editor<'_> {
         Ok(())
     }
 
-    fn glyphs(&mut self, cells: &[Cell]) -> Result<Vec<Glyph>> {
+    /// `even` gives spaces their plain width, for lines whose spaces are stretched to fit.
+    fn glyphs(&mut self, cells: &[Cell], even: bool) -> Result<Vec<Glyph>> {
         let mut out: Vec<Glyph> = vec![];
         let mut i = 0;
         while i < cells.len() {
             let c = &cells[i];
             let l = self.looks[c.look].clone();
             let s = &self.c.shows[l.show];
-            let (size, th, ux) = (self.size(&l), s.stretch, self.ux(&l));
-            // Letter spacing grows with the letters.
-            let tc = s.char_space * size / s.size;
+            let (size, th, ux) = (self.size(&l), self.stretch(&l), self.ux(&l));
+            let tc = self.spacing(&l);
             let wide = |w: f64| ((w / 1000.0 * size + tc) * th * ux).max(0.0);
             let mut put = |text: String, ink: Ink, advance: f64| {
                 out.push(Glyph {
@@ -366,6 +496,7 @@ impl Editor<'_> {
                     from: c.from,
                     ink,
                     advance,
+                    at: 0,
                 });
             };
             if c.text == "\n" {
@@ -374,18 +505,25 @@ impl Editor<'_> {
                 continue;
             }
             if c.text.chars().all(char::is_whitespace) {
-                let code = s.font.encode(' ').filter(|_| !l.new_font());
-                let mut w = code.map(|k| s.font.width(k)).filter(|w| *w > 1.0).unwrap_or(250.0);
-                w = w / 1000.0 * size + tc;
-                if !s.font.is_wide() && code == Some(32) {
+                let code = self.blank(&s.font).filter(|_| !l.new_font());
+                let mut w = self.space(&s.font) / 1000.0 * size + tc;
+                if let Some(v) = l.words {
+                    w += v / (ux * th);
+                } else if !s.font.is_wide() && code == Some(32) {
                     w += s.word_space * size / s.size;
                 }
-                // Kept text keeps the spacing its own row uses.
-                let real = code.filter(|k| s.font.width(*k) > 1.0);
+                // Changed spacing replaces what the original did.
+                let even = even || l.words.is_some() || l.spacing.is_some() || self.tighten > 0.0;
+                // The distance the original leaves here, whether by a space, a tab or a move of the pen.
+                let gap = c.from.filter(|_| !even).and_then(|(r, k)| {
+                    let (i, next) = (&self.b.rows[r].items[k], self.b.rows[r].items.get(k + 1)?);
+                    let was = &self.c.shows[i.show];
+                    Some((next.x - i.x) * size / was.size * th / was.stretch)
+                });
                 put(
                     " ".into(),
-                    real.map_or(Ink::None, |code| Ink::Code { font: None, code }),
-                    (w * th * ux).max(0.0),
+                    code.map_or(Ink::None, |code| Ink::Code { font: None, code }),
+                    gap.unwrap_or(w * th * ux).max(0.0),
                 );
                 i += 1;
                 continue;
@@ -433,6 +571,7 @@ impl Editor<'_> {
                             text: g.text.clone(),
                             look: c.look,
                             from: None,
+                            at: 0,
                             advance: ((g.advance / 1000.0 * size + tc) * th * ux).max(0.0),
                             ink: Ink::Shaped {
                                 face,
@@ -447,17 +586,35 @@ impl Editor<'_> {
                 }
             }
         }
+        // Glyphs come in the order of the text, so each starts where the one before it ended.
+        let mut at = cells.first().map_or(0, |c| c.at);
+        for g in &mut out {
+            g.at = at;
+            at += g.text.chars().count();
+        }
         Ok(out)
     }
 
     /// Distance the original leaves between two neighbours beyond their advance, or None if they were apart.
     fn kern(&self, a: &Glyph, b: &Glyph) -> Option<f64> {
-        let ((r, i), (q, j)) = (a.from?, b.from?);
-        if r != q || j != i + 1 || matches!(a.ink, Ink::Shaped { .. }) || matches!(b.ink, Ink::Shaped { .. }) {
+        if matches!(a.ink, Ink::Shaped { .. }) || matches!(b.ink, Ink::Shaped { .. }) {
             return None;
         }
+        let near = match (a.from, b.from) {
+            (Some((r, i)), Some((q, j))) if r == q && j == i + 1 => Some(((r, i), (q, j))),
+            _ => None,
+        };
+        let Some(((r, i), (q, j))) = near else {
+            // New letters are set as far apart as their neighbours are.
+            let row = a.from.or(b.from).map_or(self.last.get(), |f| f.0);
+            self.last.set(row);
+            let e = self.em(&self.looks[a.look]);
+            return self.tracks.get(row).map(|t| t * e).filter(|t| *t != 0.0);
+        };
+        self.last.set(r);
         let (x, y) = (&self.b.rows[r].items[i], &self.b.rows[q].items[j]);
-        let k = self.em(&self.looks[a.look]) / em(&self.c.shows[x.show]);
+        let l = &self.looks[a.look];
+        let k = self.em(l) / em(&self.c.shows[x.show]) * self.stretch(l) / self.c.shows[x.show].stretch;
         // Spacing between letters is already part of the advance.
         let s = &self.c.shows[x.show];
         let set = x.code.map_or(x.advance, |c| {
@@ -470,17 +627,15 @@ impl Editor<'_> {
     fn repeats(&self, g: &[Glyph], at: usize, r: usize) -> Option<usize> {
         let row = self.b.rows.get(r)?;
         let n = row.items.len();
-        let same = g.len() >= at + n
+        let same = self.shrink == 1.0
+            && self.tighten == 0.0
+            && g.len() >= at + n
             && g[at..at + n].iter().enumerate().all(|(k, x)| {
                 let l = &self.looks[x.look];
                 x.from == Some((r, k))
                     && !matches!(x.ink, Ink::Shaped { .. })
                     && !matches!(&x.ink, Ink::Code { font: Some(_), .. })
-                    && l.show == row.items[k].show
-                    && l.size.is_none()
-                    && l.colour.is_none()
-                    && l.under == row.items[k].under
-                    && l.strike == row.items[k].strike
+                    && *l == Look::of(self.b, (r, k))
             });
         let end = at + n;
         // The row must also end where it did: at a space, a forced break or a hyphen.
@@ -540,6 +695,26 @@ impl Editor<'_> {
     }
 }
 
+/// Distance a row leaves between all its letters by moving the pen, in units of the size. Zero for mere kerning.
+fn track(c: &Contents, r: &Row) -> f64 {
+    let mut v: Vec<f64> = r
+        .items
+        .windows(2)
+        .filter(|w| !w[0].space() && !w[1].space())
+        .map(|w| (w[1].x - w[0].x - w[0].advance) / em(&c.shows[w[0].show]).abs().max(1e-6))
+        .collect();
+    v.sort_by(f64::total_cmp);
+    let Some(mid) = v.get(v.len() / 2).copied() else {
+        return 0.0;
+    };
+    let close = v.iter().filter(|x| (*x - mid).abs() < 0.03).count();
+    if v.len() > 1 && mid.abs() > 0.004 && close * 4 >= v.len() * 3 {
+        mid
+    } else {
+        0.0
+    }
+}
+
 /// The bundled faces have the measurements of these families, so using them is not a visible change.
 fn plain_match(name: &str, _: Face) -> bool {
     let f = font::family(name);
@@ -556,7 +731,8 @@ fn column(c: &Contents, all: &[Block], k: usize, crop: [f64; 4]) -> Column {
     let e = b.size();
     let me = b.bounds();
     let page = turn(-b.angle).bounds(crop);
-    let mut right = page[2] - (me[0] - page[0]).clamp(0.5 * e, 0.15 * (page[2] - page[0]));
+    let margin = |part: f64| page[2] - part * (me[0] - page[0]).min(0.15 * (page[2] - page[0])).max(0.5 * e);
+    let mut right = f64::MAX;
     let mut peers = f64::MIN;
     for (i, o) in all.iter().enumerate() {
         if i == k || (o.angle - b.angle).abs() > 0.002 {
@@ -567,9 +743,11 @@ fn column(c: &Contents, all: &[Block], k: usize, crop: [f64; 4]) -> Column {
             peers = peers.max(q[2]);
         }
         if q[0] > me[2] - 0.2 * e && q[1] < me[3] - 0.2 * e && q[3] > me[1] + 0.2 * e {
-            right = right.min(q[0] - 0.8 * e);
+            right = right.min(q[0] - 0.15 * e);
         }
     }
+    // A line with nothing else in its column may use some of the margin before it breaks.
+    right = right.min(margin(if b.rows.len() == 1 && peers <= me[2] { 0.4 } else { 1.0 }));
     if peers > me[2] && peers < right {
         right = peers;
     }
@@ -583,7 +761,7 @@ fn column(c: &Contents, all: &[Block], k: usize, crop: [f64; 4]) -> Column {
         }
         for x in [q[0], q[2]] {
             if x > me[2] {
-                right = right.min(x - 0.25 * e);
+                right = right.min(x - 0.1 * e);
             }
         }
     }
@@ -612,6 +790,7 @@ fn lay_out(
     let old = b.size();
     let mut fresh = true;
     let squeezes = ed.squeezes();
+    let even = align == TextAlign::Justify || b.align == TextAlign::Justify;
     let width = |r: usize| right - left - if r == 0 { indent } else { 0.0 };
     loop {
         let r = out.len();
@@ -642,13 +821,10 @@ fn lay_out(
                     break;
                 }
                 if i > start {
-                    if let Some(k) = ed.kern(&g[i - 1], &g[i]) {
-                        let gap = g[i - 1].space() || g[i].space();
-                        // Stretched spaces belong to the old line, not to the words.
-                        let tab = g[i - 1].space() && k > 1.2 * old;
-                        if !gap || tab && b.rows.len() == 1 {
-                            pen += k;
-                        }
+                    // Spaces already have their full width.
+                    let gap = g[i - 1].space() || even && g[i].space();
+                    if let Some(k) = ed.kern(&g[i - 1], &g[i]).filter(|_| !gap) {
+                        pen += k;
                     }
                     if tabbed(ed, g, i) && b.rows.len() == 1 && align != TextAlign::Justify {
                         // Columns inside one row stay where they were while there is room.
@@ -658,6 +834,19 @@ fn lay_out(
                     }
                 }
                 let w = g[i].advance;
+                // Words that began a line keep beginning one, unless there is now room in the original's width.
+                if let (Some(c), Some((q, 0))) = (chance, g[i].from) {
+                    let word = g[i..]
+                        .iter()
+                        .take_while(|x| !x.space() && x.text != "\n")
+                        .map(|x| x.advance)
+                        .sum::<f64>();
+                    let had = b.right - left - if r == 0 { indent } else { 0.0 };
+                    if q > 0 && keep && c >= start && pen + word > had + 0.02 * old {
+                        end = c;
+                        break;
+                    }
+                }
                 if pen + w > room + give && !g[i].space() && i > start {
                     if let Some(c) = chance {
                         end = c;
@@ -823,7 +1012,7 @@ impl Editor<'_> {
                 j += 1;
             }
             let s = &self.c.shows[l.show];
-            let (size, th, ux) = (self.size(&l), s.stretch, self.ux(&l));
+            let (size, th, ux) = (self.size(&l), self.stretch(&l), self.ux(&l));
             // The original's own scale and slant, turned back to the page's axes.
             let m = s.matrix.0;
             let lin = Matrix([m[0], m[1], m[2], m[3], 0.0, 0.0]);
@@ -1012,7 +1201,7 @@ pub fn checked(
     r
 }
 
-pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
+pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     let page = doc.page(q.page)?;
     let geo = doc.geo(page)?;
     let c = walk::walk(doc, page)?;
@@ -1029,7 +1218,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         .collect();
     if text.trim().is_empty() {
         let v = [crate::object::Item::Text(q.block)];
-        return crate::object::delete(doc, q.page, &v);
+        return crate::object::delete(doc, q.page, &v).map(|_| TextDraft::default());
     }
     if text.chars().count() > 100_000 {
         return Err(FfError::invalid("the text is too long"));
@@ -1042,6 +1231,10 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         known: None,
         faces: HashMap::new(),
         similar: vec![],
+        shrink: 1.0,
+        tighten: 0.0,
+        tracks: b.rows.iter().map(|r| track(&c, r)).collect(),
+        last: Default::default(),
     };
 
     // Old characters with the glyph each belongs to; None is a space between rows.
@@ -1060,19 +1253,6 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         back[k] = Some(o);
     }
     // Look of every new character: its own, else that of what it replaces, else that of its neighbour.
-    let plain = |at: (usize, usize)| {
-        let i = &b.rows[at.0].items[at.1];
-        Look {
-            show: i.show,
-            family: None,
-            bold: None,
-            italic: None,
-            size: None,
-            colour: None,
-            under: i.under,
-            strike: i.strike,
-        }
-    };
     let glyph_near = |o: usize| (0..=o).rev().chain(o..old.len()).find_map(|k| old[k].1);
     let mut looks: Vec<Look> = vec![];
     for k in 0..n.len() {
@@ -1092,7 +1272,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
                 }
             }
         };
-        looks.push(plain(from.ok_or_else(stale)?));
+        looks.push(Look::of(b, from.ok_or_else(stale)?));
     }
     // Requested changes, addressed in UTF-16 units.
     let mut unit = 0;
@@ -1105,13 +1285,33 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         })
         .collect();
     let mut restyled = false;
+    // New text that was told which text to look like, even where equal words stood before.
+    for st in q.styles.iter().filter(|s| s.like.is_some()) {
+        let mut unit = 0;
+        let near = old.iter().position(|o| {
+            unit += o.0.len_utf16();
+            st.like.is_some_and(|l| unit > l)
+        });
+        let look = Look::of(b, near.and_then(glyph_near).ok_or_else(stale)?);
+        for (k, l) in looks.iter_mut().enumerate() {
+            if places[k] >= st.from && places[k] < st.to && *l != look {
+                (*l, back[k]) = (look.clone(), None);
+            }
+        }
+    }
     for st in q.styles {
         for (k, l) in looks.iter_mut().enumerate() {
             if places[k] < st.from || places[k] >= st.to {
                 continue;
             }
             let s = &c.shows[l.show];
-            restyled = true;
+            restyled |= *st
+                != TextStyle {
+                    from: st.from,
+                    to: st.to,
+                    like: st.like,
+                    ..Default::default()
+                };
             if let Some(f) = st
                 .font
                 .as_ref()
@@ -1134,6 +1334,43 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
             if let Some(v) = &st.colour {
                 colour_ops(v)?;
                 l.colour = (v.to_lowercase() != *s.at.fill).then(|| v.clone());
+            }
+            // Distances are given in points on the page.
+            let far = |v: f32, name: &str| {
+                if (-1000.0..=1000.0).contains(&v) {
+                    Ok(v as f64 / geo.unit)
+                } else {
+                    Err(FfError::invalid(format!("the {name} is out of range")))
+                }
+            };
+            if let Some(v) = st.spacing {
+                l.spacing = Some(far(v, "letter spacing")?);
+            }
+            if let Some(v) = st.words {
+                l.words = Some(far(v, "word spacing")?);
+            }
+            if let Some(v) = st.stretch {
+                if !(10.0..=1000.0).contains(&v) {
+                    return Err(FfError::invalid("the letter width is out of range"));
+                }
+                l.stretch = Some(v as f64 / 100.0).filter(|v| (v - s.stretch).abs() > 0.0005);
+            }
+            if let Some(v) = st.script {
+                let row = b.rows.iter().find(|r| r.shows.contains(&l.show)).unwrap_or(&b.rows[0]);
+                if v != block::script(row, s, b.angle) {
+                    // The size the text would have on the baseline.
+                    let full = match (l.size, em(s) < 0.88 * row.size) {
+                        (Some(z), false) => z,
+                        (None, false) => s.size,
+                        _ => s.size * row.size / em(s),
+                    };
+                    let tall = full * s.matrix.0[2].hypot(s.matrix.0[3]);
+                    (l.size, l.rise) = match v {
+                        Script::Normal => (Some(full), Some(0.0)),
+                        Script::Raised => (Some(full * 0.62), Some(0.34 * tall)),
+                        Script::Lowered => (Some(full * 0.62), Some(-0.14 * tall)),
+                    };
+                }
             }
             let e = l.size.unwrap_or(s.size) * s.matrix.0[2].hypot(s.matrix.0[3]);
             let rule = |y: f64| Rule {
@@ -1169,6 +1406,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
                     look,
                     from: Some(at),
                     face: None,
+                    at: k,
                 });
                 k += m.max(1);
             }
@@ -1178,6 +1416,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
                     look,
                     from: None,
                     face: None,
+                    at: k,
                 });
                 k += 1;
             }
@@ -1190,22 +1429,33 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         }
     }
     ed.choose(doc, &mut cells, q.substitute)?;
-    let g = ed.glyphs(&cells)?;
+    let align = q.align.unwrap_or(b.align);
+    let even = align == TextAlign::Justify || b.align == TextAlign::Justify;
+    let mut g = ed.glyphs(&cells, even)?;
 
     // The box the text flows in.
     let frame = turn(-b.angle);
     let col = column(&c, &all, q.block, geo.crop);
-    let align = q.align.unwrap_or(b.align);
     let single = b.rows.len() == 1;
     let (mut left, mut right) = (b.left.min(if single { b.first } else { b.left }), b.right);
+    let most = |f: &dyn Fn(&Row) -> f64| {
+        b.rows
+            .windows(2)
+            .map(|w| f(&w[0]) + w[1].first_word())
+            .fold(f64::MAX, f64::min)
+    };
     if !single && align == TextAlign::Left && b.align == align {
         // The true edge lies somewhere before the point where the next word would still have fitted.
-        let least = b
-            .rows
-            .windows(2)
-            .map(|w| w[0].right() + w[1].first_word())
-            .fold(f64::MAX, f64::min);
-        right = right.max(least.min(col.right));
+        right = right.max(most(&|r| r.right()).min(col.right));
+    } else if !single && b.align == align && align != TextAlign::Justify {
+        let more = (most(&|r| r.right() - r.left()) - (right - left)).max(0.0);
+        if align == TextAlign::Centre {
+            let more = more.min(2.0 * (col.right - right)).max(0.0);
+            left -= more / 2.0;
+            right += more / 2.0;
+        } else {
+            left -= more;
+        }
     }
     let mut top = b.rows[0].y;
     let mut indent = b.first - b.left;
@@ -1267,9 +1517,59 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         None => None,
     };
     let keep = !moved && align == b.align;
-    let lines = lay_out(&ed, &g, align, left, right, indent, top, leading, keep);
+    if q.fit == TextFit::Extend {
+        // Only breaks that were typed remain, as far as the page goes.
+        let page = frame.bounds(geo.crop);
+        let far = match align {
+            TextAlign::Left | TextAlign::Justify => page[2] - 0.2 * b.size(),
+            _ => right,
+        };
+        right = if single { far.max(right) } else { col.right.max(right) };
+    }
+    let mut lines = lay_out(&ed, &g, align, left, right, indent, top, leading, keep);
+    if matches!(q.fit, TextFit::Tighten | TextFit::Shrink) && lines.len() > b.rows.len() {
+        // The least change that brings the text back to the lines it had.
+        let most = if q.fit == TextFit::Shrink { 0.5 } else { 0.05 };
+        let (mut lo, mut hi) = (0.0, most);
+        for step in 0..9 {
+            let by = if step == 0 { most } else { (lo + hi) / 2.0 };
+            (ed.shrink, ed.tighten) = if q.fit == TextFit::Shrink {
+                (1.0 - by, 0.0)
+            } else {
+                (1.0, by)
+            };
+            let g2 = ed.glyphs(&cells, even)?;
+            let l2 = lay_out(&ed, &g2, align, left, right, indent, top, leading, keep);
+            let fits = l2.len() <= b.rows.len();
+            if fits || step == 0 {
+                (g, lines) = (g2, l2);
+            }
+            if fits {
+                hi = by;
+            } else if step == 0 {
+                break;
+            } else {
+                lo = by;
+            }
+        }
+        let by = if lines.len() <= b.rows.len() { hi } else { most };
+        (ed.shrink, ed.tighten) = if q.fit == TextFit::Shrink {
+            (1.0 - by, 0.0)
+        } else {
+            (1.0, by)
+        };
+    }
+    let was = b.user_bounds();
+    let mut draft = TextDraft {
+        lines: carets(b, &geo, &g, &lines, &places),
+        angle: block::angle(b, &geo),
+        area: drawn(b, &geo, &g, &lines),
+        changed: geo.user_to_area(was),
+        ..Default::default()
+    };
+    draft.changed = union(&draft.changed, &draft.area);
     if lines.iter().all(|l| l.kept.is_some()) && lines.len() == b.rows.len() && !restyled {
-        return Ok(());
+        return Ok(draft);
     }
 
     // Paint each changed line where its row was painted, so stacking and clipping stay the same.
@@ -1429,6 +1729,9 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         patches.push(Patch::after(&b.home, tail));
     }
     if let Some(f) = &follow {
+        // Everything below may have moved.
+        let page = geo.user_to_area(geo.crop);
+        draft.changed = page;
         patches.extend(f.patches(&c, &all)?);
         f.touch(&all, &mut touched);
     }
@@ -1444,14 +1747,103 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<()> {
         crate::object::set_link(doc, id, &areas)?;
     }
     if !similar.is_empty() {
-        doc.warn("font-similar", similar.join(", "));
+        let names: Vec<&str> = similar.iter().map(|m| m.font.as_str()).collect();
+        doc.warn("font-similar", names.join(", "));
+        draft.missing = similar;
     }
     if outside {
         doc.warn("text-overflow", "the text now reaches past the page edge");
     } else if clash {
         doc.warn("text-overflow", "the text now overlaps other content");
     }
-    Ok(())
+    Ok(draft)
+}
+/// Where a glyph of a line starts, and the end of the line's last visible glyph.
+fn starts(b: &Block, g: &[Glyph], l: &Line) -> (Vec<f64>, f64) {
+    let x: Vec<f64> = match l.kept {
+        Some(r) => b.rows[r].items.iter().map(|i| i.x).collect(),
+        None => l.x.clone(),
+    };
+    let end = match (l.kept, x.last()) {
+        (Some(r), _) => b.rows[r].right(),
+        (_, Some(x)) => x + g[l.glyphs.start + l.x.len() - 1].advance,
+        _ => b.left,
+    };
+    (x, end)
+}
+/// Positions of every character on the page, for the caret.
+fn carets(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line], places: &[usize]) -> Vec<TextLine> {
+    let (to_user, down) = (turn(b.angle), geo.to_display());
+    let total = places.last().map_or(0, |p| p + 1);
+    let unit = |at: usize| places.get(at).copied().unwrap_or(total);
+    lines
+        .iter()
+        .enumerate()
+        .map(|(n, l)| {
+            let stop = lines.get(n + 1).map_or(g.len(), |m| m.glyphs.start);
+            let (x, end) = starts(b, g, l);
+            // Glyphs with text, and where each begins; what follows the visible part trails after it.
+            let mut spots: Vec<(usize, f64)> = vec![];
+            let mut pen = end;
+            for k in l.glyphs.start..stop {
+                let at = x.get(k - l.glyphs.start).copied().unwrap_or(pen);
+                if k - l.glyphs.start >= x.len() {
+                    pen = at + g[k].advance;
+                }
+                if !g[k].text.is_empty() {
+                    spots.push((k, at));
+                }
+            }
+            let zero = spots.first().map_or(end, |s| s.1);
+            let (from, to) = (
+                g.get(l.glyphs.start).map_or(total, |q| unit(q.at)),
+                g.get(stop).map_or(total, |q| unit(q.at)),
+            );
+            let mut chars = Vec::with_capacity(to - from);
+            for (i, (k, at)) in spots.iter().enumerate() {
+                let visible = k - l.glyphs.start < x.len();
+                let after = match spots.get(i + 1) {
+                    Some(s) if visible && s.0 - l.glyphs.start >= x.len() => end,
+                    Some(s) => s.1,
+                    None => pen.max(if visible { end } else { *at }),
+                };
+                let m = g[*k].text.chars().count();
+                for c in 0..m {
+                    let part = |c: usize| ((at + (after - at) * c as f64 / m as f64 - zero) * geo.unit) as f32;
+                    chars.push([part(c), part(c + 1)]);
+                    // The second half of a pair of units has no width of its own.
+                    let u = unit(g[*k].at + c + 1) - unit(g[*k].at + c);
+                    chars.extend((1..u).map(|_| [part(c + 1); 2]));
+                }
+            }
+            let (ux, uy) = to_user.apply(zero, l.y);
+            let (px, py) = down.apply(ux, uy);
+            TextLine {
+                from,
+                to,
+                x: px as f32,
+                y: py as f32,
+                up: (0.93 * l.size * geo.unit) as f32,
+                down: (0.22 * l.size * geo.unit) as f32,
+                chars,
+            }
+        })
+        .collect()
+}
+/// The box around the lines, as displayed.
+fn drawn(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line]) -> Area {
+    let mut r = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for l in lines {
+        let (x, end) = starts(b, g, l);
+        let from = x.first().copied().unwrap_or(end);
+        r = [
+            r[0].min(from),
+            r[1].min(l.y - 0.22 * l.size),
+            r[2].max(end),
+            r[3].max(l.y + 0.93 * l.size),
+        ];
+    }
+    geo.user_to_area(turn(b.angle).bounds(r))
 }
 /// New boxes for links whose words moved.
 fn link_moves(doc: &Doc, page: ObjectId, ed: &Editor, g: &[Glyph], lines: &[Line]) -> Vec<(ObjectId, Vec<[f64; 4]>)> {

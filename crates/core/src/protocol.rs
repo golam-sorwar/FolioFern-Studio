@@ -1,6 +1,8 @@
 //! Messages between the broker and its workers. Everything travels over standard input and
 //! output, so file names and passwords never appear on a command line.
-use crate::{FfError, Inspection, Operation, OutputFacts, PageContent, PageDifference, SearchHit, Secret, Warning};
+use crate::{
+    FfError, Inspection, Operation, OutputFacts, PageContent, PageDifference, SearchHit, Secret, TextDraft, Warning,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
@@ -93,6 +95,14 @@ pub enum Ask {
         y: u32,
         w: u32,
         h: u32,
+        /// Shows the page with the paragraph being typed.
+        #[serde(default)]
+        draft: bool,
+    },
+    /// Lays out a paragraph that is still being typed, on a copy of its page. None forgets the copy.
+    Draft {
+        id: String,
+        op: Option<Operation>,
     },
     Search {
         id: String,
@@ -136,6 +146,7 @@ pub enum Answer {
         warnings: Vec<Warning>,
     },
     Page(PageContent),
+    Draft(TextDraft),
     Hits(Vec<SearchHit>),
     Corners(Option<Vec<crate::Point>>),
     Names(Vec<String>),

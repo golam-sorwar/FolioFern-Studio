@@ -74,6 +74,15 @@ pub enum Command {
         y: u32,
         w: u32,
         h: u32,
+        /// Shows the page with the paragraph being typed.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        draft: bool,
+    },
+    /// Lays out a paragraph that is still being typed. Without a change the typing has ended.
+    Draft {
+        session: String,
+        op: Option<Operation>,
     },
     Search {
         session: String,
