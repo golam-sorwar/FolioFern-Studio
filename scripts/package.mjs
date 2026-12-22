@@ -15,7 +15,7 @@ const run = (file, args, cwd = root) => execFileSync(file, args, { cwd, stdio: '
 const triple = /host: (\S+)/.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
 const exe = platform === 'win32' ? '.exe' : '';
 
-// HEIC uses the system's libheif on Linux. Elsewhere the library must first be supplied by the packager.
+// HEIC uses the system's libheif on Linux and the codec of the system itself elsewhere.
 const heif = (process.env.FF_HEIF ?? (platform === 'linux' ? '1' : '0')) === '1';
 
 run('node', ['scripts/setup.mjs']);

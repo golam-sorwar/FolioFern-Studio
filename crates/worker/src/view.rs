@@ -359,7 +359,7 @@ impl Viewer {
                 pdf: Pdfium::available(),
                 office: ff_convert::engines::office().is_some(),
                 ocr_languages: ff_convert::engines::ocr_languages(),
-                heic: cfg!(feature = "heif"),
+                heic: ff_imaging::heic::ready(),
                 background: ff_convert::engines::model(crate::cutout::MODEL).is_some(),
                 archive_check: ff_convert::engines::verapdf().is_some(),
                 encoders: vec![

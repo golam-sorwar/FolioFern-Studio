@@ -1,13 +1,18 @@
 //! Pixel processing: decoding, geometry, colour, encoding and the size solver.
 pub mod adjust;
+mod avif;
+mod bmff;
 pub mod codec;
 pub mod decode;
 pub mod geometry;
+pub mod heic;
 pub mod jpeg;
 pub mod metadata;
 pub mod overlay;
 pub mod scan;
 pub mod solve;
+#[cfg(any(target_os = "macos", windows))]
+mod system;
 
 use ff_core::{ColourPolicy, MetadataPolicy, Operation, OrientMode, OutputFacts, Result, Warning};
 use image::DynamicImage;
@@ -63,6 +68,20 @@ impl Picture {
         }
         self.touched = true;
         Ok(())
+    }
+}
+
+fn empty(format: &str) -> Picture {
+    Picture {
+        frames: vec![],
+        icc: None,
+        exif: None,
+        ppi: None,
+        source_format: format.into(),
+        orientation: 1,
+        touched: false,
+        policy: MetadataPolicy::Preserve,
+        warnings: vec![],
     }
 }
 

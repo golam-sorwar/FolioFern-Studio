@@ -25,18 +25,20 @@ pub fn orient(pic: &mut Picture) -> Result<()> {
     if o == 1 {
         return Ok(());
     }
-    pic.map(|i| {
-        Ok(match o {
-            2 => i.fliph(),
-            3 => i.rotate180(),
-            4 => i.flipv(),
-            5 => i.rotate90().fliph(),
-            6 => i.rotate90(),
-            7 => i.rotate270().fliph(),
-            8 => i.rotate270(),
-            _ => i.clone(),
-        })
-    })
+    pic.map(|i| Ok(upright(i, o)))
+}
+/// Undoes a camera orientation from 1 to 8.
+pub fn upright(i: &DynamicImage, orientation: u8) -> DynamicImage {
+    match orientation {
+        2 => i.fliph(),
+        3 => i.rotate180(),
+        4 => i.flipv(),
+        5 => i.rotate90().fliph(),
+        6 => i.rotate90(),
+        7 => i.rotate270().fliph(),
+        8 => i.rotate270(),
+        _ => i.clone(),
+    }
 }
 
 pub fn crop(pic: &mut Picture, x: u32, y: u32, w: u32, h: u32) -> Result<()> {

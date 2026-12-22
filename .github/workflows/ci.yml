@@ -14,12 +14,13 @@ env:
   RUSTUP_TOOLCHAIN: 1.97.0
 jobs:
   test:
+    # Linux reads HEIC with libheif. The other systems are tested as packaged, with the codec of the system.
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, heif: true }
-          - { os: macos-15, heif: true }
+          - { os: macos-15, heif: false }
           - { os: windows-2022, heif: false }
     runs-on: ${{ matrix.os }}
     env:
@@ -44,7 +45,7 @@ jobs:
       - name: macOS libraries and checkers
         if: runner.os == 'macOS'
         run: |
-          brew install libheif nasm qpdf poppler openssl@3 tesseract tesseract-lang
+          brew install nasm qpdf poppler openssl@3 tesseract tesseract-lang
           brew install --cask libreoffice
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
       - name: Windows checkers

@@ -81,6 +81,11 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'destinationExists':
       return { title: 'A file with this name already exists', next: 'Keep both, or choose another name.' };
     case 'packMissing':
+      if (e.pack === 'heif')
+        return {
+          title: 'This computer can’t open HEIC photos',
+          next: 'Its system has no HEIC codec. Add the one from your system’s maker, or save the photo as JPG on the phone.',
+        };
       return { title: `${packName(e.pack)} isn’t installed`, next: 'See Settings, then Components, for how to add it.' };
     case 'verificationFailed':
       return { title: 'The result didn’t pass its check', next: `Nothing was saved: ${e.detail}.` };
@@ -111,13 +116,11 @@ export const packName = (p: string) =>
     ? 'The Office converter'
     : p.startsWith('ocr')
       ? 'The recognition language'
-      : p === 'heif'
-        ? 'HEIC support'
-        : p === 'background'
-          ? 'The background model'
-          : p === 'pdfium'
-            ? 'The PDF engine'
-            : `The ${p} component`;
+      : p === 'background'
+        ? 'The background model'
+        : p === 'pdfium'
+          ? 'The PDF engine'
+          : `The ${p} component`;
 
 const notes: Record<string, string> = {
   'alpha-flattened': 'Transparent areas were filled with the background colour',

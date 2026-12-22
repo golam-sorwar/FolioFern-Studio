@@ -207,6 +207,17 @@ pub fn profile_name(icc: &[u8]) -> String {
     .unwrap_or_else(|| "Embedded profile".into())
 }
 
+/// A profile for wide colour that a file only names by number. None for ordinary screen colour.
+pub fn named_profile(primaries: u16, transfer: u16) -> Option<Vec<u8>> {
+    use moxcms::ColorProfile;
+    let p = match (primaries, transfer) {
+        (12, 2 | 13) => ColorProfile::new_display_p3(),
+        (9, 1 | 6 | 14 | 15) => ColorProfile::new_bt2020(),
+        _ => return None,
+    };
+    p.encode().ok()
+}
+
 /// Colour-manages to sRGB and drops the profile.
 pub fn to_srgb(pic: &mut Picture) -> Result<()> {
     use moxcms::{ColorProfile, Layout, TransformOptions};
