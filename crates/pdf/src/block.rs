@@ -242,23 +242,17 @@ fn rows(c: &Contents) -> Vec<Open> {
                     break;
                 }
             }
-            if walled(
-                c,
-                [r.right().min(x1), r.y, x0.max(r.left()), r.y + 0.5 * big],
-                o.angle,
-                true,
-            ) {
-                continue;
-            }
             let near = if raised { 0.35 * r.size } else { 0.9 * big };
             let clip = c.shows[r.shows[0]].at.clip;
             let near = if clip != s.at.clip { near.min(0.6 * big) } else { near };
-            if (-0.35 * small..near).contains(&(x0 - r.right())) {
-                found = Some((i, 0));
-                break;
+            let after = (-0.35 * small..near).contains(&(x0 - r.right()));
+            let before = level && (-0.1 * small..near).contains(&(r.left() - x1));
+            if !after && !before {
+                continue;
             }
-            if level && (-0.1 * small..near).contains(&(r.left() - x1)) {
-                found = Some((i, 1));
+            let gap = [r.right().min(x1), r.y, x0.max(r.left()), r.y + 0.5 * big];
+            if !walled(c, gap, o.angle, true) {
+                found = Some((i, if after { 0 } else { 1 }));
                 break;
             }
         }
@@ -325,8 +319,21 @@ fn rows(c: &Contents) -> Vec<Open> {
 
 /// Attaches thin drawn lines to the words they decorate.
 fn decorate(c: &Contents, out: &mut [Open]) {
+    // Most shapes are not thin lines at any angle the text has, so they are ruled out before looking at rows.
+    let mut angles: Vec<f64> = out.iter().map(|o| o.angle).collect();
+    angles.sort_by(f64::total_cmp);
+    angles.dedup();
+    let turns: Vec<Matrix> = angles.iter().map(|a| turn(-a)).collect();
+    let thickest = 0.15 * out.iter().map(|o| o.row.size).fold(0.0, f64::max);
     for (k, s) in c.shapes.iter().enumerate() {
         if !s.simple || s.clips || s.lead == 0 || s.filled == s.stroked {
+            continue;
+        }
+        let thin = |t: &Matrix| {
+            let q = t.bounds(s.bounds);
+            q[3] - q[1] < thickest
+        };
+        if !turns.iter().any(thin) {
             continue;
         }
         for o in out.iter_mut() {
