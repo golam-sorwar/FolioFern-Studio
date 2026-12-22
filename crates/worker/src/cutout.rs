@@ -1,5 +1,5 @@
 //! Subject separation with a small local network (U²-Net, portable variant).
-use ff_core::{FfError, Result};
+use ff_core::{FfError, MaskEdge, MaskStroke, Result};
 use ff_imaging::Picture;
 use image::{imageops::FilterType, DynamicImage, GrayImage};
 use tract_onnx::prelude::*;
@@ -7,8 +7,8 @@ use tract_onnx::prelude::*;
 pub const MODEL: &str = "u2netp.onnx";
 const SIDE: usize = 320;
 
-/// How strongly each pixel belongs to the main subject.
-fn mask(img: &DynamicImage) -> Result<GrayImage> {
+/// How strongly each part belongs to the main subject, as a small picture.
+pub fn guess(img: &DynamicImage) -> Result<GrayImage> {
     let file = ff_convert::engines::model(MODEL).ok_or(FfError::PackMissing {
         pack: "background".into(),
     })?;
@@ -33,54 +33,37 @@ fn mask(img: &DynamicImage) -> Result<GrayImage> {
     if !hi.is_finite() || hi - lo <= 0.2 {
         return Err(FfError::invalid("no clear subject was found in this picture"));
     }
-    let m = GrayImage::from_raw(
+    GrayImage::from_raw(
         SIDE as u32,
         SIDE as u32,
         v.iter().map(|x| ((x - lo) / (hi - lo) * 255.0) as u8).collect(),
     )
-    .ok_or_else(|| FfError::damaged("mask"))?;
-    Ok(image::imageops::resize(
-        &m,
-        img.width(),
-        img.height(),
-        FilterType::CatmullRom,
-    ))
+    .ok_or_else(|| FfError::damaged("mask"))
 }
 
-pub fn remove(p: &mut Picture, background: Option<&str>) -> Result<()> {
+/// `known` is a guess made before for the same picture, which takes most of the time.
+pub fn remove(
+    p: &mut Picture,
+    background: Option<&str>,
+    strokes: &[MaskStroke],
+    edge: &MaskEdge,
+    known: Option<&GrayImage>,
+) -> Result<()> {
     if p.frames.len() != 1 {
         return Err(FfError::invalid("choose a picture without animation"));
     }
-    ff_imaging::apply(
-        p,
-        &ff_core::Operation::Orient {
-            mode: ff_core::OrientMode::Auto,
-        },
-    )?;
+    ff_imaging::geometry::orient(p)?;
     let fill = background.map(ff_imaging::geometry::colour).transpose()?;
-    let f = &mut p.frames[0];
-    let m = mask(&f.image)?;
-    let mut img = f.image.to_rgba8();
-    for (px, k) in img.pixels_mut().zip(m.pixels()) {
-        // A gentle curve settles nearly solid and nearly empty areas without hardening the edge.
-        let t = ((k[0] as f32 / 255.0 - 0.08) / 0.84).clamp(0.0, 1.0);
-        let a = px[3] as f32 * t * t * (3.0 - 2.0 * t);
-        match fill {
-            None => px[3] = a.round() as u8,
-            Some(c) => {
-                let a = a / 255.0;
-                for i in 0..3 {
-                    px[i] = (px[i] as f32 * a + c[i] as f32 * (1.0 - a)).round() as u8;
-                }
-                px[3] = 255;
-            }
+    let made;
+    let g = match known {
+        Some(g) => g,
+        None => {
+            made = guess(p.image())?;
+            &made
         }
-    }
-    f.image = DynamicImage::ImageRgba8(img);
-    p.touched = true;
-    p.warnings.push(ff_core::Warning::new(
-        "check-edges",
-        "look closely at hair, glass and fine edges",
-    ));
+    };
+    let m = ff_imaging::mask::settle(p.image(), g, edge, strokes)?;
+    ff_imaging::mask::cut(p, &m, fill)?;
+    p.warn("check-edges", "look closely at hair, glass and fine edges");
     Ok(())
 }

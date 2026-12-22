@@ -3,6 +3,7 @@ import type { Conflict } from "./Conflict";
 import type { LengthUnit } from "./LengthUnit";
 import type { Motion } from "./Motion";
 import type { Resource } from "./Resource";
+import type { SavedSize } from "./SavedSize";
 import type { Theme } from "./Theme";
 
 export type Settings = { theme: Theme, motion: Motion, language: string, units: LengthUnit, resource: Resource, conflict: Conflict, 
@@ -17,4 +18,8 @@ author: string,
 /**
  * Command name to key combination, only for changed shortcuts.
  */
-shortcuts: { [key in string]: string }, sidebarCollapsed: boolean, ocrLanguages: Array<string>, };
+shortcuts: { [key in string]: string }, sidebarCollapsed: boolean, ocrLanguages: Array<string>, 
+/**
+ * Picture sizes kept under a name.
+ */
+sizes: Array<SavedSize>, };

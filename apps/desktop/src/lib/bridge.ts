@@ -6,6 +6,7 @@ import type { Event as AppEvent } from '@/bindings/Event';
 import type { FfError } from '@/bindings/FfError';
 import type { Grant } from '@/bindings/Grant';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
+import type { NamePlan } from '@/bindings/NamePlan';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PageContent } from '@/bindings/PageContent';
 import type { Point } from '@/bindings/Point';
@@ -37,6 +38,7 @@ interface Results {
   draft: TextDraft | null;
   search: SearchHit[];
   findPage: Point[] | null;
+  names: NamePlan[];
   fonts: string[];
   compare: PageDifference[];
   check: DocumentCheck;

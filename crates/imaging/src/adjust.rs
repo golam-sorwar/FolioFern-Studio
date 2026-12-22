@@ -1,8 +1,48 @@
 use crate::{geometry, Picture};
-use ff_core::{Adjust, Area, FfError, ObscureMode, Result};
+use ff_core::{Adjust, Area, FfError, ObscureMode, Point, Result};
 use image::{DynamicImage, GenericImage, GenericImageView, Rgba};
 
-fn channel(a: &Adjust, c: usize) -> impl Fn(f32) -> f32 {
+/// A smooth line through the points that never overshoots them. Points must run from dark to light.
+fn curve(points: &[Point]) -> Result<impl Fn(f32) -> f32> {
+    let p: Vec<(f32, f32)> = points.iter().map(|p| (p.x, p.y)).collect();
+    let inside = |v: f32| (0.0..=1.0).contains(&v);
+    if p.len() > 32 || p.iter().any(|p| !inside(p.0) || !inside(p.1)) || p.windows(2).any(|w| w[1].0 - w[0].0 < 1e-4) {
+        return Err(FfError::invalid("the points of a curve must run from dark to light"));
+    }
+    let rise: Vec<f32> = p.windows(2).map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0)).collect();
+    // Slopes after Fritsch and Carlson: flat where the direction turns, and never steeper than three times a side.
+    let slope: Vec<f32> = (0..p.len())
+        .map(|i| match (i.checked_sub(1).and_then(|i| rise.get(i)), rise.get(i)) {
+            (Some(a), Some(b)) if a * b <= 0.0 => 0.0,
+            (Some(a), Some(b)) => 2.0 * a * b / (a + b),
+            (Some(a), None) | (None, Some(a)) => *a,
+            _ => 0.0,
+        })
+        .collect();
+    Ok(move |v: f32| {
+        let Some(last) = p.last() else { return v };
+        if v <= p[0].0 {
+            return p[0].1;
+        }
+        if v >= last.0 {
+            return last.1;
+        }
+        let i = p.partition_point(|q| q.0 <= v) - 1;
+        let (a, b) = (p[i], p[i + 1]);
+        let w = b.0 - a.0;
+        let t = (v - a.0) / w;
+        let (t2, t3) = (t * t, t * t * t);
+        ((2.0 * t3 - 3.0 * t2 + 1.0) * a.1
+            + (t3 - 2.0 * t2 + t) * w * slope[i]
+            + (3.0 * t2 - 2.0 * t3) * b.1
+            + (t3 - t2) * w * slope[i + 1])
+            .clamp(0.0, 1.0)
+    })
+}
+
+fn channel(a: &Adjust, c: usize) -> Result<impl Fn(f32) -> f32> {
+    let whole = curve(&a.curve)?;
+    let own = curve([&a.curve_red, &a.curve_green, &a.curve_blue][c])?;
     let gain = 2f32.powf(a.exposure);
     let warm = match c {
         0 => 1.0 + a.temperature / 400.0,
@@ -16,10 +56,10 @@ fn channel(a: &Adjust, c: usize) -> impl Fn(f32) -> f32 {
     } else {
         1.0 + contrast / 100.0
     };
-    move |v| {
+    Ok(move |v: f32| {
         let v = ((v - lo) / (hi - lo).max(1e-3)).clamp(0.0, 1.0).powf(1.0 / gamma);
-        ((v * gain * warm + bright - 0.5) * k + 0.5).clamp(0.0, 1.0)
-    }
+        own(whole(((v * gain * warm + bright - 0.5) * k + 0.5).clamp(0.0, 1.0)))
+    })
 }
 
 pub fn adjust(pic: &mut Picture, a: &Adjust) -> Result<()> {
@@ -49,7 +89,7 @@ pub fn adjust(pic: &mut Picture, a: &Adjust) -> Result<()> {
     if *a == Adjust::default() {
         return Ok(());
     }
-    let f = [channel(a, 0), channel(a, 1), channel(a, 2)];
+    let f = [channel(a, 0)?, channel(a, 1)?, channel(a, 2)?];
     let (sat, vib) = (1.0 + a.saturation / 100.0, a.vibrance / 100.0);
     let mix = |p: [f32; 3]| {
         let l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];

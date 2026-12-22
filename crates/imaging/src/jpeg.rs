@@ -78,9 +78,13 @@ pub fn decode_cmyk(b: &[u8]) -> Result<(DynamicImage, bool)> {
     if inverted {
         px.iter_mut().flatten().for_each(|v| *v = 255 - *v);
     }
-    let mut out = vec![0u8; px.len() * 4];
+    ink_to_colour(px.as_flattened(), w, h, icc.as_deref())
+}
+
+/// Turns amounts of ink, 255 being full, into colours. Tells whether a profile guided it.
+pub fn ink_to_colour(px: &[u8], w: u32, h: u32, icc: Option<&[u8]>) -> Result<(DynamicImage, bool)> {
+    let mut out = vec![0u8; px.len()];
     let done = icc
-        .as_deref()
         .and_then(|p| {
             use moxcms::{ColorProfile, Layout, TransformOptions};
             let src = ColorProfile::new_from_slice(p).ok()?;
@@ -92,11 +96,11 @@ pub fn decode_cmyk(b: &[u8]) -> Result<(DynamicImage, bool)> {
                     TransformOptions::default(),
                 )
                 .ok()?;
-            t.transform(px.as_flattened(), &mut out).ok()
+            t.transform(px, &mut out).ok()
         })
         .is_some();
     if !done {
-        for (o, p) in out.chunks_exact_mut(4).zip(&px) {
+        for (o, p) in out.chunks_exact_mut(4).zip(px.chunks_exact(4)) {
             let k = 255 - p[3] as u32;
             for c in 0..3 {
                 o[c] = ((255 - p[c] as u32) * k / 255) as u8;
@@ -104,7 +108,7 @@ pub fn decode_cmyk(b: &[u8]) -> Result<(DynamicImage, bool)> {
         }
     }
     out.chunks_exact_mut(4).for_each(|p| p[3] = 255);
-    let img = image::RgbaImage::from_raw(w, h, out).ok_or_else(|| FfError::damaged("CMYK JPEG"))?;
+    let img = image::RgbaImage::from_raw(w, h, out).ok_or_else(|| FfError::damaged("CMYK picture"))?;
     Ok((DynamicImage::ImageRgba8(img), done))
 }
 

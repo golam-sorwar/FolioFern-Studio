@@ -33,6 +33,12 @@ struct ImageDoc {
     source: Vec<u8>,
     info: ImageInfo,
     proxy: Option<(Picture, f32, (u32, u32))>,
+    /// The page the reduced picture shows.
+    page: u32,
+    /// What belongs to the subject, found once for the page.
+    guess: Option<image::GrayImage>,
+    /// Pictures laid over this one.
+    tops: Vec<(std::path::PathBuf, Vec<u8>)>,
     full: Option<DynamicImage>,
 }
 enum Open {
@@ -209,14 +215,29 @@ impl ImageDoc {
         self.full.as_ref().ok_or(FfError::WorkerCrashed)
     }
     /// Shows steps on a reduced picture, scaling every pixel measure so the result matches the export.
-    fn preview(&mut self, steps: &[Operation], max: u32) -> Result<(DynamicImage, (u32, u32), Vec<Warning>)> {
+    fn preview(
+        &mut self,
+        steps: &[Operation],
+        max: u32,
+        extras: &[Input],
+    ) -> Result<(DynamicImage, (u32, u32), Vec<Warning>)> {
         let max = max.clamp(64, 4096);
+        let page = match steps.first() {
+            Some(Operation::PickPage { page }) => *page,
+            _ => 0,
+        };
+        if page != self.page {
+            (self.page, self.proxy, self.guess) = (page, None, None);
+        }
         if self
             .proxy
             .as_ref()
             .is_none_or(|p| p.0.size().0.max(p.0.size().1) < max && p.1 < 1.0)
         {
-            let mut p = decode::decode(&self.source, Some(self.info.width.max(self.info.height)))?;
+            let mut p = match page {
+                0 => decode::decode(&self.source, Some(self.info.width.max(self.info.height)))?,
+                n => decode::decode_page(&self.source, n)?,
+            };
             p.frames.truncate(1);
             geometry::orient(&mut p)?;
             let (w, h) = p.size();
@@ -230,10 +251,40 @@ impl ImageDoc {
             return Err(FfError::WorkerCrashed);
         };
         let (mut p, mut k, mut full) = (p.clone(), *k, *size);
+        let mut moved = false;
         for s in steps {
             let mut s = s.clone();
             match &mut s {
-                Operation::Encode { .. } | Operation::Orient { .. } | Operation::Density { .. } => continue,
+                Operation::Encode { .. }
+                | Operation::Orient { .. }
+                | Operation::Density { .. }
+                | Operation::PickPage { .. } => continue,
+                Operation::PictureOverlay { input, .. } => {
+                    let i = input
+                        .checked_sub(1)
+                        .and_then(|i| extras.get(i))
+                        .ok_or_else(|| FfError::invalid("a file this step needs is missing"))?;
+                    if self.tops.iter().all(|t| t.0 != i.path) {
+                        self.tops.truncate(3);
+                        self.tops.insert(0, (i.path.clone(), pipeline::read(i)?));
+                    }
+                    let b = self.tops.iter().find(|t| t.0 == i.path).map_or(&[][..], |t| &t.1);
+                    let top = pipeline::overlay_picture(b, &mut p)?;
+                    ff_imaging::overlay::picture(&mut p, &top, &s)?;
+                    continue;
+                }
+                Operation::RemoveBackground {
+                    background,
+                    strokes,
+                    edge,
+                } => {
+                    if self.guess.is_none() && !moved {
+                        self.guess = Some(crate::cutout::guess(p.image())?);
+                    }
+                    let known = self.guess.as_ref().filter(|_| !moved);
+                    crate::cutout::remove(&mut p, background.as_deref(), strokes, edge, known)?;
+                    continue;
+                }
                 Operation::Crop { x, y, width, height } => {
                     if *width == 0
                         || *height == 0
@@ -251,31 +302,26 @@ impl ImageDoc {
                     (*width, *height) = (px(*width, k).min(pw - *x), px(*height, k).min(ph - *y));
                 }
                 Operation::Resize { .. } => {
-                    let c = geometry::plan(full.0, full.1, &s)?.canvas;
-                    let Operation::Resize {
-                        width,
-                        height,
-                        percent,
-                        longest,
-                        shortest,
-                        never_upscale,
-                        auto_swap,
-                        ..
-                    } = &mut s
-                    else {
+                    // The export's own plan is carried out on the reduced picture, so both agree.
+                    let mut plan = geometry::plan(full.0, full.1, &s)?;
+                    let Operation::Resize { filter, background, .. } = &s else {
                         continue;
                     };
-                    k = (max as f32 / c.0.max(c.1) as f32).min(1.0);
-                    (
-                        *width,
-                        *height,
-                        *percent,
-                        *longest,
-                        *shortest,
-                        *never_upscale,
-                        *auto_swap,
-                    ) = (Some(px(c.0, k)), Some(px(c.1, k)), None, None, None, false, false);
-                    full = c;
+                    let (pw, ph) = p.size();
+                    let (x, y) = (px(plan.src.0 + 1, k).min(pw) - 1, px(plan.src.1 + 1, k).min(ph) - 1);
+                    plan.src = (x, y, px(plan.src.2, k).min(pw - x), px(plan.src.3, k).min(ph - y));
+                    full = plan.canvas;
+                    k = (max as f32 / full.0.max(full.1) as f32).min(1.0);
+                    let canvas = (px(full.0, k), px(full.1, k));
+                    plan.scaled = (px(plan.scaled.0, k).min(canvas.0), px(plan.scaled.1, k).min(canvas.1));
+                    let shift = |v: u32, room: u32| ((v as f32 * k).round() as u32).min(room);
+                    plan.offset = (
+                        shift(plan.offset.0, canvas.0 - plan.scaled.0),
+                        shift(plan.offset.1, canvas.1 - plan.scaled.1),
+                    );
+                    plan.canvas = canvas;
+                    geometry::carry_out(&mut p, &plan, *filter, background.as_deref())?;
+                    continue;
                 }
                 Operation::Canvas { width, height, .. } => {
                     full = (*width, *height);
@@ -302,6 +348,7 @@ impl ImageDoc {
             }
             let before = p.size();
             ff_imaging::apply(&mut p, &s)?;
+            moved = true;
             if matches!(s, Operation::Rotate { .. }) {
                 let now = p.size();
                 full = if now == (before.1, before.0) {
@@ -392,9 +439,12 @@ impl Viewer {
                     info: decode::inspect(&b, "")?,
                     source: b,
                     proxy: None,
+                    page: 0,
+                    guess: None,
+                    tops: vec![],
                     full: None,
                 };
-                let (i, full, w) = d.preview(&[], max)?;
+                let (i, full, w) = d.preview(&[], max, &[])?;
                 Ok(pixels(i, full, w))
             }
             Ask::Open { id, input, edits, at } => {
@@ -412,6 +462,9 @@ impl Viewer {
                             source: b,
                             info: info.clone(),
                             proxy: None,
+                            page: 0,
+                            guess: None,
+                            tops: vec![],
                             full: None,
                         })),
                     );
@@ -524,9 +577,12 @@ impl Viewer {
                 }
                 just(Answer::Hits(out))
             }
-            Ask::Preview { id, steps, max } => match self.docs.get_mut(&id) {
+            Ask::Taken { input } => just(Answer::Names(
+                metadata::taken_from(&pipeline::read(&input)?).into_iter().collect(),
+            )),
+            Ask::Preview { id, steps, max, extras } => match self.docs.get_mut(&id) {
                 Some(Open::Image(d)) => {
-                    let (i, full, w) = d.preview(&steps, max)?;
+                    let (i, full, w) = d.preview(&steps, max, &extras)?;
                     Ok(pixels(i, full, w))
                 }
                 _ => Err(FfError::invalid("this is not an image")),

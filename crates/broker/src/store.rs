@@ -1,6 +1,6 @@
 //! State behind the interface and the handling of every command.
 use crate::{
-    command::{Command, Event, Grant, RecipeList, Reply, Saved},
+    command::{Command, Event, Grant, NamePlan, RecipeList, Reply, Saved},
     files,
     settings::{self, read, write, Settings},
     watch, Places, Shell,
@@ -367,6 +367,16 @@ impl Broker {
         self.show(s, a)
     }
     /// Runs a request on one file, then removes the private copy that was made for it.
+    fn further(&self, handles: &[String]) -> Result<Vec<Input>> {
+        let one = |h: &String| {
+            self.source(&JobInput {
+                handle: h.clone(),
+                revision: String::new(),
+            })
+            .map(|f| Self::input(&f))
+        };
+        handles.iter().map(one).collect()
+    }
     fn briefly<T>(&self, handle: String, f: impl FnOnce(Input) -> Result<T>) -> Result<T> {
         let i = self.source(&JobInput {
             handle,
@@ -838,16 +848,7 @@ impl Broker {
             }
             Command::Edit { session, op, extras } => {
                 let d = self.editable(&session)?;
-                let extras = extras
-                    .iter()
-                    .map(|h| {
-                        self.source(&JobInput {
-                            handle: h.clone(),
-                            revision: String::new(),
-                        })
-                        .map(|f| Self::input(&f))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let extras = self.further(&extras)?;
                 let e = Edit { op, extras };
                 let (a, _) = self.viewer.ask(
                     Some(&d),
@@ -933,7 +934,64 @@ impl Broker {
                 Answer::Hits(h) => to_json(h),
                 _ => Err(FfError::WorkerCrashed),
             },
-            Command::Preview { session, steps, max } => {
+            Command::Names {
+                files,
+                pattern,
+                ext,
+                grant,
+                conflict,
+            } => {
+                let dir = match grant.map(|g| self.allowed(&g)).transpose()? {
+                    Some(Allowed::Folder(p)) => Some(p),
+                    _ => None,
+                };
+                let dated = pattern.contains("{date}") || pattern.contains("{time}");
+                let mut wanted = vec![];
+                for (n, f) in files.into_iter().take(5000).enumerate() {
+                    let file = self.source(&JobInput {
+                        handle: f.handle.clone(),
+                        revision: String::new(),
+                    })?;
+                    let taken = if dated {
+                        self.briefly(f.handle, |input| match self.thumbs.ask(None, Ask::Taken { input })?.0 {
+                            Answer::Names(n) => Ok(n.into_iter().next()),
+                            _ => Err(FfError::WorkerCrashed),
+                        })?
+                    } else {
+                        None
+                    };
+                    let t = ff_export::Tokens {
+                        stem: ff_export::names::stem(&file.name).to_owned(),
+                        ext: ext.clone(),
+                        n: n + 1,
+                        width: f.width,
+                        height: f.height,
+                        taken,
+                        ..Default::default()
+                    };
+                    wanted.push(ff_export::expand(&pattern, &t)?);
+                }
+                let there = |n: &str| dir.as_ref().is_some_and(|d| d.join(n).symlink_metadata().is_ok());
+                let named = match conflict {
+                    // Older files give way, but results of one batch never replace each other.
+                    Conflict::Replace => ff_export::names::resolve(&wanted, &|_| false, true),
+                    c => ff_export::names::resolve(&wanted, &there, c == Conflict::Number),
+                };
+                to_json(
+                    wanted
+                        .into_iter()
+                        .zip(named)
+                        .map(|(wanted, name)| NamePlan { wanted, name })
+                        .collect::<Vec<_>>(),
+                )
+            }
+            Command::Preview {
+                session,
+                steps,
+                max,
+                extras,
+            } => {
+                let extras = self.further(&extras)?;
                 let d = self.doc(&session)?;
                 self.pixels(self.viewer.ask(
                     Some(&d),
@@ -941,6 +999,7 @@ impl Broker {
                         id: session,
                         steps,
                         max,
+                        extras,
                     },
                 )?)
             }

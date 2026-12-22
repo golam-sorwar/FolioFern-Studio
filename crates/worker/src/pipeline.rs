@@ -314,6 +314,15 @@ fn mend(b: &[u8], pw: Option<&str>) -> Result<Doc> {
     Ok(d)
 }
 
+/// A picture to lay over another one. Both are brought to the same colours first.
+pub fn overlay_picture(b: &[u8], under: &mut Picture) -> Result<image::DynamicImage> {
+    let mut top = decode::decode(b, Some(1024))?;
+    ff_imaging::geometry::orient(&mut top)?;
+    ff_imaging::metadata::to_srgb(&mut top)?;
+    ff_imaging::metadata::to_srgb(under)?;
+    Ok(top.frames.swap_remove(0).image)
+}
+
 fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
     match v {
         Value::Image(mut p, b) => match op {
@@ -321,8 +330,23 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 encode(c, *p, &b, op, "", None)?;
                 Ok(Value::Nothing)
             }
-            Operation::RemoveBackground { background } => {
-                crate::cutout::remove(&mut p, background.as_deref())?;
+            Operation::PickPage { page } => {
+                let n = decode::sniff(&b).map_or("", |s| s.label());
+                *p = decode::decode_page(&b, *page)?;
+                p.source_format = n.into();
+                Ok(Value::Image(p, b))
+            }
+            Operation::PictureOverlay { input, .. } => {
+                let top = overlay_picture(&read(c.input(*input)?)?, &mut p)?;
+                ff_imaging::overlay::picture(&mut p, &top, op)?;
+                Ok(Value::Image(p, b))
+            }
+            Operation::RemoveBackground {
+                background,
+                strokes,
+                edge,
+            } => {
+                crate::cutout::remove(&mut p, background.as_deref(), strokes, edge, None)?;
                 Ok(Value::Image(p, b))
             }
             Operation::OcrData { languages, format } => {
@@ -662,6 +686,7 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
                     ppi: Some(*dpi),
                     source_format: String::new(),
                     orientation: 1,
+                    plays: 0,
                     touched: true,
                     policy: MetadataPolicy::Preserve,
                     warnings: vec![],

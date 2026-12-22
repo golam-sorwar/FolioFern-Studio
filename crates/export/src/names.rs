@@ -10,6 +10,8 @@ pub struct Tokens {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub part: String,
+    /// When the photo was taken, as `2024-05-31T18:04:59`.
+    pub taken: Option<String>,
 }
 
 pub fn stem(name: &str) -> &str {
@@ -37,6 +39,13 @@ pub fn expand(pattern: &str, t: &Tokens) -> Result<String> {
             "ext" => t.ext.clone(),
             "n" => t.n.to_string(),
             "part" => t.part.clone(),
+            // A made-up date would sort the photo to the wrong place.
+            k @ ("date" | "time") => match t.taken.as_deref().and_then(|v| v.split_once('T')) {
+                Some((d, _)) if k == "date" => d.to_owned(),
+                Some((_, h)) => h.replace(':', "-"),
+                None if k == "date" => "undated".into(),
+                None => String::new(),
+            },
             "page" => t.page.map_or(String::new(), |p| p.to_string()),
             "width" => t.width.map_or(String::new(), |v| v.to_string()),
             _ => t.height.map_or(String::new(), |v| v.to_string()),
@@ -107,9 +116,56 @@ pub fn numbered(name: &str, n: usize) -> String {
     }
 }
 
+/// The name each result would get in a folder that already holds some files. `None` stays where the name is taken
+/// and nothing may be renamed.
+pub fn resolve(names: &[String], taken: &dyn Fn(&str) -> bool, renumber: bool) -> Vec<Option<String>> {
+    let mut used = std::collections::HashSet::new();
+    names
+        .iter()
+        .map(|n| {
+            let free =
+                |n: &str, used: &std::collections::HashSet<String>| !used.contains(&n.to_lowercase()) && !taken(n);
+            let to = if free(n, &used) {
+                Some(n.clone())
+            } else if renumber {
+                (2..10_000).map(|i| numbered(n, i)).find(|n| free(n, &used))
+            } else {
+                None
+            };
+            if let Some(t) = &to {
+                used.insert(t.to_lowercase());
+            }
+            to
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn photos_are_named_by_when_they_were_taken() {
+        let mut t = Tokens {
+            stem: "IMG_0042".into(),
+            ext: "jpg".into(),
+            taken: Some("2024-05-31T18:04:59".into()),
+            ..Default::default()
+        };
+        let p = "{date} {time} {stem}.{ext}";
+        assert_eq!(expand(p, &t).unwrap(), "2024-05-31 18-04-59 IMG_0042.jpg");
+        t.taken = None;
+        assert_eq!(expand("{date}-{stem}.{ext}", &t).unwrap(), "undated-IMG_0042.jpg");
+        let n = ["a.jpg", "A.jpg", "b.jpg", "a.jpg"].map(String::from);
+        let r = resolve(&n, &|n| n == "b.jpg", true);
+        assert_eq!(
+            r,
+            ["a.jpg", "A (2).jpg", "b (2).jpg", "a (3).jpg"].map(|n| Some(n.to_owned()))
+        );
+        assert_eq!(
+            resolve(&n, &|n| n == "b.jpg", false),
+            [Some("a.jpg".into()), None, None, None]
+        );
+    }
     #[test]
     fn patterns_and_unsafe_names() {
         let t = Tokens {

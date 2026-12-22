@@ -8,6 +8,22 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export, optional_fields)]
+pub struct NameWish {
+    pub handle: String,
+    /// Expected size of the result, if known.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+/// What a result would be called. No name means that it would not be saved.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct NamePlan {
+    pub wanted: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
 #[serde(
     tag = "do",
     rename_all = "camelCase",
@@ -96,6 +112,19 @@ pub enum Command {
         session: String,
         steps: Vec<Operation>,
         max: u32,
+        /// Further files the steps refer to.
+        #[serde(default)]
+        extras: Vec<String>,
+    },
+    /// The names a batch would give its results, before anything is made.
+    Names {
+        files: Vec<NameWish>,
+        pattern: String,
+        ext: String,
+        /// The folder to look in for names already taken.
+        grant: Option<String>,
+        #[serde(default)]
+        conflict: Conflict,
     },
     FindPage {
         session: String,

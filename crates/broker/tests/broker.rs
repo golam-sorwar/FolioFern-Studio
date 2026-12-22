@@ -689,6 +689,108 @@ fn sign_check_and_archive() {
         .any(|w| w.code.starts_with("archive-")));
 }
 
+/// A logo is a second file of the job, and an exact page can be chosen before anything else.
+#[test]
+fn a_picture_watermark_and_a_backdrop_reach_the_file_and_the_preview() {
+    let a = app();
+    let png = |f: &dyn Fn(u32, u32) -> image::Rgba<u8>, w, h| {
+        let mut c = std::io::Cursor::new(vec![]);
+        image::RgbaImage::from_fn(w, h, f)
+            .write_to(&mut c, image::ImageFormat::Png)
+            .unwrap();
+        c.into_inner()
+    };
+    let photo = a.file("photo.png", &png(&|_, _| image::Rgba([240, 240, 240, 255]), 600, 400));
+    let logo = a.file("logo.png", &png(&|_, _| image::Rgba([200, 0, 0, 255]), 60, 60));
+    let steps = json!([
+        {"op":"orient","mode":"auto"},
+        {"op":"picture-overlay","input":1,"x":0.9,"y":0.9,"width":0.1},
+        {"op":"encode","format":"png"}
+    ]);
+    let request = json!({
+        "schema": 1, "inputs": [photo], "extras": [logo], "steps": steps,
+        "pattern": "marked.png", "destination": {"grant": a.folder()}
+    });
+    let id = a.call(json!({"do":"start","request":request})).unwrap();
+    let s = a.wait(id.as_str().unwrap());
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let i = image::open(a.path("out/marked.png")).unwrap().to_rgba8();
+    assert_eq!(
+        (i.get_pixel(540, 360).0, i.get_pixel(500, 360).0),
+        ([200, 0, 0, 255], [240, 240, 240, 255])
+    );
+    assert_eq!(i.get_pixel(540, 325).0[1], 240);
+
+    let o = a.call(json!({"do":"open","handle":photo["handle"]})).unwrap();
+    let ask = |extras: serde_json::Value| json!({"do":"preview","session":o["session"],"max":300,"steps":steps,"extras":extras});
+    let raw = a.raw(ask(json!([logo["handle"]])));
+    let px = &raw[raw.len() - 300 * 200 * 4..];
+    let at = |x: usize, y: usize| &px[(y * 300 + x) * 4..][..3];
+    assert_eq!((at(270, 180), at(250, 180)), (&[200, 0, 0][..], &[240, 240, 240][..]));
+    assert!(
+        a.call(ask(json!([]))).is_err(),
+        "a missing file is an error, not a silent gap"
+    );
+}
+
+#[test]
+fn names_by_date_are_shown_with_their_conflicts_first() {
+    let a = app();
+    let shot = |name: &str, date: Option<&str>, shade: u8| {
+        let mut c = std::io::Cursor::new(vec![]);
+        image::RgbImage::from_pixel(40, 30, image::Rgb([shade; 3]))
+            .write_to(&mut c, image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut b = c.into_inner();
+        if let Some(d) = date {
+            // A minimal block of camera details holding one text: when it was taken.
+            let mut t = b"II*\0\x08\0\0\0\x01\0\x32\x01\x02\0\x14\0\0\0\x1a\0\0\0\0\0\0\0".to_vec();
+            t.extend(d.as_bytes());
+            t.push(0);
+            let mut s = vec![0xFF, 0xE1];
+            s.extend(((t.len() + 8) as u16).to_be_bytes());
+            s.extend(b"Exif\0\0");
+            s.extend(t);
+            b.splice(2..2, s);
+        }
+        a.file(name, &b)
+    };
+    let files = [
+        shot("IMG_1.jpg", Some("2024:05:31 18:04:59"), 10),
+        shot("IMG_2.jpg", Some("2024:05:31 18:04:59"), 90),
+        shot("IMG_3.jpg", None, 170),
+    ];
+    let folder = a.folder();
+    std::fs::write(a.path("out/undated.jpg"), b"older").unwrap();
+    let ask = |conflict: &str| {
+        let wishes: Vec<_> = files.iter().map(|f| json!({"handle": f["handle"]})).collect();
+        a.call(json!({"do":"names","files":wishes,"pattern":"{date}.{ext}","ext":"jpg","grant":folder,"conflict":conflict}))
+            .unwrap()
+    };
+    let n = ask("number");
+    let names: Vec<_> = (0..3).map(|i| n[i]["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["2024-05-31.jpg", "2024-05-31 (2).jpg", "undated (2).jpg"]);
+    assert_eq!(n[1]["wanted"], "2024-05-31.jpg");
+    let n = ask("skip");
+    assert!(n[0]["name"].is_string() && n[1]["name"].is_null() && n[2]["name"].is_null());
+
+    // The batch then does exactly what was shown, although personal details are removed from the pictures.
+    let request = json!({
+        "schema": 1, "inputs": files,
+        "steps": [{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","quality":80}],
+        "pattern": "{date}.{ext}", "destination": {"grant": folder, "conflict": "number"}
+    });
+    let id = a.call(json!({"do":"start","request":request})).unwrap();
+    let s = a.wait(id.as_str().unwrap());
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let mut made: Vec<_> = s.items.iter().map(|i| i.outputs[0].name.clone()).collect();
+    made.sort();
+    let mut names = names;
+    names.sort();
+    assert_eq!(made, names);
+    assert_eq!(std::fs::read(a.path("out/undated.jpg")).unwrap(), b"older");
+}
+
 /// The limit holds for the finished file, including what a password adds to it.
 #[test]
 fn a_protected_copy_meets_the_limit_too() {

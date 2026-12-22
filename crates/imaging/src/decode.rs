@@ -9,6 +9,7 @@ pub enum Source {
     Heif,
     Avif,
     Svg,
+    Psd,
 }
 
 impl Source {
@@ -17,6 +18,7 @@ impl Source {
             Self::Heif => "heic",
             Self::Avif => "avif",
             Self::Svg => "svg",
+            Self::Psd => "psd",
             Self::Raster(F::Jpeg) => "jpeg",
             Self::Raster(F::Png) => "png",
             Self::Raster(F::WebP) => "webp",
@@ -33,6 +35,7 @@ impl Source {
             "heic" => &["heic", "heif", "hif"],
             "avif" => &["avif"],
             "svg" => &["svg"],
+            "psd" => &["psd", "psb"],
             "png" => &["png", "apng"],
             "webp" => &["webp"],
             "tiff" => &["tif", "tiff"],
@@ -60,6 +63,9 @@ pub fn sniff(b: &[u8]) -> Option<Source> {
                     .any(|k| *x == *k)
             })
             .then_some(Source::Heif);
+    }
+    if crate::psd::is(b) {
+        return Some(Source::Psd);
     }
     if let Ok(f) = image::guess_format(b) {
         return matches!(f, F::Jpeg | F::Png | F::WebP | F::Tiff | F::Bmp | F::Gif | F::Ico)
@@ -105,6 +111,38 @@ fn unify(img: DynamicImage) -> DynamicImage {
     }
 }
 
+/// Another page of a file with several. The directory of that page becomes the first one.
+pub fn decode_page(bytes: &[u8], page: u32) -> Result<Picture> {
+    let all = match sniff(bytes) {
+        Some(Source::Raster(F::Tiff)) => metadata::tiff_offsets(bytes),
+        _ => vec![],
+    };
+    if page == 0 && all.len() < 2 {
+        return decode(bytes, None);
+    }
+    let at = *all
+        .get(page as usize)
+        .ok_or_else(|| FfError::invalid(format!("this file has {} pages", all.len().max(1))))?;
+    let mut b = bytes.to_vec();
+    b[4..8].copy_from_slice(&if bytes.starts_with(b"II") {
+        at.to_le_bytes()
+    } else {
+        at.to_be_bytes()
+    });
+    let mut p = decode(&b, None)?;
+    p.warnings.retain(|w| w.code != "first-page-only");
+    p.touched = true;
+    Ok(p)
+}
+
+/// Files straight from a camera sensor look like TIFF, but the first picture inside is only a small preview.
+fn camera_raw(b: &[u8]) -> bool {
+    let first = metadata::tiff_offsets(b).first().copied().unwrap_or(0);
+    let entry = |t| metadata::tiff_entry(b, first, t);
+    // A DNG version, the mark of Canon, or a preview followed by the sensor data in a directory below it.
+    entry(50706).is_some() || b.get(8..10) == Some(b"CR") || entry(254) == Some(1) && entry(330).is_some()
+}
+
 /// Decodes everything. `at_least` renders vector sources so the shorter edge reaches that many pixels.
 pub fn decode(bytes: &[u8], at_least: Option<u32>) -> Result<Picture> {
     let src = sniff(bytes).ok_or_else(|| FfError::unsupported("unrecognised image data"))?;
@@ -119,6 +157,7 @@ pub fn decode(bytes: &[u8], at_least: Option<u32>) -> Result<Picture> {
         }
         Source::Heif => crate::heic::decode(bytes, &mut pic)?,
         Source::Avif => crate::avif::decode(bytes, &mut pic)?,
+        Source::Psd => crate::psd::decode(bytes, &mut pic)?,
         Source::Raster(f) => raster(bytes, f, &mut pic)?,
     }
     Ok(pic)
@@ -144,9 +183,19 @@ fn complete_jpeg(b: &[u8]) -> Result<()> {
     Err(FfError::damaged("part of the picture is missing"))
 }
 
+fn tiff_orientation(b: &[u8]) -> u8 {
+    let first = metadata::tiff_offsets(b).first().copied().unwrap_or(0);
+    metadata::tiff_entry(b, first, 274)
+        .filter(|o| (1..=8).contains(o))
+        .map_or(1, |o| o as u8)
+}
+
 fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
     if f == F::Jpeg {
         complete_jpeg(bytes)?;
+    }
+    if f == F::Tiff && camera_raw(bytes) {
+        return Err(FfError::unsupported("camera raw"));
     }
     let (w, h) = ImageReader::with_format(Cursor::new(bytes), f)
         .into_dimensions()
@@ -154,6 +203,9 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
     check_budget(w, h, 4, 3)?;
     pic.exif = metadata::raw_exif(bytes);
     pic.orientation = pic.exif.as_deref().and_then(metadata::orientation).unwrap_or(1);
+    if f == F::Tiff {
+        pic.orientation = tiff_orientation(bytes);
+    }
     pic.ppi = metadata::ppi(bytes, pic.exif.as_deref());
     if f == F::Jpeg && crate::jpeg::components(bytes) == Some(4) {
         let (img, icc) = crate::jpeg::decode_cmyk(bytes)?;
@@ -205,6 +257,7 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
         if pic.frames.is_empty() {
             return Err(FfError::damaged("no frames"));
         }
+        pic.plays = metadata::plays(bytes, f);
         return Ok(());
     }
     let mut d = ImageReader::with_format(Cursor::new(bytes), f)
@@ -243,6 +296,8 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
         profile: None,
         metadata: metadata::list(bytes, exif.as_deref()),
         has_gps: exif.as_deref().is_some_and(metadata::has_gps),
+        page_sizes: vec![],
+        taken: None,
         extension_mismatch: name.contains('.') && !src.extensions().contains(&ext.as_str()),
     };
     let icc;
@@ -266,7 +321,18 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
             i.profile = Some("CMYK".into());
         }
         i.frames = match f {
-            F::Tiff => metadata::tiff_pages(bytes),
+            F::Tiff => {
+                if camera_raw(bytes) {
+                    return Err(FfError::unsupported("camera raw"));
+                }
+                let pages = metadata::tiff_offsets(bytes);
+                if pages.len() > 1 {
+                    let side = |d, t| metadata::tiff_entry(bytes, d, t).unwrap_or(0);
+                    i.page_sizes = pages.iter().map(|d| [side(*d, 256), side(*d, 257)]).collect();
+                }
+                i.orientation = tiff_orientation(bytes);
+                pages.len().max(1) as u32
+            }
             F::Gif | F::Png | F::WebP => metadata::frame_count(bytes, f),
             _ => 1,
         };
@@ -286,6 +352,7 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
         i.ppi = p.ppi;
         icc = p.icc;
     }
+    i.taken = metadata::taken_from(bytes);
     if i.orientation >= 5 {
         std::mem::swap(&mut i.width, &mut i.height);
     }

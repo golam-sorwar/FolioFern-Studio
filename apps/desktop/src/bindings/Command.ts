@@ -2,6 +2,7 @@
 import type { Conflict } from "./Conflict";
 import type { JobRequest } from "./JobRequest";
 import type { Kind } from "./Kind";
+import type { NameWish } from "./NameWish";
 import type { Operation } from "./Operation";
 import type { Recipe } from "./Recipe";
 import type { Secret } from "./Secret";
@@ -12,7 +13,15 @@ export type Command = { "do": "capabilities" } | { "do": "pickFiles", many: bool
 /**
  * Shows the page with the paragraph being typed.
  */
-draft?: boolean, } | { "do": "draft", session: string, op?: Operation, } | { "do": "search", session: string, text: string, matchCase: boolean, wholeWord: boolean, } | { "do": "preview", session: string, steps: Array<Operation>, max: number, } | { "do": "findPage", session: string, } | { "do": "fonts" } | { "do": "compare", left: string, right: string, } | { "do": "check", handle: string, } | { "do": "saveSession", session: string, grant: string, replaceOriginal: boolean, } | { "do": "start", request: JobRequest, } | { "do": "snapshot", job: string, } | { "do": "cancel", job: string, item?: number, } | { "do": "pause", job: string, on: boolean, } | { "do": "retry", job: string, conflict?: Conflict, } | { "do": "forgetJob", job: string, } | { "do": "saveDrafts", handles: Array<string>, grant: string, conflict: Conflict, } | { "do": "zipDrafts", handles: Array<string>, grant: string, } | { "do": "openOutput", handle: string, } | { "do": "revealOutput", handle: string, } | { "do": "useOutput", handle: string, 
+draft?: boolean, } | { "do": "draft", session: string, op?: Operation, } | { "do": "search", session: string, text: string, matchCase: boolean, wholeWord: boolean, } | { "do": "preview", session: string, steps: Array<Operation>, max: number, 
+/**
+ * Further files the steps refer to.
+ */
+extras: Array<string>, } | { "do": "names", files: Array<NameWish>, pattern: string, ext: string, 
+/**
+ * The folder to look in for names already taken.
+ */
+grant?: string, conflict: Conflict, } | { "do": "findPage", session: string, } | { "do": "fonts" } | { "do": "compare", left: string, right: string, } | { "do": "check", handle: string, } | { "do": "saveSession", session: string, grant: string, replaceOriginal: boolean, } | { "do": "start", request: JobRequest, } | { "do": "snapshot", job: string, } | { "do": "cancel", job: string, item?: number, } | { "do": "pause", job: string, on: boolean, } | { "do": "retry", job: string, conflict?: Conflict, } | { "do": "forgetJob", job: string, } | { "do": "saveDrafts", handles: Array<string>, grant: string, conflict: Conflict, } | { "do": "zipDrafts", handles: Array<string>, grant: string, } | { "do": "openOutput", handle: string, } | { "do": "revealOutput", handle: string, } | { "do": "useOutput", handle: string, 
 /**
  * Keep an unsaved result readable after its job is forgotten.
  */

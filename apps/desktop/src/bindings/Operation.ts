@@ -11,6 +11,8 @@ import type { FieldValue } from "./FieldValue";
 import type { Filter } from "./Filter";
 import type { FormDataFormat } from "./FormDataFormat";
 import type { ImageFormat } from "./ImageFormat";
+import type { MaskEdge } from "./MaskEdge";
+import type { MaskStroke } from "./MaskStroke";
 import type { MetadataPolicy } from "./MetadataPolicy";
 import type { NumberStyle } from "./NumberStyle";
 import type { ObjectRef } from "./ObjectRef";
@@ -42,7 +44,15 @@ longest?: number, shortest?: number, mode?: ResizeMode, anchor?: Anchor,
 /**
  * Focal point as 0..1 fractions; overrides the anchor for cover.
  */
-focus?: Point, background?: string, filter?: Filter, neverUpscale?: boolean, autoSwap?: boolean, } | { "op": "canvas", width: number, height: number, anchor?: Anchor, background?: string, } | { "op": "rotate", degrees: number, background?: string, } | { "op": "flip", axis: Axis, } | { "op": "adjust", settings: Adjust, } | { "op": "obscure", areas: Array<Area>, mode: ObscureMode, colour?: string, } | { "op": "text-overlay", text: string, x: number, y: number, size: number, colour: string, opacity?: number, angle?: number, tile?: boolean, bold?: boolean, } | { "op": "shape-overlay", kind: ShapeKind, points: Array<Point>, colour: string, width: number, fill?: string, opacity?: number, } | { "op": "straighten-page", corners?: Array<Point>, } | { "op": "clean-page", look: ScanLook, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, } | { "op": "metadata", policy: MetadataPolicy, colour?: ColourPolicy, } | { "op": "encode", format: ImageFormat, 
+focus?: Point, background?: string, filter?: Filter, neverUpscale?: boolean, autoSwap?: boolean, } | { "op": "canvas", width: number, height: number, anchor?: Anchor, background?: string, } | { "op": "rotate", degrees: number, background?: string, } | { "op": "flip", axis: Axis, } | { "op": "adjust", settings: Adjust, } | { "op": "obscure", areas: Array<Area>, mode: ObscureMode, colour?: string, } | { "op": "text-overlay", text: string, x: number, y: number, size: number, colour: string, opacity?: number, angle?: number, tile?: boolean, bold?: boolean, } | { "op": "shape-overlay", kind: ShapeKind, points: Array<Point>, colour: string, width: number, fill?: string, opacity?: number, } | { "op": "straighten-page", corners?: Array<Point>, } | { "op": "clean-page", look: ScanLook, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, strokes?: Array<MaskStroke>, edge?: MaskEdge, } | { "op": "picture-overlay", 
+/**
+ * Which of the files of this job to use; the first one is the picture itself.
+ */
+input: number, x?: number, y?: number, width?: number, opacity?: number, angle?: number, tile?: boolean, 
+/**
+ * Fills the whole area behind transparent parts instead.
+ */
+behind?: boolean, } | { "op": "pick-page", page: number, } | { "op": "metadata", policy: MetadataPolicy, colour?: ColourPolicy, } | { "op": "encode", format: ImageFormat, 
 /**
  * Codec-specific 1..100. Ignored when `lossless` or `maxBytes` applies.
  */

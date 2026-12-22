@@ -277,9 +277,14 @@ pub fn resize(pic: &mut Picture, op: &Operation) -> Result<()> {
             pic.warn("distorted", "the proportions changed");
         }
     }
-    let bg = background.as_deref().map(colour).transpose()?.unwrap_or([0; 4]);
+    carry_out(pic, &p, *filter, background.as_deref())
+}
+
+/// Scales and places a picture exactly as planned.
+pub fn carry_out(pic: &mut Picture, p: &Plan, filter: Filter, background: Option<&str>) -> Result<()> {
+    let bg = background.map(colour).transpose()?.unwrap_or([0; 4]);
     pic.map(|i| {
-        let s = scale(i, p.src, p.scaled.0, p.scaled.1, *filter)?;
+        let s = scale(i, p.src, p.scaled.0, p.scaled.1, filter)?;
         if p.canvas == p.scaled {
             Ok(s)
         } else {

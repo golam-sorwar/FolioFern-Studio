@@ -151,7 +151,7 @@ pub fn text(pic: &mut Picture, op: &Operation) -> Result<()> {
     lay(pic, layer)
 }
 
-fn drawn(body: &str, w: u32, h: u32) -> Result<RgbaImage> {
+pub(crate) fn drawn(body: &str, w: u32, h: u32) -> Result<RgbaImage> {
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">{body}</svg>"#);
     raster(&parse(&svg).map_err(|e| FfError::invalid(e.to_string()))?, w, h)
 }
@@ -220,16 +220,111 @@ pub fn shape(pic: &mut Picture, op: &Operation) -> Result<()> {
     lay(pic, layer)
 }
 
+/// Lays another picture over this one, or fills the area behind it. Every measure is a fraction of this picture.
+pub fn picture(pic: &mut Picture, top: &DynamicImage, op: &Operation) -> Result<()> {
+    let Operation::PictureOverlay {
+        x,
+        y,
+        width,
+        opacity,
+        angle,
+        tile,
+        behind,
+        ..
+    } = op
+    else {
+        return Err(FfError::invalid("not a picture overlay"));
+    };
+    let (w, h) = pic.size();
+    if *behind {
+        // The backdrop covers everything, trimmed evenly.
+        let cover = Operation::Resize {
+            width: Some(w),
+            height: Some(h),
+            percent: None,
+            longest: None,
+            shortest: None,
+            mode: ff_core::ResizeMode::Cover,
+            anchor: ff_core::Anchor::Centre,
+            focus: None,
+            never_upscale: false,
+            auto_swap: false,
+            background: None,
+            filter: ff_core::Filter::Lanczos,
+        };
+        let p = geometry::plan(top.width(), top.height(), &cover)?;
+        let back = geometry::scale(top, p.src, w, h, ff_core::Filter::Lanczos)?;
+        return pic.map(|i| {
+            let mut o = matched(&back, i);
+            geometry::over(&mut o, i, 0, 0);
+            Ok(o)
+        });
+    }
+    let fine = [x, y, angle].iter().all(|v| v.is_finite() && v.abs() <= 360.0);
+    if !fine || !(0.005..=4.0).contains(width) || !(0.0..=1.0).contains(opacity) {
+        return Err(FfError::invalid("the picture is placed outside its range"));
+    }
+    let lw = ((width * w as f32).round() as u32).max(1);
+    let lh = ((lw as f64 * top.height() as f64 / top.width() as f64).round() as u32).max(1);
+    let mut mark = Picture {
+        frames: vec![crate::Frame {
+            image: geometry::scale(top, (0, 0, top.width(), top.height()), lw, lh, ff_core::Filter::Lanczos)?,
+            delay_ms: 0,
+        }],
+        ..crate::empty("png")
+    };
+    geometry::rotate(&mut mark, *angle, None)?;
+    let mut mark = mark.frames.swap_remove(0).image.into_rgba8();
+    mark.pixels_mut()
+        .for_each(|p| p[3] = (p[3] as f32 * opacity).round() as u8);
+    let (mw, mh) = mark.dimensions();
+    let mut places = vec![];
+    if *tile {
+        let (sx, sy) = ((mw as f32 * 1.6).max(4.0), (mh as f32 * 1.6).max(4.0));
+        let (columns, rows) = ((w as f32 / sx) as usize + 2, (h as f32 / sy) as usize + 1);
+        if columns * rows > 40_000 {
+            return Err(FfError::invalid("the repeated picture is too small"));
+        }
+        for r in 0..rows {
+            for c in 0..columns {
+                let shift = if r % 2 == 1 { 0.5 } else { 0.0 };
+                places.push((
+                    ((c as f32 - shift) * sx + (sx - mw as f32) / 2.0).round() as i64,
+                    (r as f32 * sy + (sy - mh as f32) / 2.0).round() as i64,
+                ));
+            }
+        }
+    } else {
+        places.push((
+            (x * w as f32 - mw as f32 / 2.0).round() as i64,
+            (y * h as f32 - mh as f32 / 2.0).round() as i64,
+        ));
+    }
+    let mark = DynamicImage::ImageRgba8(mark);
+    pic.map(|i| {
+        let mut o = i.clone();
+        let m = matched(&mark, &o);
+        for (x, y) in &places {
+            geometry::over(&mut o, &m, *x, *y);
+        }
+        Ok(o)
+    })
+}
+
+/// A copy with as many bits as `like`, which blending needs.
+fn matched(i: &DynamicImage, like: &DynamicImage) -> DynamicImage {
+    if matches!(like, DynamicImage::ImageRgba16(_)) {
+        DynamicImage::ImageRgba16(i.to_rgba16())
+    } else {
+        DynamicImage::ImageRgba8(i.to_rgba8())
+    }
+}
+
 fn lay(pic: &mut Picture, layer: RgbaImage) -> Result<()> {
     let layer = DynamicImage::ImageRgba8(layer);
     pic.map(|i| {
         let mut o = i.clone();
-        let l = if matches!(o, DynamicImage::ImageRgba16(_)) {
-            DynamicImage::ImageRgba16(layer.to_rgba16())
-        } else {
-            layer.clone()
-        };
-        geometry::over(&mut o, &l, 0, 0);
+        geometry::over(&mut o, &matched(&layer, i), 0, 0);
         Ok(o)
     })
 }

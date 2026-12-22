@@ -91,6 +91,7 @@ pub fn jpeg_bytes(img: &DynamicImage, q: u8) -> Result<Vec<u8>> {
         ppi: None,
         source_format: String::new(),
         orientation: 1,
+        plays: 0,
         touched: true,
         policy: Default::default(),
         warnings: vec![],

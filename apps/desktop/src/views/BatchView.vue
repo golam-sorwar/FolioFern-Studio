@@ -5,6 +5,7 @@ import type { Conflict } from '@/bindings/Conflict';
 import type { Grant } from '@/bindings/Grant';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Kind } from '@/bindings/Kind';
+import type { NamePlan } from '@/bindings/NamePlan';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { Recipe } from '@/bindings/Recipe';
@@ -93,6 +94,32 @@ const plan = computed<{ steps: Operation[]; pattern: string } | null>(() => {
   return { steps, pattern: im.resize === 'none' ? '{stem}.{ext}' : '{stem}-{width}x{height}.{ext}' };
 });
 const lossy = computed(() => ['jpeg', 'webp', 'avif'].includes(im.format));
+// Names are worked out before anything is made, so clashes show while they can still be changed.
+const namings: Record<string, string> = {
+  same: '{stem}.{ext}',
+  size: '{stem}-{width}x{height}.{ext}',
+  date: '{date} {time} {stem}.{ext}',
+  day: '{date}-{n}.{ext}',
+};
+const nameBy = ref('auto'),
+  extras = ref<OpenedFile[]>([]),
+  named = ref<NamePlan[] | null>(null),
+  clashes = computed(() => named.value?.filter((n) => n.name !== n.wanted).length ?? 0);
+const pattern = computed(() => (task.value === 'images' && namings[nameBy.value]) || plan.value?.pattern || '{stem}.{ext}');
+async function showNames() {
+  const encode = plan.value?.steps.find((o) => o.op === 'encode');
+  try {
+    named.value = await call('names', {
+      files: files.value.map((f) => ({ handle: f.handle })),
+      pattern: pattern.value,
+      ext: encode?.op === 'encode' ? ({ jpeg: 'jpg', tiff: 'tif' }[encode.format as string] ?? encode.format) : '',
+      grant: target.value?.grant,
+      conflict: conflict.value,
+    });
+  } catch (e) {
+    report(e);
+  }
+}
 const kinds = computed<Kind[]>(() =>
   task.value === 'images'
     ? ['image']
@@ -151,7 +178,8 @@ async function run() {
         schema: 1,
         inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
         steps: JSON.parse(JSON.stringify(p.steps)) as Operation[],
-        pattern: p.pattern,
+        pattern: pattern.value,
+        extras: extras.value.map((f) => ({ handle: f.handle, revision: f.revision })),
         destination: { grant: target.value.grant, conflict: conflict.value },
         resource: settings.resource,
       },
@@ -270,6 +298,12 @@ async function saveRule() {
 const toggleRule = (w: WatchRule) =>
   call('saveWatch', { rule: { ...w, enabled: !w.enabled, source: '', target: '' } }).then(reload, report);
 onMounted(() => void reload());
+watch([files, pattern, target, conflict, () => im.format], () => {
+  named.value = null;
+});
+watch(task, (t) => {
+  if (t !== 'preset') extras.value = [];
+});
 watch(
   handoff,
   (h) => {
@@ -282,6 +316,7 @@ watch(
     preset.value = { name: 'From the editor', steps: h.steps, pattern: h.pattern };
     task.value = 'preset';
     files.value = [...h.files];
+    extras.value = h.extras ?? [];
     if (job.value) again();
     handoff.value = null;
   },
@@ -460,6 +495,18 @@ watch(
                 unit="%" /><SizeLimit v-else v-model="im.limit" label="Largest file"
             /></template>
             <ToggleSwitch v-model="im.clean" label="Remove personal details" />
+            <label class="field"
+              ><span class="label">File names</span
+              ><select v-model="nameBy" class="select">
+                <option value="auto">Automatic</option>
+                <option value="same">Same as the original</option>
+                <option value="size">Original and size</option>
+                <option value="date">Date taken, time, original</option>
+                <option value="day">Date taken and number</option></select
+              ><span v-if="nameBy === 'date' || nameBy === 'day'" class="hint"
+                >Photos without a date are called “undated”.</span
+              ></label
+            >
           </template>
           <template v-else-if="tool"
             ><ToolField
@@ -490,6 +537,19 @@ watch(
             ><span v-if="conflict === 'replace'" class="bad"
               >Files with the same name in that folder will be overwritten. Your input files are never replaced.</span
             ></label
+          >
+          <template v-if="task === 'images' && files.length && nameBy !== 'size' && (nameBy !== 'auto' || im.resize === 'none')"
+            ><button v-if="!named" type="button" class="link" @click="showNames">Show the new names</button>
+            <div v-else class="field" aria-live="polite">
+              <span class="label">{{
+                clashes ? `${plural(clashes, 'name')} already taken` : 'New names, none already taken'
+              }}</span>
+              <ul class="names scroll">
+                <li v-for="(n, i) in named" :key="i" :class="{ bad: n.name !== n.wanted }">
+                  <span class="clip">{{ n.name ?? `${n.wanted}, not saved` }}</span>
+                </li>
+              </ul>
+            </div></template
           >
         </fieldset>
         <details>
@@ -611,6 +671,10 @@ watch(
   </div>
 </template>
 <style scoped>
+.names {
+  max-height: 150px;
+  font-size: 13px;
+}
 .batch {
   height: 100%;
   display: grid;

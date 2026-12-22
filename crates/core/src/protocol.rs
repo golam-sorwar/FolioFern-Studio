@@ -115,6 +115,13 @@ pub enum Ask {
         id: String,
         steps: Vec<Operation>,
         max: u32,
+        /// Further files the steps refer to.
+        #[serde(default)]
+        extras: Vec<Input>,
+    },
+    /// When a photo was taken; no name when unknown.
+    Taken {
+        input: Input,
     },
     /// Corners of a photographed sheet, if one is recognised.
     FindPage {

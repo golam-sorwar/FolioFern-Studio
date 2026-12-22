@@ -1,7 +1,7 @@
 //! Settings, recipes and folder rules as small private JSON files.
 use ff_core::{
     recipe::{Conflict, Recipe},
-    FfError, Resource, Result,
+    Anchor, FfError, ResizeMode, Resource, Result,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -27,6 +27,33 @@ choice!(Theme {
 choice!(Motion { System, Reduced, Full });
 choice!(LengthUnit { Mm, Cm, In });
 
+/// A size a person uses often, with how a picture of another shape is made to fit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct SavedSize {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub ppi: Option<f32>,
+    #[serde(default)]
+    pub mode: ResizeMode,
+    #[serde(default)]
+    pub anchor: Anchor,
+    pub background: Option<String>,
+}
+impl SavedSize {
+    fn fits(&self) -> bool {
+        let side = |v| (1..=65_000).contains(&v);
+        let named = !self.name.trim().is_empty() && self.name.len() <= 80 && !self.name.chars().any(char::is_control);
+        named
+            && side(self.width)
+            && side(self.height)
+            && self.ppi.is_none_or(|p| (1.0..=10_000.0).contains(&p))
+            && self.background.as_ref().is_none_or(|b| b.len() <= 9)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
@@ -46,6 +73,8 @@ pub struct Settings {
     pub shortcuts: BTreeMap<String, String>,
     pub sidebar_collapsed: bool,
     pub ocr_languages: Vec<String>,
+    /// Picture sizes kept under a name.
+    pub sizes: Vec<SavedSize>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -71,6 +100,7 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             sidebar_collapsed: false,
             ocr_languages: vec!["eng".into()],
+            sizes: vec![],
         }
     }
 }
@@ -80,6 +110,8 @@ impl Settings {
             && !self.author.chars().any(char::is_control)
             && self.favourites.len() <= 12
             && self.shortcuts.len() <= 100
+            && self.sizes.len() <= 100
+            && self.sizes.iter().all(SavedSize::fits)
             && self.language.len() <= 12;
         if ok {
             Ok(())

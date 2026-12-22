@@ -4,4 +4,12 @@ export type ImageInfo = { format: string,
 /**
  * Dimensions as displayed, after EXIF orientation.
  */
-width: number, height: number, orientation: number, ppi: number | null, channels: number, bitDepth: number, alpha: boolean, frames: number, profile: string | null, metadata: Array<string>, hasGps: boolean, extensionMismatch: boolean, };
+width: number, height: number, orientation: number, ppi: number | null, channels: number, bitDepth: number, alpha: boolean, frames: number, profile: string | null, metadata: Array<string>, hasGps: boolean, extensionMismatch: boolean, 
+/**
+ * Width and height of every page, for files with several.
+ */
+pageSizes: Array<[number, number]>, 
+/**
+ * When the photo was taken, as `2024-05-31T18:04:59`.
+ */
+taken?: string, };

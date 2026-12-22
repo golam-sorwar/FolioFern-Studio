@@ -527,6 +527,7 @@ impl Inner {
                 width: p.facts.width,
                 height: p.facts.height,
                 part: p.part.clone(),
+                taken: p.facts.taken.clone(),
             };
             let pattern = if item.pattern.is_empty() {
                 "{stem}.{ext}"

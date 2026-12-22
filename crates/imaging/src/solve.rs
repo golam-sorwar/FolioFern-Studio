@@ -25,12 +25,13 @@ fn same_pixels(a: &[u8], b: &[u8]) -> bool {
         })
 }
 
-pub fn encode(
-    mut pic: Picture,
-    original: &[u8],
-    op: &Operation,
-    cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<Encoded> {
+pub fn encode(pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Encoded> {
+    let mut e = best(pic, original, op, cancelled)?;
+    e.facts.taken = metadata::taken_from(original);
+    Ok(e)
+}
+
+fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Encoded> {
     let Operation::Encode {
         format,
         quality,
@@ -363,6 +364,7 @@ fn finish(
             quality,
             unchanged,
             warnings: pic.warnings,
+            taken: None,
         },
     })
 }

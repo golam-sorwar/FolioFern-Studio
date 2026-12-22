@@ -7,8 +7,10 @@ pub mod decode;
 pub mod geometry;
 pub mod heic;
 pub mod jpeg;
+pub mod mask;
 pub mod metadata;
 pub mod overlay;
+mod psd;
 pub mod scan;
 pub mod solve;
 #[cfg(any(target_os = "macos", windows))]
@@ -27,6 +29,9 @@ pub struct Frame {
     pub delay_ms: u32,
 }
 
+/// How often an animation plays. 0 means without end.
+pub type Plays = u32;
+
 /// A decoded picture together with everything needed to encode it faithfully.
 #[derive(Clone)]
 pub struct Picture {
@@ -37,6 +42,7 @@ pub struct Picture {
     pub source_format: String,
     /// Orientation still pending; reset to 1 once applied.
     pub orientation: u8,
+    pub plays: Plays,
     /// Pixels differ from the source file.
     pub touched: bool,
     pub policy: MetadataPolicy,
@@ -79,6 +85,7 @@ fn empty(format: &str) -> Picture {
         ppi: None,
         source_format: format.into(),
         orientation: 1,
+        plays: 0,
         touched: false,
         policy: MetadataPolicy::Preserve,
         warnings: vec![],
@@ -124,6 +131,9 @@ pub fn apply(pic: &mut Picture, op: &Operation) -> Result<()> {
         }
         Operation::Adjust { settings } => adjust::adjust(pic, settings),
         Operation::Obscure { areas, mode, colour } => adjust::obscure(pic, areas, *mode, colour.as_deref()),
+        Operation::RemoveBackground { .. } | Operation::PictureOverlay { .. } | Operation::PickPage { .. } => Err(
+            ff_core::FfError::invalid("this step needs more than the picture itself"),
+        ),
         Operation::TextOverlay { .. } => overlay::text(pic, op),
         Operation::ShapeOverlay { .. } => overlay::shape(pic, op),
         Operation::StraightenPage { corners } => scan::straighten(pic, corners.as_deref()),

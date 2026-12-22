@@ -42,6 +42,11 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function explain(e: FfError): { title: string; next: string } {
   switch (e.code) {
     case 'unsupportedFormat':
+      if (e.what === 'camera raw')
+        return {
+          title: 'Camera raw files can’t be opened',
+          next: 'Export the photo as TIFF, JPG or PNG from the camera’s software first.',
+        };
       return { title: 'This file type isn’t supported', next: 'Choose a PDF, image, Office, text or HTML file.' };
     case 'unsupportedFont':
       return e.detail.includes('not included')
@@ -157,6 +162,7 @@ const notes: Record<string, string> = {
   'archive-validated': 'An independent check confirmed PDF/A-2b',
   'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it',
   'past-edge': 'Part of it is now past the edge of the page',
+  'layers-merged': 'The finished picture stored in the file was used, not its layers',
   'check-edges': 'Look closely at hair, glass and fine edges',
   'no-scanned-pages': 'Every page already contains text',
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',

@@ -37,9 +37,9 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
     let animated = pic.frames.len() > 1;
     match f {
         ImageFormat::Jpeg => jpeg(&flatten(img, s.background), s),
-        ImageFormat::Png if animated => apng(&pic.frames),
+        ImageFormat::Png if animated => apng(&pic.frames, pic.plays),
         ImageFormat::Png => png(img),
-        ImageFormat::Webp if animated => webp_animation(&pic.frames, s),
+        ImageFormat::Webp if animated => webp_animation(&pic.frames, pic.plays, s),
         ImageFormat::Webp => {
             if w > 16383 || h > 16383 {
                 return Err(FfError::invalid("WebP images can be at most 16383 pixels on each side"));
@@ -61,11 +61,21 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
             let mut out = Vec::new();
             {
                 let mut e = image::codecs::gif::GifEncoder::new_with_speed(&mut out, 5);
-                if animated {
-                    e.set_repeat(image::codecs::gif::Repeat::Infinite).map_err(fail)?;
+                use image::codecs::gif::Repeat;
+                match pic.plays {
+                    _ if !animated => {}
+                    0 => e.set_repeat(Repeat::Infinite).map_err(fail)?,
+                    1 => {}
+                    // The file holds how often to start again.
+                    n => e.set_repeat(Repeat::Finite((n - 1).min(65_535) as u16)).map_err(fail)?,
                 }
+                let (mut shown, mut written) = (0, 0);
                 for fr in &pic.frames {
-                    let d = image::Delay::from_numer_denom_ms(fr.delay_ms, 1);
+                    // Time is stored in hundredths; carrying the remainder keeps the length of the whole.
+                    shown += fr.delay_ms;
+                    let hundredths = (shown + 5) / 10 - written;
+                    written += hundredths;
+                    let d = image::Delay::from_numer_denom_ms(hundredths * 10, 1);
                     e.encode_frame(image::Frame::from_parts(fr.image.to_rgba8(), 0, 0, d))
                         .map_err(fail)?;
                 }
@@ -81,13 +91,15 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
             let frames = sizes
                 .iter()
                 .map(|&n| {
-                    let i = img.resize(n, n, image::imageops::Lanczos3).to_rgba8();
+                    let k = n as f64 / w.max(h) as f64;
+                    let side = |v: u32| ((v as f64 * k).round() as u32).clamp(1, n);
+                    let (sw, sh) = (side(w), side(h));
+                    let i = crate::geometry::scale(img, (0, 0, w, h), sw, sh, ff_core::Filter::Lanczos)?.to_rgba8();
                     let mut c = image::RgbaImage::new(n, n);
-                    image::imageops::overlay(&mut c, &i, ((n - i.width()) / 2) as i64, ((n - i.height()) / 2) as i64);
-                    image::codecs::ico::IcoFrame::as_png(&c, n, n, ExtendedColorType::Rgba8)
+                    image::imageops::replace(&mut c, &i, ((n - sw) / 2) as i64, ((n - sh) / 2) as i64);
+                    image::codecs::ico::IcoFrame::as_png(&c, n, n, ExtendedColorType::Rgba8).map_err(fail)
                 })
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(fail)?;
+                .collect::<Result<Vec<_>>>()?;
             let mut out = Vec::new();
             image::codecs::ico::IcoEncoder::new(&mut out)
                 .encode_images(&frames)
@@ -188,13 +200,13 @@ pub fn png_optimise(bytes: &[u8]) -> Result<Vec<u8>> {
     oxipng::optimize_from_memory(bytes, &oxi(4)).map_err(fail)
 }
 
-fn apng(frames: &[Frame]) -> Result<Vec<u8>> {
+fn apng(frames: &[Frame], plays: u32) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let i0 = &frames[0].image;
     let mut e = png::Encoder::new(&mut out, i0.width(), i0.height());
     e.set_color(png::ColorType::Rgba);
     e.set_depth(png::BitDepth::Eight);
-    e.set_animated(frames.len() as u32, 0).map_err(fail)?;
+    e.set_animated(frames.len() as u32, plays).map_err(fail)?;
     let mut w = e.write_header().map_err(fail)?;
     for f in frames {
         w.set_frame_delay(f.delay_ms.min(65535) as u16, 1000).map_err(fail)?;
@@ -227,16 +239,38 @@ fn webp(img: &DynamicImage, s: &Settings) -> Result<Vec<u8>> {
     };
     Ok(r.map_err(|e| fail(format!("{e:?}")))?.to_vec())
 }
-fn webp_animation(frames: &[Frame], s: &Settings) -> Result<Vec<u8>> {
+/// The library guesses how long the final frame stays from the gap before it. The file is corrected so that the
+/// whole animation lasts `end` milliseconds.
+fn last_frame_until(b: &mut [u8], end: u32) {
+    let (mut at, mut before, mut last) = (12, 0u32, None);
+    while let Some(h) = b.get(at..at + 8) {
+        let n = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as usize;
+        if &h[..4] == b"ANMF" {
+            let d = at + 8 + 12;
+            let Some(v) = b.get(d..d + 3) else { return };
+            let v = u32::from_le_bytes([v[0], v[1], v[2], 0]);
+            if let Some((_, w)) = last.replace((d, v)) {
+                before += w;
+            }
+        }
+        at = at.saturating_add(8 + n + n % 2);
+    }
+    if let Some((d, _)) = last {
+        let v = end.saturating_sub(before).min(0xFF_FFFF).to_le_bytes();
+        b[d..d + 3].copy_from_slice(&v[..3]);
+    }
+}
+fn webp_animation(frames: &[Frame], plays: u32, s: &Settings) -> Result<Vec<u8>> {
     let c = webp_config(s)?;
     let bufs: Vec<_> = frames.iter().map(|f| f.image.to_rgba8()).collect();
     let mut e = webp::AnimEncoder::new(bufs[0].width(), bufs[0].height(), &c);
-    e.set_loop_count(0);
+    e.set_loop_count(plays.min(65_535) as i32);
     let mut t = 0;
     for (b, f) in bufs.iter().zip(frames) {
         e.add_frame(webp::AnimFrame::from_rgba(b, b.width(), b.height(), t));
         t += f.delay_ms.max(10) as i32;
     }
-    // The library derives the final frame's duration from the previous gap.
-    Ok(e.try_encode().map_err(|e| fail(format!("{e:?}")))?.to_vec())
+    let mut b = e.try_encode().map_err(|e| fail(format!("{e:?}")))?.to_vec();
+    last_frame_until(&mut b, t as u32);
+    Ok(b)
 }

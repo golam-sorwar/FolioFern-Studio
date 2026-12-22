@@ -29,6 +29,7 @@ const defaults: Settings = {
   shortcuts: {},
   sidebarCollapsed: false,
   ocrLanguages: ['eng'],
+  sizes: [],
 };
 export const settings = reactive<Settings>({ ...defaults });
 export const capabilities = ref<Capabilities | null>(null);
@@ -296,4 +297,4 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
 }
 
 /** Steps prepared elsewhere for the batch view to pick up. */
-export const handoff = ref<{ steps: Operation[]; pattern: string; files: OpenedFile[] } | null>(null);
+export const handoff = ref<{ steps: Operation[]; pattern: string; files: OpenedFile[]; extras?: OpenedFile[] } | null>(null);
