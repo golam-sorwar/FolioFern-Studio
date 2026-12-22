@@ -1,19 +1,17 @@
-# Version 0.2.0
+Free PDF, picture and video tools that work entirely on your computer. No account, no uploads, no tracking.
 
-This release shipped as **FolioFern Studio**. [QuireHut changes](../CHANGELOG.md) are listed separately.
-
-Free PDF and picture tools that work entirely on your computer. No account, no uploads, no tracking.
+**FolioFern Studio is now QuireHut.** Install it over the old version: your settings, history and recipes stay.
 
 ## Download
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-windows-x64-setup.exe) | Open the file |
-| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
-| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 FolioFern-Setup/install.py` |
-| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-windows-x64-setup.exe) | Open the file |
+| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
+| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
+| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon.
 
@@ -22,23 +20,24 @@ Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Appl
 The installers are not signed, so your computer asks you to confirm once.
 
 - **Windows:** at *Windows protected your PC*, choose **More info**, then **Run anyway**.
-- **Mac:** at *"FolioFern Studio" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. [Step by step](https://github.com/golam-sorwar/FolioFern-Studio#opening-it-on-a-mac)
+- **Mac, the easy way:** open *Terminal* and paste this line instead of downloading. It installs or updates QuireHut and opens it, and macOS has nothing to ask. [Read the script](https://github.com/golam-sorwar/QuireHut/blob/main/packaging/install-mac.sh) first if you like.
 
-Something else? See the [install guide](https://github.com/golam-sorwar/FolioFern-Studio#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/SHA256SUMS.txt).
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/golam-sorwar/QuireHut/main/packaging/install-mac.sh | bash
+  ```
 
-## New in 0.2.0
+- **Mac, with the disk image:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. Move the old *FolioFern Studio* to the Bin yourself.
 
-- **Editing:** type in a paragraph where it stands. A font is never replaced without asking you. Find and replace shows every match, and Arabic and Hebrew can be edited in place
-- **Text in scans:** recognition and English are now included. 128 languages can be added from files
-- **Forms, redaction and signatures:** build every kind of field, fill one form per row of an Excel file, redact by pattern, and see what changed after signing
-- **Conversion:** lists, tables and links stay in Word, and PDF to PowerPoint keeps text and shapes apart. Scanning works on Linux
-- **Translation:** 111 directions on your own computer, with models you add
-- **Prepare for upload:** give the size, format and dimensions a website asks for, and each one is checked on the saved file
-- **Pictures:** AVIF opens everywhere, files get smaller at the same limit, and video can be converted where FFmpeg is installed
+Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/SHA256SUMS.txt).
 
-[Every change](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/CHANGELOG.md)
+## New in 0.3.0
 
-Have 0.1.0 already? Install this version over it.
+- **Nothing more to install:** Word, Excel and PowerPoint to PDF, video and sound, 60 recognition languages, enlarging pictures and the archive check are all included
+- **Bank statements to Excel:** one sheet with a row for every entry. Where a balance is printed, it is used to check every amount
+- **History:** see the files you opened and saved, open them again, or clear the list
+- **A new name and look**
+
+[Every change](https://github.com/golam-sorwar/QuireHut/blob/main/CHANGELOG.md)
 
 ## What it does
 
@@ -46,12 +45,11 @@ Have 0.1.0 already? Install this version over it.
 - **Work with PDFs:** comment, fill forms, redact, merge, split, compress, protect, sign and compare
 - **Pictures:** resize, compress to an exact size, crop, adjust, remove backgrounds and convert
 - **Documents:** Office, web and Markdown files to PDF, and PDF to Office formats
+- **Video and sound:** convert, trim, crop, compress, or save the sound of a video
 - **Many files at once:** batches, recipes and a command line
-
-Converting Office files needs [LibreOffice](https://www.libreoffice.org/download/).
 
 ## Good to know
 
-This is an early version, tested most on Linux. On Windows and Mac, an automatic check installs it, converts files and opens it, but nobody has used it there by hand yet. HEIC pictures open on Linux; on Windows and Mac they need the codec of the system, which has not been tried yet. Keep copies of important files, and see the [known limits](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/docs/limitations.md).
+This is an early version, tested most on Linux. On Windows and Mac, an automatic check installs it, converts files and opens it, but nobody has used it there by hand yet. HEIC pictures open on Linux; on Windows and Mac they need the codec of the system, which has not been tried yet. Keep copies of important files, and see the [known limits](https://github.com/golam-sorwar/QuireHut/blob/main/docs/limitations.md).
 
-[Help](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/docs/help.md) · [Changes](https://github.com/golam-sorwar/FolioFern-Studio/blob/main/CHANGELOG.md) · [Report a problem](https://github.com/golam-sorwar/FolioFern-Studio/issues/new/choose)
+[Help](https://github.com/golam-sorwar/QuireHut/blob/main/docs/help.md) · [Changes](https://github.com/golam-sorwar/QuireHut/blob/main/CHANGELOG.md) · [Report a problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose)
