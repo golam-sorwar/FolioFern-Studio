@@ -92,6 +92,7 @@ To correct uncertain words, use **Check recognised text**. Enter confirms a word
 | --- | --- |
 | Office files need LibreOffice | Install LibreOffice, then restart the application |
 | A language for text recognition is missing | Add its file in Settings, Text recognition |
+| A video is stored as HEVC | Choose Original to copy it into another format. To convert it, record with the phone's setting for the most compatible format |
 | HEIC can't be opened | The codec for HEIC is missing on this computer. Export the photo as JPG from your phone |
 
 ## Your data

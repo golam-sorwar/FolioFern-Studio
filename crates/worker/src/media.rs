@@ -15,37 +15,40 @@ use std::{
 
 type Progress<'a> = dyn Fn(&str, u32, Option<u32>) + Sync + 'a;
 
-// Resolve a matched pair from a known directory. Never run a PATH/CWD candidate
-// supplied by the file being opened. No FFmpeg binaries are linked or redistributed.
-fn location() -> Option<PathBuf> {
+/// The two programs, always from the same build. Installers put them beside the application, see
+/// scripts/ffmpeg.mjs. A copy the computer already has only stands in when they are missing, and
+/// nothing is ever looked up through the search path or in the folder of the opened file.
+fn programs() -> Option<[PathBuf; 2]> {
+    let end = std::env::consts::EXE_SUFFIX;
+    let pair = |dir: &Path, start: &str| {
+        let found = ["ffmpeg", "ffprobe"].map(|n| dir.join(format!("{start}{n}{end}")));
+        found.iter().all(|f| f.is_file()).then_some(found)
+    };
     let own = std::env::current_exe().ok()?;
-    let dir = own.parent()?;
-    let mut dirs = vec![
-        dir.join("engines/ffmpeg"),
-        dir.join("../Resources/engines/ffmpeg"),
-        dir.join("../lib/FolioFern Studio/engines/ffmpeg"),
+    let mut bundled = vec![own.parent()?.to_path_buf()];
+    // Development checkouts only; release builds look beside the executable.
+    if cfg!(debug_assertions) {
+        bundled.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/ffmpeg"));
+    }
+    let system = [
+        "/usr/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        r"C:\Program Files\FFmpeg\bin",
     ];
-    #[cfg(unix)]
-    dirs.extend(["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    #[cfg(windows)]
-    dirs.push(PathBuf::from(r"C:\Program Files\FFmpeg\bin"));
-    dirs.into_iter()
-        .find(|p| ["ffmpeg", "ffprobe"].iter().all(|n| p.join(exe(n)).is_file()))
-}
-
-fn exe(name: &str) -> String {
-    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+    bundled
+        .iter()
+        .find_map(|d| pair(d, "folio-"))
+        .or_else(|| system.iter().find_map(|d| pair(Path::new(d), "")))
 }
 
 pub fn available() -> bool {
-    location().is_some()
+    programs().is_some()
 }
 
 fn engine(name: &str) -> Result<Command> {
-    let dir = location().ok_or_else(|| FfError::PackMissing {
-        pack: "FFmpeg and FFprobe".into(),
-    })?;
-    let mut c = Command::new(dir.join(exe(name)));
+    let [ffmpeg, ffprobe] = programs().ok_or(FfError::PackMissing { pack: "media".into() })?;
+    let mut c = Command::new(if name == "ffprobe" { ffprobe } else { ffmpeg });
     c.env_clear()
         .env("LANG", "C.UTF-8")
         .stdin(Stdio::null())
@@ -73,6 +76,17 @@ pub fn encoders() -> Vec<String> {
             (kind.starts_with(['V', 'A']) && name != "=").then(|| name.to_owned())
         })
         .collect()
+}
+
+/// Whether the engine can decode a codec. One it can't is still copied from file to file.
+fn readable(codec: &str) -> bool {
+    let Ok(data) = engine("ffmpeg").and_then(|mut c| Ok(c.arg("-codecs").output()?)) else {
+        return false;
+    };
+    String::from_utf8_lossy(&data.stdout).lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next().is_some_and(|kind| kind.starts_with('D')) && words.next() == Some(codec)
+    })
 }
 
 // Exclude playlist and script demuxers as well as network protocols. Even a
@@ -288,51 +302,128 @@ fn video_budget(bytes: u64, seconds: f64, tracks: u64, audio: u32) -> Result<u32
     Ok(rate)
 }
 
-/// A hardware encoder in -encoders can still lack a driver or a usable device.
-/// Try the actual encode, then retry with a software encoder on failure.
-fn candidates(s: &Settings, target: &Container) -> Result<Vec<&'static str>> {
-    if s.codec == "copy" {
-        return Ok(vec!["copy"]);
-    }
-    if target.video.is_empty() {
-        return Ok(vec![""]);
-    }
-    let codec = if matches!(s.codec.as_str(), "" | "auto") {
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Encoder {
+    name: &'static str,
+    /// Ask Windows for the encoder of the graphics card instead of its own.
+    card: bool,
+}
+
+/// The encoders for a codec, in the order they are tried. A listed encoder can still lack a driver
+/// or a system component, so only the actual encode shows whether it works. The encoders of macOS
+/// and Windows come first; the list never moves on to another codec.
+fn candidates(codec: &str, card: bool, names: &[String]) -> Result<Vec<Encoder>> {
+    let on = |name, card| Encoder { name, card };
+    let all = match codec {
+        "copy" | "" => return Ok(vec![on(if codec == "copy" { "copy" } else { "" }, false)]),
+        "h264" => {
+            let mut v = vec![
+                on("h264_videotoolbox", false),
+                on("h264_mf", false),
+                on("libx264", false),
+                on("libopenh264", false),
+            ];
+            if card {
+                v.insert(0, on("h264_mf", true));
+            }
+            v
+        }
+        // Windows has no HEVC encoder of its own; the graphics card or an extension brings one.
+        "hevc" => vec![
+            on("hevc_videotoolbox", false),
+            on("hevc_mf", true),
+            on("hevc_mf", false),
+            on("libx265", false),
+        ],
+        "av1" => vec![on("libsvtav1", false), on("libaom-av1", false)],
+        "vp8" => vec![on("libvpx", false)],
+        "vp9" => vec![on("libvpx-vp9", false)],
+        "gif" => vec![on("gif", false)],
+        "mpeg4" => vec![on("mpeg4", false)],
+        "mpeg2video" => vec![on("mpeg2video", false)],
+        _ => return Err(FfError::unsupported("selected video codec")),
+    };
+    Ok(all.into_iter().filter(|e| names.iter().any(|n| n == e.name)).collect())
+}
+
+/// What to try for these settings. Only when the person left the codec open may a video that would
+/// be H.264 become AV1, which needs nobody's permission; `stand_in` says from which entry on.
+struct Attempts {
+    list: Vec<Encoder>,
+    stand_in: usize,
+}
+
+fn attempts(s: &Settings, target: &Container, names: &[String]) -> Result<Attempts> {
+    let open = matches!(s.codec.as_str(), "" | "auto");
+    let codec = if open || target.video.is_empty() {
         target.video
     } else {
         &s.codec
     };
-    let (hw, sw): (&[&'static str], &'static str) = match codec {
-        "h264" => (
-            &["h264_videotoolbox", "h264_nvenc", "h264_qsv", "h264_amf", "h264_vaapi"],
-            "libx264",
-        ),
-        "hevc" => (
-            &["hevc_videotoolbox", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_vaapi"],
-            "libx265",
-        ),
-        "av1" => (&["av1_nvenc", "av1_qsv", "av1_amf", "av1_vaapi"], "libaom-av1"),
-        "vp8" => (&[], "libvpx"),
-        "vp9" => (&["vp9_qsv", "vp9_vaapi"], "libvpx-vp9"),
-        "gif" => (&[], "gif"),
-        "mpeg4" => (&[], "mpeg4"),
-        "mpeg2video" => (&[], "mpeg2video"),
-        _ => return Err(FfError::unsupported("selected video codec")),
-    };
-    let names = encoders();
-    let mut list = Vec::new();
-    if s.hardware {
-        list.extend(hw.iter().copied().filter(|n| names.iter().any(|e| e == n)));
-    }
-    if names.iter().any(|e| e == sw) {
-        list.push(sw);
+    let codec = if s.codec == "copy" { "copy" } else { codec };
+    let mut list = candidates(codec, s.hardware, names)?;
+    let stand_in = list.len();
+    if open && codec == "h264" && matches!(target.mux, "mp4" | "matroska") {
+        list.extend(candidates("av1", false, names)?);
     }
     if list.is_empty() {
-        return Err(FfError::unsupported(
-            "this FFmpeg installation lacks the requested encoder",
-        ));
+        let others: Vec<_> = ["h264", "hevc", "av1", "vp9"]
+            .into_iter()
+            .filter(|c| candidates(c, false, names).is_ok_and(|l| !l.is_empty()))
+            .map(title)
+            .collect();
+        return Err(FfError::invalid(format!(
+            "this computer can’t write {} video. It can write {}",
+            title(codec),
+            others.join(", ")
+        )));
     }
-    Ok(list)
+    Ok(Attempts { list, stand_in })
+}
+
+/// How a codec is called on the screen.
+fn title(codec: &str) -> String {
+    match codec {
+        "h264" => "H.264".into(),
+        c => c.to_uppercase(),
+    }
+}
+
+/// The quality scale people know is the one of H.264, from 0 to 51. AV1 and VP9 count to 63.
+fn to_63(quality: u8) -> u8 {
+    (quality as u32 * 5 / 4 + 4).min(63) as u8
+}
+
+/// The bitrate that comes close to a quality, for encoders that only understand bitrates.
+/// `area` is in pixels, and `source` is the bitrate of the whole original in kb/s.
+fn rate_for(quality: u8, area: f64, fps: f64, hevc: bool, source: f64) -> u32 {
+    let fps = if fps > 0. { fps.min(60.) } else { 30. };
+    let bits = if hevc { 0.05 } else { 0.08 } * 2f64.powf((23. - quality as f64) / 6.);
+    let wanted = area * fps * bits / 1000.;
+    // More than this only makes the file larger than the original without looking better.
+    let useful = if source > 0. { source * 1.5 } else { f64::MAX };
+    wanted.min(useful).max(100.) as u32
+}
+
+/// The size of the picture after turning, cropping and fitting it.
+fn frame(s: &Settings, width: f64, height: f64) -> (f64, f64) {
+    let (mut w, mut h) = match s.rotation.as_str() {
+        "right" | "left" => (height, width),
+        _ => (width, height),
+    };
+    let ratio = match s.crop.as_str() {
+        "portrait" => Some(9. / 16.),
+        "landscape" => Some(16. / 9.),
+        "square" => Some(1.),
+        _ => None,
+    };
+    if let Some(r) = ratio {
+        (w, h) = (w.min(h * r), h.min(w / r));
+    }
+    match s.height.map(f64::from).filter(|&max| max < h) {
+        Some(max) => (w * max / h, max),
+        None => (w, h),
+    }
 }
 
 fn execute(mut cmd: Command, phase: &str, seconds: f64, progress: &Progress<'_>) -> Result<bool> {
@@ -383,11 +474,14 @@ struct Plan<'a> {
     subtitles: u64,
     rate: Option<u32>,
     audio_rate: u32,
+    /// Width, height, frames and kilobits per second of the original.
+    original: [f64; 4],
     progress: &'a Progress<'a>,
 }
 
 impl Plan<'_> {
-    fn video_options(&self, cmd: &mut Command, encoder: &str) {
+    fn video_options(&self, cmd: &mut Command, choice: Encoder) {
+        let encoder = choice.name;
         let s = self.settings;
         let mut filters = Vec::new();
         match s.rotation.as_str() {
@@ -416,7 +510,10 @@ impl Plan<'_> {
         }
         if let Some(speed) = s.speed {
             filters.push(format!("settb=AVTB,setpts=PTS/{speed}"));
-            if s.fps.is_none() && !matches!(encoder, "gif" | "mpeg2video" | "mpeg4") {
+            let [_, _, fps, _] = self.original;
+            if s.fps.is_none() && fps > 0. && self.steady(encoder) {
+                filters.push(format!("fps={}", (fps * speed).min(120.)));
+            } else if s.fps.is_none() && !matches!(encoder, "gif" | "mpeg2video" | "mpeg4") {
                 cmd.args(["-fps_mode:v", "vfr", "-enc_time_base:v", "1:60000"]);
             }
         }
@@ -432,9 +529,6 @@ impl Plan<'_> {
         if let Some(fps) = s.fps {
             filters.push(format!("fps={fps}"));
         }
-        if encoder.ends_with("_vaapi") {
-            filters.push("format=nv12,hwupload".into());
-        }
         if encoder == "gif" {
             filters.push("split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1".into());
         }
@@ -445,11 +539,30 @@ impl Plan<'_> {
         if matches!(encoder, "copy" | "gif") {
             return;
         }
-        if matches!(encoder, "libx264" | "libx265") {
-            cmd.args(["-pix_fmt", "yuv420p", "-preset", "medium"]);
-            if encoder == "libx265" {
-                cmd.args(["-x265-params", "pools=2:frame-threads=2"]);
+        // Players on phones and televisions only show this way of storing colours.
+        cmd.args(["-pix_fmt", "yuv420p"]);
+        match encoder {
+            "libx264" => {
+                cmd.args(["-preset", "medium"]);
             }
+            "libx265" => {
+                cmd.args(["-preset", "medium", "-x265-params", "pools=2:frame-threads=2"]);
+            }
+            "libsvtav1" => {
+                cmd.args(["-preset", "8", "-svtav1-params", "lp=2", "-g", "240"]);
+            }
+            _ if self.steady(encoder) => {
+                // These would otherwise start afresh every twelve frames, or never.
+                cmd.args(["-g", "240"]);
+            }
+            _ => {}
+        }
+        if encoder.ends_with("_videotoolbox") {
+            // Without a free video chip, macOS encodes with the processor.
+            cmd.args(["-allow_sw", "1"]);
+        }
+        if encoder.ends_with("_mf") {
+            cmd.args(["-hw_encoding", if choice.card { "1" } else { "0" }]);
         }
         if encoder == "libaom-av1" {
             cmd.args(["-cpu-used", "6", "-row-mt", "1"]);
@@ -459,6 +572,9 @@ impl Plan<'_> {
         }
         if let Some(rate) = self.rate {
             cmd.arg("-b:v").arg(format!("{rate}k"));
+            if encoder == "libopenh264" {
+                cmd.args(["-rc_mode", "bitrate"]);
+            }
             return;
         }
         let crf = s.quality.unwrap_or(23);
@@ -466,29 +582,38 @@ impl Plan<'_> {
             "mpeg2video" | "mpeg4" => {
                 cmd.arg("-q:v").arg((2 + crf / 4).to_string());
             }
-            "libvpx" | "libvpx-vp9" | "libaom-av1" => {
-                cmd.args(["-b:v", if encoder == "libvpx" { "2M" } else { "0" }, "-crf"])
-                    .arg(crf.to_string());
+            "libvpx" => {
+                cmd.args(["-b:v", "2M", "-crf"]).arg(to_63(crf).to_string());
             }
-            e if e.ends_with("_nvenc") => {
-                cmd.args(["-rc", "vbr", "-b:v", "0", "-cq"]).arg(crf.to_string());
+            "libvpx-vp9" | "libaom-av1" => {
+                cmd.args(["-b:v", "0", "-crf"]).arg(to_63(crf).to_string());
             }
-            e if e.ends_with("_amf") => {
-                cmd.args(["-rc", "cqp", "-qp_i"])
-                    .arg(crf.to_string())
-                    .arg("-qp_p")
-                    .arg(crf.to_string());
+            "libsvtav1" => {
+                cmd.arg("-crf").arg(to_63(crf).to_string());
             }
-            e if e.ends_with("_videotoolbox") => {
+            "libopenh264" => {
+                let q = crf.max(1).to_string();
+                cmd.args(["-rc_mode", "quality", "-qmin", q.as_str(), "-qmax", q.as_str()]);
+            }
+            // Only the video chip of Apple silicon can be told a quality.
+            e if e.ends_with("_videotoolbox") && cfg!(target_arch = "aarch64") => {
                 cmd.arg("-q:v").arg((100 - crf).to_string());
             }
-            e if e.ends_with("_vaapi") || e.ends_with("_qsv") => {
-                cmd.arg("-global_quality").arg(crf.to_string());
+            e if self.steady(e) => {
+                let [width, height, fps, source] = self.original;
+                let (w, h) = frame(s, width, height);
+                let rate = rate_for(crf, w * h, s.fps.unwrap_or(fps), e.starts_with("hevc"), source);
+                cmd.arg("-b:v").arg(format!("{rate}k"));
             }
             _ => {
                 cmd.arg("-crf").arg(crf.to_string());
             }
         }
+    }
+
+    /// Encoders that plan their bits by the frame rate, and lose their way without a steady one.
+    fn steady(&self, encoder: &str) -> bool {
+        encoder == "libopenh264" || encoder.ends_with("_videotoolbox") || encoder.ends_with("_mf")
     }
 
     fn audio_options(&self, cmd: &mut Command) {
@@ -529,7 +654,7 @@ impl Plan<'_> {
         }
     }
 
-    fn encode(&self, encoder: &str, pass: Option<u8>) -> Result<bool> {
+    fn encode(&self, encoder: Encoder, pass: Option<u8>) -> Result<bool> {
         let s = self.settings;
         let mut cmd = ffmpeg()?;
         cmd.current_dir(
@@ -537,9 +662,6 @@ impl Plan<'_> {
                 .parent()
                 .ok_or_else(|| FfError::invalid("missing output folder"))?,
         );
-        if encoder.ends_with("_vaapi") {
-            cmd.args(["-vaapi_device", "/dev/dri/renderD128"]);
-        }
         if s.start > 0. {
             cmd.arg("-ss").arg(s.start.to_string());
         }
@@ -596,10 +718,15 @@ impl Plan<'_> {
         {
             return Err(FfError::verify("output duration or track count changed unexpectedly"));
         }
-        // Decode the entire result into a null sink, including all audio tracks.
+        // Decode the entire result into a null sink, including all audio tracks. A picture that
+        // can't be decoded is at least read from start to end.
         let mut cmd = ffmpeg()?;
         local_input(&mut cmd, self.file)?;
-        cmd.args(["-map", "0:V?", "-map", "0:a?", "-f", "null", "-"]);
+        cmd.args(["-map", "0:V?", "-map", "0:a?"]);
+        if !self.target.video.is_empty() && !readable(facts["codec"].as_str().unwrap_or_default()) {
+            cmd.args(["-c:v", "copy"]);
+        }
+        cmd.args(["-f", "null", "-"]);
         if !execute(cmd, "verifying", actual, self.progress)? {
             return Err(FfError::verify("the encoded media failed the playback check"));
         }
@@ -635,9 +762,16 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
         return Err(FfError::invalid("choose a source with a video track"));
     }
     if video && source["hdr"] == true && !copy {
-        return Err(FfError::unsupported(
+        return Err(FfError::invalid(
             "select Original to preserve HDR video without tone mapping",
         ));
+    }
+    let codec = source["codec"].as_str().unwrap_or_default();
+    if video && !copy && !readable(codec) {
+        return Err(FfError::invalid(format!(
+            "this video is stored as {}, which can only be copied here. Choose Original as the quality",
+            title(codec)
+        )));
     }
     let duration = source["duration"].as_f64().unwrap_or_default();
     if duration > 0. && s.start >= duration {
@@ -666,9 +800,7 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
         0
     };
     if subtitles > 0 && s.speed.is_some() {
-        return Err(FfError::unsupported(
-            "speed changes would desynchronise embedded subtitles",
-        ));
+        return Err(FfError::invalid("speed changes would desynchronise embedded subtitles"));
     }
     let mut audio_rate = if audio_only {
         s.bitrate_kbps.or(s.audio_kbps)
@@ -702,6 +834,7 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
     if file.try_exists()? {
         return Err(FfError::DestinationExists);
     }
+    let number = |key: &str| source[key].as_f64().unwrap_or_default();
     let mut plan = Plan {
         source: &input.path,
         file: &file,
@@ -712,16 +845,31 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
         subtitles,
         rate,
         audio_rate,
+        original: [
+            number("width"),
+            number("height"),
+            number("fps"),
+            if duration > 0. {
+                number("bytes") * 8. / duration / 1000.
+            } else {
+                0.
+            },
+        ],
         progress,
     };
     let mut warnings = Vec::new();
     if audio_only && original_tracks > 1 {
-        warnings.push(Warning::new("first-audio-track", "Extracted the first audio track."));
+        warnings.push(Warning::new("first-audio-track", ""));
     }
     let mut smallest = u64::MAX;
-    let encoders = candidates(&s, &target)?;
-    for (index, encoder) in encoders.iter().enumerate() {
-        let two_pass = rate.is_some() && matches!(*encoder, "libx264" | "libvpx" | "libvpx-vp9");
+    let Attempts { list, stand_in } = attempts(&s, &target, &encoders())?;
+    for (index, &encoder) in list.iter().enumerate() {
+        // A limit that was too small stays the answer; another codec is only for a missing encoder.
+        if index >= stand_in && smallest != u64::MAX {
+            break;
+        }
+        // The other encoders plan in one go, and the size is measured again below.
+        let two_pass = rate.is_some() && matches!(encoder.name, "libx264" | "libvpx" | "libvpx-vp9");
         for _ in 0..3 {
             if two_pass && !plan.encode(encoder, Some(1))? {
                 break;
@@ -745,11 +893,10 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
                 continue;
             }
             let output = plan.verify()?;
-            if index > 0 {
-                warnings.push(Warning::new(
-                    "encoder-fallback",
-                    format!("Encoded with {encoder} after another encoder failed."),
-                ));
+            if index >= stand_in {
+                warnings.push(Warning::new("av1-instead", ""));
+            } else if encoder.card != s.hardware && encoder.name == "h264_mf" {
+                warnings.push(Warning::new("card-not-used", ""));
             }
             return Ok(vec![Produced {
                 file: file.clone(),
@@ -776,8 +923,8 @@ pub fn run(work: &Work, format: &str, settings: &Value, progress: &Progress<'_>)
             dpi: None,
         });
     }
-    Err(FfError::unsupported(
-        "FFmpeg could not encode these tracks. Check the codec, container, available disk space and engine pack",
+    Err(FfError::invalid(
+        "the file couldn’t be written. Choose Automatic as the codec, or another format",
     ))
 }
 
@@ -806,53 +953,125 @@ mod tests {
         assert!(parse(&json!({"quality":25, "bitrateKbps":100})).is_err());
     }
 
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn a_chosen_codec_is_never_replaced() {
+        let ask = |codec: &str, format: &str, have: &[&str]| {
+            let s = parse(&json!({ "codec": codec })).unwrap();
+            attempts(&s, &container(format).unwrap(), &names(have)).map(|a| {
+                let list: Vec<_> = a.list.iter().map(|e| e.name).collect();
+                (list, a.stand_in)
+            })
+        };
+        let linux = ["libopenh264", "libsvtav1", "libvpx-vp9", "mpeg4"];
+        // Left open, H.264 comes first and AV1 only stands in for it.
+        assert_eq!(
+            ask("auto", "mp4", &linux).unwrap(),
+            (vec!["libopenh264", "libsvtav1"], 1)
+        );
+        assert_eq!(ask("auto", "mp4", &linux[1..]).unwrap(), (vec!["libsvtav1"], 0));
+        assert_eq!(ask("h264", "mp4", &linux).unwrap(), (vec!["libopenh264"], 1));
+        assert_eq!(ask("auto", "ts", &linux).unwrap(), (vec!["libopenh264"], 1));
+        let Err(FfError::InvalidRequest { detail }) = ask("hevc", "mp4", &linux) else {
+            panic!("HEVC was not refused");
+        };
+        assert_eq!(
+            detail,
+            "this computer can’t write HEVC video. It can write H.264, AV1, VP9"
+        );
+        // The encoders of the system come before our own.
+        let windows = ["libopenh264", "h264_mf", "hevc_mf", "libsvtav1"];
+        assert_eq!(ask("h264", "mp4", &windows).unwrap().0, ["h264_mf", "libopenh264"]);
+        assert_eq!(ask("hevc", "mp4", &windows).unwrap().0, ["hevc_mf", "hevc_mf"]);
+        assert_eq!(
+            ask("auto", "mov", &["h264_videotoolbox"]).unwrap().0,
+            ["h264_videotoolbox"]
+        );
+    }
+
+    #[test]
+    fn a_quality_becomes_a_sensible_bitrate() {
+        let full = 1920. * 1080.;
+        assert_eq!(rate_for(23, full, 30., false, 0.), 4976);
+        assert_eq!(rate_for(29, full, 30., false, 0.), 2488);
+        assert!(rate_for(23, full, 30., true, 0.) < 4976);
+        // Never far above the original, and never nothing.
+        assert_eq!(rate_for(0, full, 30., false, 1000.), 1500);
+        assert_eq!(rate_for(51, 64., 1., false, 0.), 100);
+        let s = parse(&json!({"rotation":"right","crop":"square","height":540})).unwrap();
+        assert_eq!(frame(&s, 1920., 1080.), (540., 540.));
+        assert_eq!([0, 23, 51].map(to_63), [4, 32, 63]);
+    }
+
+    /// The build servers set FF_NEEDS_MEDIA, so a missing engine can't pass unnoticed there.
+    fn ready() -> bool {
+        let found = available();
+        assert!(
+            found || std::env::var_os("FF_NEEDS_MEDIA").is_none(),
+            "run node scripts/ffmpeg.mjs"
+        );
+        found
+    }
+
+    /// A moving picture with a tone in every sound track, without needing a second program.
+    fn clip(dir: &Path, name: &str, (w, h): (usize, usize), seconds: usize, tones: usize) -> PathBuf {
+        let mut frames = Vec::new();
+        for t in 0..seconds * 24 {
+            for i in 0..w * h {
+                let (x, y) = (i % w, i / w);
+                let ball = (x as i64 - (t * 3 % w) as i64).pow(2) + (y as i64 - h as i64 / 2).pow(2) < 200;
+                frames.extend(if ball {
+                    [250, 240, 20]
+                } else {
+                    [(x + t) as u8, (y * 2) as u8, (x ^ y) as u8]
+                });
+            }
+        }
+        fs::write(dir.join("frames.raw"), frames).unwrap();
+        let tone: Vec<u8> = (0..seconds * 48000)
+            .flat_map(|n| (((n as f64 * 440. * std::f64::consts::TAU / 48000.).sin() * 8000.) as i16).to_le_bytes())
+            .collect();
+        fs::write(dir.join("tone.raw"), tone).unwrap();
+        let file = dir.join(name);
+        let mut cmd = engine("ffmpeg").unwrap();
+        cmd.current_dir(dir)
+            .args(["-f", "rawvideo", "-pixel_format", "rgb24", "-framerate", "24"])
+            .args(["-video_size", &format!("{w}x{h}"), "-i", "frames.raw"])
+            .args(["-f", "s16le", "-ar", "48000", "-i", "tone.raw", "-map", "0:v"]);
+        for _ in 0..tones {
+            cmd.args(["-map", "1:a"]);
+        }
+        cmd.args(["-c:v", "mpeg4", "-q:v", "2", "-c:a", "pcm_s16le"]).arg(&file);
+        assert!(cmd.status().unwrap().success());
+        file
+    }
+
+    fn work(dir: &Path, source: &Path) -> Work {
+        Work {
+            out: dir.to_path_buf(),
+            inputs: vec![Input {
+                path: source.to_path_buf(),
+                ..Default::default()
+            }],
+            steps: vec![],
+        }
+    }
+
     #[test]
     fn transcode_extract_and_reopen() {
-        if !available() || !encoders().iter().any(|e| e == "libx264") {
-            return; // Optional local engine.
+        if !ready() {
+            return;
         }
         let tmp = tempfile::tempdir().unwrap();
-        let source = tmp.path().join("input with spaces.mkv");
-        let status = engine("ffmpeg")
-            .unwrap()
-            .args([
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=s=320x240:r=24:d=4",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=d=4",
-                "-c:v",
-                "libx264",
-                "-threads",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                "-map",
-                "0:v",
-                "-map",
-                "1:a",
-                "-map",
-                "1:a",
-            ])
-            .arg(&source)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        let source = clip(tmp.path(), "input with spaces.mkv", (320, 240), 4, 2);
         let original = fs::read(&source).unwrap();
         let playlist = tmp.path().join("playlist.mp4");
         fs::write(&playlist, b"ffconcat version 1.0\nfile 'input with spaces.mkv'\n").unwrap();
         assert!(probe(&playlist).is_err());
-        let work = Work {
-            out: tmp.path().to_path_buf(),
-            inputs: vec![Input {
-                path: source.clone(),
-                ..Default::default()
-            }],
-            steps: vec![],
-        };
+        let work = work(tmp.path(), &source);
         let convert = |ext, settings: Value| {
             let item = run(&work, ext, &settings, &|_, _, _| {}).unwrap().remove(0);
             let result = probe(&item.file).unwrap();
@@ -860,21 +1079,27 @@ mod tests {
             fs::remove_file(item.file).unwrap();
             result
         };
-        let video = convert("mp4", json!({"height":120, "maxBytes":120000}));
-        assert_eq!(video["height"], 120);
-        assert_eq!(video["audioTracks"], 2);
-        assert!(video["bytes"].as_u64().unwrap() <= 120000);
+        for codec in ["h264", "av1", "vp9"] {
+            let video = convert("mp4", json!({"codec":codec, "height":120, "maxBytes":120000}));
+            assert_eq!(video["codec"], codec);
+            assert_eq!(video["height"], 120);
+            assert_eq!(video["audioTracks"], 2);
+            let bytes = video["bytes"].as_u64().unwrap();
+            assert!((40000..=120000).contains(&bytes), "{codec} made {bytes} bytes");
+        }
         let audio = convert("flac", json!({"start":0.5,"duration":2,"sampleRate":16000}));
         assert_eq!(audio["codec"], "flac");
         assert!((audio["duration"].as_f64().unwrap() - 2.).abs() < 0.02);
-        let edited = convert(
-            "mp4",
-            json!({"start":0.5,"duration":2,"speed":2,"rotation":"right","flipHorizontal":true,"crop":"portrait"}),
-        );
-        assert_eq!(edited["height"], 320);
-        assert_eq!(edited["width"], 180);
-        assert_eq!(edited["audioTracks"], 2);
-        assert!((edited["duration"].as_f64().unwrap() - 1.).abs() < 0.12);
+        for codec in ["h264", "av1"] {
+            let edited = convert(
+                "mp4",
+                json!({"codec":codec,"start":0.5,"duration":2,"speed":2,"rotation":"right","flipHorizontal":true,"crop":"portrait"}),
+            );
+            assert_eq!(edited["height"], 320);
+            assert_eq!(edited["width"], 180);
+            assert_eq!(edited["audioTracks"], 2);
+            assert!((edited["duration"].as_f64().unwrap() - 1.).abs() < 0.12);
+        }
         let slow = convert("flac", json!({"duration":1,"speed":0.25}));
         assert!((slow["duration"].as_f64().unwrap() - 4.).abs() < 0.15);
         let tagged = run(
@@ -898,78 +1123,197 @@ mod tests {
         assert_eq!(fs::read(source).unwrap(), original);
     }
 
-    /// Run with `cargo test -p ff-worker media::tests::format_matrix -- --ignored --nocapture`.
     #[test]
-    #[ignore = "requires a full local FFmpeg installation with optional encoders"]
-    fn format_matrix() {
+    fn a_better_quality_makes_a_larger_file() {
+        if !ready() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
-        let source = tmp.path().join("input.mov");
-        assert!(engine("ffmpeg")
-            .unwrap()
+        let source = clip(tmp.path(), "input.mkv", (320, 240), 2, 1);
+        let work = work(tmp.path(), &source);
+        for codec in ["h264", "vp8", "vp9", "av1"] {
+            let sizes = [20, 45].map(|q| {
+                let settings = json!({"codec":codec, "quality":q, "mute":true});
+                let item = run(&work, "mkv", &settings, &|_, _, _| {}).unwrap().remove(0);
+                fs::remove_file(item.file).unwrap();
+                item.facts.bytes
+            });
+            assert!(sizes[0] > sizes[1] * 5 / 4, "{codec}: {sizes:?}");
+        }
+    }
+
+    /// Another FFmpeg on the computer reads the result from start to end and names its codec.
+    fn read_by_another(file: &Path) -> Option<String> {
+        let mine = programs()?;
+        let [ffmpeg, ffprobe] = ["ffmpeg", "ffprobe"].map(|n| Path::new("/usr/bin").join(n));
+        if !ffprobe.is_file() || ffprobe == mine[1] {
+            return None;
+        }
+        let read = Command::new(ffmpeg)
+            .args(["-v", "error", "-xerror", "-i"])
+            .arg(file)
+            // Counted in the times of the file: MKV rounds them to milliseconds, not to frames.
+            .args(["-enc_time_base", "-1", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&read.stderr).into_owned();
+        assert!(read.status.success() && said.is_empty(), "{}: {said}", file.display());
+        let named = Command::new(ffprobe)
             .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=index,codec_name",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(file)
+            .output()
+            .unwrap();
+        // TS files name every track twice, once as part of its programme.
+        let tracks: std::collections::BTreeMap<_, _> = String::from_utf8_lossy(&named.stdout)
+            .lines()
+            .filter_map(|l| l.trim_end_matches(',').split_once(','))
+            .map(|(index, codec)| (index.to_owned(), codec.to_owned()))
+            .collect();
+        Some(tracks.into_values().collect::<Vec<_>>().join(" "))
+    }
+
+    #[test]
+    fn every_offered_format_is_written_and_read_by_another_program() {
+        if !ready() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let source = clip(tmp.path(), "input.mkv", (160, 96), 1, 1);
+        let work = work(tmp.path(), &source);
+        let original = fs::read(&source).unwrap();
+        let mut tests = vec![
+            ("mp4", json!({}), "h264 aac"),
+            ("m4v", json!({}), "h264 aac"),
+            ("mov", json!({}), "h264 aac"),
+            ("mkv", json!({}), "h264 aac"),
+            ("ts", json!({}), "h264 aac"),
+            ("flv", json!({}), "h264 aac"),
+            ("avi", json!({}), "mpeg4 mp3"),
+            ("mpeg", json!({}), "mpeg2video mp2"),
+            ("webm", json!({}), "vp9 opus"),
+            ("gif", json!({}), "gif"),
+            ("mp3", json!({}), "mp3"),
+            ("wav", json!({}), "pcm_s16le"),
+            ("flac", json!({}), "flac"),
+            ("aac", json!({}), "aac"),
+            ("m4a", json!({}), "aac"),
+            ("ogg", json!({}), "vorbis"),
+            ("opus", json!({}), "opus"),
+            ("mp4", json!({"hardware":true}), "h264 aac"),
+            ("webm", json!({"codec":"vp8"}), "vp8 opus"),
+            ("webm", json!({"codec":"av1"}), "av1 opus"),
+            ("mkv", json!({"codec":"av1"}), "av1 aac"),
+            ("mp4", json!({"codec":"av1"}), "av1 aac"),
+            ("mp4", json!({"codec":"vp9"}), "vp9 aac"),
+            (
+                "mp4",
+                json!({"start":0.2,"duration":0.5,"height":48,"fps":15.0}),
+                "h264 aac",
+            ),
+            (
+                "m4a",
+                json!({"normalize":true,"denoise":true,"sampleRate":16000,"channels":1}),
+                "aac",
+            ),
+        ];
+        if cfg!(target_os = "macos") {
+            tests.push(("mp4", json!({"codec":"hevc"}), "hevc aac"));
+        }
+        for (ext, settings, codecs) in tests {
+            let start = std::time::Instant::now();
+            let item = run(&work, ext, &settings, &|_, _, _| {})
+                .unwrap_or_else(|e| panic!("{ext} {settings}: {e:?}"))
+                .remove(0);
+            let inspected = probe(&item.file).unwrap();
+            assert_eq!(inspected["bytes"], item.facts.bytes);
+            assert_eq!(
+                inspected["codec"],
+                codecs.split(' ').next().unwrap(),
+                "{ext} {settings}"
+            );
+            if settings.get("fps").is_some() {
+                assert_eq!(inspected["fps"], 15.0);
+                assert_eq!(inspected["height"], 48);
+                assert_eq!(inspected["width"], 80);
+            }
+            if let Some(seen) = read_by_another(&item.file) {
+                assert_eq!(seen, codecs, "{ext} {settings}");
+            }
+            eprintln!("{ext} {settings} in {:?}: {inspected}", start.elapsed());
+            fs::remove_file(item.file).unwrap();
+        }
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
+
+    /// Needs another program that writes HEVC, such as the FFmpeg of Ubuntu.
+    #[test]
+    fn a_video_that_cannot_be_decoded_is_copied_and_never_failed_silently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("phone.mov");
+        let made = Command::new("/usr/bin/ffmpeg")
+            .args([
+                "-v",
+                "quiet",
                 "-f",
                 "lavfi",
                 "-i",
                 "testsrc2=s=160x96:r=24:d=1",
                 "-f",
                 "lavfi",
-                "-i",
-                "sine=d=1",
-                "-c:v",
-                "libx264",
-                "-threads:v",
-                "1",
-                "-c:a",
-                "aac"
             ])
+            .args(["-i", "sine=d=1", "-c:v", "libx265", "-c:a", "aac", "-tag:v", "hvc1"])
             .arg(&source)
-            .status()
-            .unwrap()
-            .success());
-        let work = Work {
-            out: tmp.path().to_path_buf(),
-            inputs: vec![Input {
-                path: source.clone(),
-                ..Default::default()
-            }],
-            steps: vec![],
-        };
-        let original = fs::read(&source).unwrap();
-        let tests = [
-            "mp4", "m4v", "mov", "avi", "mkv", "mpeg", "ts", "flv", "webm", "gif", "flac", "mp3", "ogg", "wav", "opus",
-            "aac", "m4a",
-        ]
-        .into_iter()
-        .map(|ext| (ext, json!({})))
-        .chain([
-            ("mp4", json!({"hardware":true})),
-            ("webm", json!({"codec":"vp8"})),
-            ("mp4", json!({"codec":"hevc"})),
-            ("mkv", json!({"codec":"av1"})),
-            ("mp4", json!({"start":0.2,"duration":0.5,"height":48,"fps":15.0})),
-            (
-                "m4a",
-                json!({"normalize":true,"denoise":true,"sampleRate":16000,"channels":1}),
-            ),
-        ]);
-        for (ext, settings) in tests {
-            let start = std::time::Instant::now();
-            let item = run(&work, ext, &settings, &|_, _, _| {})
-                .unwrap_or_else(|e| panic!("{ext} {settings}: {e}"))
-                .remove(0);
-            let inspected = probe(&item.file).unwrap();
-            assert_eq!(inspected["bytes"], item.facts.bytes);
-            if let Some(codec) = settings.get("codec") {
-                assert_eq!(inspected["codec"], *codec);
-            }
-            if settings.get("fps").is_some() {
-                assert_eq!(inspected["fps"], 15.0);
-                assert_eq!(inspected["height"], 48);
-                assert_eq!(inspected["width"], 80);
-            }
-            eprintln!("{ext} {settings} in {:?}: {inspected}", start.elapsed());
-            fs::remove_file(item.file).unwrap();
+            .status();
+        if !ready() || !made.is_ok_and(|s| s.success()) {
+            return;
         }
-        assert_eq!(fs::read(source).unwrap(), original);
+        let work = work(tmp.path(), &source);
+        let go = |ext, settings: Value| run(&work, ext, &settings, &|_, _, _| {}).map(|mut v| v.remove(0));
+        let copy = go("mp4", json!({"preset":"original"})).unwrap();
+        assert_eq!(read_by_another(&copy.file).unwrap(), "hevc aac");
+        fs::remove_file(copy.file).unwrap();
+        let sound = go("mp3", json!({})).unwrap();
+        fs::remove_file(sound.file).unwrap();
+        match go("mp4", json!({})) {
+            Ok(_) => assert!(readable("hevc")),
+            Err(FfError::InvalidRequest { detail }) => {
+                assert!(!readable("hevc") && detail.contains("HEVC") && detail.contains("Original"))
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn a_wave_file_holds_the_tone_it_was_made_from() {
+        if !ready() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let source = clip(tmp.path(), "input.mkv", (160, 96), 1, 1);
+        // Through a format with losses and back, so both directions are looked at.
+        let first = run(&work(tmp.path(), &source), "opus", &json!({}), &|_, _, _| {}).unwrap();
+        let sound = tmp.path().join("sound.opus");
+        fs::rename(&first[0].file, &sound).unwrap();
+        let made = run(&work(tmp.path(), &sound), "wav", &json!({}), &|_, _, _| {}).unwrap();
+        let Ok(told) = Command::new("python3")
+            .args(["-I", "-c", "import sys,wave,array\nw=wave.open(sys.argv[1]); a=array.array('h',w.readframes(w.getnframes()))\nprint(w.getframerate(),w.getsampwidth(),w.getnchannels(),w.getnframes(),sum(1 for x,y in zip(a,a[1:]) if x<0<=y),max(a))"])
+            .arg(&made[0].file)
+            .output()
+        else {
+            return;
+        };
+        let told = String::from_utf8_lossy(&told.stdout).into_owned();
+        let v: Vec<i64> = told.split_whitespace().map(|n| n.parse().unwrap()).collect();
+        assert_eq!(v[..3], [48000, 2, 1], "{told}");
+        assert!((v[3] - 48000).abs() < 1000, "{told}");
+        // One rise through zero for every period of 440 Hz, and about as loud as before.
+        assert!((v[4] - 440).abs() < 12 && (6500..9500).contains(&v[5]), "{told}");
     }
 }

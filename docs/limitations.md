@@ -31,6 +31,7 @@
 | Enlarging with a model | Fine detail is made up, and it is slow without a graphics card. Every result says so |
 | Prepare for upload | Checks files on this computer only and can't promise acceptance. Page corners can't be corrected there. Recognised words need a person's check |
 | Text recognition | English is included; other languages are added by hand. Results were measured on generated pages only. Shaded Arabic and Persian, small Korean and Thai lose text. No handwriting. A word the engine misses entirely can't be added while checking. See [recognition](recognition.md) |
+| Video and sound | HEVC videos, such as those of recent phones, can only be copied, or have their sound taken out, until the patents on HEVC are decided. Writing HEVC needs macOS, or a graphics card on Windows. HDR video can only be copied. See [formats](formats.md) |
 | Folder rules | Run only while the application is open, and don't check requirements |
 | Language | English only |
 

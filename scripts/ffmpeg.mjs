@@ -63,7 +63,7 @@ const containers = [
   ),
 ];
 /** Enough to tell the size, the colours and the length of files whose container does not say. */
-const glance = list('decoder', 'h264 libdav1d vp8 vp9 mpeg1video mpeg2video mpeg4 aac ac3 eac3 dca mp2 mp3 opus vorbis flac');
+const glance = list('decoder', 'h264 libdav1d vp8 vp9 mpeg1video mpeg2video mpeg4 aac ac3 eac3 dca mp2 mp3 vorbis flac');
 const reads = [
   list(
     'decoder',

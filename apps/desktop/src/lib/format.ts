@@ -94,6 +94,11 @@ export function explain(e: FfError): { title: string; next: string } {
           title: 'This computer can’t open HEIC photos',
           next: 'Its system has no HEIC codec. Add the one from your system’s maker, or save the photo as JPG on the phone.',
         };
+      if (e.pack === 'media')
+        return {
+          title: 'The video and sound engine is missing',
+          next: 'It is part of FolioFern Studio, so some of its files were lost. Run its installer again.',
+        };
       return {
         title: `${packName(e.pack)} isn’t installed`,
         next: `See Settings, then ${/^ocr-/.test(e.pack) ? 'Text recognition' : 'Components'}, for how to add it.`,
@@ -189,6 +194,10 @@ const notes: Record<string, string> = {
   'detail-invented': 'Fine detail was made up by a local model. Not for evidence or identity photos',
   'check-edges': 'Look closely at hair, glass and fine edges',
   'no-scanned-pages': 'Every page already contains text',
+  'av1-instead':
+    'This computer couldn’t write H.264, so the video was saved as AV1. Newer players and browsers show it; for older ones, choose AVI',
+  'card-not-used': 'The graphics card couldn’t write this video, so the processor did',
+  'first-audio-track': 'Only the first sound track was used',
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
 /** Notes that name what they are about. */
