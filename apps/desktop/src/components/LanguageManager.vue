@@ -122,7 +122,7 @@ onMounted(() => {
         ]"
       />
     </div>
-    <div class="bar actions">
+    <div class="bar">
       <button type="button" class="btn" :disabled="!!busy" @click="add(false)">
         <AppIcon name="plus" :size="16" />Add files…
       </button>

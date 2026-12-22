@@ -381,7 +381,7 @@ onUnmounted(() => {
         <button type="button" class="btn primary big wide" :disabled="!!busy || !read.size" @click="save">
           Create searchable PDF
         </button>
-        <p v-if="read.size < pages.length" class="hint">
+        <p v-if="read.size && read.size < pages.length" class="hint">
           {{ plural(read.size, 'page') }} read here. The other pages are recognised without a check.
         </p>
       </div>

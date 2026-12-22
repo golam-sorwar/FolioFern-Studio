@@ -178,4 +178,8 @@ ol .icon-btn {
   display: flex;
   justify-content: flex-end;
 }
+.wide-dialog :deep(.dialog) {
+  width: min(760px, calc(100vw - 48px));
+  max-width: none;
+}
 </style>
