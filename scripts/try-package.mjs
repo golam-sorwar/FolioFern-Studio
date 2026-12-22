@@ -3,7 +3,7 @@
 // Meant for build servers. It changes the computer it runs on.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +55,32 @@ mkdirSync(scan);
 run(cli, ['recognise', join(root, 'docs/screenshots/home-light.png'), '--to', 'text', '-o', scan]);
 const words = readFileSync(join(scan, readdirSync(scan)[0]), 'utf8');
 assert.match(words, /PDF/, 'the words of a picture were not read');
+// Video and sound need nothing but the installer either.
+const media = join(work, 'media');
+mkdirSync(media);
+const ffmpeg = join(dir, `folio-ffmpeg${exe}`);
+const clip = join(media, 'clip.mkv');
+writeFileSync(join(media, 'frames.raw'), Buffer.from(Uint8Array.from({ length: 160 * 96 * 3 * 24 }, (_, i) => (i >> 4) + (i >> 9))));
+writeFileSync(join(media, 'tone.raw'), Buffer.from(Int16Array.from({ length: 48000 }, (_, i) => 8000 * Math.sin((i * 2 * Math.PI * 440) / 48000)).buffer));
+const picture = ['-f', 'rawvideo', '-pixel_format', 'rgb24', '-video_size', '160x96', '-framerate', '24', '-i', join(media, 'frames.raw')];
+const tone = ['-f', 's16le', '-ar', '48000', '-i', join(media, 'tone.raw')];
+run(ffmpeg, ['-v', 'error', '-nostdin', ...picture, ...tone, '-c:v', 'mpeg4', '-c:a', 'flac', clip]);
+for (const [format, video, sound] of [
+  ['mp4', 'h264', 'aac'],
+  ['webm', 'vp9', 'opus'],
+  ['mp3', undefined, 'mp3'],
+]) {
+  const to = join(media, format);
+  mkdirSync(to);
+  const recipe = join(media, `${format}.json`);
+  const steps = [{ op: 'media', format, settings: {} }];
+  writeFileSync(recipe, JSON.stringify({ version: 1, input: 'media', steps, output: { name: '{stem}.{ext}' } }));
+  run(cli, ['run', recipe, clip, '-o', to]);
+  const [result] = readdirSync(to);
+  const told = execFileSync(join(dir, `folio-ffprobe${exe}`), ['-v', 'error', '-of', 'json', '-show_streams', join(to, result)], { encoding: 'utf8' });
+  const codecs = JSON.parse(told).streams.map((s) => s.codec_name);
+  assert.deepEqual(codecs, [video, sound].filter(Boolean), `${format} holds ${codecs}`);
+}
 const made = readdirSync(work);
 assert.ok(made.some((f) => f.endsWith('.pdf')) && made.some((f) => f.endsWith('.webp')), `missing results: ${made}`);
 assert.ok(readFileSync(page).equals(before), 'the original changed');

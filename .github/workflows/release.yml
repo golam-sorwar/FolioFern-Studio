@@ -13,7 +13,41 @@ concurrency:
 env:
   RUSTUP_TOOLCHAIN: 1.100.1
 jobs:
+  # The media engine for Windows is built on Linux. The other systems build their own below. Its sources
+  # are published beside the installers, as its licence asks.
+  media:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
+      - name: The media engine, unless it was built before
+        id: media
+        uses: actions/cache@v6
+        with:
+          path: vendor/ffmpeg
+          key: media-windows-x64-${{ hashFiles('scripts/ffmpeg.mjs', 'packaging/engines.json') }}
+      - if: steps.media.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix nasm meson ninja-build pkgconf
+          node scripts/ffmpeg.mjs windows-x64
+      - run: |
+          node scripts/ffmpeg.mjs --sources "$RUNNER_TEMP/sources"
+          mkdir installers
+          tar -cf installers/FolioFern-Studio-media-source.tar -C "$RUNNER_TEMP" sources
+      - uses: actions/upload-artifact@v7
+        with:
+          name: media-windows-x64
+          path: vendor/ffmpeg/
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-media-source
+          path: installers/
+          if-no-files-found: error
   build:
+    needs: media
     strategy:
       fail-fast: false
       matrix:
@@ -36,9 +70,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./apps/desktop/package.json').version")"
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm xvfb python3-gi gir1.2-gtk-3.0
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm meson ninja-build pkgconf xvfb python3-gi gir1.2-gtk-3.0
       - if: runner.os == 'macOS'
-        run: brew install nasm
+        run: brew install nasm meson pkgconf
       - if: runner.os == 'Windows'
         run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - run: rustup toolchain install 1.100.1 --profile minimal
@@ -48,6 +82,15 @@ jobs:
           key: ${{ matrix.name }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: runner.os == 'Windows'
+        uses: actions/download-artifact@v8
+        with: { name: media-windows-x64, path: vendor/ffmpeg }
+      - if: runner.os != 'Windows'
+        name: The media engine, unless it was built before
+        uses: actions/cache@v6
+        with:
+          path: vendor/ffmpeg
+          key: media-${{ matrix.name }}-${{ hashFiles('scripts/ffmpeg.mjs', 'packaging/engines.json') }}
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - name: Build the installer
