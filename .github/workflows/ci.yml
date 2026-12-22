@@ -74,7 +74,6 @@ jobs:
           choco install -y libreoffice-still || choco install -y libreoffice-fresh
           echo "C:\Program Files\Tesseract-OCR" >> "$GITHUB_PATH"
           echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
-          echo "C:\Program Files\LibreOffice\program" >> "$GITHUB_PATH"
       - name: Python packages the tests use
         # The tests ignore packages of the user, so these go into an environment of their own.
         run: |
@@ -83,6 +82,8 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             bin="$RUNNER_TEMP/py/Scripts"
             cp "$bin/python.exe" "$bin/python3.exe"
+            # LibreOffice has a Python of its own, so its folder must come after this one: the last line added wins.
+            echo "C:\Program Files\LibreOffice\program" >> "$GITHUB_PATH"
           fi
           "$bin/python3" -m pip install python-docx python-pptx openpyxl pillow numpy
           echo "$bin" >> "$GITHUB_PATH"
