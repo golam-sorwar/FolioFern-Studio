@@ -1127,7 +1127,7 @@ const flows = {
 
   /** Splitting shows its files first, a picture goes on every page of several PDFs, and the structure of a document. */
   async assembling({ page, answer, shot, out, tool, choose, press, saveAs, view }) {
-    await tool('Split PDF');
+    await tool('Split');
     await choose('survey.pdf');
     await view().getByRole('heading', { name: '6 files' }).waitFor();
     await view().getByLabel('Split by').selectOption('bookmarks');
