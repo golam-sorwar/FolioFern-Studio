@@ -139,3 +139,61 @@ fn recipes_merge_and_conflicts() {
     let i = run(t.path(), &["inspect", "out/photo-merged.pdf", "--json"]);
     assert_eq!(json(&i)["files"][0]["info"]["pages"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn folders_requirements_and_archives_work_without_the_window() {
+    let t = folder();
+    let at = |p: &str| t.path().join(p);
+    std::fs::create_dir_all(at("photos/more")).unwrap();
+    std::fs::rename(at("photo.jpg"), at("photos/photo.jpg")).unwrap();
+    std::fs::rename(at("chart.png"), at("photos/more/chart.png")).unwrap();
+    std::fs::write(
+        at("needs.json"),
+        r##"{"format":"jpeg","width":300,"height":300,"maxBytes":40000,"background":"#ffffff"}"##,
+    )
+    .unwrap();
+    let base = [
+        "prepare",
+        "--needs",
+        "needs.json",
+        "photos",
+        "--recursive",
+        "--name",
+        "p-{n}.{ext}",
+        "--json",
+    ];
+    let with = |more: &[&str]| run(t.path(), &[&base[..], more].concat());
+
+    let plan = with(&["-o", "photos/done", "--dry-run"]);
+    let names: Vec<_> = json(&plan)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].clone())
+        .collect();
+    assert_eq!(names, ["p-1.jpg", "p-2.jpg"]);
+    assert!(!at("photos/done").exists());
+
+    let o = with(&["-o", "photos/done"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let checks = json(&o)["items"][0]["outputs"][0]["checks"].clone();
+    assert!(
+        checks.as_array().unwrap().len() > 5 && !checks.to_string().contains("failed"),
+        "{checks}"
+    );
+    // The results folder lies inside the input folder and is left out the next time.
+    let again = json(&with(&["-o", "photos/done", "--dry-run"]));
+    assert_eq!(again["items"].as_array().unwrap().len(), 2);
+    assert_eq!(again["items"][0]["exists"], true);
+
+    let o = with(&["-o", "packed", "--zip", "photos"]);
+    assert_eq!(o.status.code(), Some(0));
+    let b = std::fs::read(at("packed/photos.zip")).unwrap();
+    assert!(b.starts_with(b"PK") && b.windows(7).any(|w| w == b"p-2.jpg"));
+    assert_eq!(std::fs::read_dir(at("packed")).unwrap().count(), 1);
+
+    std::fs::write(at("needs.json"), r#"{"format":"png","minQuality":80}"#).unwrap();
+    let o = with(&["-o", "never"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("full quality") && !at("never").exists());
+}

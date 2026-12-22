@@ -4,6 +4,7 @@ pub mod model;
 pub mod ops;
 pub mod pages;
 pub mod protocol;
+pub mod ready;
 pub mod recipe;
 pub mod units;
 

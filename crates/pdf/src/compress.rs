@@ -159,22 +159,24 @@ pub fn compress(
     let mut best = match max {
         None => attempt((preset != Preset::Lossless).then_some(base))?,
         Some(max) => {
-            // Gentlest first; the first measured file under the limit wins.
+            // Gentlest first; the first measured file under the limit wins. A given resolution or quality is a floor.
+            let (floor, least_q) = (dpi.unwrap_or(0.0) as f64, quality.unwrap_or(0));
             let mut ladder: Vec<Option<(f64, u8)>> = vec![None];
             if preset != Preset::Lossless {
-                ladder.extend(
-                    [
-                        (300.0, 85),
-                        (220.0, 80),
-                        (150.0, 75),
-                        (150.0, 60),
-                        (120.0, 55),
-                        (96.0, 50),
-                        (72.0, 45),
-                        (72.0, 30),
-                    ]
-                    .map(Some),
-                );
+                let mut steps: Vec<(f64, u8)> = [
+                    (300.0, 85),
+                    (220.0, 80),
+                    (150.0, 75),
+                    (150.0, 60),
+                    (120.0, 55),
+                    (96.0, 50),
+                    (72.0, 45),
+                    (72.0, 30),
+                ]
+                .map(|(d, q): (f64, u8)| (d.max(floor), q.max(least_q)))
+                .to_vec();
+                steps.dedup();
+                ladder.extend(steps.into_iter().map(Some));
             }
             let (mut found, mut least) = (None, u64::MAX);
             for step in ladder {

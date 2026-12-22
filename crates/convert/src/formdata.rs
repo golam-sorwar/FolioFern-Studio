@@ -75,7 +75,9 @@ fn rows(s: &str, sep: char) -> Result<Vec<Vec<String>>> {
 /// Reads one record per form copy. JSON may hold one object or a list; CSV has a heading row.
 pub fn read(b: &[u8]) -> Result<Vec<Vec<FieldValue>>> {
     if b.len() > LIMIT {
-        return Err(FfError::invalid("the data file is too large"));
+        return Err(FfError::invalid(
+            "the data file is larger than 64 MB; split it into smaller ones",
+        ));
     }
     let s = std::str::from_utf8(b)
         .map_err(|_| FfError::invalid("save the data file as UTF-8 text (in a spreadsheet, “CSV UTF-8”)"))?

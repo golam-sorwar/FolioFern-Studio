@@ -193,7 +193,10 @@ const flows = {
     await page.getByRole('button', { name: 'Save a copy' }).click();
     for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
     const said = execFileSync('pdftotext', ['-layout', join(out, 'edited.pdf'), '-']).toString();
-    assert.match(said.replace(/\s+/g, ' '), /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/);
+    assert.match(
+      said.replace(/\s+/g, ' '),
+      /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/,
+    );
   },
 
   /** Changes laid over the original, and still there after the application was killed. */
@@ -409,6 +412,7 @@ const flows = {
     const signed = await saveAs('signed.pdf');
     await tool('Check document');
     await choose(signed);
+    await press('Check every page');
     await view().getByText('Unchanged since signing').waitFor();
     await shot('check');
     await tool('Split');
@@ -549,8 +553,323 @@ const flows = {
     await shot('compare');
   },
 
+  /** The sidebar credit opens one fixed page, once for each deliberate activation, and stays out of results. */
+  async credit({ page, log, tool, choose, press, saveAs, shot, post }) {
+    const visits = async () => (await log()).filter((l) => l.startsWith('visit ')),
+      link = page.getByRole('link', { name: '© Golam Sorwar', exact: true });
+    const contrast = () =>
+      link.evaluate((e) => {
+        const light = (c) => {
+          const [r, g, b] = c
+            .match(/[\d.]+/g)
+            .map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const [a, b] = [getComputedStyle(e).color, getComputedStyle(e.closest('nav')).backgroundColor]
+          .map(light)
+          .sort((x, y) => y - x);
+        return (a + 0.05) / (b + 0.05);
+      });
+    await link.waitFor();
+    assert.equal(await link.innerText(), '© Golam Sorwar');
+    assert.equal(await link.getAttribute('href'), 'https://golamsorwar.com/');
+    assert.equal(await page.locator('nav.side footer').innerText(), '© Golam Sorwar', 'nothing else in the footer');
+    const below = async () => {
+      const lowest = await page.locator('nav.side ul').last().boundingBox();
+      return (await link.boundingBox()).y >= lowest.y + lowest.height;
+    };
+    assert.ok(await below(), 'below Settings and Collapse');
+    await link.hover();
+    await shot('credit-light');
+    await tool('Merge');
+    await choose('survey.pdf', 'hills.jpg');
+    await press('Merge');
+    const made = readFileSync(await saveAs('merged.pdf'), 'latin1');
+    assert.ok(!/golam|sorwar/i.test(made), 'the credit is in a result');
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    assert.deepEqual(await visits(), [], 'nothing opens at start, on hover, on saving or on changing tabs');
+
+    await link.click();
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 1);
+    await link.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    assert.deepEqual(await visits(), Array(2).fill('visit https://golamsorwar.com/'));
+    await link.click({ button: 'middle' });
+    await link.click({ button: 'right' });
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 2, 'other mouse buttons do nothing');
+    assert.equal(page.context().pages().length, 1, 'no page opens inside the application');
+
+    await page.getByRole('button', { name: 'Collapse the sidebar' }).click();
+    assert.equal(await link.innerText(), '©');
+    assert.equal(await link.getAttribute('title'), '© Golam Sorwar');
+    await link.press('Enter');
+    await page.waitForTimeout(100);
+    assert.equal((await visits()).length, 3);
+    await shot('credit-collapsed');
+    await page.getByRole('button', { name: 'Expand the sidebar' }).click();
+    assert.equal(await link.innerText(), '© Golam Sorwar');
+
+    // 200% zoom of the smallest window leaves half its size in each direction.
+    for (const [width, height] of [
+      [1024, 640],
+      [640, 400],
+      [512, 320],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.locator('.credit.compact').waitFor();
+      assert.equal(await link.innerText(), '©');
+      for (const it of [link, page.getByRole('button', { name: 'Settings', exact: true })]) {
+        const b = await it.boundingBox();
+        assert.ok(b.y >= 0 && b.y + b.height <= height, `out of reach at ${width} × ${height}`);
+      }
+      assert.ok(await below());
+      await page.getByRole('button', { name: 'Batch', exact: true }).focus();
+      const b = await page.getByRole('button', { name: 'Batch', exact: true }).boundingBox();
+      assert.ok(b.y + b.height <= height, 'the places scroll into view');
+      await shot(`credit-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.credit:not(.compact)').waitFor();
+    assert.ok((await contrast()) >= 4.5);
+    const now = await post('/call', { do: 'settings' });
+    await post('/call', { do: 'setSettings', settings: { ...now, theme: 'dark' } });
+    await page.waitForTimeout(300);
+    assert.ok((await contrast()) >= 4.5);
+    await shot('credit-dark');
+
+    // Without a browser the address can be copied.
+    await page.route('**/call', (r) =>
+      r.request().postData()?.includes('openWebsite')
+        ? r.fulfill({ status: 400, json: { code: 'io', detail: 'not found' } })
+        : r.continue(),
+    );
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await link.click();
+    await page.getByRole('button', { name: 'Copy link' }).click();
+    await page.getByText('Link copied').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'https://golamsorwar.com/');
+  },
+
+  /** Written requirements are planned, met and checked on the saved file, and a failure is never shown as success. */
+  async prepare({ page, tool, choose, press, view, saveAs, shot, out, post }) {
+    await tool('Prepare for upload');
+    await choose('portrait.jpg');
+    const field = (name) => view().getByLabel(name, { exact: true });
+    await field('Hidden details').selectOption('keep-date');
+    await field('Format').selectOption('bmp');
+    await view()
+      .getByText(/files are written without a capture date/)
+      .first()
+      .waitFor();
+    assert.ok(await view().getByRole('button', { name: 'Prepare', exact: true }).isDisabled(), 'contradictions stop the run');
+    await shot('prepare-clash');
+    await field('Hidden details').selectOption('remove');
+    await field('Format').selectOption('jpeg');
+    await field('Largest file').fill('60');
+    await view().getByRole('switch', { name: 'Must stay below this size' }).click();
+    await view().getByRole('switch', { name: 'Plain background' }).click();
+    await field('For you to check').fill('Eyes are open');
+    await press('Crop portrait.jpg');
+    await page.getByRole('dialog').getByRole('button', { name: 'Use this crop' }).waitFor();
+    await page.waitForTimeout(500);
+    await page.locator('.dialog [aria-label^="Part to keep"]').first().focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowUp');
+    await shot('prepare-crop');
+    await page.getByRole('button', { name: 'Use this crop' }).click();
+    await view().getByText('Cropped').waitFor();
+    await press('Save as a preset');
+    await page.getByLabel('Name', { exact: true }).fill('Badge photo');
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Preset saved').waitFor();
+    await page.waitForTimeout(300);
+    await shot('prepare');
+    await press('Prepare');
+    await view().getByText('1 point for you to check').waitFor({ timeout: 60000 });
+    assert.equal(await view().getByText('Meets everything you asked for').count(), 0);
+    await view().getByLabel('I checked this').check();
+    await view().getByText('Meets everything you asked for').waitFor();
+    await shot('prepare-done');
+    await page.waitForTimeout(100);
+    const at = await (async () => {
+      await page.evaluate(() => 0);
+      const to = join(out, 'badge.jpg');
+      await post('/shell', [to]);
+      await press('Save as…');
+      await view().getByText('Checked again on the saved file.').waitFor();
+      return to;
+    })();
+    const made = readFileSync(at);
+    assert.ok(made.length < 60_000 && made[0] === 0xff && made[1] === 0xd8);
+    assert.ok(!made.includes('Exif'), 'hidden details are gone');
+
+    // A result that fails a check is not offered as a success.
+    await page.route('**/call', (r) =>
+      r.request().postData()?.includes('"verify"')
+        ? r.fulfill({ json: [{ check: 'pixels', state: 'failed', wanted: '600 × 600', found: '599 × 600' }] })
+        : r.continue(),
+    );
+    await press('Change settings');
+    await press('Prepare');
+    await view().getByText('1 requirement not met').waitFor({ timeout: 60000 });
+    assert.equal(
+      await view()
+        .getByText(/Ready to save|Meets everything/)
+        .count(),
+      0,
+    );
+    assert.equal(await view().locator('.tick.good, .btn.primary').count(), 0);
+    await shot('prepare-failed');
+    await page.unroute('**/call');
+
+    // The preset opens from the batch page, where the same requirements are listed as a recipe.
+    await page.getByRole('button', { name: 'Batch', exact: true }).click();
+    await view().locator('summary').filter({ hasText: 'Recipes' }).click();
+    await page
+      .getByRole('button', { name: /^Badge photo/ })
+      .first()
+      .click();
+    await view().getByRole('heading', { name: 'Prepare for upload' }).waitFor();
+    assert.equal(await field('Largest file').inputValue(), '59.999');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(300);
+    await shot('prepare-small');
+  },
+
+  /** A typed request shows its steps, files and result before it runs; other words only search. */
+  async ask({ page, answer, view, press, saveAs, shot, fx, tool, choose }) {
+    const ask = async (text) => {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type(text);
+      await page.waitForTimeout(200);
+    };
+    await answer('survey.pdf');
+    await page.keyboard.press('Control+o');
+    await page.getByRole('button', { name: 'Save a copy' }).waitFor();
+    await ask('extract pages 2-3 then compress below 1 MB');
+    const row = page.getByRole('option').first();
+    assert.match(await row.innerText(), /Keep pages 2-3, then Compress below 1 MB\s+survey\.pdf/s);
+    await shot('ask');
+    await page.keyboard.press('Enter');
+    await view().getByRole('heading', { name: 'Steps' }).waitFor();
+    assert.equal(await view().locator('ol.steps li').count(), 2);
+    await shot('ask-steps');
+    await press('Run these steps');
+    const f = await saveAs('part.pdf');
+    assert.match(execFileSync('pdfinfo', [f]).toString(), /Pages:\s+2\b/);
+    await ask('extract pages 2-3 and send them away');
+    await page.getByText(/isn’t something this box understands/).waitFor();
+    await page.keyboard.press('Escape');
+
+    // The same facts by hand: what is in a file, then every page on request.
+    await tool('Check document');
+    await choose('survey.pdf');
+    await view().getByText('Page size', { exact: true }).waitFor();
+    assert.equal(
+      await view()
+        .getByText(/can be selected/)
+        .count(),
+      0,
+      'pages are only read when asked',
+    );
+    await press('Check every page');
+    await view()
+      .getByText(/pages? have text that can be selected/)
+      .waitFor();
+    await page.waitForTimeout(200);
+    await shot('inspect');
+    await page.keyboard.press('Control+w');
+    await tool('Check document');
+    await choose('hills.jpg');
+    await view().getByText('Dimensions', { exact: true }).waitFor();
+    await shot('inspect-picture');
+  },
+
+  /** Names and collisions are shown before a run, single files can differ, and results can go into one ZIP file. */
+  async foresee({ page, answer, shot, out, view, fx }) {
+    writeFileSync(join(out, 'hills.jpg'), 'older');
+    await page.getByRole('button', { name: 'Batch', exact: true }).click();
+    await answer('hills.jpg', 'valley.png', 'mark.png');
+    await page.getByRole('button', { name: 'Choose files' }).click();
+    await view().getByText('valley.png').waitFor();
+    await view().getByRole('switch', { name: 'Treat some files differently' }).click();
+    await view().getByLabel('Steps for mark.png').selectOption('skip');
+    await answer(out);
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    const list = page.getByRole('list', { name: 'Expected names' });
+    await list.waitFor();
+    assert.match(await list.innerText(), /hills\.jpg\s+hills\.jpg\s+Exists\s+valley\.png\s+valley\.jpg\s+mark\.png\s+Left out/);
+    assert.deepEqual(readdirSync(out), ['hills.jpg'], 'nothing ran');
+    await shot('foresee');
+    await page.getByRole('button', { name: 'Run now' }).click();
+    await page.getByText('2 files completed').waitFor({ timeout: 30000 });
+    assert.equal(readdirSync(out).length, 3);
+    assert.equal(readFileSync(join(out, 'hills.jpg'), 'utf8'), 'older', 'the older file is kept');
+    await shot('foresee-done');
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await view().getByRole('radio', { name: 'One ZIP file' }).click();
+    await answer(join(out, 'all.zip'));
+    await page.getByRole('button', { name: /^Run on 3 files/ }).click();
+    await page.getByText('saved in all.zip').waitFor({ timeout: 30000 });
+    assert.match(execFileSync('unzip', ['-Z1', join(out, 'all.zip')]).toString(), /hills\.jpg\nvalley\.jpg/);
+
+    // A large folder with folders inside: rows appear while scrolling, and earlier results are left out.
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await view().getByRole('button', { name: 'Clear', exact: true }).click();
+    const many = join(out, 'many'),
+      results = join(many, 'results');
+    mkdirSync(join(many, 'inner'), { recursive: true });
+    mkdirSync(results);
+    const tiny = readFileSync(join(fx, 'mark.png'));
+    for (let i = 0; i < 400; i++) writeFileSync(join(many, i % 2 ? 'inner' : '.', `p${i}.png`), tiny);
+    writeFileSync(join(results, 'p0.jpg'), readFileSync(join(fx, 'portrait.jpg')));
+    await answer(many);
+    await view().getByRole('button', { name: 'Choose a folder' }).click();
+    await view().getByRole('heading', { name: '401 files' }).waitFor({ timeout: 30000 });
+    assert.ok((await view().locator('.files li').count()) < 200, 'long lists are drawn in portions');
+    await view().locator('.files li').last().scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelectorAll('.files li').length > 200);
+    await view().getByRole('radio', { name: 'Files in a folder' }).click();
+    await answer(results);
+    await view().locator('.dest').click();
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    await page.getByText('1 earlier result in that folder will be left out').waitFor();
+    assert.match(await page.getByRole('dialog').innerText(), /400 files for “results”/);
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await view().getByRole('combobox', { name: 'Names' }).selectOption('neutral');
+    await page.getByRole('button', { name: 'Preview without running' }).click();
+    await list.getByText('file-2.jpg', { exact: true }).waitFor();
+  },
+
+  /** Saving into a folder where names are taken asks once, and nothing is overwritten unasked. */
+  async collide({ page, tool, choose, press, answer, view, shot, out }) {
+    writeFileSync(join(out, 'survey-compressed.pdf'), 'older');
+    await tool('Compress PDF');
+    await choose('survey.pdf', 'survey-revised.pdf');
+    await press('Compress');
+    const save = async (choice) => {
+      await answer(out);
+      await view()
+        .getByRole('button', { name: /^Save (as|2 files)…$/ })
+        .click();
+      if (choice) await page.getByRole('dialog').getByRole('button', { name: choice }).click();
+    };
+    await view().getByText('Ready to save').waitFor({ timeout: 60000 });
+    await save();
+    await page.getByRole('heading', { name: '1 name already in out' }).waitFor();
+    await shot('collide');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    assert.deepEqual(readdirSync(out), ['survey-compressed.pdf'], 'nothing is saved after Cancel');
+    await save('Skip these');
+    await page.waitForFunction(() => /Save as/.test(document.querySelector('.host:not([style*="none"])')?.textContent ?? ''));
+    assert.deepEqual(readdirSync(out).sort(), ['survey-compressed.pdf', 'survey-revised-compressed.pdf']);
+    assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
+  },
+
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
-  async access({ page, shot }) {
+  async access({ page, shot, tool, view }) {
     await page.setViewportSize({ width: 1024, height: 640 });
     for (const name of ['Home', 'All tools', 'Batch', 'Settings']) {
       await page.getByRole('button', { name, exact: true }).first().click();
@@ -575,6 +894,21 @@ const flows = {
       assert.deepEqual(nameless, [], `${name} has controls without a name`);
       await shot(`small-${name.replace(' ', '-').toLowerCase()}`);
     }
+    // 200% zoom of this window: settings move below the work, and everything can be scrolled to.
+    await page.setViewportSize({ width: 512, height: 320 });
+    for (const name of ['Batch', 'Prepare for upload', 'Compress PDF', 'Compress image', 'Check document']) {
+      if (name === 'Batch') await page.getByRole('button', { name, exact: true }).click();
+      else await tool(name);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wide <= 0, `${name} is ${wide}px too wide at 200%`);
+      const add = view().getByRole('button', { name: /^Choose (files|a file)$/ });
+      await add.scrollIntoViewIfNeeded();
+      const [b, box] = [await add.boundingBox(), await view().locator('.files.empty').boundingBox()];
+      assert.ok(b.y >= box.y && b.y + b.height <= box.y + box.height, `${name} cuts its file area off`);
+      assert.ok(b.x >= 0 && b.x + b.width <= 512 && b.y >= 0 && b.y + b.height <= 320, `${name} can’t be scrolled to`);
+      await shot(`zoom-${name.split(' ').join('-').toLowerCase()}`);
+    }
+    await page.setViewportSize({ width: 1024, height: 640 });
     await page.getByRole('button', { name: 'Home', exact: true }).click();
     const reached = new Set();
     for (let i = 0; i < 40; i++) {

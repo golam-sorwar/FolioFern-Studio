@@ -81,7 +81,7 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'memoryBudget':
       return {
         title: 'This file is too large to process safely',
-        next: `It needs about ${digits(e.neededMib, 0)} MB of memory. Try fewer pages or smaller dimensions.`,
+        next: `It needs about ${digits(e.neededMib, 0)} MB of memory${e.budgetMib ? `, and one task may use ${digits(e.budgetMib, 0)} MB` : ''}. Try fewer pages, a lower resolution or smaller dimensions, or split the file first.`,
       };
     case 'damaged':
       return { title: 'This file is damaged or incomplete', next: 'For a PDF, try Repair PDF. Otherwise, get another copy.' };

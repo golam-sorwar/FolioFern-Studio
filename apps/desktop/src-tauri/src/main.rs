@@ -66,6 +66,14 @@ fn print(window: WebviewWindow) -> Result<(), FfError> {
     window.print().map_err(|_| FfError::invalid("printing"))
 }
 
+fn stays_here(to: &tauri::Url) -> bool {
+    match to.host_str() {
+        Some("tauri.localhost") => true,
+        Some("localhost") => to.scheme() == "tauri" || cfg!(debug_assertions),
+        _ => to.scheme() == "about",
+    }
+}
+
 fn hand_over(app: &tauri::AppHandle, files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
@@ -105,6 +113,12 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            // The window shows this application and nothing else, whatever link or script asks for it.
+            tauri::plugin::Builder::<_, ()>::new("stay-here")
+                .on_navigation(|_, to| stays_here(to))
+                .build(),
+        )
         .setup(|app| {
             let paths = app.path();
             let worker =
@@ -150,4 +164,21 @@ fn main() {
         tauri::RunEvent::Exit => app.state::<Arc<Broker>>().close(),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_window_never_leaves_the_application() {
+        let at = |s: &str| super::stays_here(&s.parse().unwrap());
+        assert!(at("tauri://localhost/index.html") && at("http://tauri.localhost/") && at("https://tauri.localhost/"));
+        for s in [
+            ff_broker::WEBSITE,
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "http://localhost.example.com/",
+        ] {
+            assert!(!at(s), "{s}");
+        }
+    }
 }

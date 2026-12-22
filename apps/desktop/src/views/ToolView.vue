@@ -8,17 +8,18 @@ import ResultPreview from '@/components/ResultPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
+import { describe } from '@/lib/describe';
 import { capabilities, dropJob, ended, finished, jobs, report, settings, track, unsaved } from '@/lib/store';
-import { problems, start, type Tool } from '@/lib/tools';
-const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[] }>();
+import { problems, start, type Tool, type Values } from '@/lib/tools';
+const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[]; values: Values }>();
 const files = ref<OpenedFile[]>([...props.files]),
-  values = ref(start(props.tool.fields)),
+  values = ref({ ...start(props.tool.fields), ...props.values }),
   job = ref(''),
   tried = ref(false),
   starting = ref(false),
   extra = ref<OpenedFile | null>(null),
   advanced = ref(false);
-if ('languages' in values.value)
+if ('languages' in values.value && !props.values.languages)
   values.value.languages = settings.ocrLanguages.filter((l) => capabilities.value?.ocrLanguages.includes(l));
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
 const wrong = computed(() => problems(props.tool.fields, values.value));
@@ -32,6 +33,10 @@ const need = computed(() =>
       : props.tool.extra && !extra.value
         ? `Choose the ${props.tool.extra.label.toLowerCase()}`
         : '',
+);
+/** Requests typed in words show what they were taken to mean. */
+const steps = computed(() =>
+  props.tool.id === 'command' ? props.tool.build(values.value, usable.value).steps.map(describe) : [],
 );
 async function pickExtra() {
   try {
@@ -100,7 +105,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div class="tool">
+  <div class="tool split">
     <div class="work">
       <header>
         <h1>{{ tool.name }}</h1>
@@ -139,7 +144,13 @@ onUnmounted(() => {
         >
           {{ advanced ? 'Fewer options' : 'More options' }}
         </button>
-        <p v-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
+        <template v-if="steps.length"
+          ><h2>Steps</h2>
+          <ol class="steps">
+            <li v-for="(s, i) in steps" :key="i">{{ s }}</li>
+          </ol></template
+        >
+        <p v-else-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
         <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
         <button type="submit" class="btn primary big wide" :disabled="starting || !!need">{{ tool.button }}</button>
@@ -164,6 +175,12 @@ onUnmounted(() => {
 header {
   display: grid;
   gap: 4px;
+}
+.steps {
+  display: grid;
+  gap: 6px;
+  padding-left: 20px;
+  list-style: decimal;
 }
 .inspector {
   padding: 28px 20px;

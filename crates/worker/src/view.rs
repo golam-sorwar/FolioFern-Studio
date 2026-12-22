@@ -7,6 +7,8 @@ use ff_pdf::{inspect, reflow, render::View, Doc, Pdfium};
 use image::DynamicImage;
 use std::{collections::HashMap, sync::Arc};
 
+/// All matches travel to the page in one message, which has to stay below 64 MiB.
+const MOST_HITS: usize = 100_000;
 /// Earlier states kept ready for instant undo; older ones are rebuilt from the original.
 const SNAPSHOTS: usize = 6;
 const SNAPSHOT_BYTES: usize = 192 << 20;
@@ -234,7 +236,7 @@ impl ImageDoc {
         };
         let (mut p, mut k, mut full) = (p.clone(), *k, *size);
         for s in steps {
-            let mut s = s.clone();
+            let mut s = crate::ready::exact(s, full)?;
             match &mut s {
                 Operation::Encode { .. } | Operation::Orient { .. } | Operation::Density { .. } => continue,
                 Operation::Crop { x, y, width, height } => {
@@ -533,8 +535,10 @@ impl Viewer {
                             .into_iter()
                             .map(|(areas, context)| SearchHit { page, areas, context }),
                     );
-                    if out.len() >= 5000 {
-                        break;
+                    if out.len() > MOST_HITS {
+                        return Err(FfError::invalid(format!(
+                            "this occurs more than {MOST_HITS} times; search for a longer text"
+                        )));
                     }
                 }
                 just(Answer::Hits(out))
@@ -571,6 +575,9 @@ impl Viewer {
                     &b,
                     (!input.password.0.is_empty()).then_some(input.password.0.as_str()),
                 )?))
+            }
+            Ask::Verify { input, needs, quality } => {
+                just(Answer::Verdicts(crate::ready::verify(&input, &needs, quality)?))
             }
             Ask::Save { id, to } => {
                 match self.docs.get_mut(&id) {

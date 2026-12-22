@@ -2,6 +2,9 @@
 import type { Capabilities } from '@/bindings/Capabilities';
 import type { Command } from '@/bindings/Command';
 import type { DocumentCheck } from '@/bindings/DocumentCheck';
+import type { Expected } from '@/bindings/Expected';
+import type { NeedsPlan } from '@/bindings/NeedsPlan';
+import type { Verdict } from '@/bindings/Verdict';
 import type { Event as AppEvent } from '@/bindings/Event';
 import type { FfError } from '@/bindings/FfError';
 import type { Grant } from '@/bindings/Grant';
@@ -51,6 +54,11 @@ interface Results {
   replacements: Replacement[];
   compare: PageDifference[];
   check: DocumentCheck;
+  cancelCheck: null;
+  forecast: Expected[];
+  taken: string[];
+  planNeeds: NeedsPlan;
+  verify: Verdict[];
   zipDrafts: null;
   saveSession: Session;
   start: string;
@@ -62,6 +70,7 @@ interface Results {
   saveDrafts: Saved[];
   openOutput: null;
   revealOutput: null;
+  openWebsite: null;
   useOutput: OpenedFile;
   settings: Settings;
   setSettings: null;

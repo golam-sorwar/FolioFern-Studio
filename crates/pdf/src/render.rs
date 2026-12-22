@@ -5,6 +5,9 @@ use std::ffi::{c_char, c_double, c_int, c_uint, c_ulong, c_void, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+/// The most memory one drawn page may take, which allows A4 at more than 2000 DPI.
+const PIXELS_MIB: u64 = 1536;
+
 type P = *mut c_void;
 macro_rules! api {
     ($($n:ident($($a:ty),*) $(-> $r:ty)?;)*) => {
@@ -254,8 +257,17 @@ impl View {
         }
         let (pw, ph) = unsafe { ((a.FPDF_GetPageWidthF)(p.h), (a.FPDF_GetPageHeightF)(p.h)) };
         let (fw, fh) = ((pw * scale).round().max(1.0), (ph * scale).round().max(1.0));
-        if !(fw < 1e6 && fh < 1e6) || w == 0 || h == 0 || w > 16384 || h > 16384 {
-            return Err(FfError::invalid("the requested view is too large"));
+        if !(fw < 1e6 && fh < 1e6) || w == 0 || h == 0 || w > 1 << 20 || h > 1 << 20 {
+            return Err(FfError::invalid(
+                "the page would be more than a million pixels wide or high",
+            ));
+        }
+        let need = (w as u64 * h as u64 * 4) >> 20;
+        if need > PIXELS_MIB {
+            return Err(FfError::MemoryBudget {
+                needed_mib: need,
+                budget_mib: PIXELS_MIB,
+            });
         }
         let mut buf = vec![0u8; w as usize * h as usize * 4];
         unsafe {

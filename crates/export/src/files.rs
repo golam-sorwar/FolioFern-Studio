@@ -12,7 +12,6 @@ pub const IMAGES: [&str; 14] = [
 pub const DOCUMENTS: [&str; 15] = [
     "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp", "html", "htm", "md", "txt",
 ];
-const MOST: usize = 20_000;
 
 /// Orders `page2` before `page10`.
 pub fn natural(a: &str, b: &str) -> Ordering {
@@ -61,12 +60,14 @@ pub fn supported(p: &Path) -> bool {
 
 /// Files in a folder. Each real folder is visited once, so links cannot cause a loop.
 /// Fails only when the folder itself can't be read, for example because its drive is gone.
-pub fn collect(root: &Path, recursive: bool) -> std::io::Result<Vec<PathBuf>> {
+/// `skip` is a folder for results, so work on a folder never picks up what it made before.
+pub fn collect(root: &Path, recursive: bool, skip: Option<&Path>) -> std::io::Result<Vec<PathBuf>> {
     fs::read_dir(root)?;
+    let skip = skip.and_then(|s| fs::canonicalize(s).ok());
     let (mut out, mut seen, mut todo) = (vec![], HashSet::new(), vec![root.to_path_buf()]);
     while let Some(d) = todo.pop() {
         let Ok(real) = fs::canonicalize(&d) else { continue };
-        if !seen.insert(real) {
+        if d != root && skip.as_ref() == Some(&real) || !seen.insert(real) {
             continue;
         }
         for e in fs::read_dir(&d).into_iter().flatten().flatten() {
@@ -82,9 +83,6 @@ pub fn collect(root: &Path, recursive: bool) -> std::io::Result<Vec<PathBuf>> {
             } else if m.is_file() && supported(&p) {
                 out.push(p);
             }
-            if out.len() >= MOST {
-                return Ok(out);
-            }
         }
     }
     out.sort_by(|a, b| natural(&a.to_string_lossy(), &b.to_string_lossy()));
@@ -94,6 +92,35 @@ pub fn collect(root: &Path, recursive: bool) -> std::io::Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folders_are_read_without_earlier_results() {
+        let t = tempfile::tempdir().unwrap();
+        for p in [
+            "a.jpg",
+            "sub/b.png",
+            "sub/deep/c.pdf",
+            "results/a.jpg",
+            ".hidden/d.jpg",
+            "notes.xyz",
+        ] {
+            let p = t.path().join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b"x").unwrap();
+        }
+        let names = |recursive, skip: Option<&str>| -> Vec<String> {
+            let skip = skip.map(|s| t.path().join(s));
+            collect(t.path(), recursive, skip.as_deref())
+                .unwrap()
+                .iter()
+                .map(|p| p.strip_prefix(t.path()).unwrap().to_string_lossy().replace('\\', "/"))
+                .collect()
+        };
+        assert_eq!(names(false, None), ["a.jpg"]);
+        assert_eq!(names(true, Some("results")), ["a.jpg", "sub/b.png", "sub/deep/c.pdf"]);
+        assert_eq!(names(true, None).len(), 4);
+        // Results next to the originals must not hide the originals.
+        assert_eq!(names(true, Some("")).len(), 4);
+    }
     #[test]
     fn natural_order() {
         let mut v = ["page10", "Page2", "page1", "a", "page02b"];

@@ -1,7 +1,6 @@
 //! State behind the interface and the handling of every command.
 use crate::{
     command::{Command, Event, Grant, RecipeList, Reply, Saved},
-    files,
     recovery::Recovery,
     settings::{self, read, write, Settings},
     watch, Places, Shell,
@@ -11,12 +10,11 @@ use ff_core::{
     recipe::{validate_pattern, validate_steps, Conflict, Recipe},
     *,
 };
-use ff_export::{is_one_of, publish, Identity, Outcome};
+use ff_export::{files, is_one_of, publish, Identity, Outcome};
 use ff_jobs::{id, viewer::Doc, Item, Queue, Target, Viewer};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -31,6 +29,8 @@ struct FileRef {
     password: Secret,
     /// A private copy made for one request.
     copy: bool,
+    /// The folder it was found in, when a whole folder was chosen.
+    from: Option<PathBuf>,
 }
 struct Sess {
     file: FileRef,
@@ -65,6 +65,10 @@ pub struct Broker {
     queue: Queue,
     viewer: Viewer,
     thumbs: Viewer,
+    /// Goes through whole documents, so that pictures never wait for it.
+    checks: Viewer,
+    /// The file being checked, then those whose check was given up before it began.
+    checking: Mutex<(String, HashSet<String>)>,
 }
 
 pub(crate) fn revision(i: &Identity) -> String {
@@ -140,6 +144,8 @@ impl Broker {
             recovery: Recovery::new(&places.cache, &run),
             viewer: viewer(&scratch),
             thumbs: viewer(&scratch),
+            checks: viewer(&scratch),
+            checking: Mutex::default(),
             shell,
             scratch,
             _lock: lock,
@@ -160,6 +166,7 @@ impl Broker {
                 Some(b) => {
                     b.viewer.tend();
                     b.thumbs.tend();
+                    b.checks.tend();
                 }
                 None => return,
             }
@@ -236,11 +243,18 @@ impl Broker {
 
     /// Registers files the user chose, dropped or passed on start-up.
     pub fn add(&self, paths: Vec<PathBuf>) -> Vec<OpenedFile> {
+        self.add_from(paths, None)
+    }
+    fn add_folder(&self, d: &Path, recursive: bool) -> Vec<OpenedFile> {
+        let real = fs::canonicalize(d).ok();
+        self.add_from(files::collect(d, recursive, None).unwrap_or_default(), real)
+    }
+    fn add_from(&self, paths: Vec<PathBuf>, from: Option<PathBuf>) -> Vec<OpenedFile> {
         let mut out: Vec<OpenedFile> = vec![];
         let mut seen: Vec<Identity> = vec![];
         for p in paths {
             if p.is_dir() {
-                out.extend(self.add(files::collect(&p, true).unwrap_or_default()));
+                out.extend(self.add_folder(&p, true));
                 continue;
             }
             let name = p
@@ -270,6 +284,7 @@ impl Broker {
                             identity: i,
                             password: Secret::default(),
                             copy: false,
+                            from: from.clone(),
                         },
                     );
                 }
@@ -364,7 +379,7 @@ impl Broker {
             }],
             guards: vec![(file.into(), Identity::of(file)?)],
             name: n,
-            steps: r.steps,
+            steps: r.plan(&[])?.steps,
             pattern: r.output.name,
             target: Target::Folder(to.into(), r.output.conflict),
             private: vec![],
@@ -557,6 +572,7 @@ impl Broker {
             name: d.input.name.clone(),
             password,
             copy: true,
+            from: None,
         })
     }
     /// A job input is either an opened file or the present state of an open document.
@@ -617,12 +633,31 @@ impl Broker {
         } else {
             validate_steps(Kind::Pdf, &r.steps)?;
         }
-        let items = if r.combine || blank {
+        let mut other = HashMap::new();
+        for e in &r.exceptions {
+            if r.combine || e.input >= own.len() {
+                return Err(FfError::invalid("a file with its own steps is missing"));
+            }
+            if let Some(s) = e.steps.first() {
+                validate_steps(s.kinds().0, &e.steps)?;
+            }
+            other.insert(e.input, &e.steps);
+        }
+        let items: Vec<Item> = if r.combine || blank {
             vec![item(own)]
         } else {
-            own.into_iter().map(|f| item(vec![f])).collect()
+            own.into_iter()
+                .enumerate()
+                .filter_map(|(n, f)| match other.get(&n) {
+                    Some(s) if s.is_empty() => None,
+                    Some(s) => Some(Item {
+                        steps: s.to_vec(),
+                        ..item(vec![f])
+                    }),
+                    None => Some(item(vec![f])),
+                })
+                .collect()
         };
-        let items: Vec<Item> = items;
         if let Target::File(p) = &target {
             if items.len() > 1 {
                 return Err(FfError::invalid("choose a folder for several files"));
@@ -633,6 +668,87 @@ impl Broker {
         }
         self.queue.set_limit(r.resource);
         self.queue.submit(items)
+    }
+    fn check(&self, handle: String) -> Result<DocumentCheck> {
+        let checking = || self.checking.lock().unwrap_or_else(|e| e.into_inner());
+        checking().1.remove(&handle);
+        let h = handle.clone();
+        self.briefly(handle, |input| {
+            let r = self.checks.ask_if(
+                || {
+                    let mut c = checking();
+                    c.0 = h.clone();
+                    !c.1.remove(&h)
+                },
+                Ask::Check { input },
+            );
+            let mut c = checking();
+            if c.0 == h {
+                c.0.clear();
+            }
+            drop(c);
+            match r?.0 {
+                Answer::Checked(r) => Ok(r),
+                _ => Err(FfError::WorkerCrashed),
+            }
+        })
+    }
+    /// Names the results would get, and what is in their way. Nothing is read or written.
+    fn forecast(&self, r: &JobRequest) -> Result<Vec<Expected>> {
+        if !r.pattern.is_empty() {
+            validate_pattern(&r.pattern)?;
+        }
+        let first = r
+            .steps
+            .first()
+            .ok_or_else(|| FfError::invalid("there is nothing to do"))?;
+        validate_steps(first.kinds().0, &r.steps)?;
+        let folder = match &r.destination {
+            Some(d) => Some(self.folder(&d.grant)?),
+            None => None,
+        };
+        let real = folder.as_ref().and_then(|f| fs::canonicalize(f).ok());
+        let own: HashMap<usize, &Vec<Operation>> = r.exceptions.iter().map(|e| (e.input, &e.steps)).collect();
+        let mut used = HashMap::<String, usize>::new();
+        let (mut out, mut kept) = (vec![], 0);
+        let count = if r.combine {
+            r.inputs.len().min(1)
+        } else {
+            r.inputs.len()
+        };
+        for (n, i) in r.inputs.iter().take(count).enumerate() {
+            let f = self
+                .lock()
+                .files
+                .get(&i.handle)
+                .cloned()
+                .ok_or_else(|| missing("file"))?;
+            let steps = own.get(&n).copied().unwrap_or(&r.steps);
+            // A file that is left out keeps its own name and takes no number.
+            let left_out = steps.is_empty();
+            let mut e = if left_out {
+                Expected {
+                    name: f.name.clone(),
+                    exact: true,
+                    ..Default::default()
+                }
+            } else {
+                kept += 1;
+                ff_export::names::forecast(&r.pattern, &f.name, kept, steps)?
+            };
+            // A results folder below the chosen one holds earlier results, not new work.
+            e.inside = real.as_ref().is_some_and(|d| {
+                f.from.as_ref().is_some_and(|s| s != d) && fs::canonicalize(&f.path).is_ok_and(|p| p.starts_with(d))
+            });
+            if !left_out && e.exact {
+                e.taken = folder.as_ref().is_some_and(|d| d.join(&e.name).exists());
+                let k = used.entry(e.name.to_lowercase()).or_default();
+                *k += 1;
+                e.repeated = *k > 1;
+            }
+            out.push(e);
+        }
+        Ok(out)
     }
     fn save_draft(&self, h: &str, g: &Allowed, c: Conflict) -> Result<OutputFile> {
         let o = self.queue.output(h).ok_or_else(|| missing("result"))?;
@@ -687,38 +803,11 @@ impl Broker {
                     .ok_or_else(|| missing("result"))?,
             );
         }
-        if list.is_empty() {
-            return Err(FfError::invalid("there is nothing to pack"));
-        }
         let guards: Vec<_> = list.iter().flat_map(|o| o.guards.iter().cloned()).collect();
         keep_original(&to, &guards)?;
         let tmp = self.scratch.join(id());
-        let pack = || -> Result<()> {
-            let failed = |_| FfError::damaged("the archive could not be written");
-            let mut z = zip::ZipWriter::new(fs::File::create(&tmp)?);
-            // Pictures and PDFs are already compressed; packing them again only costs time.
-            let how = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored)
-                .large_file(true);
-            let mut used = HashSet::new();
-            for o in &list {
-                let name = (1..)
-                    .map(|n| {
-                        if n == 1 {
-                            o.name.clone()
-                        } else {
-                            ff_export::names::numbered(&o.name, n)
-                        }
-                    })
-                    .find(|n| used.insert(n.to_lowercase()))
-                    .unwrap_or_default();
-                z.start_file(name, how).map_err(failed)?;
-                std::io::copy(&mut fs::File::open(&o.path)?, &mut z)?;
-            }
-            z.finish().map_err(failed)?;
-            Ok(())
-        };
-        let r = pack().and_then(|()| {
+        let parts: Vec<_> = list.iter().map(|o| (o.path.clone(), o.name.clone())).collect();
+        let r = ff_export::pack::pack(&parts, &tmp).and_then(|()| {
             publish(
                 &tmp,
                 to.parent().unwrap_or(Path::new(".")),
@@ -802,6 +891,7 @@ impl Broker {
                     name: name.clone(),
                     password: f.password,
                     copy: false,
+                    from: None,
                 };
                 x.edits.clear();
                 (x.at, x.saved_at) = (0, 0);
@@ -912,7 +1002,7 @@ impl Broker {
             Command::PickInputFolder { recursive } => to_json(
                 self.shell
                     .pick_folder()
-                    .map_or(vec![], |d| self.add(files::collect(&d, recursive).unwrap_or_default())),
+                    .map_or(vec![], |d| self.add_folder(&d, recursive)),
             ),
             Command::PickFolder => to_json(self.shell.pick_folder().map(|p| self.grant(Allowed::Folder(p)))),
             Command::PickSave { name } => to_json(
@@ -1137,12 +1227,35 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
-            Command::Check { handle } => {
-                match self
-                    .briefly(handle, |input| self.thumbs.ask(None, Ask::Check { input }))?
-                    .0
-                {
-                    Answer::Checked(r) => to_json(r),
+            Command::Check { handle } => to_json(self.check(handle)?),
+            Command::CancelCheck { handle } => {
+                let mut c = self.checking.lock().unwrap_or_else(|e| e.into_inner());
+                if c.0 == handle {
+                    self.checks.cancel();
+                } else {
+                    c.1.insert(handle);
+                }
+                done()
+            }
+            Command::Forecast { request } => to_json(self.forecast(&request)?),
+            Command::Taken { handles, grant } => {
+                let Allowed::Folder(d) = self.allowed(&grant)? else {
+                    return Err(FfError::invalid("choose a folder"));
+                };
+                let names = handles.iter().filter_map(|h| self.queue.output(h)).map(|o| o.name);
+                to_json(names.filter(|n| d.join(n).exists()).collect::<Vec<_>>())
+            }
+            Command::PlanNeeds { needs, sources } => to_json(needs.plan(&sources)),
+            Command::Verify { handle, needs } => {
+                let o = self.queue.output(&handle).ok_or_else(|| missing("result"))?;
+                let input = Input {
+                    path: o.path,
+                    name: o.name,
+                    password: Secret::default(),
+                };
+                let quality = o.facts.quality;
+                match self.thumbs.ask(None, Ask::Verify { input, needs, quality })?.0 {
+                    Answer::Verdicts(v) => to_json(v),
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
@@ -1216,6 +1329,10 @@ impl Broker {
                 self.shell.reveal(&o.path)?;
                 done()
             }
+            Command::OpenWebsite => {
+                self.shell.open_website()?;
+                done()
+            }
             Command::UseOutput { handle, keep } => {
                 let mut o = self
                     .queue
@@ -1236,6 +1353,7 @@ impl Broker {
                     name: o.name,
                     password: Secret::default(),
                     copy: false,
+                    from: None,
                 };
                 let h = id();
                 let r = OpenedFile {
@@ -1332,6 +1450,7 @@ impl Broker {
                 }
                 self.viewer.release();
                 self.thumbs.release();
+                self.checks.release();
                 let drafts = self.queue.drafts();
                 let used: Vec<PathBuf> = {
                     let s = self.lock();
@@ -1365,6 +1484,7 @@ impl Broker {
             Command::ReleaseMemory => {
                 self.viewer.release();
                 self.thumbs.release();
+                self.checks.release();
                 done()
             }
         }
@@ -1375,6 +1495,7 @@ impl Broker {
         self.viewer.end();
         self.thumbs.end();
         self.recovery.end();
+        self.checks.end();
         let _ = fs::remove_dir_all(&self.scratch);
     }
 }

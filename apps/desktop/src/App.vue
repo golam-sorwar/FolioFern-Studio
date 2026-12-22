@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import AuthorCredit from '@/components/AuthorCredit.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import CommandPalette from '@/components/CommandPalette.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
@@ -83,7 +84,7 @@ useShortcuts({
       <button type="button" class="find" :title="hint('palette')" aria-label="Find a tool" @click="palette = true">
         <AppIcon name="search" :size="18" /><span v-if="!collapsed">Find a tool</span>
       </button>
-      <ul>
+      <ul class="places scroll">
         <li v-for="n in nav" :key="n.id">
           <button
             type="button"
@@ -97,8 +98,7 @@ useShortcuts({
           </button>
         </li>
       </ul>
-      <div class="grow" />
-      <ul>
+      <ul class="low">
         <li>
           <button
             type="button"
@@ -122,6 +122,7 @@ useShortcuts({
           </button>
         </li>
       </ul>
+      <footer><AuthorCredit :compact="collapsed" /></footer>
     </nav>
     <div class="main">
       <div v-if="files.length" class="tabs scroll" role="tablist" aria-label="Open work">
@@ -237,10 +238,36 @@ useShortcuts({
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 14px 10px 12px;
+  padding: 14px 10px 8px;
   background: var(--panel);
   border-right: 1px solid var(--line);
   min-width: 0;
+  min-height: 0;
+}
+/* Only the places scroll, so settings and the credit stay reachable in a low window. */
+.side > :not(.places) {
+  flex: none;
+}
+.side .places {
+  flex: 1 1 0;
+  min-height: 40px;
+  align-content: start;
+  /* Room for the focus ring, which scrolling would cut off. */
+  margin: -4px;
+  padding: 4px;
+}
+.side footer {
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+}
+@media (max-height: 420px) {
+  .side .brand {
+    display: none;
+  }
+  .side .find {
+    margin-bottom: 4px;
+  }
 }
 .brand {
   display: flex;

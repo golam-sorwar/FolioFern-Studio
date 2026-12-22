@@ -24,6 +24,9 @@ impl Shell for Chosen {
     fn reveal(&self, _: &Path) -> std::io::Result<()> {
         Ok(())
     }
+    fn open_website(&self) -> std::io::Result<()> {
+        Ok(())
+    }
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> {
         None
     }

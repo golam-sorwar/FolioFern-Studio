@@ -411,6 +411,10 @@ pub struct JobRequest {
     #[serde(default)]
     #[ts(as = "Option<_>")]
     pub combine: bool,
+    /// Files that need other steps than the rest, or are left out.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub exceptions: Vec<crate::ready::Exception>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
@@ -568,6 +572,19 @@ pub enum Level {
     Warning,
     Problem,
 }
+/// What a page is made of.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PageNote {
+    pub kind: PageKind,
+    /// Letters that can be selected, and how many of them have no known meaning.
+    pub letters: usize,
+    pub unknown: usize,
+    /// Letters the font has no shape for, which usually show as empty boxes.
+    pub boxes: usize,
+    /// Lowest resolution of a picture on the page, at its printed size.
+    pub dpi: Option<f32>,
+}
 /// One automatic observation. Pages count from zero; none means the whole document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -581,6 +598,25 @@ pub struct Finding {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DocumentCheck {
+    /// What each page is made of.
+    pub pages: Vec<PageNote>,
     pub findings: Vec<Finding>,
     pub signatures: Vec<SignatureInfo>,
+}
+
+/// What a request would make, before anything runs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Expected {
+    /// Parts that only the work itself can tell are shown as "…".
+    pub name: String,
+    pub exact: bool,
+    /// More than one file may come out.
+    pub several: bool,
+    /// A file with this name is already in the results folder.
+    pub taken: bool,
+    /// An earlier file of the same request gets this name too.
+    pub repeated: bool,
+    /// The file lies in the results folder, so it is probably an earlier result.
+    pub inside: bool,
 }

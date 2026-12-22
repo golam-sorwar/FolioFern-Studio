@@ -1,17 +1,26 @@
 <script setup lang="ts">
 /** Progress and results of one job, in place. Nothing here blocks the rest of the window. */
 import { computed, ref } from 'vue';
+import type { Conflict } from '@/bindings/Conflict';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import { call } from '@/lib/bridge';
 import { bytes, change, explain, note, plural, stem } from '@/lib/format';
 import { ended, finished, jobs, notify, openFiles, report } from '@/lib/store';
+import { useSome } from '@/lib/some';
 import AppIcon from './AppIcon.vue';
-const props = defineProps<{ job: string; compact?: boolean }>();
+import ModalDialog from './ModalDialog.vue';
+const props = defineProps<{
+  job: string;
+  compact?: boolean;
+  /** What a check of the results found. Without one, a finished file counts as ready. */
+  verdict?: { tone: 'good' | 'wait' | 'warn' | 'bad'; title: string; text: string };
+}>();
 const emit = defineEmits<{ again: [] }>();
 const s = computed<JobSnapshot | undefined>(() => jobs.get(props.job));
 const items = computed(() => s.value?.items ?? []);
 const done = computed(() => items.value.filter((i) => ended(i.state)).length);
 const outputs = computed(() => items.value.flatMap((i) => i.outputs));
+const rows = useSome(outputs, 'end');
 const drafts = computed(() => outputs.value.filter((o) => !o.saved));
 const failures = computed(() => items.value.filter((i) => i.state === 'failed'));
 const over = computed(() => !!s.value && ended(s.value.state));
@@ -45,6 +54,8 @@ const part = computed(() => {
 });
 const saving = ref(false);
 
+/** Names already in the chosen folder, shown before anything is written. */
+const clash = ref<{ names: string[]; folder: string; done: (c: Conflict | null) => void } | null>(null);
 async function save() {
   const list = drafts.value,
     first = list[0];
@@ -53,8 +64,21 @@ async function save() {
   try {
     const g = list.length === 1 ? await call('pickSave', { name: first.name }) : await call('pickFolder');
     if (!g) return;
-    const r = await call('saveDrafts', { handles: list.map((o) => o.handle), grant: g.grant, conflict: 'number' });
-    const bad = r.find((x) => x.error)?.error;
+    const handles = list.map((o) => o.handle);
+    let conflict: Conflict = 'number';
+    if (g.folder) {
+      const names = await call('taken', { handles, grant: g.grant });
+      if (names.length) {
+        const c = await new Promise<Conflict | null>((done) => {
+          clash.value = { names, folder: g.name, done };
+        });
+        clash.value = null;
+        if (!c) return;
+        conflict = c;
+      }
+    }
+    const r = await call('saveDrafts', { handles, grant: g.grant, conflict });
+    const bad = r.find((x) => x.error && !(conflict === 'skip' && x.error.code === 'destinationExists'))?.error;
     await finished(props.job);
     if (bad) {
       const x = explain(bad);
@@ -120,9 +144,16 @@ async function retry() {
     <template v-else>
       <template v-if="outputs.length">
         <div class="head">
-          <span class="tick"><AppIcon name="check" :size="18" /></span>
+          <span class="tick" :class="verdict?.tone"
+            ><AppIcon
+              :name="!verdict || verdict.tone === 'good' ? 'check' : verdict.tone === 'wait' ? 'info' : 'warning'"
+              :size="18"
+          /></span>
           <div class="grow">
-            <strong>{{
+            <template v-if="verdict"
+              ><strong>{{ verdict.title }}</strong>
+              <p class="muted">{{ verdict.text }}</p></template
+            ><strong v-else>{{
               drafts.length ? 'Ready to save' : outputs.length === 1 ? 'Saved' : `${plural(outputs.length, 'file')} saved`
             }}</strong>
             <div v-if="comparable" class="muted num">
@@ -133,7 +164,7 @@ async function retry() {
         </div>
         <slot name="review" :outputs="outputs" />
         <ul class="outs scroll">
-          <li v-for="o in outputs" :key="o.handle">
+          <li v-for="o in rows" :key="o.handle">
             <div class="grow">
               <div class="clip" :title="o.name">{{ o.name }}</div>
               <div class="muted num small">
@@ -162,9 +193,21 @@ async function retry() {
               <AppIcon name="folder" :size="18" />
             </button>
           </li>
+          <li v-if="rows.length < outputs.length" ref="end" class="muted small" aria-hidden="true">
+            {{ plural(outputs.length - rows.length, 'more file') }}
+          </li>
         </ul>
-        <button v-if="drafts.length" type="button" class="btn primary big wide" :disabled="saving" @click="save">
-          <AppIcon name="save" />{{ drafts.length === 1 ? 'Save as…' : `Save ${drafts.length} files…` }}
+        <button
+          v-if="drafts.length"
+          type="button"
+          class="btn big wide"
+          :class="{ primary: verdict?.tone !== 'bad' }"
+          :disabled="saving"
+          @click="save"
+        >
+          <AppIcon name="save" />{{
+            verdict?.tone === 'bad' ? 'Save anyway…' : drafts.length === 1 ? 'Save as…' : `Save ${drafts.length} files…`
+          }}
         </button>
         <button v-if="outputs.length > 1" type="button" class="btn wide" :disabled="saving" @click="zip">
           Save as one ZIP file…
@@ -201,6 +244,22 @@ async function retry() {
         </button>
       </div>
     </template>
+    <ModalDialog
+      v-if="clash"
+      :title="`${plural(clash.names.length, 'name')} already in ${clash.folder}`"
+      @close="clash.done(null)"
+    >
+      <ul class="names scroll">
+        <li v-for="n in clash.names.slice(0, 200)" :key="n" class="clip">{{ n }}</li>
+      </ul>
+      <p v-if="clash.names.length > 200" class="hint">and {{ (clash.names.length - 200).toLocaleString() }} more</p>
+      <div class="actions">
+        <button type="button" class="btn quiet" @click="clash.done(null)">Cancel</button
+        ><button type="button" class="btn" @click="clash.done('skip')">Skip these</button
+        ><button type="button" class="btn" @click="clash.done('replace')">Replace the older files</button
+        ><button type="button" class="btn primary" autofocus @click="clash.done('number')">Keep both</button>
+      </div>
+    </ModalDialog>
   </section>
 </template>
 <style scoped>
@@ -224,6 +283,22 @@ async function retry() {
   background: var(--tint);
   color: var(--tint-ink);
   flex: none;
+}
+.tick.warn {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+.tick.bad {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+.tick.wait {
+  background: var(--sunken);
+  color: var(--muted);
+}
+.names {
+  max-height: 30vh;
+  font-size: 13px;
 }
 .outs {
   max-height: 240px;

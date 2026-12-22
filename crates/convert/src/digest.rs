@@ -64,9 +64,13 @@ fn words(s: &str) -> HashSet<String> {
         .collect()
 }
 
-pub fn key_sentences(pages: &[PageLayout], count: usize) -> Result<String> {
-    if !(1..=50).contains(&count) {
-        return Err(FfError::invalid("choose from 1 to 50 sentences"));
+/// Every sentence is compared with every other, so the work grows with the square of this.
+const COMPARED: usize = 3000;
+
+/// The text, how many sentences were compared and how many there are.
+pub fn key_sentences(pages: &[PageLayout], count: usize) -> Result<(String, usize, usize)> {
+    if count == 0 {
+        return Err(FfError::invalid("choose 1 or more sentences"));
     }
     let mut all: Vec<Sentence> = vec![];
     for (page, p) in pages.iter().enumerate() {
@@ -90,8 +94,9 @@ pub fn key_sentences(pages: &[PageLayout], count: usize) -> Result<String> {
         return Err(FfError::invalid("there aren't enough full sentences to choose from"));
     }
     // Long documents are compared against a spread of their sentences to keep the work bounded.
-    if all.len() > 3000 {
-        let step = all.len() / 3000 + 1;
+    let total_found = all.len();
+    if total_found > COMPARED {
+        let step = total_found / COMPARED + 1;
         all = all.into_iter().step_by(step).collect();
     }
     let mut seen: HashMap<&str, f64> = HashMap::new();
@@ -153,10 +158,11 @@ pub fn key_sentences(pages: &[PageLayout], count: usize) -> Result<String> {
         }
     }
     chosen.sort_unstable();
-    Ok(chosen
+    let text = chosen
         .into_iter()
         .map(|i| format!("- {} (page {})\n", all[i].text, all[i].page + 1))
-        .collect())
+        .collect();
+    Ok((text, all.len(), total_found))
 }
 
 #[cfg(test)]

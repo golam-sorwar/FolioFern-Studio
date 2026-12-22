@@ -148,10 +148,21 @@ pub fn insert(doc: &mut Doc, after: usize, new: Vec<ObjectId>) -> Result<()> {
     ids.splice(after..after, new);
     doc.set_pages(&ids)
 }
-pub fn insert_blank(doc: &mut Doc, after: usize, count: usize, w: Option<f32>, h: Option<f32>) -> Result<()> {
-    if !(1..=1000).contains(&count) {
-        return Err(FfError::invalid("insert between 1 and 1000 pages"));
+/// Every page takes about a kilobyte while a document is open, so a slip of the keyboard could use up the memory.
+const NEW_PAGES: usize = 1_000_000;
+/// Whether this many new pages can be made in one step.
+pub fn check_count(n: usize) -> Result<()> {
+    match n {
+        0 => Err(FfError::invalid("enter at least 1 page")),
+        1..=NEW_PAGES => Ok(()),
+        _ => Err(FfError::MemoryBudget {
+            needed_mib: (n >> 10) as u64,
+            budget_mib: (NEW_PAGES >> 10) as u64,
+        }),
     }
+}
+pub fn insert_blank(doc: &mut Doc, after: usize, count: usize, w: Option<f32>, h: Option<f32>) -> Result<()> {
+    check_count(count)?;
     // Match the neighbouring page unless a size is given.
     let near = doc
         .page(after.saturating_sub(1))

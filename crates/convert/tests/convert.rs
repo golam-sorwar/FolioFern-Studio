@@ -163,7 +163,7 @@ fn key_sentences_are_quotes_with_pages() {
         page("The river survey measured water levels at twelve sites along the northern valley. Lunch was provided by volunteers from a nearby bakery."),
         page("Water levels at the northern sites rose during spring across the river valley. The survey recommends repairing paths beside the river before water levels rise again."),
     ];
-    let s = ff_convert::digest::key_sentences(&p, 2).unwrap();
+    let s = ff_convert::digest::key_sentences(&p, 2).unwrap().0;
     assert_eq!(s.lines().count(), 2);
     for l in s.lines() {
         let (t, n) = l.trim_start_matches("- ").rsplit_once(" (page ").unwrap();

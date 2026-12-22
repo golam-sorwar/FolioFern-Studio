@@ -7,7 +7,14 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 export const root = resolve(import.meta.dirname, '../..');
 
-export async function launch({ port = Number(process.env.FF_PORT) || 4801, width = 1280, height = 800, scale = 1, theme = 'light', settings = {} } = {}) {
+export async function launch({
+  port = Number(process.env.FF_PORT) || 4801,
+  width = 1280,
+  height = 800,
+  scale = 1,
+  theme = 'light',
+  settings = {},
+} = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ff-ui-')),
     fx = process.env.FF_FIXTURES ?? join(home, 'files'),
     out = join(home, 'out');
@@ -53,7 +60,8 @@ export async function launch({ port = Number(process.env.FF_PORT) || 4801, width
   });
   // The page recovers from a stopped worker with a message, which a flow could otherwise pass over.
   page.on('response', async (r) => {
-    if (r.status() === 400 && /workerCrashed|\"internal/.test(await r.text().catch(() => ''))) errors.push(`${r.request().postData()} failed`);
+    if (r.status() === 400 && /workerCrashed|\"internal/.test(await r.text().catch(() => '')))
+      errors.push(`${r.request().postData()} failed`);
   });
   await page.goto(url);
   await page.getByRole('heading', { level: 1 }).waitFor();

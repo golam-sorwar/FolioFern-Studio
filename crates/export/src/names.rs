@@ -1,5 +1,8 @@
 //! Portable file names from a pattern. Names derive only from the source and the result.
-use ff_core::{recipe::validate_pattern, Result};
+use ff_core::{
+    recipe::{result_ending, validate_pattern},
+    Expected, Operation, ResizeMode, Result,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct Tokens {
@@ -56,6 +59,48 @@ pub fn expand(pattern: &str, t: &Tokens) -> Result<String> {
         out += &format!(".{}", t.ext);
     }
     Ok(sanitise(&out))
+}
+
+/// The name a result will get, as far as it is known before the work.
+pub fn forecast(pattern: &str, name: &str, n: usize, steps: &[Operation]) -> Result<Expected> {
+    let pattern = if pattern.is_empty() { "{stem}.{ext}" } else { pattern };
+    let (ext, several) = result_ending(name, steps);
+    let size = steps.iter().rev().find_map(|s| match s {
+        Operation::Resize {
+            width: Some(w),
+            height: Some(h),
+            mode,
+            never_upscale: false,
+            auto_swap: false,
+            ..
+        } if *mode != ResizeMode::Fit => Some((*w, *h)),
+        _ => None,
+    });
+    let open = |t: &str| pattern.contains(t);
+    let exact = !several
+        && ext != "…"
+        && !open("{page}")
+        && !open("{part}")
+        && (size.is_some() || !open("{width}") && !open("{height}"));
+    let shown = pattern.replace("{page}", "…").replace("{part}", "…");
+    let shown = match size {
+        Some(_) => shown,
+        None => shown.replace("{width}", "…").replace("{height}", "…"),
+    };
+    let t = Tokens {
+        stem: stem(name).into(),
+        ext,
+        n,
+        width: size.map(|s| s.0),
+        height: size.map(|s| s.1),
+        ..Default::default()
+    };
+    Ok(Expected {
+        name: expand(&shown, &t)?,
+        exact,
+        several,
+        ..Default::default()
+    })
 }
 
 /// Makes a name valid on Windows, macOS and Linux without changing readable text.

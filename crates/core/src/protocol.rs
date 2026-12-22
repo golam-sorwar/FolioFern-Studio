@@ -148,6 +148,13 @@ pub enum Ask {
     Check {
         input: Input,
     },
+    /// Compares a finished file with what was asked for.
+    Verify {
+        input: Input,
+        needs: crate::ready::Needs,
+        /// Quality it was saved with, which can't be read from the file.
+        quality: Option<u8>,
+    },
     /// Writes the current state to a private file.
     Save {
         id: String,
@@ -173,6 +180,7 @@ pub enum Answer {
     Names(Vec<String>),
     Differences(Vec<PageDifference>),
     Checked(crate::DocumentCheck),
+    Verdicts(Vec<crate::ready::Verdict>),
     /// RGBA pixels follow. `full` is the true result size for previews.
     Pixels {
         width: u32,

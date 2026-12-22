@@ -1,6 +1,7 @@
 //! The complete interface surface. Every request is one of these typed values.
 use crate::{SavedRecipe, Settings, WatchRule};
 use ff_core::{
+    ready::{Needs, Source},
     recipe::{Conflict, Recipe},
     *,
 };
@@ -140,6 +141,31 @@ pub enum Command {
     Check {
         handle: String,
     },
+    /// Gives up a check that is running or waiting.
+    CancelCheck {
+        handle: String,
+    },
+    /// Names the results of a request would get. Nothing is read or written.
+    Forecast {
+        request: JobRequest,
+    },
+    /// Names of results that already exist in a folder.
+    Taken {
+        handles: Vec<String>,
+        grant: String,
+    },
+    /// Steps that meet requirements, and what stands in the way. Reads no files.
+    PlanNeeds {
+        needs: Needs,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        sources: Vec<Source>,
+    },
+    /// Compares a result, saved or not, with what was asked for.
+    Verify {
+        handle: String,
+        needs: Needs,
+    },
     /// Writes the edited document to an exact file grant.
     SaveSession {
         session: String,
@@ -187,6 +213,8 @@ pub enum Command {
     RevealOutput {
         handle: String,
     },
+    /// Opens the author's website in the default browser. There is deliberately no address to pass.
+    OpenWebsite,
     /// Makes a result available as an input, for comparison or further work.
     UseOutput {
         handle: String,

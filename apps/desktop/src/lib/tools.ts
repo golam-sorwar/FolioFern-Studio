@@ -43,7 +43,7 @@ export type Field = Base &
     | { type: 'anchor'; value: Anchor }
     | { type: 'choice' | 'select'; value: string; options: [string, string, string?][] }
     | { type: 'limit'; value: null }
-    | { type: 'languages'; value: string[] }
+    | { type: 'languages'; value: string[]; optional?: boolean }
   );
 export interface Plan {
   steps: Operation[];
@@ -77,7 +77,7 @@ export type Tool = Common &
       }
     | { view: 'document'; mode: Mode }
     | { view: 'image'; panel: 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export' }
-    | { view: 'compress' | 'batch' | 'compare' | 'check' }
+    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' }
   );
 
 const n = (v: Values, k: string) => Number(v[k] ?? 0);
@@ -446,7 +446,7 @@ export const tools: Tool[] = [
     ordered: true,
     button: 'Combine',
     fields: [
-      { key: 'group', label: 'Pages from each file in turn', type: 'number', value: 1, min: 1, max: 100 },
+      { key: 'group', label: 'Pages from each file in turn', type: 'number', value: 1, min: 1 },
       {
         key: 'reverse',
         label: 'Later files are in reverse order',
@@ -496,7 +496,7 @@ export const tools: Tool[] = [
         hint: 'One file per range, separated by semicolons',
         when: (v) => v.by === 'ranges',
       },
-      { key: 'depth', label: 'Bookmark level', type: 'number', value: 1, min: 1, max: 6, when: (v) => v.by === 'bookmarks' },
+      { key: 'depth', label: 'Bookmark level', type: 'number', value: 1, min: 1, when: (v) => v.by === 'bookmarks' },
       {
         key: 'megabytes',
         label: 'Largest file',
@@ -693,8 +693,8 @@ export const tools: Tool[] = [
       },
       paper('Sheet size'),
       { ...turned, value: 'landscape' } as Field,
-      { key: 'columns', label: 'Columns', type: 'number', value: 2, min: 1, max: 10, when: (v) => v.kind !== 'booklet' },
-      { key: 'rows', label: 'Rows', type: 'number', value: 1, min: 1, max: 10, when: (v) => v.kind !== 'booklet' },
+      { key: 'columns', label: 'Columns', type: 'number', value: 2, min: 1, when: (v) => v.kind !== 'booklet' },
+      { key: 'rows', label: 'Rows', type: 'number', value: 1, min: 1, when: (v) => v.kind !== 'booklet' },
       { key: 'gap', label: 'Gap or overlap', type: 'length', value: 8.5, min: 0, when: (v) => v.kind !== 'booklet' },
       { key: 'marks', label: 'Cut marks', type: 'toggle', value: true, when: (v) => v.kind === 'poster' },
       { key: 'rtl', label: 'Read right to left', type: 'toggle', value: false, when: (v) => v.kind === 'booklet' },
@@ -727,7 +727,7 @@ export const tools: Tool[] = [
     fields: [
       paper(),
       turned,
-      { key: 'count', label: 'Pages', type: 'number', value: 1, min: 1, max: 2000 },
+      { key: 'count', label: 'Pages', type: 'number', value: 1, min: 1 },
       { key: 'grid', label: 'Squared paper', type: 'toggle', value: false },
       { key: 'spacing', label: 'Square size', type: 'length', value: 14.17, min: 5, when: (v) => b(v, 'grid') },
     ],
@@ -770,10 +770,10 @@ export const tools: Tool[] = [
         type: 'number',
         value: 6,
         min: 1,
-        max: 12,
+        max: 18,
         when: (v) => s(v, 'text').includes('{bates}'),
       },
-      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 10, min: 4, max: 72, unit: 'pt' },
+      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 10, min: 1, max: 1000, unit: 'pt' },
       { key: 'margin', label: 'Distance from the edge', type: 'length', value: 28, min: 0 },
       { key: 'colour', label: 'Colour', type: 'colour', value: '#333333' },
     ],
@@ -846,7 +846,7 @@ export const tools: Tool[] = [
       { key: 'text', label: 'Text', type: 'text', value: 'Draft' },
       pages(),
       { key: 'position', label: 'Position', type: 'anchor', value: 'centre' },
-      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 64, min: 4, max: 400, unit: 'pt' },
+      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 64, min: 1, max: 1000, unit: 'pt' },
       { key: 'angle', label: 'Angle', type: 'number', decimal: true, value: 45, min: -180, max: 180, unit: '°' },
       { key: 'opacity', label: 'Strength', type: 'number', decimal: true, value: 20, min: 1, max: 100, unit: '%' },
       { key: 'colour', label: 'Colour', type: 'colour', value: '#7a7a7a' },
@@ -1062,7 +1062,7 @@ export const tools: Tool[] = [
     many: true,
     button: 'Find key sentences',
     caution: 'These are exact quotes chosen by shared wording, not a written summary. Check the document before relying on them.',
-    fields: [{ key: 'count', label: 'Sentences', type: 'number', value: 8, min: 1, max: 50 }],
+    fields: [{ key: 'count', label: 'Sentences', type: 'number', value: 8, min: 1 }],
     build: (v) => ({ steps: [{ op: 'key-sentences', count: n(v, 'count') }], pattern: '{stem}-key-sentences.md' }),
   }),
   form({
@@ -1374,8 +1374,8 @@ export const tools: Tool[] = [
     fields: [
       paper(),
       turned,
-      { key: 'columns', label: 'Columns', type: 'number', value: 3, min: 1, max: 10 },
-      { key: 'rows', label: 'Rows', type: 'number', value: 4, min: 1, max: 10 },
+      { key: 'columns', label: 'Columns', type: 'number', value: 3, min: 1 },
+      { key: 'rows', label: 'Rows', type: 'number', value: 4, min: 1 },
       { key: 'gap', label: 'Space between', type: 'length', value: 12, min: 0 },
     ],
     build: (v, f) => {
@@ -1516,11 +1516,11 @@ export const tools: Tool[] = [
     id: 'check',
     view: 'check',
     name: 'Check document',
-    summary: 'Signatures, reading, printing and privacy',
+    summary: 'Contents, signatures, printing and privacy',
     icon: 'checklist',
     group: 'Protect and review',
-    aliases: 'accessibility preflight verify signature inspect audit fonts dpi',
-    kinds: P,
+    aliases: 'accessibility preflight verify signature inspect audit fonts dpi properties facts',
+    kinds: ['pdf', 'image'],
   },
   simple(
     'unlock',
@@ -1556,6 +1556,17 @@ export const tools: Tool[] = [
     many: true,
   },
 
+  {
+    id: 'prepare-upload',
+    view: 'prepare',
+    name: 'Prepare for upload',
+    summary: 'Meet written requirements and check every one',
+    icon: 'checklist',
+    group: 'Automate',
+    aliases: 'requirements form portal application photo passport visa id size limit under kb scan rules preset',
+    kinds: ['image', 'pdf'],
+    many: true,
+  },
   {
     id: 'batch',
     view: 'batch',
@@ -1621,7 +1632,7 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
     } else if ((f.type === 'text' || f.type === 'password') && !f.optional && !String(x ?? '').trim())
       out[f.key] = 'This can’t be empty';
     else if (f.type === 'pages' && !String(x ?? '').trim()) out[f.key] = 'Enter pages, or all';
-    else if (f.type === 'languages' && !(x as string[]).length) out[f.key] = 'Choose at least one language';
+    else if (f.type === 'languages' && !f.optional && !(x as string[]).length) out[f.key] = 'Choose at least one language';
   }
   return out;
 }

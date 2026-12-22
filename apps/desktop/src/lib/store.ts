@@ -10,11 +10,11 @@ import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
 import { asError, call, listen, windowDo } from './bridge';
 import { explain, note } from './format';
-import { toolById } from './tools';
+import { toolById, type Values } from './tools';
 
 export type Tab =
   | { id: string; kind: 'home' | 'tools' | 'batch' | 'settings'; title: string }
-  | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[] }
+  | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[]; values?: Values }
   | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile; mode: string };
 
 const defaults: Settings = {
@@ -73,7 +73,8 @@ export function show(kind: 'tools' | 'batch' | 'settings' | 'home'): void {
   activeId.value = kind;
 }
 let next = 0;
-export function openTool(tool: string, files: OpenedFile[] = []): void {
+/** Opens a tool with files and, where a form is concerned, values already filled in. */
+export function openTool(tool: string, files: OpenedFile[] = [], values: Values = {}): void {
   const t = toolById(tool);
   if (!t) return;
   if (t.view === 'batch') {
@@ -91,13 +92,22 @@ export function openTool(tool: string, files: OpenedFile[] = []): void {
     })();
     return;
   }
-  const same = tabs.find((x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length);
+  const same = tabs.find(
+    (x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length && !Object.keys(values).length,
+  );
   if (same) {
     activeId.value = same.id;
     return;
   }
   const id = `tool-${++next}`;
-  tabs.push({ id, kind: 'tool', title: t.name, tool, files });
+  tabs.push({ id, kind: 'tool', title: t.name, tool, files, values });
+  activeId.value = id;
+}
+
+/** Shows the steps of a typed request together with the files it will work on. */
+export function openCommand(text: string, option: number, files: OpenedFile[]): void {
+  const id = `tool-${++next}`;
+  tabs.push({ id, kind: 'tool', title: text, tool: 'command', files, values: { text, option } });
   activeId.value = id;
 }
 
@@ -242,6 +252,7 @@ export async function finished(job: string): Promise<JobSnapshot> {
     waiting.delete(job);
   }
   const last = await call('snapshot', { job });
+  fresh.delete(job);
   jobs.set(job, last);
   return last;
 }
@@ -275,6 +286,26 @@ function leave() {
   void windowDo('stay');
 }
 
+/** Many small steps arrive while a batch runs; the table takes them in once per frame. */
+const fresh = new Map<string, { state: JobSnapshot['state']; items: Map<number, JobSnapshot['items'][number]> }>();
+function later(job: string, index: number, item: JobSnapshot['items'][number], state: JobSnapshot['state']) {
+  if (!fresh.size) setTimeout(takeIn, 16);
+  const f = fresh.get(job) ?? { state, items: new Map() };
+  f.state = state;
+  f.items.set(index, item);
+  fresh.set(job, f);
+}
+function takeIn() {
+  for (const [job, f] of fresh) {
+    const old = jobs.get(job);
+    if (!old) continue;
+    const items = [...old.items];
+    for (const [i, x] of f.items) items[i] = x;
+    jobs.set(job, { job, state: f.state, items });
+  }
+  fresh.clear();
+}
+
 export async function start(): Promise<void> {
   const listening = listen((e) => {
     if (e.type === 'job') {
@@ -282,7 +313,7 @@ export async function start(): Promise<void> {
         old = jobs.get(job);
       if ((seen.get(job) ?? 0) > sequence) return;
       seen.set(job, sequence);
-      if (old) jobs.set(job, { job, state, items: old.items.map((x, i) => (i === index ? item : x)) });
+      if (old) later(job, index, item, state);
       if (ended(state)) {
         waiting.get(job)?.forEach((f) => f());
         waiting.delete(job);

@@ -128,7 +128,7 @@ pub fn strip_signatures(doc: &mut Doc) -> Result<()> {
 }
 
 /// What a page is made of. Words and pictures that cannot be seen do not count as text.
-fn kind(c: &walk::Contents, g: &crate::geom::PageGeo) -> PageKind {
+pub(crate) fn kind(c: &walk::Contents, g: &crate::geom::PageGeo) -> PageKind {
     let text = |hidden: bool| -> usize {
         c.shows
             .iter()
