@@ -16,6 +16,8 @@ pub struct Item {
     /// None for a gap.
     pub code: Option<u32>,
     pub x: f64,
+    /// Left edge on the page, which differs from `x` only in straightened rows.
+    pub real: f64,
     pub advance: f64,
     pub under: Option<Rule>,
     pub strike: Option<Rule>,
@@ -79,6 +81,10 @@ impl Row {
 }
 pub struct Block {
     pub rows: Vec<Row>,
+    /// The rows in reading order with distances in that order, for text that is not simply read from the left.
+    flow: Option<Vec<Row>>,
+    /// The paragraph starts at the right.
+    pub rtl: bool,
     /// Direction of the baseline in user space, in radians.
     pub angle: f64,
     /// Operators from the page stream down to the stream that holds the text.
@@ -99,15 +105,82 @@ pub fn em(s: &Show) -> f64 {
     s.size * s.matrix.0[2].hypot(s.matrix.0[3])
 }
 
+/// Swaps left and right for paragraphs that start at the right.
+pub fn seen(a: TextAlign, rtl: bool) -> TextAlign {
+    match a {
+        TextAlign::Left if rtl => TextAlign::Right,
+        TextAlign::Right if rtl => TextAlign::Left,
+        a => a,
+    }
+}
+/// A row in reading order, as if every character followed the one before it.
+fn straighten(r: &Row, rtl: bool) -> Row {
+    let texts: Vec<&str> = r.items.iter().map(|i| i.text.as_str()).collect();
+    let (order, against) = crate::bidi::reading(&texts, rtl);
+    let mut items: Vec<Item> = order.iter().map(|k| r.items[*k].clone()).collect();
+    let mut boxes: Vec<[f64; 2]> = items.iter().map(|i| [i.x, i.x + i.advance]).collect();
+    crate::bidi::mirror(&mut boxes, &against, rtl, false);
+    for (i, b) in items.iter_mut().zip(boxes) {
+        i.x = b[0];
+        i.text = crate::bidi::plain(&i.text);
+    }
+    let back = |k: usize| against[k] != rtl;
+    let inner = items
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| back(*k))
+        .map(|(_, i)| i.text.as_str());
+    if crate::bidi::brackets_by_look(inner) {
+        for (_, i) in items.iter_mut().enumerate().filter(|(k, _)| back(*k)) {
+            i.text = i.text.chars().map(|c| crate::bidi::mirrored(c).unwrap_or(c)).collect();
+        }
+    }
+    Row { items, ..r.clone() }
+}
+/// Left edge, start of the first row and right edge.
+fn edges(rows: &[Row], aligned: TextAlign) -> (f64, f64, f64) {
+    let first = rows[0].left();
+    let left = if rows.len() > 1 {
+        rows[1..].iter().map(Row::left).fold(f64::MAX, f64::min)
+    } else {
+        first
+    };
+    let right = rows.iter().map(Row::right).fold(f64::MIN, f64::max);
+    // Only text that reads from the start of the line has an indent.
+    if matches!(aligned, TextAlign::Left | TextAlign::Justify) {
+        (left, first, right)
+    } else {
+        (left.min(first), left.min(first), right)
+    }
+}
+
 impl Block {
+    /// The paragraph with straightened rows, if that makes a difference.
+    pub fn straight(&self) -> Option<Block> {
+        let rows = self.flow.clone()?;
+        let align = seen(self.align, self.rtl);
+        let (left, first, right) = edges(&rows, align);
+        Some(Block {
+            rows,
+            flow: None,
+            align,
+            left,
+            first,
+            right,
+            home: self.home.clone(),
+            blocked: self.blocked.clone(),
+            ..*self
+        })
+    }
     pub fn size(&self) -> f64 {
         self.rows.iter().map(|r| r.size).fold(0.0, f64::max)
     }
     /// Text of each row joined the way it reads.
     pub fn text(&self) -> String {
         let mut t = String::new();
-        for (i, r) in self.rows.iter().enumerate() {
-            if i > 0 && !joins_without_space(&self.rows[i - 1]) {
+        let rows = self.flow.as_ref().unwrap_or(&self.rows);
+        for (i, r) in rows.iter().enumerate() {
+            if i > 0 && !joins_without_space(&rows[i - 1]) {
                 t.push(' ');
             }
             t += &r.text();
@@ -151,12 +224,18 @@ fn piece(k: usize, s: &Show) -> Option<Piece> {
     let (x0, y) = turn(-angle).apply(m[4], m[5]);
     let (size, up) = (em(s).abs(), if m[0] * m[3] - m[1] * m[2] < 0.0 { -1.0 } else { 1.0 });
     let mut items: Vec<Item> = vec![];
-    for g in &s.glyphs {
+    // Text that reads from the right may have been painted in that order.
+    let mut glyphs: Vec<&crate::walk::Glyph> = s.glyphs.iter().collect();
+    if s.glyphs.iter().any(|g| g.text.chars().any(crate::bidi::is_rtl)) {
+        glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+    }
+    for g in glyphs {
         let i = Item {
             text: g.text.clone(),
             show: k,
             code: Some(g.code),
             x: x0 + g.x * ux,
+            real: x0 + g.x * ux,
             advance: g.advance * ux,
             under: None,
             strike: None,
@@ -180,6 +259,7 @@ fn fill_gap(items: &mut Vec<Item>, next: &Item, em: f64) {
             show: l.show,
             code: None,
             x,
+            real: x,
             advance: gap,
             under: None,
             strike: None,
@@ -539,16 +619,23 @@ pub fn blocks(c: &Contents, geo: &PageGeo) -> Vec<Block> {
     let mut out = vec![];
     for h in chains {
         let page = turn(-h.angle).bounds(geo.crop);
-        for rows in split(h.rows) {
-            let (n, first) = (rows.len(), rows[0].left());
-            let left = if n > 1 {
-                rows[1..].iter().map(Row::left).fold(f64::MAX, f64::min)
-            } else {
-                first
-            };
-            let aligned = align(&rows, [page[0], page[2]]);
-            // Only text that reads from the left has an indent.
-            let upright = matches!(aligned, TextAlign::Left | TextAlign::Justify);
+        let texts = || h.rows.iter().flat_map(|r| r.items.iter().map(|i| i.text.as_str()));
+        let mixed = texts().flat_map(str::chars).any(crate::bidi::is_rtl);
+        let rtl = mixed && crate::bidi::reads_from_right(texts());
+        let parts: Vec<(Vec<Row>, Option<Vec<Row>>)> = if mixed {
+            let mut real = h.rows.iter();
+            split(h.rows.iter().map(|r| straighten(r, rtl)).collect())
+                .into_iter()
+                .map(|flow| (real.by_ref().take(flow.len()).cloned().collect(), Some(flow)))
+                .collect()
+        } else {
+            split(h.rows).into_iter().map(|r| (r, None)).collect()
+        };
+        for (rows, flow) in parts {
+            let n = rows.len();
+            let sides = if rtl { [-page[2], -page[0]] } else { [page[0], page[2]] };
+            let aligned = seen(align(flow.as_ref().unwrap_or(&rows), sides), rtl);
+            let (left, first, right) = edges(&rows, aligned);
             let mut blocked = String::new();
             for r in &rows {
                 if r.twin {
@@ -569,9 +656,11 @@ pub fn blocks(c: &Contents, geo: &PageGeo) -> Vec<Block> {
                 angle: h.angle,
                 home: h.home.clone(),
                 align: aligned,
-                left: if upright { left } else { left.min(first) },
-                first: if upright { first } else { left.min(first) },
-                right: rows.iter().map(Row::right).fold(f64::MIN, f64::max),
+                left,
+                first,
+                right,
+                rtl,
+                flow,
                 leading: if n > 1 {
                     (rows[0].y - rows[n - 1].y) / (n - 1) as f64
                 } else {
@@ -623,8 +712,9 @@ pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
         .map(|(index, b)| {
             let mut spans: Vec<TextSpan> = vec![];
             let mut at = 0;
-            for (k, r) in b.rows.iter().enumerate() {
-                if k > 0 && !joins_without_space(&b.rows[k - 1]) {
+            let rows = b.flow.as_ref().unwrap_or(&b.rows);
+            for (k, r) in rows.iter().enumerate() {
+                if k > 0 && !joins_without_space(&rows[k - 1]) {
                     at += 1;
                     if let Some(l) = spans.last_mut() {
                         l.to = at;
@@ -674,7 +764,7 @@ pub fn describe(c: &Contents, geo: &PageGeo) -> Vec<TextBlock> {
                 lines: b.rows.len(),
                 align: b.align,
                 leading: (b.leading * geo.unit) as f32,
-                indent: ((b.first - b.left) * geo.unit) as f32,
+                indent: (b.straight().map_or(b.first - b.left, |s| s.first - s.left) * geo.unit) as f32,
                 angle: angle(b, geo),
                 spans,
                 blocked: b.blocked.clone(),

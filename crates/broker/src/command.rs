@@ -101,6 +101,13 @@ pub enum Command {
         session: String,
     },
     Fonts,
+    /// Asks for a font file and keeps a copy for this application only. Gives the names in it, or nothing.
+    AddFont,
+    /// File names of the fonts that were added.
+    AddedFonts,
+    RemoveFont {
+        name: String,
+    },
     Compare {
         left: String,
         right: String,

@@ -56,6 +56,9 @@ pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
     })
 }
 
+/// Fonts the person added to the application, for every worker started from now on.
+pub static ADDED_FONTS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 /// The person's own font folders, which a worker's private home would hide.
 fn own_fonts() -> std::ffi::OsString {
     let under =
@@ -67,7 +70,8 @@ fn own_fonts() -> std::ffi::OsString {
     } else {
         vec![under("HOME", &[".fonts"]), under("HOME", &[".local", "share", "fonts"])]
     };
-    std::env::join_paths(dirs.into_iter().flatten().filter(|d| d.is_dir())).unwrap_or_default()
+    let dirs = dirs.into_iter().chain([ADDED_FONTS.get().cloned()]);
+    std::env::join_paths(dirs.flatten().filter(|d| d.is_dir())).unwrap_or_default()
 }
 
 impl Worker {

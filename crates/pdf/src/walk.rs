@@ -195,29 +195,45 @@ impl Font {
             let enc = doc.key(d, "Encoding").and_then(|e| e.as_name().ok()).unwrap_or(b"");
             if enc != b"Identity-H" {
                 f.blocked = "the font uses an unsupported encoding or vertical writing".into();
+            } else if let Some(m) = &cmap {
+                f.to_unicode = m.clone();
             }
-            if let Some(m) = cmap {
-                f.to_unicode = m;
-            } else {
-                f.blocked = "the font has no character map".into();
+            if f.blocked.is_empty() && f.to_unicode.is_empty() {
+                f.to_unicode = crate::program::letters(doc, d, true)
+                    .into_iter()
+                    .map(|(c, ch)| (c, ch.to_string()))
+                    .collect();
+                if f.to_unicode.is_empty() {
+                    f.blocked = "the font has no character map".into();
+                }
             }
         } else {
             let first = doc.key(d, "FirstChar").and_then(num).unwrap_or(0.0) as u32;
             let widths = doc.key(d, "Widths").map(|w| doc.numbers(w)).unwrap_or_default();
             let std14 = widths.is_empty();
-            for (i, w) in widths.iter().enumerate() {
-                f.widths.insert(first + i as u32, *w);
-            }
             let type3 = doc.key(d, "Subtype").and_then(|s| s.as_name().ok()) == Some(b"Type3");
-            if type3 {
-                f.blocked = "the characters are drawings".into();
+            let unit = if type3 { drawn_unit(doc, d) } else { 1.0 };
+            for (i, w) in widths.iter().enumerate() {
+                f.widths.insert(first + i as u32, *w * unit);
             }
             let enc = d.get_font_encoding(&doc.d).ok();
+            // Without an encoding of its own, the font program decides what a code means.
+            let own = if type3 || cmap.is_some() || (d.has(b"Encoding") && !d.has(b"FontDescriptor")) {
+                HashMap::new()
+            } else {
+                crate::program::letters(doc, d, false)
+            };
+            let said = d.has(b"Encoding");
             for c in 0..=255u32 {
                 let t = cmap.as_ref().and_then(|m| m.get(&c).cloned()).or_else(|| {
+                    let own = own.get(&c).map(|c| c.to_string());
+                    if own.is_some() && !said {
+                        return own;
+                    }
                     enc.as_ref()
                         .and_then(|e| e.bytes_to_string(&[c as u8]).ok())
                         .filter(|t| !t.is_empty() && *t != "\u{FFFD}")
+                        .or(own)
                 });
                 if let Some(t) = t {
                     f.to_unicode.insert(c, t);
@@ -242,19 +258,40 @@ impl Font {
             if let (true, Some(m)) = (subset, &cmap) {
                 f.to_unicode.retain(|c, _| m.contains_key(c));
             }
+            if type3 {
+                let real = crate::program::drawings(doc, d).unwrap_or_default();
+                f.to_unicode.retain(|c, _| real.contains(c));
+                // Lines and gaps are judged by the text size, so it has to mean something.
+                let tall = doc.key(d, "FontBBox").map(|b| doc.numbers(b)).filter(|b| b.len() == 4);
+                let tall = tall.map_or(0.0, |b| (b[3] - b[1]).abs() * unit / 1000.0);
+                let broad = f.widths.values().fold(0.0f64, |a, w| a.max(*w)) / 1000.0;
+                if !(0.4..=2.5).contains(&if tall > 0.0 { tall } else { broad }) {
+                    f.blocked = "the characters are drawings".into();
+                }
+            }
         }
         let mut codes: Vec<_> = f.to_unicode.iter().collect();
         codes.sort_by_key(|c| c.0);
         for (c, t) in codes {
             let mut it = t.chars();
             if let (Some(ch), None) = (it.next(), it.next()) {
-                f.from_unicode.entry(ch).or_insert(*c);
+                if !ch.is_control() && ch != '\u{FFFD}' {
+                    f.from_unicode.entry(ch).or_insert(*c);
+                }
             }
         }
         if f.blocked.is_empty() && f.from_unicode.is_empty() {
             f.blocked = "the font's characters cannot be identified".into();
         }
         f
+    }
+    /// What a code stands for. A mark takes the place of what nobody knows, so that it stays part of the text.
+    fn text(&self, code: u32) -> String {
+        self.to_unicode
+            .get(&code)
+            .filter(|t| t.chars().any(|c| !c.is_control()) || t.contains('\t'))
+            .cloned()
+            .unwrap_or_else(|| "\u{FFFD}".into())
     }
     pub fn width(&self, code: u32) -> f64 {
         self.widths.get(&code).copied().unwrap_or(self.default_width)
@@ -272,6 +309,12 @@ impl Font {
     pub fn is_wide(&self) -> bool {
         self.wide
     }
+}
+
+/// Thousandths of the text size for one unit of a font made of drawings.
+fn drawn_unit(doc: &Doc, d: &Dictionary) -> f64 {
+    let m = doc.key(d, "FontMatrix").map(|m| doc.numbers(m)).unwrap_or_default();
+    m.first().map_or(1.0, |a| a.abs() * 1000.0)
 }
 
 /// Weight, slant and class from the font's own description, then from its name.
@@ -728,7 +771,7 @@ impl Walker<'_> {
                             let adv = adv * s.th;
                             show.glyphs.push(Glyph {
                                 code,
-                                text: font.to_unicode.get(&code).cloned().unwrap_or_else(|| "\u{FFFD}".into()),
+                                text: font.text(code),
                                 x: *x,
                                 advance: adv,
                             });

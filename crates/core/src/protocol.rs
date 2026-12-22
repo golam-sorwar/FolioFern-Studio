@@ -122,6 +122,10 @@ pub enum Ask {
     },
     /// Names of the fonts that text can be set in.
     Fonts,
+    /// Names in a font file, if it can be used.
+    FontFile {
+        input: Input,
+    },
     Compare {
         left: Input,
         right: Input,

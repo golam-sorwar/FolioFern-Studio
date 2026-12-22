@@ -38,6 +38,8 @@ interface Results {
   search: SearchHit[];
   findPage: Point[] | null;
   fonts: string[];
+  addFont: string[] | null;
+  addedFonts: string[];
   compare: PageDifference[];
   check: DocumentCheck;
   zipDrafts: null;

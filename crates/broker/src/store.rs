@@ -146,6 +146,7 @@ impl Broker {
             queue,
             places,
         });
+        let _ = ff_jobs::process::ADDED_FONTS.set(b.fonts());
         let w = Arc::downgrade(&b);
         std::thread::spawn(move || watch::run(w));
         let w = Arc::downgrade(&b);
@@ -160,6 +161,61 @@ impl Broker {
             }
         });
         Ok(b)
+    }
+    fn fonts(&self) -> PathBuf {
+        self.places.config.join("fonts")
+    }
+    /// Workers read the installed fonts once, so new ones need new workers. Documents open again by themselves.
+    fn reload_fonts(&self) {
+        self.viewer.release();
+        self.thumbs.release();
+    }
+    fn add_font(&self) -> Result<Option<Vec<String>>> {
+        let Some(from) = self
+            .shell
+            .pick_files(false, &["ttf", "otf", "ttc", "otc"])
+            .into_iter()
+            .next()
+        else {
+            return Ok(None);
+        };
+        let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // The copy is checked, not the file, which might change in between.
+        let staged = self.scratch.join(id());
+        fs::copy(&from, &staged)?;
+        let r = (|| {
+            let input = Input {
+                path: staged.clone(),
+                name: name.clone(),
+                password: Secret::default(),
+            };
+            let Answer::Names(names) = self.thumbs.ask(None, Ask::FontFile { input })?.0 else {
+                return Err(FfError::WorkerCrashed);
+            };
+            fs::create_dir_all(self.fonts())?;
+            let part = self.fonts().join(format!(".{}", id()));
+            let end =
+                fs::copy(&staged, &part).and_then(|_| fs::rename(&part, self.fonts().join(ff_export::sanitise(&name))));
+            if end.is_err() {
+                let _ = fs::remove_file(&part);
+            }
+            end?;
+            Ok(Some(names))
+        })();
+        let _ = fs::remove_file(&staged);
+        self.reload_fonts();
+        r
+    }
+    fn added_fonts(&self) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(self.fonts())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        v.sort_by_key(|n| n.to_lowercase());
+        v
     }
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -955,6 +1011,17 @@ impl Broker {
                 Answer::Names(n) => to_json(n),
                 _ => Err(FfError::WorkerCrashed),
             },
+            Command::AddFont => to_json(self.add_font()?),
+            Command::AddedFonts => to_json(self.added_fonts()),
+            Command::RemoveFont { name } => {
+                // Only names from the list, so nothing outside the folder can be meant.
+                if !self.added_fonts().contains(&name) {
+                    return Err(missing("font"));
+                }
+                fs::remove_file(self.fonts().join(&name))?;
+                self.reload_fonts();
+                done()
+            }
             Command::Compare { left, right } => {
                 let r = self.briefly(left, |left| {
                     self.briefly(right, |right| self.thumbs.ask(None, Ask::Compare { left, right }))

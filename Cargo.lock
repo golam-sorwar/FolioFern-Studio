@@ -1883,6 +1883,7 @@ dependencies = [
  "sha2 0.11.3",
  "subsetter",
  "tempfile",
+ "unicode-normalization",
  "x509-cert",
 ]
 

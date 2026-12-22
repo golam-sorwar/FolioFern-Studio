@@ -536,6 +536,7 @@ impl Viewer {
                 _ => Err(FfError::invalid("this is not an image")),
             },
             Ask::Fonts => just(Answer::Names(ff_pdf::font::families())),
+            Ask::FontFile { input } => just(Answer::Names(ff_pdf::font::check_file(&pipeline::read(&input)?)?)),
             Ask::Compare { left, right } => {
                 let plain = |i: &Input| -> Result<Vec<u8>> { pipeline::open_pdf(i)?.save() };
                 just(Answer::Differences(ff_pdf::compare::compare(

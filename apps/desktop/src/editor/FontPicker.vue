@@ -3,7 +3,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, useTemplateRef } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { editorKey } from '@/lib/editor';
-import { bundled, installed, loadFonts, nice } from '@/lib/fonts';
+import { addFont, bundled, installed, loadFonts, nice } from '@/lib/fonts';
 defineProps<{ value: string; label?: string }>();
 const emit = defineEmits<{ pick: [string] }>();
 const ed = inject(editorKey)!,
@@ -52,6 +52,11 @@ function pick(name?: string) {
   if (name) emit('pick', name);
   hide();
 }
+async function add() {
+  hide();
+  const name = await addFont();
+  if (name) emit('pick', name);
+}
 function key(e: KeyboardEvent) {
   const n = flat.value.length;
   if (e.key === 'ArrowDown') on.value = Math.min(n - 1, on.value + 1);
@@ -99,7 +104,7 @@ onBeforeUnmount(hide);
         </template>
         <p v-if="!flat.length">No font with that name</p>
       </div>
-      <slot />
+      <button type="button" class="btn add" @click="add"><AppIcon name="plus" :size="16" /> Add a font file…</button>
     </div>
   </div>
 </template>
