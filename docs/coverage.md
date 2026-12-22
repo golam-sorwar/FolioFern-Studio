@@ -48,9 +48,9 @@ Every requirement of the brief, checked on 22 December 2026 against the tests in
 | 32 | Translate PDF | C03 | Not built | No model could be obtained | – |
 | 33 | PDF to Markdown | C02 | Done | Headings, lists and tables where recoverable | office_round_trip… |
 | 34 | PDF viewer | P01 | Partial | Tiles, search, facing pages, full screen, bookmarks. No zoom to area | UI flows document, scan |
-| 35 | Edit original text | E02 | Partial | Single lines; no reflow | subset_fonts…, overflow_is_reported…, office_pdf_edits |
-| 36 | Replace image in PDF | E03 | Partial | Replace and delete; no moving | a_deleted_picture_leaves_the_file |
-| 37 | Find and replace | E02 | Done | Case, whole word, pages, counts of skipped matches | find_and_replace_counts |
+| 35 | Edit original text | E02 | Partial | Paragraphs with reflow, styles, alignment; not across pages | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, edit flow |
+| 36 | Replace image in PDF | E03 | Done | And move, resize, turn, stack, copy, delete | a_deleted_picture…, things_move_resize_stack_and_copy |
+| 37 | Find and replace | E02 | Done | Case, whole word, pages, counts of skipped matches | find_and_replace_counts, replacing_reaches_across_lines |
 | 38 | Highlight | E04 | Done | Highlight, underline, squiggle, strike | review_marks |
 | 39 | Comments | E04 | Partial | Notes, text, ink. No replies or status | review_marks |
 | 40 | Blank PDF | P02 | Done | Plain or squared | every_pdf_tool_runs |
@@ -117,9 +117,9 @@ Every requirement of the brief, checked on 22 December 2026 against the tests in
 | P11 | Compare | Partial | Overlay slider, tolerance, report |
 | P12 | Metadata and accessibility | Partial | Correcting tags and alternatives, issue list export |
 | P13 | Preflight | Partial | Inks and overprint |
-| E01 | Inspect before editing | Partial | Vector outlines and clipping are not selectable |
-| E02 | Change original text | Partial | Reflow, multi-line blocks, rebuilt scan regions |
-| E03 | Objects and new content | Partial | Moving existing pictures, grouping, snapping, stacking order |
+| E01 | Inspect before editing | Partial | Clipping and shading are not selectable |
+| E02 | Change original text | Partial | Flow across pages, rebuilt scan regions |
+| E03 | Objects and new content | Partial | Permanent groups, snapping |
 | E04 | Review | Partial | Replies, status, comment search, XFDF |
 | S01 | Forms | Partial | Radio, list, date and signature creation; calculations; tab order |
 | S02 | Sign and verify | Partial | System keychains, time stamps, trust lists |
@@ -140,7 +140,7 @@ Every requirement of the brief, checked on 22 December 2026 against the tests in
 | T02 File integrity | Partial | Changed input, collisions, partial files, lost worker. Not tested: full disk, power loss, missing drive |
 | T03 Attribution | Done | every_pdf_tool_runs, neutral() in the PDF and image tests |
 | T04 Page geometry | Done | page_operations…, unusual_boxes_and_user_unit |
-| T05 Real edit | Done | edit_changes_one_page_of_a_shared_object, subset_fonts…, office_pdf_edits |
+| T05 Real edit | Done | edit_changes_one_page_of_a_shared_object, subset_fonts…, office_pdf_edits, crates/pdf/tests/editing.rs |
 | T06 Redaction | Done | redaction_removes_every_copy, regressions.rs |
 | T07 Forms and signatures | Done | forms_round_trip, a_radio_button_may_be_called_no, trust.rs. Second viewers: Poppler, qpdf, OpenSSL |
 | T08 Image geometry | Partial | images.rs. Not tested: real wide-gamut camera files |

@@ -114,11 +114,11 @@ pub fn optimise(b: &[u8]) -> Result<Vec<u8>> {
         jpeg_finish_decompress(&mut src);
         jpeg_destroy_decompress(&mut src);
         let out = std::slice::from_raw_parts(buf, len as usize).to_vec();
-        libc_free(buf);
+        libc_free(buf.cast());
         Ok(out)
     })
 }
 extern "C" {
     #[link_name = "free"]
-    fn libc_free(p: *mut u8);
+    fn libc_free(p: *mut std::ffi::c_void);
 }

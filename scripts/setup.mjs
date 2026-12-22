@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,7 +37,8 @@ function pdfium() {
   download(`https://github.com/bblanchon/pdfium-binaries/releases/download/${release}/pdfium-${name}.tgz`, archive, digest);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  execFileSync('tar', ['-xzf', archive, '-C', out]);
+  // Relative names, since some versions of tar read D:\\ as the name of another computer.
+  execFileSync('tar', ['-xzf', basename(archive), '-C', 'pdfium'], { cwd: join(root, 'vendor'), stdio: 'inherit' });
   rmSync(archive);
   writeFileSync(mark, digest);
 }

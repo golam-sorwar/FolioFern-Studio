@@ -3,14 +3,17 @@ use crate::doc::{name, Doc};
 use ff_core::{FfError, Result};
 use lopdf::{Dictionary, Object, ObjectId};
 use rustybuzz::{ttf_parser, UnicodeBuffer};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 macro_rules! face {
     ($f:literal) => {
         include_bytes!(concat!("../../../assets/fonts/", $f, ".ttf"))
     };
 }
-static FACES: [(&str, &[u8]); 11] = [
+static FACES: [(&str, &[u8]); 14] = [
     ("LiberationSans", face!("LiberationSans-Regular")),
     ("LiberationSans-Bold", face!("LiberationSans-Bold")),
     ("LiberationSans-Italic", face!("LiberationSans-Italic")),
@@ -22,6 +25,9 @@ static FACES: [(&str, &[u8]); 11] = [
     ("LiberationMono", face!("LiberationMono-Regular")),
     ("NotoSansBengali-Regular", face!("NotoSansBengali-Regular")),
     ("NotoSansBengali-Bold", face!("NotoSansBengali-Bold")),
+    ("LiberationMono-Bold", face!("LiberationMono-Bold")),
+    ("LiberationMono-Italic", face!("LiberationMono-Italic")),
+    ("LiberationMono-BoldItalic", face!("LiberationMono-BoldItalic")),
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -51,9 +57,9 @@ impl Style {
             ]) && !has(&["sans"]),
         }
     }
-    fn face(self) -> usize {
+    pub fn face(self) -> usize {
         if self.mono {
-            return 8;
+            return [8, 11, 12, 13][self.bold as usize + 2 * self.italic as usize];
         }
         (if self.serif { 4 } else { 0 }) + self.bold as usize + 2 * self.italic as usize
     }
@@ -78,17 +84,51 @@ struct Used {
     id: Option<ObjectId>,
 }
 
+/// A font installed on this computer.
+#[derive(Clone)]
+pub struct Installed {
+    name: String,
+    data: Arc<Vec<u8>>,
+    index: u32,
+}
+
 /// Collects the glyphs used in one export and writes minimal font programs at the end.
 #[derive(Default)]
 pub struct Fonts {
     used: HashMap<usize, Used>,
+    extra: Vec<Installed>,
 }
 
 impl Fonts {
+    fn face(&self, i: usize) -> (&str, &[u8], u32) {
+        match i.checked_sub(FACES.len()).and_then(|i| self.extra.get(i)) {
+            Some(x) => (&x.name, &x.data, x.index),
+            None => (FACES[i].0, FACES[i].1, 0),
+        }
+    }
+    /// Makes an installed font available for [`Fonts::shape_in`].
+    pub fn install(&mut self, f: Installed) -> usize {
+        let i = self.extra.iter().position(|x| x.name == f.name).unwrap_or_else(|| {
+            self.extra.push(f);
+            self.extra.len() - 1
+        });
+        FACES.len() + i
+    }
     pub fn shape(&mut self, text: &str, style: Style) -> Result<Vec<Glyph>> {
+        self.shape_parts(itemise(text, style)?)
+    }
+    /// Shapes text in one face; the caller has checked that it holds every character.
+    pub fn shape_in(&mut self, text: &str, face: usize) -> Result<Vec<Glyph>> {
+        self.shape_parts(vec![(face, text.to_owned())])
+    }
+    fn shape_parts(&mut self, parts: Vec<(usize, String)>) -> Result<Vec<Glyph>> {
         let mut out = Vec::new();
-        for (face, part) in itemise(text, style)? {
-            let f = rustybuzz::Face::from_slice(FACES[face].1, 0).ok_or_else(|| FfError::damaged("bundled font"))?;
+        for (face, part) in parts {
+            let own = face.checked_sub(FACES.len()).map(|i| self.extra[i].clone());
+            let (data, index) = own
+                .as_ref()
+                .map_or_else(|| (FACES[face].1, 0), |x| (&x.data[..], x.index));
+            let f = rustybuzz::Face::from_slice(data, index).ok_or_else(|| FfError::damaged("font"))?;
             let k = 1000.0 / f.units_per_em() as f64;
             let mut b = UnicodeBuffer::new();
             b.push_str(&part);
@@ -135,6 +175,13 @@ impl Fonts {
         }
         Ok(out)
     }
+    /// The bundled face for each character of a text.
+    pub fn faces(&self, text: &str, style: Style) -> Result<Vec<usize>> {
+        Ok(itemise(text, style)?
+            .into_iter()
+            .flat_map(|(f, t)| t.chars().map(move |_| f).collect::<Vec<_>>())
+            .collect())
+    }
     /// Width in units of the font size.
     pub fn width(&mut self, text: &str, style: Style) -> Result<f64> {
         Ok(self.shape(text, style)?.iter().map(|g| g.advance).sum::<f64>() / 1000.0)
@@ -159,26 +206,39 @@ impl Fonts {
     }
 
     pub fn finish(self, doc: &mut Doc) -> Result<()> {
-        for (face, u) in self.used {
+        for (&face, u) in &self.used {
             let Some(id) = u.id else { continue };
-            let (ps, data) = FACES[face];
-            let f = ttf_parser::Face::parse(data, 0).map_err(|_| FfError::damaged("bundled font"))?;
+            let (ps, data, index) = self.face(face);
+            let f = ttf_parser::Face::parse(data, index).map_err(|_| FfError::damaged("font"))?;
             let k = 1000.0 / f.units_per_em() as f64;
-            let sub = subsetter::subset(data, 0, &u.map).map_err(|_| FfError::damaged("font subsetting"))?;
+            let sub = subsetter::subset(data, index, &u.map).map_err(|_| FfError::damaged("font subsetting"))?;
+            // Outlines in PostScript form are stored as the bare table.
+            let cff = ttf_parser::RawFace::parse(&sub, 0)
+                .ok()
+                .and_then(|r| r.table(ttf_parser::Tag::from_bytes(b"CFF ")).map(<[u8]>::to_vec));
+            let post = cff.is_some();
             // Deterministic subset tag derived from the glyph count and face.
             let n = u.widths.len() * 31 + face;
             let tag: String = (0..6)
                 .map(|i| (b'A' + ((n / 7usize.pow(i) + i as usize * 5) % 26) as u8) as char)
                 .collect();
             let base = format!("{tag}+{ps}");
-            let len = sub.len() as i64;
-            let file = doc.add_stream(Dictionary::from_iter([("Length1", len.into())]), sub);
+            let file = match cff {
+                Some(t) => doc.add_stream(Dictionary::from_iter([("Subtype", name("CIDFontType0C"))]), t),
+                None => {
+                    let len = sub.len() as i64;
+                    doc.add_stream(Dictionary::from_iter([("Length1", len.into())]), sub)
+                }
+            };
             let bb = f.global_bounding_box();
             let r = |v: i16| Object::Integer((v as f64 * k) as i64);
             let desc = doc.d.add_object(Dictionary::from_iter([
                 ("Type", name("FontDescriptor")),
                 ("FontName", name(&base)),
-                ("Flags", (if face == 8 { 5 } else { 4i64 }).into()),
+                (
+                    "Flags",
+                    (if ps.starts_with("LiberationMono") { 5 } else { 4i64 }).into(),
+                ),
                 (
                     "FontBBox",
                     Object::Array(vec![r(bb.x_min), r(bb.y_min), r(bb.x_max), r(bb.y_max)]),
@@ -188,7 +248,7 @@ impl Fonts {
                 ("Descent", r(f.descender())),
                 ("CapHeight", r(f.capital_height().unwrap_or(1400))),
                 ("StemV", 80.into()),
-                ("FontFile2", file.into()),
+                (if post { "FontFile3" } else { "FontFile2" }, file.into()),
             ]));
             let mut w = u.widths.clone();
             w.sort_by_key(|w| w.0);
@@ -196,11 +256,10 @@ impl Fonts {
                 .into_iter()
                 .flat_map(|(c, a)| [Object::Integer(c as i64), Object::Array(vec![Object::Real(a)])])
                 .collect();
-            let cid = doc.d.add_object(Dictionary::from_iter([
+            let mut cid = Dictionary::from_iter([
                 ("Type", name("Font")),
-                ("Subtype", name("CIDFontType2")),
+                ("Subtype", name(if post { "CIDFontType0" } else { "CIDFontType2" })),
                 ("BaseFont", name(&base)),
-                ("CIDToGIDMap", name("Identity")),
                 ("DW", 0.into()),
                 ("W", Object::Array(w)),
                 ("FontDescriptor", desc.into()),
@@ -212,7 +271,11 @@ impl Fonts {
                         ("Supplement", 0.into()),
                     ])),
                 ),
-            ]));
+            ]);
+            if !post {
+                cid.set("CIDToGIDMap", name("Identity"));
+            }
+            let cid = doc.d.add_object(cid);
             let mut map = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
             let entries: Vec<_> = u.unicode.iter().filter(|e| !e.1.is_empty()).collect();
             for c in entries.chunks(100) {
@@ -241,6 +304,152 @@ impl Fonts {
         }
         Ok(())
     }
+}
+
+static SYSTEM: OnceLock<fontdb::Database> = OnceLock::new();
+fn system() -> &'static fontdb::Database {
+    SYSTEM.get_or_init(|| {
+        let mut d = fontdb::Database::new();
+        // Tests use only the bundled fonts, so results do not depend on the computer.
+        if std::env::var_os("FF_NO_SYSTEM_FONTS").is_none() {
+            d.load_system_fonts();
+            // Workers have a private home, so the person's own font folders are passed in.
+            for p in std::env::split_paths(&std::env::var_os("FF_FONTS").unwrap_or_default()) {
+                d.load_fonts_dir(p);
+            }
+        }
+        d
+    })
+}
+/// Names of installed font families, for a list.
+pub fn families() -> Vec<String> {
+    let mut v: Vec<String> = system()
+        .faces()
+        .filter_map(|f| f.families.first().map(|n| n.0.clone()))
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v.dedup();
+    v
+}
+fn plain(n: &str) -> String {
+    n.chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
+}
+/// Family part of a document font name, without the words that describe a style.
+pub fn family(n: &str) -> String {
+    let mut s = plain(n);
+    loop {
+        let cut = [
+            "bolditalicmt",
+            "bolditalic",
+            "boldoblique",
+            "boldmt",
+            "italicmt",
+            "psmt",
+            "semibold",
+            "demibold",
+            "bold",
+            "italic",
+            "oblique",
+            "regular",
+            "medium",
+            "roman",
+            "mt",
+            "ps",
+        ]
+        .iter()
+        .find_map(|x| s.strip_suffix(x).filter(|r| r.len() > 2));
+        match cut {
+            Some(r) => s = r.to_owned(),
+            None => return s,
+        }
+    }
+}
+/// An installed font of the same family, weight and slant that holds all the characters and may be embedded.
+pub fn installed(name: &str, bold: bool, italic: bool, text: &str) -> Option<Installed> {
+    let (want, exact) = (family(name), plain(name));
+    let fit = |f: &&fontdb::FaceInfo| {
+        let upright = f.style == fontdb::Style::Normal;
+        plain(&f.post_script_name) == exact && bold == (f.weight.0 >= 600) && italic != upright
+            || f.families.iter().any(|x| plain(&x.0) == want || family(&x.0) == want)
+                && bold == (f.weight.0 >= 600)
+                && italic != upright
+                && f.stretch == fontdb::Stretch::Normal
+    };
+    let mut c: Vec<_> = system().faces().filter(fit).collect();
+    // The usual weights first: 400 for regular, 700 for bold.
+    c.sort_by_key(|f| f.weight.0.abs_diff(if bold { 700 } else { 400 }));
+    c.into_iter().find_map(|f| {
+        system().with_face_data(f.id, |data, index| {
+            let face = ttf_parser::Face::parse(data, index).ok()?;
+            let allowed = face.permissions() != Some(ttf_parser::Permissions::Restricted)
+                && (face.tables().os2.is_none() || face.is_subsetting_allowed());
+            let whole = text
+                .chars()
+                .all(|c| c.is_whitespace() || face.glyph_index(c).is_some_and(|g| g.0 != 0));
+            (allowed && whole && !face.is_variable()).then(|| Installed {
+                name: f.post_script_name.clone(),
+                data: Arc::new(data.to_vec()),
+                index,
+            })
+        })?
+    })
+}
+
+/// Whether an embedded font program really has an outline for a code. None when that can't be told.
+pub fn draws(doc: &Doc, font: &Dictionary, code: u32, ch: char, wide: bool) -> Option<bool> {
+    let holder = if wide {
+        let a = doc.key(font, "DescendantFonts")?.as_array().ok()?;
+        doc.get(a.first()?).as_dict().ok()?
+    } else {
+        font
+    };
+    let desc = doc.sub(holder, "FontDescriptor")?;
+    let program = |k: &str| {
+        let s = doc.key(desc, k)?.as_stream().ok()?;
+        doc.stream_data(s).ok()
+    };
+    if let Some(b) = program("FontFile2") {
+        let f = ttf_parser::Face::parse(&b, 0).ok()?;
+        let g = if wide {
+            match doc.key(holder, "CIDToGIDMap") {
+                None => code as u16,
+                Some(Object::Name(n)) if n == b"Identity" => code as u16,
+                Some(o) => {
+                    let m = doc.stream_data(o.as_stream().ok()?).ok()?;
+                    let at = code as usize * 2;
+                    u16::from_be_bytes([*m.get(at)?, *m.get(at + 1)?])
+                }
+            }
+        } else {
+            let t = f.tables().cmap?;
+            // Symbolic subsets map codes directly or in the private range; others map characters.
+            t.subtables.into_iter().find_map(|t| {
+                [ch as u32, 0xF000 + code, code]
+                    .iter()
+                    .find_map(|c| t.glyph_index(*c))
+                    .map(|g| g.0)
+            })?
+        };
+        return Some(g != 0 && f.glyph_bounding_box(ttf_parser::GlyphId(g)).is_some());
+    }
+    let b = program("FontFile3")?;
+    if wide {
+        return None;
+    }
+    let t = ttf_parser::cff::Table::parse(&b)?;
+    let name = match ch {
+        'a'..='z' | 'A'..='Z' => ch.to_string(),
+        '0'..='9' => [
+            "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+        ][ch as usize - '0' as usize]
+            .to_owned(),
+        _ => return None,
+    };
+    Some(t.glyph_index_by_name(&name).is_some())
 }
 
 /// Embeds a complete face under an existing simple font whose file is missing. The Latin faces share the
@@ -308,7 +517,10 @@ pub fn embed_standard(doc: &mut Doc, font: ObjectId) -> Result<()> {
     let desc = doc.d.add_object(Dictionary::from_iter([
         ("Type", name("FontDescriptor")),
         ("FontName", name(ps)),
-        ("Flags", (if face == 8 { 33 } else { 32i64 }).into()),
+        (
+            "Flags",
+            (if ps.starts_with("LiberationMono") { 33 } else { 32i64 }).into(),
+        ),
         (
             "FontBBox",
             Object::Array(vec![r(bb.x_min), r(bb.y_min), r(bb.x_max), r(bb.y_max)]),

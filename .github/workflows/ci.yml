@@ -1,13 +1,17 @@
-# Builds and tests on every supported system. Nothing is signed or published here.
+# Builds and tests on every supported system. Installers are built by release.yml.
 name: ci
 on:
   push:
+    branches: ['**']
   pull_request:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # New lints in a later compiler must not stop a build that worked yesterday.
+  RUSTUP_TOOLCHAIN: 1.97.0
 jobs:
   test:
     strategy:
@@ -43,8 +47,10 @@ jobs:
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
       - name: Windows checkers
         if: runner.os == 'Windows'
-        run: choco install -y nasm qpdf poppler openssl libreoffice-fresh tesseract
-      - run: rustup component add rustfmt clippy
+        run: |
+          choco install -y nasm qpdf poppler openssl libreoffice-fresh tesseract
+          echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
       - run: node scripts/setup.mjs
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
@@ -62,31 +68,3 @@ jobs:
           NODE_PATH="$(npm root --global)" node tests/ui/run.mjs
       - run: node scripts/notices.mjs --check
         if: runner.os == 'Linux'
-  package:
-    needs: test
-    if: github.event_name == 'push'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, macos-15-intel, windows-2022]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with: { version: 10 }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm
-      - if: runner.os == 'macOS'
-        run: brew install nasm
-      - if: runner.os == 'Windows'
-        run: choco install -y nasm
-      - run: pnpm install --frozen-lockfile
-        working-directory: apps/desktop
-      - run: node scripts/package.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-${{ matrix.os }}
-          path: target/release/bundle/*/*.*
-          retention-days: 7

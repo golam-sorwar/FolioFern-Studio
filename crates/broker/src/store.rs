@@ -940,6 +940,10 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
+            Command::Fonts => match self.thumbs.ask(None, Ask::Fonts)?.0 {
+                Answer::Names(n) => to_json(n),
+                _ => Err(FfError::WorkerCrashed),
+            },
             Command::Compare { left, right } => {
                 let r = self.briefly(left, |left| {
                     self.briefly(right, |right| self.thumbs.ask(None, Ask::Compare { left, right }))

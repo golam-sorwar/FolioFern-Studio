@@ -2,7 +2,9 @@
 import type { AnnotationInfo } from "./AnnotationInfo";
 import type { FormField } from "./FormField";
 import type { ImageObject } from "./ImageObject";
+import type { ShapeObject } from "./ShapeObject";
+import type { TextBlock } from "./TextBlock";
 import type { TextRun } from "./TextRun";
 import type { Word } from "./Word";
 
-export type PageContent = { runs: Array<TextRun>, words: Array<Word>, images: Array<ImageObject>, annotations: Array<AnnotationInfo>, fields: Array<FormField>, };
+export type PageContent = { runs: Array<TextRun>, blocks: Array<TextBlock>, shapes: Array<ShapeObject>, words: Array<Word>, images: Array<ImageObject>, annotations: Array<AnnotationInfo>, fields: Array<FormField>, };

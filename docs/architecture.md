@@ -36,7 +36,10 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 
 ## Decisions worth knowing
 
-- **Text replacement** rewrites only the chosen operator. Shared page content is copied first, so a change on one page never appears on another. If the font lacks a letter, the edit stops and offers a substitute.
+- **Paragraph editing** (`crates/pdf/src/block.rs`, `reflow.rs`) groups text operators into lines and paragraphs, lays the new text out again, and repaints only the lines that changed, at the place of the original operators. Unchanged lines keep their bytes. Underlines, links and what follows move along.
+- **Fonts** are chosen in this order: the paragraph's own embedded font, the same font elsewhere in the document, the same font on this computer if its licence allows embedding, and last a similar included font, which is reported. A letter is used only when the embedded font really contains its outline.
+- **Every edit is checked.** The page is read again afterwards. If any text, picture or shape that was not part of the change differs, the edit is undone and refused.
+- **Single lines** can still be replaced in place. Shared page content is copied first, so a change on one page never appears on another.
 - **Redaction** rebuilds marked documents from pictures. Text and vectors are lost, which the interface says. A mode that keeps vectors would need independent proof for every hiding place first.
 - **Size limits** are met by searching encoder settings and measuring finished files, never by estimating. If nothing fits, the smallest measured result is reported and nothing is relaxed silently.
 - **Undo** replays edits from the original and keeps recent states ready. A worker crash loses nothing that was accepted.

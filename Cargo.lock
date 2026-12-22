@@ -1869,6 +1869,7 @@ dependencies = [
  "der",
  "ff-core",
  "ff-imaging",
+ "fontdb",
  "image",
  "libloading 0.8.9",
  "lopdf",

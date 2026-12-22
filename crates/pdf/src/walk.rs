@@ -20,6 +20,9 @@ pub struct Font {
     from_unicode: HashMap<char, u32>,
     /// Why text in this font cannot be rewritten; empty when it can.
     pub blocked: String,
+    pub style: crate::font::Style,
+    /// Indirect font object, so other text can use the same font.
+    pub id: Option<ObjectId>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,8 +50,60 @@ pub struct Show {
     pub advance: f64,
     /// Text space at the start of the operator, to user space.
     pub matrix: Matrix,
+    pub at: Place,
+    /// Text and line matrices when the operator starts painting.
+    pub tm: Matrix,
+    pub tlm: Matrix,
+}
+/// Where an operator sits: enough to repeat it elsewhere in the same stream.
+#[derive(Clone)]
+pub struct Place {
+    pub ctm: Matrix,
+    /// Coordinates in force at the start of the stream that holds the operator.
+    pub base: Matrix,
+    /// Visible limits, in user space.
+    pub clip: Option<[f64; 4]>,
+    /// The limit is not a plain rectangle, so its box alone does not describe it.
+    pub odd_clip: bool,
+    pub look: Rc<Look>,
+    pub fill: Rc<str>,
+    pub stroke: Rc<str>,
+}
+/// Graphics state set inside a stream, as the operators that set it.
+#[derive(Clone, Default, Debug)]
+pub struct Look {
+    pub lines: Vec<Operation>,
+    pub states: Vec<Operation>,
+    pub fill: Vec<Operation>,
+    pub stroke: Vec<Operation>,
+}
+impl Look {
+    pub fn ops(&self) -> Vec<Operation> {
+        [&self.states, &self.lines, &self.stroke, &self.fill]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+}
+/// A painted path.
+#[derive(Clone)]
+pub struct Shape {
+    pub path: Vec<usize>,
+    /// Operators before the painting one that belong to the path.
+    pub lead: usize,
+    pub bounds: [f64; 4],
+    pub filled: bool,
+    pub stroked: bool,
+    pub width: f64,
+    /// The path also limits what is painted after it.
+    pub clips: bool,
+    /// Only straight, axis-parallel edges with a single outline.
+    pub simple: bool,
+    pub at: Place,
 }
 pub struct Picture {
+    pub at: Place,
     pub path: Vec<usize>,
     pub id: Option<ObjectId>,
     pub matrix: Matrix,
@@ -60,7 +115,22 @@ pub struct Picture {
 pub struct Contents {
     pub shows: Vec<Show>,
     pub pictures: Vec<Picture>,
-    pub vector_paths: usize,
+    pub shapes: Vec<Shape>,
+    /// Straight upright or level edges of painted paths, in user space.
+    pub edges: Vec<[f64; 4]>,
+}
+
+impl Picture {
+    /// The part that can be seen, in user space.
+    pub fn bounds(&self) -> [f64; 4] {
+        let b = self.matrix.bounds([0.0, 0.0, 1.0, 1.0]);
+        let v = overlap(self.at.clip, b);
+        if v[2] > v[0] && v[3] > v[1] {
+            v
+        } else {
+            b
+        }
+    }
 }
 
 impl Font {
@@ -82,7 +152,10 @@ impl Font {
             to_unicode: HashMap::new(),
             from_unicode: HashMap::new(),
             blocked: String::new(),
+            style: Default::default(),
+            id: None,
         };
+        f.style = style_of(doc, d, &f.name);
         let cmap = doc
             .key(d, "ToUnicode")
             .and_then(|o| o.as_stream().ok())
@@ -199,6 +272,73 @@ impl Font {
     pub fn is_wide(&self) -> bool {
         self.wide
     }
+}
+
+/// Weight, slant and class from the font's own description, then from its name.
+fn style_of(doc: &Doc, d: &Dictionary, name: &str) -> crate::font::Style {
+    let mut st = crate::font::Style::like(name);
+    let desc = doc.sub(d, "FontDescriptor").or_else(|| {
+        let a = doc.key(d, "DescendantFonts")?.as_array().ok()?;
+        doc.sub(doc.get(a.first()?).as_dict().ok()?, "FontDescriptor")
+    });
+    if let Some(k) = desc {
+        let flags = doc.key(k, "Flags").and_then(num).unwrap_or(0.0) as i64;
+        st.mono |= flags & 1 != 0;
+        st.serif |= flags & 2 != 0 && !name.to_ascii_lowercase().contains("sans");
+        st.italic |= flags & 64 != 0 || doc.key(k, "ItalicAngle").and_then(num).is_some_and(|a| a < -3.0);
+        st.bold |= flags & (1 << 18) != 0 || doc.key(k, "FontWeight").and_then(num).is_some_and(|w| w >= 600.0);
+    }
+    st
+}
+
+/// `#rrggbb` for the colours that can be shown faithfully; empty for the rest.
+fn hex(doc: &Doc, res: &Dictionary, set: &[Operation]) -> String {
+    let Some(last) = set.last() else {
+        return "#000000".into();
+    };
+    let v: Vec<f64> = last.operands.iter().filter_map(num).collect();
+    let n = match last.operator.as_str() {
+        "g" | "G" => 1,
+        "rg" | "RG" => 3,
+        "k" | "K" => 4,
+        "cs" | "CS" => return "#000000".into(),
+        _ => {
+            let space = set[0].operands.first().and_then(|o| o.as_name().ok()).unwrap_or(b"");
+            match space {
+                b"DeviceGray" | b"CalGray" => 1,
+                b"DeviceRGB" => 3,
+                b"DeviceCMYK" => 4,
+                k => {
+                    let a = doc
+                        .sub(res, "ColorSpace")
+                        .and_then(|c| c.get(k).ok())
+                        .and_then(|o| doc.get(o).as_array().ok());
+                    match a.and_then(|a| Some((a.first()?.as_name().ok()?, a))) {
+                        Some((b"ICCBased", a)) => a
+                            .get(1)
+                            .and_then(|o| doc.get(o).as_stream().ok())
+                            .and_then(|s| doc.key(&s.dict, "N"))
+                            .and_then(num)
+                            .unwrap_or(0.0) as usize,
+                        Some((b"CalRGB", _)) => 3,
+                        Some((b"CalGray", _)) => 1,
+                        _ => 0,
+                    }
+                }
+            }
+        }
+    };
+    if v.len() != n {
+        return String::new();
+    }
+    let c = match n {
+        1 => [v[0]; 3],
+        3 => [v[0], v[1], v[2]],
+        4 => [0, 1, 2].map(|i| (1.0 - v[i]) * (1.0 - v[3])),
+        _ => return String::new(),
+    };
+    let b = c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+    format!("#{:02x}{:02x}{:02x}", b[0], b[1], b[2])
 }
 
 fn parse_cmap(b: &[u8]) -> HashMap<u32, String> {
@@ -326,6 +466,8 @@ struct State {
     tl: f64,
     rise: f64,
     mode: i64,
+    at: Place,
+    pen: f64,
 }
 
 pub fn decode(data: &[u8]) -> Result<Vec<Operation>> {
@@ -356,6 +498,16 @@ pub fn walk(doc: &Doc, page: ObjectId) -> Result<Contents> {
         tl: 0.0,
         rise: 0.0,
         mode: 0,
+        pen: 1.0,
+        at: Place {
+            ctm: Matrix::ID,
+            base: Matrix::ID,
+            clip: None,
+            odd_clip: false,
+            look: Rc::default(),
+            fill: "#000000".into(),
+            stroke: "#000000".into(),
+        },
     };
     w.run(&doc.page_content(page)?, &doc.resources(page), st, &mut vec![])?;
     Ok(w.out)
@@ -376,6 +528,7 @@ impl Walker<'_> {
             .ok_or_else(|| FfError::damaged("the page is too complex"))?;
         let mut stack: Vec<State> = vec![];
         let (mut tm, mut tlm) = (Matrix::ID, Matrix::ID);
+        let mut trace = Trace::default();
         for (i, op) in ops.iter().enumerate() {
             let n = |k: usize| op.operands.get(k).and_then(num).unwrap_or(0.0);
             let mut next_line = |x: f64, y: f64, tm: &mut Matrix| {
@@ -393,7 +546,87 @@ impl Walker<'_> {
                         s = p;
                     }
                 }
-                "cm" => s.ctm = Matrix([n(0), n(1), n(2), n(3), n(4), n(5)]).then(s.ctm),
+                "cm" => {
+                    s.ctm = Matrix([n(0), n(1), n(2), n(3), n(4), n(5)]).then(s.ctm);
+                    s.at.ctm = s.ctm;
+                }
+                "w" | "J" | "j" | "M" | "d" | "ri" | "i" => {
+                    if op.operator == "w" {
+                        s.pen = n(0);
+                    }
+                    let l = &mut Rc::make_mut(&mut s.at.look).lines;
+                    l.retain(|o| o.operator != op.operator);
+                    l.push(op.clone());
+                }
+                "gs" => {
+                    let l = &mut Rc::make_mut(&mut s.at.look).states;
+                    l.retain(|o| o.operands != op.operands);
+                    l.push(op.clone());
+                }
+                "g" | "rg" | "k" | "cs" | "sc" | "scn" | "G" | "RG" | "K" | "CS" | "SC" | "SCN" => {
+                    let low = op.operator.as_bytes()[0].is_ascii_lowercase();
+                    let l = Rc::make_mut(&mut s.at.look);
+                    let set = if low { &mut l.fill } else { &mut l.stroke };
+                    if op.operator.to_ascii_lowercase().starts_with("sc") {
+                        set.retain(|o| o.operator.eq_ignore_ascii_case("cs"));
+                    } else {
+                        set.clear();
+                    }
+                    set.push(op.clone());
+                    let h: Rc<str> = hex(self.doc, res, set).into();
+                    if low {
+                        s.at.fill = h;
+                    } else {
+                        s.at.stroke = h;
+                    }
+                }
+                "m" | "l" | "c" | "v" | "y" | "re" | "h" => {
+                    let k = trace.start.get_or_insert(i);
+                    trace.whole &= i == *k + trace.count;
+                    trace.count += 1;
+                    match op.operator.as_str() {
+                        "re" => {
+                            trace.subpaths += 1;
+                            let (a, b) = (s.ctm.apply(n(0), n(1)), s.ctm.apply(n(0) + n(2), n(1) + n(3)));
+                            for e in [
+                                [a.0, a.1, b.0, a.1],
+                                [a.0, b.1, b.0, b.1],
+                                [a.0, a.1, a.0, b.1],
+                                [b.0, a.1, b.0, b.1],
+                            ] {
+                                trace.edge(e);
+                            }
+                            for (x, y) in [(0.0, 0.0), (n(2), 0.0), (0.0, n(3)), (n(2), n(3))] {
+                                trace.point(s.ctm.apply(n(0) + x, n(1) + y));
+                            }
+                        }
+                        o => {
+                            trace.subpaths += (o == "m") as usize;
+                            trace.curved |= matches!(o, "c" | "v" | "y");
+                            if o == "h" {
+                                if let (Some(a), Some(b)) = (trace.pen, trace.home) {
+                                    trace.edge([a.0, a.1, b.0, b.1]);
+                                }
+                                trace.pen = trace.home;
+                                continue;
+                            }
+                            let k = op.operands.len().saturating_sub(2);
+                            let to = s.ctm.apply(n(k), n(k + 1));
+                            if o == "l" {
+                                if let Some(a) = trace.pen {
+                                    trace.edge([a.0, a.1, to.0, to.1]);
+                                }
+                            } else if o == "m" {
+                                trace.home = Some(to);
+                            }
+                            trace.pen = Some(to);
+                            for p in op.operands.chunks_exact(2) {
+                                trace.point(s.ctm.apply(num(&p[0]).unwrap_or(0.0), num(&p[1]).unwrap_or(0.0)));
+                            }
+                        }
+                    }
+                }
+                "W" | "W*" => trace.clips = true,
                 "BT" => {
                     tm = Matrix::ID;
                     tlm = Matrix::ID;
@@ -421,7 +654,9 @@ impl Walker<'_> {
                                 return Some((f.clone(), k.to_vec()));
                             }
                             let d = self.doc.get(f.get(k).ok()?).as_dict().ok()?;
-                            let f = Rc::new(Font::load(self.doc, d));
+                            let mut f = Font::load(self.doc, d);
+                            f.id = id;
+                            let f = Rc::new(f);
                             self.fonts.insert(key, f.clone());
                             Some((f, k.to_vec()))
                         });
@@ -459,6 +694,9 @@ impl Walker<'_> {
                         mode: s.mode,
                         advance: 0.0,
                         matrix: tm.then(s.ctm),
+                        at: s.at.clone(),
+                        tm,
+                        tlm,
                     };
                     let mut x = 0.0;
                     let mut put = |b: &[u8], x: &mut f64| {
@@ -496,6 +734,7 @@ impl Walker<'_> {
                 }
                 "BI" => {
                     self.out.pictures.push(Picture {
+                        at: s.at.clone(),
                         path: path.iter().copied().chain([i]).collect(),
                         id: None,
                         matrix: s.ctm,
@@ -503,7 +742,31 @@ impl Walker<'_> {
                         height: 0,
                     });
                 }
-                "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" => self.out.vector_paths += 1,
+                "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" | "n" => {
+                    let t = std::mem::take(&mut trace);
+                    let Some(b) = t.bounds else { continue };
+                    if op.operator != "n" {
+                        if self.out.edges.len() < 20_000 {
+                            self.out.edges.extend(&t.edges);
+                        }
+                        let k = s.ctm.0;
+                        self.out.shapes.push(Shape {
+                            path: path.iter().copied().chain([i]).collect(),
+                            lead: if t.whole { t.count + t.clips as usize } else { 0 },
+                            bounds: b,
+                            filled: !matches!(op.operator.as_str(), "S" | "s"),
+                            stroked: !matches!(op.operator.as_str(), "f" | "F" | "f*"),
+                            width: s.pen * (k[0] * k[3] - k[1] * k[2]).abs().sqrt(),
+                            clips: t.clips,
+                            simple: !t.curved && t.subpaths == 1,
+                            at: s.at.clone(),
+                        });
+                    }
+                    if t.clips {
+                        s.at.odd_clip |= t.curved || t.subpaths > 1;
+                        s.at.clip = Some(overlap(s.at.clip, b));
+                    }
+                }
                 "Do" => {
                     let Some(o) = op
                         .operands
@@ -520,6 +783,7 @@ impl Walker<'_> {
                         Some(b"Image") => {
                             let g = |k| self.doc.key(&st.dict, k).and_then(num).unwrap_or(0.0) as u32;
                             self.out.pictures.push(Picture {
+                                at: s.at.clone(),
                                 path: here,
                                 id,
                                 matrix: s.ctm,
@@ -535,6 +799,13 @@ impl Walker<'_> {
                                 .and_then(|v| v.try_into().ok());
                             let mut inner = s.clone();
                             inner.ctm = m.map_or(Matrix::ID, Matrix).then(s.ctm);
+                            inner.at.ctm = inner.ctm;
+                            inner.at.base = inner.ctm;
+                            // Names set outside mean nothing inside.
+                            inner.at.look = Rc::default();
+                            if let Some(b) = self.doc.rect_of(&st.dict, "BBox") {
+                                inner.at.clip = Some(overlap(inner.at.clip, inner.ctm.bounds(b)));
+                            }
                             let r = self.doc.sub(&st.dict, "Resources").unwrap_or(res).clone();
                             let data = self.doc.stream_data(st)?;
                             path.push(i);
@@ -549,6 +820,52 @@ impl Walker<'_> {
             }
         }
         Ok(())
+    }
+}
+
+fn overlap(a: Option<[f64; 4]>, b: [f64; 4]) -> [f64; 4] {
+    a.map_or(b, |a| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])])
+}
+/// The path being built.
+struct Trace {
+    start: Option<usize>,
+    count: usize,
+    whole: bool,
+    bounds: Option<[f64; 4]>,
+    subpaths: usize,
+    curved: bool,
+    clips: bool,
+    pen: Option<(f64, f64)>,
+    home: Option<(f64, f64)>,
+    edges: Vec<[f64; 4]>,
+}
+impl Default for Trace {
+    fn default() -> Self {
+        Self {
+            start: None,
+            count: 0,
+            whole: true,
+            bounds: None,
+            subpaths: 0,
+            curved: false,
+            clips: false,
+            pen: None,
+            home: None,
+            edges: vec![],
+        }
+    }
+}
+impl Trace {
+    fn edge(&mut self, e: [f64; 4]) {
+        let (w, h) = ((e[0] - e[2]).abs(), (e[1] - e[3]).abs());
+        if w.min(h) < 0.1 && w.max(h) > 4.0 && self.edges.len() < 20_000 {
+            self.edges
+                .push([e[0].min(e[2]), e[1].min(e[3]), e[0].max(e[2]), e[1].max(e[3])]);
+        }
+    }
+    fn point(&mut self, (x, y): (f64, f64)) {
+        let b = self.bounds.get_or_insert([x, y, x, y]);
+        *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
     }
 }
 
@@ -671,7 +988,7 @@ pub fn pictures(doc: &Doc, c: &Contents, geo: &PageGeo) -> Vec<ImageObject> {
         .enumerate()
         .map(|(index, p)| ImageObject {
             index,
-            area: geo.user_to_area(p.matrix.bounds([0.0, 0.0, 1.0, 1.0])),
+            area: geo.user_to_area(p.bounds()),
             width: p.width,
             height: p.height,
             shared: p.id.is_some_and(|id| {

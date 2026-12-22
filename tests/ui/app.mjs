@@ -47,6 +47,10 @@ export async function launch({ port = 4801, width = 1280, height = 800, scale = 
   page.on('request', (r) => {
     if (!r.url().startsWith(url) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) remote.push(r.url());
   });
+  // The page recovers from a stopped worker with a message, which a flow could otherwise pass over.
+  page.on('response', async (r) => {
+    if (r.status() === 400 && /workerCrashed|\"internal/.test(await r.text().catch(() => ''))) errors.push(`${r.request().postData()} failed`);
+  });
   await page.goto(url);
   await page.getByRole('heading', { level: 1 }).waitFor();
   return {

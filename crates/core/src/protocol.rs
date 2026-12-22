@@ -110,6 +110,8 @@ pub enum Ask {
     FindPage {
         id: String,
     },
+    /// Names of the fonts that text can be set in.
+    Fonts,
     Compare {
         left: Input,
         right: Input,
@@ -136,6 +138,7 @@ pub enum Answer {
     Page(PageContent),
     Hits(Vec<SearchHit>),
     Corners(Option<Vec<crate::Point>>),
+    Names(Vec<String>),
     Differences(Vec<PageDifference>),
     Checked(crate::DocumentCheck),
     /// RGBA pixels follow. `full` is the true result size for previews.

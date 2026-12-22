@@ -15,10 +15,10 @@
 
 | Area | Gap |
 | --- | --- |
-| Editing original text | One line at a time, in one horizontal or rotated run. Paragraphs do not reflow. Vertical writing, outlines and unusual encodings are marked as not editable |
-| Letters missing from a font | A substitute must be approved. English, Portuguese, Spanish and Bengali are covered |
-| Pictures in a PDF | Replace and delete. Moving and resizing an existing picture is not offered |
-| New content in a PDF | Placed and undone one at a time. No grouping, snapping or layers |
+| Editing original text | Paragraphs are rewritten, wrapped again and restyled. Text does not continue onto the next page or column. A table is edited cell by cell. No automatic hyphenation. Vertical and right-to-left writing, text drawn as outlines and unusual encodings are marked as not editable |
+| Letters missing from a font | The same font is looked for in the document and then on this computer, if its licence allows embedding. Otherwise a similar one is used and named, unless you turn that off. English, Portuguese, Spanish and Bengali are covered |
+| Arranging a page | Text, pictures and shapes can be moved, resized, turned, flipped, stacked, copied and deleted, together too. No snapping, and shading that fills an area can't be selected. Opacity applies to pictures and shapes. Things inside a group can't leave its area |
+| New content in a PDF | Placed one at a time. No snapping or layers. Once placed, it can be arranged like everything else |
 | Comments | No replies, status or XFDF exchange |
 | Forms | Text, multi-line, checkbox and dropdown fields can be created. Existing radio groups and lists can be filled. No calculations, dates, or XFA |
 | Redaction | The result is pictures only, so text search is lost |

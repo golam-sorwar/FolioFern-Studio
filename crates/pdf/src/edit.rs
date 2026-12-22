@@ -35,7 +35,7 @@ fn descend(
     if i >= ops.len() {
         return Err(stale());
     }
-    for k in ["Font", "XObject"] {
+    for k in ["Font", "XObject", "ExtGState"] {
         if let Some(d) = doc.sub(res, k).cloned() {
             res.set(k, d);
         }
@@ -71,6 +71,193 @@ fn descend(
     let n = crate::doc::add_named(&mut xo, "Fc", id.into());
     res.set("XObject", xo);
     ops[i].operands[0] = crate::doc::name(&n);
+    Ok(())
+}
+
+/// One planned change to the operators of a stream.
+pub struct Patch {
+    home: Vec<usize>,
+    first: usize,
+    last: usize,
+    act: Act,
+}
+enum Act {
+    /// Swaps a text operator for others, keeping the line movement it implies.
+    Show(Ops),
+    /// Puts operators around a range, or replaces it when `keep` is false.
+    Around {
+        before: Ops,
+        after: Ops,
+        keep: bool,
+        paint: Option<&'static str>,
+    },
+    /// Repeats a range at the very end or start of the stream.
+    Lift {
+        before: Ops,
+        after: Ops,
+        front: bool,
+    },
+    After(Ops),
+}
+impl Patch {
+    pub fn show(s: &Show, new: Ops) -> Self {
+        let (last, home) = s.path.split_last().map_or((0, &[][..]), |(l, h)| (*l, h));
+        Self {
+            home: home.to_vec(),
+            first: last,
+            last,
+            act: Act::Show(new),
+        }
+    }
+    pub fn around(
+        path: &[usize],
+        lead: usize,
+        before: Ops,
+        after: Ops,
+        keep: bool,
+        paint: Option<&'static str>,
+    ) -> Self {
+        let (last, home) = path.split_last().map_or((0, &[][..]), |(l, h)| (*l, h));
+        Self {
+            home: home.to_vec(),
+            first: last - lead,
+            last,
+            act: Act::Around {
+                before,
+                after,
+                keep,
+                paint,
+            },
+        }
+    }
+    pub fn shape(s: &walk::Shape, new: Ops) -> Self {
+        Self::around(&s.path, s.lead, new, vec![], false, None)
+    }
+    pub fn lift(path: &[usize], lead: usize, before: Ops, after: Ops, front: bool) -> Self {
+        let (last, home) = path.split_last().map_or((0, &[][..]), |(l, h)| (*l, h));
+        Self {
+            home: home.to_vec(),
+            first: last - lead,
+            last,
+            act: Act::Lift { before, after, front },
+        }
+    }
+    pub fn after(home: &[usize], new: Ops) -> Self {
+        Self {
+            home: home.to_vec(),
+            first: 0,
+            last: 0,
+            act: Act::After(new),
+        }
+    }
+}
+/// The painting operator on its own, without the line movement `'` and `"` add.
+fn bare(o: &Operation) -> Operation {
+    match o.operator.as_str() {
+        "'" | "\"" => Operation::new("Tj", o.operands.last().cloned().into_iter().collect()),
+        _ => o.clone(),
+    }
+}
+
+/// Carries out all changes to a page at once. Operands that are references become named resources.
+pub fn apply(doc: &mut Doc, page: ObjectId, patches: Vec<Patch>) -> Result<()> {
+    let mut homes: Vec<Vec<usize>> = patches.iter().map(|p| p.home.clone()).collect();
+    homes.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+    homes.dedup();
+    for home in homes {
+        let mut mine: Vec<&Patch> = patches.iter().filter(|p| p.home == home).collect();
+        mine.sort_by_key(|p| std::cmp::Reverse(p.first));
+        let mut path = home.clone();
+        path.push(0);
+        edit_at(doc, page, &path, &mut |ops, _, res| {
+            let original = ops.clone();
+            let (mut head, mut tail): (Ops, Ops) = (vec![], vec![]);
+            // In reading order, so lifted things keep their stacking among themselves.
+            for p in mine.iter().rev() {
+                match &p.act {
+                    Act::Lift { before, after, front } => {
+                        let to = if *front { &mut tail } else { &mut head };
+                        to.extend(before.iter().cloned());
+                        to.extend(original.get(p.first..=p.last).unwrap_or(&[]).iter().map(bare));
+                        to.extend(after.iter().cloned());
+                    }
+                    Act::After(v) => tail.extend(v.iter().cloned()),
+                    _ => {}
+                }
+            }
+            for p in &mine {
+                if p.last >= original.len() {
+                    return Err(FfError::edit("the page changed since it was selected"));
+                }
+                match &p.act {
+                    Act::Show(v) => splice(ops, p.first, v.clone()),
+                    Act::Around {
+                        before,
+                        after,
+                        keep,
+                        paint,
+                    } => {
+                        let mut v = before.clone();
+                        if *keep {
+                            v.extend(ops[p.first..=p.last].iter().map(bare));
+                            if let (Some(o), Some(l)) = (paint, v.last_mut()) {
+                                l.operator = (*o).to_owned();
+                            }
+                        }
+                        v.extend(after.iter().cloned());
+                        ops.splice(p.first..=p.last, v);
+                    }
+                    _ => {}
+                }
+            }
+            if !head.is_empty() || !tail.is_empty() {
+                // Isolate the original so additions start from a clean state.
+                let mut depth = 0usize;
+                ops.retain(|o| match o.operator.as_str() {
+                    "q" => {
+                        depth += 1;
+                        true
+                    }
+                    "Q" if depth == 0 => false,
+                    "Q" => {
+                        depth -= 1;
+                        true
+                    }
+                    _ => true,
+                });
+                let mut v = head;
+                v.push(Operation::new("q", vec![]));
+                v.append(ops);
+                v.extend((0..=depth).map(|_| Operation::new("Q", vec![])));
+                v.append(&mut tail);
+                *ops = v;
+            }
+            for (o, table, prefix) in [("Tf", "Font", "Ts"), ("gs", "ExtGState", "Gs"), ("Do", "XObject", "Im")] {
+                let mut d = match res.get(table.as_bytes()) {
+                    Ok(Object::Dictionary(d)) => d.clone(),
+                    _ => Dictionary::new(),
+                };
+                let mut used = false;
+                for x in ops.iter_mut().filter(|x| x.operator == o) {
+                    let Some(Object::Reference(id)) = x.operands.first() else {
+                        continue;
+                    };
+                    let id = *id;
+                    let known = d.iter().find(|(_, v)| v.as_reference().is_ok_and(|r| r == id));
+                    let n = match known {
+                        Some((k, _)) => k.clone(),
+                        None => crate::doc::add_named(&mut d, prefix, id.into()).into_bytes(),
+                    };
+                    x.operands[0] = Object::Name(n);
+                    used = true;
+                }
+                if used {
+                    res.set(table, d);
+                }
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 
@@ -434,26 +621,36 @@ pub fn find_replace(
         let id = doc.page(p)?;
         let mut from = 0;
         loop {
-            // Re-read after each change: operator positions move.
+            // Read again after each change, since operator positions move. Paragraphs keep their order.
             let c = walk::walk(doc, id)?;
-            let ls = walk::lines(&c);
-            let Some((k, t, n)) = ls
-                .iter()
-                .enumerate()
-                .skip(from)
-                .find_map(|(k, l)| substitute_all(&l.text, find, new, case, whole).map(|(t, n)| (k, t, n)))
-            else {
-                r.skipped += across_lines(&ls, find, case, whole);
+            let all = crate::block::blocks(&c, &doc.geo(id)?);
+            let Some((k, old, t, n)) = all.iter().enumerate().skip(from).find_map(|(k, b)| {
+                let old = b.text();
+                substitute_all(&old, find, new, case, whole).map(|(t, n)| (k, old, t, n))
+            }) else {
                 break;
             };
-            match replace_line(doc, id, &c, &ls[k], &t, substitute, false) {
+            let q = crate::reflow::Request {
+                page: p,
+                block: k,
+                old: &old,
+                text: &t,
+                styles: &[],
+                align: None,
+                leading: None,
+                area: None,
+                substitute,
+                push: true,
+            };
+            match crate::reflow::edit_text(doc, &q) {
                 Ok(()) => r.done += n,
-                Err(FfError::UnsupportedFont { .. } | FfError::UnsupportedEdit { .. }) => r.skipped += n,
+                Err(FfError::UnsupportedFont { .. } | FfError::UnsupportedEdit { .. }) => {
+                    r.skipped += n;
+                }
                 Err(e) => return Err(e),
             }
             from = k + 1;
         }
-        doc.drop_actual_text(id)?;
     }
     if r.skipped > 0 {
         doc.warn("occurrences-skipped", r.skipped.to_string());
@@ -495,23 +692,6 @@ fn substitute_all(t: &str, find: &str, new: &str, case: bool, whole: bool) -> Op
     s += &t[at..];
     Some((s, m.len()))
 }
-/// Matches that only exist when neighbouring lines are read together; these are never changed silently.
-fn across_lines(ls: &[Line], find: &str, case: bool, whole: bool) -> usize {
-    if !find.contains(' ') {
-        return 0;
-    }
-    ls.windows(2)
-        .map(|w| {
-            let (a, b) = (w[0].text.trim_end(), w[1].text.trim_start());
-            let j = format!("{a} {b}");
-            matches(&j, find, case, whole)
-                .iter()
-                .filter(|m| m.0 < a.len() && m.1 > a.len())
-                .count()
-        })
-        .sum()
-}
-
 impl Doc {
     /// Replacement text in tags would otherwise keep the old wording.
     pub(crate) fn drop_actual_text(&mut self, page: ObjectId) -> Result<()> {
@@ -566,7 +746,7 @@ pub fn replace_image(doc: &mut Doc, page: usize, object: usize, bytes: &[u8], ev
     release_picture(doc, id, &p.path, old)
 }
 /// Lets go of a picture that this page no longer shows, so it can't be recovered from the saved file.
-fn release_picture(doc: &mut Doc, page: ObjectId, path: &[usize], old: ObjectId) -> Result<()> {
+pub(crate) fn release_picture(doc: &mut Doc, page: ObjectId, path: &[usize], old: ObjectId) -> Result<()> {
     crate::pages::trim_resources(doc, page)?;
     let held = crate::walk::page_xobjects(doc, page).contains(&old);
     if held && (path.len() > 1 || !walk::walk(doc, page)?.pictures.iter().any(|x| x.id == Some(old))) {

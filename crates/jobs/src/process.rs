@@ -34,7 +34,8 @@ pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
         .env("TMP", scratch)
         .env("TEMP", scratch)
         .env("HOME", scratch)
-        .env("LANG", "C.UTF-8");
+        .env("LANG", "C.UTF-8")
+        .env("FF_FONTS", own_fonts());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -53,6 +54,20 @@ pub fn start(exe: &Path, mode: &str, scratch: &Path) -> io::Result<Worker> {
         #[cfg(windows)]
         _job,
     })
+}
+
+/// The person's own font folders, which a worker's private home would hide.
+fn own_fonts() -> std::ffi::OsString {
+    let under =
+        |k: &str, p: &[&str]| std::env::var_os(k).map(|h| p.iter().fold(std::path::PathBuf::from(h), |a, b| a.join(b)));
+    let dirs = if cfg!(target_os = "macos") {
+        vec![under("HOME", &["Library", "Fonts"])]
+    } else if cfg!(windows) {
+        vec![under("LOCALAPPDATA", &["Microsoft", "Windows", "Fonts"])]
+    } else {
+        vec![under("HOME", &[".fonts"]), under("HOME", &[".local", "share", "fonts"])]
+    };
+    std::env::join_paths(dirs.into_iter().flatten().filter(|d| d.is_dir())).unwrap_or_default()
 }
 
 impl Worker {

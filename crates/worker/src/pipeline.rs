@@ -4,8 +4,8 @@ use ff_core::protocol::{Input, Produced, Work};
 use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
 use ff_pdf::{
-    annot, archive, compress, draw, edit, forms, images, impose, inspect, outline, pages, protect, redact, sign, split,
-    Doc, Pdfium,
+    annot, archive, compress, draw, edit, forms, images, impose, inspect, object, outline, pages, protect, redact,
+    reflow, sign, split, Doc, Pdfium,
 };
 use std::path::Path;
 
@@ -1176,6 +1176,62 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             allow_substitute,
             fit_width,
         } => edit::replace_run(&mut d, *page, *run, old, text, *allow_substitute, *fit_width)?,
+        EditText {
+            page,
+            block,
+            old,
+            text,
+            styles,
+            align,
+            leading,
+            area,
+            allow_substitute,
+            push,
+        } => reflow::edit_text(
+            &mut d,
+            &reflow::Request {
+                page: *page,
+                block: *block,
+                old,
+                text,
+                styles,
+                align: *align,
+                leading: *leading,
+                area: *area,
+                substitute: *allow_substitute,
+                push: *push,
+            },
+        )?,
+        ChangeObjects {
+            page,
+            items,
+            to,
+            angle,
+            flip_h,
+            flip_v,
+            opacity,
+            fill,
+            stroke,
+            width,
+            order,
+            copy,
+        } => object::change(
+            &mut d,
+            *page,
+            items,
+            &object::Change {
+                to: *to,
+                angle: *angle as f64,
+                flip: (*flip_h, *flip_v),
+                opacity: *opacity,
+                fill: fill.as_deref(),
+                stroke: stroke.as_deref(),
+                width: width.map(f64::from),
+                order: *order,
+                copy: *copy,
+            },
+        )?,
+        DeleteObjects { page, items } => object::delete_refs(&mut d, *page, items)?,
         FindReplace {
             find,
             replace,

@@ -80,6 +80,7 @@ const flows = {
     await page.waitForTimeout(900);
     await shot('read');
     await mode('Edit original');
+    await page.getByRole('radio', { name: 'Lines' }).click();
     await page.getByRole('button', { name: /Edit text: Annual report/ }).click();
     await page.keyboard.type('Yearly report for the walking routes');
     await page.keyboard.press('Enter');
@@ -99,6 +100,68 @@ const flows = {
     for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
     const raw = readFileSync(join(out, 'edited.pdf'), 'latin1');
     assert.ok(!raw.includes('01 555 0100') && !/foliofern|sorwar/i.test(raw), 'the copy contains text it must not');
+  },
+
+  async edit({ page, answer, shot, out }) {
+    const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
+    const radio = (name) => page.getByRole('radio', { name, exact: true }).click();
+    const panel = page.locator('.inspector');
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await mode('Edit original');
+    const para = page.getByRole('button', { name: /^Edit paragraph: Fern cover/ });
+    const low = page.getByRole('button', { name: /^Edit paragraph: Contact the survey/ });
+    const before = await low.boundingBox();
+    await para.click();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.press('End');
+    await typing.press('Control+End');
+    await page.keyboard.type(' Volunteers from three villages have offered to help with the work, and tools are ready.');
+    await panel.getByRole('group', { name: 'Style' }).waitFor();
+    await shot('edit-text');
+    // Style two words found by selecting them.
+    await page.keyboard.press('Control+Home');
+    for (let i = 0; i < 10; i++) await page.keyboard.press('Shift+ArrowRight');
+    await panel.getByRole('button', { name: 'Bold' }).click();
+    await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+    const now = page.getByRole('button', { name: /^Edit paragraph: Fern cover grew.*tools are ready\.$/ });
+    await now.waitFor();
+    const after = await low.boundingBox();
+    assert.ok(after.y > before.y + 10, 'the text below makes room');
+    await now.click();
+    assert.equal(await panel.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed'), 'true');
+    await typing.press('Escape');
+    await typing.waitFor({ state: 'detached' });
+    await shot('edit-done');
+
+    await radio('Arrange');
+    const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
+    const was = await pic.boundingBox();
+    await page.mouse.move(was.x + was.width / 2, was.y + was.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(was.x + was.width / 2 + 30, was.y + was.height / 2 + 6, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForFunction((x) => document.querySelector('.spot.picture')?.getBoundingClientRect().x > x + 20, was.x);
+    await panel.getByRole('heading', { name: 'Picture' }).waitFor();
+    await shot('arrange');
+    await panel.getByRole('button', { name: 'Duplicate' }).click();
+    await page.getByRole('button', { name: 'Picture 2', exact: true }).waitFor();
+    await page.keyboard.press('Delete');
+    await page.getByRole('button', { name: 'Picture 2', exact: true }).waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: /^Text: Summary/ }).click();
+    await panel.getByRole('button', { name: 'Turn right' }).click();
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.held')?.getBoundingClientRect();
+      return b && b.height > b.width;
+    });
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.spot.text')].every((e) => e.offsetWidth > e.offsetHeight));
+    await answer(join(out, 'edited.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
+    const said = execFileSync('pdftotext', ['-layout', join(out, 'edited.pdf'), '-']).toString();
+    assert.match(said.replace(/\s+/g, ' '), /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/);
   },
 
   async trust({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {

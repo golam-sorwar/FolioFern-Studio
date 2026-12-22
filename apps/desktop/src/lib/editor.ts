@@ -4,6 +4,7 @@ import type { AnnotKind } from '@/bindings/AnnotKind';
 import type { Area } from '@/bindings/Area';
 import type { FfError } from '@/bindings/FfError';
 import type { FieldKind } from '@/bindings/FieldKind';
+import type { ObjectRef } from '@/bindings/ObjectRef';
 import type { Operation } from '@/bindings/Operation';
 import type { PageContent } from '@/bindings/PageContent';
 import type { PdfInfo } from '@/bindings/PdfInfo';
@@ -11,16 +12,31 @@ import type { Point } from '@/bindings/Point';
 import type { RedactMark } from '@/bindings/RedactMark';
 import type { SearchHit } from '@/bindings/SearchHit';
 import type { ShapeKind } from '@/bindings/ShapeKind';
+import type { TextAlign } from '@/bindings/TextAlign';
+import type { TextBlock } from '@/bindings/TextBlock';
 import type { Word } from '@/bindings/Word';
 import { asError, call } from './bridge';
 import { explain, note, stem } from './format';
+import { follow, things as thingsOf, union } from './objects';
+import type { Look } from './richtext';
 import { notify, report, settings, type Tab } from './store';
 import { forget } from './tiles';
 import type { Mode } from './tools';
 
 export type AddTool = 'text' | 'picture' | 'signature' | 'link' | ShapeKind;
 export type NoteTool = AnnotKind | 'select';
-export type Target = { page: number; type: 'run' | 'image' | 'annotation'; index: number };
+export type EditTool = 'text' | 'arrange' | 'lines';
+export type Target = { page: number; type: 'run' | 'annotation'; index: number };
+/** The paragraph being typed in, for the panel beside the page. */
+export interface TextControl {
+  block: TextBlock;
+  state: { look: Required<Look>; align: TextAlign; leading: number; dirty: boolean };
+  set(change: Look): void;
+  shape(change: { align?: TextAlign; leading?: number }): void;
+  apply(): Promise<boolean>;
+  cancel(): void;
+}
+export type Arrange = Omit<Extract<Operation, { op: 'change-objects' }>, 'op' | 'page' | 'items'>;
 export interface Selection {
   page: number;
   from: number;
@@ -104,7 +120,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   const mode = ref<Mode>(first),
     addTool = ref<AddTool>('text'),
     noteTool = ref<NoteTool>('highlight'),
-    formTool = ref<'fill' | FieldKind>('fill');
+    formTool = ref<'fill' | FieldKind>('fill'),
+    editTool = ref<EditTool>('text');
   const style = reactive({
     colour: '#1b4f8f',
     size: 12,
@@ -115,6 +132,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     text: '',
     mark: pale,
     substitute: true,
+    push: true,
+    ratio: true,
     fit: false,
     everywhere: false,
   });
@@ -125,6 +144,9 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     failure = ref<FfError | null>(null);
   const selection = ref<Selection | null>(null),
     picked = ref<Target | null>(null),
+    /** Things of the page itself that were chosen to arrange. */
+    things = ref<{ page: number; items: ObjectRef[] } | null>(null),
+    text = shallowRef<TextControl | null>(null),
     draft = ref<Draft | null>(null),
     marks = ref<RedactMark[]>([]),
     hits = ref<SearchHit[]>([]),
@@ -163,7 +185,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     Object.assign(tab.session, s);
     contents.clear();
     loading.clear();
-    selection.value = picked.value = draft.value = null;
+    selection.value = picked.value = draft.value = things.value = null;
     hits.value = [];
     hit.value = -1;
     if (pagesMoved) {
@@ -205,6 +227,22 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     } finally {
       busy.value = false;
     }
+  }
+  /** Changes the chosen things and keeps them chosen. */
+  async function arrange(change: Partial<Arrange>): Promise<boolean> {
+    const t = things.value;
+    if (!t) return false;
+    const from = union(t.items.map((i) => i.area)),
+      m = { from, ...change, to: change.to ?? from };
+    if (!(await edit({ op: 'change-objects', page: t.page, items: t.items, ...change }))) return false;
+    const c = await load(t.page),
+      items = c && mode.value === 'edit' && editTool.value === 'arrange' ? follow(t.items, thingsOf(c), m) : [];
+    if (items.length) things.value = { page: t.page, items };
+    return true;
+  }
+  async function removeThings(): Promise<boolean> {
+    const t = things.value;
+    return !!t && edit({ op: 'delete-objects', page: t.page, items: t.items });
   }
   async function step(which: 'undo' | 'redo'): Promise<void> {
     if (busy.value || !tab.session[which]) return;
@@ -291,7 +329,10 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     return s && c ? { page: s.page, text: textOf(c.words, s.from, s.to), areas: areasOf(c.words, s.from, s.to) } : null;
   });
   watch(mode, () => {
-    selection.value = picked.value = draft.value = failure.value = null;
+    selection.value = picked.value = draft.value = things.value = failure.value = null;
+  });
+  watch(editTool, () => {
+    picked.value = things.value = failure.value = null;
   });
   watch([addTool, noteTool, formTool], () => {
     draft.value = null;
@@ -302,7 +343,9 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     if (thin && style.mark === pale) style.mark = ink;
     else if (!thin && style.mark === ink) style.mark = pale;
   });
-  const pending = computed(() => tab.session.dirty || Object.keys(entries).length > 0 || !!pendingText.value);
+  // A paragraph that is only open for typing is not a change yet.
+  const typed = () => !!pendingText.value && (!text.value || text.value.state.dirty),
+    pending = computed(() => tab.session.dirty || Object.keys(entries).length > 0 || typed());
   const author = () => settings.author || 'Reviewer';
   return {
     tab,
@@ -312,6 +355,11 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     addTool,
     noteTool,
     formTool,
+    editTool,
+    things,
+    text,
+    arrange,
+    removeThings,
     style,
     contents,
     load,
@@ -345,4 +393,11 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   };
 }
 export type Editor = ReturnType<typeof createEditor>;
+/** Puts a copy a little below and beside the original. */
+export function duplicate(ed: Editor): Promise<boolean> {
+  const t = ed.things.value;
+  if (!t) return Promise.resolve(false);
+  const a = union(t.items.map((i) => i.area));
+  return ed.arrange({ copy: true, to: { ...a, x: a.x + 12, y: a.y + 12 } });
+}
 export const editorKey: InjectionKey<Editor> = Symbol('editor');

@@ -51,7 +51,7 @@ export function explain(e: FfError): { title: string; next: string } {
           }
         : {
             title: `${e.font || 'The font'} can’t show this text`,
-            next: 'Allow a substitute font, or use characters already in the document.',
+            next: 'Allow a similar font, or use characters already in the document.',
           };
     case 'unsupportedEdit':
       return { title: 'This part can’t be edited safely', next: `${capital(e.detail)}. Cover it or add new content instead.` };
@@ -145,6 +145,7 @@ const notes: Record<string, string> = {
   'skipped-existing': 'A file with this name already exists, so this one was skipped',
   'archive-validated': 'An independent check confirmed PDF/A-2b',
   'archive-unchecked': 'Not checked by an independent validator. Install veraPDF to confirm it',
+  'past-edge': 'Part of it is now past the edge of the page',
   'check-edges': 'Look closely at hair, glass and fine edges',
   'no-scanned-pages': 'Every page already contains text',
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
@@ -155,6 +156,7 @@ export function note(w: Warning): string {
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
+  if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
   if (w.code === 'recognised') return capital(w.detail);
   return notes[w.code] ?? capital(w.detail);

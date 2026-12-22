@@ -51,5 +51,5 @@ if (platform === 'linux' && heif) bundle.linux = { deb: { depends: ['libheif1 (>
 const config = join(shell, 'binaries/bundle.json');
 writeFileSync(config, JSON.stringify({ bundle }));
 
-const wanted = process.argv[2] ?? { linux: 'deb', darwin: 'app,dmg', win32: 'nsis' }[platform];
+const wanted = process.argv[2] ?? { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[platform];
 run('pnpm', ['tauri', 'build', '--config', config, '--bundles', wanted], app);

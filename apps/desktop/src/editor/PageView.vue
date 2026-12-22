@@ -5,8 +5,12 @@ import type { Area } from '@/bindings/Area';
 import type { FormField } from '@/bindings/FormField';
 import type { Point } from '@/bindings/Point';
 import type { TextRun } from '@/bindings/TextRun';
+import type { TextBlock } from '@/bindings/TextBlock';
 import AreaBox from '@/components/AreaBox.vue';
 import TileSurface from '@/components/TileSurface.vue';
+import ArrangeLayer from './ArrangeLayer.vue';
+import TextEditor from './TextEditor.vue';
+import { notify } from '@/lib/store';
 import { areasOf, editorKey, NOTE_LINE, NOTE_TEXT, wordAt } from '@/lib/editor';
 const props = defineProps<{ page: number; zoom: number; root: HTMLElement | null }>();
 const ed = inject(editorKey)!;
@@ -71,6 +75,7 @@ function down(e: PointerEvent) {
     }),
     p0 = spot(e);
   ed.picked.value = null;
+  if (paragraph.value) void ed.pendingText.value?.();
   if (g === 'none') return;
   if (g === 'point') {
     ed.draft.value = {
@@ -163,7 +168,32 @@ function down(e: PointerEvent) {
 const line = (pts: Point[], breaks: number[] = []) =>
   pts.map((p, i) => `${i === 0 || breaks.includes(i) ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('');
 
-// Original text
+// Paragraphs of the document
+const paragraph = ref<TextBlock | null>(null);
+async function open(b: TextBlock) {
+  const wanted = b.index;
+  if (ed.pendingText.value) {
+    if (!(await ed.pendingText.value())) return;
+    // The change may have moved or renumbered what follows.
+    const same = (await ed.load(props.page))?.blocks.find((x) => x.text === b.text && Math.abs(x.index - wanted) < 2);
+    if (!same) return;
+    b = same;
+  }
+  ed.editTool.value = 'text';
+  await nextTick();
+  ed.failure.value = null;
+  ed.picked.value = null;
+  if (b.blocked) notify('This text can’t be rewritten', `${b.blocked}. It can still be moved or deleted under Arrange.`, 'error');
+  else paragraph.value = b;
+}
+watch(
+  () => ed.tab.session.version,
+  () => {
+    paragraph.value = null;
+  },
+);
+
+// Single lines
 const typing = ref<{ run: TextRun; text: string } | null>(null),
   box = ref<HTMLInputElement[]>([]);
 async function write(run: TextRun) {
@@ -211,7 +241,8 @@ onUnmounted(() => {
   ed.pendingText.value = null;
   if (ed.open.value) void commit();
 });
-watch(mode, async () => {
+watch([mode, ed.editTool], async () => {
+  if (paragraph.value && !(await ed.pendingText.value?.())) paragraph.value = null;
   if (await commit()) return;
   typing.value = null;
 });
@@ -242,23 +273,38 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
         :style="[at(a), mode === 'annotate' ? { '--mark': `${ed.style.mark}80` } : {}]"
       />
       <template v-if="mode === 'edit' && content">
-        <button
-          v-for="im in content.images"
-          :key="`i${im.index}`"
-          type="button"
-          class="spot image"
-          :class="{
-            on: ed.picked.value?.type === 'image' && ed.picked.value.index === im.index && ed.picked.value.page === page,
-          }"
-          :style="at(im.area)"
-          :aria-label="`Picture ${im.index + 1}`"
-          @click="
-            ed.picked.value = { page, type: 'image', index: im.index };
-            commit();
-          "
+        <ArrangeLayer
+          v-if="ed.editTool.value === 'arrange'"
+          :page="page"
+          :zoom="zoom"
+          :width="size.width"
+          :height="size.height"
+          @write="open(content.blocks.find((b) => b.index === $event)!)"
         />
+        <template v-else-if="ed.editTool.value === 'text'">
+          <button
+            v-for="b in content.blocks"
+            :key="`b${b.index}`"
+            type="button"
+            class="spot run"
+            :class="{ blocked: b.blocked }"
+            :style="at(b.area)"
+            :title="b.blocked && `This text can’t be rewritten: ${b.blocked}`"
+            :aria-label="`Edit paragraph: ${b.text}`"
+            @click="open(b)"
+          />
+          <TextEditor
+            v-if="paragraph"
+            :key="paragraph.index"
+            :page="page"
+            :block="paragraph"
+            :zoom="zoom"
+            :max="size.width"
+            @close="paragraph = null"
+          />
+        </template>
         <button
-          v-for="r in content.runs.filter((x) => !x.hidden && x.text.trim())"
+          v-for="r in ed.editTool.value === 'lines' ? content.runs.filter((x) => !x.hidden && x.text.trim()) : []"
           :key="`r${r.index}`"
           type="button"
           class="spot run"
@@ -490,16 +536,8 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
   box-shadow: 0 0 0 1px rgb(150 110 40 / 0.35);
 }
 .run.on,
-.image.on,
 .remark.on {
   box-shadow: 0 0 0 2px #1a7fd4;
-}
-.image {
-  box-shadow: 0 0 0 1px rgb(17 100 73 / 0.35);
-}
-.image:hover {
-  box-shadow: 0 0 0 2px #116449;
-  background: rgb(17 100 73 / 0.08);
 }
 .remark:hover {
   box-shadow: 0 0 0 2px rgb(26 127 212 / 0.6);

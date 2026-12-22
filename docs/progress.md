@@ -30,7 +30,7 @@ Screenshots are in [screenshots](screenshots).
 | Speed and memory | `node scripts/measure.mjs` |
 | Licences | `node scripts/notices.mjs --check` |
 
-Result on Linux, 22 December 2026: no warnings, 174 engine tests, 33 interface tests and all 8 complete workflows passed. Speed and memory are in [performance.md](performance.md); Home uses 211 MiB, 11 MiB above the target.
+Result on Linux, 22 December 2026: no warnings, 197 engine tests, 39 interface tests and all 9 complete workflows passed. Speed and memory are in [performance.md](performance.md); Home uses 211 MiB, 11 MiB above the target.
 
 ## Review
 

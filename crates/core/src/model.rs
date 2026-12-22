@@ -72,6 +72,54 @@ pub struct TextRun {
     pub hidden: bool,
 }
 
+/// A paragraph, heading or single line that is edited as a whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TextBlock {
+    pub index: usize,
+    pub text: String,
+    pub area: Area,
+    pub lines: usize,
+    pub align: crate::ops::TextAlign,
+    /// Distance between baselines, in points.
+    pub leading: f32,
+    /// First-line indent, in points. Negative for a hanging indent.
+    pub indent: f32,
+    /// Degrees, clockwise as displayed.
+    pub angle: f32,
+    /// Consecutive parts that look the same, covering the whole text.
+    pub spans: Vec<TextSpan>,
+    /// Empty when the block can be rewritten; otherwise the reason it cannot.
+    pub blocked: String,
+}
+/// Offsets count UTF-16 units, as the interface does.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TextSpan {
+    pub from: usize,
+    pub to: usize,
+    pub font: String,
+    pub size: f32,
+    /// `#rrggbb`, or empty when the colour has no exact screen value.
+    pub colour: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShapeObject {
+    pub index: usize,
+    pub area: Area,
+    pub fill: Option<String>,
+    pub stroke: Option<String>,
+    pub width: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -125,6 +173,8 @@ pub struct FormField {
 #[ts(export)]
 pub struct PageContent {
     pub runs: Vec<TextRun>,
+    pub blocks: Vec<TextBlock>,
+    pub shapes: Vec<ShapeObject>,
     pub words: Vec<Word>,
     pub images: Vec<ImageObject>,
     pub annotations: Vec<AnnotationInfo>,

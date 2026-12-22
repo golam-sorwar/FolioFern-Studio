@@ -13,9 +13,11 @@ import type { FormDataFormat } from "./FormDataFormat";
 import type { ImageFormat } from "./ImageFormat";
 import type { MetadataPolicy } from "./MetadataPolicy";
 import type { NumberStyle } from "./NumberStyle";
+import type { ObjectRef } from "./ObjectRef";
 import type { ObscureMode } from "./ObscureMode";
 import type { OcrFormat } from "./OcrFormat";
 import type { OcrMode } from "./OcrMode";
+import type { Order } from "./Order";
 import type { OrientMode } from "./OrientMode";
 import type { OutlineItem } from "./OutlineItem";
 import type { PageFit } from "./PageFit";
@@ -28,6 +30,8 @@ import type { ScanLook } from "./ScanLook";
 import type { Secret } from "./Secret";
 import type { ShapeKind } from "./ShapeKind";
 import type { SplitBy } from "./SplitBy";
+import type { TextAlign } from "./TextAlign";
+import type { TextStyle } from "./TextStyle";
 
 export type Operation = { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "resize", width?: number, height?: number, percent?: number, 
 /**
@@ -65,7 +69,35 @@ allowSubstitute?: boolean,
 /**
  * Horizontally condense a longer replacement to the original width.
  */
-fitWidth?: boolean, } | { "op": "find-replace", find: string, replace: string, pages?: string, matchCase?: boolean, wholeWord?: boolean, allowSubstitute?: boolean, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
+fitWidth?: boolean, } | { "op": "edit-text", page: number, block: number, old: string, text: string, styles?: Array<TextStyle>, align?: TextAlign, 
+/**
+ * Distance between baselines in points.
+ */
+leading?: number, 
+/**
+ * A new left edge, top and width for the paragraph.
+ */
+area?: Area, 
+/**
+ * Use a similar font when neither the document nor the computer has the right one.
+ */
+allowSubstitute?: boolean, 
+/**
+ * Move what follows in the same column when the paragraph grows.
+ */
+push?: boolean, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
+/**
+ * New box for everything together, before turning.
+ */
+to?: Area, 
+/**
+ * Degrees clockwise around the middle.
+ */
+angle?: number, flipH?: boolean, flipV?: boolean, opacity?: number, fill?: string, stroke?: string, width?: number, order?: Order, 
+/**
+ * Keep the originals and change a copy.
+ */
+copy?: boolean, } | { "op": "delete-objects", page: number, items: Array<ObjectRef>, } | { "op": "find-replace", find: string, replace: string, pages?: string, matchCase?: boolean, wholeWord?: boolean, allowSubstitute?: boolean, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
 /**
  * Indexes where the pen was lifted, for drawings such as signatures.
  */

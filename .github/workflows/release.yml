@@ -1,0 +1,74 @@
+# Builds installers for every system, installs each one and tries it. A version tag also publishes them.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: 1.97.0
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x64 }
+          - { os: macos-15, name: macos-apple-silicon }
+          - { os: macos-15-intel, name: macos-intel }
+          - { os: windows-2022, name: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The tag matches the version of the application
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./apps/desktop/package.json').version")"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm xvfb
+      - if: runner.os == 'macOS'
+        run: brew install nasm
+      - if: runner.os == 'Windows'
+        run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+      - run: rustup toolchain install 1.97.0 --profile minimal
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: node scripts/package.mjs
+        env:
+          # A local signature without an identity, which Apple silicon needs to run a program at all.
+          APPLE_SIGNING_IDENTITY: '-'
+      - run: node scripts/collect.mjs ${{ matrix.name }}
+      - name: Install it and try it
+        run: node scripts/try-package.mjs ${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tried-${{ matrix.name }}
+          path: tried/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.name }}
+          path: installers/
+          if-no-files-found: error
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: installer-*, path: all, merge-multiple: true }
+      - run: cd all && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "FolioFern Studio ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md all/*
+        env:
+          GH_TOKEN: ${{ github.token }}

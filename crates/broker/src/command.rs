@@ -91,6 +91,7 @@ pub enum Command {
     FindPage {
         session: String,
     },
+    Fonts,
     Compare {
         left: String,
         right: String,

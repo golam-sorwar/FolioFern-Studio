@@ -86,6 +86,38 @@ choice!(AnnotKind {
     FreeText,
     Ink
 });
+choice!(TextAlign {
+    Left,
+    Centre,
+    Right,
+    Justify
+});
+choice!(ObjectKind { Text, Picture, Shape });
+choice!(Order { Front, Back });
+/// A change of look for part of a text. Offsets count UTF-16 units of the new text.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, optional_fields)]
+pub struct TextStyle {
+    pub from: usize,
+    pub to: usize,
+    pub font: Option<String>,
+    pub size: Option<f32>,
+    pub colour: Option<String>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    pub strike: Option<bool>,
+}
+/// Something on a page. The area is where it was when it was chosen, which guards against stale choices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ObjectRef {
+    pub kind: ObjectKind,
+    pub index: usize,
+    pub area: Area,
+}
 choice!(FieldKind {
     Text,
     Multiline,
@@ -626,6 +658,59 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         fit_width: bool,
+    },
+    /// Rewrites a whole paragraph and lays it out again. Lines that need no change are left untouched.
+    EditText {
+        page: usize,
+        block: usize,
+        old: String,
+        text: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        styles: Vec<TextStyle>,
+        align: Option<TextAlign>,
+        /// Distance between baselines in points.
+        leading: Option<f32>,
+        /// A new left edge, top and width for the paragraph.
+        area: Option<Area>,
+        /// Use a similar font when neither the document nor the computer has the right one.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        allow_substitute: bool,
+        /// Move what follows in the same column when the paragraph grows.
+        #[serde(default = "yes")]
+        #[ts(as = "Option<_>")]
+        push: bool,
+    },
+    /// Moves, resizes, turns or restyles things on a page, together.
+    ChangeObjects {
+        page: usize,
+        items: Vec<ObjectRef>,
+        /// New box for everything together, before turning.
+        to: Option<Area>,
+        /// Degrees clockwise around the middle.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        angle: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        flip_h: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        flip_v: bool,
+        opacity: Option<f32>,
+        fill: Option<String>,
+        stroke: Option<String>,
+        width: Option<f32>,
+        order: Option<Order>,
+        /// Keep the originals and change a copy.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        copy: bool,
+    },
+    DeleteObjects {
+        page: usize,
+        items: Vec<ObjectRef>,
     },
     FindReplace {
         find: String,

@@ -25,7 +25,7 @@ Open it and choose **Scan**, then **Straighten the page**. Drag the corners if n
 | Mode | Use it to |
 | --- | --- |
 | Read | Search, select and copy. **Two pages** and **Full screen** are at the bottom right |
-| Edit original | Click existing text or a picture to change it |
+| Edit original | Change what is already on the page. See below |
 | Add | Place new text, shapes, pictures or a drawn signature |
 | Comment | Highlight, underline or write notes |
 | Form | Fill in fields or add new ones |
@@ -35,6 +35,18 @@ Open it and choose **Scan**, then **Straighten the page**. Drag the corners if n
 A line that can't be changed safely says why. If the font lacks a letter, you can allow a similar font.
 
 **Covering is not removing.** A black box or a highlight leaves the text in the file. Only Redact removes it. Redacted documents become pictures, so they can't be searched afterwards.
+
+### Change what is already on the page
+
+| Choose | To |
+| --- | --- |
+| **Text** | Rewrite a paragraph. The text wraps again, keeps its fonts, and what follows makes room. Select words to change font, size, colour or style. Drag the handle on the right to change the width |
+| **Arrange** | Move, resize, turn, flip, copy, recolour, stack or delete text, pictures and shapes. Hold Shift or drag a box to choose several. Double-click text to rewrite it |
+| **Lines** | Change one line exactly where it stands, for forms and labels |
+
+- **Ctrl+Enter** (⌘ Return) applies a paragraph and **Escape** leaves it unchanged. Arrow keys move a chosen item by one point, or ten with Shift.
+- When a letter is in neither the document nor your computer in the right font, a similar one is used and you are told which. Turn off **Allow a similar font** to be stopped instead.
+- Text in a scan is a picture. Recognise it first, or cover it and add new text.
 
 ## Fill many forms from a spreadsheet
 

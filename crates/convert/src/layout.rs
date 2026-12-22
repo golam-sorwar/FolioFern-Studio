@@ -123,7 +123,7 @@ pub fn pages(bytes: &[u8]) -> Result<Vec<PageLayout>> {
                 width: w as f32,
                 height: h as f32,
                 scanned: hidden && !c.pictures.is_empty(),
-                vector: c.vector_paths > 40,
+                vector: c.shapes.len() > 40,
                 blocks: blocks(segs),
             })
         })

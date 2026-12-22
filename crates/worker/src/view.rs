@@ -488,6 +488,7 @@ impl Viewer {
                 Some(Open::Image(d)) => just(Answer::Corners(ff_imaging::scan::find(d.full()?).map(|c| c.to_vec()))),
                 _ => Err(FfError::invalid("this is not an image")),
             },
+            Ask::Fonts => just(Answer::Names(ff_pdf::font::families())),
             Ask::Compare { left, right } => {
                 let plain = |i: &Input| -> Result<Vec<u8>> { pipeline::open_pdf(i)?.save() };
                 just(Answer::Differences(ff_pdf::compare::compare(

@@ -21,15 +21,24 @@ cd apps/desktop && pnpm install && cd ../..
 | --- | --- | --- |
 | Run the application | `scripts/dev.sh` | `scripts\dev.cmd` |
 | Run every test | `scripts/test.sh` | `scripts\test.cmd` |
+| Try many random edits on a PDF | `cargo run -p ff-pdf --example stress file.pdf 1 100` | the same |
 | Build an installer | `node scripts/package.mjs` | `node scripts/package.mjs` |
 
 `node tests/ui/run.mjs` drives complete workflows in Chromium against the real engine. It needs `apps/desktop/dist`, so run `pnpm build` first.
 
 ## Rules
 
-1. Never commit personal files, keys or certificates. Fixtures come from `tests/fixtures/make.py` or are made inside a test.
+1. Never commit personal files, keys or certificates. Fixtures come from `tests/fixtures/make.py`, are made inside a test, or are the synthetic pages in `crates/pdf/tests/made`.
 2. Never weaken a safety rule to make a test pass. The rules are in `docs/specification-notes.md`.
 3. Nothing may add the name of the application, its author or the computer's user to a person's files.
 4. New operations go in `crates/core/src/ops.rs` first. The page, batches, recipes and command line then share them.
 5. Say what a result lost. Add a warning code in the engine and plain words in `apps/desktop/src/lib/format.ts`.
 6. Before sending a change: `cargo fmt`, `cargo check-all`, `pnpm format`, `pnpm build` and the tests. After a dependency change also run `node scripts/notices.mjs`.
+
+## Publish a version
+
+1. Update the version in `apps/desktop/package.json` and `Cargo.toml`, `CHANGELOG.md` and `docs/release-notes.md`.
+2. Run the **release** workflow by hand on GitHub. It builds, installs and tries every installer without publishing.
+3. Push a tag such as `v0.2.0`. The same workflow then publishes the installers with their checksums.
+
+Signing is not set up. It needs the owner's own certificates, which must never be stored in this repository.

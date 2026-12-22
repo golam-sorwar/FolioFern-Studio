@@ -132,6 +132,8 @@ pub fn page_content(doc: &Doc, i: usize) -> Result<PageContent> {
     let (g, c) = (doc.geo(id)?, walk::walk(doc, id)?);
     Ok(PageContent {
         runs: walk::runs(&c, &g),
+        blocks: crate::block::describe(&c, &g),
+        shapes: crate::block::shapes(&c, &g),
         words: vec![],
         images: walk::pictures(doc, &c, &g),
         annotations: crate::annot::list(doc, i)?,

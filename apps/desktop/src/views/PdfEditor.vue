@@ -8,7 +8,7 @@ import PageView from '@/editor/PageView.vue';
 import PagesGrid from '@/editor/PagesGrid.vue';
 import PdfInspector from '@/editor/PdfInspector.vue';
 import PresentView from '@/editor/PresentView.vue';
-import { createEditor, editorKey } from '@/lib/editor';
+import { createEditor, duplicate, editorKey } from '@/lib/editor';
 import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { pageList, printPages } from '@/lib/print';
@@ -284,7 +284,11 @@ async function save() {
 }
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
-    ed.draft.value = ed.selection.value = ed.picked.value = null;
+    ed.draft.value = ed.selection.value = ed.picked.value = ed.things.value = null;
+  }
+  if (ed.things.value && !typing(e.target) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    void duplicate(ed);
   }
   // The page grid scrolls by itself.
   if (ed.mode.value === 'pages') return;
@@ -303,7 +307,7 @@ function remove() {
   else {
     const p = ed.picked.value;
     if (p?.type === 'annotation') void ed.edit({ op: 'delete-annotation', page: p.page, index: p.index });
-    else if (p?.type === 'image' && ed.mode.value === 'edit') void ed.edit({ op: 'delete-image', page: p.page, object: p.index });
+    else if (ed.things.value && ed.mode.value === 'edit') void ed.removeThings();
   }
 }
 useShortcuts({

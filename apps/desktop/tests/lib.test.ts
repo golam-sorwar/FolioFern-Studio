@@ -3,7 +3,9 @@ import { asError, unpack } from '@/lib/bridge';
 import { describe as say } from '@/lib/describe';
 import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
 import { byteLimit, bytes, change, explain, stem, toPt } from '@/lib/format';
+import { follow, inside, union } from '@/lib/objects';
 import { pageList } from '@/lib/print';
+import { behind, changes, joined, restyle, screenFont, split } from '@/lib/richtext';
 import { clamp, cropped, flat, fresh, inscribed, moved as turnedSheet, operations, simple, output, turned } from '@/lib/studio';
 import { findTools, problems, start, toolById, tools } from '@/lib/tools';
 
@@ -177,5 +179,60 @@ describe('photographed pages', () => {
   });
   it('refuses crossed corners', () => {
     expect(simple([q[0]!, q[2]!, q[1]!, q[3]!])).toBe(false);
+  });
+});
+
+describe('text with looks', () => {
+  const span = (from: number, to: number, bold = false) => ({
+    from,
+    to,
+    font: 'Serif',
+    size: 12,
+    colour: '#000000',
+    bold,
+    italic: false,
+    underline: false,
+    strike: false,
+  });
+  const spans = [span(0, 6), span(6, 10, true), span(10, 14)],
+    text = 'Hello bold end';
+  it('changes only the chosen part', () => {
+    const p = restyle(split(text, spans), 8, 12, { italic: true }, spans);
+    expect(joined(p)).toBe(text);
+    expect(changes(p)).toEqual([
+      { from: 8, to: 10, italic: true },
+      { from: 10, to: 12, italic: true },
+    ]);
+  });
+  it('sees going back as no change', () => {
+    const p = restyle(restyle(split(text, spans), 0, 14, { bold: true }, spans), 0, 14, { bold: false }, spans);
+    expect(changes(p)).toEqual([{ from: 6, to: 10, bold: false }]);
+    expect(changes(restyle(p, 6, 10, { bold: true }, spans))).toEqual([]);
+  });
+  it('counts characters the way the engine does', () => {
+    const s = [span(0, 4)];
+    expect(changes(restyle(split('a😀b', s), 3, 4, { size: 20 }, s))).toEqual([{ from: 3, to: 4, size: 20 }]);
+  });
+  it('keeps text readable while typing', () => {
+    expect(behind('#ffffff')).not.toBe('#ffffff');
+    expect(behind('#102030')).toBe('#ffffff');
+    expect(screenFont('ABCDEF+TimesNewRomanPS-BoldMT')).toContain('serif');
+  });
+});
+
+describe('things on a page', () => {
+  const box = (x: number, y: number, w = 10, h = 10) => ({ x, y, w, h }),
+    ref = (index: number, a: ReturnType<typeof box>) => ({ kind: 'shape' as const, index, area: a });
+  it('follows them through a change', () => {
+    const before = [ref(0, box(0, 0)), ref(1, box(20, 0))],
+      from = union(before.map((b) => b.area));
+    // A quarter turn puts the left one on top.
+    const now = [ref(4, box(10, 10)), ref(5, box(10, -10)), ref(6, box(90, 90))];
+    expect(follow(before, now, { from, to: from, angle: 90 }).map((f) => f.index)).toEqual([5, 4]);
+    expect(follow(before, [ref(9, box(0, 0)), ref(10, box(0, 0))], { from, to: from }).map((f) => f.index)).toEqual([10]);
+  });
+  it('knows what lies inside a dragged box', () => {
+    expect(inside(box(1, 1), box(0, 0, 20, 20))).toBe(true);
+    expect(inside(box(15, 1), box(0, 0, 20, 20))).toBe(false);
   });
 });

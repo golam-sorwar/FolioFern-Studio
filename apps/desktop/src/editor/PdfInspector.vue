@@ -16,36 +16,20 @@ import { editorKey, moved, ranges, type AddTool, type NoteTool } from '@/lib/edi
 import { bytes, explain, fromPt, plural, stem } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { openTool, report, settings } from '@/lib/store';
+import EditPanel from './EditPanel.vue';
 import SignaturePad from './SignaturePad.vue';
 const ed = inject(editorKey)!,
   { mode, style, info } = ed;
 const target = computed(() => {
-  const p = ed.picked.value,
-    c = p && ed.contents.get(p.page);
-  if (!p || !c) return null;
-  return p.type === 'run'
-    ? { type: 'run' as const, page: p.page, run: c.runs.find((r) => r.index === p.index) }
-    : p.type === 'image'
-      ? { type: 'image' as const, page: p.page, image: c.images.find((r) => r.index === p.index) }
-      : { type: 'annotation' as const, page: p.page, note: c.annotations.find((r) => r.index === p.index) };
+  const p = ed.picked.value;
+  return p?.type === 'annotation'
+    ? { page: p.page, note: ed.contents.get(p.page)?.annotations.find((r) => r.index === p.index) }
+    : null;
 });
 async function picture(): Promise<string | null> {
   const f = (await call('pickFiles', { many: false, kinds: ['image'] }))[0];
   return f?.handle ?? null;
 }
-
-// Edit original
-async function replacePicture() {
-  const t = target.value;
-  if (t?.type !== 'image' || !t.image) return;
-  const h = await picture();
-  if (h)
-    await ed.edit({ op: 'replace-image', page: t.page, object: t.image.index, input: 1, everyOccurrence: style.everywhere }, [h]);
-}
-const removePicture = () => {
-  const t = target.value;
-  if (t?.type === 'image' && t.image) void ed.edit({ op: 'delete-image', page: t.page, object: t.image.index });
-};
 
 // Add content
 const adds: { id: AddTool; label: string; icon: IconName }[] = [
@@ -182,16 +166,15 @@ async function annotate() {
 }
 const reply = ref('');
 watch(target, (t) => {
-  reply.value = t?.type === 'annotation' ? (t.note?.contents ?? '') : '';
+  reply.value = t?.note?.contents ?? '';
 });
 const editNote = () => {
   const t = target.value;
-  if (t?.type === 'annotation' && t.note)
-    void ed.edit({ op: 'edit-annotation', page: t.page, index: t.note.index, contents: reply.value });
+  if (t?.note) void ed.edit({ op: 'edit-annotation', page: t.page, index: t.note.index, contents: reply.value });
 };
 const removeNote = () => {
   const t = target.value;
-  if (t?.type === 'annotation' && t.note) void ed.edit({ op: 'delete-annotation', page: t.page, index: t.note.index });
+  if (t?.note) void ed.edit({ op: 'delete-annotation', page: t.page, index: t.note.index });
 };
 
 // Forms
@@ -386,50 +369,7 @@ const openWith = async (tool: string) => {
       </div>
     </template>
 
-    <template v-else-if="mode === 'edit'">
-      <h2>Edit original</h2>
-      <p v-if="!target" class="muted">
-        Click outlined text to rewrite it, or a picture to replace it. Changes are made to the document itself, not drawn on top.
-      </p>
-      <template v-if="target?.type === 'run' && target.run">
-        <dl>
-          <dt>Font</dt>
-          <dd>{{ target.run.font }}</dd>
-          <dt>Size</dt>
-          <dd class="num">{{ Math.round(target.run.size * 10) / 10 }} pt</dd>
-        </dl>
-        <div v-if="target.run.blocked && !style.substitute" class="note warn">
-          <AppIcon name="warning" :size="18" /><span
-            >This text can’t use its own font ({{ target.run.blocked }}). Allow a similar font to change it.</span
-          >
-        </div>
-        <p v-else class="muted">Press Enter to apply or Escape to cancel.</p>
-      </template>
-      <ToggleSwitch
-        v-if="target?.type !== 'image'"
-        v-model="style.substitute"
-        label="Allow a similar font"
-        hint="Used only for characters the original font lacks"
-      />
-      <ToggleSwitch
-        v-if="target?.type !== 'image'"
-        v-model="style.fit"
-        label="Keep the line width"
-        hint="Tightens longer text slightly"
-      />
-      <template v-if="target?.type === 'image' && target.image">
-        <dl>
-          <dt>Pixels</dt>
-          <dd class="num">{{ target.image.width }} × {{ target.image.height }}</dd>
-        </dl>
-        <ToggleSwitch v-if="target.image.shared" v-model="style.everywhere" label="Replace everywhere it appears" />
-        <button type="button" class="btn primary" :disabled="ed.busy.value" @click="replacePicture">Replace picture…</button
-        ><button type="button" class="btn" :disabled="ed.busy.value" @click="removePicture">
-          <AppIcon name="trash" :size="16" />Delete picture
-        </button>
-      </template>
-      <button type="button" class="link start" @click="openWith('find-replace')">Find and replace throughout</button>
-    </template>
+    <EditPanel v-else-if="mode === 'edit'" @find="openWith('find-replace')" />
 
     <template v-else-if="mode === 'add'">
       <h2>Add content</h2>
@@ -522,7 +462,7 @@ const openWith = async (tool: string) => {
           <AppIcon :name="t.icon" />{{ t.label }}
         </button>
       </div>
-      <template v-if="target?.type === 'annotation' && target.note"
+      <template v-if="target?.note"
         ><dl>
           <dt>Type</dt>
           <dd>{{ target.note.kind }}</dd>

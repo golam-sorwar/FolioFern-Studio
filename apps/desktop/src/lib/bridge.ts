@@ -35,6 +35,7 @@ interface Results {
   page: PageContent;
   search: SearchHit[];
   findPage: Point[] | null;
+  fonts: string[];
   compare: PageDifference[];
   check: DocumentCheck;
   zipDrafts: null;
