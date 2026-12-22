@@ -561,8 +561,11 @@ fn certification_tells_allowed_changes_from_others() {
     );
     assert!(seen(&b, 0, &area(40.0, 100.0, 200.0, 60.0)).2.contains("Ada Example"));
     std::fs::write(t.path().join("s.pdf"), &b).unwrap();
-    let said = String::from_utf8(run(t.path(), "pdfsig", &["-nocert", "s.pdf"])).unwrap();
-    assert!(said.contains("Signature is Valid"), "{said}");
+    // The Poppler package for Windows comes without this program. Linux and macOS check the same file.
+    if !cfg!(windows) {
+        let said = String::from_utf8(run(t.path(), "pdfsig", &["-nocert", "s.pdf"])).unwrap();
+        assert!(said.contains("Signature is Valid"), "{said}");
+    }
 
     let find = |d: &lopdf::Document, n: &str| {
         d.objects

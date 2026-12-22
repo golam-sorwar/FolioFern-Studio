@@ -282,8 +282,14 @@ fn languages_are_listed_and_missing_ones_are_named() {
         t.path(),
         &["recognise", "chart.png", "-l", "eng,cym", "--to", "text", "-o", "out"],
     );
-    assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("ocr-cym"));
+    // Some computers have every language, and then none can be missing.
+    let welsh = json(&run(t.path(), &["languages", "--search", "welsh", "--json"]));
+    if welsh["languages"]["installed"].as_array().unwrap().is_empty() {
+        assert_eq!(o.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&o.stderr).contains("ocr-cym"));
+    } else {
+        assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    }
     let o = run(t.path(), &["recognise", "chart.png", "-l", "../eng", "-o", "out"]);
     assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
 }

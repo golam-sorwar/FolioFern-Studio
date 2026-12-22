@@ -285,15 +285,15 @@ fn replacing_tells_what_happens_to_every_match() {
     assert_eq!(r.list[3].outcome, Outcome::LeftOut);
     // A list made for another state of the document is refused.
     assert!(edit::find_replace(&mut page(text), &[0], &q(&[], Some(3))).is_err());
-    // Characters the font cannot show are reported and nothing is replaced behind anyone's back.
+    // Macs have a Helvetica with Greek letters, but none has Bangla. Characters the font cannot show are reported and nothing is replaced behind anyone's back.
     let mut d = page(text);
     let before = seen(&mut d);
-    let greek = edit::Replace {
+    let bangla = edit::Replace {
         find: "fern",
-        new: "φτέρη",
+        new: "ফার্ন",
         ..Default::default()
     };
-    let r = edit::find_replace(&mut d, &[0], &greek).unwrap();
+    let r = edit::find_replace(&mut d, &[0], &bangla).unwrap();
     assert_eq!((r.done, r.skipped), (0, 4));
     assert!(
         r.list

@@ -574,8 +574,11 @@ fn languages_are_added_used_and_removed() {
     let read = |id: &str, profile: &str| {
         a.call(json!({"do":"recognise","handle":f["handle"],"page":0,"languages":[id],"profile":profile}))
     };
+    // Some computers have every language, and then none can be missing.
+    let here = |id: &str| l["installed"].as_array().unwrap().iter().any(|m| m["id"] == id);
     match read("cym", "any") {
-        Err(FfError::PackMissing { pack }) => assert_eq!(pack, "ocr-cym"),
+        Err(FfError::PackMissing { pack }) => assert!(pack == "ocr-cym" && !here("cym")),
+        Ok(_) => assert!(here("cym")),
         o => panic!("{o:?}"),
     }
     let model = std::path::PathBuf::from("/usr/share/tesseract-ocr/5/tessdata/eng.traineddata");
