@@ -41,12 +41,28 @@ Nothing to register, and no developer tools needed. Choose the file for your com
 | System | Download | Then |
 | --- | --- | --- |
 | Windows 10 or 11 | [Installer](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-windows-x64-setup.exe) | Open it. If a blue *Windows protected your PC* window appears, choose **More info**, then **Run anyway** |
-| Mac with Apple silicon (M1 or later) | [Disk image](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* and open it once. When macOS refuses, open **System Settings → Privacy & Security** and choose **Open Anyway** |
+| Mac with Apple silicon (M1 or later) | [Disk image](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* and open it once. When macOS refuses, open **System Settings → Privacy & Security** and choose **Open Anyway** ([steps](#opening-it-on-a-mac)) |
 | Mac with Intel | [Disk image](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-intel.dmg) | The same as above |
 | Ubuntu 24.04, Debian 13 or later | [.deb package](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
 | Other recent Linux | [AppImage](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
 
-**Why the warnings?** The installers are not signed, because a certificate costs money every year. You can check that a download is unchanged: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml).
+### Opening it on a Mac
+
+The first time, macOS says **"FolioFern Studio" Not Opened**. This does not mean that something was found. It means that the application is not registered with Apple, which costs a yearly fee.
+
+1. Choose **Done**, not *Move to Trash*.
+2. Open **System Settings → Privacy & Security** and scroll down to *Security*.
+3. Next to *"FolioFern Studio" was blocked*, choose **Open Anyway** and confirm. The button is there for about an hour after step 1.
+
+After that it opens normally. If the button is missing, run this in *Terminal* instead. It removes the mark that macOS puts on this one download:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/FolioFern Studio.app"
+```
+
+### About the warnings
+
+**Why the warnings?** The installers are not signed, because a certificate costs money every year. [How signing will work](docs/signing.md) is ready for when there is one. You can check that a download is unchanged: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml).
 
 The Windows file is about 310 MB because it carries Microsoft's WebView2, so it installs without internet. The others are 30 to 105 MB.
 
@@ -67,7 +83,7 @@ The Windows file is about 310 MB because it carries Microsoft's WebView2, so it 
 | What you see | What to do |
 | --- | --- |
 | *Windows protected your PC* | Choose **More info**, then **Run anyway** |
-| *Apple could not verify…* | Choose **Done**, then **System Settings → Privacy & Security → Open Anyway** |
+| *Apple could not verify…* | See [Opening it on a Mac](#opening-it-on-a-mac) |
 | The Mac application does not start | Check **Apple menu → About This Mac**. "Chip: Apple" needs the Apple silicon file, "Processor: Intel" the Intel one. macOS 12 or later is needed |
 | `apt` reports missing packages | The package needs Ubuntu 24.04, Debian 13 or later. Try the AppImage on another recent system |
 | The AppImage does nothing | Install FUSE (`sudo apt install libfuse2t64`), or start it with `--appimage-extract-and-run` |

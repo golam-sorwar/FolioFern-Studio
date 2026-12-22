@@ -17,7 +17,7 @@ Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Appl
 The installers are not signed, so your computer asks you to confirm once.
 
 - **Windows:** at *Windows protected your PC*, choose **More info**, then **Run anyway**.
-- **Mac:** open the application once and choose **Done**. Then choose **System Settings → Privacy & Security → Open Anyway**.
+- **Mac:** at *"FolioFern Studio" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. [Step by step](https://github.com/golam-sorwar/FolioFern-Studio#opening-it-on-a-mac)
 
 Something else? See the [install guide](https://github.com/golam-sorwar/FolioFern-Studio#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/SHA256SUMS.txt).
 

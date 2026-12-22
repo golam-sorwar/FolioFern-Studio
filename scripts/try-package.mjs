@@ -27,6 +27,11 @@ if (platform === 'linux') {
   run('cp', ['-R', join(at, 'FolioFern Studio.app'), '/Applications/']);
   run('hdiutil', ['detach', at]);
   run('codesign', ['--verify', '--deep', '--strict', '/Applications/FolioFern Studio.app']);
+  if (process.env.FF_NOTARISED) {
+    // The same question a Mac asks before it opens a download.
+    run('xcrun', ['stapler', 'validate', '/Applications/FolioFern Studio.app']);
+    run('spctl', ['--assess', '--type', 'execute', '--verbose', '/Applications/FolioFern Studio.app']);
+  }
   dir = '/Applications/FolioFern Studio.app/Contents/MacOS';
 } else {
   run(file('-setup.exe'), ['/S']);

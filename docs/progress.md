@@ -51,7 +51,7 @@ The engine and the interface were each reviewed for defects and security. The de
 ## Next steps, in order
 
 1. Repeat the T01 to T14 checks by hand on macOS and Windows, including screen readers and printing.
-2. Buy certificates and sign the installers, so the warnings at the first start disappear.
+2. Get certificates, so the warnings at the first start disappear. The macOS build is ready for them: [signing](signing.md).
 3. Close Windows network isolation for workers with an AppContainer.
 4. Choose a language model and licence for translation and summaries (C03).
 5. Work through the "Still missing" column in the coverage page.

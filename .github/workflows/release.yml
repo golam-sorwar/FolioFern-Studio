@@ -40,10 +40,28 @@ jobs:
       - run: rustup toolchain install 1.97.0 --profile minimal
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
-      - run: node scripts/package.mjs
+      - name: Build the installer
         env:
-          # A local signature without an identity, which Apple silicon needs to run a program at all.
-          APPLE_SIGNING_IDENTITY: '-'
+          CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          ACCOUNT: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          ACCOUNT_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
+          TEAM: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          if [ -n "$CERTIFICATE" ]; then
+            # With the owner's certificate, Apple checks the application and the warning disappears. See docs/signing.md.
+            for v in CERTIFICATE_PASSWORD ACCOUNT ACCOUNT_PASSWORD TEAM; do
+              [ -n "${!v}" ] || { echo "::error::The secrets for signing are incomplete. See docs/signing.md."; exit 1; }
+            done
+            export APPLE_CERTIFICATE="$CERTIFICATE" APPLE_CERTIFICATE_PASSWORD="$CERTIFICATE_PASSWORD"
+            export APPLE_ID="$ACCOUNT" APPLE_PASSWORD="$ACCOUNT_PASSWORD" APPLE_TEAM_ID="$TEAM"
+            echo "FF_NOTARISED=1" >> "$GITHUB_ENV"
+          else
+            # A local signature without an identity, which Apple silicon needs to run a program at all.
+            export APPLE_SIGNING_IDENTITY=-
+          fi
+          unset CERTIFICATE CERTIFICATE_PASSWORD ACCOUNT ACCOUNT_PASSWORD TEAM
+          node scripts/package.mjs
       - run: node scripts/collect.mjs ${{ matrix.name }}
       - name: Install it and try it
         run: node scripts/try-package.mjs ${{ matrix.name }}

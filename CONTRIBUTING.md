@@ -43,4 +43,4 @@ cd apps/desktop && pnpm install && cd ../..
 2. Run the **release** workflow by hand on GitHub. It builds, installs and tries every installer without publishing.
 3. Push a tag such as `v0.2.0`. The same workflow then publishes the installers with their checksums.
 
-Signing is not set up. It needs the owner's own certificates, which must never be stored in this repository.
+The installers are signed once the owner adds certificates. See [signing](docs/signing.md).

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds installers for this computer: `node scripts/package.mjs [bundle,…]`.
-// Signing and notarisation use the owner's own keys and are not part of this script.
+// On a Mac, Tauri signs and notarises when the owner's keys are in the environment. See docs/signing.md.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
