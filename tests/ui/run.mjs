@@ -607,7 +607,7 @@ const flows = {
     await answer(join(out, 'scans.pdf'));
     await page.getByRole('button', { name: 'Home', exact: true }).click();
     await page.getByRole('button', { name: 'Open files' }).click();
-    await view().getByText('Page 1 of 4').waitFor();
+    await view().getByText('Page 1 of 4').waitFor({ timeout: 30000 });
     await view().getByRole('button', { name: 'Two pages' }).click();
     await page.waitForTimeout(500);
     await shot('facing');
@@ -1001,16 +1001,17 @@ const flows = {
     assert.match(await list.innerText(), /hills\.jpg\s+hills\.jpg\s+Exists\s+valley\.png\s+valley\.jpg\s+mark\.png\s+Left out/);
     assert.deepEqual(readdirSync(out), ['hills.jpg'], 'nothing ran');
     await shot('foresee');
-    await page.getByRole('button', { name: 'Run now' }).click();
-    await page.getByText('2 files completed').waitFor({ timeout: 30000 });
+    // The message leaves after a few seconds, so listening starts before the click.
+    const ran = page.getByText('2 files completed').waitFor({ timeout: 30000 });
+    await Promise.all([ran, page.getByRole('button', { name: 'Run now' }).click()]);
     assert.equal(readdirSync(out).length, 3);
     assert.equal(readFileSync(join(out, 'hills.jpg'), 'utf8'), 'older', 'the older file is kept');
     await shot('foresee-done');
     await page.getByRole('button', { name: 'New batch' }).click();
     await view().getByRole('radio', { name: 'One ZIP file' }).click();
     await answer(join(out, 'all.zip'));
-    await page.getByRole('button', { name: /^Run on 3 files/ }).click();
-    await page.getByText('saved in all.zip').waitFor({ timeout: 30000 });
+    const packed = page.getByText('saved in all.zip').waitFor({ timeout: 30000 });
+    await Promise.all([packed, page.getByRole('button', { name: /^Run on 3 files/ }).click()]);
     assert.match(execFileSync('unzip', ['-Z1', join(out, 'all.zip')]).toString(), /hills\.jpg\nvalley\.jpg/);
 
     // A large folder with folders inside: rows appear while scrolling, and earlier results are left out.

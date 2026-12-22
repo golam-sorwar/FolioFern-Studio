@@ -60,7 +60,7 @@ There are no quotas. Nothing is counted, sold or unlocked, and every copy can do
 | One drawn page: 1,536 MB | safety measure | `crates/pdf/src/render.rs` `const PIXELS_MIB: u64 = 1536` | A4 at more than 2,000 DPI. Choose a lower resolution |
 | Redaction: 72 to 600 DPI | safety measure | `crates/pdf/src/redact.rs` `(72.0..=600.0).contains(&dpi)` | Every page becomes a picture and is read again |
 | Password: 127 bytes | format limit | `crates/pdf/src/protect.rs` `user.len() > 127` | AES-256 in PDF 2.0 |
-| Letters in a form field | format limit | `crates/pdf/src/forms.rs` `holds at most {max} characters` | Set by the author of the form |
+| Letters in a form field | format limit | `crates/pdf/src/forms.rs` `holds at most {n} characters` | Set by the author of the form |
 | Text size: 1 to 1,000 points | safety measure | `crates/pdf/src/draw.rs` `(1.0..=1000.0).contains(&size)` | Larger letters leave the page |
 | Matches of a search: 100,000 | safety measure | `crates/worker/src/view.rs` `const MOST_HITS: usize = 100_000` | They travel in one message. Search for a longer text |
 | A drawn part of a page: 4,096 pixels | display | `crates/worker/src/view.rs` `w > 4096 \|\| h > 4096` | The page is put together from parts, at any zoom |

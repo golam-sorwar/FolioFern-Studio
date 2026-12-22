@@ -482,6 +482,11 @@ fn lossy(doc: &Doc, p: &Picture, want: Look, text: Look) -> Result<Option<(Strea
     };
     let mut made = d.clone();
     made.set("Filter", name("DCTDecode"));
+    // Packing the finished JPEG tighter costs nothing, and leaves nothing for a second round.
+    let data = ff_imaging::jpeg::optimise(&data)
+        .ok()
+        .filter(|b| b.len() < data.len())
+        .unwrap_or(data);
     let mut made = Stream::new(made, data).with_compression(false);
     // Graphics and nearly flat scans often pack better without the ringing of a JPEG.
     if p.was.is_none() && !p.drawn {

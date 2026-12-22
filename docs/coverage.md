@@ -15,7 +15,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 ## The original 85 entries
 
 <!-- totals -->
-85 entries: 64 done, 20 partial, 1 not built.
+85 entries: 70 done, 14 partial, 1 not built.
 
 | No. | Entry | Requirement | Status | What works, and what is missing | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 14 | HTML to PDF | C02 | Partial | Saved pages only; no web address | html_is_defused |
 | 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
 | 16 | PDF to Word | C02 | Partial | Lists, tables, links, or every line where it was printed. Spacing differs | word_files_hold_real_lists_merged_cells_and_links |
-| 17 | PDF to PowerPoint | C02 | Partial | Editable text over a page picture | office_round_trip… |
+| 17 | PDF to PowerPoint | C02 | Partial | Text, shapes and pictures apart. Opened in LibreOffice only | slides_keep_pictures_shapes_and_text_apart |
 | 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns moved, cells to check named | tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
 | 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, confirmed by veraPDF | archive_copies_are_complete, sign_check_and_archive |
 | 20 | Rotate PDF | P04 | Done | – | page_operations… |
@@ -43,10 +43,10 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 22 | Watermark PDF | P08 | Done | Text and pictures | imposition_and_stamps, picture_watermarks_are_stored_once |
 | 23 | Crop PDF | P06 | Done | By margins or automatically | unusual_boxes_and_user_unit |
 | 24 | Edit PDF | E01–E03 | Partial | See A1 below and the limits page | edit_changes_one_page_of_a_shared_object |
-| 25 | PDF forms | S01 | Partial | Fill, build, export, bulk fill. Four field types can be created | forms_round_trip, form_data_and_copies |
+| 25 | PDF forms | S01 | Done | Fill, build every field type, sums and checks, tab order, export, bulk fill from Excel | every_kind_of_field_shows_in_two_readers_before_and_after_flattening, a_workbook_fills_one_form_per_row_and_problems_are_named, UI flows forms, build |
 | 26 | Unlock PDF | S03 | Done | Only with the password | protection_round_trip |
 | 27 | Protect PDF | S03 | Done | AES-256 | protection_round_trip |
-| 28 | Sign PDF | S02 | Partial | Drawn, imported and certificate signatures. No system keychain | signatures_hold_and_changes_show |
+| 28 | Sign PDF | S02 | Partial | Drawn, imported and certificate signatures; allowed changes, trust and time stamps from files. No system keychain | certification_tells_allowed_changes_from_others, trust_needs_a_chosen_certificate_and_evidence_in_the_file, UI flow trust |
 | 29 | Redact PDF | S04 | Done | Picture-based and verified | redaction_removes_every_copy, field_values_are_drawn… |
 | 30 | Compare PDF | P11 | Done | Side by side, overlay, tolerance, ignored areas, reports | small_shifts_are_no_difference…, the_comparison_report_keeps_letters, UI flow comparing |
 | 31 | AI summary | C03 | Partial | Quoted key sentences with pages; nothing is written by a model | key_sentences_are_quotes_with_pages |
@@ -69,7 +69,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 48 | PDF to HTML | C02 | Partial | Readable page, not a copy of the layout | every_pdf_tool_runs |
 | 49 | PDF to WebP | C02 | Done | – | every_pdf_tool_runs |
 | 50 | PDF to a target size | §8 | Done | Strict limit or an honest failure | compression_and_grey |
-| 51 | Image viewer | I01 | Partial | Zoom, pan, facts. No pixel grid or colour picker | UI flow images |
+| 51 | Image viewer | I01 | Done | Zoom, pan, facts, pixel grid, colour picker | UI flows images, studio |
 | 52 | Lossless compression | §8 | Done | Decoded pixels compared | lossless_keeps_every_pixel |
 | 53 | Smart compression | §8 | Done | – | already_small_file_is_returned_unchanged |
 | 54 | Image to a target size | §8 | Done | – | byte_limits_are_strict |
@@ -77,23 +77,23 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 56 | Bulk resize | §9 | Done | – | batch_isolates_failures_and_retries |
 | 57 | Bulk compress | §9 | Done | – | batch_isolates_failures_and_retries |
 | 58 | Upscale image | I03 | Partial | High-quality filter, no model | specification_geometry |
-| 59 | Enhance image | I03 | Partial | Light, colour, sharpness, noise. No curves or model | edits_overlay_and_obscure |
+| 59 | Enhance image | I03 | Partial | Light, colour, curves, sharpness, noise. No model | a_curve_maps_tones_smoothly_and_channels_apart |
 | 60 | Crop image | I02 | Done | – | edits_overlay_and_obscure |
 | 61 | Rotate image | I03 | Done | Quarter turns and free angle | all_orientations_become_upright |
 | 62 | Flip image | I03 | Done | – | all_orientations_become_upright |
-| 63 | Watermark image | I03 | Partial | Text only | edits_overlay_and_obscure |
+| 63 | Watermark image | I03 | Done | Text or a picture | edits_overlay_and_obscure, UI flow studio |
 | 64 | Text and shapes | I03 | Done | – | shapes_scale_with_the_picture |
-| 65 | Remove background | I03 | Partial | No brush to correct edges | background_removal_is_local |
-| 66 | Replace background | I03 | Partial | Colour, not a picture | background_removal_is_local |
+| 65 | Remove background | I03 | Done | Brush to add and remove parts, edge settings | the_brush_brings_parts_back_and_takes_parts_away, the_edge_of_a_cut_out_follows_the_picture_and_the_settings |
+| 66 | Replace background | I03 | Done | Colour or another picture | another_picture_goes_over_or_behind |
 | 67 | Blur or pixelate | I03 | Done | And solid cover. Areas are drawn by hand | edits_overlay_and_obscure |
 | 68 | Remove photo details | I03 | Done | – | lossless_jpeg_removes_gps_but_keeps_rotation |
 | 69 | Adjust colour | I03 | Done | – | edits_overlay_and_obscure |
 | 70 | ID photo size | I02 | Done | – | id_photo_flow, id_photo_print_size |
 | 71 | JPG ↔ PNG | I01 | Done | – | alpha_depth_and_density |
 | 72 | WebP | I01 | Done | – | animation_is_kept_or_reported |
-| 73 | HEIC | I01 | Partial | Reading, in builds with libheif | heic_input |
+| 73 | HEIC | I01 | Partial | Read with the codec of macOS or Windows, and libheif on Linux. Not tried in the installers | heic_pictures_open_when_this_computer_can |
 | 74 | SVG to picture | I01 | Done | – | hostile_inputs_fail_cleanly |
-| 75 | AVIF | I01 | Partial | Writing everywhere; reading in builds with libheif | heic_input |
+| 75 | AVIF | I01 | Done | Reading and writing everywhere, without a system codec | avif_pictures_of_every_layout_look_as_drawn, avif_tiles_turns_and_transparency_are_put_together |
 | 76 | Drag and drop | §2 | Partial | Built; tested only through the test bridge | – |
 | 77 | Several files | §9 | Done | – | batch_isolates_failures_and_retries |
 | 78 | Download as ZIP | §9 | Done | – | several_results_in_one_archive |
@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-40 entries: 26 done, 13 partial, 1 not built.
+53 entries: 35 done, 17 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -132,12 +132,25 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | B2 | One catalogue of languages, added from files, checked, tried and removable; engine and English in the installers | Done | Untested | models_are_tried_before_they_are_kept_and_can_be_removed, UI flow languages, scripts/tesseract.mjs, every recognition test run with the bundled engine | – |
 | B3 | Review of uncertain words, languages per page, seven output formats | Partial | Untested | corrected_words_replace_what_the_engine_read, UI flow review, review.test.ts | Word lists, curved pages |
 | B4 | Every language model tried | Partial | Untested | [recognition.md](recognition.md): 162 load, 160 read a generated paragraph | No text reviewed by a speaker; Persian, Arabic, Thai and small Korean are weak |
+| C1.1 | “Under” and “at most” in bytes, with GB and GiB; a chosen quality or resolution is never undercut | Done | Untested | the_limit_is_exact_to_the_byte, a_limit_never_goes_below_the_accepted_quality | – |
+| C1.2 | Search between the fixed steps, by the real size of the finished file | Done | Untested | a_limit_between_two_steps_is_used_up, only_pictures_with_spare_resolution_are_reduced | – |
+| C1.3 | Small figures, logos and codes stay readable; every page is compared afterwards | Done | Untested | small_figures_of_a_scan_stay_readable, logos_and_codes_are_never_blurred, a_changed_word_on_any_page_is_noticed | – |
+| D1.1 | HEIC and AVIF | Partial | Untested | heic_pictures_open_when_this_computer_can, damaged_containers_are_refused_without_a_crash | HEIC with the codecs of macOS and Windows was only compiled |
+| D1.2 | Animation timing, TIFF pages, icons, Photoshop pictures | Done | Untested | animations_keep_their_timing_and_number_of_plays, any_page_of_a_tiff_can_be_chosen, photoshop_files_show_their_finished_picture | Camera RAW is refused, because its decoders have an unsuitable licence |
+| D1.3 | Curves, colour picker, pixel grid, background brush, picture marks, face guides, saved sizes | Partial | Untested | UI flow studio | Saved sizes in batches, contact sheet as a picture |
+| D1.4 | Exact fitting: 4032 × 3024 in 600 × 600 becomes 600 × 450, with borders of 75 | Done | Untested | a_phone_photo_fits_a_square_with_exact_borders | – |
+| D1.5 | Names from the capture date, with a preview of collisions | Done | Untested | photos_are_named_by_when_they_were_taken | – |
 | E1.1 | Sheets, ranges, headings, notes, hidden slides and missing fonts of Office files | Done | Untested | print_settings_of_a_workbook_are_followed, notes_and_hidden_slides_are_printed_on_request | – |
 | E1.2 | PDF to Word, as flowing text or as printed | Partial | Untested | word_files_hold_real_lists_merged_cells_and_links | Not opened in Microsoft Word. Text as printed doesn't reflow |
 | E1.3 | PDF to PowerPoint with text, shapes and pictures apart | Partial | Untested | slides_keep_pictures_shapes_and_text_apart | Not opened in Microsoft PowerPoint |
 | E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, UI flow tables | Row lines can't be moved |
 | E1.5 | Web pages and Markdown with structure; saved pages with chosen files | Done | Untested | web_pages_and_markdown_keep_structure_and_escape_text, only_chosen_files_go_into_a_saved_page, UI flow webpage | Addresses are not fetched, on purpose |
 | E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, UI flow device | No real scanner was tried; Windows has no scanning |
+| F1.1 | Every kind of field, suggested places, tab order, sums and checks; scripts never run | Partial | Untested | every_kind_of_field_shows_in_two_readers_before_and_after_flattening, sums_and_checks_work_as_data_and_scripts_never_run, places_to_fill_in_are_suggested_with_names, UI flow build | Existing radio groups can't be changed. Not opened in Acrobat |
+| F1.2 | Filling from Excel, CSV and others with columns, doubles and gaps named | Done | Untested | a_workbook_fills_one_form_per_row_and_problems_are_named, UI flow forms | – |
+| F1.3 | Allowed changes, trust, revocation lists and time stamps from files | Partial | Untested | certification_tells_allowed_changes_from_others, a_time_stamp_is_checked_on_its_own, UI flow trust | OCSP answers, system key stores |
+| F1.4 | Clean before sharing, with a list of what stays | Done | Untested | cleaning_removes_what_was_chosen_and_names_the_rest, UI flow share | – |
+| F1.5 | Redaction with patterns, repeated areas, whole pages and a searchable copy | Done | Untested | redaction_leaves_no_secret_in_any_place, words_over_a_removed_place_withhold_the_file, a_searchable_redacted_copy_holds_only_what_can_still_be_read | Pages become pictures, on purpose |
 | G1.1 | Zoom to an area, jump to a page or label, fonts of a document | Done | Untested | fonts_are_listed_with_their_pages, UI flow assembling | – |
 | G1.2 | Nested bookmarks, linked contents, named places, layers | Done | Untested | places_labels_and_bookmarks_survive_page_changes, contents_pages_link_to_their_targets, layers_open_as_chosen | – |
 | G1.3 | Links, comments and bookmarks follow page changes | Done | Untested | page_changes_move_places_and_links | – |
@@ -175,17 +188,17 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | E01 | Inspect before editing | Done | – |
 | E02 | Change original text | Partial | Flow across pages |
 | E03 | Objects and new content | Partial | Groups that outlast closing the document |
-| E04 | Review | Partial | Replies, status, comment search, XFDF |
-| S01 | Forms | Partial | Radio, list, date and signature creation; calculations; tab order |
-| S02 | Sign and verify | Partial | System keychains, time stamps, trust lists |
+| E04 | Review | Done | – |
+| S01 | Forms | Partial | Changing existing radio groups, XFA |
+| S02 | Sign and verify | Partial | System keychains, OCSP |
 | S03 | Protect and unlock | Done | – |
-| S04 | Redaction and sanitising | Partial | Vector-preserving mode; patterns and repeated areas |
-| C01 | Capture and OCR | Partial | Devices, page curvature |
+| S04 | Redaction and sanitising | Partial | Mode that keeps text as text |
+| C01 | Capture and OCR | Partial | Real scanners, scanning on Windows, curved pages |
 | C02 | Conversion matrix | Partial | See entries 10–19 and 45–49 |
 | C03 | Local intelligence | Partial | Only quoted key sentences |
-| I01 | Open and convert | Partial | RAW, PSD, frame timeline, pixel grid |
-| I02 | Exact image size | Partial | Headroom guides |
-| I03 | Edit and enhance | Partial | Curves, brush, model upscaling, face suggestions |
+| I01 | Open and convert | Partial | RAW |
+| I02 | Exact image size | Done | – |
+| I03 | Edit and enhance | Partial | Model upscaling |
 
 ## Acceptance tests
 

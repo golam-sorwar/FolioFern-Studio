@@ -28,6 +28,14 @@
 - Scans below typed text are read, and recognised words can be found in every script
 - Uncertain words can be checked and missed ones added before saving. Results can also be JSON, Markdown, a web page or Word
 
+**Forms, signatures and sharing**
+
+- Every kind of field can be made, with suggested places, tab order, sums and checks
+- One form per row of an Excel file, with doubles, gaps and refused values named first
+- Clean before sharing shows what a file carries, removes what you choose and says what stays
+- Redaction by pattern, repeated area and whole page, with a searchable copy made from the finished pictures
+- Signatures: allowed changes, trust, revocation lists and time stamps, judged from files you add
+
 **Office files and scanners**
 
 - PDF to Word keeps lists, tables, merged cells and links, or places every line where it was printed
@@ -48,6 +56,10 @@
 
 **Pictures, video and installers**
 
+- Curves, colour picker, pixel grid, picture marks, saved sizes and guides for faces
+- Backgrounds: a brush to correct the edge, and another picture behind
+- AVIF opens everywhere, HEIC with the codec of the system. Pages of TIFF files and finished pictures of Photoshop files
+- Names from the capture date. A quality or resolution you set is never undercut to reach a size
 - Smaller PDFs and pictures at the same limit, and rebuilding of pages where that is chosen
 - Converting, trimming and cropping of video and sound, where FFmpeg is installed
 - Queue with an order that can be changed. Installers with pictures of their own, and a setup window for Linux

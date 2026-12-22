@@ -798,7 +798,8 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             quality,
         } if c.only => {
             let count = d.page_ids().len();
-            let original = if d.was_encrypted || d.recovered || inspect::is_signed(&d) {
+            // A signed file goes in as it is, because one that already fits keeps its signature.
+            let original = if d.was_encrypted || d.recovered {
                 inspect::strip_signatures(&mut d)?;
                 if d.was_encrypted {
                     unprotect(&mut d);
