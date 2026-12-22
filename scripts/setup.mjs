@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Downloads the pinned PDF engine and background model, and checks each against its recorded digest.
+// Also turns on the check of commit messages.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -52,3 +53,10 @@ function background() {
 pdfium();
 background();
 console.log('The PDF engine and background model are ready.');
+
+try {
+  const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+  if (existsSync(join(root, '.git'))) git('config', 'core.hooksPath', '.githooks');
+} catch (e) {
+  console.log(`The commit check is off: ${e.message}`);
+}

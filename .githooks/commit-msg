@@ -1,0 +1,3 @@
+#!/bin/sh
+# Turned on by scripts/setup.mjs. The rules are in AGENTS.md.
+exec node "$(git rev-parse --show-toplevel)/scripts/rules.mjs" --message "$1"

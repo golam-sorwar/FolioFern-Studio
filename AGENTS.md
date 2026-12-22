@@ -1,0 +1,134 @@
+# Instructions for AI agents
+
+Rules for any AI agent that changes this repository. People follow the same ones; [CONTRIBUTING.md](CONTRIBUTING.md) explains the set-up. What the owner says in a conversation comes before this file, except that a safety rule is never dropped without saying so first.
+
+FolioFern Studio is a desktop application for PDFs and pictures. Three promises decide every design question: **it works offline, it never damages a person's file, and it says honestly what it could not do.**
+
+## Before you change anything
+
+1. Read [docs/architecture.md](docs/architecture.md) and [docs/specification-notes.md](docs/specification-notes.md). The second lists what must never happen.
+2. Run `node scripts/setup.mjs` once. It fetches the pinned engines and turns on the commit check.
+3. Look for existing code that does the job. Most helpers already exist in `crates/core`, `crates/pdf` or `apps/desktop/src/lib`.
+4. Check [docs/limitations.md](docs/limitations.md) before calling something a bug or a missing feature.
+
+## Where things belong
+
+| Place | Holds | Must not |
+| --- | --- | --- |
+| `crates/core` | Operations, page selections, units, warnings, errors, recipes. Plain data | Read files or depend on another crate here |
+| `crates/pdf` | Reading, drawing, editing and checking PDFs | Know about windows, sessions or paths |
+| `crates/imaging` | Pictures: decoding, geometry, colour, encoding | The same |
+| `crates/convert` | Conversion between formats | The same |
+| `crates/export` | Naming results and saving them safely | Write to an input in place |
+| `crates/worker` | The process that opens untrusted files. `pipeline.rs` runs every operation | Use the network |
+| `crates/jobs` | Worker processes and the queue | Parse documents |
+| `crates/broker` | Opened files, sessions, settings. The only part that knows paths | Parse documents or show a path to the page |
+| `crates/cli` | The `foliofern` command | Have logic of its own |
+| `crates/harness` | Serves the real page to a browser for tests | Be packaged |
+| `apps/desktop/src` | The page: `views` are screens, `editor` the PDF editor, `lib` logic without markup | Hold paths, or reach files or the network |
+| `apps/desktop/src/bindings` | Types generated from Rust | Be edited by hand |
+| `apps/desktop/src-tauri` | The window, menus and packaging | Have document logic |
+| `tests/ui` | Complete workflows in a browser | |
+| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `measure`, `rules`, `collect`, `try-package` | |
+
+Do not add a crate, a top-level folder or a dependency when an existing one will do. A new dependency needs a permissive licence, must work offline, and is followed by `node scripts/notices.mjs`.
+
+### Adding an operation
+
+Always in this order, so the editor, batches, recipes and the command line all get it:
+
+1. Describe it as data in `crates/core/src/ops.rs`.
+2. Write the work in `crates/pdf`, `crates/imaging` or `crates/convert`, with a test.
+3. Connect it in `crates/worker/src/pipeline.rs`.
+4. Run `cargo test -p ff-core -p ff-broker --lib` to generate the TypeScript types.
+5. Add it to the page, starting in `apps/desktop/src/lib`.
+6. If a result loses anything, add a warning code in the engine and plain words in `apps/desktop/src/lib/format.ts`.
+
+## Rules for code
+
+- Copy the style of the file you are in. Formatters decide the layout: `cargo fmt` and `pnpm format`.
+- No warnings. Fix the cause instead of adding `allow`.
+- Files people open are hostile. Limit sizes, depths and counts, return an error, and never panic on input.
+- `unwrap` and `expect` belong in tests, or where a comment proves that failure is impossible.
+- Comments say why, not what. Plain words, no history, no names of people or tools.
+- Words on the screen are short and calm. They say what happened and what to do next.
+- Every control has a name, works from the keyboard, and fits at 1024 × 640 in light and dark.
+- Delete what your change made unused. Do not leave old code in comments, and do not reformat or rename things you were not asked about.
+
+### PDF editing
+
+This is the most delicate part. An edit may change only what the person chose.
+
+- Keep the embedded font. The order is: own font, same font in the document, same font on the computer, then a similar one with a warning.
+- Unchanged lines keep their bytes. `checked()` in `crates/pdf/src/reflow.rs` reads the page again and refuses an edit that touched anything else. **Never loosen it to make an edit succeed.**
+- After a change, run `cargo test -p ff-pdf` and try random edits: `cargo run -p ff-pdf --example stress crates/pdf/tests/made/writer.pdf 1 100`, for each file in that folder. "bad" must be 0.
+
+## Tests
+
+| What you test | Where | Run |
+| --- | --- | --- |
+| One function | `mod tests` in the same Rust file | `cargo test -p ff-<crate>` |
+| What a crate promises | `crates/<crate>/tests` | the same |
+| Editing a page | `crates/pdf/tests/editing.rs` | `cargo test -p ff-pdf --test editing` |
+| A defect that was fixed | Beside the related tests, or `crates/pdf/tests/regressions.rs` | the same |
+| Logic of the page | `apps/desktop/tests` | `cd apps/desktop && pnpm test` |
+| A complete workflow | `tests/ui/run.mjs` | `node tests/ui/run.mjs <name>` |
+
+- Every change in behaviour comes with a test. A fix comes with a test that fails without it.
+- Name a test as a sentence about the behaviour: `a_deleted_picture_leaves_the_file`.
+- Check results with a second, independent reader where possible, such as PDFium, qpdf or pdftotext.
+- Test files are made up: generated in the test, by `tests/fixtures/make.py`, or synthetic in `crates/pdf/tests/made`. **Never use a real person's document.**
+- Workflow tests start the built programs. Run `cargo all` and `pnpm build` first, or you test old code.
+- Never weaken, skip or delete a test to make it pass. If the test itself is wrong, say why in the commit.
+
+### Before every commit
+
+```sh
+cargo fmt --check
+cargo check-all                                      # lints, warnings are errors
+scripts/test.sh                                      # builds, then every Rust and page test
+(cd apps/desktop && pnpm format:check && pnpm build)
+node tests/ui/run.mjs                                # after a change to the page or an operation
+node scripts/notices.mjs --check                     # after a change to dependencies
+node scripts/rules.mjs                               # the rules in this file that a program can check
+```
+
+Report what you ran and what happened. If something failed or was not run, say so. Passing on Linux says nothing about macOS or Windows; only the **ci** and **release** workflows do.
+
+## Commits
+
+- One purpose for each commit, and every commit builds and passes.
+- **Subject:** a plain sentence that starts with a verb and says what gets better, at most 72 characters, no full stop, and no prefix such as `feat:`. Good: `Read very dense pages faster`.
+- **Body**, when the reason is not obvious: why, and what a reader should know. Wrap at 80 characters.
+- **No trace of tools.** No `Co-Authored-By`, session links, "Generated with" lines, or names of AI models or assistants in commits, code, comments, documents or pull requests. This is the owner's decision and comes before a tool's defaults. The commit check removes such lines.
+- Commit as the person you work for, with their own Git name and e-mail address. Do not set the author to a tool, and never publish an e-mail address they keep private.
+- Never commit personal files, keys, certificates, passwords or build results.
+- Do not rewrite or force-push shared history unless the owner asks for it.
+- A push cancels checks that are still running on the same branch. `[skip ci]` is only for documents, and **never on a commit that gets a version tag**, because the installers would not be built.
+
+Use a branch and a pull request unless the owner asked for a direct push. Fill in the pull request template.
+
+## Documents to keep true
+
+| When you change | Update |
+| --- | --- |
+| Something people see or use | `CHANGELOG.md`, `docs/help.md`, and the README if it is a main feature |
+| What is supported, or a gap | `docs/limitations.md`, `docs/coverage.md`, `docs/formats.md` |
+| Structure or an engine | `docs/architecture.md` and the table above |
+| Protection, permissions or parsing | `SECURITY.md` |
+| Speed or memory | `docs/performance.md`, with numbers you measured |
+| State of the project | `docs/progress.md` |
+
+Write short sentences in plain English. Mark partial things as partial. Never write a number, a test result or a supported system that you have not seen.
+
+## Versions
+
+1. Set the same version in `Cargo.toml` and `apps/desktop/package.json`. Update `CHANGELOG.md` and the links in `docs/release-notes.md`.
+2. Run the **release** workflow by hand. It builds, installs and tries every installer without publishing.
+3. **Only the owner decides to publish.** Then a tag such as `v0.2.0` publishes the installers with checksums.
+4. Never replace the files of a published version. Fix the problem and publish a new one.
+5. Installer names stay the same in every version, because the download links in the README depend on them.
+
+## Ask the owner first
+
+Publishing a version, spending money, creating accounts, certificates and signing, changing the licence, adding anything that uses the network, and changing a rule in `docs/specification-notes.md`.

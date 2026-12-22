@@ -22,7 +22,7 @@ The owner's implementation brief 1.0 is the master specification. This page keep
 
 ## Needs the owner's approval
 
-Publishing, buying or using signing certificates, registering accounts, and changing a requirement above. The Apache-2.0 licence is proposed and also needs approval before publication.
+Publishing a version, buying or using signing certificates, registering accounts, changing the Apache-2.0 licence, and changing a requirement above.
 
 ## Performance targets
 

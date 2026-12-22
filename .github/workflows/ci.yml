@@ -33,6 +33,8 @@ jobs:
         with: { version: 10 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Rules in AGENTS.md
+        run: node scripts/rules.mjs
       - name: Linux libraries and checkers
         if: runner.os == 'Linux'
         run: |

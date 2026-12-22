@@ -130,7 +130,7 @@ The command is installed with the application. On Linux it is ready to use after
 | For | Read |
 | --- | --- |
 | Using the application | [Help](docs/help.md), [supported formats](docs/formats.md), [limits](docs/limitations.md) |
-| Working on it | [Architecture](docs/architecture.md), [contributing](CONTRIBUTING.md), [rules](docs/specification-notes.md) |
+| Working on it | [Architecture](docs/architecture.md), [contributing](CONTRIBUTING.md), [instructions for AI agents](AGENTS.md), [rules](docs/specification-notes.md) |
 | Checking it | [Progress](docs/progress.md), [coverage](docs/coverage.md), [performance](docs/performance.md), [security](SECURITY.md) |
 
 ## Licence

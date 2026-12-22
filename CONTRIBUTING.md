@@ -30,6 +30,8 @@ cd apps/desktop && pnpm install && cd ../..
 
 ## Rules
 
+[AGENTS.md](AGENTS.md) has the complete rules for structure, tests, commits and documents. In short:
+
 1. Never commit personal files, keys or certificates. Fixtures come from `tests/fixtures/make.py`, are made inside a test, or are the synthetic pages in `crates/pdf/tests/made`.
 2. Never weaken a safety rule to make a test pass. The rules are in `docs/specification-notes.md`.
 3. Nothing may add the name of the application, its author or the computer's user to a person's files.
