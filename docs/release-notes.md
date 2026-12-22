@@ -8,6 +8,7 @@ Free PDF and picture tools that work entirely on your computer. No account, no u
 | **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* |
 | **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-macos-intel.dmg) | Drag the application to *Applications* |
 | **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
+| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 FolioFern-Setup/install.py` |
 | **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.1.0/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon.

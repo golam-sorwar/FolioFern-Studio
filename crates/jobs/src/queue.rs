@@ -196,7 +196,7 @@ impl Queue {
             }
             slot.cancelled = true;
             // The committing step is a few milliseconds and must not be torn.
-            if slot.view.state == JobState::Running {
+            if matches!(slot.view.state, JobState::Running | JobState::Verifying) {
                 stop(slot.pid);
             } else if slot.view.state == JobState::Queued || slot.view.state == JobState::Paused {
                 slot.view.state = JobState::Cancelled;
@@ -204,11 +204,22 @@ impl Queue {
                 changed.push(i);
             }
         }
-        s.order.retain(|(j, i)| j != job || !changed.contains(i));
+        s.order.retain(|(j, i)| j != job || changed.binary_search(i).is_err());
         drop(s);
         for i in changed {
             self.0.announce(job, i);
         }
+        Ok(())
+    }
+    /// Move pending items together, preserving their relative order and existing holds.
+    pub fn prioritize(&self, job: &str, first: bool) -> Result<()> {
+        let mut s = self.0.lock();
+        if !s.jobs.contains_key(job) {
+            return Err(FfError::invalid("the task no longer exists"));
+        }
+        s.order.make_contiguous().sort_by_key(|(id, _)| (id == job) != first);
+        drop(s);
+        self.0.wake.notify_all();
         Ok(())
     }
     /// Pausing lets running items finish and holds the rest.
@@ -253,12 +264,21 @@ impl Queue {
             if let (Some(c), Target::Folder(_, old)) = (conflict, &mut x.item.target) {
                 *old = c;
             }
-            (x.cancelled, x.view.state, x.view.error, x.view.done) = (false, JobState::Queued, None, 0);
+            (x.cancelled, x.view.state, x.view.error, x.view.done) = (
+                false,
+                if j.paused { JobState::Paused } else { JobState::Queued },
+                None,
+                0,
+            );
+            x.view.phase.clear();
+            x.view.total = None;
             x.view.outputs.clear();
             again.push(i);
         }
-        j.paused = false;
-        j.state = JobState::Running;
+        if again.is_empty() {
+            return Ok(0);
+        }
+        j.state = if j.paused { JobState::Paused } else { JobState::Running };
         s.order.extend(again.iter().map(|i| (job.to_owned(), *i)));
         drop(s);
         self.0.wake.notify_all();
@@ -506,6 +526,11 @@ impl Inner {
         loop {
             match receive::<Report>(&mut output) {
                 Ok((Report::Progress { phase, done, total }, _)) => self.update(job, i, |x| {
+                    x.view.state = if phase == "verifying" {
+                        JobState::Verifying
+                    } else {
+                        JobState::Running
+                    };
                     (x.view.phase, x.view.done, x.view.total) = (phase, done, total);
                 }),
                 Ok((Report::Done(p), _)) => {
@@ -642,5 +667,63 @@ impl Inner {
                 let _ = std::fs::remove_file(p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // No dispatch thread, so the exact order and hold/resume transitions are deterministic.
+    fn queue() -> Queue {
+        Queue(Arc::new(Inner {
+            state: Mutex::new(State::default()),
+            wake: Condvar::new(),
+            exe: PathBuf::new(),
+            scratch: PathBuf::new(),
+            listen: Box::new(|_| {}),
+        }))
+    }
+    fn input() -> Item {
+        Item {
+            name: "test".into(),
+            inputs: vec![],
+            guards: vec![],
+            steps: vec![],
+            pattern: String::new(),
+            target: Target::Draft,
+            private: vec![],
+        }
+    }
+
+    #[test]
+    fn priority_preserves_order_and_holds() {
+        let q = queue();
+        let a = q.submit(vec![input()]).unwrap();
+        let b = q.submit(vec![input(), input()]).unwrap();
+        q.pause(&b, true).unwrap();
+        q.prioritize(&b, true).unwrap();
+        assert_eq!(q.0.lock().order[0], (b.clone(), 0));
+        assert_eq!(q.0.lock().order[1], (b.clone(), 1));
+        assert_eq!(q.snapshot(&b).unwrap().state, JobState::Paused);
+        q.prioritize(&b, false).unwrap();
+        assert_eq!(q.0.lock().order[0], (a, 0));
+    }
+    #[test]
+    fn retry_does_not_resume_a_held_batch_or_leave_stale_progress() {
+        let q = queue();
+        let id = q.submit(vec![input(), input()]).unwrap();
+        q.pause(&id, true).unwrap();
+        q.cancel(&id, Some(0)).unwrap();
+        assert_eq!(q.retry(&id, None).unwrap(), 1);
+        let snap = q.snapshot(&id).unwrap();
+        assert_eq!(snap.state, JobState::Paused);
+        assert!(snap.items.iter().all(|i| i.state == JobState::Paused));
+        q.pause(&id, false).unwrap();
+        assert!(q
+            .snapshot(&id)
+            .unwrap()
+            .items
+            .iter()
+            .all(|i| i.state == JobState::Queued));
     }
 }

@@ -3,4 +3,4 @@
 /**
  * What a step consumes or produces, used to validate recipes before running.
  */
-export type Kind = "image" | "pdf" | "document" | "file";
+export type Kind = "image" | "pdf" | "document" | "media" | "file";

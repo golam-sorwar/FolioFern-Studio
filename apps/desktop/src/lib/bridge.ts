@@ -69,6 +69,7 @@ interface Results {
   start: string;
   snapshot: JobSnapshot;
   cancel: null;
+  prioritize: null;
   pause: null;
   retry: number;
   forgetJob: null;

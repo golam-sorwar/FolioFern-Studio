@@ -6,7 +6,7 @@ You need Rust (stable), Node 22, pnpm 10 and NASM.
 
 | System | Also install |
 | --- | --- |
-| Ubuntu 24.04 | `libwebkit2gtk-4.1-dev libheif-dev`; for tests `qpdf poppler-utils openssl tesseract-ocr{,-por,-spa,-ben} libreoffice` |
+| Ubuntu 24.04 | `libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265`; for tests `qpdf poppler-utils openssl tesseract-ocr{,-por,-spa,-ben} libreoffice` |
 | macOS 12 or later | Xcode command line tools, `brew install libheif nasm`; for tests `qpdf poppler openssl@3 tesseract tesseract-lang` and LibreOffice |
 | Windows 10 or later | Visual Studio Build Tools with the C++ workload, WebView2; for tests `qpdf poppler openssl tesseract` and LibreOffice |
 
@@ -16,6 +16,14 @@ The tests also need Python 3 with `pip install python-docx python-pptx openpyxl 
 node scripts/setup.mjs                 # pinned PDF engine and background model
 cd apps/desktop && pnpm install && cd ../..
 ```
+
+## Fast verification
+
+Use [AGENTS.md](AGENTS.md) as the shared guide for human and AI-assisted changes. Claude Code and Gemini CLI import it. For tools without automatic discovery, include it explicitly.
+
+After setup run `node scripts/test-cli.mjs` on any platform. Add `--heif` when testing a libheif-enabled worker. The script runs both binaries with matching Cargo settings. Tests use synthetic inputs and check exit codes 0 (success), 1 (item failure) and 2 (invalid request). Password prompts require an interactive terminal. Never pass passwords as arguments.
+
+The Office test uses Python isolated mode. Install packages in an activated virtual environment and verify with `python -I -c "import docx, pptx, openpyxl, PIL, numpy"`. The HEIC fixture needs an actual working HEVC encoder.
 
 ## Everyday commands
 

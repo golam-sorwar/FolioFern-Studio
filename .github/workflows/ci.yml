@@ -12,6 +12,10 @@ concurrency:
 env:
   # New lints in a later compiler must not stop a build that worked yesterday.
   RUSTUP_TOOLCHAIN: 1.97.0
+  # Use identical code generation for the worker build and the tests that launch it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 jobs:
   test:
     strategy:
@@ -32,14 +36,27 @@ jobs:
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Rules in AGENTS.md
-        run: node scripts/rules.mjs
+        run: node scripts/rules.mjs && node scripts/check-agent-docs.mjs
+        if: runner.os == 'Linux'
+      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          cache-bin: false
       - name: Linux libraries and checkers
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev libheif-examples nasm qpdf poppler-utils openssl \
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265 nasm qpdf poppler-utils openssl \
             tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben libreoffice
       - name: macOS libraries and checkers
         if: runner.os == 'macOS'
@@ -58,7 +75,7 @@ jobs:
       - name: Python packages the tests use
         # The tests ignore packages of the user, so these go into an environment of their own.
         run: |
-          python3 -m venv "$RUNNER_TEMP/py"
+          python -m venv "$RUNNER_TEMP/py"
           bin="$RUNNER_TEMP/py/bin"
           if [ "$RUNNER_OS" = Windows ]; then
             bin="$RUNNER_TEMP/py/Scripts"
@@ -66,27 +83,27 @@ jobs:
           fi
           "$bin/python3" -m pip install python-docx python-pptx openpyxl pillow numpy
           echo "$bin" >> "$GITHUB_PATH"
-      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
-      - uses: Swatinem/rust-cache@v2
+      - name: Check fixtures before compiling Rust
+        run: |
+          python3 -I -c "import docx, pptx, openpyxl, PIL, numpy"
+          if [ -n "$FEATURES" ]; then
+            python3 -I -c "from PIL import Image; Image.new('RGB',(64,64)).save('fixture.png')"
+            heif-enc -q 90 fixture.png -o fixture.heic
+          fi
       - run: node scripts/setup.mjs
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - run: pnpm build && pnpm test && pnpm format:check
         working-directory: apps/desktop
-      # Later checks still run after a failure, so one run shows everything that is wrong.
-      - run: cargo fmt --check
-        if: ${{ !cancelled() }}
-      - run: cargo clippy --workspace --all-targets $FEATURES -- -D warnings
-        if: ${{ !cancelled() }}
-      - run: cargo build --workspace $FEATURES
-        if: ${{ !cancelled() }}
-      - run: cargo test --workspace --no-fail-fast $FEATURES
-        if: ${{ !cancelled() }}
+      - run: cargo clippy --locked --workspace --all-targets $FEATURES -- -D warnings
+      - run: cargo build --locked --workspace --timings $FEATURES
+      - run: cargo test --locked --workspace --no-fail-fast $FEATURES
+        timeout-minutes: 45
       - name: Complete workflows in a browser
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: runner.os == 'Linux'
         run: |
           npm install --global playwright
           npx playwright install --with-deps chromium
           NODE_PATH="$(npm root --global)" node tests/ui/run.mjs
       - run: node scripts/notices.mjs --check
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: runner.os == 'Linux'

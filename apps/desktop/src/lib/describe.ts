@@ -76,6 +76,7 @@ export function describe(o: Operation): string {
           ? 'Keep only the capture date'
           : 'Remove personal details';
     case 'compress-pdf':
+      if (o.preset === 'reconstruct') return 'Rebuild pages as images (removes searchable text and links)';
       return o.maxBytes
         ? `Compress ${limit(o.maxBytes)}`
         : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss' }[o.preset]}`;

@@ -8,21 +8,25 @@ const host = useTemplateRef<HTMLCanvasElement>('host'),
   box = useTemplateRef<HTMLElement>('box'),
   ready = ref(false);
 const kind = (): IconName =>
-  /\.(xlsx?|ods|csv)$/i.test(props.name)
-    ? 'table'
-    : /\.(pptx?|odp)$/i.test(props.name)
-      ? 'slides'
-      : /\.(docx?|odt|rtf|txt|md|html?)$/i.test(props.name)
-        ? 'doc'
-        : /\.pdf$/i.test(props.name)
-          ? 'page'
-          : 'image';
+  /\.(mp4|mov|mkv|avi|webm|m4v|mpeg|mpg|ts|flv|m2ts|ogv|wmv)$/i.test(props.name)
+    ? 'video'
+    : /\.(mp3|wav|flac|aac|ogg|opus|m4a|wma|mka)$/i.test(props.name)
+      ? 'audio'
+      : /\.(xlsx?|ods|csv)$/i.test(props.name)
+        ? 'table'
+        : /\.(pptx?|odp)$/i.test(props.name)
+          ? 'slides'
+          : /\.(docx?|odt|rtf|txt|md|html?)$/i.test(props.name)
+            ? 'doc'
+            : /\.pdf$/i.test(props.name)
+              ? 'page'
+              : 'image';
 let seen: IntersectionObserver | null = null;
 onMounted(() => {
   seen = new IntersectionObserver(async (e) => {
     if (!e.some((x) => x.isIntersecting)) return;
     seen?.disconnect();
-    if (kind() === 'doc' || kind() === 'table' || kind() === 'slides') return;
+    if (kind() === 'video' || kind() === 'audio' || kind() === 'doc' || kind() === 'table' || kind() === 'slides') return;
     try {
       const p = await draw('thumb', { handle: props.handle, max: Math.round(props.size * Math.min(2, devicePixelRatio)) }),
         c = host.value;

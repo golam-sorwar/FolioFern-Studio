@@ -55,7 +55,10 @@ pub fn supported(p: &Path) -> bool {
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    e == "pdf" || IMAGES.contains(&e.as_str()) || DOCUMENTS.contains(&e.as_str())
+    e == "pdf"
+        || IMAGES.contains(&e.as_str())
+        || ff_core::MEDIA_EXTENSIONS.contains(&e.as_str())
+        || DOCUMENTS.contains(&e.as_str())
 }
 
 /// Files in a folder. Each real folder is visited once, so links cannot cause a loop.

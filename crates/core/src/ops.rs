@@ -75,6 +75,7 @@ choice!(Preset {
     Print,
     Screen,
     Smallest,
+    Reconstruct,
     Lossless
 });
 choice!(RebuildFont { Sans, Serif, Mono });
@@ -359,6 +360,12 @@ impl Default for Permissions {
 )]
 #[ts(export, optional_fields)]
 pub enum Operation {
+    Media {
+        format: String,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown>")]
+        settings: serde_json::Value,
+    },
     // ---- images ----
     Orient {
         mode: OrientMode,
@@ -1007,6 +1014,7 @@ pub enum Kind {
     Image,
     Pdf,
     Document,
+    Media,
     File,
 }
 
@@ -1015,7 +1023,12 @@ impl Operation {
     pub fn sensitive(&self) -> bool {
         matches!(
             self,
-            Self::Redact { .. }
+            Self::Media { .. }
+                | Self::CompressPdf {
+                    preset: Preset::Reconstruct,
+                    ..
+                }
+                | Self::Redact { .. }
                 | Self::Sanitise {}
                 | Self::Protect { .. }
                 | Self::Unlock {}
@@ -1084,6 +1097,7 @@ impl Operation {
             | PdfToPptx {}
             | FormData { .. }
             | KeySentences { .. } => (Kind::Pdf, Kind::File),
+            Media { .. } => (Kind::Media, Kind::File),
             OcrData { .. } => (Kind::File, Kind::File),
             OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
             _ => (Kind::Pdf, Kind::Pdf),

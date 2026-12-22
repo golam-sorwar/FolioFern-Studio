@@ -6,11 +6,11 @@ import NumberInput from './NumberInput.vue';
 withDefaults(defineProps<{ label: string; invalid?: boolean }>(), { invalid: false });
 const model = defineModel<number | null>({ required: true });
 const value = ref<number | null>(model.value ? model.value / 1000 : null),
-  unit = ref<'KB' | 'MB' | 'KiB' | 'MiB'>('KB');
+  unit = ref<'KB' | 'MB' | 'GB' | 'KiB' | 'MiB'>('KB');
 watch([value, unit], () => {
   model.value = value.value === null ? null : byteLimit(value.value, unit.value);
 });
-const one = { KB: 1000, MB: 1e6, KiB: 1024, MiB: 1048576 };
+const one = { KB: 1000, MB: 1e6, GB: 1e9, KiB: 1024, MiB: 1048576 };
 // Undo and presets change the limit from outside.
 watch(model, (n) => {
   const mine = value.value === null ? null : byteLimit(value.value, unit.value);
@@ -31,6 +31,7 @@ watch(model, (n) => {
       /><select v-model="unit" class="select" :aria-label="`${label}, unit`">
         <option>KB</option>
         <option>MB</option>
+        <option>GB</option>
         <option>KiB</option>
         <option>MiB</option>
       </select>

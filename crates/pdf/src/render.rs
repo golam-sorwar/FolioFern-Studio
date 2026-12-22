@@ -229,7 +229,10 @@ impl View {
     }
     /// Full rights are reported as every permission bit set; the two lowest bits are reserved.
     pub fn owner(&self) -> bool {
-        unsafe { (self.api().FPDF_GetDocPermissions)(self.h) as u32 | 3 == u32::MAX }
+        // PDFium exposes a 32-bit mask through C unsigned long, whose width varies by ABI.
+        const RIGHTS: c_ulong = 0xffff_fffc;
+        let permissions = unsafe { (self.api().FPDF_GetDocPermissions)(self.h) };
+        permissions & RIGHTS == RIGHTS
     }
     pub fn size(&self, i: usize) -> Result<(f32, f32)> {
         let a = self.api();
@@ -300,6 +303,29 @@ impl View {
         buf.chunks_exact_mut(4).for_each(|p| p[3] = 255);
         image::RgbaImage::from_raw(w, h, buf).ok_or_else(|| FfError::invalid("the requested view is too large"))
     }
+    /// Decode an isolated, unmasked image on transparent paper. A failed
+    /// decoder paints nothing, which must never become a valid white image.
+    pub(crate) fn opaque_image(&self, w: u32, h: u32) -> Result<Option<image::DynamicImage>> {
+        ff_imaging::decode::check_budget(w, h, 4, 3)?;
+        let a = self.api();
+        let p = self.page(&a, 0)?;
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
+        // SAFETY: the budget check bounds the stride and dimensions. PDFium
+        // borrows the entire BGRA buffer until Destroy. Flag 0x10 returns RGBA.
+        unsafe {
+            let b = (a.FPDFBitmap_CreateEx)(w as c_int, h as c_int, 4, buf.as_mut_ptr().cast(), w as c_int * 4);
+            if b.is_null() {
+                return Ok(None);
+            }
+            (a.FPDF_RenderPageBitmap)(b, p.h, 0, 0, w as c_int, h as c_int, 0, 0x10);
+            (a.FPDFBitmap_Destroy)(b);
+        }
+        if buf.chunks_exact(4).any(|p| p[3] != 255) {
+            return Ok(None);
+        }
+        Ok(image::RgbaImage::from_raw(w, h, buf).map(image::DynamicImage::ImageRgba8))
+    }
+
     pub fn render(&self, i: usize, dpi: f32) -> Result<image::RgbaImage> {
         let (w, h) = self.size(i)?;
         let s = dpi / 72.0;

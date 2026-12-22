@@ -53,6 +53,14 @@ pub struct Viewer {
 fn quiet(_: &str, _: u32, _: Option<u32>) {}
 
 pub fn inspect(i: &Input) -> Result<Inspection> {
+    if i.name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+    {
+        return Ok(Inspection::Media {
+            details: crate::media::probe(&i.path)?,
+        });
+    }
     let b = pipeline::read(i)?;
     if pipeline::is_pdf(&b) {
         let pw = (!i.password.0.is_empty()).then_some(i.password.0.as_str());

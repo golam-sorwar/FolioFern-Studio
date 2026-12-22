@@ -1,0 +1,3 @@
+# FolioFern Studio
+
+@./AGENTS.md

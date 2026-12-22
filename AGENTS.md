@@ -11,6 +11,16 @@ FolioFern Studio is a desktop application for PDFs and pictures. Three promises 
 3. Look for existing code that does the job. Most helpers already exist in `crates/core`, `crates/pdf` or `apps/desktop/src/lib`.
 4. Check [docs/limitations.md](docs/limitations.md) before calling something a bug or a missing feature.
 
+5. Look at `git status -sb`, the latest commit and running builds. Keep changes that are not yours. Never reset, clean, push, publish or tag without being asked.
+
+## Work quickly
+
+- Choose a result a person can see and a check that proves it. Reproduce a defect before fixing it. Take a change through its interface, processing, saved file and an independent check.
+- Read only what you need. Keep long logs outside the repository and report the first error that can be acted on, the time taken, verified results and what is left.
+- When several people or agents work at once, divide by files. One of them joins shared types, generated bindings and documents, and compares every claim with the change itself.
+- One builder for each target folder, with the same toolchain, profile and features throughout. Never hard-link target folders, remove locks or run `cargo clean` to get past waiting. Look at processor, memory and logs before trying a slow build again.
+- Collect changes to `ff-core` before building; everything depends on it. Use `cargo check --locked -p <crate>` for types, or one `cargo test --locked -p <crate> --test <suite> <filter>`, not both. `node scripts/test-cli.mjs` builds the real worker and tests the command line. A filtered run is no evidence for a release; [ci.yml](.github/workflows/ci.yml) (`.github/workflows/ci.yml`) shows the complete set.
+
 ## Where things belong
 
 | Place | Holds | Must not |
@@ -30,7 +40,7 @@ FolioFern Studio is a desktop application for PDFs and pictures. Three promises 
 | `apps/desktop/src/bindings` | Types generated from Rust | Be edited by hand |
 | `apps/desktop/src-tauri` | The window, menus and packaging | Have document logic |
 | `tests/ui` | Complete workflows in a browser | |
-| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `measure`, `coverage`, `rules`, `tesseract`, `collect`, `try-package` | |
+| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `measure`, `coverage`, `rules`, `tesseract`, `media-pack`, `installer-art`, `collect`, `try-package`; checks: `test-cli`, `media-pack.test`, `test-linux-setup`, `check-agent-docs` | |
 
 Do not add a crate, a top-level folder or a dependency when an existing one will do. A new dependency needs a permissive licence, must work offline, and is followed by `node scripts/notices.mjs`.
 
@@ -117,7 +127,7 @@ Use a branch and a pull request unless the owner asked for a direct push. Fill i
 | What is supported, or a gap | `docs/limitations.md`, `docs/coverage.md`, `docs/formats.md` |
 | Structure or an engine | `docs/architecture.md` and the table above |
 | Protection, permissions or parsing | `SECURITY.md` |
-| Speed or memory | `docs/performance.md`, with numbers you measured |
+| Speed or memory | `docs/performance.md` and `docs/benchmarks.md`, with numbers you measured |
 | State of the project | `docs/progress.md` |
 
 Write short sentences in plain English. Mark partial things as partial. Never write a number, a test result or a supported system that you have not seen.

@@ -6,7 +6,6 @@ import type { Area } from "./Area";
 import type { AssembleItem } from "./AssembleItem";
 import type { Axis } from "./Axis";
 import type { ColourPolicy } from "./ColourPolicy";
-import type { Crop } from "./Crop";
 import type { FieldKind } from "./FieldKind";
 import type { FieldValue } from "./FieldValue";
 import type { Filter } from "./Filter";
@@ -16,11 +15,8 @@ import type { MetadataPolicy } from "./MetadataPolicy";
 import type { NumberStyle } from "./NumberStyle";
 import type { ObjectRef } from "./ObjectRef";
 import type { ObscureMode } from "./ObscureMode";
-import type { OcrChoice } from "./OcrChoice";
 import type { OcrFormat } from "./OcrFormat";
 import type { OcrMode } from "./OcrMode";
-import type { OcrPage } from "./OcrPage";
-import type { OcrProfile } from "./OcrProfile";
 import type { Order } from "./Order";
 import type { OrientMode } from "./OrientMode";
 import type { OutlineItem } from "./OutlineItem";
@@ -28,8 +24,6 @@ import type { PageFit } from "./PageFit";
 import type { Permissions } from "./Permissions";
 import type { Point } from "./Point";
 import type { Preset } from "./Preset";
-import type { RebuildFont } from "./RebuildFont";
-import type { RebuiltLine } from "./RebuiltLine";
 import type { RedactMark } from "./RedactMark";
 import type { ResizeMode } from "./ResizeMode";
 import type { ScanLook } from "./ScanLook";
@@ -37,10 +31,9 @@ import type { Secret } from "./Secret";
 import type { ShapeKind } from "./ShapeKind";
 import type { SplitBy } from "./SplitBy";
 import type { TextAlign } from "./TextAlign";
-import type { TextFit } from "./TextFit";
 import type { TextStyle } from "./TextStyle";
 
-export type Operation = { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "crop-to-ratio", width: number, height: number, anchor?: Anchor, } | { "op": "resize", width?: number, height?: number, percent?: number, 
+export type Operation = { "op": "media", format: string, settings: Record<string, unknown>, } | { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "resize", width?: number, height?: number, percent?: number, 
 /**
  * Longest or shortest edge in pixels; an alternative to width/height.
  */
@@ -76,11 +69,7 @@ allowSubstitute?: boolean,
 /**
  * Horizontally condense a longer replacement to the original width.
  */
-fitWidth?: boolean, } | { "op": "edit-text", page: number, block: number, 
-/**
- * Further paragraphs that hold the same text, which flows from one to the next.
- */
-linked?: Array<number>, old: string, text: string, styles?: Array<TextStyle>, align?: TextAlign, 
+fitWidth?: boolean, } | { "op": "edit-text", page: number, block: number, old: string, text: string, styles?: Array<TextStyle>, align?: TextAlign, 
 /**
  * Distance between baselines in points.
  */
@@ -96,7 +85,7 @@ allowSubstitute?: boolean,
 /**
  * Move what follows in the same column when the paragraph grows.
  */
-push?: boolean, fit?: TextFit, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
+push?: boolean, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
 /**
  * New box for everything together, before turning.
  */
@@ -104,35 +93,11 @@ to?: Area,
 /**
  * Degrees clockwise around the middle.
  */
-angle?: number, flipH?: boolean, flipV?: boolean, opacity?: number, fill?: string, stroke?: string, width?: number, order?: Order, crop?: Crop, 
+angle?: number, flipH?: boolean, flipV?: boolean, opacity?: number, fill?: string, stroke?: string, width?: number, order?: Order, 
 /**
  * Keep the originals and change a copy.
  */
-copy?: boolean, } | { "op": "place-objects", page: number, items: Array<ObjectRef>, 
-/**
- * One box per thing, in the same order.
- */
-to: Array<Area>, } | { "op": "delete-objects", page: number, items: Array<ObjectRef>, } | { "op": "find-replace", find: string, replace: string, pages?: string, matchCase?: boolean, wholeWord?: boolean, allowSubstitute?: boolean, 
-/**
- * Move what follows in the same column when a paragraph grows.
- */
-push?: boolean, fit?: TextFit, 
-/**
- * Matches to leave alone, counted from 0 in reading order.
- */
-skip?: Array<number>, 
-/**
- * Matches seen when `skip` was chosen. The change is refused when there are now more or fewer.
- */
-expect?: number, } | { "op": "rebuild-text", page: number, clear: Array<Area>, paragraphs: Array<Array<RebuiltLine>>, 
-/**
- * Chosen by its likeness to the scan when not given.
- */
-font?: RebuildFont, 
-/**
- * Taken from the thickness of the strokes when not given.
- */
-bold?: boolean, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
+copy?: boolean, } | { "op": "delete-objects", page: number, items: Array<ObjectRef>, } | { "op": "find-replace", find: string, replace: string, pages?: string, matchCase?: boolean, wholeWord?: boolean, allowSubstitute?: boolean, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
 /**
  * Indexes where the pen was lifted, for drawings such as signatures.
  */
@@ -140,20 +105,4 @@ breaks?: Array<number>, fill?: string, opacity?: number, } | { "op": "replace-im
 /**
  * Text that must not survive anywhere in the result.
  */
-mustNotContain?: Array<string>, } | { "op": "sanitise", } | { "op": "ocr", 
-/**
- * In order of importance.
- */
-languages: Array<string>, mode: OcrMode, profile?: OcrProfile, 
-/**
- * Finds out which way up each page is, and its writing system.
- */
-detect?: boolean, 
-/**
- * Pages that differ from the rest.
- */
-pages?: Array<OcrChoice>, 
-/**
- * Pages whose words somebody has read and corrected. They are written as they are.
- */
-reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };
+mustNotContain?: Array<string>, } | { "op": "sanitise", } | { "op": "ocr", languages: Array<string>, mode: OcrMode, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };

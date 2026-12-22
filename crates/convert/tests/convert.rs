@@ -55,7 +55,7 @@ fn office_round_trip_and_reconstruction() {
         assert!(t.contains("Galway") && t.contains("00123"), "{n}: {t}");
     }
     let py = "import sys\nfrom docx import Document\nfrom openpyxl import load_workbook\nfrom pptx import Presentation\nd=Document(sys.argv[1]+'/a.docx')\nassert d.tables[0].cell(1,0).text=='00123'\nassert d.paragraphs[0].style.name.lower()=='heading 1'\nw=load_workbook(sys.argv[1]+'/a.xlsx').active\nassert w['A2'].value=='00123' and w['C2'].value==1250.5 and w['C3'].value==-75\nassert len(Presentation(sys.argv[1]+'/a.pptx').slides)==1\n";
-    let o = Command::new("python3")
+    let o = Command::new(if cfg!(windows) { "python" } else { "python3" })
         .args(["-I", "-c", py])
         .arg(dir.path())
         .output()
