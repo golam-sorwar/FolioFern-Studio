@@ -58,6 +58,10 @@ pub fn pages(doc: &Doc) -> Vec<PageNote> {
 const SOFT: f64 = 150.0;
 
 pub fn check(source: &[u8], password: Option<&str>) -> Result<DocumentCheck> {
+    check_with(source, password, &[])
+}
+/// The same, following signers to certificates the person chose to trust.
+pub fn check_with(source: &[u8], password: Option<&str>, trusted: &[x509_cert::Certificate]) -> Result<DocumentCheck> {
     let doc = Doc::open(source, password)?;
     let info = inspect::info(&doc)?;
     let mut v = vec![];
@@ -260,19 +264,10 @@ pub fn check(source: &[u8], password: Option<&str>) -> Result<DocumentCheck> {
     if !commented.is_empty() {
         add(Privacy, Warning, "comments", String::new(), commented);
     }
-    // Each saved update leaves the previous version readable. Linearised files hold two markers from the start.
-    let ends = source.windows(5).filter(|w| *w == b"%%EOF").count();
-    let linear = source[..source.len().min(2048)]
-        .windows(11)
-        .any(|w| w == b"/Linearized");
-    if ends > 1 + usize::from(linear) {
-        add(
-            Privacy,
-            Warning,
-            "earlier-versions",
-            (ends - 1 - usize::from(linear)).to_string(),
-            vec![],
-        );
+    // Each saved update leaves the previous version readable.
+    let earlier = crate::clean::earlier(source);
+    if earlier > 0 {
+        add(Privacy, Warning, "earlier-versions", earlier.to_string(), vec![]);
     }
     if !v.iter().any(|f| f.area == Privacy) {
         v.push(Finding {
@@ -290,7 +285,7 @@ pub fn check(source: &[u8], password: Option<&str>) -> Result<DocumentCheck> {
         signatures: if password.is_some() {
             vec![]
         } else {
-            sign::verify(source)
+            sign::verify_with(source, trusted)
         },
     })
 }

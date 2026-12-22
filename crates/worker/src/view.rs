@@ -155,6 +155,8 @@ impl PdfDoc {
                     made: vec![],
                     notes: vec![],
                     only: false,
+                    forbidden: vec![],
+                    cleaned: vec![],
                 },
                 d,
                 &e.op,
@@ -615,13 +617,39 @@ impl Viewer {
                     24,
                 )?))
             }
-            Ask::Check { input } => {
+            Ask::Check { input, trusted } => {
+                let trusted = trusted.map(|d| ff_pdf::trust::folder(&d)).unwrap_or_default();
                 let b = pipeline::read(&input)?;
-                just(Answer::Checked(ff_pdf::check::check(
-                    &b,
-                    (!input.password.0.is_empty()).then_some(input.password.0.as_str()),
-                )?))
+                just(Answer::Checked(ff_pdf::check::check_with(&b, input.key(), &trusted)?))
             }
+            Ask::Certificate { input } => just(Answer::Names(ff_pdf::trust::names(&pipeline::read(&input)?)?)),
+            Ask::Hidden { input } => just(Answer::Hidden(ff_pdf::clean::find(
+                &pipeline::read(&input)?,
+                input.key(),
+            )?)),
+            Ask::Sensitive { input, kinds, terms } => just(Answer::Sensitive(ff_pdf::redact::find(
+                &pipeline::read(&input)?,
+                input.key(),
+                &kinds,
+                &terms,
+            )?)),
+            Ask::SuggestFields { id, page } => just(Answer::Suggested(ff_pdf::fields::suggest(
+                self.pdf(&id)?.model()?,
+                page,
+            )?)),
+            Ask::PreviewData {
+                form,
+                data,
+                map,
+                name_by,
+                sheet,
+            } => just(Answer::Data(pipeline::preview_data(
+                &form,
+                &data,
+                &map,
+                name_by.as_deref(),
+                sheet.as_deref(),
+            )?)),
             Ask::Verify { input, needs, quality } => {
                 just(Answer::Verdicts(crate::ready::verify(&input, &needs, quality)?))
             }

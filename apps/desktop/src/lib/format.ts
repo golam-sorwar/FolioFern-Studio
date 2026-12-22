@@ -1,7 +1,9 @@
+import type { CleanPart } from '@/bindings/CleanPart';
 import type { FfError } from '@/bindings/FfError';
 import type { LengthUnit } from '@/bindings/LengthUnit';
 import type { Warning } from '@/bindings/Warning';
 import { languageName } from './languages';
+import { parts } from './sharing';
 
 const digits = (n: number, max: number) => n.toLocaleString(undefined, { maximumFractionDigits: max });
 export function bytes(n: number): string {
@@ -159,6 +161,16 @@ const notes: Record<string, string> = {
   'no-scanned-pages': 'Every page already contains text',
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
+/** Notes that name what they are about. */
+const detailed: Record<string, string> = {
+  'field-overflow': 'Some text doesn’t fit its field',
+  'field-text-smaller': 'Text was made smaller to fit its field',
+  'not-a-number': 'Counted as zero because it isn’t a number',
+  'rows-same-name': 'A number was added to repeated file names in rows',
+  'rows-without-name': 'Named by number because the value is empty in rows',
+  'rows-repeated': 'These rows repeat an earlier one',
+  'rows-incomplete': 'A required answer is missing in rows',
+};
 export function note(w: Warning): string {
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
   if (w.code === 'replace-skipped')
@@ -167,6 +179,13 @@ export function note(w: Warning): string {
   if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
   if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
+  const about = detailed[w.code];
+  if (about) return `${about}: ${w.detail}`;
+  if (w.code === 'still-inside')
+    return `Still inside: ${w.detail
+      .split(', ')
+      .map((p) => parts[p as CleanPart]?.name.toLowerCase() ?? p)
+      .join(', ')}`;
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
   if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;

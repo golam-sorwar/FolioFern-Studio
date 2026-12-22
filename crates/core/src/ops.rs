@@ -164,7 +164,97 @@ choice!(FieldKind {
     Text,
     Multiline,
     Checkbox,
-    Dropdown
+    Dropdown,
+    Radio,
+    List,
+    Date,
+    Signature
+});
+choice!(Reckon {
+    Sum,
+    Product,
+    Average,
+    Least,
+    Greatest
+});
+/// What a field works out or accepts. It is data that is computed here, never a script that is run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[ts(export, optional_fields)]
+pub struct FieldRule {
+    /// Works the value out from the fields in `from`.
+    pub reckon: Option<Reckon>,
+    #[ts(as = "Option<_>")]
+    pub from: Vec<String>,
+    /// Digits after the point. The value has to be a number.
+    pub decimals: Option<u8>,
+    pub least: Option<f64>,
+    pub most: Option<f64>,
+    /// The value has to be a date written this way, such as `yyyy-mm-dd`.
+    pub date: Option<String>,
+    /// Most characters it holds.
+    pub longest: Option<u32>,
+}
+/// A field to add to a page.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[ts(export, optional_fields)]
+pub struct NewField {
+    pub page: usize,
+    pub area: Area,
+    pub kind: FieldKind,
+    pub name: String,
+    #[ts(as = "Option<_>")]
+    pub options: Vec<String>,
+    #[ts(as = "Option<_>")]
+    pub required: bool,
+    #[ts(as = "Option<_>")]
+    pub tooltip: String,
+    pub rule: Option<FieldRule>,
+}
+/// Which column of a data file fills which field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ColumnUse {
+    pub column: String,
+    pub field: String,
+}
+// Things a document carries besides what its pages show.
+choice!(CleanPart {
+    Details,
+    PictureDetails,
+    Attachments,
+    Comments,
+    Forms,
+    Scripts,
+    Links,
+    Thumbnails,
+    HiddenLayers,
+    HiddenText,
+    OutsidePage,
+    Signatures,
+    EarlierVersions,
+    Covered,
+});
+impl CleanPart {
+    /// The word used in recipes, such as `picture-details`.
+    pub fn name(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+// Kinds of text that often should not be shared.
+choice!(SensitiveKind {
+    Term,
+    Email,
+    Phone,
+    Card,
+    BankAccount,
+    Identity,
+    Date,
+    Web
 });
 choice!(ScanLook {
     Keep,
@@ -329,6 +419,14 @@ pub struct FieldValue {
 pub struct RedactMark {
     pub page: usize,
     pub area: Area,
+}
+
+/// The same place on several pages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RepeatMark {
+    pub area: Area,
+    pub pages: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
@@ -685,6 +783,10 @@ pub enum Operation {
         /// Where the visible note goes; none keeps the signature invisible.
         page: Option<usize>,
         area: Option<Area>,
+        /// An empty signature field to use. Its place comes before the one above.
+        field: Option<String>,
+        /// Certifies the document: 1 allows no change, 2 filling in and signing, 3 comments too.
+        certify: Option<u8>,
     },
     /// PDF/A-2b for long-term storage.
     ArchivePdf {
@@ -889,8 +991,29 @@ pub enum Operation {
         #[serde(default)]
         tooltip: String,
     },
+    /// Adds several fields as one change.
+    AddFields {
+        fields: Vec<NewField>,
+    },
+    /// Changes how a field is described and what it accepts. What is left out stays as it is.
+    ChangeField {
+        name: String,
+        rename: Option<String>,
+        tooltip: Option<String>,
+        required: Option<bool>,
+        read_only: Option<bool>,
+        rule: Option<FieldRule>,
+    },
+    DeleteField {
+        name: String,
+    },
+    /// The order in which the Tab key goes through the fields of each page. Fields left out follow.
+    OrderFields {
+        names: Vec<String>,
+    },
     /// Rebuilds the document from cleaned pixels only.
     Redact {
+        #[serde(default)]
         marks: Vec<RedactMark>,
         dpi: f32,
         colour: String,
@@ -898,8 +1021,23 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         must_not_contain: Vec<String>,
+        /// Areas removed at the same place of several pages.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        repeat: Vec<RepeatMark>,
+        /// Pages removed completely. They stay as blank sheets in the fill colour.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        whole_pages: String,
+        /// Recognises the text of the cleaned pictures in these languages, so the copy can be searched.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        searchable: Vec<String>,
     },
-    Sanitise {},
+    /// Removes what the pages don't show. Without a list: everything but answers, links and hidden page content.
+    Sanitise {
+        parts: Option<Vec<CleanPart>>,
+    },
 
     // ---- conversion ----
     Ocr {
@@ -937,13 +1075,20 @@ pub enum Operation {
     FormData {
         format: FormDataFormat,
     },
-    /// Fills one copy per record of a CSV, JSON or XFDF file. `name_by` names each copy after one of its values.
+    /// Fills one copy per record of an XLSX, CSV, JSON or XFDF file. `name_by` names each copy after one of its
+    /// values, or after several with `{column}` in a longer name.
     FillFromData {
         input: usize,
         name_by: Option<String>,
         #[serde(default)]
         #[ts(as = "Option<_>")]
         flatten: bool,
+        /// Which column fills which field. Columns not listed fill the field with the same name.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        map: Vec<ColumnUse>,
+        /// Sheet of a workbook; the first one with data when left out.
+        sheet: Option<String>,
     },
     /// The sentences most typical of the whole text, quoted with their page numbers.
     KeySentences {
@@ -1003,7 +1148,7 @@ impl Operation {
         matches!(
             self,
             Self::Redact { .. }
-                | Self::Sanitise {}
+                | Self::Sanitise { .. }
                 | Self::Protect { .. }
                 | Self::Unlock {}
                 | Self::SignPdf { .. }

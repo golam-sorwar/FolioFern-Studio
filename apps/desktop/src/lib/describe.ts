@@ -28,6 +28,8 @@ const names: Partial<Record<Operation['op'], string>> = {
   'markup-to-pdf': 'Convert to PDF',
   'grayscale-pdf': 'Make greyscale',
   sanitise: 'Remove hidden data',
+  'fill-from-data': 'Fill one copy per row',
+  'order-fields': 'Order the fields',
   'repair-pdf': 'Repair',
   ocr: 'Recognise text',
   'pdf-info': 'Set details',

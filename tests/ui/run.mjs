@@ -278,7 +278,9 @@ const flows = {
     await answer(join(out, 'columns.pdf'));
     await page.getByRole('button', { name: 'Save a copy' }).click();
     await until(() => existsSync(join(out, 'columns.pdf')), 'the copy is saved');
-    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-']).toString().replace(/\s+/g, ' ');
+    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-'])
+      .toString()
+      .replace(/\s+/g, ' ');
     assert.ok(words.includes('surveyors returned. The valley survey covered') && words.includes('read at the office.'), words);
   },
 
@@ -414,6 +416,10 @@ const flows = {
     await choose(signed);
     await press('Check every page');
     await view().getByText('Unchanged since signing').waitFor();
+    await view().getByText('No. It leads to a certificate you haven’t chosen to trust').waitFor();
+    await answer(join(home, 'c.pem'));
+    await press('Add a certificate file…');
+    await view().getByText('Yes, through a certificate you trust').waitFor();
     await shot('check');
     await tool('Split');
     await choose('survey.pdf');
@@ -518,7 +524,14 @@ const flows = {
     await choose('form.pdf');
     await answer(join(home, 'people.csv'));
     await press('Choose…');
+    // The columns, their fields and the file names show before anything is made.
+    await view().getByRole('heading', { name: '2 rows, 2 copies' }).waitFor();
+    assert.equal(await view().getByLabel('Field for news').inputValue(), 'news');
     await view().getByLabel('Name files after this column').fill('name');
+    await view()
+      .getByText(/Ana Ñandú, Bo, Li/)
+      .waitFor();
+    await shot('forms-plan');
     await press('Fill forms');
     await view().getByText('Ready to save').waitFor();
     await shot('forms');
@@ -532,6 +545,80 @@ const flows = {
     await page.keyboard.press('F5');
     await page.waitForTimeout(300);
     assert.ok(await page.evaluate(() => window.kept), 'the window was reloaded');
+  },
+
+  /** A form is suggested, changed, ordered and made, and its sum works without a script. */
+  async build({ tool, choose, answer, view, press, saveAs, shot, home }) {
+    const text = 'Order form\n\nFull name: ______________________\n\nPrice: ______________\n\nPostage: ______________\n';
+    writeFileSync(join(home, 'order.txt'), text);
+    await tool('Documents to PDF');
+    await choose(join(home, 'order.txt'));
+    await press('Convert to PDF');
+    const order = await saveAs('order.pdf');
+    await tool('Build a form');
+    await choose(order);
+    await press('Suggest fields on this page');
+    await view()
+      .getByRole('button', { name: /^full-name/ })
+      .waitFor();
+    for (const n of ['price', 'postage']) {
+      await view()
+        .getByRole('button', { name: new RegExp(`^${n}`) })
+        .click();
+      await view().getByRole('switch', { name: 'Numbers only' }).click();
+    }
+    await press('Add field');
+    await view().getByLabel('Name', { exact: true }).fill('total');
+    await view().getByLabel('Help text').fill('Price and postage together');
+    await view().getByRole('switch', { name: 'Numbers only' }).click();
+    await view().getByLabel('Calculate', { exact: true }).selectOption('sum');
+    for (const n of ['price', 'postage']) await view().getByLabel(n, { exact: true }).check();
+    await press('Move total up');
+    await shot('build');
+    await press('Make the form');
+    const made = await saveAs('made.pdf');
+    writeFileSync(join(home, 'one.csv'), 'full-name,price,postage\nAna,10.5,2\n');
+    await tool('Fill many copies of a form');
+    await choose(made);
+    await answer(join(home, 'one.csv'));
+    await press('Choose…');
+    await view().getByRole('heading', { name: '1 row, 1 copy' }).waitFor();
+    await view().getByRole('switch', { name: 'Lock the answers' }).click();
+    await press('Fill forms');
+    const filled = execFileSync('pdftotext', ['-layout', await saveAs('order-ana.pdf'), '-']).toString();
+    assert.ok(filled.includes('Ana') && filled.includes('12.50'), filled);
+  },
+
+  /** What a file hides is shown, removed and looked for again. Marked places are gone for good. */
+  async share({ page, tool, choose, view, press, saveAs, shot }) {
+    await tool('Clean before sharing');
+    await choose('survey.pdf');
+    await view()
+      .getByRole('heading', { name: /hidden content found|Nothing hidden/ })
+      .waitFor();
+    await shot('clean');
+    await press('Make a clean copy');
+    await view()
+      .getByText(/Nothing hidden was found|Cleaned, with something left/)
+      .last()
+      .waitFor({ timeout: 60000 });
+    await shot('cleaned');
+    await tool('Find and redact');
+    await choose('survey.pdf');
+    await view().getByLabel('Words and patterns').fill('01 555 ####');
+    await press('Find places');
+    await view()
+      .getByRole('heading', { name: /places? chosen/ })
+      .waitFor();
+    assert.ok(await view().getByText('01 555 0100').first().isVisible());
+    await view().getByRole('switch', { name: 'Same place on several pages' }).click();
+    await view().getByLabel('Place to remove').waitFor();
+    await page.waitForTimeout(700);
+    await shot('find-redact');
+    await press('Redact');
+    const f = await saveAs('redacted.pdf');
+    assert.equal(execFileSync('pdftotext', [f, '-']).toString().trim(), '');
+    assert.ok(!readFileSync(f, 'latin1').includes('01 555 0100'));
   },
 
   async batch({ page, answer, shot, out, tool, choose, press }) {
@@ -891,10 +978,15 @@ const flows = {
     await view().getByRole('button', { name: 'Move Bengali up' }).click();
     await shot('languages-chosen');
     await add.fill('gaeilge');
-    await view().getByRole('button', { name: /^Irish/ }).click();
+    await view()
+      .getByRole('button', { name: /^Irish/ })
+      .click();
     const dialog = page.getByRole('dialog', { name: 'Recognition languages' });
     assert.equal(await dialog.getByRole('searchbox').inputValue(), 'gaeilge');
-    await dialog.getByText(/^Not installed/).first().waitFor();
+    await dialog
+      .getByText(/^Not installed/)
+      .first()
+      .waitFor();
     writeFileSync(join(out, 'gle.traineddata'), 'this is no model');
     await answer(join(out, 'gle.traineddata'), model);
     await dialog.getByRole('button', { name: 'Add files…' }).click();
@@ -921,18 +1013,26 @@ const flows = {
     await choose('scans.pdf');
     await press('Read the first page');
     const word = view().getByRole('textbox', { name: 'Text of this word' });
-    await view().getByText(/\d+ uncertain word/).waitFor({ timeout: 60000 });
+    await view()
+      .getByText(/\d+ uncertain word/)
+      .waitFor({ timeout: 60000 });
     await page.waitForTimeout(900);
     await shot('review');
     for (let i = 0; i < 40 && (await word.count()); i++) {
       const on = (await view().locator('.word.on').boundingBox()).y;
       const sheet = await view().locator('.surface').boundingBox();
       // Only the worn line is wrong; its first damaged word gets the name.
-      await word.fill((on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count()) ? 'Margareta' : '');
+      await word.fill(
+        (on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count())
+          ? 'Margareta'
+          : '',
+      );
       await word.press('Enter');
       await page.waitForTimeout(60);
     }
-    await view().getByText(/none uncertain/).waitFor();
+    await view()
+      .getByText(/none uncertain/)
+      .waitFor();
     assert.ok(await view().getByRole('button', { name: 'Margareta' }).count(), 'the worn word was never offered');
     await view().getByRole('button', { name: 'Next page' }).click();
     await view().getByText('Page 2 of 2').waitFor();

@@ -80,7 +80,7 @@ export type Tool = Common &
       }
     | { view: 'document'; mode: Mode }
     | { view: 'image'; panel: 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export' }
-    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' | 'review' }
+    | { view: 'compress' | 'batch' | 'compare' | 'check' | 'prepare' | 'review' | 'page' }
   );
 
 const n = (v: Values, k: string) => Number(v[k] ?? 0);
@@ -303,36 +303,26 @@ export const tools: Tool[] = [
     aliases: 'fields checkbox acroform',
     kinds: P,
   },
-  form({
+  {
+    id: 'build-form',
+    view: 'page',
+    name: 'Build a form',
+    summary: 'Suggest and order fields, add sums and checks',
+    icon: 'form',
+    group: 'Edit PDF',
+    aliases: 'create fields tab order tooltip radio list date signature calculate suggest detect acroform',
+    kinds: P,
+  },
+  {
     id: 'fill-copies',
+    view: 'page',
     name: 'Fill many copies of a form',
     summary: 'One finished form for every row of a spreadsheet',
     icon: 'table',
     group: 'Edit PDF',
-    aliases: 'mail merge bulk csv json xfdf import certificates data',
-    button: 'Fill forms',
-    extra: {
-      label: 'Data file',
-      hint: 'A UTF-8 CSV, JSON or XFDF file. Its headings must match the field names: “Form data to a file” gives you a matching sheet.',
-      kinds: ['document', 'file'],
-    },
-    fields: [
-      {
-        key: 'name',
-        label: 'Name files after this column',
-        type: 'text',
-        value: '',
-        optional: true,
-        placeholder: 'Numbers, if left empty',
-      },
-      { key: 'flatten', label: 'Lock the answers', type: 'toggle', value: false, hint: 'Turns fields into plain text' },
-    ],
-    build: (v, f) => ({
-      steps: [{ op: 'fill-from-data', input: f.length - 1, nameBy: s(v, 'name') || undefined, flatten: b(v, 'flatten') }],
-      combine: true,
-      pattern: '{stem}-filled.pdf',
-    }),
-  }),
+    aliases: 'mail merge bulk xlsx excel csv json xfdf import certificates data',
+    kinds: P,
+  },
   form({
     id: 'form-data',
     name: 'Form data to a file',
@@ -366,6 +356,16 @@ export const tools: Tool[] = [
     icon: 'redact',
     group: 'Protect and review',
     aliases: 'black out hide censor gdpr',
+    kinds: P,
+  },
+  {
+    id: 'find-redact',
+    view: 'page',
+    name: 'Find and redact',
+    summary: 'Review emails, numbers and names, then remove them',
+    icon: 'redact',
+    group: 'Protect and review',
+    aliases: 'pattern search black out pii personal data gdpr iban card phone repeated header whole page',
     kinds: P,
   },
   {
@@ -1512,6 +1512,30 @@ export const tools: Tool[] = [
       { key: 'visible', label: 'Show a signature on the page', type: 'toggle', value: true },
       { key: 'page', label: 'Page', type: 'number', value: 1, min: 1, when: (v) => b(v, 'visible') },
       { key: 'at', label: 'Position', type: 'anchor', value: 'bottom-right', when: (v) => b(v, 'visible') },
+      {
+        key: 'certify',
+        label: 'Changes allowed afterwards',
+        type: 'select',
+        value: '',
+        options: [
+          ['', 'Don’t set a rule'],
+          ['1', 'None'],
+          ['2', 'Filling in and signing'],
+          ['3', 'Also comments'],
+        ],
+        hint: 'Certifies the document. Only its first signature can do this.',
+        advanced: true,
+      },
+      {
+        key: 'field',
+        label: 'Signature field',
+        type: 'text',
+        value: '',
+        optional: true,
+        placeholder: 'Name of an empty field',
+        hint: 'Its place on the page is used',
+        advanced: true,
+      },
     ],
     build: (v, f) => {
       const info = f[0]?.info,
@@ -1536,6 +1560,8 @@ export const tools: Tool[] = [
             location: s(v, 'place'),
             page: b(v, 'visible') ? page : undefined,
             area: b(v, 'visible') ? { x, y, w, h } : undefined,
+            field: s(v, 'field') || undefined,
+            certify: some(v, 'certify'),
           },
         ],
         combine: true,
@@ -1564,17 +1590,16 @@ export const tools: Tool[] = [
     { op: 'unlock' },
     '{stem}-unlocked.pdf',
   ),
-  simple(
-    'sanitise',
-    'Remove hidden data',
-    'Scripts, attachments, comments and metadata',
-    'shield',
-    'Protect and review',
-    'sanitize clean metadata privacy javascript',
-    'Clean',
-    { op: 'sanitise' },
-    '{stem}-clean.pdf',
-  ),
+  {
+    id: 'sanitise',
+    view: 'page',
+    name: 'Clean before sharing',
+    summary: 'Find and remove hidden data, comments and details',
+    icon: 'shield',
+    group: 'Protect and review',
+    aliases: 'sanitize sanitise remove hidden data metadata gps privacy javascript attachments layers versions',
+    kinds: P,
+  },
   {
     id: 'compare',
     view: 'compare',

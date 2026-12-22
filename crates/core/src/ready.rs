@@ -561,7 +561,7 @@ impl Needs {
         }
         // Hidden text goes first, because recognised text is hidden too.
         if self.metadata != NeedsMetadata::Keep {
-            v.push(Operation::Sanitise {});
+            v.push(Operation::Sanitise { parts: None });
         }
         if !self.languages.is_empty() {
             v.push(Operation::Ocr {

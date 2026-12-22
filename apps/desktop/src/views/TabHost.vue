@@ -10,6 +10,10 @@ const BatchView = defineAsyncComponent(() => import('./BatchView.vue')),
   CheckDocs = defineAsyncComponent(() => import('./CheckDocs.vue')),
   CompareDocs = defineAsyncComponent(() => import('./CompareDocs.vue')),
   CompressView = defineAsyncComponent(() => import('./CompressView.vue'));
+const CleanView = defineAsyncComponent(() => import('./CleanView.vue')),
+  DataMerge = defineAsyncComponent(() => import('./DataMerge.vue')),
+  FormBuilder = defineAsyncComponent(() => import('./FormBuilder.vue')),
+  RedactMany = defineAsyncComponent(() => import('./RedactMany.vue'));
 const ReviewText = defineAsyncComponent(() => import('./ReviewText.vue'));
 const ImageStudio = defineAsyncComponent(() => import('./ImageStudio.vue')),
   PdfEditor = defineAsyncComponent(() => import('./PdfEditor.vue')),
@@ -42,7 +46,13 @@ const form = computed(() => {
         v-else-if="tab.tool === 'prepare-upload'"
         :id="tab.id"
         :files="tab.files"
-        :preset="String(tab.values?.preset ?? '')" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><ReviewText
+        :preset="String(tab.values?.preset ?? '')" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><CleanView
+        v-else-if="tab.tool === 'sanitise'"
+        :id="tab.id"
+        :files="tab.files" /><RedactMany v-else-if="tab.tool === 'find-redact'" :id="tab.id" :files="tab.files" /><FormBuilder
+        v-else-if="tab.tool === 'build-form'"
+        :id="tab.id"
+        :files="tab.files" /><DataMerge v-else-if="tab.tool === 'fill-copies'" :id="tab.id" :files="tab.files" /><ReviewText
         v-else-if="tab.tool === 'review-ocr'"
         :id="tab.id"
         :files="tab.files" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files" :values="tab.values ?? {}"

@@ -553,6 +553,8 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                 location: String::new(),
                 page: None,
                 area: None,
+                field: None,
+                certify: None,
             };
             (c, vec![vec![op]], false, "{stem}-signed.{ext}".into())
         }

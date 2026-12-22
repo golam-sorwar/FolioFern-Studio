@@ -5,14 +5,18 @@ import type { AnnotKind } from "./AnnotKind";
 import type { Area } from "./Area";
 import type { AssembleItem } from "./AssembleItem";
 import type { Axis } from "./Axis";
+import type { CleanPart } from "./CleanPart";
 import type { ColourPolicy } from "./ColourPolicy";
+import type { ColumnUse } from "./ColumnUse";
 import type { Crop } from "./Crop";
 import type { FieldKind } from "./FieldKind";
+import type { FieldRule } from "./FieldRule";
 import type { FieldValue } from "./FieldValue";
 import type { Filter } from "./Filter";
 import type { FormDataFormat } from "./FormDataFormat";
 import type { ImageFormat } from "./ImageFormat";
 import type { MetadataPolicy } from "./MetadataPolicy";
+import type { NewField } from "./NewField";
 import type { NumberStyle } from "./NumberStyle";
 import type { ObjectRef } from "./ObjectRef";
 import type { ObscureMode } from "./ObscureMode";
@@ -29,6 +33,7 @@ import type { Permissions } from "./Permissions";
 import type { Point } from "./Point";
 import type { Preset } from "./Preset";
 import type { RedactMark } from "./RedactMark";
+import type { RepeatMark } from "./RepeatMark";
 import type { ResizeMode } from "./ResizeMode";
 import type { ScanLook } from "./ScanLook";
 import type { Secret } from "./Secret";
@@ -62,7 +67,15 @@ straighten?: boolean, look?: ScanLook, } | { "op": "interleave", group: number, 
 /**
  * Where the visible note goes; none keeps the signature invisible.
  */
-page?: number, area?: Area, } | { "op": "archive-pdf", 
+page?: number, area?: Area, 
+/**
+ * An empty signature field to use. Its place comes before the one above.
+ */
+field?: string, 
+/**
+ * Certifies the document: 1 allows no change, 2 filling in and signing, 3 comments too.
+ */
+certify?: number, } | { "op": "archive-pdf", 
 /**
  * Embed metric-compatible faces for standard fonts missing from the file.
  */
@@ -126,11 +139,23 @@ expect?: number, } | { "op": "add-text", page: number, area: Area, text: string,
 /**
  * Indexes where the pen was lifted, for drawings such as signatures.
  */
-breaks?: Array<number>, fill?: string, opacity?: number, } | { "op": "replace-image", page: number, object: number, input: number, everyOccurrence: boolean, } | { "op": "delete-image", page: number, object: number, } | { "op": "annotate", page: number, kind: AnnotKind, areas: Array<Area>, points: Array<Point>, colour: string, contents: string, author?: string, } | { "op": "edit-annotation", page: number, index: number, contents: string, } | { "op": "delete-annotation", page: number, index?: number, } | { "op": "flatten", annotations: boolean, forms: boolean, } | { "op": "fill-form", values: Array<FieldValue>, } | { "op": "add-field", page: number, area: Area, kind: FieldKind, name: string, options: Array<string>, required: boolean, tooltip: string, } | { "op": "redact", marks: Array<RedactMark>, dpi: number, colour: string, 
+breaks?: Array<number>, fill?: string, opacity?: number, } | { "op": "replace-image", page: number, object: number, input: number, everyOccurrence: boolean, } | { "op": "delete-image", page: number, object: number, } | { "op": "annotate", page: number, kind: AnnotKind, areas: Array<Area>, points: Array<Point>, colour: string, contents: string, author?: string, } | { "op": "edit-annotation", page: number, index: number, contents: string, } | { "op": "delete-annotation", page: number, index?: number, } | { "op": "flatten", annotations: boolean, forms: boolean, } | { "op": "fill-form", values: Array<FieldValue>, } | { "op": "add-field", page: number, area: Area, kind: FieldKind, name: string, options: Array<string>, required: boolean, tooltip: string, } | { "op": "add-fields", fields: Array<NewField>, } | { "op": "change-field", name: string, rename?: string, tooltip?: string, required?: boolean, readOnly?: boolean, rule?: FieldRule, } | { "op": "delete-field", name: string, } | { "op": "order-fields", names: Array<string>, } | { "op": "redact", marks: Array<RedactMark>, dpi: number, colour: string, 
 /**
  * Text that must not survive anywhere in the result.
  */
-mustNotContain?: Array<string>, } | { "op": "sanitise", } | { "op": "ocr", 
+mustNotContain?: Array<string>, 
+/**
+ * Areas removed at the same place of several pages.
+ */
+repeat?: Array<RepeatMark>, 
+/**
+ * Pages removed completely. They stay as blank sheets in the fill colour.
+ */
+wholePages?: string, 
+/**
+ * Recognises the text of the cleaned pictures in these languages, so the copy can be searched.
+ */
+searchable?: Array<string>, } | { "op": "sanitise", parts?: Array<CleanPart>, } | { "op": "ocr", 
 /**
  * In order of importance.
  */
@@ -146,4 +171,12 @@ pages?: Array<OcrChoice>,
 /**
  * Pages whose words somebody has read and corrected. They are written as they are.
  */
-reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };
+reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, 
+/**
+ * Which column fills which field. Columns not listed fill the field with the same name.
+ */
+map?: Array<ColumnUse>, 
+/**
+ * Sheet of a workbook; the first one with data when left out.
+ */
+sheet?: string, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };

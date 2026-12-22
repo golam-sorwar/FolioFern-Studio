@@ -17,6 +17,12 @@ pub struct Input {
     #[serde(default)]
     pub password: Secret,
 }
+impl Input {
+    /// The password, when one was given.
+    pub fn key(&self) -> Option<&str> {
+        (!self.password.0.is_empty()).then_some(self.password.0.as_str())
+    }
+}
 
 /// One unit of heavy work, run by a process of its own.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,6 +153,36 @@ pub enum Ask {
     },
     Check {
         input: Input,
+        /// Folder with the certificates the person chose to trust.
+        #[serde(default)]
+        trusted: Option<PathBuf>,
+    },
+    /// Finds what a file holds besides what its pages show.
+    Hidden {
+        input: Input,
+    },
+    /// Finds text that may need to be redacted.
+    Sensitive {
+        input: Input,
+        kinds: Vec<crate::SensitiveKind>,
+        terms: Vec<String>,
+    },
+    /// Places on a page that look made for filling in.
+    SuggestFields {
+        id: String,
+        page: usize,
+    },
+    /// Compares a data file with a form and tells what filling it would do.
+    PreviewData {
+        form: Input,
+        data: Input,
+        map: Vec<crate::ColumnUse>,
+        name_by: Option<String>,
+        sheet: Option<String>,
+    },
+    /// Names in a certificate file.
+    Certificate {
+        input: Input,
     },
     /// Compares a finished file with what was asked for.
     Verify {
@@ -206,6 +242,10 @@ pub enum Answer {
     Names(Vec<String>),
     Differences(Vec<PageDifference>),
     Checked(crate::DocumentCheck),
+    Hidden(Vec<crate::HiddenItem>),
+    Sensitive(Vec<crate::SensitiveHit>),
+    Suggested(Vec<crate::NewField>),
+    Data(crate::DataPreview),
     Verdicts(Vec<crate::ready::Verdict>),
     Languages(Languages),
     Added(Vec<AddedModel>),
