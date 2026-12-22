@@ -64,7 +64,7 @@ Most tools work straight after installing. These need something more in version 
 | For | You need |
 | --- | --- |
 | Word, Excel and PowerPoint to PDF | [LibreOffice](https://www.libreoffice.org/download/), found automatically |
-| Video and sound | [FFmpeg and FFprobe](docs/media-pack.md) |
+| Video and sound | [FFmpeg](https://ffmpeg.org/download.html), with FFprobe |
 | Reading scans in other languages than English | [Language files](docs/help.md#recognise-text-in-scans) |
 | Translating | [Translation models](docs/models.md) |
 
@@ -81,7 +81,7 @@ Most tools work straight after installing. These need something more in version 
 | The *Open Anyway* button is missing | Try to open the application again, then look again. If it stays away, run `xattr -dr com.apple.quarantine "/Applications/FolioFern Studio.app"` in *Terminal*. This removes the mark macOS puts on downloads, for this application only |
 | `apt` reports missing packages | The package needs Ubuntu 24.04, Debian 13 or later. Try the AppImage |
 | The AppImage does nothing | Install FUSE (`sudo apt install libfuse2t64`), or start it with `--appimage-extract-and-run` |
-| Something else | [Report it](https://github.com/golam-sorwar/FolioFern-Studio/issues/new/choose) with your system and its version |
+| Something else | [Report it](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your system and its version |
 
 </details>
 
@@ -145,8 +145,8 @@ Results can be printed as JSON. Passwords are asked for, never taken as argument
 You need [Rust](https://rustup.rs) (stable), [Node](https://nodejs.org) 26, [pnpm](https://pnpm.io) 12, NASM and a few system libraries, which [CONTRIBUTING.md](CONTRIBUTING.md#set-up) lists for each system. Then:
 
 ```sh
-git clone https://github.com/golam-sorwar/FolioFern-Studio
-cd FolioFern-Studio
+git clone https://github.com/golam-sorwar/QuireHut
+cd QuireHut
 node scripts/setup.mjs              # the PDF engine, checked by its hash
 pnpm --dir apps/desktop install
 
@@ -182,7 +182,7 @@ flowchart LR
 
 You don't have to write code to help:
 
-- **Report a problem** or suggest something in the [issues](https://github.com/golam-sorwar/FolioFern-Studio/issues/new/choose). Use a made-up file, never a private one.
+- **Report a problem** or suggest something in the [issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose). Use a made-up file, never a private one.
 - **Try it on Windows or a Mac.** So far only automatic checks have used it there, so a short report about your computer is worth a lot.
 - **Pick a gap** from the [known limits](docs/limitations.md) and tell us in an issue that you are on it.
 
