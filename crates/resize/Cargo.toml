@@ -1,0 +1,9 @@
+[package]
+name = "ff-resize"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[dependencies]
+image.workspace = true
+fast_image_resize = { version = "6", features = ["rayon", "image"] }
