@@ -48,6 +48,17 @@ pub fn tesseract() -> Option<PathBuf> {
         ],
     )
 }
+/// The scanning program that comes with SANE.
+pub fn scanimage() -> Option<PathBuf> {
+    pick(
+        &[],
+        &[
+            "/usr/bin/scanimage",
+            "/opt/homebrew/bin/scanimage",
+            "/usr/local/bin/scanimage",
+        ],
+    )
+}
 /// First line of an engine's answer that satisfies a test; it may use either output.
 fn line(arg: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
     let o = Command::new(tesseract()?).arg(arg).stdin(Stdio::null()).output().ok()?;

@@ -60,6 +60,7 @@ fn limit(a: &Ask) -> u64 {
         | Ask::Save { .. }
         | Ask::Compare { .. }
         | Ask::Check { .. }
+        | Ask::Tables { .. }
         | Ask::Verify { .. }
         | Ask::AddModels { .. }
         | Ask::CheckModels

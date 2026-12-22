@@ -11,13 +11,16 @@ use ff_core::{
     *,
 };
 use ff_export::{files, is_one_of, publish, Identity, Outcome};
-use ff_jobs::{id, viewer::Doc, Item, Program, Queue, Target, Viewer};
+use ff_jobs::{id, viewer::Doc, Item, Program, Queue, Scanning, Target, Viewer};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU32, Ordering::Relaxed},
+        Arc, Mutex, MutexGuard,
+    },
     time::Duration,
 };
 
@@ -71,6 +74,10 @@ pub struct Broker {
     checking: Mutex<(String, HashSet<String>)>,
     /// Recognition takes long, so it never holds up the other two.
     reader: Viewer,
+    scanning: Scanning,
+    /// Pages scanned since the start, for their names.
+    scanned: AtomicU32,
+    program: Program,
 }
 
 pub(crate) fn revision(i: &Identity) -> String {
@@ -153,6 +160,9 @@ impl Broker {
             checks: viewer(&scratch),
             checking: Mutex::default(),
             reader: viewer(&scratch),
+            scanning: Scanning::default(),
+            scanned: AtomicU32::new(0),
+            program: program.clone(),
             shell,
             scratch,
             _lock: lock,
@@ -557,6 +567,33 @@ impl Broker {
             let _ = fs::remove_file(&i.path);
         }
         r
+    }
+    /// One request to a scanner. Pages become open files as they arrive, and stay when the scan ends early.
+    fn scan(&self, ask: &ScanAsk) -> Result<ScanAnswer> {
+        let (work, keep) = (self.scratch.join(id()), self.scratch.join(id()));
+        fs::create_dir(&work)?;
+        let r = self.scanning.ask(&self.program, &work, ask, |p| {
+            let ScanAnswer::Page(p) = p else { return };
+            let n = self.scanned.fetch_add(1, Relaxed) + 1;
+            let to = keep.join(format!("Scanned page {n:03}.png"));
+            // The worker names the file, so only one in its own folder is taken.
+            if p.file.parent() == Some(work.as_path())
+                && fs::create_dir_all(&keep).is_ok()
+                && fs::rename(&p.file, &to).is_ok()
+            {
+                for file in self.add(vec![to]) {
+                    self.shell.emit(Event::Scanned {
+                        file: Box::new(file),
+                        blank: p.blank,
+                    });
+                }
+            }
+        });
+        let _ = fs::remove_dir_all(&work);
+        match r? {
+            ScanAnswer::Done(Some(e)) => Err(e),
+            a => Ok(a),
+        }
     }
     /// Writes a state of a document to a private file that a job can read.
     fn snapshot(&self, d: &Doc) -> Result<FileRef> {
@@ -1293,6 +1330,33 @@ impl Broker {
                 Answer::Models(m) => to_json(m),
                 _ => Err(FfError::WorkerCrashed),
             },
+            Command::Tables { handle, options } => {
+                let ask = |input| Ask::Tables { input, options };
+                match self.briefly(handle, |input| self.reader.ask(None, ask(input)))?.0 {
+                    Answer::Tables(t) => to_json(t),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::Scanners => match self.scan(&ScanAsk::List)? {
+                ScanAnswer::List(l) => to_json(l),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::ScannerAbilities { device } => match self.scan(&ScanAsk::Abilities(device))? {
+                ScanAnswer::Abilities(a) => to_json(a),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            // The number of pages tells the interface how many events to wait for.
+            Command::Scan { order } => {
+                let before = self.scanned.load(Relaxed);
+                match self.scan(&ScanAsk::Scan(order))? {
+                    ScanAnswer::Done(None) => to_json(self.scanned.load(Relaxed) - before),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::CancelScan => {
+                self.scanning.cancel();
+                done()
+            }
             Command::Recognise {
                 handle,
                 page,

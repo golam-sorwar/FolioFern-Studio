@@ -316,7 +316,12 @@ pub struct PageDifference {
 pub enum Inspection {
     Image(ImageInfo),
     Pdf(PdfInfo),
-    Document { format: String },
+    Document {
+        format: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        parts: crate::OfficeParts,
+    },
 }
 
 impl Inspection {

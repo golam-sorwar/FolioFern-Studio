@@ -21,10 +21,12 @@ import type { OcrFormat } from "./OcrFormat";
 import type { OcrMode } from "./OcrMode";
 import type { OcrPage } from "./OcrPage";
 import type { OcrProfile } from "./OcrProfile";
+import type { OfficeOptions } from "./OfficeOptions";
 import type { Order } from "./Order";
 import type { OrientMode } from "./OrientMode";
 import type { OutlineItem } from "./OutlineItem";
 import type { PageFit } from "./PageFit";
+import type { PageLook } from "./PageLook";
 import type { Permissions } from "./Permissions";
 import type { Point } from "./Point";
 import type { Preset } from "./Preset";
@@ -34,6 +36,7 @@ import type { ScanLook } from "./ScanLook";
 import type { Secret } from "./Secret";
 import type { ShapeKind } from "./ShapeKind";
 import type { SplitBy } from "./SplitBy";
+import type { TableOptions } from "./TableOptions";
 import type { TextAlign } from "./TextAlign";
 import type { TextFit } from "./TextFit";
 import type { TextStyle } from "./TextStyle";
@@ -146,4 +149,16 @@ pages?: Array<OcrChoice>,
 /**
  * Pages whose words somebody has read and corrected. They are written as they are.
  */
-reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };
+reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", 
+/**
+ * Stores pictures inside the text.
+ */
+pictures?: boolean, } | { "op": "pdf-to-html", look?: PageLook, } | { "op": "pdf-to-docx", look?: PageLook, } | { "op": "pdf-to-xlsx", tables?: TableOptions, } | { "op": "pdf-to-csv", tables?: TableOptions, } | { "op": "pdf-to-pptx", 
+/**
+ * Puts what cannot be edited behind the slide as a picture of its own.
+ */
+background?: boolean, } | { "op": "office-to-pdf", office?: OfficeOptions, } | { "op": "markup-to-pdf", width: number, height: number, margin: number, 
+/**
+ * Chosen files that a saved web page may use. Nothing else is loaded.
+ */
+files?: Array<number>, };

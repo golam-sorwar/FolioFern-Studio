@@ -1,5 +1,5 @@
 //! Runs a list of operations over real files. Used unchanged by the editor, quick tools, batch and command line.
-use ff_convert::{formdata, layout, markup, ocr, office, ooxml, text};
+use ff_convert::{formdata, layout, markup, ocr, office, ooxml, scene, slides, tables, text, word};
 use ff_core::protocol::{Input, Produced, Work};
 use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
@@ -297,7 +297,9 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
         Value::Document(b, name) => {
             let kind = office::sniff(&b, &name).ok_or_else(|| FfError::unsupported("this file type"))?;
             let (pdf, warnings) = match op {
-                Operation::MarkupToPdf { width, height, margin } if matches!(kind, "md" | "txt" | "csv") => {
+                Operation::MarkupToPdf {
+                    width, height, margin, ..
+                } if matches!(kind, "md" | "txt" | "csv" | "css") => {
                     let s = String::from_utf8_lossy(&b);
                     markup::to_pdf(
                         s.trim_start_matches('\u{FEFF}'),
@@ -307,13 +309,28 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                         *margin as f64,
                     )?
                 }
-                Operation::MarkupToPdf { .. } | Operation::OfficeToPdf {} if kind == "html" => {
-                    markup::html_to_pdf(&String::from_utf8_lossy(&b))?
+                Operation::MarkupToPdf {
+                    width,
+                    height,
+                    margin,
+                    files,
+                } if kind == "html" => {
+                    let mut beside = markup::Beside::default();
+                    for i in files {
+                        let f = c.input(*i)?;
+                        beside.files.push((f.name.clone(), read(f)?));
+                    }
+                    let paper = [*width as f64, *height as f64, *margin as f64];
+                    markup::html_to_pdf(&b, Some(paper), beside)?
                 }
-                Operation::MarkupToPdf { .. } | Operation::OfficeToPdf {} => match kind {
-                    "md" | "txt" => markup::to_pdf(&String::from_utf8_lossy(&b), kind == "md", 595.28, 841.89, 56.0)?,
-                    k => office::to_pdf(&b, k)?,
-                },
+                Operation::OfficeToPdf { .. } if kind == "html" => markup::html_to_pdf(&b, None, Default::default())?,
+                Operation::OfficeToPdf { office } if !matches!(kind, "md" | "txt" | "css") => {
+                    office::to_pdf(&b, kind, office)?
+                }
+                Operation::MarkupToPdf { .. } => office::to_pdf(&b, kind, &Default::default())?,
+                Operation::OfficeToPdf { .. } => {
+                    markup::to_pdf(&String::from_utf8_lossy(&b), kind == "md", 595.28, 841.89, 56.0)?
+                }
                 _ => return Err(FfError::invalid("convert this file to PDF first")),
             };
             let mut d = Doc::open(&pdf, None)?;
@@ -594,11 +611,12 @@ fn recognised_text(c: &mut Context, o: &ocr::Options, format: OcrFormat, pages: 
             "layout-approximated",
             "text stays editable; fonts, columns and spacing may differ from the original",
         ));
-        let l: Vec<_> = read.iter().map(layout::recognised).collect();
+        let mut l: Vec<_> = read.iter().map(layout::recognised).collect();
+        layout::rank(&mut l);
         match format {
             OcrFormat::Markdown => text::markdown(&l).into_bytes(),
             OcrFormat::Html => text::html(&l, &ff_convert_stem(&c.inputs[0].name)).into_bytes(),
-            _ => ooxml::docx(&l, &mut |i| png(&at(i)?.0.to_rgba8()))?,
+            _ => word::flowing(&l, &mut |i| png(&at(i)?.0.to_rgba8()))?.bytes,
         }
     };
     let facts = OutputFacts {
@@ -798,12 +816,12 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             flatten,
         } => fill_copies(c, *d, *input, name_by.as_deref(), *flatten)?,
         PdfToText {}
-        | PdfToMarkdown {}
-        | PdfToHtml {}
-        | PdfToDocx {}
-        | PdfToXlsx {}
-        | PdfToCsv {}
-        | PdfToPptx {}
+        | PdfToMarkdown { .. }
+        | PdfToHtml { .. }
+        | PdfToDocx { .. }
+        | PdfToXlsx { .. }
+        | PdfToCsv { .. }
+        | PdfToPptx { .. }
         | KeySentences { .. } => convert(c, &mut d, op)?,
         _ => {
             let d = edit_doc(c, *d, op)?;
@@ -883,16 +901,35 @@ fn fill_copies(c: &mut Context, mut d: Doc, input: usize, name_by: Option<&str>,
 }
 
 fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
+    use ff_core::PageLook;
     let title = inspect::info(d)?
         .title
         .unwrap_or_else(|| ff_convert_stem(&c.inputs[0].name));
     let bytes = d.save()?;
-    c.say("reading-text", 0, None);
-    let l = layout::pages(&bytes)?;
+    let mut book = scene::Book::open(&bytes)?;
+    drop(bytes);
+    let n = book.len();
+    let exact = matches!(
+        op,
+        Operation::PdfToDocx { look: PageLook::Exact } | Operation::PdfToHtml { look: PageLook::Exact }
+    );
+    // Slides keep the labels of drawings as text, because the drawing itself is in the background.
+    let want = match op {
+        Operation::PdfToDocx { .. } | Operation::PdfToHtml { .. } if !exact => scene::Want::ALL,
+        Operation::PdfToMarkdown { pictures: true } | Operation::PdfToPptx { background: false } => scene::Want::ALL,
+        Operation::PdfToPptx { .. } => scene::Want::PICTURES,
+        _ => scene::Want::TEXT,
+    };
+    let mut l = Vec::with_capacity(n);
+    for i in 0..n {
+        c.say("reading-text", i, Some(n));
+        l.push(layout::arrange(book.scene(i, want)?));
+    }
+    layout::rank(&mut l);
     let empty: Vec<String> = l
         .iter()
         .enumerate()
-        .filter(|(_, p)| p.blocks.is_empty())
+        .filter(|(_, p)| p.segs.is_empty())
         .map(|(i, _)| (i + 1).to_string())
         .collect();
     let mut w = vec![];
@@ -906,32 +943,46 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
         ));
     }
     let facts = |w: Vec<Warning>| OutputFacts {
-        pages: Some(l.len() as u32),
+        pages: Some(n as u32),
         warnings: w,
         ..Default::default()
     };
-    if empty.len() == l.len()
-        && matches!(
+    if empty.len() == n
+        && !matches!(
             op,
-            Operation::PdfToText {}
-                | Operation::PdfToMarkdown {}
-                | Operation::PdfToHtml {}
-                | Operation::PdfToXlsx {}
-                | Operation::PdfToCsv {}
-                | Operation::KeySentences { .. }
+            Operation::PdfToDocx { .. } | Operation::PdfToPptx { .. } | Operation::PdfToHtml { look: PageLook::Exact }
         )
     {
         return Err(FfError::invalid(
             "this document has no text layer; run text recognition first",
         ));
     }
+    let list = |v: Vec<usize>| v.iter().map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ");
     let approx = |w: &mut Vec<Warning>| {
         w.push(Warning::new(
             "layout-approximated",
             "text stays editable; fonts, columns and spacing may differ from the original",
-        ))
+        ));
+        let drawn = |p: &layout::PageLayout| {
+            p.blocks
+                .iter()
+                .filter(|b| matches!(b, layout::Block::Picture { figure: true, .. }))
+                .count()
+        };
+        let v: Vec<String> = l
+            .iter()
+            .enumerate()
+            .filter(|p| drawn(p.1) > 0)
+            .map(|(i, p)| format!("page {} ({})", i + 1, drawn(p)))
+            .collect();
+        if !v.is_empty() {
+            w.push(Warning::new("drawings-flattened", v.join(", ")));
+        }
+        let v: Vec<usize> = (0..n).filter(|i| l[*i].skipped > 0).collect();
+        if !v.is_empty() {
+            w.push(Warning::new("decoration-left-out", list(v)));
+        }
     };
-    let dpi = |i: usize| (1600.0 / (l[i].width.max(l[i].height) / 72.0)).clamp(36.0, 150.0);
     match op {
         Operation::KeySentences { count } => {
             let (text, compared, all) = ff_convert::digest::key_sentences(&l, *count)?;
@@ -950,83 +1001,163 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
             )
         }
         Operation::PdfToText {} => c.emit("", "txt", None, text::plain(&l).as_bytes(), facts(w)),
-        Operation::PdfToMarkdown {} => {
-            approx(&mut w);
+        Operation::PdfToMarkdown { pictures } => {
+            if *pictures {
+                approx(&mut w);
+            } else {
+                w.push(Warning::new(
+                    "layout-approximated",
+                    "text stays editable; fonts, columns and spacing may differ from the original",
+                ));
+                let v: Vec<usize> = (0..n).filter(|i| book.has_pictures(*i) && !l[*i].scanned).collect();
+                if !v.is_empty() {
+                    w.push(Warning::new("pictures-left-out", list(v)));
+                }
+            }
             c.emit("", "md", None, text::markdown(&l).as_bytes(), facts(w))
         }
-        Operation::PdfToHtml {} => {
+        Operation::PdfToDocx { .. } | Operation::PdfToHtml { .. } if exact => {
+            let html = matches!(op, Operation::PdfToHtml { .. });
+            let (mut pages, mut flat) = (vec![], vec![]);
+            for (i, p) in l.iter().enumerate() {
+                c.say("drawing", i, Some(n));
+                let back = book.backdrop(i, &Default::default())?;
+                let seen = book.flattened(i)?;
+                if p.scanned {
+                    flat.push(format!("page {}: everything, because it is a scan", i + 1));
+                } else if back.is_some() {
+                    flat.extend(seen.map(|s| format!("page {}: {s}", i + 1)));
+                }
+                pages.push(word::Fixed {
+                    width: p.width,
+                    height: p.height,
+                    backdrop: back.map(|b| png(&b)).transpose()?,
+                    // The words of a scan are in its picture; a web page can hold them unseen, a Word page can't.
+                    lines: p
+                        .segs
+                        .iter()
+                        .filter(|s| s.turn == 0 && (html || !s.hidden))
+                        .cloned()
+                        .collect(),
+                });
+            }
+            if !flat.is_empty() {
+                w.push(Warning::new("look-flattened", flat.join("; ")));
+            }
+            w.push(Warning::new(
+                "look-kept",
+                "every line stands on its own, so text does not flow",
+            ));
+            if html {
+                c.emit("", "html", None, text::visual(&pages, &title).as_bytes(), facts(w))
+            } else {
+                c.emit("", "docx", None, &word::fixed(&pages)?, facts(w))
+            }
+        }
+        Operation::PdfToHtml { .. } => {
             approx(&mut w);
             c.emit("", "html", None, text::html(&l, &title).as_bytes(), facts(w))
         }
-        Operation::PdfToDocx {} => {
+        Operation::PdfToDocx { .. } => {
             approx(&mut w);
-            let v = Pdfium::get()?.open(bytes.clone(), None)?;
-            let b = ooxml::docx(&l, &mut |i| png(&v.render(i, dpi(i))?))?;
-            c.emit("", "docx", None, &b, facts(w))
+            let r = word::flowing(&l, &mut |i| png(&book.picture(i)?))?;
+            c.emit("", "docx", None, &r.bytes, facts(w))
         }
-        Operation::PdfToPptx {} => {
-            approx(&mut w);
-            // Remove page text first so the picture does not repeat the editable boxes.
-            let v = Pdfium::get()?.open(without_text(&bytes)?, None)?;
-            let b = ooxml::pptx(&l, &mut |i| png(&v.render(i, dpi(i))?))?;
-            c.emit("", "pptx", None, &b, facts(w))
+        Operation::PdfToPptx { background } => {
+            let (mut made, mut kept) = (vec![], vec![]);
+            for (i, p) in l.iter().enumerate() {
+                c.say("drawing", i, Some(n));
+                let (own, tables) = slides::shapes(p);
+                let scan = p.scanned || p.segs.is_empty();
+                let mut without: std::collections::HashSet<usize> = Default::default();
+                let mut pictures = vec![];
+                for (k, b) in p.blocks.iter().enumerate() {
+                    if let layout::Block::Picture { picture, .. } = b {
+                        if !*background || !scan && picture.at.is_some() {
+                            pictures.push(k);
+                            without.extend(picture.at);
+                        }
+                    }
+                }
+                let backdrop = if *background {
+                    if !scan {
+                        without.extend(own.iter().chain(&tables).map(|k| p.shapes[*k].at));
+                    }
+                    book.backdrop(i, &without)?
+                } else {
+                    None
+                };
+                if backdrop.is_some() {
+                    kept.push(i);
+                }
+                made.push(slides::Slide {
+                    page: p,
+                    backdrop: backdrop.map(|b| png(&b)).transpose()?,
+                    text: !(scan && *background),
+                    pictures,
+                    shapes: if scan && *background { vec![] } else { own },
+                });
+            }
+            let scans: Vec<usize> = (0..n).filter(|i| *background && l[*i].scanned).collect();
+            if !scans.is_empty() {
+                w.push(Warning::new("scan-is-picture", list(scans)));
+            }
+            if !kept.is_empty() {
+                w.push(Warning::new("background-kept", list(kept)));
+            }
+            if l.iter().any(|p| (p.width, p.height) != (l[0].width, l[0].height)) {
+                w.push(Warning::new(
+                    "slide-sizes",
+                    "pages of other sizes were fitted onto the same slide",
+                ));
+            }
+            w.push(Warning::new(
+                "layout-approximated",
+                "text stays editable; fonts, columns and spacing may differ from the original",
+            ));
+            c.emit("", "pptx", None, &slides::pptx(&made)?, facts(w))
         }
-        _ => {
-            let t = text::tables(&l);
-            if !l
-                .iter()
-                .any(|p| p.blocks.iter().any(|b| matches!(b, layout::Block::Table { .. })))
-            {
+        Operation::PdfToXlsx { tables: o } | Operation::PdfToCsv { tables: o } => {
+            let mut t = tables::collect(&l, o);
+            if t.is_empty() {
+                if !o.areas.is_empty() {
+                    return Err(FfError::invalid("there is no text in the marked areas"));
+                }
                 w.push(Warning::new(
                     "no-tables",
                     "no tables were found; each line of text became one row",
                 ));
+                t = tables::plain(&l);
             }
-            if matches!(op, Operation::PdfToXlsx {}) {
-                let mut seen = std::collections::HashMap::new();
-                let sheets: Vec<_> = t
-                    .into_iter()
-                    .map(|(p, r)| {
-                        let n = seen.entry(p).and_modify(|n| *n += 1).or_insert(1);
-                        (
-                            if *n == 1 {
-                                format!("Page {}", p + 1)
-                            } else {
-                                format!("Page {} ({n})", p + 1)
-                            },
-                            r,
-                        )
-                    })
-                    .collect();
-                return c.emit("", "xlsx", None, &ooxml::xlsx(&sheets)?, facts(w));
+            let doubts = t.iter().flat_map(|t| &t.cells).filter(|c| !c.doubt.is_empty()).count();
+            if doubts > 0 {
+                w.push(Warning::new("cells-to-check", doubts.to_string()));
+            }
+            for (t, n) in t.iter().flat_map(|t| t.notes.iter().map(move |n| (t, n))) {
+                w.push(Warning::new("table-note", format!("{}: {n}", t.name)));
+            }
+            if matches!(op, Operation::PdfToXlsx { .. }) {
+                return c.emit("", "xlsx", None, &ooxml::xlsx(&t, o.review)?, facts(w));
             }
             let n = t.len();
-            for (i, (p, r)) in t.iter().enumerate() {
+            for (i, t) in t.iter().enumerate() {
+                let page = t.parts.first().map_or(i, |p| p.page);
                 c.emit(
                     &if n == 1 {
                         String::new()
                     } else {
-                        format!("page-{:03}-table-{:02}", p + 1, i + 1)
+                        format!("page-{:03}-table-{:02}", page + 1, i + 1)
                     },
                     "csv",
-                    Some(p + 1),
-                    format!("\u{FEFF}{}", text::csv(r)).as_bytes(),
+                    Some(page + 1),
+                    format!("\u{FEFF}{}", text::csv(&tables::rows(t))).as_bytes(),
                     facts(w.clone()),
                 )?;
             }
             Ok(())
         }
+        _ => Err(FfError::invalid("this conversion")),
     }
-}
-
-fn without_text(b: &[u8]) -> Result<Vec<u8>> {
-    let mut d = Doc::open(b, None)?;
-    for p in d.page_ids() {
-        let mut ops = ff_pdf::walk::decode(&d.page_content(p)?)?;
-        ops.retain(|o| !matches!(o.operator.as_str(), "Tj" | "TJ" | "'" | "\""));
-        d.set_page_content(p, ff_pdf::walk::encode(ops)?)?;
-    }
-    d.save()
 }
 
 /// Document-to-document steps, shared with the interactive editor.

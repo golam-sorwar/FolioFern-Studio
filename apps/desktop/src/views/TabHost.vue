@@ -10,6 +10,8 @@ const BatchView = defineAsyncComponent(() => import('./BatchView.vue')),
   CheckDocs = defineAsyncComponent(() => import('./CheckDocs.vue')),
   CompareDocs = defineAsyncComponent(() => import('./CompareDocs.vue')),
   CompressView = defineAsyncComponent(() => import('./CompressView.vue'));
+const TablesView = defineAsyncComponent(() => import('./TablesView.vue')),
+  ScanView = defineAsyncComponent(() => import('./ScanView.vue'));
 const ReviewText = defineAsyncComponent(() => import('./ReviewText.vue'));
 const ImageStudio = defineAsyncComponent(() => import('./ImageStudio.vue')),
   PdfEditor = defineAsyncComponent(() => import('./PdfEditor.vue')),
@@ -45,7 +47,9 @@ const form = computed(() => {
         :preset="String(tab.values?.preset ?? '')" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><ReviewText
         v-else-if="tab.tool === 'review-ocr'"
         :id="tab.id"
-        :files="tab.files" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files" :values="tab.values ?? {}"
+        :files="tab.files" /><TablesView v-else-if="tab.tool === 'tables'" :id="tab.id" :files="tab.files" /><ScanView
+        v-else-if="tab.tool === 'scan'"
+        :id="tab.id" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files" :values="tab.values ?? {}"
     /></template>
   </div>
 </template>

@@ -12,7 +12,7 @@ const HTML: &str = "<html><body style='font-family:Liberation Sans'><h1>Quarterl
 
 #[test]
 fn office_round_trip_and_reconstruction() {
-    let (pdf, _) = markup::html_to_pdf(HTML).unwrap();
+    let (pdf, _) = markup::html_to_pdf(HTML.as_bytes(), None, Default::default()).unwrap();
     let raw = String::from_utf8_lossy(&pdf).to_lowercase();
     assert!(!raw.contains("libreoffice"));
     let l = layout::pages(&pdf).unwrap();
@@ -25,8 +25,8 @@ fn office_round_trip_and_reconstruction() {
     assert!(md.contains("| 00123 | Galway | 1,250.50 |"), "{md}");
     let h = text::html(&l, "a<b");
     assert!(h.contains("a&lt;b") && h.contains("<h1>Quarterly figures</h1>") && h.contains("<td>00456</td>"));
-    let t = text::tables(&l);
-    assert_eq!(t[0].1[1], ["00123", "Galway", "1,250.50"]);
+    let t = tables::collect(&l, &Default::default());
+    assert_eq!(tables::rows(&t[0])[1], ["00123", "Galway", "1,250.50"]);
     assert_eq!(
         text::csv(&[vec!["=1+1".into(), "-75".into(), "a,b".into(), "-x".into()]]),
         "'=1+1,-75,\"a,b\",'-x\r\n"
@@ -40,9 +40,19 @@ fn office_round_trip_and_reconstruction() {
         v.render(i, 72.0)?.write_to(&mut c, image::ImageFormat::Png).unwrap();
         Ok(c.into_inner())
     };
-    let docx = ooxml::docx(&l, &mut pic).unwrap();
-    let xlsx = ooxml::xlsx(&[("Page 1".into(), t[0].1.clone())]).unwrap();
-    let pptx = ooxml::pptx(&l, &mut pic).unwrap();
+    let docx = word::flowing(&l, &mut pic).unwrap().bytes;
+    let xlsx = ooxml::xlsx(&t, true).unwrap();
+    let slides: Vec<_> = l
+        .iter()
+        .map(|p| slides::Slide {
+            page: p,
+            backdrop: None,
+            text: true,
+            pictures: vec![],
+            shapes: vec![],
+        })
+        .collect();
+    let pptx = slides::pptx(&slides).unwrap();
     for (n, b, kind) in [
         ("a.docx", &docx, "docx"),
         ("a.xlsx", &xlsx, "xlsx"),
@@ -50,7 +60,7 @@ fn office_round_trip_and_reconstruction() {
     ] {
         std::fs::write(dir.path().join(n), b).unwrap();
         assert_eq!(office::sniff(b, n), Some(kind));
-        let (back, _) = office::to_pdf(b, kind).unwrap();
+        let (back, _) = office::to_pdf(b, kind, &Default::default()).unwrap();
         let t = text_of(&back);
         assert!(t.contains("Galway") && t.contains("00123"), "{n}: {t}");
     }
@@ -148,13 +158,10 @@ fn key_sentences_are_quotes_with_pages() {
     let page = |t: &str| PageLayout {
         width: 595.0,
         height: 842.0,
-        vector: false,
-        scanned: false,
         blocks: vec![Block::Paragraph {
             spans: vec![Span {
                 text: t.into(),
-                bold: false,
-                italic: false,
+                ..Default::default()
             }],
             area: Area {
                 x: 0.0,
@@ -163,7 +170,9 @@ fn key_sentences_are_quotes_with_pages() {
                 h: 1.0,
             },
             size: 11.0,
+            form: Default::default(),
         }],
+        ..Default::default()
     };
     let p = [
         page("The river survey measured water levels at twelve sites along the northern valley. Lunch was provided by volunteers from a nearby bakery."),

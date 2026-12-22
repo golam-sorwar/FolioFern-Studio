@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch, root } from './app.mjs';
 
@@ -278,7 +279,9 @@ const flows = {
     await answer(join(out, 'columns.pdf'));
     await page.getByRole('button', { name: 'Save a copy' }).click();
     await until(() => existsSync(join(out, 'columns.pdf')), 'the copy is saved');
-    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-']).toString().replace(/\s+/g, ' ');
+    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-'])
+      .toString()
+      .replace(/\s+/g, ' ');
     assert.ok(words.includes('surveyors returned. The valley survey covered') && words.includes('read at the office.'), words);
   },
 
@@ -891,10 +894,15 @@ const flows = {
     await view().getByRole('button', { name: 'Move Bengali up' }).click();
     await shot('languages-chosen');
     await add.fill('gaeilge');
-    await view().getByRole('button', { name: /^Irish/ }).click();
+    await view()
+      .getByRole('button', { name: /^Irish/ })
+      .click();
     const dialog = page.getByRole('dialog', { name: 'Recognition languages' });
     assert.equal(await dialog.getByRole('searchbox').inputValue(), 'gaeilge');
-    await dialog.getByText(/^Not installed/).first().waitFor();
+    await dialog
+      .getByText(/^Not installed/)
+      .first()
+      .waitFor();
     writeFileSync(join(out, 'gle.traineddata'), 'this is no model');
     await answer(join(out, 'gle.traineddata'), model);
     await dialog.getByRole('button', { name: 'Add files…' }).click();
@@ -921,18 +929,26 @@ const flows = {
     await choose('scans.pdf');
     await press('Read the first page');
     const word = view().getByRole('textbox', { name: 'Text of this word' });
-    await view().getByText(/\d+ uncertain word/).waitFor({ timeout: 60000 });
+    await view()
+      .getByText(/\d+ uncertain word/)
+      .waitFor({ timeout: 60000 });
     await page.waitForTimeout(900);
     await shot('review');
     for (let i = 0; i < 40 && (await word.count()); i++) {
       const on = (await view().locator('.word.on').boundingBox()).y;
       const sheet = await view().locator('.surface').boundingBox();
       // Only the worn line is wrong; its first damaged word gets the name.
-      await word.fill((on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count()) ? 'Margareta' : '');
+      await word.fill(
+        (on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count())
+          ? 'Margareta'
+          : '',
+      );
       await word.press('Enter');
       await page.waitForTimeout(60);
     }
-    await view().getByText(/none uncertain/).waitFor();
+    await view()
+      .getByText(/none uncertain/)
+      .waitFor();
     assert.ok(await view().getByRole('button', { name: 'Margareta' }).count(), 'the worn word was never offered');
     await view().getByRole('button', { name: 'Next page' }).click();
     await view().getByText('Page 2 of 2').waitFor();
@@ -948,6 +964,123 @@ const flows = {
     assert.equal(text.match(/Margareta/g)?.length, 1);
     assert.equal(text.match(/receipt-two/g)?.length, 1);
     assert.equal(text.match(/Delivery/g)?.length, 2);
+  },
+
+  /** Tables are found, a column line is moved with the keyboard, and the cells are checked before export. */
+  async tables({ page, shot, tool, choose, press, saveAs, view, home, out }) {
+    const pdf = join(home, 'ledger.pdf');
+    execFileSync('python3', [join(root, 'tests/fixtures/ledger.py'), pdf]);
+    await tool('Choose tables in a PDF');
+    await choose(pdf);
+    await press('Find tables');
+    await view().getByText('add up to').waitFor({ timeout: 60000 });
+    await view().getByText('1 cell to check').waitFor();
+    assert.equal(await view().locator('.preview tr').count(), 62, 'both pages are one table');
+    await page.waitForTimeout(900);
+    await shot('tables');
+    const lines = view().getByRole('slider', { name: /^Column line/ });
+    assert.equal(await lines.count(), 4);
+    await lines.nth(0).focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Delete');
+    await until(async () => (await lines.count()) === 3, 'the column line is removed');
+    await until(async () => (await view().locator('.preview tr').nth(1).locator('td').count()) === 4, 'the cells are joined');
+    await press('Add a column line');
+    await until(async () => (await lines.count()) === 4, 'a column line is added');
+    await press('Remove this area');
+    await until(async () => (await lines.count()) === 0, 'the area is removed');
+    // Drawing a frame over the table on the first page reads that part again.
+    const b = await view().locator('.surface').boundingBox(),
+      pane = await view().locator('.pane').boundingBox();
+    await page.mouse.move(b.x + b.width * 0.08, b.y + b.height * 0.13);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * 0.92, Math.min(b.y + b.height * 0.4, pane.y + pane.height - 8), { steps: 6 });
+    await page.mouse.up();
+    await until(async () => (await view().locator('.preview tr').count()) > 3, 'the drawn area is read');
+    await until(async () => (await lines.count()) === 4, 'the columns of the drawn area can be moved');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(500);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.ok(wide <= 0, `tables are ${wide}px too wide`);
+    await shot('tables-small');
+    await press('Create Excel file');
+    const x = await saveAs('ledger.xlsx');
+    const said = execFileSync('python3', [
+      '-I',
+      '-c',
+      "import sys;from openpyxl import load_workbook;w=load_workbook(sys.argv[1]).worksheets[0];print([c.data_type for r in w for c in r].count('f'),w['A2'].value)",
+      x,
+    ]).toString();
+    assert.match(said, /^0 0000/);
+    assert.deepEqual(readdirSync(out), ['ledger.xlsx']);
+  },
+
+  /** A saved web page takes only the pictures that were chosen, and says which are missing. */
+  async webpage({ answer, tool, choose, press, saveAs, view, home, shot }) {
+    const file = join(home, 'page.html');
+    writeFileSync(file, '<h1>Saved page</h1><img src="page_files/mark.png" width="80"><img src="page_files/other.png">');
+    await tool('Web page or text to PDF');
+    await choose(file);
+    await answer('mark.png');
+    await press('Choose files…');
+    await view().getByRole('button', { name: 'Remove mark.png' }).waitFor();
+    await shot('webpage');
+    await press('Convert to PDF');
+    await view()
+      .getByText(/files you didn’t choose: other.png/)
+      .waitFor({ timeout: 60000 });
+    const pdf = await saveAs('page.pdf');
+    assert.match(execFileSync('pdftotext', [pdf, '-']).toString(), /Saved page/);
+    assert.equal(
+      execFileSync('pdfimages', ['-list', pdf])
+        .toString()
+        .match(/ image /g)?.length,
+      1,
+    );
+  },
+
+  /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */
+  async device({ page, shot, tool, press, saveAs, view }) {
+    await tool('Scan from a device');
+    if (!simulated) {
+      await view()
+        .getByText(/SANE scanner software|isn’t available on this system/)
+        .waitFor({ timeout: 30000 });
+      console.log('     device: only the message was checked, because SANE is not installed');
+      return;
+    }
+    const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem');
+    await view().getByLabel('Resolution').selectOption('75');
+    await view().getByLabel('Paper size').selectOption('a5');
+    await press('Scan');
+    await until(async () => (await pages.count()) === 1, 'the first page');
+    await view().getByText('Looks empty').waitFor();
+    await press('Scan page 1 again');
+    await view().getByRole('button', { name: 'Scan page 1 again', exact: true }).last().click();
+    await view().getByRole('button', { name: 'Scan more' }).waitFor({ timeout: 20000 });
+    assert.equal(await pages.count(), 1, 'a page scanned again takes the place of the old one');
+    await view().getByLabel('Paper source').selectOption({ label: 'Feeder' });
+    await press('Scan more');
+    await view().getByRole('button', { name: 'Scan the backs' }).waitFor({ timeout: 30000 });
+    assert.equal(await pages.count(), 11);
+    await page.waitForTimeout(800);
+    await shot('device');
+    await press('Scan the backs');
+    await until(async () => (await pages.count()) === 21, 'the backs');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(500);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('device-small');
+    await view().getByLabel('Resolution').selectOption('1200');
+    await press('Scan more');
+    await view().getByRole('button', { name: 'Stop scanning' }).click();
+    await view().getByText('The scan was stopped').waitFor();
+    const n = await pages.count();
+    await view().getByRole('button', { name: 'Remove page 1', exact: true }).click();
+    assert.equal(await pages.count(), n - 1);
+    await press('Create PDF');
+    const f = await saveAs('Scan.pdf');
+    assert.match(execFileSync('pdfinfo', [f]).toString(), new RegExp(`Pages:\\s+${n - 1}\\b`));
   },
 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
@@ -1004,6 +1137,19 @@ const flows = {
     );
   },
 };
+
+// SANE brings a simulated scanner; its settings are kept apart from those of this computer.
+const simulated = existsSync('/usr/bin/scanimage');
+if (simulated) {
+  const d = mkdtempSync(join(tmpdir(), 'ff-sane-'));
+  writeFileSync(join(d, 'dll.conf'), 'test\n');
+  writeFileSync(
+    join(d, 'test.conf'),
+    'number_of_devices 1\nmode Color\ndepth 8\nresolution 75\ntest-picture "Solid white"\nsource "Flatbed"\n',
+  );
+  process.env.SANE_CONFIG_DIR = d;
+  process.on('exit', () => rmSync(d, { recursive: true, force: true }));
+}
 
 if (shots) mkdirSync(shots, { recursive: true });
 const wanted = process.argv.slice(2);

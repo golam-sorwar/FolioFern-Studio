@@ -117,12 +117,12 @@ pub fn result_ending(name: &str, steps: &[Operation]) -> (String, bool) {
                 "…".into()
             }
             PdfToText {} => "txt".into(),
-            PdfToMarkdown {} | KeySentences { .. } => "md".into(),
-            PdfToHtml {} => "html".into(),
-            PdfToDocx {} => "docx".into(),
-            PdfToXlsx {} => "xlsx".into(),
-            PdfToPptx {} => "pptx".into(),
-            PdfToCsv {} => {
+            PdfToMarkdown { .. } | KeySentences { .. } => "md".into(),
+            PdfToHtml { .. } => "html".into(),
+            PdfToDocx { .. } => "docx".into(),
+            PdfToXlsx { .. } => "xlsx".into(),
+            PdfToPptx { .. } => "pptx".into(),
+            PdfToCsv { .. } => {
                 many = true;
                 "csv".into()
             }
