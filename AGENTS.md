@@ -18,6 +18,7 @@ FolioFern Studio is a desktop application for PDFs and pictures. Three promises 
 | `crates/core` | Operations, page selections, units, warnings, errors, recipes. Plain data | Read files or depend on another crate here |
 | `crates/pdf` | Reading, drawing, editing and checking PDFs | Know about windows, sessions or paths |
 | `crates/imaging` | Pictures: decoding, geometry, colour, encoding | The same |
+| `crates/resize` | Resampling pictures. Kept apart because it takes long to compile | Depend on other crates here |
 | `crates/convert` | Conversion between formats | The same |
 | `crates/export` | Naming results and saving them safely | Write to an input in place |
 | `crates/worker` | The process that opens untrusted files. `pipeline.rs` runs every operation | Use the network |

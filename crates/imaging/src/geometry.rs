@@ -1,6 +1,6 @@
 use crate::{decode::check_budget, Picture};
-use fast_image_resize as fir;
 use ff_core::{Anchor, FfError, Filter, Operation, ResizeMode, Result};
+use ff_resize::Kernel;
 use image::{DynamicImage, GenericImage, ImageBuffer, Rgba, RgbaImage};
 
 /// `#rgb`, `#rrggbb` or `#rrggbbaa`.
@@ -212,26 +212,12 @@ pub fn scale(img: &DynamicImage, src: (u32, u32, u32, u32), w: u32, h: u32, f: F
     }
     let deep = matches!(img, DynamicImage::ImageRgba16(_));
     check_budget(w, h, if deep { 8 } else { 4 }, 3)?;
-    let alg = match f {
-        Filter::Lanczos => fir::ResizeAlg::Convolution(fir::FilterType::Lanczos3),
-        Filter::Bicubic => fir::ResizeAlg::Convolution(fir::FilterType::CatmullRom),
-        Filter::Nearest => fir::ResizeAlg::Nearest,
+    let kernel = match f {
+        Filter::Lanczos => Kernel::Lanczos,
+        Filter::Bicubic => Kernel::Bicubic,
+        Filter::Nearest => Kernel::Nearest,
     };
-    let opts = fir::ResizeOptions::new().resize_alg(alg).use_alpha(true).crop(
-        src.0 as f64,
-        src.1 as f64,
-        src.2 as f64,
-        src.3 as f64,
-    );
-    let mut out = if deep {
-        DynamicImage::ImageRgba16(ImageBuffer::new(w, h))
-    } else {
-        DynamicImage::ImageRgba8(RgbaImage::new(w, h))
-    };
-    fir::Resizer::new()
-        .resize(img, &mut out, &opts)
-        .map_err(|e| FfError::invalid(e.to_string()))?;
-    Ok(out)
+    ff_resize::resize(img, src, w, h, kernel).map_err(FfError::invalid)
 }
 
 fn fill(w: u32, h: u32, c: [u8; 4], deep: bool) -> DynamicImage {
