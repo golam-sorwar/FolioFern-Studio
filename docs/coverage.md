@@ -195,3 +195,13 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | T19 Codecs in the installers | Untested | – |
 | T20 Combined workflows | Partial | UI flows, a_phone_photo_becomes…, phone_scans_become… |
 | T21 Older settings and recipes | Done | settings.rs and recipe.rs load files of earlier versions |
+
+## Advanced engine work in progress
+
+| Area | Coverage and remaining work |
+| --- | --- |
+| PDF | Adaptive search, Decode arrays, additional image decoders and optional raster output. Test broader colour profiles, masks, forms and signed document derivatives. |
+| Pictures | Target-size, animation timing, lossless and HEIC regressions. All-platform HEIC packaging and manual cutout correction remain open. |
+| Video and audio | Local FFmpeg conversion, target encoding, audio extraction, trim, speed, crop and rotation. Multi-clip editing, subtitle editing, moving backgrounds and device testing remain open. |
+| Queue | Priority ordering, pause between files and retry. In-flight suspension, recovery, transfers, tray controls and battery-aware scheduling remain open. |
+| Validation | [Synthetic fixtures and limits](benchmarks.md). Large-file performance, accessibility and full packaged validation remain open. |

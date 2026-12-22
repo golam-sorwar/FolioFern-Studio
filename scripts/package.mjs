@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mediaResources } from './media-pack.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = join(root, 'apps/desktop');
@@ -14,6 +15,7 @@ const { platform } = process;
 const run = (file, args, cwd = root) => execFileSync(file, args, { cwd, stdio: 'inherit', shell: platform === 'win32' });
 const triple = /host: (\S+)/.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
 const exe = platform === 'win32' ? '.exe' : '';
+const media = await mediaResources(root, triple, process.env.FF_MEDIA_PACK_SHA256);
 
 // HEIC uses the system's libheif on Linux. Elsewhere the library must first be supplied by the packager.
 const heif = (process.env.FF_HEIF ?? (platform === 'linux' ? '1' : '0')) === '1';
@@ -37,6 +39,7 @@ copyFileSync(join(root, 'vendor/tesseract', `folio-tesseract${exe}`), join(shell
 // Paths in the bundle configuration are relative to src-tauri.
 const top = '../../../';
 const resources = {
+  ...media,
   [`${top}THIRD_PARTY_NOTICES.md`]: 'THIRD_PARTY_NOTICES.md',
   [`${top}NOTICE`]: 'NOTICE',
   [`${top}LICENSE`]: 'LICENSE',

@@ -13,6 +13,9 @@ import type { InstalledModel } from '@/bindings/InstalledModel';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import type { LanguageGuess } from '@/bindings/LanguageGuess';
 import type { Languages } from '@/bindings/Languages';
+import type { PdfDetails } from '@/bindings/PdfDetails';
+import type { Printer } from '@/bindings/Printer';
+import type { SplitPart } from '@/bindings/SplitPart';
 import type { OcrPage } from '@/bindings/OcrPage';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PageContent } from '@/bindings/PageContent';
@@ -58,6 +61,10 @@ interface Results {
   removeFont: null;
   replacements: Replacement[];
   compare: PageDifference[];
+  details: PdfDetails;
+  splitPlan: SplitPart[];
+  printers: Printer[];
+  printFile: null;
   check: DocumentCheck;
   cancelCheck: null;
   forecast: Expected[];
@@ -69,6 +76,7 @@ interface Results {
   start: string;
   snapshot: JobSnapshot;
   cancel: null;
+  prioritize: null;
   pause: null;
   retry: number;
   forgetJob: null;

@@ -1,5 +1,5 @@
 //! Image XObjects: embedding, decoding and extraction.
-use crate::doc::{err, name, num, Doc};
+use crate::doc::{name, num, Doc};
 use ff_core::{FfError, Result};
 use ff_imaging::decode;
 use image::{DynamicImage, GrayImage, RgbImage};
@@ -121,68 +121,214 @@ pub fn filter(doc: &Doc, s: &Stream) -> String {
     }
 }
 
-/// Decodes the colour spaces and filters that can be re-encoded safely; others return `None`.
+/// A component's decoded range is applied before encoding. Skip unsupported mappings
+/// rather than silently dropping the range or applying it twice on the next open.
+fn ranges(doc: &Doc, s: &Stream, n: usize, indexed: bool, depth: u32) -> Option<[[f64; 2]; 3]> {
+    let mut result = [[0., 1.]; 3];
+    if !s.dict.has(b"Decode") {
+        return Some(result);
+    }
+    let a = doc.key(&s.dict, "Decode")?.as_array().ok()?;
+    if a.len() != n * 2 {
+        return None;
+    }
+    for (r, pair) in result.iter_mut().zip(a.chunks_exact(2)) {
+        *r = [num(doc.get(&pair[0]))?, num(doc.get(&pair[1]))?];
+        if indexed {
+            if *r != [0., ((1u16 << depth) - 1) as f64] {
+                return None;
+            }
+        } else if !r.iter().all(|v| (0.0..=1.0).contains(v)) {
+            return None;
+        }
+    }
+    Some(result)
+}
+
+/// Decodes only colour spaces and filters whose interpretation we can preserve.
 pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
-    let g = |k: &str| doc.key(&s.dict, k).and_then(num).unwrap_or(0.0) as u32;
+    let g = |k: &str| {
+        doc.key(&s.dict, k)
+            .and_then(|v| v.as_i64().ok())
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or_default()
+    };
     let (w, h, bpc) = (g("Width"), g("Height"), g("BitsPerComponent"));
-    if w == 0 || h == 0 {
-        return Ok(None);
-    }
-    decode::check_budget(w, h, 4, 2)?;
-    if s.dict.has(b"Decode") || matches!(s.dict.get(b"ImageMask"), Ok(Object::Boolean(true))) {
-        return Ok(None);
-    }
-    // Colour keys name exact sample values, which re-encoding would change.
-    if doc.key(&s.dict, "Mask").is_some_and(|m| m.as_array().is_ok()) {
+    if w == 0
+        || h == 0
+        || !matches!(bpc, 1 | 2 | 4 | 8)
+        || matches!(doc.key(&s.dict, "ImageMask"), Some(Object::Boolean(true)))
+        || doc.key(&s.dict, "Mask").is_some_and(|m| m.as_array().is_ok())
+    {
         return Ok(None);
     }
     let Some((n, palette)) = doc.key(&s.dict, "ColorSpace").and_then(|c| space(doc, c)) else {
         return Ok(None);
     };
+    let Some(ranges) = ranges(doc, s, n, palette.is_some(), bpc) else {
+        return Ok(None);
+    };
+    let map = |i: usize, value: u8| {
+        let [lo, hi] = ranges[i];
+        (lo * 255. + (hi - lo) * value as f64).round() as u8
+    };
+    decode::check_budget(w, h, 4, 2)?;
     let f = filter(doc, s);
-    if f == "DCTDecode" {
-        if ff_imaging::decode::inspect(&s.content, "")
-            .map(|i| i.profile.as_deref() == Some("CMYK") || i.channels as usize != n)
-            .unwrap_or(true)
-            || palette.is_some()
+    if matches!(f.as_str(), "DCTDecode" | "DCT") {
+        if palette.is_some() || bpc != 8 || s.dict.has(b"DecodeParms") {
+            return Ok(None);
+        }
+        let Ok(i) = decode::inspect(&s.content, "") else {
+            return Ok(None);
+        };
+        if i.format != "jpeg"
+            || (i.width, i.height) != (w, h)
+            || i.profile.as_deref() == Some("CMYK")
+            || i.channels as usize != n
         {
             return Ok(None);
         }
-        return Ok(decode::decode(&s.content, None).ok().map(|p| p.image().clone()));
-    }
-    if !(f.is_empty() || f == "FlateDecode" || f == "LZWDecode") {
-        return Ok(None);
-    }
-    let data = s.get_plain_content_with_limit(crate::doc::STREAM_LIMIT).map_err(err)?;
-    let row = (w as usize * n * bpc as usize).div_ceil(8);
-    if data.len() < row * h as usize || !(bpc == 8 || bpc < 8 && n == 1 && bpc > 0) {
-        return Ok(None);
-    }
-    let at = |x: usize, y: usize| -> u8 {
-        if bpc == 8 {
-            return data[y * row + x * n];
+        let Ok(p) = decode::decode(&s.content, None) else {
+            return Ok(None);
+        };
+        let mut img = if n == 1 {
+            DynamicImage::ImageLuma8(p.image().to_luma8())
+        } else {
+            DynamicImage::ImageRgb8(p.image().to_rgb8())
+        };
+        if s.dict.has(b"Decode") {
+            match &mut img {
+                DynamicImage::ImageLuma8(g) => g.iter_mut().for_each(|v| *v = map(0, *v)),
+                DynamicImage::ImageRgb8(rgb) => rgb.iter_mut().enumerate().for_each(|(i, v)| *v = map(i % 3, *v)),
+                _ => unreachable!(),
+            }
         }
-        let bit = x * bpc as usize;
-        data[y * row + bit / 8] >> (8 - bpc as usize - bit % 8) & ((1u16 << bpc) - 1) as u8
+        return Ok(Some(img));
+    }
+    if bpc != 8 && n != 1
+        || s.dict.has(b"Filter") && s.filters().is_err()
+        || matches!(s.dict.get(b"DecodeParms"), Ok(Object::Reference(_)))
+    {
+        return Ok(None);
+    }
+    if !f.is_empty()
+        && !f.split('+').all(|name| {
+            matches!(
+                name,
+                "FlateDecode"
+                    | "Fl"
+                    | "LZWDecode"
+                    | "LZW"
+                    | "ASCIIHexDecode"
+                    | "AHx"
+                    | "ASCII85Decode"
+                    | "A85"
+                    | "RunLengthDecode"
+                    | "RL"
+            )
+        })
+    {
+        return Ok(None);
+    }
+    let row = (w as usize * n * bpc as usize).div_ceil(8);
+    let len = row * h as usize;
+    // PNG row predictors insert one byte per row before Flate.
+    // Outer ASCII filters can also decode to an intermediate larger than the pixels.
+    let bound = if f.contains('+') {
+        crate::doc::STREAM_LIMIT
+    } else {
+        len.saturating_add(h as usize).min(crate::doc::STREAM_LIMIT)
+    };
+    let Ok(data) = s.get_plain_content_with_limit(bound) else {
+        return Ok(None);
+    };
+    if data.len() != len {
+        return Ok(None);
+    }
+    let max = ((1u16 << bpc) - 1) as u8;
+    let at = |x: u32, y: u32| -> u8 {
+        let bit = x as usize * bpc as usize;
+        data[y as usize * row + bit / 8] >> (8 - bpc as usize - bit % 8) & max
     };
     Ok(Some(match (&palette, n) {
-        (Some(p), _) => DynamicImage::ImageRgb8(RgbImage::from_fn(w, h, |x, y| {
-            let i = at(x as usize, y as usize) as usize * 3;
-            image::Rgb(p.get(i..i + 3).map_or([0; 3], |c| [c[0], c[1], c[2]]))
-        })),
-        (_, 1) => {
-            let max = ((1u16 << bpc) - 1) as u32;
-            DynamicImage::ImageLuma8(GrayImage::from_fn(w, h, |x, y| {
-                image::Luma([(at(x as usize, y as usize) as u32 * 255 / max) as u8])
+        (Some(p), _) => {
+            if p.len() < 3 {
+                return Ok(None);
+            }
+            DynamicImage::ImageRgb8(RgbImage::from_fn(w, h, |x, y| {
+                let i = (at(x, y) as usize).min(p.len() / 3 - 1) * 3;
+                image::Rgb([p[i], p[i + 1], p[i + 2]])
             }))
         }
+        (_, 1) => DynamicImage::ImageLuma8(GrayImage::from_fn(w, h, |x, y| {
+            image::Luma([map(0, (at(x, y) as u16 * 255 / max as u16) as u8)])
+        })),
         (_, 3) => DynamicImage::ImageRgb8(RgbImage::from_fn(w, h, |x, y| {
             let i = y as usize * row + x as usize * 3;
-            image::Rgb([data[i], data[i + 1], data[i + 2]])
+            image::Rgb([map(0, data[i]), map(1, data[i + 1]), map(2, data[i + 2])])
         })),
         _ => return Ok(None),
     }))
 }
+/// Use the same offline renderer as the preview for opaque device-CMYK
+/// and JPEG 2000 pictures. Only copy validated direct values into the
+/// isolated page: references from the original file would point elsewhere.
+pub(crate) fn rendered_pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
+    let f = filter(doc, s);
+    let space = doc.key(&s.dict, "ColorSpace").and_then(|c| c.as_name().ok());
+    let jpx = f == "JPXDecode";
+    let cmyk = space == Some(b"DeviceCMYK");
+    if !(jpx && (cmyk || matches!(space, Some(b"DeviceRGB" | b"DeviceGray")) || !s.dict.has(b"ColorSpace"))
+        || cmyk && matches!(f.as_str(), "" | "DCTDecode" | "FlateDecode" | "LZWDecode"))
+        || ["Mask", "ImageMask", "SMask", "SMaskInData", "DecodeParms", "F"]
+            .iter()
+            .any(|k| s.dict.has(k.as_bytes()))
+    {
+        return Ok(None);
+    }
+    let dimension = |k| {
+        doc.key(&s.dict, k)
+            .and_then(|v| v.as_i64().ok())
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or_default()
+    };
+    let (w, h) = (dimension("Width"), dimension("Height"));
+    if w == 0 || h == 0 || (!jpx && dimension("BitsPerComponent") != 8) {
+        return Ok(None);
+    }
+    decode::check_budget(w, h, 4, 3)?;
+    let mut d = base(w, h, "DeviceRGB");
+    if let Some(space) = space {
+        d.set("ColorSpace", Object::Name(space.to_vec()));
+    } else {
+        d.remove(b"ColorSpace");
+    }
+    if !f.is_empty() {
+        d.set("Filter", name(&f));
+    }
+    if jpx {
+        d.remove(b"BitsPerComponent");
+    }
+    if s.dict.has(b"Decode") {
+        let Some(a) = doc.key(&s.dict, "Decode").and_then(|a| a.as_array().ok()) else {
+            return Ok(None);
+        };
+        if jpx || a.len() != 8 || !a.iter().all(|v| matches!(num(v), Some(0. | 1.))) {
+            return Ok(None);
+        }
+        d.set("Decode", Object::Array(a.clone()));
+    }
+    let mut picture = Doc::blank();
+    let page = crate::pages::blank_page(&mut picture, 72., 72., None)?;
+    let id = picture
+        .d
+        .add_object(Stream::new(d, s.content.clone()).with_compression(false));
+    let key = picture.add_resource(page, "XObject", "Im", id.into())?;
+    picture.set_page_content(page, format!("q 72 0 0 72 0 0 cm /{key} Do Q").into_bytes())?;
+    picture.set_pages(&[page])?;
+    crate::Pdfium::get()?.open(picture.save()?, None)?.opaque_image(w, h)
+}
+
 /// Whether the samples are plain RGB, so a re-encoded picture can keep its own colour space.
 pub fn is_rgb(doc: &Doc, s: &Stream) -> bool {
     matches!(
@@ -211,10 +357,20 @@ fn space(doc: &Doc, o: &Object) -> Option<(usize, Option<Vec<u8>>)> {
             b"CalRGB" => Some((3, None)),
             b"CalGray" => Some((1, None)),
             b"Indexed" => {
-                let (n, _) = space(doc, doc.get(a.get(1)?))?;
+                // Only device palettes can safely be expanded into DeviceRGB.
+                let n = match doc.get(a.get(1)?).as_name().ok()? {
+                    b"DeviceRGB" | b"RGB" => 3,
+                    b"DeviceGray" | b"G" => 1,
+                    _ => return None,
+                };
+                let last = doc.get(a.get(2)?).as_i64().ok()?;
+                if !(0..=255).contains(&last) {
+                    return None;
+                }
+                let len = n * (last as usize + 1);
                 let table = match doc.get(a.get(3)?) {
-                    Object::String(b, _) => b.clone(),
-                    Object::Stream(s) => doc.stream_data(s).ok()?,
+                    Object::String(b, _) => b.get(..len)?.to_vec(),
+                    Object::Stream(s) => s.get_plain_content_with_limit(len).ok()?.get(..len)?.to_vec(),
                     _ => return None,
                 };
                 Some((
@@ -250,7 +406,7 @@ pub fn extract(doc: &Doc) -> Result<(Vec<(String, &'static str, Vec<u8>)>, usize
             let label = format!("page-{:03}-image-{:02}", pi + 1, out.len() + 1);
             let mask = doc.key(&s.dict, "SMask").and_then(|m| m.as_stream().ok());
             match filter(doc, s).as_str() {
-                "DCTDecode" if mask.is_none() => {
+                "DCTDecode" if mask.is_none() && !s.dict.has(b"Decode") => {
                     out.push((label, "jpg", s.content.clone()));
                     continue;
                 }

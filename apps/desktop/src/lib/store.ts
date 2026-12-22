@@ -147,7 +147,9 @@ export async function identify(f: OpenedFile): Promise<OpenedFile> {
 }
 
 export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
-  const documents: OpenedFile[] = [];
+  const documents: OpenedFile[] = [],
+    video: OpenedFile[] = [],
+    audio: OpenedFile[] = [];
   for (const raw of files) {
     try {
       const f = await identify(raw);
@@ -164,6 +166,10 @@ export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
           );
         continue;
       }
+      if (f.info?.type === 'media') {
+        (f.info.details.width ? video : audio).push(f);
+        continue;
+      }
       if (f.info?.type === 'document') {
         documents.push(f);
         continue;
@@ -174,6 +180,8 @@ export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
     }
   }
   // Office and text files have no editor here; the useful next step is a PDF.
+  if (video.length) openTool('convert-video', video);
+  if (audio.length) openTool('convert-audio', audio);
   if (documents.length) openTool('office-to-pdf', documents);
 }
 export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {

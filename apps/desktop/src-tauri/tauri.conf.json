@@ -26,8 +26,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
-      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420",
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: ffmedia: http://ffmedia.localhost https://ffmedia.localhost; media-src ffmedia: http://ffmedia.localhost https://ffmedia.localhost; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: ffmedia: http://ffmedia.localhost https://ffmedia.localhost; media-src ffmedia: http://ffmedia.localhost https://ffmedia.localhost; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420",
       "freezePrototype": true
     }
   },
@@ -86,11 +86,29 @@
     "macOS": {
       "minimumSystemVersion": "12.0",
       "hardenedRuntime": true,
-      "entitlements": "entitlements.plist"
+      "entitlements": "entitlements.plist",
+      "dmg": {
+        "background": "artwork/dmg.png",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 170,
+          "y": 199
+        },
+        "applicationFolderPosition": {
+          "x": 490,
+          "y": 199
+        }
+      }
     },
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "headerImage": "artwork/header.bmp",
+        "sidebarImage": "artwork/sidebar.bmp",
+        "installerIcon": "icons/icon.ico"
       },
       "webviewInstallMode": {
         "type": "offlineInstaller"
@@ -102,6 +120,7 @@
           "libreoffice-core"
         ]
       }
-    }
+    },
+    "longDescription": "Edit PDFs, resize pictures and convert files offline. Search scanned pages, combine documents or process a folder of images without uploading your files."
   }
 }

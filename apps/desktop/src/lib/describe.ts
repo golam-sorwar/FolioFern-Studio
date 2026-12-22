@@ -10,6 +10,17 @@ const names: Partial<Record<Operation['op'], string>> = {
   'sign-pdf': 'Sign with a certificate',
   'archive-pdf': 'Make an archive copy',
   'ocr-data': 'Read text from scans',
+  'stamp-image': 'Add a picture to pages',
+  'print-sheets': 'Lay out for printing',
+  'export-comments': 'Save comments',
+  'import-comments': 'Add comments from a file',
+  'compare-report': 'Report differences',
+  'access-report': 'List reading problems',
+  'add-tags': 'Make a reading structure',
+  'fix-tag': 'Correct the reading structure',
+  'add-contents': 'Add a contents page',
+  'set-destination': 'Name a place',
+  'set-page-box': 'Set a page box',
   'n-up': 'Several pages per sheet',
   density: 'Set print resolution',
   obscure: 'Hide areas',
@@ -76,6 +87,7 @@ export function describe(o: Operation): string {
           ? 'Keep only the capture date'
           : 'Remove personal details';
     case 'compress-pdf':
+      if (o.preset === 'reconstruct') return 'Rebuild pages as images (removes searchable text and links)';
       return o.maxBytes
         ? `Compress ${limit(o.maxBytes)}`
         : `Compress for ${{ print: 'printing', screen: 'screens', smallest: 'smallest size', lossless: 'no quality loss' }[o.preset]}`;

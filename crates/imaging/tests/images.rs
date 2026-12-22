@@ -520,3 +520,134 @@ fn shapes_scale_with_the_picture() {
         assert!(ff_imaging::apply(&mut p, &op(ShapeKind::Line, None, (f32::NAN, 0.0), (1.0, 1.0))).is_err());
     }
 }
+
+#[test]
+fn size_solver_preserves_requested_density_and_avoids_reencoding_jpeg() {
+    let src = with_exif(save(photo(256, 200), image::ImageFormat::Jpeg), 6);
+    let unchanged = run(&src, r#"[{"op":"encode","format":"jpeg","maxBytes":500000}]"#).unwrap();
+    assert_eq!(unchanged.bytes, src);
+    let e = run(
+        &src,
+        r#"[{"op":"metadata","policy":"remove-personal"},{"op":"encode","format":"jpeg","maxBytes":500000}]"#,
+    )
+    .unwrap();
+    let out = decode(&e.bytes, None).unwrap();
+    assert_eq!(out.image(), decode(&src, None).unwrap().image());
+    assert_eq!(out.orientation, 6);
+    assert!(!decode::inspect(&e.bytes, "").unwrap().has_gps);
+
+    let png = save(photo(128, 128), image::ImageFormat::Png);
+    for mode in [r#""maxBytes":500000"#, r#""lossless":true"#] {
+        let e = run(
+            &png,
+            &format!(r#"[{{"op":"density","ppi":300}},{{"op":"encode","format":"png",{mode}}}]"#),
+        )
+        .unwrap();
+        assert!(!e.facts.unchanged);
+        assert!((decode(&e.bytes, None).unwrap().ppi.unwrap() - 300.0).abs() < 0.1);
+    }
+}
+
+#[test]
+fn webp_target_prefers_exact_graphics() {
+    let pixels = RgbaImage::from_fn(160, 96, |x, y| {
+        if (x + y) % 4 == 0 {
+            Rgba([35, 44, 99, 0])
+        } else {
+            Rgba([220, 60, 33, 155])
+        }
+    });
+    let src = save(pixels.clone(), image::ImageFormat::Png);
+    let e = run(&src, r#"[{"op":"encode","format":"webp","maxBytes":2000}]"#).unwrap();
+    assert!(e.bytes.len() <= 2000);
+    assert_eq!(e.facts.quality, None);
+    assert_eq!(decode(&e.bytes, None).unwrap().image().to_rgba8(), pixels);
+}
+
+#[test]
+fn lossless_rejects_silent_depth_and_palette_loss() {
+    let deep = image::ImageBuffer::from_pixel(32, 32, Rgb([1200u16, 1100, 1000]));
+    let src = save(DynamicImage::ImageRgb16(deep), image::ImageFormat::Png);
+    assert!(run(&src, r#"[{"op":"encode","format":"webp","lossless":true}]"#).is_err());
+    let src = save(noise(64, 64), image::ImageFormat::Png);
+    assert!(run(&src, r#"[{"op":"encode","format":"gif","lossless":true}]"#).is_err());
+}
+
+#[test]
+fn unequal_and_repeated_frame_delays_survive_conversion() {
+    let mut src = vec![];
+    let delays = [40, 40, 120, 830, 71000];
+    {
+        let mut writer = image::codecs::gif::GifEncoder::new(&mut src);
+        for (i, delay) in delays.into_iter().enumerate() {
+            writer
+                .encode_frame(image::Frame::from_parts(
+                    RgbaImage::from_pixel(32, 16, Rgba([(i / 2) as u8 * 80, 0, 0, 255])),
+                    0,
+                    0,
+                    image::Delay::from_numer_denom_ms(delay, 1),
+                ))
+                .unwrap();
+        }
+    }
+    for f in ["webp", "png"] {
+        let e = run(&src, &format!(r#"[{{"op":"encode","format":"{f}","lossless":true}}]"#)).unwrap();
+        let out = decode(&e.bytes, None).unwrap();
+        assert_eq!(
+            out.frames.iter().map(|frame| frame.delay_ms).collect::<Vec<_>>(),
+            delays,
+            "{f}"
+        );
+    }
+}
+
+#[test]
+fn inspection_counts_long_gif_without_decoding_pixels() {
+    // One 1 × 1 image block repeated many times, with a global colour table.
+    let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+    let frame = b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
+    gif.extend_from_slice(&frame.repeat(10_001));
+    gif.push(0x3b);
+    assert_eq!(decode::inspect(&gif, "frames.gif").unwrap().frames, 10_001);
+}
+
+#[test]
+fn jpeg_progressive_switch_and_density_are_honoured() {
+    let source = save(photo(128, 96), image::ImageFormat::Png);
+    for progressive in [true, false] {
+        let out = run(
+            &source,
+            &format!(r#"[{{"op":"density","ppi":300}},{{"op":"encode","format":"jpeg","progressive":{progressive}}}]"#),
+        )
+        .unwrap();
+        let image = img_parts::jpeg::Jpeg::from_bytes(out.bytes.into()).unwrap();
+        let marker = if progressive { 0xc2 } else { 0xc0 };
+        assert!(image.segments().iter().any(|segment| segment.marker() == marker));
+        assert_eq!(decode(&image.encoder().bytes(), None).unwrap().ppi, Some(300.0));
+    }
+}
+
+#[test]
+fn lossless_webp_animation_preserves_sparse_transparent_changes() {
+    let mut pic = decode(&save(photo(64, 48), image::ImageFormat::Png), None).unwrap();
+    pic.frames[0].delay_ms = 25;
+    for (x, y) in [(31, 33), (63, 47), (15, 2)] {
+        let mut frame = pic.frames.last().unwrap().clone();
+        frame
+            .image
+            .as_mut_rgba8()
+            .unwrap()
+            .put_pixel(x, y, Rgba([80, 128, 255, 0]));
+        frame.delay_ms += 11;
+        pic.frames.push(frame);
+    }
+    pic.touched = true;
+    let op = steps(r#"[{"op":"encode","format":"webp","lossless":true}]"#);
+    let result = solve::encode(pic.clone(), &[], &op[0], &|| false).unwrap();
+    let output = decode(&result.bytes, None).unwrap();
+    assert_eq!(output.frames.len(), pic.frames.len());
+    for (a, b) in output.frames.iter().zip(pic.frames) {
+        assert_eq!(a.delay_ms, b.delay_ms);
+        assert!(a.image == b.image);
+    }
+}

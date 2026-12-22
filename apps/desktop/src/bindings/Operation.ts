@@ -5,7 +5,10 @@ import type { AnnotKind } from "./AnnotKind";
 import type { Area } from "./Area";
 import type { AssembleItem } from "./AssembleItem";
 import type { Axis } from "./Axis";
+import type { BoxKind } from "./BoxKind";
 import type { ColourPolicy } from "./ColourPolicy";
+import type { CommentFormat } from "./CommentFormat";
+import type { CompareOptions } from "./CompareOptions";
 import type { Crop } from "./Crop";
 import type { FieldKind } from "./FieldKind";
 import type { FieldValue } from "./FieldValue";
@@ -28,10 +31,11 @@ import type { PageFit } from "./PageFit";
 import type { Permissions } from "./Permissions";
 import type { Point } from "./Point";
 import type { Preset } from "./Preset";
-import type { RebuildFont } from "./RebuildFont";
-import type { RebuiltLine } from "./RebuiltLine";
+import type { PrintSetup } from "./PrintSetup";
 import type { RedactMark } from "./RedactMark";
+import type { ReportFormat } from "./ReportFormat";
 import type { ResizeMode } from "./ResizeMode";
+import type { ReviewStatus } from "./ReviewStatus";
 import type { ScanLook } from "./ScanLook";
 import type { Secret } from "./Secret";
 import type { ShapeKind } from "./ShapeKind";
@@ -60,7 +64,35 @@ imagePage?: [number, number], imageMargin?: number,
 /**
  * Finds and straightens the sheet in photographs of pages.
  */
-straighten?: boolean, look?: ScanLook, } | { "op": "interleave", group: number, reverseOthers?: boolean, padMissing?: boolean, } | { "op": "blank-document", width: number, height: number, pages: number, grid?: number, } | { "op": "delete-pages", pages: string, } | { "op": "keep-pages", pages: string, } | { "op": "reorder-pages", order: Array<number>, } | { "op": "duplicate-pages", pages: string, } | { "op": "rotate-pages", pages: string, degrees: number, } | { "op": "insert-blank", after: number, count: number, width?: number, height?: number, } | { "op": "insert-from", input: number, pages: string, after: number, } | { "op": "crop-pages", pages: string, left: number, top: number, right: number, bottom: number, } | { "op": "auto-trim", pages: string, margin: number, } | { "op": "resize-pages", pages: string, width: number, height: number, fit: PageFit, } | { "op": "split", rule: SplitBy, } | { "op": "n-up", columns: number, rows: number, width: number, height: number, gap: number, } | { "op": "booklet", width: number, height: number, rightToLeft?: boolean, } | { "op": "poster", columns: number, rows: number, width: number, height: number, overlap: number, cutMarks: boolean, } | { "op": "stamp", pages?: string, text: string, position: Anchor, size: number, margin: number, colour: string, opacity?: number, angle?: number, tile?: boolean, start?: number, style?: NumberStyle, digits?: number, } | { "op": "set-outline", items: Array<OutlineItem>, } | { "op": "set-page-labels", from: number, style: NumberStyle, prefix: string, start: number, } | { "op": "add-link", page: number, area: Area, url?: string, toPage?: number, } | { "op": "pdf-info", title?: string, author?: string, subject?: string, keywords?: string, language?: string, } | { "op": "compress-pdf", preset: Preset, maxBytes?: number, dpi?: number, quality?: number, } | { "op": "grayscale-pdf", } | { "op": "repair-pdf", } | { "op": "protect", user: Secret, owner: Secret, allow?: Permissions, } | { "op": "unlock", } | { "op": "sign-pdf", certificate: number, password: Secret, reason?: string, location?: string, 
+straighten?: boolean, look?: ScanLook, } | { "op": "interleave", group: number, reverseOthers?: boolean, padMissing?: boolean, 
+/**
+ * The first file was scanned from the last page to the first.
+ */
+reverseFirst?: boolean, } | { "op": "blank-document", width: number, height: number, pages: number, grid?: number, } | { "op": "delete-pages", pages: string, } | { "op": "keep-pages", pages: string, } | { "op": "reorder-pages", order: Array<number>, } | { "op": "duplicate-pages", pages: string, } | { "op": "rotate-pages", pages: string, degrees: number, } | { "op": "insert-blank", after: number, count: number, width?: number, height?: number, } | { "op": "insert-from", input: number, pages: string, after: number, } | { "op": "crop-pages", pages: string, left: number, top: number, right: number, bottom: number, } | { "op": "auto-trim", pages: string, margin: number, } | { "op": "resize-pages", pages: string, width: number, height: number, fit: PageFit, } | { "op": "set-page-box", pages: string, kind: BoxKind, left: number, top: number, right: number, bottom: number, } | { "op": "reset-page-boxes", pages: string, } | { "op": "flip-pages", pages: string, axis: Axis, } | { "op": "scale-pages", pages: string, percent: number, keepPaper?: boolean, } | { "op": "add-margins", pages: string, left: number, top: number, right: number, bottom: number, alternate?: boolean, 
+/**
+ * Makes the content smaller instead of the paper larger.
+ */
+keepPaper?: boolean, } | { "op": "print-sheets", setup?: PrintSetup, } | { "op": "split", rule: SplitBy, } | { "op": "n-up", columns: number, rows: number, width: number, height: number, gap: number, } | { "op": "booklet", width: number, height: number, rightToLeft?: boolean, } | { "op": "poster", columns: number, rows: number, width: number, height: number, overlap: number, cutMarks: boolean, } | { "op": "stamp", pages?: string, text: string, position: Anchor, size: number, margin: number, colour: string, opacity?: number, angle?: number, tile?: boolean, start?: number, style?: NumberStyle, digits?: number, 
+/**
+ * Carries the numbers on from one file of a batch to the next.
+ */
+across?: boolean, } | { "op": "stamp-image", input: number, pages?: string, position: Anchor, width: number, margin: number, opacity?: number, angle?: number, tile?: boolean, 
+/**
+ * Under the content of the page instead of on top.
+ */
+behind?: boolean, } | { "op": "set-outline", items: Array<OutlineItem>, } | { "op": "set-destination", name: string, page?: number, top?: number, } | { "op": "set-layers", visible: Array<number>, } | { "op": "add-contents", title: string, depth: number, 
+/**
+ * Pages before the list.
+ */
+after: number, } | { "op": "add-tags", } | { "op": "fix-tag", tag: number, 
+/**
+ * What it is now, which guards against stale choices.
+ */
+was: string, role?: string, alt?: string, } | { "op": "set-page-labels", from: number, style: NumberStyle, prefix: string, start: number, } | { "op": "add-link", page: number, area: Area, url?: string, toPage?: number, } | { "op": "pdf-info", title?: string, author?: string, subject?: string, keywords?: string, language?: string, } | { "op": "compress-pdf", preset: Preset, maxBytes?: number, dpi?: number, quality?: number, } | { "op": "grayscale-pdf", } | { "op": "repair-pdf", 
+/**
+ * Also writes down what was found and saved.
+ */
+report?: boolean, } | { "op": "protect", user: Secret, owner: Secret, allow?: Permissions, } | { "op": "unlock", } | { "op": "sign-pdf", certificate: number, password: Secret, reason?: string, location?: string, 
 /**
  * Where the visible note goes; none keeps the signature invisible.
  */
@@ -124,19 +156,15 @@ skip?: Array<number>,
 /**
  * Matches seen when `skip` was chosen. The change is refused when there are now more or fewer.
  */
-expect?: number, } | { "op": "rebuild-text", page: number, clear: Array<Area>, paragraphs: Array<Array<RebuiltLine>>, 
-/**
- * Chosen by its likeness to the scan when not given.
- */
-font?: RebuildFont, 
-/**
- * Taken from the thickness of the strokes when not given.
- */
-bold?: boolean, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
+expect?: number, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
 /**
  * Indexes where the pen was lifted, for drawings such as signatures.
  */
-breaks?: Array<number>, fill?: string, opacity?: number, } | { "op": "replace-image", page: number, object: number, input: number, everyOccurrence: boolean, } | { "op": "delete-image", page: number, object: number, } | { "op": "annotate", page: number, kind: AnnotKind, areas: Array<Area>, points: Array<Point>, colour: string, contents: string, author?: string, } | { "op": "edit-annotation", page: number, index: number, contents: string, } | { "op": "delete-annotation", page: number, index?: number, } | { "op": "flatten", annotations: boolean, forms: boolean, } | { "op": "fill-form", values: Array<FieldValue>, } | { "op": "add-field", page: number, area: Area, kind: FieldKind, name: string, options: Array<string>, required: boolean, tooltip: string, } | { "op": "redact", marks: Array<RedactMark>, dpi: number, colour: string, 
+breaks?: Array<number>, fill?: string, opacity?: number, } | { "op": "replace-image", page: number, object: number, input: number, everyOccurrence: boolean, } | { "op": "delete-image", page: number, object: number, } | { "op": "annotate", page: number, kind: AnnotKind, areas: Array<Area>, points: Array<Point>, 
+/**
+ * Indexes where the pen was lifted.
+ */
+breaks?: Array<number>, colour: string, contents: string, author?: string, } | { "op": "edit-annotation", page: number, index: number, contents: string, } | { "op": "delete-annotation", page: number, index?: number, } | { "op": "reply-annotation", page: number, index: number, contents: string, author?: string, } | { "op": "set-annotation-status", page: number, index: number, status: ReviewStatus, author?: string, } | { "op": "import-comments", input: number, } | { "op": "flatten", annotations: boolean, forms: boolean, } | { "op": "fill-form", values: Array<FieldValue>, } | { "op": "add-field", page: number, area: Area, kind: FieldKind, name: string, options: Array<string>, required: boolean, tooltip: string, } | { "op": "redact", marks: Array<RedactMark>, dpi: number, colour: string, 
 /**
  * Text that must not survive anywhere in the result.
  */
@@ -156,4 +184,4 @@ pages?: Array<OcrChoice>,
 /**
  * Pages whose words somebody has read and corrected. They are written as they are.
  */
-reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };
+reviewed?: Array<OcrPage>, } | { "op": "ocr-data", languages: Array<string>, format: OcrFormat, profile?: OcrProfile, detect?: boolean, } | { "op": "form-data", format: FormDataFormat, } | { "op": "fill-from-data", input: number, nameBy?: string, flatten?: boolean, } | { "op": "export-comments", format: CommentFormat, } | { "op": "compare-report", input: number, format: ReportFormat, options?: CompareOptions, } | { "op": "access-report", } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", } | { "op": "pdf-to-html", } | { "op": "pdf-to-docx", } | { "op": "pdf-to-xlsx", } | { "op": "pdf-to-csv", } | { "op": "pdf-to-pptx", } | { "op": "office-to-pdf", } | { "op": "markup-to-pdf", width: number, height: number, margin: number, };

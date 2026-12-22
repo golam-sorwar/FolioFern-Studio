@@ -113,13 +113,45 @@ fn dry_runs_write_nothing_and_bad_requests_exit_with_2() {
     ] {
         assert_eq!(run(t.path(), &bad).status.code(), Some(2), "{bad:?}");
     }
-    // A password prompt needs a terminal and never falls back to something weaker.
-    assert_eq!(
-        run(t.path(), &["protect", "photo.jpg", "-o", "out"]).status.code(),
-        Some(2)
-    );
+    assert!(!t.path().join("out").exists());
 }
 
+#[test]
+fn password_commands_fail_promptly_without_a_terminal() {
+    use std::time::{Duration, Instant};
+    let t = folder();
+    for input in [Stdio::null, Stdio::piped] {
+        for args in [
+            &["protect", "photo.jpg", "-o", "out"][..],
+            &["sign", "--certificate", "key.p12", "photo.jpg", "-o", "out"],
+            &["resize", "--password", "--width", "100", "photo.jpg", "-o", "out"],
+        ] {
+            // Exercise both null input and an open pipe without letting a prompt hang CI.
+            let mut child = Command::new(env!("CARGO_BIN_EXE_foliofern"))
+                .args(args)
+                .current_dir(t.path())
+                .stdin(input())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if start.elapsed() > Duration::from_secs(10) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("{} waited for a terminal", args[0]);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let output = child.wait_with_output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("needs a terminal"), "{error}");
+            assert!(!t.path().join("out").exists());
+        }
+    }
+}
 #[test]
 fn recipes_merge_and_conflicts() {
     let t = folder();

@@ -61,3 +61,9 @@ The engine and the interface were each reviewed for defects and security. The de
 - Approve Apache-2.0 before anything is published.
 - Decide whether HEIC support may ship on macOS and Windows, because of HEVC patents.
 - Provide signing certificates for the installers when a release is planned.
+
+## Compression and media development
+
+The working tree adds adaptive PDF and picture compression, opt-in page reconstruction, local media conversion and trimming, a streaming preview and queue controls. These changes are separate from installer commit 468d6cf. See [local measurements](benchmarks.md) and [optional engine packaging](media-pack.md).
+
+Next verification needs a packaged desktop run on each platform, representative user documents and large media, and device-specific encoder tests. No FFmpeg binary ships by default.

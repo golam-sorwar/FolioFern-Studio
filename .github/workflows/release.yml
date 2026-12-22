@@ -32,7 +32,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./apps/desktop/package.json').version")"
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm xvfb
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm xvfb python3-gi gir1.2-gtk-3.0
       - if: runner.os == 'macOS'
         run: brew install nasm
       - if: runner.os == 'Windows'
@@ -42,6 +42,8 @@ jobs:
         working-directory: apps/desktop
       - name: Build the installer
         env:
+          # Let Finder apply the DMG background and icon positions on Mac runners.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
           CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
           CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           ACCOUNT: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
@@ -63,6 +65,12 @@ jobs:
           unset CERTIFICATE CERTIFICATE_PASSWORD ACCOUNT ACCOUNT_PASSWORD TEAM
           node scripts/package.mjs
       - run: node scripts/collect.mjs ${{ matrix.name }}
+      - name: Test the Linux setup wizard
+        if: runner.os == 'Linux'
+        run: |
+          tar xzf installers/FolioFern-Studio-linux-x64-setup.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/FolioFern-Setup"
+          xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/scripts/test-linux-setup.py"
       - name: Install it and try it
         run: node scripts/try-package.mjs ${{ matrix.name }}
       - uses: actions/upload-artifact@v4

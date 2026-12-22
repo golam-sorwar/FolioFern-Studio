@@ -53,7 +53,8 @@ fn job() {
     let external = work.steps.iter().any(|s| {
         matches!(
             s,
-            Operation::OfficeToPdf {}
+            Operation::Media { .. }
+                | Operation::OfficeToPdf {}
                 | Operation::MarkupToPdf { .. }
                 | Operation::Ocr { .. }
                 | Operation::OcrData { .. }

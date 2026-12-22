@@ -9,3 +9,4 @@ pub mod ocr;
 pub mod office;
 pub mod ooxml;
 pub mod text;
+pub mod xfdf;

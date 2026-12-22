@@ -4,7 +4,7 @@ use ff_convert::{models, ocr};
 use ff_core::protocol::{Answer, Ask, Edit, Input};
 use ff_core::*;
 use ff_imaging::{decode, geometry, metadata, scan, Picture};
-use ff_pdf::{inspect, reflow, render::View, Doc, Pdfium};
+use ff_pdf::{annot, facts, inspect, outline, pages, reflow, render::View, Doc, Pdfium};
 use image::DynamicImage;
 use std::{collections::HashMap, sync::Arc};
 
@@ -53,6 +53,14 @@ pub struct Viewer {
 fn quiet(_: &str, _: u32, _: Option<u32>) {}
 
 pub fn inspect(i: &Input) -> Result<Inspection> {
+    if i.name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+    {
+        return Ok(Inspection::Media {
+            details: crate::media::probe(&i.path)?,
+        });
+    }
     let b = pipeline::read(i)?;
     if pipeline::is_pdf(&b) {
         let pw = (!i.password.0.is_empty()).then_some(i.password.0.as_str());
@@ -103,6 +111,26 @@ impl PdfDoc {
                 .find(|s| s.0 == self.at)
                 .map_or(self.source.clone(), |s| s.1.clone())
         }
+    }
+    /// Read from the present state, so that a list never shows something already changed.
+    fn details(&self, what: DetailKind) -> Result<PdfDetails> {
+        let mut out = PdfDetails::default();
+        let bytes = self.current();
+        let doc = if self.at == 0 {
+            pipeline_open(&self.input, &bytes)?
+        } else {
+            Doc::open(&bytes, None)?
+        };
+        match what {
+            DetailKind::Comments => out.comments = annot::list_all(&doc)?,
+            DetailKind::Fonts => out.fonts = facts::fonts(&doc),
+            DetailKind::Destinations => out.destinations = outline::named_places(&doc),
+            DetailKind::Layers => out.layers = facts::layers(&doc),
+            DetailKind::Boxes => out.boxes = pages::boxes(&doc),
+            DetailKind::Tags => out.tags = facts::tags(&doc),
+            DetailKind::Blank => out.blank = pages::empty_pages(&self.view, 0.02)?,
+        }
+        Ok(out)
     }
     fn model(&mut self) -> Result<&Doc> {
         if self.model.is_none() {
@@ -614,14 +642,32 @@ impl Viewer {
                 let (img, _) = picture_of(&input, page)?;
                 just(Answer::Guess(ocr::guess(&img, &prefer, models::root())?))
             }
-            Ask::Compare { left, right } => {
+            Ask::Compare { left, right, options } => {
                 let plain = |i: &Input| -> Result<Vec<u8>> { pipeline::open_pdf(i)?.save() };
                 just(Answer::Differences(ff_pdf::compare::compare(
                     plain(&left)?,
                     plain(&right)?,
-                    0.0,
-                    24,
+                    &options,
                 )?))
+            }
+            Ask::SplitPlan { input, rule } => {
+                let mut d = pipeline::open_pdf(&input)?;
+                let b = d.save()?;
+                just(Answer::Parts(
+                    ff_pdf::split::plan(&d, &b, &rule)?
+                        .into_iter()
+                        .map(|p| SplitPart {
+                            label: p.label,
+                            pages: p.pages,
+                        })
+                        .collect(),
+                ))
+            }
+            Ask::Details { id, what } => {
+                let Some(Open::Pdf(p)) = self.docs.get(&id) else {
+                    return Err(FfError::invalid("the document is not open"));
+                };
+                just(Answer::Details(Box::new(p.details(what)?)))
             }
             Ask::Check { input } => {
                 let b = pipeline::read(&input)?;

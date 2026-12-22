@@ -1,5 +1,7 @@
+import { mediaTool } from './media';
 /** Every tool in the catalogue. Form tools describe their settings and the operations they build. */
 import type { Anchor } from '@/bindings/Anchor';
+import type { CommentFormat } from '@/bindings/CommentFormat';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Kind } from '@/bindings/Kind';
 import type { OcrFormat } from '@/bindings/OcrFormat';
@@ -53,7 +55,8 @@ export interface Plan {
   pattern: string;
   combine?: boolean;
 }
-export type Group = 'Edit PDF' | 'Organise pages' | 'Convert' | 'Images' | 'Protect and review' | 'Automate';
+export type Group =
+  'Edit PDF' | 'Organise pages' | 'Convert' | 'Images' | 'Video Tools' | 'Audio Tools' | 'Protect and review' | 'Automate';
 export type Mode = 'view' | 'edit' | 'add' | 'annotate' | 'form' | 'redact' | 'pages';
 interface Common {
   id: string;
@@ -248,6 +251,8 @@ const office = (id: string, name: string, icon: IconName, aliases: string): Tool
   });
 
 export const tools: Tool[] = [
+  mediaTool(true),
+  mediaTool(false),
   {
     id: 'edit-pdf',
     view: 'document',
@@ -477,10 +482,19 @@ export const tools: Tool[] = [
         value: true,
         hint: 'Usual when a stack is turned over to scan the backs',
       },
+      { key: 'first', label: 'First file is in reverse order', type: 'toggle', value: false },
       { key: 'pad', label: 'Fill missing pages with empty ones', type: 'toggle', value: false },
     ],
     build: (v) => ({
-      steps: [{ op: 'interleave', group: n(v, 'group'), reverseOthers: b(v, 'reverse'), padMissing: b(v, 'pad') }],
+      steps: [
+        {
+          op: 'interleave',
+          group: n(v, 'group'),
+          reverseOthers: b(v, 'reverse'),
+          reverseFirst: b(v, 'first'),
+          padMissing: b(v, 'pad'),
+        },
+      ],
       combine: true,
       pattern: '{stem}-combined.pdf',
     }),
@@ -532,6 +546,19 @@ export const tools: Tool[] = [
         when: (v) => v.by === 'size',
       },
       { key: 'drop', label: 'Leave out the empty pages', type: 'toggle', value: true, when: (v) => v.by === 'blank-pages' },
+      {
+        key: 'ink',
+        label: 'Ignore marks up to',
+        type: 'number',
+        decimal: true,
+        value: 0.05,
+        min: 0.01,
+        max: 2,
+        step: 0.05,
+        unit: '%',
+        hint: 'Share of the page. Raise it for scans with dust or shadows.',
+        when: (v) => v.by === 'blank-pages',
+      },
       { key: 'rtl', label: 'Right page comes first', type: 'toggle', value: false, when: (v) => v.by === 'spreads' },
       ...(
         [
@@ -563,7 +590,12 @@ export const tools: Tool[] = [
         },
         bookmarks: { by: 'bookmarks', depth: n(v, 'depth') },
         size: { by: 'size', maxBytes: Math.floor(n(v, 'megabytes') * 1e6) },
-        'blank-pages': { by: 'blank-pages', dropBlank: b(v, 'drop') },
+        'blank-pages': {
+          by: 'blank-pages',
+          dropBlank: b(v, 'drop'),
+          ink: n(v, 'ink') / 100,
+          keep: s(v, 'keep').split(',').filter(Boolean).map(Number),
+        },
         spreads: { by: 'spreads', gutter: 0, rightToLeft: b(v, 'rtl') },
       };
       return { steps: [{ op: 'split', rule: rules[s(v, 'by')]! }], pattern: '{stem}-{part}.pdf' };
@@ -777,6 +809,13 @@ export const tools: Tool[] = [
       { key: 'position', label: 'Position', type: 'anchor', value: 'bottom' },
       { key: 'start', label: 'First number', type: 'number', value: 1, min: 0 },
       {
+        key: 'across',
+        label: 'Carry on from file to file',
+        type: 'toggle',
+        value: false,
+        hint: 'The next file begins where the one before it ended',
+      },
+      {
         key: 'style',
         label: 'Style',
         type: 'choice',
@@ -813,6 +852,7 @@ export const tools: Tool[] = [
           start: n(v, 'start'),
           style: s(v, 'style') as NumberStyle,
           digits: n(v, 'digits'),
+          across: b(v, 'across'),
         },
       ],
       pattern: '{stem}-numbered.pdf',
@@ -894,6 +934,88 @@ export const tools: Tool[] = [
     }),
   }),
   form({
+    id: 'picture-watermark',
+    name: 'Picture watermark for PDF',
+    summary: 'Put a logo or stamp on pages',
+    icon: 'image',
+    group: 'Edit PDF',
+    aliases: 'logo stamp letterhead background overlay image',
+    many: true,
+    button: 'Add picture',
+    extra: { label: 'Picture', hint: 'PNG pictures keep their transparent parts.', kinds: ['image'] },
+    fields: [
+      pages(),
+      { key: 'position', label: 'Position', type: 'anchor', value: 'centre', when: (v) => !b(v, 'tile') },
+      {
+        key: 'width',
+        label: 'Width',
+        type: 'number',
+        decimal: true,
+        value: 40,
+        min: 1,
+        max: 100,
+        unit: '%',
+        hint: 'Of the page',
+      },
+      { key: 'opacity', label: 'Strength', type: 'number', decimal: true, value: 20, min: 1, max: 100, unit: '%' },
+      { key: 'angle', label: 'Angle', type: 'number', decimal: true, value: 0, min: -180, max: 180, unit: '°' },
+      { key: 'margin', label: 'Distance from the edge', type: 'length', value: 28, min: 0 },
+      { key: 'tile', label: 'Repeat across the page', type: 'toggle', value: false },
+      {
+        key: 'behind',
+        label: 'Behind the content',
+        type: 'toggle',
+        value: false,
+        hint: 'Scanned pages hide what lies behind them',
+      },
+    ],
+    build: (v) => ({
+      steps: [
+        {
+          op: 'stamp-image',
+          input: 1,
+          pages: s(v, 'pages'),
+          position: s(v, 'position') as Anchor,
+          width: n(v, 'width') / 100,
+          margin: n(v, 'margin'),
+          opacity: n(v, 'opacity') / 100,
+          angle: n(v, 'angle'),
+          tile: b(v, 'tile'),
+          behind: b(v, 'behind'),
+        },
+      ],
+      pattern: '{stem}-watermarked.pdf',
+    }),
+  }),
+  form({
+    id: 'comments',
+    name: 'List comments',
+    summary: 'Save all comments, answers and decisions',
+    icon: 'note',
+    group: 'Protect and review',
+    aliases: 'annotations review summary export xfdf csv replies',
+    many: true,
+    button: 'Save comments',
+    fields: [
+      {
+        key: 'format',
+        label: 'Save as',
+        type: 'select',
+        value: 'pdf',
+        options: [
+          ['pdf', 'Summary as PDF'],
+          ['csv', 'List as CSV'],
+          ['markdown', 'Text with headings'],
+          ['xfdf', 'XFDF for other programs'],
+        ],
+      },
+    ],
+    build: (v) => ({
+      steps: [{ op: 'export-comments', format: s(v, 'format') as CommentFormat }],
+      pattern: '{stem}-comments.{ext}',
+    }),
+  }),
+  form({
     id: 'pdf-details',
     name: 'Title and details',
     summary: 'Edit title, author, subject and keywords',
@@ -961,14 +1083,17 @@ export const tools: Tool[] = [
     fields: [
       {
         key: 'preset',
-        label: 'Best for',
+        label: 'Compression',
         type: 'select',
         value: 'screen',
         options: [
-          ['lossless', 'No quality loss'],
-          ['print', 'Printing, 300 DPI'],
-          ['screen', 'Email and screens, 150 DPI'],
-          ['smallest', 'Smallest file, 96 DPI'],
+          ['lossless', 'Lossless'],
+          ['print', 'High quality · 300 DPI'],
+          ['screen', 'Recommended · 150 DPI'],
+          ['smallest', 'Strong · 96 DPI'],
+          ['extreme', 'Extreme · 60 DPI'],
+          ['target', 'Custom target size'],
+          ['reconstruct', 'Rebuild as page images'],
         ],
       },
       {
@@ -976,11 +1101,56 @@ export const tools: Tool[] = [
         label: 'Size limit',
         type: 'limit',
         value: null,
-        hint: 'Optional. The clearest version under the limit is chosen',
+        hint: 'Choose the clearest tested result within this size. Optional except in custom target mode.',
+      },
+      {
+        key: 'approve',
+        label: 'I agree to turn pages into images',
+        type: 'toggle',
+        value: false,
+        when: (v) => v.preset === 'reconstruct',
+        hint: 'Searchable text, links, forms and bookmarks will be lost. Small print may blur. Keep the original.',
+      },
+      {
+        key: 'dpi',
+        type: 'number',
+        label: 'Image resolution',
+        unit: 'DPI',
+        value: null,
+        optional: true,
+        advanced: true,
+        min: 36,
+        max: 1200,
+        when: (v) => v.preset !== 'lossless',
+        hint: 'Leave blank to use the preset.',
+      },
+      {
+        key: 'quality',
+        type: 'number',
+        label: 'JPEG quality',
+        value: null,
+        min: 1,
+        max: 100,
+        optional: true,
+        advanced: true,
+        when: (v) => v.preset !== 'lossless',
+        hint: 'Higher values keep more detail. A target may require less.',
       },
     ],
     build: (v) => ({
-      steps: [{ op: 'compress-pdf', preset: s(v, 'preset') as Preset, maxBytes: some(v, 'limit') }],
+      steps: [
+        {
+          op: 'compress-pdf',
+          preset: (v.preset === 'extreme' ? 'smallest' : v.preset === 'target' ? 'screen' : s(v, 'preset')) as Preset,
+          maxBytes: some(v, 'limit'),
+          ...(v.preset === 'lossless'
+            ? {}
+            : {
+                dpi: some(v, 'dpi') ?? (v.preset === 'extreme' ? 60 : undefined),
+                quality: some(v, 'quality') ?? (v.preset === 'extreme' ? 32 : undefined),
+              }),
+        },
+      ],
       pattern: '{stem}-compressed.pdf',
     }),
   }),
@@ -995,17 +1165,20 @@ export const tools: Tool[] = [
     { op: 'grayscale-pdf' },
     '{stem}-greyscale.pdf',
   ),
-  simple(
-    'repair-pdf',
-    'Repair PDF',
-    'Recover pages from a damaged file',
-    'repair',
-    'Edit PDF',
-    'fix broken corrupt recover',
-    'Repair',
-    { op: 'repair-pdf' },
-    '{stem}-repaired.pdf',
-  ),
+  form({
+    id: 'repair-pdf',
+    name: 'Repair PDF',
+    summary: 'Recover pages from a damaged file',
+    icon: 'repair',
+    group: 'Edit PDF',
+    aliases: 'fix broken corrupt recover',
+    many: true,
+    button: 'Repair',
+    fields: [
+      { key: 'report', label: 'Also save a report', type: 'toggle', value: false, hint: 'What was found and what is missing' },
+    ],
+    build: (v) => ({ steps: [{ op: 'repair-pdf', report: b(v, 'report') }], pattern: '{stem}-repaired.{ext}' }),
+  }),
   form({
     id: 'ocr',
     name: 'Recognise text',
@@ -1610,7 +1783,16 @@ export const tools: Tool[] = [
     many: true,
   },
 ];
-export const groups: Group[] = ['Edit PDF', 'Organise pages', 'Convert', 'Images', 'Protect and review', 'Automate'];
+export const groups: Group[] = [
+  'Edit PDF',
+  'Organise pages',
+  'Convert',
+  'Images',
+  'Video Tools',
+  'Audio Tools',
+  'Protect and review',
+  'Automate',
+];
 const byId = new Map(tools.map((t) => [t.id, t]));
 export const toolById = (id: string): Tool | undefined => byId.get(id);
 export const start = (fields: Field[]): Values => Object.fromEntries(fields.map((f) => [f.key, f.value]));
@@ -1651,6 +1833,9 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
   for (const f of fields) {
     if (f.when && !f.when(v)) continue;
     const x = v[f.key];
+    if (f.key === 'limit' && v.preset === 'target' && !x) out[f.key] = 'Enter a target size';
+    if (f.key === 'approve' && v.preset === 'reconstruct' && x !== true)
+      out[f.key] = 'Approve the loss of interactive content to proceed';
     if (f.type === 'number' || f.type === 'length') {
       if (x === null || x === '') {
         if (f.type === 'length' || !f.optional) out[f.key] = 'Enter a number';

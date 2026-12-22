@@ -10,8 +10,8 @@ use rayon::prelude::*;
 const DEFAULT_QUALITY: u8 = 82;
 
 /// Decoded pixels are identical, including animation timing.
-fn same_pixels(a: &[u8], b: &[u8]) -> bool {
-    let (Ok(a), Ok(b)) = (decode::decode(a, None), decode::decode(b, None)) else {
+fn same_pixels(a: &Picture, b: &[u8]) -> bool {
+    let Ok(b) = decode::decode(b, None) else {
         return false;
     };
     a.frames.len() == b.frames.len()
@@ -46,6 +46,9 @@ pub fn encode(
     else {
         return Err(FfError::invalid("not an encode step"));
     };
+    if cancelled() {
+        return Err(FfError::Cancelled);
+    }
     let f = *format;
     let q = |v: Option<u8>, d: u8| -> Result<u8> {
         match v {
@@ -71,30 +74,40 @@ pub fn encode(
         o => o.ext(),
     };
     let same_format = pic.source_format == label;
-    let stem_policy = pic.policy == MetadataPolicy::Preserve;
-
-    // Unmodified pixels: work on the original file so nothing is re-encoded lossily.
-    if *lossless && !pic.touched && same_format {
-        let mut best = lossless_same(&pic, original, f)?;
-        if best.len() >= original.len() && stem_policy {
+    let original_pixels = !pic.touched && same_format;
+    // Density is an edit even though no pixel changed. The original size shortcut
+    // must not discard it, or bypass a privacy policy.
+    let preserve = pic.policy == MetadataPolicy::Preserve;
+    let density_changed = original_pixels && pic.ppi != metadata::ppi(original, pic.exif.as_deref());
+    if original_pixels && preserve && !density_changed && max_bytes.is_some_and(|max| original.len() as u64 <= max) {
+        return finish(pic, original.to_vec(), f, None, *max_bytes, true);
+    }
+    // JPEG coefficient optimisation and metadata-only rewriting can hit the target
+    // without an additional generation of quantisation or losing EXIF orientation.
+    let try_exact =
+        *lossless || max_bytes.is_some() && matches!(f, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp);
+    if original_pixels && try_exact {
+        let mut best = lossless_same(&pic, original, f, density_changed)?;
+        if best.len() >= original.len() && preserve && !density_changed {
             best = original.to_vec();
         }
-        if !same_pixels(&best, original) {
+        let unchanged = best == original;
+        let fits = max_bytes.is_none_or(|max| best.len() as u64 <= max);
+        if unchanged || same_pixels(&pic, &best) {
+            if fits || *lossless && !*allow_resize {
+                return finish(pic, best, f, None, *max_bytes, unchanged);
+            }
+        } else if *lossless {
             return Err(FfError::verify("the optimised pixels differ from the original"));
         }
-        let unchanged = best == original;
-        return finish(pic, best, f, None, *max_bytes, unchanged);
     }
     if *lossless && matches!(f, ImageFormat::Jpeg | ImageFormat::Avif) {
         return Err(FfError::invalid(
             "this format cannot store edited pixels without loss; choose PNG or WebP",
         ));
     }
-    // An untouched file already inside the limit is the best possible answer.
-    if let Some(max) = max_bytes {
-        if !pic.touched && pic.orientation == 1 && same_format && stem_policy && original.len() as u64 <= *max {
-            return finish(pic, original.to_vec(), f, None, Some(*max), true);
-        }
+    if *lossless && pic.frames.len() > 1 && !matches!(f, ImageFormat::Gif | ImageFormat::Png | ImageFormat::Webp) {
+        return Err(FfError::invalid("choose APNG or WebP to keep every animation frame"));
     }
 
     geometry::orient(&mut pic)?;
@@ -122,6 +135,15 @@ pub fn encode(
     {
         pic.warn("metadata-dropped", "this format is written without camera details");
     }
+    if f == ImageFormat::Webp && max_bytes.is_some() && !*lossless && is_graphic(&pic) {
+        // Lossless WebP often beats even very low lossy qualities for line art,
+        // limited palettes, text and screenshots. Test the actual bytes first.
+        let exact = Settings { lossless: true, ..set };
+        let bytes = metadata::embed(codec::encode(&pic, f, &exact)?, f, &m, false)?;
+        if max_bytes.is_some_and(|max| bytes.len() as u64 <= max) && same_pixels(&pic, &bytes) {
+            return finish(pic, bytes, f, None, *max_bytes, false);
+        }
+    }
     let run = |p: &Picture, quality: u8| -> Result<Vec<u8>> {
         if cancelled() {
             return Err(FfError::Cancelled);
@@ -138,6 +160,9 @@ pub fn encode(
 
     let Some(max) = *max_bytes else {
         let bytes = run(&pic, set.quality)?;
+        if *lossless {
+            verify_exact(&pic, &bytes)?;
+        }
         return finish(
             pic,
             bytes,
@@ -150,13 +175,14 @@ pub fn encode(
     let lossy = f.has_quality() && !*lossless;
     let top = if lossy { quality.unwrap_or(95).max(floor) } else { 100 };
     let (full_w, full_h) = pic.size();
-    let mut cur = pic.clone();
+    let mut scaled = None;
     let mut smallest = (u64::MAX, full_w, full_h);
-    for _ in 0..24 {
+    loop {
+        let cur = scaled.as_ref().unwrap_or(&pic);
         let (best, least) = if lossy {
-            search(&cur, floor, top, max, &run)?
+            search(cur, floor, top, max, &run)?
         } else {
-            let b = run(&cur, 100)?;
+            let b = run(cur, 100)?;
             let n = b.len() as u64;
             ((n <= max).then_some((100, b)), n)
         };
@@ -164,6 +190,10 @@ pub fn encode(
             smallest = (least, cur.size().0, cur.size().1);
         }
         if let Some((q, b)) = best {
+            let mut cur = scaled.unwrap_or(pic);
+            if *lossless {
+                verify_exact(&cur, &b)?;
+            }
             if cur.size() != (full_w, full_h) {
                 cur.warn(
                     "dimensions-reduced",
@@ -178,19 +208,64 @@ pub fn encode(
         // Next geometry, always taken from the full-resolution pixels.
         let (cw, _) = cur.size();
         let k = ((max as f64 / least as f64).sqrt() * 0.97).clamp(0.3, 0.95);
-        let nw = ((cw as f64 * k) as u32).max(min_width.unwrap_or(64).min(full_w));
+        let nw = ((cw as f64 * k) as u32).max(min_width.unwrap_or(64).clamp(1, full_w));
         if nw >= cw {
             break;
         }
         let nh = ((nw as f64 * full_h as f64 / full_w as f64).round() as u32).max(1);
-        cur = pic.clone();
-        cur.map(|i| geometry::scale(i, (0, 0, full_w, full_h), nw, nh, Filter::Lanczos))?;
+        if cancelled() {
+            return Err(FfError::Cancelled);
+        }
+        drop(scaled.take());
+        let frames = pic
+            .frames
+            .iter()
+            .map(|frame| {
+                Ok(crate::Frame {
+                    image: geometry::scale(&frame.image, (0, 0, full_w, full_h), nw, nh, Filter::Lanczos)?,
+                    delay_ms: frame.delay_ms,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        scaled = Some(Picture {
+            frames,
+            touched: true,
+            warnings: pic.warnings.clone(),
+            icc: pic.icc.clone(),
+            exif: pic.exif.clone(),
+            source_format: pic.source_format.clone(),
+            orientation: pic.orientation,
+            ppi: pic.ppi,
+            policy: pic.policy,
+        });
     }
     Err(FfError::SizeUnreachable {
         max_bytes: max,
         smallest_bytes: smallest.0,
         width: smallest.1,
         height: smallest.2,
+    })
+}
+
+fn verify_exact(pic: &Picture, bytes: &[u8]) -> Result<()> {
+    if !same_pixels(pic, bytes) {
+        return Err(FfError::invalid(
+            "this output would change pixels or frame timing in lossless mode; try PNG",
+        ));
+    }
+    Ok(())
+}
+
+fn is_graphic(pic: &Picture) -> bool {
+    let Some(img) = pic.image().as_rgba8() else {
+        return false;
+    };
+    let mut colours = std::collections::HashSet::new();
+    let step = (img.as_raw().len() / 4 / 4096).max(1);
+    // Odd strides avoid sampling only one column of a power-of-two image.
+    img.pixels().step_by(step | 1).all(|p| {
+        colours.insert(p.0);
+        colours.len() <= 256
     })
 }
 
@@ -202,29 +277,39 @@ fn search(pic: &Picture, lo: u8, hi: u8, max: u64, run: &Run) -> Result<Best> {
     let mut least = u64::MAX;
     let mut tried = vec![];
     let mut probe = |qs: Vec<u8>, best: &mut Option<(u8, Vec<u8>)>| -> Result<()> {
-        let qs: Vec<u8> = qs.into_iter().filter(|q| !tried.contains(q)).collect();
+        let mut qs: Vec<u8> = qs.into_iter().filter(|q| !tried.contains(q)).collect();
+        qs.dedup();
         tried.extend(&qs);
-        for (q, b) in qs
-            .par_iter()
-            .map(|&q| run(pic, q).map(|b| (q, b)))
-            .collect::<Result<Vec<_>>>()?
-        {
+        let mut measure = |q, b: Vec<u8>| {
             least = least.min(b.len() as u64);
             if b.len() as u64 <= max && best.as_ref().is_none_or(|x| x.0 < q) {
                 *best = Some((q, b));
             }
+        };
+        // Do not multiply full-image codec scratch space on large photographs.
+        if pic.frames.len() > 1 || pic.image().as_bytes().len() > 16 * 1024 * 1024 {
+            for q in qs {
+                measure(q, run(pic, q)?);
+            }
+        } else {
+            for (q, b) in qs
+                .par_iter()
+                .map(|&q| run(pic, q).map(|b| (q, b)))
+                .collect::<Result<Vec<_>>>()?
+            {
+                measure(q, b);
+            }
         }
         Ok(())
     };
-    probe(vec![lo, hi], &mut best)?;
-    let (mut a, mut b) = (lo, hi);
-    if best.as_ref().is_some_and(|x| x.0 < hi) || best.is_none() && hi > lo {
+    probe(vec![hi], &mut best)?;
+    if best.is_none() && hi > lo {
+        probe(vec![lo], &mut best)?;
         if best.is_none() {
-            probe(
-                vec![lo.saturating_add(1).min(hi), lo.saturating_add(2).min(hi)],
-                &mut best,
-            )?;
-        } else {
+            probe(vec![(lo + 1).min(hi), (lo + 2).min(hi)], &mut best)?;
+        }
+        if let Some((winner, _)) = &best {
+            let (mut a, mut b) = (*winner, hi);
             while b - a > 1 {
                 let s = (b - a) as u16;
                 let mut qs: Vec<u8> = (1..4)
@@ -247,14 +332,18 @@ fn search(pic: &Picture, lo: u8, hi: u8, max: u64, run: &Run) -> Result<Best> {
     Ok((best, least))
 }
 
-fn lossless_same(pic: &Picture, original: &[u8], f: ImageFormat) -> Result<Vec<u8>> {
+fn lossless_same(pic: &Picture, original: &[u8], f: ImageFormat, density_changed: bool) -> Result<Vec<u8>> {
     let keep = pic.policy == MetadataPolicy::Preserve;
     let m = metadata::plan(pic);
     let core = match f {
         ImageFormat::Jpeg => crate::jpeg::optimise(original)?,
         ImageFormat::Png => codec::png_optimise(original)?,
         ImageFormat::Webp
-            if original.windows(4).take(64).any(|w| w == b"VP8L") || original.windows(4).any(|w| w == b"VP8L") =>
+            if (!keep
+                || pic.exif.is_none()
+                    && pic.icc.is_none()
+                    && !metadata::riff_chunks(original).any(|(id, _)| id == b"XMP "))
+                && metadata::riff_chunks(original).any(|(id, _)| id == b"VP8L") =>
         {
             codec::encode(
                 pic,
@@ -275,6 +364,9 @@ fn lossless_same(pic: &Picture, original: &[u8], f: ImageFormat) -> Result<Vec<u
     } else {
         original.to_vec()
     };
+    if density_changed {
+        return metadata::embed(core, f, &m, keep);
+    }
     if keep && f == ImageFormat::Jpeg {
         // The transcoder drops application segments; carry the original ones over verbatim.
         let e = |_| FfError::damaged("JPEG structure");

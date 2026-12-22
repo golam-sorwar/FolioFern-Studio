@@ -1,6 +1,8 @@
 //! Every processing command as constrained data. The editor, quick tools, batch
 //! jobs and the command line all submit these same values.
-use crate::{OcrPage, OcrProfile, RebuiltLine};
+use crate::{
+    BoxKind, CommentFormat, CompareOptions, OcrPage, OcrProfile, PrintSetup, RebuiltLine, ReportFormat, ReviewStatus,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -75,6 +77,7 @@ choice!(Preset {
     Print,
     Screen,
     Smallest,
+    Reconstruct,
     Lossless
 });
 choice!(RebuildFont { Sans, Serif, Mono });
@@ -297,16 +300,39 @@ pub struct AssembleItem {
 #[serde(tag = "by", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum SplitBy {
-    Ranges { ranges: Vec<String> },
-    Every { pages: usize },
-    Bookmarks { depth: usize },
-    Size { max_bytes: u64 },
-    BlankPages { drop_blank: bool },
-    TextChange { area: Area },
-    Spreads { gutter: f32, right_to_left: bool },
+    Ranges {
+        ranges: Vec<String>,
+    },
+    Every {
+        pages: usize,
+    },
+    Bookmarks {
+        depth: usize,
+    },
+    Size {
+        max_bytes: u64,
+    },
+    BlankPages {
+        drop_blank: bool,
+        /// Share of a page that may carry marks and still count as empty.
+        #[serde(default)]
+        #[ts(optional)]
+        ink: Option<f32>,
+        /// Empty pages that do not separate anything, counted from zero.
+        #[serde(default)]
+        #[ts(as = "Option<_>", optional)]
+        keep: Vec<usize>,
+    },
+    TextChange {
+        area: Area,
+    },
+    Spreads {
+        gutter: f32,
+        right_to_left: bool,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct OutlineItem {
@@ -315,6 +341,14 @@ pub struct OutlineItem {
     pub page: Option<usize>,
     #[serde(default)]
     pub children: Vec<OutlineItem>,
+    /// Distance from the top of the page as displayed, in points.
+    #[serde(default)]
+    #[ts(optional)]
+    pub top: Option<f32>,
+    /// A web address instead of a page.
+    #[serde(default)]
+    #[ts(optional)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -359,6 +393,12 @@ impl Default for Permissions {
 )]
 #[ts(export, optional_fields)]
 pub enum Operation {
+    Media {
+        format: String,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown>")]
+        settings: serde_json::Value,
+    },
     // ---- images ----
     Orient {
         mode: OrientMode,
@@ -529,6 +569,10 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         pad_missing: bool,
+        /// The first file was scanned from the last page to the first.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        reverse_first: bool,
     },
     BlankDocument {
         width: f32,
@@ -580,6 +624,52 @@ pub enum Operation {
         width: f32,
         height: f32,
         fit: PageFit,
+    },
+    /// Sets one of the boxes of a page, measured from the edges of the page as displayed.
+    SetPageBox {
+        pages: String,
+        kind: BoxKind,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    },
+    /// Shows the whole sheet again and forgets crop, trim, bleed and art boxes.
+    ResetPageBoxes {
+        pages: String,
+    },
+    FlipPages {
+        pages: String,
+        axis: Axis,
+    },
+    /// Changes page and content in proportion, or only the content when the paper stays.
+    ScalePages {
+        pages: String,
+        percent: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        keep_paper: bool,
+    },
+    /// Adds white space around pages. With `alternate`, left and right swap on even pages.
+    AddMargins {
+        pages: String,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        alternate: bool,
+        /// Makes the content smaller instead of the paper larger.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        keep_paper: bool,
+    },
+    /// Lays pages out for a printer. Text and drawings stay as they are.
+    PrintSheets {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        setup: PrintSetup,
     },
     Split {
         rule: SplitBy,
@@ -634,9 +724,63 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         digits: usize,
+        /// Carries the numbers on from one file of a batch to the next.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        across: bool,
+    },
+    /// Puts a picture on pages. `width` is a share of the page width.
+    StampImage {
+        input: usize,
+        #[serde(default = "all")]
+        #[ts(as = "Option<_>")]
+        pages: String,
+        position: Anchor,
+        width: f32,
+        margin: f32,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        angle: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        tile: bool,
+        /// Under the content of the page instead of on top.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        behind: bool,
     },
     SetOutline {
         items: Vec<OutlineItem>,
+    },
+    /// Names a place on a page, or forgets the name when there is no page.
+    SetDestination {
+        name: String,
+        page: Option<usize>,
+        top: Option<f32>,
+    },
+    /// Which layers show when the document is opened.
+    SetLayers {
+        visible: Vec<usize>,
+    },
+    /// Adds pages that list the bookmarks, each linked to its place.
+    AddContents {
+        title: String,
+        depth: usize,
+        /// Pages before the list.
+        after: usize,
+    },
+    /// Adds a reading structure made from the layout of an untagged document.
+    AddTags {},
+    /// Corrects one element of the reading structure.
+    FixTag {
+        tag: usize,
+        /// What it is now, which guards against stale choices.
+        was: String,
+        role: Option<String>,
+        alt: Option<String>,
     },
     SetPageLabels {
         from: usize,
@@ -664,7 +808,12 @@ pub enum Operation {
         quality: Option<u8>,
     },
     GrayscalePdf {},
-    RepairPdf {},
+    RepairPdf {
+        /// Also writes down what was found and saved.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        report: bool,
+    },
     Protect {
         user: Secret,
         owner: Secret,
@@ -868,6 +1017,10 @@ pub enum Operation {
         areas: Vec<Area>,
         #[serde(default)]
         points: Vec<Point>,
+        /// Indexes where the pen was lifted.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        breaks: Vec<usize>,
         colour: String,
         contents: String,
         #[serde(default)]
@@ -882,6 +1035,26 @@ pub enum Operation {
     DeleteAnnotation {
         page: usize,
         index: Option<usize>,
+    },
+    ReplyAnnotation {
+        page: usize,
+        index: usize,
+        contents: String,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        author: String,
+    },
+    SetAnnotationStatus {
+        page: usize,
+        index: usize,
+        status: ReviewStatus,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        author: String,
+    },
+    /// Adds the comments of an XFDF file. Comments that are already there are left alone.
+    ImportComments {
+        input: usize,
     },
     Flatten {
         annotations: bool,
@@ -958,6 +1131,20 @@ pub enum Operation {
         #[ts(as = "Option<_>")]
         flatten: bool,
     },
+    /// Comments with their replies and decisions, as a list or for another program.
+    ExportComments {
+        format: CommentFormat,
+    },
+    /// Lists or shows how a later version of a document differs.
+    CompareReport {
+        input: usize,
+        format: ReportFormat,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        options: CompareOptions,
+    },
+    /// Observations about reading aloud and moving around, as a list.
+    AccessReport {},
     /// The sentences most typical of the whole text, quoted with their page numbers.
     KeySentences {
         count: usize,
@@ -1007,6 +1194,7 @@ pub enum Kind {
     Image,
     Pdf,
     Document,
+    Media,
     File,
 }
 
@@ -1015,12 +1203,17 @@ impl Operation {
     pub fn sensitive(&self) -> bool {
         matches!(
             self,
-            Self::Redact { .. }
+            Self::Media { .. }
+                | Self::CompressPdf {
+                    preset: Preset::Reconstruct,
+                    ..
+                }
+                | Self::Redact { .. }
                 | Self::Sanitise {}
                 | Self::Protect { .. }
                 | Self::Unlock {}
                 | Self::SignPdf { .. }
-                | Self::RepairPdf {}
+                | Self::RepairPdf { .. }
         )
     }
 
@@ -1043,6 +1236,13 @@ impl Operation {
                 | Self::NUp { .. }
                 | Self::Booklet { .. }
                 | Self::Poster { .. }
+                | Self::SetPageBox { .. }
+                | Self::ResetPageBoxes { .. }
+                | Self::FlipPages { .. }
+                | Self::ScalePages { .. }
+                | Self::AddMargins { .. }
+                | Self::AddContents { .. }
+                | Self::PrintSheets { .. }
         )
     }
 
@@ -1083,7 +1283,11 @@ impl Operation {
             | PdfToCsv {}
             | PdfToPptx {}
             | FormData { .. }
+            | ExportComments { .. }
+            | CompareReport { .. }
+            | AccessReport {}
             | KeySentences { .. } => (Kind::Pdf, Kind::File),
+            Media { .. } => (Kind::Media, Kind::File),
             OcrData { .. } => (Kind::File, Kind::File),
             OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
             _ => (Kind::Pdf, Kind::Pdf),

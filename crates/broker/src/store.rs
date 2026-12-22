@@ -259,7 +259,7 @@ impl Broker {
     }
     fn add_from(&self, paths: Vec<PathBuf>, from: Option<PathBuf>) -> Vec<OpenedFile> {
         let mut out: Vec<OpenedFile> = vec![];
-        let mut seen: Vec<Identity> = vec![];
+        let mut seen = HashSet::new();
         for p in paths {
             if p.is_dir() {
                 out.extend(self.add_folder(&p, true));
@@ -271,7 +271,7 @@ impl Broker {
             match Identity::of(&p) {
                 Ok(i) => {
                     // The same file selected twice, or through a link, is one input.
-                    if seen.iter().any(|s| s.same_file(&i)) {
+                    if i.file_key().is_some_and(|key| !seen.insert(key)) {
                         continue;
                     }
                     let handle = id();
@@ -283,7 +283,7 @@ impl Broker {
                         info: None,
                         error: None,
                     });
-                    seen.push(i.clone());
+
                     self.lock().files.insert(
                         handle,
                         FileRef {
@@ -600,6 +600,42 @@ impl Broker {
     }
 
     // ---- jobs ----
+    /// Lets the numbers of one file begin where the file before it ended. Returns how many it takes.
+    fn carry_on(&self, f: &FileRef, steps: &mut [Operation], used: usize) -> Result<usize> {
+        let Some(k) = steps
+            .iter()
+            .position(|s| matches!(s, Operation::Stamp { across: true, .. }))
+        else {
+            return Ok(0);
+        };
+        if steps[..k].iter().any(Operation::moves_pages) {
+            return Err(FfError::invalid(
+                "number pages across files before steps that add, remove or join pages",
+            ));
+        }
+        let told = self.thumbs.ask(None, Ask::Inspect { input: Self::input(f) })?.0;
+        let Answer::Info {
+            info: Inspection::Pdf(i),
+            ..
+        } = told
+        else {
+            return Err(FfError::invalid(format!("“{}” is not a PDF", f.name)));
+        };
+        let mut most = 0;
+        for s in steps {
+            if let Operation::Stamp {
+                across: true,
+                pages,
+                start,
+                ..
+            } = s
+            {
+                *start += used as i64;
+                most = most.max(ff_core::pages::parse_set(pages, i.pages.len())?.len());
+            }
+        }
+        Ok(most)
+    }
     fn start(&self, r: JobRequest) -> Result<String> {
         if r.schema != 1 {
             return Err(FfError::invalid("unsupported request version"));
@@ -651,8 +687,26 @@ impl Broker {
             }
             other.insert(e.input, &e.steps);
         }
+        let numbered = |s: &Operation| matches!(s, Operation::Stamp { across: true, .. });
+        let mut used = 0;
         let items: Vec<Item> = if r.combine || blank {
             vec![item(own)]
+        } else if r
+            .steps
+            .iter()
+            .chain(other.values().flat_map(|s| s.iter()))
+            .any(numbered)
+        {
+            let mut items = vec![];
+            for (n, f) in own.into_iter().enumerate() {
+                let mut steps = other.get(&n).map_or_else(|| r.steps.clone(), |s| s.to_vec());
+                if steps.is_empty() {
+                    continue;
+                }
+                used += self.carry_on(&f, &mut steps, used)?;
+                items.push(Item { steps, ..item(vec![f]) });
+            }
+            items
         } else {
             own.into_iter()
                 .enumerate()
@@ -1002,8 +1056,12 @@ impl Broker {
                 if kinds.is_empty() || kinds.contains(&Kind::Document) {
                     e.extend(files::DOCUMENTS);
                 }
+                if kinds.is_empty() || kinds.contains(&Kind::Media) {
+                    e.extend(ff_core::MEDIA_EXTENSIONS);
+                }
                 if kinds.contains(&Kind::File) {
                     e.extend(files::CERTIFICATES);
+                    e.extend(files::DATA);
                 }
                 to_json(self.add(self.shell.pick_files(many, &e)))
             }
@@ -1272,9 +1330,38 @@ impl Broker {
                 self.reload_fonts();
                 done()
             }
-            Command::Compare { left, right } => {
+            Command::Details { session, what } => match self
+                .viewer
+                .ask(Some(&self.doc(&session)?), Ask::Details { id: session, what })?
+                .0
+            {
+                Answer::Details(d) => to_json(d),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            Command::SplitPlan { handle, rule } => {
+                match self
+                    .briefly(handle, |input| self.thumbs.ask(None, Ask::SplitPlan { input, rule }))?
+                    .0
+                {
+                    Answer::Parts(p) => to_json(p),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::Printers => to_json(crate::print::printers()),
+            Command::PrintFile {
+                handle,
+                printer,
+                copies,
+                sides,
+            } => {
+                self.briefly(handle, |i| crate::print::send(&i.path, &printer, copies, sides))?;
+                done()
+            }
+            Command::Compare { left, right, options } => {
                 let r = self.briefly(left, |left| {
-                    self.briefly(right, |right| self.thumbs.ask(None, Ask::Compare { left, right }))
+                    self.briefly(right, |right| {
+                        self.thumbs.ask(None, Ask::Compare { left, right, options })
+                    })
                 })?;
                 match r.0 {
                     Answer::Differences(d) => to_json(d),
@@ -1377,6 +1464,10 @@ impl Broker {
             Command::Snapshot { job } => to_json(self.queue.snapshot(&job)?),
             Command::Cancel { job, item } => {
                 self.queue.cancel(&job, item)?;
+                done()
+            }
+            Command::Prioritize { job, first } => {
+                self.queue.prioritize(&job, first)?;
                 done()
             }
             Command::Pause { job, on } => {
@@ -1608,5 +1699,13 @@ impl Broker {
         self.checks.end();
         self.reader.end();
         let _ = fs::remove_dir_all(&self.scratch);
+    }
+}
+
+impl Broker {
+    pub(crate) fn media_grant(&self, h: &str) -> Option<(PathBuf, String)> {
+        let f = self.file(h).ok()?;
+        f.identity.check(&f.path).ok()?;
+        Some((f.path, f.name))
     }
 }

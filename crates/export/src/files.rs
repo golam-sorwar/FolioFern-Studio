@@ -49,13 +49,18 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 
 /// Personal certificates, offered only by the signing tool.
 pub const CERTIFICATES: [&str; 2] = ["p12", "pfx"];
+/// Answers of forms and comments of reviewers.
+pub const DATA: [&str; 2] = ["xfdf", "json"];
 
 pub fn supported(p: &Path) -> bool {
     let e = p
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    e == "pdf" || IMAGES.contains(&e.as_str()) || DOCUMENTS.contains(&e.as_str())
+    e == "pdf"
+        || IMAGES.contains(&e.as_str())
+        || ff_core::MEDIA_EXTENSIONS.contains(&e.as_str())
+        || DOCUMENTS.contains(&e.as_str())
 }
 
 /// Files in a folder. Each real folder is visited once, so links cannot cause a loop.

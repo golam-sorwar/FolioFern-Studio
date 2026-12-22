@@ -27,11 +27,11 @@ export const fromPt = (pt: number, u: LengthUnit) =>
   Math.round(pt * perPoint[u] * (u === 'mm' ? 10 : 100)) / (u === 'mm' ? 10 : 100);
 export const toPt = (v: number, u: LengthUnit) => v / perPoint[u];
 /** Byte limit for a size such as 200 KB. Strictly below when asked. */
-export function byteLimit(value: number, unit: 'KB' | 'MB' | 'KiB' | 'MiB', strict = false): number | null {
-  const n = value * { KB: 1e3, MB: 1e6, KiB: 1024, MiB: 1048576 }[unit];
+export function byteLimit(value: number, unit: 'KB' | 'MB' | 'GB' | 'KiB' | 'MiB', strict = false): number | null {
+  const n = value * { KB: 1e3, MB: 1e6, GB: 1e9, KiB: 1024, MiB: 1048576 }[unit];
   if (!Number.isFinite(n) || n < 1) return null;
   const r = strict ? Math.ceil(n - 1) : Math.floor(n);
-  return r >= 1 ? r : null;
+  return Number.isSafeInteger(r) && r >= 1 ? r : null;
 }
 export const stem = (n: string) => n.replace(/(.)\.[^.]{1,8}$/, '$1');
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -64,7 +64,7 @@ export function explain(e: FfError): { title: string; next: string } {
       return { title: 'The author restricted changes to this file', next: 'Open it with the permissions password.' };
     case 'sizeUnreachable':
       return {
-        title: `The smallest acceptable result is ${bytes(e.smallestBytes)}`,
+        title: `Smallest result tested with these settings: ${bytes(e.smallestBytes)}`,
         next: 'Raise the size limit, lower the minimum quality, or allow smaller dimensions.',
       };
     case 'diskFull':
@@ -167,6 +167,10 @@ export function note(w: Warning): string {
   if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
   if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
+  if (w.code === 'comments-skipped') return `Comments not taken over: ${w.detail}`;
+  if (w.code === 'comments-known')
+    return `${plural(Number(w.detail), 'comment was', 'comments were')} already there and left alone`;
+  if (w.code === 'structure-guessed') return `Structure made: ${w.detail}`;
   if (w.code === 'columns-unused') return `Columns without a matching field: ${w.detail}`;
   if (w.code === 'font-similar') return `A similar font was used in place of ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;

@@ -77,7 +77,7 @@ fn png_chunk<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     png_chunks(b).find(|c| c.0 == kind).map(|c| c.1)
 }
 
-fn riff_chunks(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub(crate) fn riff_chunks(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let mut i = if b.len() > 12 && &b[8..12] == b"WEBP" {
         12
     } else {
@@ -97,13 +97,35 @@ pub fn frame_count(b: &[u8], f: image::ImageFormat) -> u32 {
             .and_then(|c| c.get(..4)?.try_into().ok())
             .map_or(1, u32::from_be_bytes),
         image::ImageFormat::WebP => (riff_chunks(b).filter(|c| c.0 == b"ANMF").count() as u32).max(1),
-        image::ImageFormat::Gif => {
-            use image::AnimationDecoder;
-            image::codecs::gif::GifDecoder::new(Cursor::new(b))
-                .map_or(1, |d| d.into_frames().take(10_000).filter(|f| f.is_ok()).count() as u32)
-                .max(1)
-        }
+        image::ImageFormat::Gif => gif_frames(b).unwrap_or(1),
         _ => 1,
+    }
+}
+
+// Walk the GIF block lengths without expanding pixel data. Palette entries
+// and extension payloads can contain image separator bytes themselves.
+fn gif_frames(bytes: &[u8]) -> Option<u32> {
+    let palette = |packed: u8| if packed & 128 == 0 { 0 } else { 6usize << (packed & 7) };
+    let mut rest = bytes.get(13 + palette(*bytes.get(10)?)..)?;
+    let mut count = 0u32;
+    loop {
+        match *rest.first()? {
+            0x3b => return Some(count.max(1)),
+            0x21 => rest = rest.get(2..)?,
+            0x2c => {
+                // Descriptor, optional local palette and LZW minimum code size.
+                rest = rest.get(11 + palette(*rest.get(9)?)..)?;
+                count = count.checked_add(1)?;
+            }
+            _ => return None,
+        }
+        loop {
+            let (&n, data) = rest.split_first()?;
+            rest = data.get(n as usize..)?;
+            if n == 0 {
+                break;
+            }
+        }
     }
 }
 
@@ -135,7 +157,7 @@ pub fn tiff_offsets(b: &[u8]) -> Vec<u32> {
     };
     let (mut at, mut seen) = (u32_(4).unwrap_or(0), vec![]);
     let mut met = std::collections::HashSet::new();
-    while at != 0 && met.insert(at) && seen.len() < 10_000 {
+    while at != 0 && met.insert(at) {
         seen.push(at);
         let Some(c) = u16_(at as usize) else { break };
         at = u32_(at as usize + 2 + c as usize * 12).unwrap_or(0);
