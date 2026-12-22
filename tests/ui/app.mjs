@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 export const root = resolve(import.meta.dirname, '../..');
 
-export async function launch({ port = 4801, width = 1280, height = 800, scale = 1, theme = 'light', settings = {} } = {}) {
+export async function launch({ port = Number(process.env.FF_PORT) || 4801, width = 1280, height = 800, scale = 1, theme = 'light', settings = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ff-ui-')),
     fx = process.env.FF_FIXTURES ?? join(home, 'files'),
     out = join(home, 'out');
