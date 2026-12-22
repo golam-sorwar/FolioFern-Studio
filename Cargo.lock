@@ -1831,8 +1831,8 @@ dependencies = [
 name = "ff-imaging"
 version = "0.1.0"
 dependencies = [
- "fast_image_resize",
  "ff-core",
+ "ff-resize",
  "image",
  "img-parts",
  "kamadak-exif",
@@ -1890,6 +1890,14 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "x509-cert",
+]
+
+[[package]]
+name = "ff-resize"
+version = "0.1.0"
+dependencies = [
+ "fast_image_resize",
+ "image",
 ]
 
 [[package]]
