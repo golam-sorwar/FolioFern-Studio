@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 env:
   # New lints in a later compiler must not stop a build that worked yesterday.
-  RUSTUP_TOOLCHAIN: 1.97.0
+  RUSTUP_TOOLCHAIN: 1.100.1
   # Use identical code generation for the worker build and the tests that launch it.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -30,18 +30,18 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with: { version: 10 }
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 12 }
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - name: Rules in AGENTS.md
         run: node scripts/rules.mjs && node scripts/check-agent-docs.mjs
         if: runner.os == 'Linux'
-      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
       - run: cargo fmt --check
       - uses: Swatinem/rust-cache@v2
         with:
@@ -71,18 +71,18 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with: { version: 10 }
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 12 }
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: rustup toolchain install 1.97.0 --profile minimal --component clippy
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -104,6 +104,9 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           choco install -y nasm qpdf poppler openssl tesseract
+          # Git brings an old reader of the same name, which comes first here and turns Arabic around.
+          rm -f /mingw64/bin/pdftotext.exe
+          pdftotext -v 2>&1 | grep -i poppler
           # Each of these packages stops working for a while when its download is replaced.
           choco install -y libreoffice-still || choco install -y libreoffice-fresh
           echo "C:\Program Files\Tesseract-OCR" >> "$GITHUB_PATH"

@@ -281,6 +281,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [litemap](https://github.com/unicode-org/icu4x) | 0.8.3 | Unicode-3.0 |
 | [litrs](https://github.com/LukasKalbertodt/litrs) | 1.1.0 | MIT OR Apache-2.0 |
 | [lock_api](https://github.com/Amanieu/parking_lot) | 0.4.14 | MIT OR Apache-2.0 |
+| [lock_api](https://github.com/Amanieu/parking_lot) | 0.5.0 | MIT OR Apache-2.0 |
 | [log](https://github.com/rust-lang/log) | 0.4.35 | MIT OR Apache-2.0 |
 | [loop9](https://gitlab.com/kornelski/loop9.git) | 0.1.5 | MIT |
 | [lopdf](https://github.com/J-F-Liu/lopdf.git) | 0.48.0 | MIT |
@@ -343,6 +344,8 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [pango-sys](https://github.com/gtk-rs/gtk-rs-core) | 0.22.11 | MIT |
 | [parking](https://github.com/smol-rs/parking) | 2.2.1 | Apache-2.0 OR MIT |
 | [parking_lot](https://github.com/Amanieu/parking_lot) | 0.12.5 | MIT OR Apache-2.0 |
+| [parking_lot](https://github.com/Amanieu/parking_lot) | 0.13.0 | MIT OR Apache-2.0 |
+| [parking_lot_core](https://github.com/Amanieu/parking_lot) | 0.10.0 | MIT OR Apache-2.0 |
 | [parking_lot_core](https://github.com/Amanieu/parking_lot) | 0.9.12 | MIT OR Apache-2.0 |
 | [pbkdf2](https://github.com/RustCrypto/password-hashes) | 0.13.0 | MIT OR Apache-2.0 |
 | [PDFium](https://pdfium.googlesource.com/pdfium) | 8218 | BSD-3-Clause AND Apache-2.0 |
@@ -409,7 +412,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [roxmltree](https://github.com/RazrFalcon/roxmltree) | 0.21.3 | MIT OR Apache-2.0 |
 | [rpassword](https://github.com/conradkleinespel/rpassword) | 7.5.5 | Apache-2.0 |
 | [rsa](https://github.com/RustCrypto/RSA) | 0.10.0 | MIT OR Apache-2.0 |
-| [rtoolbox](https://github.com/conradkleinespel/rtoolbox) | 0.0.6 | Apache-2.0 |
+| [rtoolbox](https://github.com/conradkleinespel/rtoolbox) | 0.0.7 | Apache-2.0 |
 | [rustc-hash](https://github.com/rust-lang/rustc-hash) | 2.1.5 | Apache-2.0 OR MIT |
 | [rustfft](https://github.com/ejmahler/RustFFT) | 6.4.1 | MIT OR Apache-2.0 |
 | [rusticata-macros](https://github.com/rusticata/rusticata-macros.git) | 4.1.0 | MIT/Apache-2.0 |
@@ -591,7 +594,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [zeroize](https://github.com/RustCrypto/utils) | 1.9.2 | Apache-2.0 OR MIT |
 | [zerotrie](https://github.com/unicode-org/icu4x) | 0.2.5 | Unicode-3.0 |
 | [zerovec](https://github.com/unicode-org/icu4x) | 0.11.9 | Unicode-3.0 |
-| [zip](https://github.com/zip-rs/zip2) | 9.10.0 | MIT |
+| [zip](https://github.com/zip-rs/zip2) | 9.10.1 | MIT |
 | [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | 0.6.10 | Zlib |
 | [zmij](https://github.com/dtolnay/zmij) | 1.0.23 | MIT |
 | [zopfli](https://github.com/zopfli-rs/zopfli) | 0.8.4 | Apache-2.0 |
@@ -612,7 +615,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 
 ## Licence texts
 
-### @tauri-apps/api 2.13.0, arboard 3.7.0, fdeflate 0.3.7, fearless_simd 1.4.0, field-offset 0.3.7, filtra 0.1.1, filtra_core 0.1.1, filtra_kernels 0.1.1, filtra_types 0.1.1, half 2.7.1, image 0.25.10, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, resvg 0.51.0, rpassword 7.5.5, rtoolbox 0.0.6, simdutf8 0.1.5, tauri 2.13.1, tauri-codegen 2.8.1, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-opener 2.7.3, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, time 0.3.55, time-core 0.1.9, usvg 0.51.0
+### @tauri-apps/api 2.13.0, arboard 3.7.0, fdeflate 0.3.7, fearless_simd 1.4.0, field-offset 0.3.7, filtra 0.1.1, filtra_core 0.1.1, filtra_kernels 0.1.1, filtra_types 0.1.1, half 2.7.1, image 0.25.10, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, resvg 0.51.0, rpassword 7.5.5, rtoolbox 0.0.7, simdutf8 0.1.5, tauri 2.13.1, tauri-codegen 2.8.1, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-opener 2.7.3, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, time 0.3.55, time-core 0.1.9, usvg 0.51.0
 
 ~~~text
 Apache License
@@ -1457,7 +1460,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ~~~
 
-### aligned 0.4.3, arrayvec 0.7.9, as-slice 0.2.1, asn1-rs 0.7.2, assert_matches 1.5.0, async-channel 2.5.0, async-executor 1.14.1, async-io 2.7.0, async-lock 3.5.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.21.7, base64 0.23.1, bitflags 2.13.2, bitstream-io 4.10.0, blocking 1.7.0, bumpalo 3.20.4, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, core_detect 1.0.0, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, der-parser 10.0.0, either 1.19.0, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, ff 0.14.0, filetime 0.2.30, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, four-cc 0.4.0, futures-lite 2.7.0, gethostname 1.1.0, gif 0.14.2, glob 0.3.4, group 0.14.0, hashbrown 0.12.3, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, html5ever 0.40.1, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.15.0, itertools 0.14.0, itertools 0.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, libdeflate-sys 1.27.1, libdeflater 1.27.1, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, muda 0.22.3, ndarray 0.17.2, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-rational 0.4.2, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, primal-check 0.3.4, prost 0.14.6, rawpointer 0.2.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, roxmltree 0.21.3, rsa 0.10.0, rusticata-macros 4.1.0, rustix 1.1.7, scopeguard 1.2.0, serde_with 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.9, simplecss 0.2.2, smallvec 1.16.7, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, svgtypes 0.16.2, tar 0.4.47, tempfile 3.27.0, tendril 0.5.1, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, tray-icon 0.27.0, ttf-parser 0.25.1, unicase 2.10.0, unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, url 2.5.9, uuid 1.29.3, wasm-bindgen 0.2.130, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web_atoms 0.3.0, weezl 0.1.12, weezl 0.2.1, window-vibrancy 0.8.1, wry 0.58.2, x509-parser 0.18.1, xattr 1.7.0
+### aligned 0.4.3, arrayvec 0.7.9, as-slice 0.2.1, asn1-rs 0.7.2, assert_matches 1.5.0, async-channel 2.5.0, async-executor 1.14.1, async-io 2.7.0, async-lock 3.5.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.21.7, base64 0.23.1, bitflags 2.13.2, bitstream-io 4.10.0, blocking 1.7.0, bumpalo 3.20.4, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, core_detect 1.0.0, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, der-parser 10.0.0, either 1.19.0, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, ff 0.14.0, filetime 0.2.30, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, four-cc 0.4.0, futures-lite 2.7.0, gethostname 1.1.0, gif 0.14.2, glob 0.3.4, group 0.14.0, hashbrown 0.12.3, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, html5ever 0.40.1, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.15.0, itertools 0.14.0, itertools 0.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, libdeflate-sys 1.27.1, libdeflater 1.27.1, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, muda 0.22.3, ndarray 0.17.2, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-rational 0.4.2, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, primal-check 0.3.4, prost 0.14.6, rawpointer 0.2.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, roxmltree 0.21.3, rsa 0.10.0, rusticata-macros 4.1.0, rustix 1.1.7, scopeguard 1.2.0, serde_with 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.9, simplecss 0.2.2, smallvec 1.16.7, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, svgtypes 0.16.2, tar 0.4.47, tempfile 3.27.0, tendril 0.5.1, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, tray-icon 0.27.0, ttf-parser 0.25.1, unicase 2.10.0, unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, url 2.5.9, uuid 1.29.3, wasm-bindgen 0.2.130, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web_atoms 0.3.0, weezl 0.1.12, weezl 0.2.1, window-vibrancy 0.8.1, wry 0.58.2, x509-parser 0.18.1, xattr 1.7.0
 
 ~~~text
 Apache License
@@ -11320,7 +11323,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~
 
-### lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12
+### lock_api 0.4.14, lock_api 0.5.0, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12
 
 ~~~text
 Copyright (c) 2016 The Rust Project Developers
@@ -19094,7 +19097,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~
 
-### zip 9.10.0
+### zip 9.10.1
 
 ~~~text
 The MIT License (MIT)

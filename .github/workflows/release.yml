@@ -11,7 +11,7 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 env:
-  RUSTUP_TOOLCHAIN: 1.97.0
+  RUSTUP_TOOLCHAIN: 1.100.1
 jobs:
   build:
     strategy:
@@ -27,11 +27,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with: { version: 10 }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 12 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
       - name: The tag matches the version of the application
         if: startsWith(github.ref, 'refs/tags/')
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./apps/desktop/package.json').version")"
@@ -41,7 +41,7 @@ jobs:
         run: brew install nasm
       - if: runner.os == 'Windows'
         run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
-      - run: rustup toolchain install 1.97.0 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       # Libraries that did not change are taken from the last trial build of main. The application is always compiled.
       - uses: Swatinem/rust-cache@v2
         with:
@@ -83,13 +83,13 @@ jobs:
           xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/scripts/test-linux-setup.py"
       - name: Install it and try it
         run: node scripts/try-package.mjs ${{ matrix.name }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: tried-${{ matrix.name }}
           path: tried/
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-${{ matrix.name }}
           path: installers/
@@ -101,8 +101,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { pattern: installer-*, path: all, merge-multiple: true }
       - run: cd all && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish, or fill a release that was made by hand

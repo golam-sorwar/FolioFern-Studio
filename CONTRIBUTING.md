@@ -2,7 +2,7 @@
 
 ## Set up
 
-You need Rust (stable), Node 22, pnpm 10 and NASM.
+You need Rust (stable), Node 26, pnpm 12 and NASM.
 
 | System | Also install |
 | --- | --- |
