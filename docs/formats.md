@@ -19,8 +19,9 @@
 
 | From | To | How |
 | --- | --- | --- |
-| Word, Excel, PowerPoint, OpenDocument, RTF | PDF | LibreOffice |
-| HTML | PDF | LibreOffice, after scripts and remote content are removed |
+| Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, RTF, OpenDocument text and spreadsheets | PDF | Built in. If LibreOffice is on the computer, it is used instead because it keeps more of the layout |
+| Older .doc, .xls, .ppt, and OpenDocument presentations | PDF | Only where LibreOffice is on the computer |
+| HTML | PDF | Built in, or LibreOffice if present, after scripts and remote content are removed |
 | Markdown, plain text | PDF | Built in |
 | Pictures, including multi-page TIFF | PDF | Built in, with optional straightening, clean-up and text recognition |
 | PDF | JPG, PNG, WebP, TIFF, AVIF, BMP | Pages at a chosen resolution, or the pictures inside |

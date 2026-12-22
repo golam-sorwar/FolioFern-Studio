@@ -50,6 +50,11 @@ export function explain(e: FfError): { title: string; next: string } {
           title: 'Camera raw files can’t be opened',
           next: 'Export the photo as TIFF, JPG or PNG from the camera’s software first.',
         };
+      if (e.what?.includes('save the file as'))
+        return {
+          title: 'This older or rarer format can’t be read',
+          next: `Open it in the program it was made with and save it as ${e.what.match(/\.\w+(?= first)/)?.[0] ?? 'a newer format'}, then try again.`,
+        };
       return { title: 'This file type isn’t supported', next: 'Choose a PDF, image, Office, text or HTML file.' };
     case 'unsupportedFont':
       return e.detail.includes('not included')
@@ -212,6 +217,8 @@ export function note(w: Warning): string {
   if (w.code === 'cells-to-check') return `${plural(Number(w.detail), 'cell')} should be compared with the page`;
   if (w.code === 'fonts-missing') return `Fonts that aren’t on this computer: ${w.detail}. Lines may break in other places`;
   if (w.code === 'sheets-hidden') return `Hidden sheets were left out: ${w.detail}`;
+  if (w.code === 'office-left-out') return `Not carried over or shown differently: ${w.detail}`;
+  if (w.code === 'letters-missing') return `No font on this computer has these characters: ${w.detail}`;
   if (w.code === 'slides-hidden') return `${plural(Number(w.detail), 'hidden slide')} left out`;
   if (w.code === 'files-not-chosen') return `The page asks for files you didn’t choose: ${w.detail}`;
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;

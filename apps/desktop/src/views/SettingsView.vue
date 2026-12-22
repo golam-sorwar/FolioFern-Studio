@@ -116,10 +116,10 @@ const parts = computed(() => {
         },
         {
           name: 'Word, Excel and PowerPoint to PDF',
-          ok: c.office,
+          ok: true,
           text: c.office
-            ? 'Uses the LibreOffice already on this computer, kept offline and with macros off.'
-            : 'Install LibreOffice from its official website, then restart this app.',
+            ? 'Ready. Uses the LibreOffice already on this computer, kept offline and with macros off.'
+            : 'Ready. Built in.',
         },
         {
           name: 'Text recognition',

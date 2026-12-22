@@ -117,15 +117,13 @@ const outputs = computed(() => {
 });
 const visible = computed(() => props.tool.fields.filter((f) => !f.when || f.when(values.value)));
 const missing = computed(() =>
-  ['office-to-pdf', 'sheets-to-pdf', 'slides-to-pdf'].includes(props.tool.id) && capabilities.value && !capabilities.value.office
-    ? 'Word, Excel and PowerPoint files need LibreOffice on this computer. Text and Markdown files work without it.'
-    : props.tool.id === 'remove-background' && capabilities.value && !capabilities.value.background
-      ? 'The background model isn’t installed.'
-      : props.tool.id === 'restore' &&
-          capabilities.value &&
-          !capabilities.value.components.includes(values.value.gentle ? 'restore-gentle' : 'restore')
-        ? 'This needs a picture model that isn’t installed.'
-        : '',
+  props.tool.id === 'remove-background' && capabilities.value && !capabilities.value.background
+    ? 'The background model isn’t installed.'
+    : props.tool.id === 'restore' &&
+        capabilities.value &&
+        !capabilities.value.components.includes(values.value.gentle ? 'restore-gentle' : 'restore')
+      ? 'This needs a picture model that isn’t installed.'
+      : '',
 );
 function addModels() {
   settingsAt.value = 'Components';
@@ -269,9 +267,7 @@ onUnmounted(() => {
         <p v-else-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
         <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
-        <button v-if="missing && tool.id !== 'office-to-pdf'" type="button" class="link start" @click="addModels">
-          Add models from this computer
-        </button>
+        <button v-if="missing" type="button" class="link start" @click="addModels">Add models from this computer</button>
         <button type="submit" class="btn primary big wide" :disabled="starting || !!need">{{ tool.button }}</button>
         <button
           v-if="tool.id === 'ocr' && usable.length === 1"

@@ -3,7 +3,7 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import { asError, unpack } from '@/lib/bridge';
 import { describe as say } from '@/lib/describe';
 import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
-import { byteLimit, bytes, change, explain, stem, toPt } from '@/lib/format';
+import { byteLimit, bytes, change, explain, note, stem, toPt } from '@/lib/format';
 import { aligned, follow, inside, magnets, matches, snap, spread, union } from '@/lib/objects';
 import { pageList } from '@/lib/print';
 import { changes, joined, restyle, split } from '@/lib/richtext';
@@ -223,6 +223,10 @@ describe('messages', () => {
   it('always gives a next step', () => {
     expect(asError(new Error('x'))).toEqual({ code: 'workerCrashed' });
     expect(explain({ code: 'diskFull' }).next).not.toBe('');
+    const old = explain({ code: 'unsupportedFormat', what: 'the old .doc format; save the file as .docx first' });
+    expect(old.next).toContain('save it as .docx');
+    expect(note({ code: 'office-left-out', detail: 'charts (2)' })).toContain('charts (2)');
+    expect(note({ code: 'letters-missing', detail: 'ᚠ' })).toContain('ᚠ');
     expect(explain({ code: 'sizeUnreachable', maxBytes: 1, smallestBytes: 51_000, width: 1, height: 1 }).title).toContain(
       '51 KB',
     );
