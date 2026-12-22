@@ -24,6 +24,7 @@ pub mod outline;
 pub mod pages;
 pub mod program;
 pub mod protect;
+pub mod rebuild;
 pub mod redact;
 pub mod reflow;
 pub mod render;

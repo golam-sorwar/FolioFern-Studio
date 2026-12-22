@@ -1113,6 +1113,52 @@ impl Broker {
                 Answer::Page(p) => to_json(p),
                 _ => Err(FfError::WorkerCrashed),
             },
+            Command::ReadScan {
+                session,
+                page,
+                languages,
+            } => {
+                let to = self.scratch.join(format!("{}.png", id()));
+                let ask = Ask::Picture {
+                    id: session.clone(),
+                    page,
+                    to: to.clone(),
+                };
+                let read = (|| {
+                    let Answer::Resolution(dpi) = self.viewer.ask(Some(&self.doc(&session)?), ask)?.0 else {
+                        return Err(FfError::WorkerCrashed);
+                    };
+                    let input = Input {
+                        path: to.clone(),
+                        name: "page.png".into(),
+                        password: Secret::default(),
+                    };
+                    let ask = Ask::Recognise {
+                        input,
+                        page: 0,
+                        languages,
+                        profile: self.lock().settings.ocr_profile,
+                        detect: false,
+                        turn: Some(0),
+                    };
+                    match self.reader.ask(None, ask)?.0 {
+                        Answer::Recognised(p) => Ok((p, dpi)),
+                        _ => Err(FfError::WorkerCrashed),
+                    }
+                })();
+                let _ = fs::remove_file(&to);
+                let (mut p, dpi) = read?;
+                // Pictures count as 300 dots per inch.
+                let k = 300.0 / dpi;
+                p.page = page;
+                p.width *= k;
+                p.height *= k;
+                for w in &mut p.words {
+                    let a = &mut w.area;
+                    (a.x, a.y, a.w, a.h) = (a.x * k, a.y * k, a.w * k, a.h * k);
+                }
+                to_json(p)
+            }
             Command::Linked { session, page, blocks } => match self
                 .viewer
                 .ask(

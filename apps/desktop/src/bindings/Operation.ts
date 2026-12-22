@@ -28,6 +28,8 @@ import type { PageFit } from "./PageFit";
 import type { Permissions } from "./Permissions";
 import type { Point } from "./Point";
 import type { Preset } from "./Preset";
+import type { RebuildFont } from "./RebuildFont";
+import type { RebuiltLine } from "./RebuiltLine";
 import type { RedactMark } from "./RedactMark";
 import type { ResizeMode } from "./ResizeMode";
 import type { ScanLook } from "./ScanLook";
@@ -122,7 +124,15 @@ skip?: Array<number>,
 /**
  * Matches seen when `skip` was chosen. The change is refused when there are now more or fewer.
  */
-expect?: number, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
+expect?: number, } | { "op": "rebuild-text", page: number, clear: Array<Area>, paragraphs: Array<Array<RebuiltLine>>, 
+/**
+ * Chosen by its likeness to the scan when not given.
+ */
+font?: RebuildFont, 
+/**
+ * Taken from the thickness of the strokes when not given.
+ */
+bold?: boolean, } | { "op": "add-text", page: number, area: Area, text: string, size: number, colour: string, bold?: boolean, } | { "op": "add-image", page: number, area: Area, input: number, opacity?: number, } | { "op": "add-shape", page: number, kind: ShapeKind, points: Array<Point>, stroke: string, width: number, 
 /**
  * Indexes where the pen was lifted, for drawings such as signatures.
  */

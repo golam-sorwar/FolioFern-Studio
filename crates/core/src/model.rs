@@ -651,6 +651,16 @@ pub struct OcrPage {
     pub vertical: bool,
     pub words: Vec<OcrWord>,
 }
+/// One line of text that takes the place of a line in a scan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RebuiltLine {
+    pub text: String,
+    /// Where the letters stood, in display points.
+    pub area: crate::Area,
+    /// The text is what stood there, so the place tells its size.
+    pub recognised: bool,
+}
 /// Languages that could suit a page, best first. A suggestion, never a decision.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[ts(export)]

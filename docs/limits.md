@@ -41,7 +41,7 @@ There are no quotas. Nothing is counted, sold or unlocked, and every copy can do
 | Numbered copies of one name: 100,000 | safety measure | `crates/export/src/publish.rs` `for k in 1..100_000` | Ends a search for a free name. Choose another folder |
 | Length of a file name: 200 bytes and the ending | format limit | `crates/export/src/names.rs` `while s.len() > 200` | File systems allow 255 bytes |
 | A recipe file: 1 MB | safety measure | `crates/core/src/recipe.rs` `json.len() > 1 << 20` | Recipes come from other people. A normal one has about 1 KB |
-| Settings and folder rules: 4 MB | safety measure | `crates/broker/src/settings.rs` `m.len() > 4 << 20` | A damaged file can't stop the start |
+| Settings and folder rules: 4 MB | safety measure | `crates/broker/src/settings.rs` `read_up_to(path, 4 << 20)` | A damaged file can't stop the start |
 | Recipe name: 80 bytes | format limit | `crates/broker/src/settings.rs` `n.len() > 80` | It becomes a file name |
 | Rows of a list drawn at first: 150 | display | `apps/desktop/src/lib/some.ts` `const PORTION = 150` | More are drawn while scrolling, and every file is worked on |
 | Recent files: 20 | display | `crates/broker/src/store.rs` `v.truncate(20)` | A private list, off by default |

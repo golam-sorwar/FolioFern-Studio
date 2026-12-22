@@ -1305,6 +1305,22 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
                 )));
             }
         }
+        RebuildText {
+            page,
+            clear,
+            paragraphs,
+            font,
+            bold,
+        } => ff_pdf::rebuild::rebuild(
+            &mut d,
+            *page,
+            &ff_pdf::rebuild::Rebuild {
+                clear,
+                paragraphs,
+                font: *font,
+                bold: *bold,
+            },
+        )?,
         AddText {
             page,
             area,

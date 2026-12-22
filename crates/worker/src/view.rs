@@ -478,6 +478,14 @@ impl Viewer {
                 c.words = words;
                 just(Answer::Page(c))
             }
+            Ask::Picture { id, page, to } => {
+                let p = self.pdf(&id)?;
+                let dpi = ocr::dpi(p.view.size(page)?);
+                let img = DynamicImage::ImageRgba8(p.view.render(page, dpi)?).to_rgb8();
+                img.save_with_format(&to, image::ImageFormat::Png)
+                    .map_err(|_| FfError::damaged("picture"))?;
+                just(Answer::Resolution(dpi))
+            }
             Ask::Linked { id, page, blocks } => {
                 just(Answer::Block(inspect::linked(self.pdf(&id)?.model()?, page, &blocks)?))
             }

@@ -97,6 +97,7 @@ interface Results {
   removeLanguage: null;
   checkLanguages: InstalledModel[];
   recognise: OcrPage;
+  readScan: OcrPage;
   guessLanguage: LanguageGuess;
 }
 type Args<K extends Command['do']> = Omit<Extract<Command, { do: K }>, 'do'>;

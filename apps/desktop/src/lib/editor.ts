@@ -1,4 +1,5 @@
 /** State and actions of one open PDF, shared by the page views, rail and inspector. */
+import { partsOf, rebuild, type Scan } from './rebuild';
 import { computed, reactive, ref, shallowReactive, shallowRef, watch, type ComputedRef, type InjectionKey } from 'vue';
 import type { AnnotKind } from '@/bindings/AnnotKind';
 import type { Area } from '@/bindings/Area';
@@ -197,6 +198,31 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
     /** A text that should be opened for typing; the page it stands on takes it from here. */
     typeIn = shallowRef<{ page: number; block: TextBlock } | null>(null);
+  /** Text found in a scanned page, while its paragraphs are chosen. */
+  const scan = ref<Scan | null>(null);
+  async function readScan(languages: string[]): Promise<void> {
+    if (pendingText.value && !(await pendingText.value())) return;
+    const page = current.value;
+    busy.value = true;
+    failure.value = null;
+    try {
+      const parts = partsOf(await call('readScan', { session: id, page, languages }));
+      scan.value = { page, parts, chosen: [], font: '', weight: 'scan' };
+      things.value = null;
+    } catch (e) {
+      failure.value = asError(e);
+    } finally {
+      busy.value = false;
+    }
+  }
+  /** Puts real text in place of the chosen parts and stays on what is left. */
+  async function rebuildScan(): Promise<void> {
+    const s = scan.value;
+    if (!s?.chosen.length || !(await edit(rebuild(s)))) return;
+    editTool.value = 'text';
+    const parts = s.parts.filter((_, i) => !s.chosen.includes(i));
+    scan.value = parts.length ? { ...s, parts, chosen: [] } : null;
+  }
   /** Opens the chosen paragraphs as one text that flows from each to the next. */
   async function link(): Promise<void> {
     const t = things.value;
@@ -500,6 +526,9 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     comparing,
     typeIn,
     link,
+    scan,
+    readScan,
+    rebuildScan,
     cropping,
     crop,
     isLocked,

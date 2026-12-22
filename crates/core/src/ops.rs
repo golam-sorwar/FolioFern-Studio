@@ -1,6 +1,6 @@
 //! Every processing command as constrained data. The editor, quick tools, batch
 //! jobs and the command line all submit these same values.
-use crate::{OcrPage, OcrProfile};
+use crate::{OcrPage, OcrProfile, RebuiltLine};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -77,6 +77,7 @@ choice!(Preset {
     Smallest,
     Lossless
 });
+choice!(RebuildFont { Sans, Serif, Mono });
 choice!(OcrMode { Missing, Replace });
 choice!(OcrFormat {
     Text,
@@ -805,6 +806,18 @@ pub enum Operation {
         skip: Vec<usize>,
         /// Matches seen when `skip` was chosen. The change is refused when there are now more or fewer.
         expect: Option<usize>,
+    },
+    /// Turns recognised lines of a scan into text that can be edited. The letters leave the picture itself.
+    RebuildText {
+        page: usize,
+        clear: Vec<Area>,
+        paragraphs: Vec<Vec<RebuiltLine>>,
+        /// Chosen by its likeness to the scan when not given.
+        #[serde(default)]
+        font: Option<RebuildFont>,
+        /// Taken from the thickness of the strokes when not given.
+        #[serde(default)]
+        bold: Option<bool>,
     },
     AddText {
         page: usize,

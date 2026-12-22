@@ -93,6 +93,12 @@ pub enum Command {
         #[ts(as = "Option<_>")]
         before: bool,
     },
+    /// Reads the words of a scanned page as it looks now, after every edit.
+    ReadScan {
+        session: String,
+        page: usize,
+        languages: Vec<String>,
+    },
     /// Describes several paragraphs as one text that flows from each to the next.
     Linked {
         session: String,

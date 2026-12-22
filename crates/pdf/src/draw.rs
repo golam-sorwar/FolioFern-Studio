@@ -25,6 +25,8 @@ pub struct Canvas {
     pub fonts: Dictionary,
     pub states: Dictionary,
     pub images: Dictionary,
+    /// Extra room after every word, in thousandths of the size.
+    pub space: f64,
 }
 
 impl Canvas {
@@ -85,7 +87,8 @@ impl Canvas {
                 let _ = write!(self.ops, "{:.1} ", -g.dx);
             }
             let _ = write!(self.ops, "<{:04X}>", g.cid);
-            let after = natural + g.dx - g.advance;
+            let room = if g.text == " " { self.space } else { 0.0 };
+            let after = natural + g.dx - g.advance - room;
             if after.abs() > 0.5 {
                 let _ = write!(self.ops, " {after:.1} ");
             }

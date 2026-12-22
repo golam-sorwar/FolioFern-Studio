@@ -20,6 +20,7 @@ import { aligned, spread, union, type Align } from '@/lib/objects';
 import { report } from '@/lib/store';
 import FontPicker from './FontPicker.vue';
 import ReplacePanel from './ReplacePanel.vue';
+import ScanPanel from './ScanPanel.vue';
 defineEmits<{ find: []; recognise: [] }>();
 const ed = inject(editorKey)!,
   { style, text } = ed;
@@ -153,7 +154,16 @@ const kinds: Partial<Record<PageKind, string>> = {
     'The letters on this page are drawn as shapes, not stored as text. They can be moved and recoloured as shapes. Recognise the text to make it searchable.',
 };
 const kind = computed(() => ed.contents.get(ed.current.value)?.kind),
-  replacing = ref(false);
+  replacing = ref(false),
+  /** Asks which languages to read before anything is recognised. */
+  reading = ref(false);
+watch(
+  () => ed.current.value,
+  () => {
+    reading.value = false;
+    ed.scan.value = null;
+  },
+);
 
 const angle = ref<number | null>(0),
   opacity = ref(100);
@@ -201,11 +211,15 @@ const run = computed(() => {
   </div>
   <div v-if="kind && kinds[kind]" class="note">
     <AppIcon name="info" :size="18" /><span
-      >{{ kinds[kind] }}<button type="button" class="link" @click="$emit('recognise')">Recognise text</button></span
+      >{{ kinds[kind] }}<button type="button" class="link" @click="$emit('recognise')">Recognise text</button
+      ><button v-if="!ed.scan.value" type="button" class="link block" @click="reading = true">
+        Turn into editable text…
+      </button></span
     >
   </div>
+  <ScanPanel v-if="reading || ed.scan.value" @close="((reading = false), (ed.scan.value = null))" />
 
-  <template v-if="ed.editTool.value === 'text'">
+  <template v-else-if="ed.editTool.value === 'text'">
     <p v-if="!text" class="muted">
       Click a paragraph to rewrite it. Its own fonts, spacing and alignment are kept, and nothing around it moves.
     </p>
@@ -537,6 +551,10 @@ const run = computed(() => {
   <p v-if="ed.things.value" class="hint" role="status">{{ plural(ed.things.value.items.length, 'item') }} selected</p>
 </template>
 <style scoped>
+.link.block {
+  display: block;
+  margin-top: 4px;
+}
 .row {
   display: flex;
   gap: 8px;

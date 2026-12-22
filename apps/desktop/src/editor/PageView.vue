@@ -226,6 +226,12 @@ watch(ed.typeIn, (t) => {
   void open(t.block);
 });
 
+// Scanned text
+function pickPart(i: number) {
+  const s = ed.scan.value;
+  if (s) s.chosen = s.chosen.includes(i) ? s.chosen.filter((x) => x !== i) : [...s.chosen, i];
+}
+
 // Single lines
 const typing = ref<{ run: TextRun; text: string } | null>(null),
   box = ref<HTMLInputElement[]>([]);
@@ -309,8 +315,21 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
       />
       <PageRulers v-if="mode === 'edit' && ed.style.rulers" :page="page" :zoom="zoom" :width="size.width" :height="size.height" />
       <template v-if="mode === 'edit' && content">
+        <template v-if="ed.scan.value?.page === page">
+          <button
+            v-for="(s, i) in ed.scan.value.parts"
+            :key="`c${i}`"
+            type="button"
+            class="spot run found"
+            :class="{ on: ed.scan.value.chosen.includes(i) }"
+            :style="at(s.area)"
+            :aria-pressed="ed.scan.value.chosen.includes(i)"
+            :aria-label="`Scanned text: ${s.text.slice(0, 80)}`"
+            @click="pickPart(i)"
+          />
+        </template>
         <ArrangeLayer
-          v-if="ed.editTool.value === 'arrange'"
+          v-else-if="ed.editTool.value === 'arrange'"
           :page="page"
           :zoom="zoom"
           :width="size.width"

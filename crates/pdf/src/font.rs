@@ -207,6 +207,28 @@ impl Fonts {
     pub fn width(&mut self, text: &str, style: Style) -> Result<f64> {
         Ok(self.shape(text, style)?.iter().map(|g| g.advance).sum::<f64>() / 1000.0)
     }
+    /// Highest and lowest point of the letters, in units of the font size.
+    pub fn ink(&mut self, text: &str, style: Style) -> Result<(f64, f64)> {
+        let glyphs = self.shape(text, style)?;
+        let mut b = (f64::MIN, f64::MAX);
+        for g in &glyphs {
+            let (_, data, i) = self.face(g.face);
+            let Ok(f) = ttf_parser::Face::parse(data, i) else {
+                continue;
+            };
+            let Some(own) = self.used[&g.face].map.remapped_gids().nth(g.cid as usize) else {
+                continue;
+            };
+            if let Some(r) = f.glyph_bounding_box(ttf_parser::GlyphId(own)) {
+                let k = f.units_per_em() as f64;
+                b = (
+                    b.0.max(r.y_max as f64 / k + g.dy / 1000.0),
+                    b.1.min(r.y_min as f64 / k + g.dy / 1000.0),
+                );
+            }
+        }
+        Ok(if b.0 > b.1 { b } else { (0.7, 0.0) })
+    }
 
     pub fn natural(&self, g: &Glyph) -> f64 {
         self.used[&g.face]

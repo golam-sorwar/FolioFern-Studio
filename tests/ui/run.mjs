@@ -254,6 +254,41 @@ const flows = {
   },
 
   /** Columns edited as one text. */
+  async rebuild({ page, answer, shot, out }) {
+    await answer('scans.pdf');
+    await page.keyboard.press('Control+o');
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.getByRole('button', { name: 'Turn into editable text…' }).click();
+    await page.getByRole('button', { name: 'Find text' }).click();
+    const parts = page.getByRole('button', { name: /^Scanned text/ });
+    await parts.first().waitFor({ timeout: 60000 });
+    await shot('rebuild-found');
+    const before = await parts.count();
+    assert.ok(before > 1);
+    await parts.first().click();
+    const words = page.getByLabel('Text to write');
+    const typed = (await words.inputValue()).replace(/\S+$/, 'Rebuilt');
+    await words.fill(typed);
+    await shot('rebuild-chosen');
+    await page.getByRole('button', { name: 'Make editable' }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.spot.found').length === n - 1, before, { timeout: 30000 });
+    await page.getByRole('button', { name: 'Done' }).click();
+    // Now it is ordinary text of the page.
+    await page
+      .getByRole('button', { name: /^Edit paragraph: .*Rebuilt/ })
+      .first()
+      .click();
+    await page.getByRole('textbox', { name: /^Paragraph text/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await shot('rebuild-done');
+    const to = join(out, 'rebuilt.pdf');
+    await answer(to);
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(to), 'the copy is saved');
+    const text = execFileSync('pdftotext', ['-l', '1', to, '-']).toString();
+    assert.match(text, /Rebuilt/);
+  },
+
   async columns({ page, answer, shot, out }) {
     await answer(join(root, 'crates/pdf/tests/made/columns.pdf'));
     await page.getByRole('button', { name: 'Open files' }).click();
@@ -278,7 +313,9 @@ const flows = {
     await answer(join(out, 'columns.pdf'));
     await page.getByRole('button', { name: 'Save a copy' }).click();
     await until(() => existsSync(join(out, 'columns.pdf')), 'the copy is saved');
-    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-']).toString().replace(/\s+/g, ' ');
+    const words = execFileSync('pdftotext', ['-raw', join(out, 'columns.pdf'), '-'])
+      .toString()
+      .replace(/\s+/g, ' ');
     assert.ok(words.includes('surveyors returned. The valley survey covered') && words.includes('read at the office.'), words);
   },
 
@@ -891,10 +928,15 @@ const flows = {
     await view().getByRole('button', { name: 'Move Bengali up' }).click();
     await shot('languages-chosen');
     await add.fill('gaeilge');
-    await view().getByRole('button', { name: /^Irish/ }).click();
+    await view()
+      .getByRole('button', { name: /^Irish/ })
+      .click();
     const dialog = page.getByRole('dialog', { name: 'Recognition languages' });
     assert.equal(await dialog.getByRole('searchbox').inputValue(), 'gaeilge');
-    await dialog.getByText(/^Not installed/).first().waitFor();
+    await dialog
+      .getByText(/^Not installed/)
+      .first()
+      .waitFor();
     writeFileSync(join(out, 'gle.traineddata'), 'this is no model');
     await answer(join(out, 'gle.traineddata'), model);
     await dialog.getByRole('button', { name: 'Add files…' }).click();
@@ -921,18 +963,26 @@ const flows = {
     await choose('scans.pdf');
     await press('Read the first page');
     const word = view().getByRole('textbox', { name: 'Text of this word' });
-    await view().getByText(/\d+ uncertain word/).waitFor({ timeout: 60000 });
+    await view()
+      .getByText(/\d+ uncertain word/)
+      .waitFor({ timeout: 60000 });
     await page.waitForTimeout(900);
     await shot('review');
     for (let i = 0; i < 40 && (await word.count()); i++) {
       const on = (await view().locator('.word.on').boundingBox()).y;
       const sheet = await view().locator('.surface').boundingBox();
       // Only the worn line is wrong; its first damaged word gets the name.
-      await word.fill((on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count()) ? 'Margareta' : '');
+      await word.fill(
+        (on - sheet.y) / sheet.height > 0.6 && !(await view().getByRole('button', { name: 'Margareta' }).count())
+          ? 'Margareta'
+          : '',
+      );
       await word.press('Enter');
       await page.waitForTimeout(60);
     }
-    await view().getByText(/none uncertain/).waitFor();
+    await view()
+      .getByText(/none uncertain/)
+      .waitFor();
     assert.ok(await view().getByRole('button', { name: 'Margareta' }).count(), 'the worn word was never offered');
     await view().getByRole('button', { name: 'Next page' }).click();
     await view().getByText('Page 2 of 2').waitFor();

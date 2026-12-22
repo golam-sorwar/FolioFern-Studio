@@ -103,6 +103,12 @@ pub enum Ask {
         #[serde(default)]
         before: bool,
     },
+    /// Writes a page as a picture that recognition can read.
+    Picture {
+        id: String,
+        page: usize,
+        to: PathBuf,
+    },
     /// Describes several paragraphs as one text.
     Linked {
         id: String,
@@ -198,6 +204,8 @@ pub enum Answer {
         warnings: Vec<Warning>,
     },
     Page(PageContent),
+    /// Dots per inch of the picture that was written.
+    Resolution(f32),
     Block(crate::TextBlock),
     Draft(TextDraft),
     Replacements(Vec<Replacement>),
