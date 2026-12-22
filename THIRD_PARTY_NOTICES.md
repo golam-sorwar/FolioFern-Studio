@@ -402,6 +402,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [re_rav1d](https://github.com/memorysafety/rav1d) | 0.1.3 | BSD-2-Clause |
 | [read-fonts](https://github.com/googlefonts/fontations) | 0.39.2 | MIT OR Apache-2.0 |
 | [read-fonts](https://github.com/googlefonts/fontations) | 0.47.0 | MIT OR Apache-2.0 |
+| [Real-ESRGAN general models](https://github.com/xinntao/Real-ESRGAN) | 0.2.5.0 | BSD-3-Clause |
 | [regex](https://github.com/rust-lang/regex) | 1.13.2 | MIT OR Apache-2.0 |
 | [regex-automata](https://github.com/rust-lang/regex) | 0.4.19 | MIT OR Apache-2.0 |
 | [regex-syntax](https://github.com/rust-lang/regex) | 0.8.12 | MIT OR Apache-2.0 |
@@ -610,7 +611,8 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 - libheif: Linked dynamically and only on Linux. It can be replaced by the user. HEVC may be covered by patents in some countries.
 - Noto Sans Bengali: Embedded in documents when Bengali text is added.
 - PDFium: The full text ships as engines/LICENSE-pdfium.
-- Tesseract: Built without changes. The full text ships as engines/LICENSE-tesseract, also for its English and orientation models.
+- Real-ESRGAN general models: Enlarge pictures. The weights are unchanged and stored in another format. The full text ships as licences/Models.txt.
+- Tesseract: Built without changes. The full text ships as engines/LICENSE-tesseract, also for its language and orientation models.
 - U²-Net portable model: Trained by the U²-Net authors. Unmodified.
 
 ## Licence texts

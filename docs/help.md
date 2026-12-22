@@ -79,9 +79,15 @@ Text that can't be changed safely says why.
 - **Find and replace** shows every match. Untick those you want to keep.
 - On a scan, choose **Turn into editable text…**, pick the paragraphs and check the words. The old letters are taken out of the picture.
 
+## Bank statements to Excel
+
+Choose **PDF to Excel** and open the statement. All pages become one sheet called Transactions, with one row for each entry. Wrapped descriptions are joined, and a date printed once a day is repeated on each entry.
+
+Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
+
 ## Recognise text in scans
 
-English is included. To add another language, open **Settings**, **Text recognition**, and choose **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
+60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, and choose **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
 
 To correct uncertain words, use **Check recognised text**. Enter confirms a word, and Shift+Enter goes back.
 
@@ -112,4 +118,4 @@ To correct uncertain words, use **Check recognised text**. Enter confirms a word
 
 ## Your data
 
-Unsaved results are kept in a private folder and removed when you close the tab or the application. **Settings** can clear them now and forget recent files. Clearing does not securely erase a disk or backups.
+Unsaved results are kept in a private folder and removed when you close the tab or the application. **Settings** can clear them now. **History** lists the files you opened and saved. You can open them again, remove one, clear the list, or turn it off under **Settings**, **Privacy**. Clearing does not securely erase a disk or backups.

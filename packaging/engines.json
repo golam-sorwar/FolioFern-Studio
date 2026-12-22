@@ -26,5 +26,6 @@
     "version": "1.85.0",
     "sha256": "c01376bce0379d4ea4bc2ec5d5cbddaa49e2f06f88242619ab8c059e21adf233",
     "license": "BSD-2-Clause"
-  }
+  },
+  "languages": "ara aze ben bul cat ces chi_sim chi_tra dan deu ell eng est eus fas fil fin fra gle glg guj heb hin hrv hun ind isl ita jpn kan kor lav lit mal mar mkd msa nep nld nor osd pan pol por ron rus sin slk slv spa sqi srp swa swe tam tel tha tur ukr urd vie"
 }

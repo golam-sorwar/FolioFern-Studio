@@ -117,7 +117,7 @@ const others = [
     version: pins.tesseract.version,
     license: pins.tesseract.license,
     url: 'https://github.com/tesseract-ocr/tesseract',
-    note: 'Built without changes. The full text ships as engines/LICENSE-tesseract, also for its English and orientation models.',
+    note: 'Built without changes. The full text ships as engines/LICENSE-tesseract, also for its language and orientation models.',
     texts: [],
   },
   {
@@ -136,6 +136,15 @@ const others = [
     license: pins.background.license,
     url: pins.background.source,
     note: 'Trained by the U²-Net authors. Unmodified.',
+    texts: [],
+  },
+  {
+    kind: 'generic',
+    name: 'Real-ESRGAN general models',
+    version: '0.2.5.0',
+    license: 'BSD-3-Clause',
+    url: 'https://github.com/xinntao/Real-ESRGAN',
+    note: 'Enlarge pictures. The weights are unchanged and stored in another format. The full text ships as licences/Models.txt.',
     texts: [],
   },
   {

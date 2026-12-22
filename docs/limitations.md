@@ -29,14 +29,14 @@ Pausing the queue holds pending items. An active encode can continue. Interrupte
 | Accessibility | A reading structure is made from the layout, so check it before relying on it |
 | Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures |
 | PDF to Office | Spacing differs in the version for writing on. The version that looks the same keeps every line where it was, so its text doesn't reflow. Results were opened in LibreOffice, not in Microsoft Office |
-| Tables from a PDF | Columns can be moved, rows can't. Doubtful cells and totals are named, never corrected |
+| Tables from a PDF | Columns can be moved, rows can't. Doubtful cells and totals are named, never corrected. Bank statements were tried with seven made-up layouts, not with every bank's; headings in other languages than the common European ones and Bengali are not recognised |
 | Scanners | Tried with a simulated scanner only. Scanners in the network are not searched for |
 | Photoshop files | The finished picture is read, not single layers |
 | Signatures | Trust, revocation lists and time stamps are judged from files you add, never through the internet. Without them the answer is “unknown”. OCSP answers aren't read |
 | Translation | Small models, added by you. Numbers, references and lost text are checked, wrong words are not. Not fit for contracts or medicine without a person who reads both languages. The page layout is not rebuilt |
 | Enlarging with a model | Fine detail is made up, and it is slow without a graphics card. Every result says so |
 | Prepare for upload | Checks files on this computer only and can't promise acceptance. Page corners can't be corrected there. Recognised words need a person's check |
-| Text recognition | English is included; other languages are added by hand. Results were measured on generated pages only. Shaded Arabic and Persian, small Korean and Thai lose text. No handwriting. A word the engine misses entirely can't be added while checking. See [recognition](recognition.md) |
+| Text recognition | 60 languages are included; others are added from files. Results were measured on generated pages only. Shaded Arabic and Persian, small Korean and Thai lose text. No handwriting. A word the engine misses entirely can't be added while checking. See [recognition](recognition.md) |
 | Folder rules | Run only while the application is open, and don't check requirements |
 | Language | English only |
 

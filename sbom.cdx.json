@@ -4362,6 +4362,16 @@
    "purl": "pkg:cargo/read-fonts@0.47.0"
   },
   {
+   "type": "file",
+   "name": "Real-ESRGAN general models",
+   "version": "0.2.5.0",
+   "licenses": [
+    {
+     "expression": "BSD-3-Clause"
+    }
+   ]
+  },
+  {
    "type": "library",
    "name": "regex",
    "version": "1.13.2",

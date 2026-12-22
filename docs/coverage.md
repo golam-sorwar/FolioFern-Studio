@@ -36,7 +36,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
 | 16 | PDF to Word | C02 | Partial | Lists, tables, links, or every line where it was printed. Spacing differs | word_files_hold_real_lists_merged_cells_and_links |
 | 17 | PDF to PowerPoint | C02 | Partial | Text, shapes and pictures apart. Opened in LibreOffice only | slides_keep_pictures_shapes_and_text_apart |
-| 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns moved, cells to check named | tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
+| 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns moved, cells to check named | a_statement_with_the_date_once_a_day_becomes_one_table, tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
 | 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, confirmed by veraPDF | archive_copies_are_complete, sign_check_and_archive |
 | 20 | Rotate PDF | P04 | Done | – | page_operations… |
 | 21 | Page numbers | P08 | Done | Arabic, Roman, Bates, start value | imposition_and_stamps |

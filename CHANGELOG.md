@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased · QuireHut
+## 0.3.0 · QuireHut
 
 - Renamed FolioFern Studio to QuireHut across the desktop interface and installer artwork. The settings identifier and `foliofern` command stay the same.
 - Updated the [screenshots](docs/screenshots) to show the current interface in both themes and at 1024 × 640.
+- Bank statements become one Excel sheet with a row for every entry. Days without a year, two-digit years, CR and DR marks and wrapped descriptions are understood, and the printed balances are used to check every amount
+- History: the files you opened and saved, by day, to open again, show in their folder, remove or clear
+- 60 recognition languages and the models that enlarge pictures come with the installers
+- Archive copies are checked against the main PDF/A rules without another program
 
 ## 0.2.0
 

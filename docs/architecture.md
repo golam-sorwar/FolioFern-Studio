@@ -29,7 +29,7 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 | Colour | moxcms | Pure Rust profile conversion |
 | SVG and text on pictures | resvg | No scripts, no external files |
 | Office to PDF | LibreOffice, if installed | Best available fidelity. Runs with a fresh private profile and macros disabled |
-| Text recognition | A small build of Tesseract, compiled by `scripts/tesseract.mjs` | Comes with English; more languages are files. The system's Tesseract is used when there is no bundled one |
+| Text recognition | A small build of Tesseract, compiled by `scripts/tesseract.mjs` | Comes with the languages listed in `packaging/engines.json`; more are files. The system's Tesseract is used when there is no bundled one |
 | Background removal | U²-Net (small) through tract | 4.4 MiB model, runs on the processor |
 | Archive check | veraPDF, if installed | Independent of the code that writes PDF/A |
 | Signatures | RustCrypto (CMS, PKCS#12, RSA, ECDSA) | Maintained, no system dependency |

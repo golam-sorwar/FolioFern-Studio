@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the recognition engine for the installers from its pinned source: `node scripts/tesseract.mjs`.
 // The application hands it plain pixels, so no picture, archive or network library is compiled in.
-// Needs CMake and a C++ compiler. The result is vendor/tesseract, with English and the orientation model.
+// Needs CMake and a C++ compiler. The result is vendor/tesseract, with the languages listed in engines.json.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -63,5 +63,5 @@ if (!existsSync(engine) || !existsSync(join(out, '.built')) || readFileSync(join
     rmSync(at, { recursive: true, force: true });
   }
 }
-run('node', [join(root, 'scripts/languages.mjs'), 'bundle', 'fast', join(out, 'tessdata'), 'eng', 'osd']);
+run('node', [join(root, 'scripts/languages.mjs'), 'bundle', 'fast', join(out, 'tessdata'), ...pins.languages.split(' ')]);
 run(engine, ['--version']);

@@ -2,13 +2,14 @@
 // Builds installers for this computer: `node scripts/package.mjs [bundle,…]`.
 // On a Mac, Tauri signs and notarises when the owner's keys are in the environment. See docs/signing.md.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mediaResources } from './media-pack.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const pins = JSON.parse(readFileSync(join(root, 'packaging/engines.json'), 'utf8'));
 const app = join(root, 'apps/desktop');
 const shell = join(app, 'src-tauri');
 const { platform } = process;
@@ -22,6 +23,7 @@ const heif = (process.env.FF_HEIF ?? (platform === 'linux' ? '1' : '0')) === '1'
 
 run('node', ['scripts/setup.mjs']);
 run('node', ['scripts/tesseract.mjs']);
+run('node', ['scripts/models.mjs', 'bundle', join('vendor', 'models'), 'restore', 'restore-gentle']);
 run('node', ['scripts/notices.mjs']);
 
 // Build paths would otherwise reveal the builder's user name through panic messages.
@@ -47,11 +49,14 @@ const resources = {
   [`${top}assets/fonts/LICENSE-Noto.txt`]: 'licences/Noto.txt',
   [`${top}vendor/pdfium/LICENSE`]: 'engines/LICENSE-pdfium',
   [`${top}vendor/models/u2netp.onnx`]: 'engines/u2netp.onnx',
+  [`${top}vendor/models/LICENCES.txt`]: 'licences/Models.txt',
+  [`${top}vendor/models/restore/realesr-general-x4v3.onnx`]: 'engines/realesr-general-x4v3.onnx',
+  [`${top}vendor/models/restore-gentle/realesr-general-wdn-x4v3.onnx`]: 'engines/realesr-general-wdn-x4v3.onnx',
   [`${top}vendor/tesseract/LICENSE-tesseract`]: 'engines/LICENSE-tesseract',
   [`${top}vendor/tesseract/LICENSE-leptonica`]: 'engines/LICENSE-leptonica',
-  [`${top}vendor/tesseract/tessdata/eng.traineddata`]: 'engines/tessdata/eng.traineddata',
-  [`${top}vendor/tesseract/tessdata/osd.traineddata`]: 'engines/tessdata/osd.traineddata',
 };
+for (const id of pins.languages.split(' '))
+  resources[`${top}vendor/tesseract/tessdata/${id}.traineddata`] = `engines/tessdata/${id}.traineddata`;
 if (platform === 'linux') resources[`${top}vendor/pdfium/lib/libpdfium.so`] = 'engines/libpdfium.so';
 if (platform === 'win32') resources[`${top}vendor/pdfium/bin/pdfium.dll`] = 'engines/pdfium.dll';
 const bundle = { externalBin: ['binaries/folio-worker', 'binaries/foliofern', 'binaries/folio-tesseract'], resources };
