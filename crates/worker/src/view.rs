@@ -2,7 +2,7 @@
 use crate::pipeline::{self, Context};
 use ff_core::protocol::{Answer, Ask, Edit, Input};
 use ff_core::*;
-use ff_imaging::{decode, geometry, metadata, Picture};
+use ff_imaging::{decode, geometry, metadata, scan, Picture};
 use ff_pdf::{inspect, render::View, Doc, Pdfium};
 use image::DynamicImage;
 use std::{collections::HashMap, sync::Arc};
@@ -250,6 +250,17 @@ impl ImageDoc {
                     full = (*width, *height);
                     (*width, *height) = (px(*width, k), px(*height, k));
                 }
+                Operation::StraightenPage { corners } => {
+                    let q = match corners {
+                        Some(c) => scan::check(c)?,
+                        None => match scan::find(p.image()) {
+                            Some(q) => q,
+                            None => continue,
+                        },
+                    };
+                    full = scan::size(full.0, full.1, &q);
+                    *corners = Some(q.to_vec());
+                }
                 Operation::Obscure { areas, .. } => areas
                     .iter_mut()
                     .for_each(|a| (a.x, a.y, a.w, a.h) = (a.x * k, a.y * k, a.w * k, a.h * k)),
@@ -471,6 +482,10 @@ impl Viewer {
                     let (i, full, w) = d.preview(&steps, max)?;
                     Ok(pixels(i, full, w))
                 }
+                _ => Err(FfError::invalid("this is not an image")),
+            },
+            Ask::FindPage { id } => match self.docs.get_mut(&id) {
+                Some(Open::Image(d)) => just(Answer::Corners(ff_imaging::scan::find(d.full()?).map(|c| c.to_vec()))),
                 _ => Err(FfError::invalid("this is not an image")),
             },
             Ask::Compare { left, right } => {

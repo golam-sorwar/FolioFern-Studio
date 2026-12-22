@@ -1788,6 +1788,8 @@ dependencies = [
  "image",
  "lopdf",
  "pulldown-cmark",
+ "roxmltree",
+ "serde_json",
  "tempfile",
  "zip",
 ]

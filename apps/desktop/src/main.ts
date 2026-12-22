@@ -1,4 +1,5 @@
 import { createApp } from 'vue';
+import { typing } from './lib/shortcuts';
 import App from './App.vue';
 import { report, start } from './lib/store';
 import './styles/base.css';
@@ -10,3 +11,8 @@ app.config.errorHandler = (e) => {
 };
 app.mount('#app');
 void start();
+
+// The web view's own menu offers Reload, which would drop unsaved work. Text boxes keep theirs for spelling and paste.
+addEventListener('contextmenu', (e) => {
+  if (!typing(e.target)) e.preventDefault();
+});

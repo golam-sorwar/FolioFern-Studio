@@ -109,6 +109,10 @@ pub fn frame_count(b: &[u8], f: image::ImageFormat) -> u32 {
 
 /// Follows the directory chain; stops at cycles.
 pub fn tiff_pages(b: &[u8]) -> u32 {
+    tiff_offsets(b).len().max(1) as u32
+}
+/// Where each page's directory starts.
+pub fn tiff_offsets(b: &[u8]) -> Vec<u32> {
     let le = b.starts_with(b"II");
     let u16_ = |i: usize| {
         b.get(i..i + 2).map(|c| {
@@ -129,14 +133,14 @@ pub fn tiff_pages(b: &[u8]) -> u32 {
             }
         })
     };
-    let (mut n, mut at, mut seen) = (0, u32_(4).unwrap_or(0) as usize, vec![]);
-    while at != 0 && !seen.contains(&at) && n < 100_000 {
+    let (mut at, mut seen) = (u32_(4).unwrap_or(0), vec![]);
+    let mut met = std::collections::HashSet::new();
+    while at != 0 && met.insert(at) && seen.len() < 10_000 {
         seen.push(at);
-        let Some(c) = u16_(at) else { break };
-        n += 1;
-        at = u32_(at + 2 + c as usize * 12).unwrap_or(0) as usize;
+        let Some(c) = u16_(at as usize) else { break };
+        at = u32_(at as usize + 2 + c as usize * 12).unwrap_or(0);
     }
-    n.max(1)
+    seen
 }
 
 /// Names of the metadata blocks present, for the inspector and verification.

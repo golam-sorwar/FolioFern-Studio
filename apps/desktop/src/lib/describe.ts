@@ -3,6 +3,10 @@ import type { Operation } from '@/bindings/Operation';
 import { bytes } from './format';
 const names: Partial<Record<Operation['op'], string>> = {
   orient: 'Turn upright',
+  'straighten-page': 'Straighten the photographed page',
+  'clean-page': 'Clean up the scan',
+  'shape-overlay': 'Draw a shape',
+  'form-data': 'Save form data',
   'sign-pdf': 'Sign with a certificate',
   'archive-pdf': 'Make an archive copy',
   'ocr-data': 'Read text from scans',

@@ -16,6 +16,7 @@ export const commands = {
   'zoom-in': ['Zoom in', 'Mod+='],
   'zoom-out': ['Zoom out', 'Mod+-'],
   'zoom-fit': ['Fit to window', 'Mod+0'],
+  present: ['Full screen', 'F5'],
   delete: ['Delete selection', 'Delete'],
   settings: ['Settings', 'Mod+,'],
 } as const;
@@ -54,9 +55,13 @@ const stack: { on: ComputedRef<boolean>; h: Handlers }[] = [];
 /** Open dialogs; nothing behind one may react to a key. */
 export const modals = { open: 0 };
 function onKey(e: KeyboardEvent): void {
-  if (e.defaultPrevented || modals.open) return;
   const p = pressed(e),
     text = typing(e.target);
+  // A reload would throw away everything unsaved, whatever else has the key.
+  const refresh = /^(Mod\+(Shift\+)?R|(Mod\+)?(Shift\+)?F5|BrowserRefresh)$/.test(p);
+  const taken = e.defaultPrevented;
+  if (refresh) e.preventDefault();
+  if (taken || modals.open) return;
   for (const name of Object.keys(commands) as CommandName[]) {
     const base = combo(name);
     if (p !== base && !(settings.shortcuts[name] === undefined && aliases[name]?.includes(p))) continue;

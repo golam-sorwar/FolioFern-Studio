@@ -487,3 +487,36 @@ fn incomplete_files_are_refused() {
         }
     }
 }
+
+/// Shapes keep their place at any size and leave the rest of the picture alone.
+#[test]
+fn shapes_scale_with_the_picture() {
+    use ff_core::{Point, ShapeKind};
+    for (w, h) in [(200u32, 100u32), (2000, 1000)] {
+        let mut c = std::io::Cursor::new(vec![]);
+        image::RgbImage::from_pixel(w, h, image::Rgb([255; 3]))
+            .write_to(&mut c, image::ImageFormat::Png)
+            .unwrap();
+        let mut p = ff_imaging::decode::decode(c.get_ref(), None).unwrap();
+        let op = |kind, fill: Option<&str>, a: (f32, f32), b: (f32, f32)| ff_core::Operation::ShapeOverlay {
+            kind,
+            points: vec![Point { x: a.0, y: a.1 }, Point { x: b.0, y: b.1 }],
+            colour: "#ff0000".into(),
+            width: 0.04,
+            fill: fill.map(Into::into),
+            opacity: 1.0,
+        };
+        ff_imaging::apply(
+            &mut p,
+            &op(ShapeKind::Rectangle, Some("#0000ff"), (0.4, 0.8), (0.1, 0.2)),
+        )
+        .unwrap();
+        ff_imaging::apply(&mut p, &op(ShapeKind::Arrow, None, (0.6, 0.5), (0.9, 0.5))).unwrap();
+        let i = p.image().to_rgba8();
+        let at = |x: f32, y: f32| i.get_pixel((x * w as f32) as u32, (y * h as f32) as u32).0;
+        assert_eq!(at(0.25, 0.5), [0, 0, 255, 255]);
+        assert_eq!((at(0.1, 0.5), at(0.75, 0.5)), ([255, 0, 0, 255], [255, 0, 0, 255]));
+        assert_eq!((at(0.5, 0.5), at(0.95, 0.9)), ([255; 4], [255; 4]));
+        assert!(ff_imaging::apply(&mut p, &op(ShapeKind::Line, None, (f32::NAN, 0.0), (1.0, 1.0))).is_err());
+    }
+}

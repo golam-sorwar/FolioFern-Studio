@@ -328,6 +328,8 @@ fn run(cmd: Cmd) -> Result<bool> {
                                 pad_to_even: false,
                                 image_page: None,
                                 image_margin: 0.0,
+                                straighten: false,
+                                look: Default::default(),
                             }]
                         } else {
                             vec![Operation::OfficeToPdf {}]
@@ -353,6 +355,8 @@ fn run(cmd: Cmd) -> Result<bool> {
                     pad_to_even: false,
                     image_page: None,
                     image_margin: 0.0,
+                    straighten: false,
+                    look: Default::default(),
                 }]],
                 true,
                 "{stem}-merged.{ext}".into(),

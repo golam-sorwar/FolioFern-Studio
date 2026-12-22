@@ -88,6 +88,9 @@ pub enum Command {
         steps: Vec<Operation>,
         max: u32,
     },
+    FindPage {
+        session: String,
+    },
     Compare {
         left: String,
         right: String,

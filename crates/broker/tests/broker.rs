@@ -837,3 +837,67 @@ fn edits_during_a_save_are_never_lost() {
     }
     assert_eq!(undone, made);
 }
+
+/// Form answers leave as data, and one finished copy comes back per row, named after it.
+#[test]
+fn form_data_and_copies() {
+    let a = app();
+    let area = |y: f32| json!({"x":60,"y":y,"w":200,"h":22});
+    let field =
+        |kind: &str, name: &str, y: f32| json!({"op":"add-field","page":0,"area":area(y),"kind":kind,"name":name});
+    let blank = a.file("blank.pdf", &document(1));
+    let s = a.job(
+        json!([blank]),
+        json!([field("text", "name", 200.0), field("checkbox", "agree", 240.0)]),
+        json!({"destination":{"grant":a.folder()},"pattern":"form.pdf"}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let form = a.pick(&[a.path("out/form.pdf")]);
+    let copies = |data: &str, step: Value| {
+        std::fs::write(a.path("data.csv"), data).unwrap();
+        let d = a.pick(&[a.path("data.csv")]);
+        a.job(
+            json!([form, d]),
+            json!([step]),
+            json!({"destination":{"grant":a.folder()},"pattern":"copy.pdf","combine":true}),
+        )
+    };
+    let fill = json!({"op":"fill-from-data","input":1,"nameBy":"name"});
+    let s = copies(
+        "name,agree,shoe\nAna/..\\Ñandú,true,41\nBo,false,42\nBo,true,43\n",
+        fill.clone(),
+    );
+    let o = &s.items[0].outputs;
+    assert_eq!(o.len(), 3, "{s:?}");
+    assert!(o[0]
+        .facts
+        .warnings
+        .iter()
+        .any(|w| w.code == "columns-unused" && w.detail == "shoe"));
+    assert_ne!(o[1].name, o[2].name);
+    let read = |n: &str| {
+        let d = ff_pdf::Doc::open(&std::fs::read(a.path("out").join(n)).unwrap(), None).unwrap();
+        ff_pdf::forms::fields(&d)
+            .into_iter()
+            .map(|f| f.value)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&o[0].name)[0], "Ana/..\\Ñandú");
+    assert_eq!(
+        (read(&o[1].name)[0].as_str(), read(&o[2].name)[1].as_str()),
+        ("Bo", "Yes")
+    );
+    for bad in ["shoe\n41\n", "agree\ntrue\n", "name\n"] {
+        assert_eq!(copies(bad, fill.clone()).state, JobState::Failed, "{bad}");
+    }
+    let done = a.pick(&[a.path("out").join(&o[0].name)]);
+    for f in ["json", "xfdf", "csv"] {
+        let s = a.job(
+            json!([done]),
+            json!([{"op":"form-data","format":f}]),
+            json!({"destination":{"grant":a.folder()},"pattern":"answers.{ext}"}),
+        );
+        let t = std::fs::read_to_string(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
+        assert!(t.contains("Ñandú") && !t.to_lowercase().contains("foliofern"), "{t}");
+    }
+}

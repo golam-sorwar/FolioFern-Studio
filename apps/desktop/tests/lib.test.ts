@@ -4,7 +4,7 @@ import { describe as say } from '@/lib/describe';
 import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
 import { byteLimit, bytes, change, explain, stem, toPt } from '@/lib/format';
 import { pageList } from '@/lib/print';
-import { clamp, cropped, fresh, inscribed, operations, output, turned } from '@/lib/studio';
+import { clamp, cropped, flat, fresh, inscribed, moved as turnedSheet, operations, simple, output, turned } from '@/lib/studio';
 import { findTools, problems, start, toolById, tools } from '@/lib/tools';
 
 describe('sizes', () => {
@@ -148,5 +148,34 @@ describe('messages', () => {
     expect(explain({ code: 'sizeUnreachable', maxBytes: 1, smallestBytes: 51_000, width: 1, height: 1 }).title).toContain(
       '51 KB',
     );
+  });
+});
+
+describe('photographed pages', () => {
+  const q = [
+    { x: 0.2, y: 0.1 },
+    { x: 0.8, y: 0.2 },
+    { x: 0.9, y: 0.9 },
+    { x: 0.1, y: 0.8 },
+  ];
+  const near = (a: typeof q, b: typeof q) =>
+    a.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(b[i]!.x);
+      expect(p.y).toBeCloseTo(b[i]!.y);
+    });
+  it('keeps corners in order through every turn and mirror', () => {
+    for (const f of Object.values(turnedSheet)) expect(simple(f(q))).toBe(true);
+    near(turnedSheet.left(turnedSheet.right(q)), q);
+    near(turnedSheet.h(turnedSheet.h(q)), q);
+    near(turnedSheet.right(turnedSheet.right(q)), turnedSheet.h(turnedSheet.v(q)));
+  });
+  it('swaps the size after a quarter turn', () => {
+    const s = { ...fresh('jpeg', false), sheet: q },
+      [w, h] = flat(1500, 2000, s);
+    expect(flat(1500, 2000, { ...s, turn: 90, sheet: turnedSheet.right(q) })).toEqual([h, w]);
+    expect(operations(s)[1]).toEqual({ op: 'straighten-page', corners: q });
+  });
+  it('refuses crossed corners', () => {
+    expect(simple([q[0]!, q[2]!, q[1]!, q[3]!])).toBe(false);
   });
 });

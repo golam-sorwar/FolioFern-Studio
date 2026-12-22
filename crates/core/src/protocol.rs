@@ -106,6 +106,10 @@ pub enum Ask {
         steps: Vec<Operation>,
         max: u32,
     },
+    /// Corners of a photographed sheet, if one is recognised.
+    FindPage {
+        id: String,
+    },
     Compare {
         left: Input,
         right: Input,
@@ -131,6 +135,7 @@ pub enum Answer {
     },
     Page(PageContent),
     Hits(Vec<SearchHit>),
+    Corners(Option<Vec<crate::Point>>),
     Differences(Vec<PageDifference>),
     Checked(crate::DocumentCheck),
     /// RGBA pixels follow. `full` is the true result size for previews.

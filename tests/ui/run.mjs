@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch } from './app.mjs';
 
@@ -21,12 +21,12 @@ const helpers = (app) => {
     view,
     shot: async (name) => shots && page.screenshot({ path: join(shots, `${name}.png`) }),
     /** Opens a tool the way a person would: through the search box. */
-    tool: async (name) => {
+    tool: async (name, heading = name, level = 1) => {
       await page.keyboard.press('Control+k');
       await page.keyboard.type(name);
       await page.waitForTimeout(150);
       await page.keyboard.press('Enter');
-      await view().getByRole('heading', { level: 1, name }).waitFor();
+      await view().getByRole('heading', { level, name: heading }).waitFor();
     },
     choose: async (...files) => {
       await app.answer(...files);
@@ -159,6 +159,94 @@ const flows = {
     await choose('survey.pdf');
     await press('Set labels');
     await saveAs('labels.pdf');
+  },
+
+  /** A photographed page is found, corrected by hand, cleaned and drawn on; then many go into one PDF. */
+  async scan({ page, tool, choose, answer, view, press, out, saveAs, shot, fx }) {
+    const before = digest(join(fx, 'page-photo.jpg'));
+    await answer('page-photo.jpg');
+    await tool('Straighten a page photo', 'Scan clean-up', 2);
+    await press('Straighten the page');
+    const corner = page.getByRole('button', { name: 'Top left corner' });
+    await corner.waitFor();
+    assert.equal(await page.getByText('No clear page edge was found').count(), 0, 'the sheet is recognised');
+    await corner.focus();
+    await page.keyboard.press('ArrowRight');
+    await shot('corners');
+    await press('Show the result');
+    await view().getByRole('radio', { name: 'Colour' }).click();
+    await page.waitForTimeout(700);
+    await shot('scan');
+    await page.getByRole('tab', { name: 'Rotate' }).click();
+    await view().getByRole('button', { name: 'Right' }).click();
+    await page.getByRole('tab', { name: 'Mark up' }).click();
+    await view().getByRole('radio', { name: 'Shapes' }).click();
+    await view().getByRole('radio', { name: 'Circle' }).click();
+    const box = await view().locator('.marks').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 4 });
+    await page.mouse.up();
+    await view().getByRole('button', { name: 'Remove selected shape' }).waitFor();
+    await page.waitForTimeout(700);
+    await shot('shapes');
+    await answer(join(out, 'flat.jpg'));
+    await press('Save a copy');
+    for (let i = 0; i < 60 && !existsSync(join(out, 'flat.jpg')); i++) await page.waitForTimeout(100);
+    assert.ok(existsSync(join(out, 'flat.jpg')));
+    assert.equal(digest(join(fx, 'page-photo.jpg')), before);
+    await tool('Images to PDF');
+    await choose('page-photo.jpg', 'fax.tif');
+    await view()
+      .getByRole('switch', { name: /Straighten photographed pages/ })
+      .click();
+    await press('Create PDF');
+    await saveAs('scans.pdf');
+    await answer(join(out, 'scans.pdf'));
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await view().getByText('Page 1 of 4').waitFor();
+    await view().getByRole('button', { name: 'Two pages' }).click();
+    await page.waitForTimeout(500);
+    await shot('facing');
+    await view().getByRole('button', { name: 'Full screen' }).click();
+    const full = page.getByRole('dialog', { name: 'Full screen' });
+    await full.getByText('1 of 4').waitFor();
+    await page.keyboard.press('ArrowRight');
+    await full.getByText('2 of 4').waitFor();
+    await page.keyboard.press('End');
+    await full.getByText('4 of 4').waitFor();
+    await page.keyboard.press('Escape');
+    await full.waitFor({ state: 'detached' });
+  },
+
+  /** Answers leave as a spreadsheet and come back as one finished form per row. */
+  async forms({ tool, choose, answer, view, press, saveAs, shot, page, out, home }) {
+    await tool('Form data to a file');
+    await choose('form.pdf');
+    await press('Save data');
+    const csv = readFileSync(await saveAs('form.csv'), 'utf8');
+    const heads = csv.replace('\uFEFF', '').split('\r\n')[0].split(',');
+    assert.ok(heads.includes('name') && heads.includes('news'), csv);
+    writeFileSync(join(home, 'people.csv'), 'name,news\nAna Ñandú,true\n"Bo, Li",false\n');
+    await tool('Fill many copies of a form');
+    await choose('form.pdf');
+    await answer(join(home, 'people.csv'));
+    await press('Choose…');
+    await view().getByLabel('Name files after this column').fill('name');
+    await press('Fill forms');
+    await view().getByText('Ready to save').waitFor();
+    await shot('forms');
+    await answer(join(out, 'all.zip'));
+    await press('Save as one ZIP file…');
+    await page.getByText('ZIP file saved').waitFor();
+    assert.ok(readFileSync(join(out, 'all.zip')).includes('form-filled-Ana Ñandú.pdf'));
+    // Reloading would lose everything that is not saved.
+    await page.evaluate(() => (window.kept = true));
+    await page.keyboard.press('Control+r');
+    await page.keyboard.press('F5');
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate(() => window.kept), 'the window was reloaded');
   },
 
   async batch({ page, answer, shot, out, tool, choose, press }) {

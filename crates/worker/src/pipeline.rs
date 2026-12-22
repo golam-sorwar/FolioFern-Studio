@@ -1,5 +1,5 @@
 //! Runs a list of operations over real files. Used unchanged by the editor, quick tools, batch and command line.
-use ff_convert::{layout, markup, ocr, office, ooxml, text};
+use ff_convert::{formdata, layout, markup, ocr, office, ooxml, text};
 use ff_core::protocol::{Input, Produced, Work};
 use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
@@ -298,16 +298,72 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
     }
 }
 
-/// Appends one input, converting pictures to pages. Returns its new page ids.
-fn append(
-    into: &mut Doc,
-    i: &Input,
-    page: Option<[f32; 2]>,
+/// How pictures become pages.
+#[derive(Default)]
+struct Paper {
+    size: Option<[f32; 2]>,
     margin: f32,
-) -> Result<(Vec<lopdf::ObjectId>, Vec<OutlineItem>)> {
-    let b = read(i)?;
+    straighten: bool,
+    look: ScanLook,
+}
+
+fn picture_page(into: &mut Doc, b: &[u8], paper: &Paper) -> Result<lopdf::ObjectId> {
+    if !paper.straighten && paper.look == ScanLook::Keep {
+        return images::image_page(into, b, paper.size, paper.margin);
+    }
+    let mut p = decode::decode(b, None)?;
+    if paper.straighten {
+        ff_imaging::apply(&mut p, &Operation::StraightenPage { corners: None })?;
+    }
+    ff_imaging::apply(&mut p, &Operation::CleanPage { look: paper.look })?;
+    for w in &p.warnings {
+        into.warn(&w.code, w.detail.clone());
+    }
+    let two = paper.look == ScanLook::BlackWhite;
+    let e = solve::encode(
+        p,
+        &[],
+        &Operation::Encode {
+            format: if two { ImageFormat::Png } else { ImageFormat::Jpeg },
+            quality: Some(88),
+            lossless: false,
+            max_bytes: None,
+            min_quality: None,
+            allow_resize: false,
+            min_width: None,
+            background: None,
+            progressive: false,
+            full_chroma: false,
+        },
+        &|| false,
+    )?;
+    images::image_page(into, &e.bytes, paper.size, paper.margin)
+}
+
+/// Appends one input, converting pictures to pages. Returns its new page ids.
+fn append(into: &mut Doc, i: &Input, paper: &Paper) -> Result<(Vec<lopdf::ObjectId>, Vec<OutlineItem>)> {
+    let mut b = read(i)?;
     if !is_pdf(&b) {
-        return Ok((vec![images::image_page(into, &b, page, margin)?], vec![]));
+        // Each page of a fax or scanner file is read by pointing the header at its directory.
+        let starts = match decode::sniff(&b) {
+            Some(s) if s.label() == "tiff" => ff_imaging::metadata::tiff_offsets(&b),
+            _ => vec![],
+        };
+        if starts.len() < 2 {
+            return Ok((vec![picture_page(into, &b, paper)?], vec![]));
+        }
+        let mut ids = vec![];
+        for at in starts {
+            let at = if b.starts_with(b"II") {
+                at.to_le_bytes()
+            } else {
+                at.to_be_bytes()
+            };
+            b[4..8].copy_from_slice(&at);
+            ids.push(picture_page(into, &b, paper)?);
+        }
+        into.warnings.retain(|w| w.code != "first-page-only");
+        return Ok((ids, vec![]));
     }
     let mut d = Doc::open(&b, password(i))?;
     if !d.may_edit {
@@ -341,7 +397,15 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
             pad_to_even,
             image_page,
             image_margin,
+            straighten,
+            look,
         } => {
+            let paper = Paper {
+                size: *image_page,
+                margin: *image_margin,
+                straighten: *straighten,
+                look: *look,
+            };
             if items.is_empty() {
                 return Err(FfError::invalid("add at least one file"));
             }
@@ -351,7 +415,7 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
             for (n, it) in items.iter().enumerate() {
                 c.say("merging", n, Some(items.len()));
                 let i = c.input(it.input)?;
-                let (ids, old) = append(&mut d, i, *image_page, *image_margin)?;
+                let (ids, old) = append(&mut d, i, &paper)?;
                 let pick = ff_core::pages::parse_sequence(&it.pages, ids.len(), &[])?;
                 let first = order.len();
                 for &p in &pick {
@@ -418,7 +482,7 @@ fn build(c: &mut Context, op: &Operation) -> Result<Doc> {
             }
             let mut queues = vec![];
             for (n, i) in c.inputs.iter().enumerate() {
-                let (mut ids, _) = append(&mut d, i, None, 0.0)?;
+                let (mut ids, _) = append(&mut d, i, &Paper::default())?;
                 if n > 0 && *reverse_others {
                     ids.reverse();
                 }
@@ -633,6 +697,24 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
                 c.emit(&label, ext, None, &b, OutputFacts::default())?;
             }
         }
+        FormData { format } => {
+            let values: Vec<_> = forms::fields(&d).into_iter().map(|f| (f.name, f.value)).collect();
+            let mut seen = std::collections::HashSet::new();
+            let values: Vec<_> = values
+                .into_iter()
+                .filter(|v| !v.0.is_empty() && seen.insert(v.0.clone()))
+                .collect();
+            if values.is_empty() {
+                return Err(FfError::invalid("this document has no form fields"));
+            }
+            let (s, ext) = formdata::write(&values, *format)?;
+            c.emit("", ext, None, s.as_bytes(), OutputFacts::default())?;
+        }
+        FillFromData {
+            input,
+            name_by,
+            flatten,
+        } => fill_copies(c, *d, *input, name_by.as_deref(), *flatten)?,
         PdfToText {}
         | PdfToMarkdown {}
         | PdfToHtml {}
@@ -647,6 +729,78 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
         }
     }
     Ok(Value::Nothing)
+}
+
+/// One finished form per record. Any record that does not fit stops the job, naming its row.
+fn fill_copies(c: &mut Context, mut d: Doc, input: usize, name_by: Option<&str>, flat: bool) -> Result<()> {
+    let records = formdata::read(&read(c.input(input)?)?)?;
+    if records.len() > 5000 {
+        return Err(FfError::invalid("fill at most 5000 copies at a time"));
+    }
+    let known: std::collections::HashSet<String> = forms::fields(&d).into_iter().map(|f| f.name).collect();
+    if known.is_empty() {
+        return Err(FfError::invalid("this document has no form fields"));
+    }
+    let given: std::collections::BTreeSet<&str> = records.iter().flatten().map(|v| v.name.as_str()).collect();
+    let extra: Vec<&str> = given.iter().filter(|n| !known.contains(**n)).copied().collect();
+    if extra.len() == given.len() {
+        return Err(FfError::invalid(
+            "no heading in the data file matches a field name; save the form’s data as CSV to get the right headings",
+        ));
+    }
+    if let Some(n) = name_by.filter(|n| !given.contains(n)) {
+        return Err(FfError::invalid(format!("the data file has no column “{n}”")));
+    }
+    if !extra.is_empty() {
+        c.notes.push(Warning::new("columns-unused", extra.join(", ")));
+    }
+    inspect::strip_signatures(&mut d)?;
+    if d.was_encrypted {
+        unprotect(&mut d);
+    }
+    let notes = d.warnings.clone();
+    let count = d.page_ids().len();
+    let base = d.save()?;
+    drop(d);
+    let (total, wide) = (records.len(), records.len().to_string().len().max(3));
+    let mut used = std::collections::HashSet::new();
+    for (n, r) in records.into_iter().enumerate() {
+        c.say("filling", n, Some(total));
+        let name = name_by
+            .and_then(|k| r.iter().find(|v| v.name == k))
+            .map(|v| v.value.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        let mut d = Doc::open(&base, None)?;
+        // Empty cells leave a field as it is.
+        let values: Vec<_> = r
+            .into_iter()
+            .filter(|v| known.contains(&v.name) && !v.value.is_empty())
+            .collect();
+        let at = |e: FfError| match e {
+            FfError::InvalidRequest { detail } if total > 1 => FfError::invalid(format!("record {}: {detail}", n + 1)),
+            e => e,
+        };
+        forms::fill(&mut d, &values).map_err(at)?;
+        if flat {
+            annot::flatten(&mut d, false, true)?;
+        }
+        let mut part = name.unwrap_or_else(|| {
+            if total == 1 {
+                String::new()
+            } else {
+                format!("{:0wide$}", n + 1)
+            }
+        });
+        if !used.insert(part.to_lowercase()) {
+            part = format!("{part} {:0wide$}", n + 1);
+            used.insert(part.to_lowercase());
+        }
+        let mut w = notes.clone();
+        w.append(&mut d.warnings);
+        let b = d.save()?;
+        c.emit_pdf(&part, &b, count, None, w)?;
+    }
+    Ok(())
 }
 
 fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
@@ -840,7 +994,7 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             height,
         } => pages::insert_blank(&mut d, *after, *count, *width, *height)?,
         InsertFrom { input, pages: s, after } => {
-            let (ids, _) = append(&mut d, c.input(*input)?, None, 0.0)?;
+            let (ids, _) = append(&mut d, c.input(*input)?, &Paper::default())?;
             let pick = ff_core::pages::parse_sequence(s, ids.len(), &[])?;
             let mut used = std::collections::HashSet::new();
             let new = pick

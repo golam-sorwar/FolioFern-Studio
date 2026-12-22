@@ -1,6 +1,6 @@
 //! SVG rasterisation and user text overlays. External references are never followed.
 use crate::{decode::check_budget, geometry, Picture};
-use ff_core::{FfError, Operation, Result, Warning};
+use ff_core::{FfError, Operation, Result, ShapeKind, Warning};
 use image::{DynamicImage, RgbaImage};
 use resvg::{tiny_skia, usvg};
 use std::sync::{Arc, OnceLock};
@@ -141,15 +141,86 @@ pub fn text(pic: &mut Picture, op: &Operation) -> Result<()> {
     } else {
         block(x * w as f32, y * h as f32)
     };
-    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">{body}</svg>"#);
-    let tree = parse(&svg).map_err(|e| FfError::invalid(e.to_string()))?;
-    let layer = raster(&tree, w, h)?;
+    let layer = drawn(&body, w, h)?;
     if layer.pixels().all(|p| p[3] == 0) && *opacity > 0.02 {
         return Err(FfError::UnsupportedFont {
             font: "system".into(),
             detail: "no installed font can draw this text".into(),
         });
     }
+    lay(pic, layer)
+}
+
+fn drawn(body: &str, w: u32, h: u32) -> Result<RgbaImage> {
+    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">{body}</svg>"#);
+    raster(&parse(&svg).map_err(|e| FfError::invalid(e.to_string()))?, w, h)
+}
+
+/// Draws a shape between points given as fractions; the line width is a fraction of the shorter side.
+pub fn shape(pic: &mut Picture, op: &Operation) -> Result<()> {
+    let Operation::ShapeOverlay {
+        kind,
+        points,
+        colour,
+        width,
+        fill,
+        opacity,
+    } = op
+    else {
+        unreachable!()
+    };
+    let (w, h) = pic.size();
+    if points.len() < 2 || points.len() > 20_000 || points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+        return Err(FfError::invalid("a shape needs at least two points"));
+    }
+    if !(0.0..=0.5).contains(width) {
+        return Err(FfError::invalid("the line width is out of range"));
+    }
+    let hex = |c: &str| geometry::colour(c).map(|c| format!("rgb({},{},{})", c[0], c[1], c[2]));
+    let line = (width * w.min(h) as f32).max(1.0);
+    let p: Vec<(f32, f32)> = points.iter().map(|p| (p.x * w as f32, p.y * h as f32)).collect();
+    let ((x0, y0), (x1, y1)) = (p[0], p[p.len() - 1]);
+    let (l, t, bw, bh) = (x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs());
+    let body = match kind {
+        ShapeKind::Rectangle => format!(r#"<rect x="{l}" y="{t}" width="{bw}" height="{bh}"/>"#),
+        ShapeKind::Ellipse => format!(
+            r#"<ellipse cx="{}" cy="{}" rx="{}" ry="{}"/>"#,
+            l + bw / 2.0,
+            t + bh / 2.0,
+            bw / 2.0,
+            bh / 2.0
+        ),
+        _ => {
+            let mut d: String = p
+                .iter()
+                .enumerate()
+                .map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, p.0, p.1))
+                .collect();
+            if *kind == ShapeKind::Arrow {
+                let (ax, ay) = p[p.len() - 2];
+                let a = (y1 - ay).atan2(x1 - ax);
+                let n = line * 4.5;
+                for s in [-0.5f32, 0.5] {
+                    d += &format!("M{x1} {y1}L{} {}", x1 - n * (a + s).cos(), y1 - n * (a + s).sin());
+                }
+            }
+            format!(r#"<path d="{d}"/>"#)
+        }
+    };
+    let filled = match (fill, kind) {
+        (Some(c), ShapeKind::Rectangle | ShapeKind::Ellipse) => hex(c)?,
+        _ => "none".into(),
+    };
+    let body = format!(
+        r#"<g opacity="{}" fill="{filled}" stroke="{}" stroke-width="{line}" stroke-linecap="round" stroke-linejoin="round">{body}</g>"#,
+        opacity.clamp(0.0, 1.0),
+        hex(colour)?
+    );
+    let layer = drawn(&body, w, h)?;
+    lay(pic, layer)
+}
+
+fn lay(pic: &mut Picture, layer: RgbaImage) -> Result<()> {
     let layer = DynamicImage::ImageRgba8(layer);
     pic.map(|i| {
         let mut o = i.clone();

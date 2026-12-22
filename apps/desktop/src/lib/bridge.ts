@@ -8,6 +8,7 @@ import type { Grant } from '@/bindings/Grant';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PageContent } from '@/bindings/PageContent';
+import type { Point } from '@/bindings/Point';
 import type { PageDifference } from '@/bindings/PageDifference';
 import type { RecipeList } from '@/bindings/RecipeList';
 import type { Saved } from '@/bindings/Saved';
@@ -33,6 +34,7 @@ interface Results {
   redo: Session;
   page: PageContent;
   search: SearchHit[];
+  findPage: Point[] | null;
   compare: PageDifference[];
   check: DocumentCheck;
   zipDrafts: null;

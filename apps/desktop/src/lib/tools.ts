@@ -8,6 +8,8 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { PageFit } from '@/bindings/PageFit';
 import type { Preset } from '@/bindings/Preset';
+import type { ScanLook } from '@/bindings/ScanLook';
+import type { FormDataFormat } from '@/bindings/FormDataFormat';
 import type { SplitBy } from '@/bindings/SplitBy';
 import type { IconName } from './icons';
 
@@ -74,7 +76,7 @@ export type Tool = Common &
         build: (v: Values, files: OpenedFile[]) => Plan;
       }
     | { view: 'document'; mode: Mode }
-    | { view: 'image'; panel: 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export' }
+    | { view: 'image'; panel: 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export' }
     | { view: 'compress' | 'batch' | 'compare' | 'check' }
   );
 
@@ -183,7 +185,30 @@ const assemble = (files: OpenedFile[], v: Values): Operation => ({
   padToEven: b(v, 'even'),
   imagePage: !v.paper || v.paper === 'original' ? undefined : papers[s(v, 'paper')],
   imageMargin: n(v, 'margin'),
+  straighten: b(v, 'straighten'),
+  look: (v.look as ScanLook | undefined) ?? 'keep',
 });
+const scanFields: Field[] = [
+  {
+    key: 'straighten',
+    label: 'Straighten photographed pages',
+    type: 'toggle',
+    value: false,
+    hint: 'Finds the sheet and removes the table around it',
+  },
+  {
+    key: 'look',
+    label: 'Clean up',
+    type: 'select',
+    value: 'keep',
+    options: [
+      ['keep', 'Leave as it is'],
+      ['colour', 'White paper, keep colours'],
+      ['grey', 'White paper, greyscale'],
+      ['black-white', 'Black and white, smallest file'],
+    ],
+  },
+];
 const office = (id: string, name: string, icon: IconName, aliases: string): Tool =>
   form({
     id,
@@ -255,6 +280,60 @@ export const tools: Tool[] = [
     aliases: 'fields checkbox acroform',
     kinds: P,
   },
+  form({
+    id: 'fill-copies',
+    name: 'Fill many copies of a form',
+    summary: 'One finished form for every row of a spreadsheet',
+    icon: 'table',
+    group: 'Edit PDF',
+    aliases: 'mail merge bulk csv json xfdf import certificates data',
+    button: 'Fill forms',
+    extra: {
+      label: 'Data file',
+      hint: 'A UTF-8 CSV, JSON or XFDF file. Its headings must match the field names: “Form data to a file” gives you a matching sheet.',
+      kinds: ['document', 'file'],
+    },
+    fields: [
+      {
+        key: 'name',
+        label: 'Name files after this column',
+        type: 'text',
+        value: '',
+        optional: true,
+        placeholder: 'Numbers, if left empty',
+      },
+      { key: 'flatten', label: 'Lock the answers', type: 'toggle', value: false, hint: 'Turns fields into plain text' },
+    ],
+    build: (v, f) => ({
+      steps: [{ op: 'fill-from-data', input: f.length - 1, nameBy: s(v, 'name') || undefined, flatten: b(v, 'flatten') }],
+      combine: true,
+      pattern: '{stem}-filled.pdf',
+    }),
+  }),
+  form({
+    id: 'form-data',
+    name: 'Form data to a file',
+    summary: 'Save the answers in a form as CSV, JSON or XFDF',
+    icon: 'form',
+    group: 'Edit PDF',
+    aliases: 'export fields answers csv json xfdf fdf',
+    many: true,
+    button: 'Save data',
+    fields: [
+      {
+        key: 'format',
+        label: 'Save as',
+        type: 'choice',
+        value: 'csv',
+        options: [
+          ['csv', 'CSV'],
+          ['json', 'JSON'],
+          ['xfdf', 'XFDF'],
+        ],
+      },
+    ],
+    build: (v) => ({ steps: [{ op: 'form-data', format: s(v, 'format') as FormDataFormat }], pattern: '{stem}-data.{ext}' }),
+  }),
   {
     id: 'redact',
     view: 'document',
@@ -998,6 +1077,7 @@ export const tools: Tool[] = [
         options: [['original', 'Match each picture'], ...paperNames],
       },
       { key: 'margin', label: 'Margin', type: 'length', value: 0, min: 0 },
+      ...scanFields,
       { key: 'ocr', label: 'Recognise text', type: 'toggle', value: false, hint: 'Makes the PDF searchable' },
       { key: 'languages', label: 'Languages', type: 'languages', value: ['eng'], when: (v) => b(v, 'ocr') },
     ],
@@ -1163,6 +1243,52 @@ export const tools: Tool[] = [
     kinds: I,
   },
   {
+    id: 'scan-page',
+    view: 'image',
+    panel: 'page',
+    name: 'Straighten a page photo',
+    summary: 'Flatten a photographed page and remove shadows',
+    icon: 'scan',
+    group: 'Images',
+    aliases: 'scan scanner perspective corners receipt document whiteboard deskew keystone',
+    kinds: I,
+  },
+  form({
+    id: 'clean-scans',
+    name: 'Clean up scans',
+    summary: 'White paper and even light for many pictures',
+    icon: 'contrast',
+    group: 'Images',
+    aliases: 'scan shadow receipt perspective black white threshold',
+    kinds: I,
+    many: true,
+    button: 'Clean up',
+    fields: [
+      { ...scanFields[0]!, value: true } as Field,
+      { ...scanFields[1]!, value: 'colour' } as Field,
+      {
+        key: 'format',
+        label: 'Save as',
+        type: 'choice',
+        value: 'jpeg',
+        options: [
+          ['jpeg', 'JPG'],
+          ['png', 'PNG'],
+        ],
+      },
+    ],
+    build: (v) => ({
+      steps: [
+        { op: 'orient', mode: 'auto' },
+        ...(b(v, 'straighten') ? [{ op: 'straighten-page' } satisfies Operation] : []),
+        { op: 'clean-page', look: s(v, 'look') as ScanLook },
+        { op: 'metadata', policy: 'remove-personal' },
+        { op: 'encode', format: s(v, 'format') as ImageFormat, quality: v.format === 'jpeg' ? 88 : undefined },
+      ],
+      pattern: '{stem}-clean.{ext}',
+    }),
+  }),
+  {
     id: 'rotate-image',
     view: 'image',
     panel: 'rotate',
@@ -1188,11 +1314,11 @@ export const tools: Tool[] = [
     id: 'mark-image',
     view: 'image',
     panel: 'mark',
-    name: 'Text, watermark and blur',
-    summary: 'Label a picture or hide parts of it',
+    name: 'Text, shapes and blur',
+    summary: 'Label, point at or hide parts of a picture',
     icon: 'stamp',
     group: 'Images',
-    aliases: 'watermark caption hide face pixelate censor',
+    aliases: 'watermark caption hide face pixelate censor arrow circle draw rectangle line',
     kinds: I,
   },
   form({

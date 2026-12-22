@@ -6,6 +6,7 @@ pub mod geometry;
 mod jpeg;
 pub mod metadata;
 pub mod overlay;
+pub mod scan;
 pub mod solve;
 
 use ff_core::{ColourPolicy, MetadataPolicy, Operation, OrientMode, OutputFacts, Result, Warning};
@@ -105,6 +106,9 @@ pub fn apply(pic: &mut Picture, op: &Operation) -> Result<()> {
         Operation::Adjust { settings } => adjust::adjust(pic, settings),
         Operation::Obscure { areas, mode, colour } => adjust::obscure(pic, areas, *mode, colour.as_deref()),
         Operation::TextOverlay { .. } => overlay::text(pic, op),
+        Operation::ShapeOverlay { .. } => overlay::shape(pic, op),
+        Operation::StraightenPage { corners } => scan::straighten(pic, corners.as_deref()),
+        Operation::CleanPage { look } => scan::clean(pic, *look),
         Operation::Density { ppi } => {
             if !(1.0..=10_000.0).contains(ppi) {
                 return Err(ff_core::FfError::invalid("print resolution must be 1 to 10000 PPI"));

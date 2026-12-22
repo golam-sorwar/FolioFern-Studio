@@ -933,6 +933,13 @@ impl Broker {
                     },
                 )?)
             }
+            Command::FindPage { session } => {
+                let d = self.doc(&session)?;
+                match self.viewer.ask(Some(&d), Ask::FindPage { id: session })?.0 {
+                    Answer::Corners(c) => to_json(c),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
             Command::Compare { left, right } => {
                 let r = self.briefly(left, |left| {
                     self.briefly(right, |right| self.thumbs.ask(None, Ask::Compare { left, right }))

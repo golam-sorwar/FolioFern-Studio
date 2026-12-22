@@ -6,9 +6,12 @@ import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { MetadataPolicy } from '@/bindings/MetadataPolicy';
 import type { ObscureMode } from '@/bindings/ObscureMode';
 import type { Operation } from '@/bindings/Operation';
+import type { Point } from '@/bindings/Point';
 import type { ResizeMode } from '@/bindings/ResizeMode';
+import type { ScanLook } from '@/bindings/ScanLook';
+import type { ShapeKind } from '@/bindings/ShapeKind';
 
-export type Panel = 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export';
+export type Panel = 'page' | 'resize' | 'crop' | 'rotate' | 'adjust' | 'mark' | 'export';
 export type SizeUnit = 'px' | '%' | 'mm' | 'cm' | 'in';
 export interface Label {
   text: string;
@@ -21,15 +24,28 @@ export interface Label {
   tile: boolean;
   bold: boolean;
 }
+/** Points are fractions of the picture; the width is a fraction of its shorter side. */
+export interface Shape {
+  kind: ShapeKind;
+  points: Point[];
+  colour: string;
+  width: number;
+  fill: string | null;
+  opacity: number;
+}
 export interface Studio {
   turn: number;
   straighten: number;
   flipH: boolean;
   flipV: boolean;
+  /** Corners of a photographed sheet, clockwise from the top left. */
+  sheet: Point[] | null;
+  look: ScanLook;
   crop: Area | null;
   adjust: Required<Adjust>;
   hide: { areas: Area[]; mode: ObscureMode };
   labels: Label[];
+  shapes: Shape[];
   /** Pixels; null keeps the size after cropping. */
   size: { w: number; h: number } | null;
   locked: boolean;
@@ -74,10 +90,13 @@ export function fresh(source: string, alpha: boolean): Studio {
     straighten: 0,
     flipH: false,
     flipV: false,
+    sheet: null,
+    look: 'keep',
     crop: null,
     adjust: { ...neutral },
     hide: { areas: [], mode: 'opaque' },
     labels: [],
+    shapes: [],
     size: null,
     locked: true,
     mode: 'fit',
@@ -103,6 +122,26 @@ export function turned(w: number, h: number, s: Studio): [number, number] {
     cs = Math.abs(Math.cos(r));
   return [Math.ceil(w * cs + h * sn - 1e-6), Math.ceil(w * sn + h * cs - 1e-6)];
 }
+const cross = (a: Point, b: Point, c: Point) => (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+/** Whether four corners, in order, form a shape a sheet of paper can have. */
+export const simple = (q: Point[]) => q.length === 4 && q.every((a, i) => cross(a, q[(i + 1) % 4]!, q[(i + 2) % 4]!) > 1e-4);
+/** Corners after a quarter turn to the right or a mirror, still clockwise from the top left. */
+export const moved: Record<'right' | 'left' | 'h' | 'v', (q: Point[]) => Point[]> = {
+  right: ([a, b, c, d]) => [d!, a!, b!, c!].map((p) => ({ x: 1 - p.y, y: p.x })),
+  left: ([a, b, c, d]) => [b!, c!, d!, a!].map((p) => ({ x: p.y, y: 1 - p.x })),
+  h: ([a, b, c, d]) => [b!, a!, d!, c!].map((p) => ({ x: 1 - p.x, y: p.y })),
+  v: ([a, b, c, d]) => [d!, c!, b!, a!].map((p) => ({ x: p.x, y: 1 - p.y })),
+};
+/** Size once a photographed sheet is straightened. Single precision, like the native calculation. */
+export function flat(w: number, h: number, s: Studio): [number, number] {
+  const [W, H] = turned(w, h, s),
+    q = s.sheet;
+  if (!q) return [W, H];
+  const f = Math.fround,
+    d = (a: Point, b: Point) => f(Math.hypot(f(f(f(a.x) - f(b.x)) * W), f(f(f(a.y) - f(b.y)) * H))),
+    r = (a: number, b: number) => Math.max(1, Math.round(Math.max(a, b)));
+  return [r(d(q[0]!, q[1]!), d(q[3]!, q[2]!)), r(d(q[0]!, q[3]!), d(q[1]!, q[2]!))];
+}
 /** Largest upright rectangle of the original shape inside the straightened picture. */
 export function inscribed(w: number, h: number, s: Studio): Area | null {
   if (!s.straighten) return null;
@@ -117,7 +156,7 @@ export function inscribed(w: number, h: number, s: Studio): Area | null {
   return { x: Math.round((W - cw) / 2), y: Math.round((H - ch) / 2), w: cw, h: ch };
 }
 export function cropped(w: number, h: number, s: Studio): [number, number] {
-  return s.crop ? [s.crop.w, s.crop.h] : turned(w, h, s);
+  return s.crop ? [s.crop.w, s.crop.h] : flat(w, h, s);
 }
 /** Output size, before the encoder. Mirrors the native plan for each fit. */
 export function output(w: number, h: number, s: Studio): [number, number] {
@@ -137,11 +176,18 @@ export function geometry(s: Studio): Operation[] {
   if (s.flipV) out.push({ op: 'flip', axis: 'vertical' });
   return out;
 }
-export const adjusted = (s: Studio): Operation[] =>
-  JSON.stringify(s.adjust) === JSON.stringify(neutral) ? [] : [{ op: 'adjust', settings: { ...s.adjust } }];
+export const sheet = (s: Studio): Operation[] => (s.sheet ? [{ op: 'straighten-page', corners: s.sheet }] : []);
+export const cleaned = (s: Studio): Operation[] => (s.look === 'keep' ? [] : [{ op: 'clean-page', look: s.look }]);
+export const adjusted = (s: Studio): Operation[] => [
+  ...cleaned(s),
+  ...(JSON.stringify(s.adjust) === JSON.stringify(neutral)
+    ? []
+    : [{ op: 'adjust', settings: { ...s.adjust } } satisfies Operation]),
+];
 export function marks(s: Studio): Operation[] {
   const out: Operation[] = [];
   if (s.hide.areas.length) out.push({ op: 'obscure', areas: s.hide.areas, mode: s.hide.mode });
+  for (const p of s.shapes) out.push({ op: 'shape-overlay', ...p, fill: p.fill ?? undefined });
   for (const l of s.labels) if (l.text.trim()) out.push({ op: 'text-overlay', ...l });
   return out;
 }
@@ -165,6 +211,7 @@ export const crop = (s: Studio): Operation[] =>
 export function operations(s: Studio): Operation[] {
   return [
     ...geometry(s),
+    ...sheet(s),
     ...crop(s),
     ...adjusted(s),
     ...marks(s),

@@ -2,12 +2,17 @@
 /** Edit one picture: every change is a setting over the untouched original, previewed live. */
 import { computed, onUnmounted, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
 import type { ImageFormat } from '@/bindings/ImageFormat';
+import type { Operation } from '@/bindings/Operation';
 import type { ImageInfo } from '@/bindings/ImageInfo';
 import type { Area } from '@/bindings/Area';
+import type { Point } from '@/bindings/Point';
 import type { ResizeMode } from '@/bindings/ResizeMode';
+import type { ScanLook } from '@/bindings/ScanLook';
+import type { ShapeKind } from '@/bindings/ShapeKind';
 import AnchorPicker from '@/components/AnchorPicker.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AreaBox from '@/components/AreaBox.vue';
+import CornerBox from '@/components/CornerBox.vue';
 import ColourField from '@/components/ColourField.vue';
 import NumberInput from '@/components/NumberInput.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
@@ -15,7 +20,7 @@ import SizeLimit from '@/components/SizeLimit.vue';
 import SliderField from '@/components/SliderField.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import ZoomStage from '@/components/ZoomStage.vue';
-import { draw } from '@/lib/bridge';
+import { call, draw } from '@/lib/bridge';
 import { useCandidate } from '@/lib/candidate';
 import { bytes, change, explain, note } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
@@ -32,6 +37,7 @@ const panels: { id: Panel; label: string; icon: IconName }[] = [
   { id: 'rotate', label: 'Rotate', icon: 'rotate' },
   { id: 'adjust', label: 'Adjust', icon: 'sliders' },
   { id: 'mark', label: 'Mark up', icon: 'stamp' },
+  { id: 'page', label: 'Scan', icon: 'scan' },
   { id: 'export', label: 'Format', icon: 'convert' },
 ];
 const panel = ref<Panel>(panels.find((p) => p.id === props.tab.mode)?.id ?? 'resize');
@@ -85,15 +91,19 @@ function reset() {
 }
 
 const dims = computed(() => {
-  const g = studio.turned(info.width, info.height, s),
+  const r = studio.turned(info.width, info.height, s),
+    g = studio.flat(info.width, info.height, s),
     c = studio.cropped(info.width, info.height, s),
     o = studio.output(info.width, info.height, s);
-  return { g, c, o };
+  return { r, g, c, o };
 });
 const steps = computed(() => studio.operations(s));
+/** Corners are being placed, so the whole photo is shown. */
+const placing = ref(!s.sheet),
+  aiming = computed(() => panel.value === 'page' && !!s.sheet && placing.value);
 const visible = useVisible(),
   picked = ref(-1),
-  marking = ref<'hide' | 'text'>('hide');
+  marking = ref<'hide' | 'shape' | 'text'>('hide');
 const { output, error, working, saving, touch, save, ready } = useCandidate(
   () => ({ file: props.tab.file, steps: plainSteps(), pattern: studio.pattern(s) }),
   600,
@@ -107,13 +117,19 @@ const zoom = ref(1),
   shown = shallowRef<[number, number]>([info.width, info.height]);
 const wantedSteps = () => [
   ...studio.geometry(s),
-  ...(panel.value === 'crop' ? [] : studio.crop(s)),
-  ...studio.adjusted(s),
-  ...(panel.value === 'crop' ? [] : studio.marks(s)),
+  ...(aiming.value ? [] : studio.sheet(s)),
+  ...(panel.value === 'crop' || panel.value === 'page' ? [] : studio.crop(s)),
+  // Cleaning is judged on the page alone; the table around it would only distract.
+  ...(aiming.value ? [] : studio.adjusted(s)),
+  ...(panel.value === 'crop' || panel.value === 'page' ? [] : studio.marks(s)),
   ...(panel.value === 'resize' || panel.value === 'export' ? studio.resizing(s) : []),
 ];
-const wantedSize = (): [number, number] =>
-  panel.value === 'crop' ? dims.value.g : panel.value === 'resize' || panel.value === 'export' ? dims.value.o : dims.value.c;
+const wantedSize = (): [number, number] => {
+  const d = dims.value;
+  if (aiming.value) return d.r;
+  if (panel.value === 'crop' || panel.value === 'page') return d.g;
+  return panel.value === 'resize' || panel.value === 'export' ? d.o : d.c;
+};
 const detail = computed(() => {
   const need = Math.max(...shown.value) * zoom.value * Math.min(2, devicePixelRatio);
   return [1024, 1600, 2560, 4096].find((n) => n >= need) ?? 4096;
@@ -166,7 +182,7 @@ watch(
   },
   { deep: true },
 );
-watch([panel, detail, visible], () => {
+watch([panel, detail, visible, aiming], () => {
   if (visible.value) later();
 });
 watch(panel, () => {
@@ -285,19 +301,41 @@ function side(axis: 'w' | 'h', v: number | null) {
 }
 
 // Rotate: earlier crops and marks would point at the wrong place, so they follow or reset.
-function placed(change: () => void) {
-  const had = (!!s.crop && !s.straighten) || s.hide.areas.length > 0 || s.labels.length > 0;
+function placed(change: () => void, sheet: Point[] | null = null) {
+  const had =
+    (!!s.crop && !s.straighten) || (!!s.sheet && !sheet) || s.hide.areas.length > 0 || s.labels.length > 0 || s.shapes.length > 0;
   change();
-  s.crop = studio.inscribed(info.width, info.height, s);
+  s.sheet = sheet;
+  s.crop = sheet ? null : studio.inscribed(info.width, info.height, s);
   if (had) {
     s.hide.areas = [];
     s.labels = [];
-    notify('Crop and marks were cleared', 'Their positions no longer matched after turning. Undo brings them back.');
+    s.shapes = [];
+    notify('Crop and marks were cleared', 'Their positions no longer matched. Undo brings them back.');
   }
   if (s.size && s.locked) {
     const [cw, ch] = dims.value.c;
     s.size.h = Math.max(1, Math.round((s.size.w * ch) / cw));
   }
+}
+/** Turns and mirrors act on what is shown, whatever was done before. */
+function quarter(right: boolean) {
+  const by = right !== (s.flipH !== s.flipV) ? 90 : 270;
+  placed(
+    () => {
+      s.turn = (s.turn + by) % 360;
+    },
+    s.sheet && studio.moved[right ? 'right' : 'left'](s.sheet),
+  );
+}
+function mirror(axis: 'h' | 'v') {
+  placed(
+    () => {
+      if (axis === 'h') s.flipH = !s.flipH;
+      else s.flipV = !s.flipV;
+    },
+    s.sheet && studio.moved[axis](s.sheet),
+  );
 }
 const straighten = computed({
   get: () => s.straighten,
@@ -307,8 +345,133 @@ const straighten = computed({
     }),
 });
 
+// Scan
+const finding = ref(false),
+  unsure = ref(false);
+async function findPage() {
+  finding.value = true;
+  unsure.value = false;
+  try {
+    // Corners are found on the untouched picture, then follow the turning done so far.
+    const q = await call('findPage', { session });
+    unsure.value = !q;
+    let c = q ?? [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+      { x: 0.1, y: 0.9 },
+    ];
+    for (let n = s.turn; n; n -= 90) c = studio.moved.right(c);
+    if (s.flipH) c = studio.moved.h(c);
+    if (s.flipV) c = studio.moved.v(c);
+    placed(() => {
+      s.straighten = 0;
+    }, c);
+    placing.value = true;
+  } catch (e) {
+    report(e);
+  } finally {
+    finding.value = false;
+  }
+}
+/** Moving a corner changes the straightened size, so a crop made earlier no longer fits. */
+const corner = (q: Point[]) => {
+  s.sheet = q;
+  s.crop = null;
+};
+const looks: { value: ScanLook; label: string }[] = [
+  { value: 'keep', label: 'Off' },
+  { value: 'colour', label: 'Colour' },
+  { value: 'grey', label: 'Grey' },
+  { value: 'black-white', label: 'B&W' },
+];
+
 // Marks
+const shapeKinds: { value: ShapeKind; label: string; icon: IconName }[] = [
+  { value: 'arrow', label: 'Arrow', icon: 'arrow' },
+  { value: 'line', label: 'Line', icon: 'line' },
+  { value: 'rectangle', label: 'Box', icon: 'rect' },
+  { value: 'ellipse', label: 'Circle', icon: 'ellipse' },
+  { value: 'polyline', label: 'Pen', icon: 'ink' },
+];
+const pencil = reactive({ kind: 'arrow' as ShapeKind, colour: '#d92d20', width: 0.008, opacity: 1, filled: false }),
+  trace = ref<Point[]>([]);
+const shape = computed(() => (marking.value === 'shape' ? s.shapes[picked.value] : undefined));
+/** Settings belong to the chosen shape, or to the next one when none is chosen. */
+const restyle = (v: Partial<Pick<studio.Shape, 'colour' | 'width' | 'opacity'>>) => {
+  Object.assign(pencil, v);
+  if (!shape.value) return;
+  Object.assign(shape.value, v);
+  if (shape.value.fill) shape.value.fill = shape.value.colour;
+};
+const ink = computed(() => shape.value ?? pencil);
+const filled = computed({
+  get: () => (shape.value ? !!shape.value.fill : pencil.filled),
+  set: (v: boolean) => {
+    pencil.filled = v;
+    if (shape.value) shape.value.fill = v ? shape.value.colour : null;
+  },
+});
+const canFill = computed(() => ['rectangle', 'ellipse'].includes((shape.value ?? pencil).kind));
+const shapeBox = (p: studio.Shape): Area => {
+  const [W, H] = shown.value,
+    xs = p.points.map((q) => q.x * W),
+    ys = p.points.map((q) => q.y * H),
+    m = (p.width * Math.min(W, H)) / 2,
+    x = Math.min(...xs) - m,
+    y = Math.min(...ys) - m;
+  return { x, y, w: Math.max(...xs) + m - x, h: Math.max(...ys) + m - y };
+};
+function moveShape(p: studio.Shape, a: Area) {
+  const o = shapeBox(p),
+    [W, H] = shown.value;
+  p.points = p.points.map((q) => ({ x: q.x + (a.x - o.x) / W, y: q.y + (a.y - o.y) / H }));
+}
+const tracePath = computed(() =>
+  trace.value.map((p, i) => `${i ? 'L' : 'M'}${p.x * shown.value[0] * zoom.value} ${p.y * shown.value[1] * zoom.value}`).join(''),
+);
+function sketch(e: PointerEvent) {
+  const el = e.currentTarget as HTMLElement,
+    r = el.getBoundingClientRect(),
+    at = (m: PointerEvent): Point => ({
+      x: Math.min(1, Math.max(0, (m.clientX - r.left) / r.width)),
+      y: Math.min(1, Math.max(0, (m.clientY - r.top) / r.height)),
+    });
+  trace.value = [at(e)];
+  el.setPointerCapture(e.pointerId);
+  const move = (m: PointerEvent) => {
+    trace.value = pencil.kind === 'polyline' ? [...trace.value, at(m)] : [trace.value[0]!, at(m)];
+  };
+  const up = () => {
+    el.removeEventListener('pointermove', move);
+    el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
+    const p = trace.value,
+      [a, b] = [p[0]!, p.at(-1)!];
+    trace.value = [];
+    picked.value = -1;
+    if (p.length < 2 || (pencil.kind !== 'polyline' && Math.hypot((a.x - b.x) * r.width, (a.y - b.y) * r.height) < 5)) return;
+    addShape(p);
+  };
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+}
+function addShape(points: Point[]) {
+  const { kind, colour, width, opacity } = pencil;
+  s.shapes.push({ kind, points, colour, width, opacity, fill: pencil.filled && canFill.value ? colour : null });
+  picked.value = s.shapes.length - 1;
+}
+/** The same shape without a pointer: placed in the middle, then moved with the arrow keys. */
+const placeShape = () => {
+  picked.value = -1;
+  addShape([
+    { x: 0.35, y: 0.6 },
+    { x: 0.65, y: 0.4 },
+  ]);
+};
 function mark(e: PointerEvent) {
+  if (marking.value === 'shape' && e.button === 0 && e.target === e.currentTarget) sketch(e);
   if (marking.value !== 'hide' || e.button !== 0 || e.target !== e.currentTarget) return;
   const el = e.currentTarget as HTMLElement,
     r = el.getBoundingClientRect(),
@@ -375,7 +538,7 @@ const moveLabel = (l: studio.Label, a: Area) => {
 const label = computed(() => (marking.value === 'text' ? s.labels[picked.value] : undefined));
 function removeMark() {
   if (panel.value !== 'mark' || picked.value < 0) return;
-  (marking.value === 'hide' ? s.hide.areas : s.labels).splice(picked.value, 1);
+  (marking.value === 'hide' ? s.hide.areas : marking.value === 'shape' ? s.shapes : s.labels).splice(picked.value, 1);
   picked.value = -1;
 }
 
@@ -411,6 +574,7 @@ function many() {
   handoff.value = {
     steps: [
       ...studio.geometry(s),
+      ...(s.sheet ? [{ op: 'straighten-page' } satisfies Operation] : []),
       ...studio.adjusted(s),
       ...studio.marks({ ...s, hide: { ...s.hide, areas: [] } }),
       ...studio.resizing(s),
@@ -419,6 +583,7 @@ function many() {
     pattern: studio.pattern(s).replace('-edited', ''),
     files: [props.tab.file],
   };
+  if (s.sheet) notify('Pages will be found one by one', 'Each picture is straightened to its own sheet.');
   const left = [s.crop && 'the crop', s.hide.areas.length && 'hidden areas'].filter(Boolean).join(' and ');
   if (left)
     notify(`Not carried over: ${left}`, 'These belong to one picture. Everything else applies to the whole batch.', 'error');
@@ -453,7 +618,13 @@ useShortcuts({
       </button>
       <button type="button" class="btn quiet" :disabled="!tab.session.dirty" @click="reset">Reset</button>
     </div>
-    <ZoomStage ref="stage" v-model:zoom="zoom" :width="shown[0]" :height="shown[1]" :pan="panel !== 'mark' && panel !== 'crop'">
+    <ZoomStage
+      ref="stage"
+      v-model:zoom="zoom"
+      :width="shown[0]"
+      :height="shown[1]"
+      :pan="panel !== 'mark' && panel !== 'crop' && panel !== 'page'"
+    >
       <template #default>
         <div class="sheet" :class="{ clipped: panel === 'crop' }">
           <canvas ref="canvas" class="checks" role="img" :aria-label="`${tab.title}, preview`" />
@@ -469,7 +640,8 @@ useShortcuts({
             @change="setCrop"
             @done="commit"
           />
-          <div v-if="panel === 'mark'" class="marks" :class="{ cross: marking === 'hide' }" @pointerdown="mark">
+          <CornerBox v-if="aiming && s.sheet" :corners="s.sheet" @change="corner" @done="commit" />
+          <div v-if="panel === 'mark'" class="marks" :class="{ cross: marking !== 'text' }" @pointerdown="mark">
             <template v-if="marking === 'hide'"
               ><AreaBox
                 v-for="(a, i) in s.hide.areas"
@@ -493,6 +665,38 @@ useShortcuts({
                   height: `${ghost.h * zoom}px`,
                 }"
             /></template>
+            <template v-else-if="marking === 'shape'"
+              ><AreaBox
+                v-for="(p, i) in s.shapes"
+                :key="i"
+                fixed
+                :class="{ soft: picked !== i, faint: picked !== i }"
+                :area="shapeBox(p)"
+                :zoom="zoom"
+                :max-w="shown[0]"
+                :max-h="shown[1]"
+                :label="`Shape ${i + 1}`"
+                @pick="picked = i"
+                @change="moveShape(p, $event)"
+                @done="commit" /><svg v-if="trace.length > 1" class="trace" aria-hidden="true">
+                <rect
+                  v-if="pencil.kind === 'rectangle'"
+                  :x="Math.min(trace[0]!.x, trace[1]!.x) * shown[0] * zoom"
+                  :y="Math.min(trace[0]!.y, trace[1]!.y) * shown[1] * zoom"
+                  :width="Math.abs(trace[0]!.x - trace[1]!.x) * shown[0] * zoom"
+                  :height="Math.abs(trace[0]!.y - trace[1]!.y) * shown[1] * zoom"
+                  :stroke="pencil.colour"
+                />
+                <ellipse
+                  v-else-if="pencil.kind === 'ellipse'"
+                  :cx="((trace[0]!.x + trace[1]!.x) / 2) * shown[0] * zoom"
+                  :cy="((trace[0]!.y + trace[1]!.y) / 2) * shown[1] * zoom"
+                  :rx="(Math.abs(trace[0]!.x - trace[1]!.x) / 2) * shown[0] * zoom"
+                  :ry="(Math.abs(trace[0]!.y - trace[1]!.y) / 2) * shown[1] * zoom"
+                  :stroke="pencil.colour"
+                />
+                <path v-else :d="tracePath" :stroke="pencil.colour" /></svg
+            ></template>
             <template v-else
               ><template v-for="(l, i) in s.labels" :key="i"
                 ><AreaBox
@@ -659,52 +863,37 @@ useShortcuts({
             Use the whole picture
           </button>
         </template>
+        <template v-else-if="panel === 'page'">
+          <h2>Scan clean-up</h2>
+          <p class="muted">For a photo of a page, receipt or whiteboard: flatten it and remove the shadows.</p>
+          <template v-if="!s.sheet"
+            ><button type="button" class="btn" :disabled="finding" @click="findPage">
+              <AppIcon name="crop" :size="18" />{{ finding ? 'Looking for the page…' : 'Straighten the page' }}
+            </button></template
+          >
+          <template v-else>
+            <div v-if="unsure && placing" class="note">
+              <AppIcon name="info" :size="18" />No clear page edge was found. Drag the four corners onto the page.
+            </div>
+            <p v-else-if="placing" class="muted">Drag the corners if they’re not exactly on the page. Arrow keys work too.</p>
+            <button type="button" class="btn" :class="{ primary: placing }" @click="placing = !placing">
+              {{ placing ? 'Show the result' : 'Adjust the corners' }}
+            </button>
+            <button type="button" class="link start" @click="placed(() => {})">Don’t straighten</button>
+          </template>
+          <div class="field">
+            <span class="label">White paper</span><SegmentedControl v-model="s.look" label="White paper" :options="looks" />
+            <span class="hint">Evens out light and shadow. Best for text, not for photos.</span>
+          </div>
+        </template>
         <template v-else-if="panel === 'rotate'">
           <h2>Rotate and flip</h2>
           <div class="four">
-            <button
-              type="button"
-              class="btn"
-              @click="
-                placed(() => {
-                  s.turn = (s.turn + 270) % 360;
-                })
-              "
-            >
-              <AppIcon name="rotate-left" />Left</button
-            ><button
-              type="button"
-              class="btn"
-              @click="
-                placed(() => {
-                  s.turn = (s.turn + 90) % 360;
-                })
-              "
-            >
-              <AppIcon name="rotate" />Right</button
-            ><button
-              type="button"
-              class="btn"
-              :class="{ on: s.flipH }"
-              :aria-pressed="s.flipH"
-              @click="
-                placed(() => {
-                  s.flipH = !s.flipH;
-                })
-              "
-            >
+            <button type="button" class="btn" @click="quarter(false)"><AppIcon name="rotate-left" />Left</button
+            ><button type="button" class="btn" @click="quarter(true)"><AppIcon name="rotate" />Right</button
+            ><button type="button" class="btn" :class="{ on: s.flipH }" :aria-pressed="s.flipH" @click="mirror('h')">
               <AppIcon name="flip-h" />Mirror</button
-            ><button
-              type="button"
-              class="btn"
-              :class="{ on: s.flipV }"
-              :aria-pressed="s.flipV"
-              @click="
-                placed(() => {
-                  s.flipV = !s.flipV;
-                })
-              "
-            >
+            ><button type="button" class="btn" :class="{ on: s.flipV }" :aria-pressed="s.flipV" @click="mirror('v')">
               <AppIcon name="flip-v" />Flip
             </button>
           </div>
@@ -755,6 +944,7 @@ useShortcuts({
             label="Markup type"
             :options="[
               { value: 'hide', label: 'Hide areas' },
+              { value: 'shape', label: 'Shapes' },
               { value: 'text', label: 'Text' },
             ]"
             @update:model-value="picked = -1"
@@ -777,6 +967,49 @@ useShortcuts({
             <button type="button" class="btn" @click="addArea"><AppIcon name="plus" :size="16" />Add an area</button>
             <button v-if="picked >= 0" type="button" class="btn" @click="removeMark">
               <AppIcon name="trash" :size="16" />Remove selected area
+            </button>
+          </template>
+          <template v-else-if="marking === 'shape'">
+            <p class="muted">Choose a shape and drag on the picture.</p>
+            <div class="chips" role="radiogroup" aria-label="Shape to draw">
+              <button
+                v-for="k in shapeKinds"
+                :key="k.value"
+                type="button"
+                role="radio"
+                :aria-checked="pencil.kind === k.value"
+                @click="
+                  pencil.kind = k.value;
+                  picked = -1;
+                "
+              >
+                <AppIcon :name="k.icon" :size="16" />{{ k.label }}
+              </button>
+            </div>
+            <div class="field">
+              <span class="label">Colour</span
+              ><ColourField :model-value="ink.colour" label="Shape colour" @update:model-value="restyle({ colour: $event })" />
+            </div>
+            <SliderField
+              :model-value="Math.round(ink.width * 1000) / 10"
+              label="Thickness"
+              :min="0.1"
+              :max="6"
+              :step="0.1"
+              unit="%"
+              @update:model-value="restyle({ width: $event / 100 })"
+            /><SliderField
+              :model-value="Math.round(ink.opacity * 100)"
+              label="Strength"
+              :min="5"
+              unit="%"
+              @update:model-value="restyle({ opacity: $event / 100 })"
+            /><ToggleSwitch v-if="canFill" v-model="filled" label="Filled" />
+            <button v-if="pencil.kind !== 'polyline'" type="button" class="btn" @click="placeShape">
+              <AppIcon name="plus" :size="16" />Place in the middle
+            </button>
+            <button v-if="shape" type="button" class="btn" @click="removeMark">
+              <AppIcon name="trash" :size="16" />Remove selected shape
             </button>
           </template>
           <template v-else>
@@ -982,6 +1215,18 @@ footer {
   background: var(--mark);
   pointer-events: none;
 }
+.trace {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke-width: 2;
+}
+.faint:not(:hover, :focus-visible) {
+  outline-color: transparent;
+}
 .soft {
   outline-style: dashed;
   outline-color: rgb(255 255 255 / 0.8);
@@ -1000,6 +1245,11 @@ footer {
   align-items: end;
 }
 .two,
+.chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .four {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

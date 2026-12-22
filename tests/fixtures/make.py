@@ -27,6 +27,16 @@ logo = Image.new('RGBA', (600, 600)); d = ImageDraw.Draw(logo); d.ellipse((40, 4
 scan = Image.new('L', (1654, 2339), 244); d = ImageDraw.Draw(scan); d.text((160, 180), 'Delivery receipt', 30, font(64, True))
 for i, t in enumerate(['Received from: Harbour Supplies', 'Order number: 48213', 'Twelve boxes of paper, size A4', 'Four boxes of envelopes', 'Total due: 186.40 euro', 'Checked and signed at the front desk']): d.text((160, 330 + i * 80), t, 40, font(40))
 Image.fromarray(np.clip(np.asarray(scan.rotate(.4, fillcolor=244)) + rng.normal(0, 5, (2339, 1654)), 0, 255).astype(np.uint8)).save(out / 'receipt.png', dpi=(200, 200))
+# The receipt photographed at an angle on a table, with a shadow, and a three-page fax.
+size, corners = (1500, 2000), [(250, 190), (1240, 280), (1370, 1830), (130, 1740)]
+m = [r for (u, v), (x, y) in zip([(0, 0), (1654, 0), (1654, 2339), (0, 2339)], corners) for r in ([x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y])]
+k = np.linalg.solve(np.array(m, float), np.array([0, 0, 1654, 0, 1654, 2339, 0, 2339], float))
+sheet = scan.transform(size, Image.Transform.PERSPECTIVE, tuple(k), Image.Resampling.BICUBIC, fillcolor=62)
+light = 1 - .42 * np.linspace(0, 1, size[0])[None, :] ** 1.5
+Image.fromarray(np.clip(np.asarray(sheet)[..., None] * light[..., None] * np.array([1, .97, .9]) + rng.normal(0, 3, (size[1], size[0], 1)), 0, 255).astype(np.uint8)).save(out / 'page-photo.jpg', quality=90)
+fax = [Image.new('1', (864, 1100), 1) for _ in range(3)]
+for n, i in enumerate(fax): ImageDraw.Draw(i).text((80, 90), f'Fax page {n + 1}', 0, font(48))
+fax[0].save(out / 'fax.tif', save_all=True, append_images=fax[1:], compression='group4', dpi=(100, 100))
 (out / 'broken.jpg').write_bytes((out / 'portrait.jpg').read_bytes()[:900]); (out / 'broken.pdf').write_bytes(b'%PDF-1.7\nnot really')
 
 class Pdf:

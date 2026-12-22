@@ -103,7 +103,7 @@ const kinds = computed<Kind[]>(() =>
         : ['image', 'pdf', 'document'],
 );
 const inputOf = (s: Operation[]): Kind =>
-  s.some((o) => ['encode', 'resize', 'orient', 'adjust', 'crop', 'metadata'].includes(o.op))
+  s.some((o) => ['encode', 'resize', 'orient', 'adjust', 'crop', 'metadata', 'straighten-page', 'clean-page'].includes(o.op))
     ? 'image'
     : s.some((o) => ['office-to-pdf', 'markup-to-pdf'].includes(o.op))
       ? 'document'

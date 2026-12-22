@@ -7,6 +7,7 @@ import TileSurface from '@/components/TileSurface.vue';
 import PageView from '@/editor/PageView.vue';
 import PagesGrid from '@/editor/PagesGrid.vue';
 import PdfInspector from '@/editor/PdfInspector.vue';
+import PresentView from '@/editor/PresentView.vue';
 import { createEditor, editorKey } from '@/lib/editor';
 import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
@@ -36,22 +37,51 @@ const GAP = 18,
   fitted = ref<'width' | 'page' | null>('width'),
   view = reactive({ top: 0, h: 800, w: 900 });
 const pages = computed(() => ed.info.value.pages),
-  widest = computed(() => Math.max(1, ...pages.value.map((p) => p.width)));
-/** Top of every page, so only the pages near the window need to exist. */
-const tops = computed(() => {
+  facing = ref(false),
+  presenting = ref(false);
+/** Pages side by side: one, or a facing pair with the cover on its own. */
+const rows = computed(() => {
+  const n = pages.value.length;
+  if (!facing.value) return pages.value.map((_, i) => [i]);
+  const out = n ? [[0]] : [];
+  for (let i = 1; i < n; i += 2) out.push(i + 1 < n ? [i, i + 1] : [i]);
+  return out;
+});
+const widest = computed(() =>
+  Math.max(1, ...rows.value.map((r) => r.reduce((w, i) => w + pages.value[i]!.width, 0) + (r.length - 1) * 6)),
+);
+/** Place of every page, so only the pages near the window need to exist. */
+const places = computed(() => {
   let y = GAP;
-  return pages.value.map((p) => {
-    const t = y;
-    y += p.height * zoom.value + GAP;
-    return t;
+  return rows.value.flatMap((r) => {
+    const top = y;
+    y += Math.max(...r.map((i) => pages.value[i]!.height)) * zoom.value + GAP;
+    const [a, b] = r.map((i) => pages.value[i]!.width);
+    return b === undefined
+      ? [{ top, shift: 0 }]
+      : [
+          { top, shift: -(a! / 2 + 3) * zoom.value },
+          { top, shift: (b / 2 + 3) * zoom.value },
+        ];
   });
 });
-const total = computed(() => (tops.value.at(-1) ?? 0) + (pages.value.at(-1)?.height ?? 0) * zoom.value + GAP + 40);
+const tops = computed(() => places.value.map((p) => p.top));
+const total = computed(
+  () => (tops.value.at(-1) ?? 0) + Math.max(0, ...pages.value.slice(-2).map((p) => p.height)) * zoom.value + GAP + 40,
+);
+/** The left page of a row. */
+const head = (i: number) => (i > 0 && tops.value[i] === tops.value[i - 1] ? i - 1 : i);
+/** The first page of the row before or after. */
+function row(by: 1 | -1) {
+  let i = head(ed.current.value) + by;
+  while (by > 0 && i < pages.value.length && head(i) !== i) i++;
+  return Math.min(pages.value.length - 1, Math.max(0, head(Math.max(0, i))));
+}
 const seen = computed(() => {
   const out: number[] = [],
     lo = view.top - 500,
     hi = view.top + view.h + 500;
-  for (let i = find(lo); i < pages.value.length && tops.value[i]! < hi; i++) out.push(i);
+  for (let i = head(find(lo)); i < pages.value.length && tops.value[i]! < hi; i++) out.push(i);
   return out;
 });
 /** Last page starting at or above a position, by halving. */
@@ -69,7 +99,7 @@ function scrolled() {
   const r = root.value;
   if (!r) return;
   view.top = r.scrollTop;
-  ed.current.value = find(r.scrollTop + r.clientHeight * 0.35);
+  ed.current.value = head(find(r.scrollTop + r.clientHeight * 0.35));
 }
 function goTo(i: number, y = 0) {
   if (ed.mode.value === 'pages') ed.mode.value = 'view';
@@ -92,7 +122,11 @@ function fit(how: 'width' | 'page') {
   const p = pages.value[ed.current.value];
   if (!p) return;
   const w = (view.w - 56) / widest.value;
-  setZoom(how === 'width' ? Math.min(w, PX * 1.6) : Math.min((view.w - 56) / p.width, (view.h - 2 * GAP) / p.height));
+  setZoom(
+    how === 'width'
+      ? Math.min(w, PX * 1.6)
+      : Math.min((view.w - 56) / (facing.value ? widest.value : p.width), (view.h - 2 * GAP) / p.height),
+  );
 }
 function manual(z: number) {
   fitted.value = null;
@@ -230,6 +264,17 @@ async function print() {
     printed.value = -1;
   }
 }
+async function present() {
+  if (await ed.settle()) presenting.value = true;
+}
+function pair() {
+  const at = ed.current.value;
+  facing.value = !facing.value;
+  void nextTick(() => {
+    fit(fitted.value ?? 'page');
+    goTo(head(at));
+  });
+}
 const menu = ref(false),
   replacing = ref(false),
   gate = ed.pending;
@@ -245,11 +290,11 @@ function keys(e: KeyboardEvent) {
   if (ed.mode.value === 'pages') return;
   if (e.key === 'PageDown' && !typing(e.target)) {
     e.preventDefault();
-    goTo(Math.min(pages.value.length - 1, ed.current.value + 1));
+    goTo(row(1));
   }
   if (e.key === 'PageUp' && !typing(e.target)) {
     e.preventDefault();
-    goTo(Math.max(0, ed.current.value - 1));
+    goTo(row(-1));
   }
 }
 function remove() {
@@ -274,6 +319,7 @@ useShortcuts({
   'zoom-in': () => manual(zoom.value * 1.2),
   'zoom-out': () => manual(zoom.value / 1.2),
   'zoom-fit': () => fit('page'),
+  present: () => void present(),
 });
 </script>
 <template>
@@ -432,7 +478,12 @@ useShortcuts({
         @wheel="wheel"
       >
         <div class="all" :style="{ height: `${total}px`, minWidth: `${widest * zoom + 40}px` }">
-          <div v-for="i in seen" :key="i" class="slot" :style="{ top: `${tops[i]}px` }">
+          <div
+            v-for="i in seen"
+            :key="i"
+            class="slot"
+            :style="{ top: `${tops[i]}px`, transform: `translateX(${places[i]?.shift ?? 0}px)` }"
+          >
             <PageView :page="i" :zoom="zoom" :root="root" />
           </div>
         </div>
@@ -478,9 +529,22 @@ useShortcuts({
         ><button type="button" title="Actual size" @click="manual(PX)">{{ Math.round((zoom / PX) * 100) }}%</button
         ><button type="button" aria-label="Zoom in" @click="manual(zoom * 1.2)"><AppIcon name="plus" :size="14" /></button
         ><button type="button" :aria-pressed="fitted === 'width'" @click="fit('width')">Width</button
-        ><button type="button" :aria-pressed="fitted === 'page'" @click="fit('page')">Page</button>
+        ><button type="button" :aria-pressed="fitted === 'page'" @click="fit('page')">Page</button
+        ><button type="button" :aria-pressed="facing" title="Two pages side by side" @click="pair">Two pages</button
+        ><button type="button" :title="hint('present')" @click="present">Full screen</button>
       </div>
     </div>
+    <PresentView
+      v-if="presenting"
+      :session="ed.id"
+      :version="props.tab.session.version"
+      :pages="pages"
+      :from="ed.current.value"
+      @close="
+        presenting = false;
+        goTo($event);
+      "
+    />
     <ModalDialog v-if="printing" title="Print" @close="printing = false"
       ><form class="stack" @submit.prevent="print">
         <label class="field"

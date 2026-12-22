@@ -92,6 +92,13 @@ choice!(FieldKind {
     Checkbox,
     Dropdown
 });
+choice!(ScanLook {
+    Keep,
+    Colour,
+    Grey,
+    BlackWhite
+});
+choice!(FormDataFormat { Json, Xfdf, Csv });
 choice!(ShapeKind {
     Rectangle,
     Ellipse,
@@ -355,6 +362,25 @@ pub enum Operation {
         #[ts(as = "Option<_>")]
         bold: bool,
     },
+    /// Points and line width are fractions, so a drawing keeps its place at any size.
+    ShapeOverlay {
+        kind: ShapeKind,
+        points: Vec<Point>,
+        colour: String,
+        width: f32,
+        fill: Option<String>,
+        #[serde(default = "one")]
+        #[ts(as = "Option<_>")]
+        opacity: f32,
+    },
+    /// Straightens a photographed sheet. Corners are fractions, clockwise from the top left; none finds them.
+    StraightenPage {
+        corners: Option<Vec<Point>>,
+    },
+    /// Evens out the light on a photographed or scanned page.
+    CleanPage {
+        look: ScanLook,
+    },
     Density {
         ppi: f32,
     },
@@ -404,6 +430,13 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         image_margin: f32,
+        /// Finds and straightens the sheet in photographs of pages.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        straighten: bool,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        look: ScanLook,
     },
     Interleave {
         group: usize,
@@ -715,6 +748,18 @@ pub enum Operation {
         languages: Vec<String>,
         format: OcrFormat,
     },
+    /// Saves what is filled in.
+    FormData {
+        format: FormDataFormat,
+    },
+    /// Fills one copy per record of a CSV, JSON or XFDF file. `name_by` names each copy after one of its values.
+    FillFromData {
+        input: usize,
+        name_by: Option<String>,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        flatten: bool,
+    },
     /// The sentences most typical of the whole text, quoted with their page numbers.
     KeySentences {
         count: usize,
@@ -787,6 +832,9 @@ impl Operation {
             | Adjust { .. }
             | Obscure { .. }
             | TextOverlay { .. }
+            | ShapeOverlay { .. }
+            | StraightenPage { .. }
+            | CleanPage { .. }
             | Density { .. }
             | RemoveBackground { .. }
             | Metadata { .. }
@@ -800,6 +848,7 @@ impl Operation {
             | PdfToXlsx {}
             | PdfToCsv {}
             | PdfToPptx {}
+            | FormData { .. }
             | KeySentences { .. } => (Kind::Pdf, Kind::File),
             OcrData { .. } => (Kind::File, Kind::File),
             OfficeToPdf {} | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
@@ -811,7 +860,7 @@ impl Operation {
         use Operation::*;
         matches!(
             self,
-            Encode { .. } | Protect { .. } | Split { .. } | SignPdf { .. } | ArchivePdf { .. }
+            Encode { .. } | Protect { .. } | Split { .. } | SignPdf { .. } | ArchivePdf { .. } | FillFromData { .. }
         ) || self.kinds().1 == Kind::File
     }
     pub fn holds_secret(&self) -> bool {
