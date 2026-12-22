@@ -109,14 +109,18 @@ fn run(
     if !r.ok {
         return Err(FfError::damaged("the picture could not be recognised"));
     }
+    let out = searchable_tamil(&String::from_utf8_lossy(&r.out));
     // hOCR names the private working file; only its last part means anything to a reader.
     Ok(if kind == OcrFormat::Hocr {
-        String::from_utf8_lossy(&r.out)
-            .replace(&*f.to_string_lossy(), "page")
-            .into_bytes()
+        out.replace(&*f.to_string_lossy(), "page").into_bytes()
     } else {
-        r.out
+        out.into_bytes()
     })
+}
+/// The Tamil models end most consonants with an invisible joiner that nobody types, so a search
+/// for the same word would find nothing.
+fn searchable_tamil(s: &str) -> String {
+    s.replace("\u{BCD}\u{200C}", "\u{BCD}")
 }
 
 /// Clockwise degrees that bring the picture upright, and its writing system. Uncertain answers are left out.
@@ -863,5 +867,16 @@ fn keep_only(img: &mut GrayImage, parts: &[Option<Area>], k: f32) {
         if !boxes.iter().any(|b| x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) {
             p.0 = [255];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_the_joiner_that_nobody_types_is_left_out() {
+        assert_eq!(searchable_tamil("மனிதப்\u{200C} பிற"), "மனிதப் பிற");
+        // Persian needs it inside words.
+        assert_eq!(searchable_tamil("می\u{200C}آیند"), "می\u{200C}آیند");
     }
 }

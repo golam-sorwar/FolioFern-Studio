@@ -45,8 +45,9 @@ async function bundle(tier, folder, only) {
       { bytes, sha } = m.file(tier);
     const right = (b) => b.length === bytes && createHash('sha256').update(b).digest('hex') === sha;
     if (!existsSync(to) || !right(readFileSync(to))) {
+      // The former name is a link in the collection.
       const r = await fetch(
-        `https://raw.githubusercontent.com/tesseract-ocr/${source.project}/${source.revision}/${m.id}.traineddata`,
+        `https://raw.githubusercontent.com/tesseract-ocr/${source.project}/${source.revision}/${m.id === 'frk' ? 'deu_latf' : m.id}.traineddata`,
       );
       if (!r.ok) throw new Error(`${m.id}: ${r.status}`);
       const data = Buffer.from(await r.arrayBuffer());
