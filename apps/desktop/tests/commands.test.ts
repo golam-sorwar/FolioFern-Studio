@@ -90,6 +90,7 @@ describe('what a file contains', () => {
       bitDepth: 8,
       alpha: false,
       frames: 1,
+      pageSizes: [],
     };
     const f = pictureFindings({ ...photo, profile: null, metadata: ['EXIF'], hasGps: true, extensionMismatch: false });
     expect(f).toMatchObject([{ key: 'place', tool: 'image-privacy', serious: true }]);

@@ -1,8 +1,8 @@
 //! What a picture or document has to be like before it is uploaded somewhere, the steps that get it there,
 //! and the result of checking a finished file. Nothing here knows or contacts the place it goes to.
 use crate::{
-    Adjust, Anchor, AssembleItem, ColourPolicy, FfError, Filter, ImageFormat, Kind, MaskEdge, MetadataPolicy, OcrMode, Operation,
-    OrientMode, PageFit, Preset, ResizeMode, Result, ScanLook, SplitBy,
+    Adjust, Anchor, AssembleItem, ColourPolicy, FfError, Filter, ImageFormat, Kind, MaskEdge, MetadataPolicy, OcrMode,
+    Operation, OrientMode, PageFit, Preset, ResizeMode, Result, ScanLook, SplitBy,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -563,7 +563,7 @@ impl Needs {
         }
         // Hidden text goes first, because recognised text is hidden too.
         if self.metadata != NeedsMetadata::Keep {
-            v.push(Operation::Sanitise {});
+            v.push(Operation::Sanitise { parts: None });
         }
         if !self.languages.is_empty() {
             v.push(Operation::Ocr {

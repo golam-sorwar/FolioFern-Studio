@@ -1,11 +1,14 @@
 <script setup lang="ts">
 /** Facts about one file at once, and observations about every page of a PDF when asked. */
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { Addition } from '@/bindings/Addition';
+import type { ChainTrust } from '@/bindings/ChainTrust';
 import type { CheckArea } from '@/bindings/CheckArea';
 import type { DocumentCheck } from '@/bindings/DocumentCheck';
 import type { Finding } from '@/bindings/Finding';
 import type { Level } from '@/bindings/Level';
 import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { Revocation } from '@/bindings/Revocation';
 import type { SignatureInfo } from '@/bindings/SignatureInfo';
 import AppIcon from '@/components/AppIcon.vue';
 import FileList from '@/components/FileList.vue';
@@ -14,7 +17,7 @@ import { formatName } from '@/lib/describe';
 import { explainFinding, pageGroups, pictureFindings } from '@/lib/findings';
 import { bytes, exact, fromPt, plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
-import { openTool, report, settings } from '@/lib/store';
+import { notify, openTool, report, settings } from '@/lib/store';
 const props = defineProps<{ files: OpenedFile[] }>();
 const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   result = ref<DocumentCheck | null>(null),
@@ -35,16 +38,76 @@ const where = (f: Finding) =>
         .map((p) => p + 1)
         .join(', ')}${f.pages.length > 8 ? ` and ${f.pages.length - 8} more` : ''}`
     : '';
+const additions: Record<Addition, string> = {
+  evidence: 'data for checking signatures',
+  'time-stamp': 'a time stamp',
+  signature: 'another signature',
+  answers: 'answers in form fields',
+  comments: 'comments',
+  content: 'other content',
+};
+const trust: Record<ChainTrust, string> = {
+  unknown: 'Unknown. Certificates are missing',
+  trusted: 'Yes, through a certificate you trust',
+  'not-trusted': 'No. It leads to a certificate you haven’t chosen to trust',
+  invalid: 'No. A certificate is expired, damaged or not allowed for this',
+};
+const revoked: Record<Revocation, string> = {
+  unknown: 'Unknown. The file holds no list for it',
+  'not-listed': 'Not on the lists in this file',
+  outdated: 'Unknown. The lists in this file are too old',
+  revoked: 'Withdrawn by its issuer',
+};
+const rules = ['', 'No changes', 'Filling in and signing', 'Filling in, signing and comments'];
+/** Certificates chosen on this computer. */
+const trusted = ref<string[]>([]);
+async function listTrusted() {
+  try {
+    trusted.value = await call('trusted');
+  } catch (e) {
+    report(e);
+  }
+}
+onMounted(listTrusted);
+async function changeTrusted(name?: string) {
+  try {
+    if (name) await call('removeTrusted', { name });
+    else {
+      const added = await call('addTrusted');
+      if (!added) return;
+      notify('Certificate added', added.join(', '));
+    }
+    await listTrusted();
+    if (result.value) await look();
+  } catch (e) {
+    report(e);
+  }
+}
 function verdict(s: SignatureInfo): { title: string; tone: Level; text: string } {
   if (s.integrity === 'broken')
     return { title: 'Signature doesn’t match', tone: 'problem', text: 'The signed content was changed. Don’t rely on it.' };
   if (s.integrity === 'unsupported')
     return { title: 'Signature couldn’t be checked', tone: 'warning', text: 'It uses a method this app doesn’t support.' };
+  if (s.isStamp)
+    return {
+      title: s.laterChanges ? 'Time stamp holds, with later additions' : 'Time stamp holds',
+      tone: s.laterChanges ? 'info' : 'good',
+      text: 'It proves that this version existed at the stated time.',
+    };
+  if (s.allowed === false || s.additions?.includes('content'))
+    return {
+      title:
+        s.allowed === false ? 'Changed in a way the author didn’t allow' : 'Signed part unchanged, but the document was changed',
+      tone: 'warning',
+      text: 'The signed version is still inside the file. What you see now is different from it.',
+    };
   return {
     title: s.laterChanges ? 'Signed part unchanged, with later additions' : 'Unchanged since signing',
     tone: s.laterChanges ? 'info' : 'good',
     text: s.laterChanges
-      ? 'Something was added after this signature, such as another signature or a comment.'
+      ? s.additions
+        ? `Added afterwards: ${s.additions.map((a) => additions[a]).join(', ') || 'only technical data'}.`
+        : 'Something was added after this signature. It couldn’t be compared with the signed version.'
       : 'The whole file is covered by this signature.',
   };
 }
@@ -193,12 +256,40 @@ async function look() {
             <strong>{{ verdict(s).title }}</strong>
             <p class="muted">{{ verdict(s).text }}</p>
             <dl>
-              <dt>Certificate name</dt>
+              <template v-if="s.versions > 1 && s.version"
+                ><dt>Covers</dt>
+                <dd class="num">Version {{ s.version }} of {{ s.versions }}</dd></template
+              ><template v-if="s.certified"
+                ><dt>Allowed afterwards</dt>
+                <dd>
+                  {{ rules[s.certified] }}<span v-if="s.allowed === null" class="muted">. Whether that was kept is unknown</span>
+                </dd></template
+              >
+              <dt>{{ s.isStamp ? 'Time service' : 'Certificate name' }}</dt>
               <dd class="selectable">{{ s.signer || 'Unknown' }}</dd>
-              <dt>Issued by</dt>
-              <dd class="selectable">{{ s.selfSigned ? 'The signer’s own certificate' : s.issuer || 'Unknown' }}</dd>
-              <template v-if="s.signedAt"
-                ><dt>Stated time</dt>
+              <template v-if="!s.isStamp"
+                ><dt>Issued by</dt>
+                <dd class="selectable">{{ s.selfSigned ? 'The signer’s own certificate' : s.issuer || 'Unknown' }}</dd></template
+              >
+              <dt>Trusted by you</dt>
+              <dd>{{ trust[s.trust] }}</dd>
+              <template v-if="s.chain.length > 1"
+                ><dt>Certificates</dt>
+                <dd class="selectable">{{ s.chain.join(' → ') }}</dd></template
+              ><template v-if="!s.isStamp && !s.selfSigned"
+                ><dt>Withdrawn</dt>
+                <dd :class="{ bad: s.revoked === 'revoked' }">{{ revoked[s.revoked] }}</dd></template
+              ><template v-if="s.stamp && !s.isStamp"
+                ><dt>Time stamp</dt>
+                <dd class="num">
+                  {{
+                    s.stamp.integrity === 'intact'
+                      ? `${s.stamp.time}, by ${s.stamp.authority}. Trusted by you: ${trust[s.stamp.trust]}`
+                      : 'It doesn’t match, or couldn’t be checked'
+                  }}
+                </dd></template
+              ><template v-if="s.signedAt"
+                ><dt>{{ s.isStamp ? 'Time' : 'Stated time' }}</dt>
                 <dd class="num">{{ s.signedAt }}</dd></template
               ><template v-if="s.validUntil"
                 ><dt>Valid until</dt>
@@ -210,10 +301,26 @@ async function look() {
             </dl>
           </div>
         </article>
-        <p class="hint">
-          This app confirms that the content matches the signature. It can’t confirm who owns the certificate, whether it was
-          revoked, or whether it is trusted. Ask the signer if it matters.
-        </p>
+        <div class="stack trusted">
+          <h3>Certificates you trust</h3>
+          <ul v-if="trusted.length">
+            <li v-for="t in trusted" :key="t">
+              <span class="grow clip">{{ t }}</span><button
+                type="button"
+                class="link"
+                :aria-label="`Remove ${t}`"
+                @click="changeTrusted(t)"
+              >
+                Remove
+              </button>
+            </li>
+          </ul>
+          <button type="button" class="btn" @click="changeTrusted()">Add a certificate file…</button>
+          <p class="hint">
+            Nothing is looked up online. A time without a time stamp comes from the signer’s computer. If a certificate is unknown
+            and it matters, ask the signer.
+          </p>
+        </div>
       </section>
       <div class="cols">
         <section v-for="a in areas" :key="a.id" class="card stack">
@@ -322,6 +429,14 @@ li > div {
 .sign + .sign {
   padding-top: 14px;
   border-top: 1px solid var(--line);
+}
+.trusted {
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.trusted .btn {
+  justify-self: start;
 }
 .mark {
   flex: none;

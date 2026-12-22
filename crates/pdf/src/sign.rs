@@ -1,10 +1,12 @@
 //! Certificate signatures: added as an incremental update so earlier signatures stay intact,
-//! and checked without contacting anyone. Trust in a signer's identity is never claimed.
+//! and checked without contacting anyone. Trust is only stated for certificates the person chose to trust.
 use crate::{
+    changes,
     doc::{err, name, read_text, rect, text, Doc},
     draw::Canvas,
     font::{Fonts, Style},
     geom::Matrix,
+    trust,
 };
 use cms::{
     cert::{CertificateChoices, IssuerAndSerialNumber},
@@ -15,7 +17,7 @@ use der::{
     asn1::{ObjectIdentifier, OctetString, SetOfVec},
     Any, Decode, Encode,
 };
-use ff_core::{Area, FfError, Integrity, Result, SignatureInfo};
+use ff_core::{Area, FfError, Integrity, Result, SignatureInfo, TimeStamp};
 use lopdf::{Dictionary, Object, ObjectId, StringFormat, Writer};
 use p12_keystore::{KeyStore, KeyStoreEntry, Pkcs12ImportPolicy};
 use p256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
@@ -25,7 +27,12 @@ use std::{
     io::Write,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use x509_cert::{attr::Attribute, spki::AlgorithmIdentifierOwned, Certificate};
+use x509_cert::{
+    attr::Attribute,
+    crl::CertificateList,
+    spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
+    Certificate,
+};
 
 const fn oid(s: &str) -> ObjectIdentifier {
     ObjectIdentifier::new_unwrap(s)
@@ -42,6 +49,8 @@ const SHA512: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.3");
 const RSA: ObjectIdentifier = oid("1.2.840.113549.1.1.1");
 const RSA_PSS: ObjectIdentifier = oid("1.2.840.113549.1.1.10");
 const EC: ObjectIdentifier = oid("1.2.840.10045.2.1");
+const TIME_TOKEN: ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.14");
+const TIME_INFO: ObjectIdentifier = oid("1.2.840.113549.1.9.16.1.4");
 const ECDSA_SHA256: ObjectIdentifier = oid("1.2.840.10045.4.3.2");
 const P256: ObjectIdentifier = oid("1.2.840.10045.3.1.7");
 const P384: ObjectIdentifier = oid("1.3.132.0.34");
@@ -53,6 +62,15 @@ pub struct Note<'a> {
     pub location: &'a str,
     pub place: Option<(usize, Area)>,
     pub when: SystemTime,
+}
+
+/// Less common wishes for a signature.
+#[derive(Default)]
+pub struct Extra<'a> {
+    /// An empty signature field to use, which also gives the place.
+    pub field: Option<&'a str>,
+    /// Certifies the document: 1 allows no change, 2 filling in and signing, 3 comments too.
+    pub certify: Option<u8>,
 }
 
 enum Key {
@@ -256,7 +274,7 @@ fn from_pdf_date(s: &str) -> Option<SystemTime> {
 }
 
 /// The most readable name in a certificate subject.
-fn person(n: &x509_cert::name::Name) -> String {
+pub(crate) fn person(n: &x509_cert::name::Name) -> String {
     let s = n.to_string();
     let part = |k: &str| {
         s.split(',')
@@ -286,7 +304,18 @@ fn last_xref(b: &[u8]) -> Option<usize> {
 
 /// Signs a document without altering any existing byte of it.
 pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
+    sign_with(source, who, note, &Extra::default())
+}
+pub fn sign_with(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> Result<Vec<u8>> {
     let view = Doc::open(source, None)?;
+    if let Some(p) = extra.certify {
+        if !(1..=3).contains(&p) {
+            return Err(FfError::invalid("choose which later changes are allowed"));
+        }
+        if crate::inspect::is_signed(&view) {
+            return Err(FfError::invalid("only the first signature can certify a document"));
+        }
+    }
     if view.was_encrypted {
         return Err(FfError::invalid("remove the password before signing"));
     }
@@ -319,7 +348,41 @@ pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
         repacked: false,
     };
     let pages: Vec<ObjectId> = doc.d.get_pages().into_values().collect();
-    let at = note.place.map_or(0, |p| p.0);
+    let own = match extra.field.map(str::trim).filter(|f| !f.is_empty()) {
+        None => None,
+        Some(n) => {
+            let f = crate::forms::load(&doc)
+                .into_iter()
+                .find(|f| f.name == n && f.ty == b"Sig")
+                .ok_or_else(|| FfError::invalid(format!("there is no signature field named “{n}”")))?;
+            if doc.dict(f.id)?.has(b"V") {
+                return Err(FfError::invalid(format!("“{n}” is signed already")));
+            }
+            // The usual form, where the field and its place are one object.
+            if f.widgets != [f.id] {
+                return Err(FfError::invalid(format!(
+                    "“{n}” has several places; sign without a field"
+                )));
+            }
+            Some(f.id)
+        }
+    };
+    let mut place = note.place;
+    if let Some(id) = own {
+        let is_mine = |p: &ObjectId| {
+            doc.dict(*p)
+                .ok()
+                .and_then(|p| doc.key(p, "Annots"))
+                .and_then(|a| a.as_array().ok())
+                .is_some_and(|a| a.iter().any(|o| o.as_reference().is_ok_and(|r| r == id)))
+        };
+        let at = pages.iter().position(is_mine).unwrap_or(0);
+        place = doc
+            .rect_of(doc.dict(id)?, "Rect")
+            .filter(|r| r[2] - r[0] > 1.0 && r[3] - r[1] > 1.0)
+            .and_then(|r| Some((at, view.geo(view.page(at).ok()?).ok()?.user_to_area(r))));
+    }
+    let at = place.map_or(0, |p| p.0);
     let page = *pages
         .get(at)
         .ok_or_else(|| FfError::invalid(format!("page {} does not exist", at + 1)))?;
@@ -351,12 +414,20 @@ pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
         ("P", page.into()),
         ("Rect", rect([0.0; 4])),
     ]);
-    if let Some((i, a)) = note.place {
+    if let Some(id) = own {
+        let old = doc.dict(id)?.clone();
+        for (k, v) in old.iter().filter(|(k, _)| *k != b"AP" && *k != b"P") {
+            widget.set(k.clone(), v.clone());
+        }
+    }
+    if let Some((i, a)) = place {
         if a.w < 40.0 || a.h < 16.0 {
             return Err(FfError::invalid("draw a larger area for the signature"));
         }
         let g = view.geo(view.page(i)?)?;
-        widget.set("Rect", rect(g.area_to_user(&a)));
+        if own.is_none() {
+            widget.set("Rect", rect(g.area_to_user(&a)));
+        }
         let (w, h) = (a.w as f64, a.h as f64);
         let mut lines = vec![signer.clone(), readable(note.when)];
         lines.extend(
@@ -411,14 +482,26 @@ pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
     }
     let value = doc.d.new_object_id();
     widget.set("V", value);
-    let widget = doc.d.add_object(widget);
-    fields.push(widget.into());
+    let widget = match own {
+        Some(id) => {
+            doc.d.objects.insert(id, Object::Dictionary(widget));
+            id
+        }
+        None => {
+            let id = doc.d.add_object(widget);
+            fields.push(id.into());
+            id
+        }
+    };
     let mut form = form;
     form.set("Fields", Object::Array(fields));
     form.set("SigFlags", 3);
     let root = doc.root_id()?;
     let mut cat = doc.catalog()?.clone();
     cat.set("AcroForm", form);
+    if extra.certify.is_some() {
+        cat.set("Perms", Dictionary::from_iter([("DocMDP", value.into())]));
+    }
     let mut p = doc.dict(page)?.clone();
     let mut annots = doc
         .key(&p, "Annots")
@@ -438,7 +521,10 @@ pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
         put(&mut out, &mut at, id, &doc.d.objects[&id])?;
     }
     put(&mut out, &mut at, root, &Object::Dictionary(cat))?;
-    put(&mut out, &mut at, page, &Object::Dictionary(p))?;
+    match own {
+        Some(id) => put(&mut out, &mut at, id, &doc.d.objects[&id])?,
+        None => put(&mut out, &mut at, page, &Object::Dictionary(p))?,
+    }
     let room = 2
         * (who
             .chain
@@ -462,6 +548,21 @@ pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
     }
     if !note.location.trim().is_empty() {
         v.set("Location", text(note.location.trim()));
+    }
+    if let Some(p) = extra.certify {
+        let rules = Dictionary::from_iter([
+            ("Type", name("TransformParams")),
+            ("P", (p as i64).into()),
+            ("V", name("1.2")),
+        ]);
+        v.set(
+            "Reference",
+            Object::Array(vec![Object::Dictionary(Dictionary::from_iter([
+                ("Type", name("SigRef")),
+                ("TransformMethod", name("DocMDP")),
+                ("TransformParams", Object::Dictionary(rules)),
+            ]))]),
+        );
     }
     at.push((value, out.len()));
     let _ = writeln!(out, "{} {} obj", value.0, value.1);
@@ -582,31 +683,70 @@ fn certified(doc: &Doc) -> bool {
     get() == Some(1.0)
 }
 
-/// Checks every signature in a document.
+/// Checks every signature in a document, without anyone to trust.
 pub fn verify(source: &[u8]) -> Vec<SignatureInfo> {
+    verify_with(source, &[])
+}
+/// What a document brings along for checking its signatures.
+struct Evidence<'a> {
+    certs: Vec<Certificate>,
+    lists: Vec<CertificateList>,
+    trusted: &'a [Certificate],
+}
+fn evidence<'a>(d: &lopdf::Document, trusted: &'a [Certificate]) -> Evidence<'a> {
+    let dss = || {
+        d.dereference(d.catalog().ok()?.get(b"DSS").ok()?)
+            .ok()?
+            .1
+            .as_dict()
+            .ok()
+    };
+    let streams = |k: &[u8]| -> Vec<Vec<u8>> {
+        dss()
+            .and_then(|s| d.dereference(s.get(k).ok()?).ok()?.1.as_array().ok())
+            .into_iter()
+            .flatten()
+            .take(1000)
+            .filter_map(|o| {
+                let s = d.dereference(o).ok()?.1.as_stream().ok()?;
+                s.get_plain_content_with_limit(16 << 20).ok()
+            })
+            .collect()
+    };
+    Evidence {
+        certs: streams(b"Certs")
+            .iter()
+            .filter_map(|b| Certificate::from_der(b).ok())
+            .collect(),
+        lists: streams(b"CRLs")
+            .iter()
+            .filter_map(|b| CertificateList::from_der(b).ok())
+            .collect(),
+        trusted,
+    }
+}
+/// Checks every signature, following certificates to those in `trusted`.
+pub fn verify_with(source: &[u8], trusted: &[Certificate]) -> Vec<SignatureInfo> {
     let Ok(d) = lopdf::Document::load_mem(source) else {
         return vec![];
     };
+    let e = evidence(&d, trusted);
     let mut found: Vec<(usize, SignatureInfo)> = d
         .objects
         .values()
         .filter_map(|o| o.as_dict().ok())
         .filter(|v| v.has(b"ByteRange") && v.has(b"Contents"))
-        .map(|v| one(source, &d, v))
+        .map(|v| one(source, &d, v, &e))
         .collect();
     found.sort_by_key(|f| f.0);
     found.into_iter().map(|f| f.1).collect()
 }
 
-fn one(source: &[u8], d: &lopdf::Document, v: &Dictionary) -> (usize, SignatureInfo) {
-    let string = |k: &[u8]| {
-        v.get(k)
-            .ok()
-            .map(|o| d.dereference(o).map_or(o, |x| x.1))
-            .and_then(read_text)
-            .unwrap_or_default()
-    };
+fn one(source: &[u8], d: &lopdf::Document, v: &Dictionary, e: &Evidence) -> (usize, SignatureInfo) {
+    let get = |k: &[u8]| v.get(k).ok().map(|o| d.dereference(o).map_or(o, |x| x.1));
+    let string = |k: &[u8]| get(k).and_then(read_text).unwrap_or_default();
     let when = from_pdf_date(&string(b"M"));
+    let kind = v.get(b"SubFilter").and_then(Object::as_name).unwrap_or(b"");
     let mut s = SignatureInfo {
         signer: String::new(),
         issuer: String::new(),
@@ -617,7 +757,33 @@ fn one(source: &[u8], d: &lopdf::Document, v: &Dictionary) -> (usize, SignatureI
         reason: string(b"Reason"),
         integrity: Integrity::Broken,
         later_changes: false,
+        version: 0,
+        versions: crate::clean::earlier(source) + 1,
+        covered: 0,
+        additions: None,
+        certified: None,
+        allowed: None,
+        trust: Default::default(),
+        chain: vec![],
+        revoked: Default::default(),
+        stamp: None,
+        is_stamp: kind == b"ETSI.RFC3161",
     };
+    s.certified = get(b"Reference").and_then(|a| {
+        a.as_array().ok()?.iter().find_map(|r| {
+            let r = d.dereference(r).ok()?.1.as_dict().ok()?;
+            let named = r.get(b"TransformMethod").ok()?.as_name().ok()? == b"DocMDP";
+            let p = d
+                .dereference(r.get(b"TransformParams").ok()?)
+                .ok()?
+                .1
+                .as_dict()
+                .ok()
+                .and_then(|p| p.get(b"P").ok()?.as_i64().ok())
+                .unwrap_or(2);
+            named.then_some(p.clamp(1, 3) as u8)
+        })
+    });
     let range: Vec<usize> = v
         .get(b"ByteRange")
         .and_then(Object::as_array)
@@ -646,19 +812,38 @@ fn one(source: &[u8], d: &lopdf::Document, v: &Dictionary) -> (usize, SignatureI
     if !whole {
         return (end, s);
     }
+    s.covered = (a + c) as u64;
+    s.version = crate::clean::earlier(&source[..end]) + 1;
     s.later_changes = source[end..].iter().any(|x| !x.is_ascii_whitespace());
-    let kind = v.get(b"SubFilter").and_then(Object::as_name).unwrap_or(b"");
+    s.additions = if s.later_changes {
+        changes::since(source, end, d)
+    } else {
+        Some(vec![])
+    };
+    s.allowed = s
+        .certified
+        .zip(s.additions.as_deref())
+        .map(|(p, a)| changes::within(p, a));
+    let parts = [&source[..a], &source[b..end]];
+    let now = when.unwrap_or_else(SystemTime::now);
+    if s.is_stamp {
+        match token(contents, &parts, e) {
+            Some(t) => {
+                s.signer = t.authority.clone();
+                s.signed_at = Some(t.time.clone());
+                s.integrity = t.integrity;
+                s.trust = t.trust;
+                s.stamp = Some(t);
+            }
+            None => s.integrity = Integrity::Unsupported,
+        }
+        return (end, s);
+    }
     if !matches!(kind, b"adbe.pkcs7.detached" | b"ETSI.CAdES.detached") {
         s.integrity = Integrity::Unsupported;
         return (end, s);
     }
-    s.integrity = message(
-        contents,
-        &[&source[..a], &source[b..end]],
-        &mut s,
-        when.unwrap_or_else(SystemTime::now),
-    )
-    .unwrap_or(Integrity::Unsupported);
+    s.integrity = message(contents, &parts, &mut s, now, e).unwrap_or(Integrity::Unsupported);
     (end, s)
 }
 
@@ -677,8 +862,79 @@ fn hash(alg: &ObjectIdentifier, parts: &[&[u8]]) -> Option<Vec<u8>> {
     })
 }
 
+/// The hash that a certificate's own signature is made over.
+pub(crate) fn hash_of(alg: &AlgorithmIdentifierOwned, data: &[u8]) -> Option<Vec<u8>> {
+    let id = match alg.oid.to_string().as_str() {
+        "1.2.840.113549.1.1.5" | "1.2.840.10045.4.1" => SHA1,
+        "1.2.840.113549.1.1.11" | "1.2.840.10045.4.3.2" => SHA256,
+        "1.2.840.113549.1.1.12" | "1.2.840.10045.4.3.3" => SHA384,
+        "1.2.840.113549.1.1.13" | "1.2.840.10045.4.3.4" => SHA512,
+        // The parameters name the hash; its length tells which one the key check needs.
+        "1.2.840.113549.1.1.10" => {
+            let p = alg.parameters.as_ref()?.to_der().ok()?;
+            [SHA256, SHA384, SHA512].into_iter().find(|o| {
+                let o = o.to_der().unwrap_or_default();
+                p.windows(o.len()).any(|w| w == o)
+            })?
+        }
+        _ => return None,
+    };
+    hash(&id, &[data])
+}
+/// Whether a signature over a hash was made with a key. `None` for methods this code does not know.
+pub(crate) fn checks(
+    key: &SubjectPublicKeyInfoOwned,
+    alg: &AlgorithmIdentifierOwned,
+    signed: &[u8],
+    sig: &[u8],
+) -> Option<bool> {
+    let spki = key.to_der().ok()?;
+    Some(match key.algorithm.oid {
+        RSA | RSA_PSS => {
+            let k = rsa::PublicKey::from_public_key_der(&spki).ok()?;
+            match (signed.len(), alg.oid == RSA_PSS) {
+                (20, false) => k.verify(rsa::Pkcs1v15Sign::new::<sha1::Sha1>(), signed, sig),
+                (32, false) => k.verify(rsa::Pkcs1v15Sign::new::<Sha256>(), signed, sig),
+                (48, false) => k.verify(rsa::Pkcs1v15Sign::new::<Sha384>(), signed, sig),
+                (64, false) => k.verify(rsa::Pkcs1v15Sign::new::<Sha512>(), signed, sig),
+                (32, true) => k.verify(rsa::Pss::<Sha256>::new(), signed, sig),
+                (48, true) => k.verify(rsa::Pss::<Sha384>::new(), signed, sig),
+                (64, true) => k.verify(rsa::Pss::<Sha512>::new(), signed, sig),
+                _ => return None,
+            }
+            .is_ok()
+        }
+        EC => match key
+            .algorithm
+            .parameters
+            .as_ref()?
+            .decode_as::<ObjectIdentifier>()
+            .ok()?
+        {
+            P256 => p256::ecdsa::VerifyingKey::from_public_key_der(&spki)
+                .ok()?
+                .verify_prehash(signed, &p256::ecdsa::Signature::from_der(sig).ok()?)
+                .is_ok(),
+            P384 => p384::ecdsa::VerifyingKey::from_public_key_der(&spki)
+                .ok()?
+                .verify_prehash(signed, &p384::ecdsa::Signature::from_der(sig).ok()?)
+                .is_ok(),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// A signed message taken apart, with the certificate that made it.
+struct Opened {
+    data: SignedData,
+    who: SignerInfo,
+    cert: Certificate,
+    certs: Vec<Certificate>,
+    lists: Vec<CertificateList>,
+}
 /// `None` when the message uses something this code does not understand.
-fn message(contents: &[u8], parts: &[&[u8]], s: &mut SignatureInfo, when: SystemTime) -> Option<Integrity> {
+fn open(contents: &[u8]) -> Option<std::result::Result<Opened, Integrity>> {
     // Contents are padded with zeros after the message.
     let head = contents.get(1).copied()?;
     let len = if head < 0x80 {
@@ -691,22 +947,28 @@ fn message(contents: &[u8], parts: &[&[u8]], s: &mut SignatureInfo, when: System
         2 + n + contents.get(2..2 + n)?.iter().fold(0usize, |a, b| a << 8 | *b as usize)
     };
     if contents.get(len..)?.iter().any(|b| *b != 0) {
-        return Some(Integrity::Broken);
+        return Some(Err(Integrity::Broken));
     }
     let info = ContentInfo::from_der(contents.get(..len)?).ok()?;
     if info.content_type != SIGNED {
         return None;
     }
     let data: SignedData = info.content.decode_as().ok()?;
-    let who = data.signer_infos.0.iter().next()?;
-    let certs: Vec<&Certificate> = data
+    let who = data.signer_infos.0.iter().next()?.clone();
+    let certs: Vec<Certificate> = data
         .certificates
         .iter()
         .flat_map(|c| c.0.iter())
         .filter_map(|c| match c {
-            CertificateChoices::Certificate(c) => Some(c),
+            CertificateChoices::Certificate(c) => Some(c.clone()),
             _ => None,
         })
+        .collect();
+    let lists = data
+        .crls
+        .iter()
+        .flat_map(|c| c.0.iter())
+        .filter_map(|c| CertificateList::from_der(&c.to_der().ok()?).ok())
         .collect();
     let cert = certs
         .iter()
@@ -721,7 +983,52 @@ fn message(contents: &[u8], parts: &[&[u8]], s: &mut SignatureInfo, when: System
                 .flatten()
                 .is_some_and(|x| x.1 == *k),
         })?
-        .tbs_certificate();
+        .clone();
+    Some(Ok(Opened {
+        data,
+        who,
+        cert,
+        certs,
+        lists,
+    }))
+}
+impl Opened {
+    fn integrity(&self, parts: &[&[u8]]) -> Option<Integrity> {
+        let who = &self.who;
+        let digest = hash(&who.digest_alg.oid, parts)?;
+        let signed = match &who.signed_attrs {
+            None => digest,
+            Some(attrs) => {
+                let value = |o| attrs.iter().find(|a| a.oid == o).and_then(|a| a.values.iter().next());
+                let claimed: OctetString = value(MESSAGE_DIGEST)?.decode_as().ok()?;
+                if claimed.as_bytes() != digest {
+                    return Some(Integrity::Broken);
+                }
+                hash(&who.digest_alg.oid, &[&attrs.to_der().ok()?])?
+            }
+        };
+        let ok = checks(
+            self.cert.tbs_certificate().subject_public_key_info(),
+            &who.signature_algorithm,
+            &signed,
+            who.signature.as_bytes(),
+        )?;
+        Some(if ok { Integrity::Intact } else { Integrity::Broken })
+    }
+}
+
+fn message(
+    contents: &[u8],
+    parts: &[&[u8]],
+    s: &mut SignatureInfo,
+    when: SystemTime,
+    e: &Evidence,
+) -> Option<Integrity> {
+    let m = match open(contents)? {
+        Ok(m) => m,
+        Err(i) => return Some(i),
+    };
+    let cert = m.cert.tbs_certificate();
     s.signer = person(cert.subject());
     s.issuer = person(cert.issuer());
     s.self_signed = cert.subject() == cert.issuer();
@@ -731,58 +1038,79 @@ fn message(contents: &[u8], parts: &[&[u8]], s: &mut SignatureInfo, when: System
     );
     s.valid_until = Some(readable(to));
     s.in_date = from <= when && when <= to;
+    s.stamp = m
+        .who
+        .unsigned_attrs
+        .iter()
+        .flat_map(|a| a.iter())
+        .find(|a| a.oid == TIME_TOKEN)
+        .and_then(|a| {
+            token(
+                &a.values.iter().next()?.to_der().ok()?,
+                &[m.who.signature.as_bytes()],
+                e,
+            )
+        });
+    let pool: Vec<Certificate> = m.certs.iter().chain(&e.certs).cloned().collect();
+    let v = trust::follow(&m.cert, &pool, e.trusted, when, false);
+    s.trust = v.trust;
+    s.chain = v.path.iter().map(|c| person(c.tbs_certificate().subject())).collect();
+    let lists: Vec<CertificateList> = m.lists.iter().chain(&e.lists).cloned().collect();
+    s.revoked = trust::revoked(&v.path, &lists, when);
+    m.integrity(parts)
+}
 
-    let digest = hash(&who.digest_alg.oid, parts)?;
-    let signed = match &who.signed_attrs {
-        None => digest,
-        Some(attrs) => {
-            let value = |o| attrs.iter().find(|a| a.oid == o).and_then(|a| a.values.iter().next());
-            let claimed: OctetString = value(MESSAGE_DIGEST)?.decode_as().ok()?;
-            if claimed.as_bytes() != digest {
-                return Some(Integrity::Broken);
-            }
-            hash(&who.digest_alg.oid, &[&attrs.to_der().ok()?])?
+/// One element of DER data: its tag, its content and what follows.
+fn element(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (tag, head) = (*b.first()?, *b.get(1)? as usize);
+    let (n, at) = if head < 0x80 {
+        (head, 2)
+    } else {
+        let k = head & 0x7F;
+        if !(1..=4).contains(&k) {
+            return None;
         }
+        (b.get(2..2 + k)?.iter().fold(0usize, |a, b| a << 8 | *b as usize), 2 + k)
     };
-    let key = cert.subject_public_key_info();
-    let spki = key.to_der().ok()?;
-    let sig = who.signature.as_bytes();
-    let ok = match key.algorithm.oid {
-        RSA | RSA_PSS => {
-            let k = rsa::PublicKey::from_public_key_der(&spki).ok()?;
-            let pss = who.signature_algorithm.oid == RSA_PSS;
-            match (who.digest_alg.oid, pss) {
-                (SHA1, false) => k.verify(rsa::Pkcs1v15Sign::new::<sha1::Sha1>(), &signed, sig),
-                (SHA256, false) => k.verify(rsa::Pkcs1v15Sign::new::<Sha256>(), &signed, sig),
-                (SHA384, false) => k.verify(rsa::Pkcs1v15Sign::new::<Sha384>(), &signed, sig),
-                (SHA512, false) => k.verify(rsa::Pkcs1v15Sign::new::<Sha512>(), &signed, sig),
-                (SHA256, true) => k.verify(rsa::Pss::<Sha256>::new(), &signed, sig),
-                (SHA384, true) => k.verify(rsa::Pss::<Sha384>::new(), &signed, sig),
-                (SHA512, true) => k.verify(rsa::Pss::<Sha512>::new(), &signed, sig),
-                _ => return None,
-            }
-            .is_ok()
-        }
-        EC => match key
-            .algorithm
-            .parameters
-            .as_ref()?
-            .decode_as::<ObjectIdentifier>()
-            .ok()?
-        {
-            P256 => p256::ecdsa::VerifyingKey::from_public_key_der(&spki)
-                .ok()?
-                .verify_prehash(&signed, &p256::ecdsa::Signature::from_der(sig).ok()?)
-                .is_ok(),
-            P384 => p384::ecdsa::VerifyingKey::from_public_key_der(&spki)
-                .ok()?
-                .verify_prehash(&signed, &p384::ecdsa::Signature::from_der(sig).ok()?)
-                .is_ok(),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    Some(if ok { Integrity::Intact } else { Integrity::Broken })
+    let end = at.checked_add(n)?;
+    Some((tag, b.get(at..end)?, b.get(end..)?))
+}
+/// Checks a time stamp that is stored in the document. The time is the authority's, never this computer's.
+fn token(contents: &[u8], over: &[&[u8]], e: &Evidence) -> Option<TimeStamp> {
+    let m = open(contents)?.ok()?;
+    if m.data.encap_content_info.econtent_type != TIME_INFO {
+        return None;
+    }
+    let inner: OctetString = m.data.encap_content_info.econtent.as_ref()?.decode_as().ok()?;
+    let info = inner.as_bytes();
+    let (_, body, _) = element(info)?;
+    let (_, _, rest) = element(body)?; // version
+    let (_, _, rest) = element(rest)?; // policy
+    let (_, imprint, rest) = element(rest)?;
+    let (_, _, rest) = element(rest)?; // serial number
+    let (tag, time, _) = element(rest)?;
+    let (_, alg, value) = element(imprint)?;
+    let (tag2, value, _) = element(value)?;
+    if tag != 0x18 || tag2 != 4 {
+        return None;
+    }
+    let (_, oid_body, _) = element(alg)?;
+    let digest = [SHA1, SHA256, SHA384, SHA512]
+        .into_iter()
+        .find(|o| o.as_bytes() == oid_body)
+        .and_then(|o| hash(&o, over))?;
+    let when = from_pdf_date(std::str::from_utf8(time).ok()?)?;
+    let mut integrity = m.integrity(&[info]).unwrap_or(Integrity::Unsupported);
+    if integrity == Integrity::Intact && digest != value {
+        integrity = Integrity::Broken;
+    }
+    let pool: Vec<Certificate> = m.certs.iter().chain(&e.certs).cloned().collect();
+    Some(TimeStamp {
+        time: readable(when),
+        authority: person(m.cert.tbs_certificate().subject()),
+        integrity,
+        trust: trust::follow(&m.cert, &pool, e.trusted, when, true).trust,
+    })
 }
 
 #[cfg(test)]

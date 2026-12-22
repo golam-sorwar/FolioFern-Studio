@@ -174,6 +174,38 @@ pub enum Command {
     Check {
         handle: String,
     },
+    /// What a file or a result holds besides what its pages show.
+    Hidden {
+        handle: String,
+    },
+    /// Text that may need to be redacted: known kinds, words, and patterns with `#` for a digit.
+    Sensitive {
+        handle: String,
+        kinds: Vec<SensitiveKind>,
+        #[serde(default)]
+        terms: Vec<String>,
+    },
+    /// Places on a page that look made for filling in.
+    SuggestFields {
+        session: String,
+        page: usize,
+    },
+    /// What filling a form from a data file would do. Nothing is made.
+    PreviewData {
+        form: String,
+        data: String,
+        #[serde(default)]
+        map: Vec<ColumnUse>,
+        name_by: Option<String>,
+        sheet: Option<String>,
+    },
+    /// Asks for a certificate file and trusts what it holds. Gives the names in it, or nothing.
+    AddTrusted,
+    /// File names of the certificates that were added.
+    Trusted,
+    RemoveTrusted {
+        name: String,
+    },
     /// Gives up a check that is running or waiting.
     CancelCheck {
         handle: String,

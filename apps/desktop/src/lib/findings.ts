@@ -97,7 +97,7 @@ const known: Record<string, (d: string) => Explained> = {
     action: 'Remove hidden data',
   }),
   attachments: (d) => ({ title: 'Has attached files', text: d, tool: 'sanitise', action: 'Remove hidden data' }),
-  layers: (d) => ({ title: 'Has layers that may be hidden', text: d }),
+  layers: (d) => ({ title: 'Has layers that may be hidden', text: d, tool: 'sanitise', action: 'Look for hidden data' }),
   comments: () => ({
     title: 'Has comments or drawings',
     text: 'They may show names and earlier thoughts.',

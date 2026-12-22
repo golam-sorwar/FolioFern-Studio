@@ -63,7 +63,7 @@ export async function launch({
   page.on('response', async (r) => {
     if (r.status() !== 400) return;
     const said = await r.text().catch(() => '');
-    refused.push(`${JSON.parse(r.request().postData() ?? '{}').do}: ${said.slice(0, 200)}`);
+    refused.push(`${(r.request().postData() ?? '').slice(0, 300)} → ${said.slice(0, 200)}`);
     if (/workerCrashed|\"internal/.test(said)) errors.push(`${r.request().postData()} failed`);
   });
   // Messages leave by themselves, so they are kept for the report of a failed flow.
@@ -72,8 +72,7 @@ export async function launch({
   await page.exposeFunction('noticed', (t) => notices.push(`${((Date.now() - began) / 1000).toFixed(1)} s ${t}`));
   await page.addInitScript(() =>
     new MutationObserver((all) => {
-      for (const m of all)
-        for (const n of m.addedNodes) if (n.classList?.contains('notice')) window.noticed(n.textContent);
+      for (const m of all) for (const n of m.addedNodes) if (n.classList?.contains('notice')) window.noticed(n.textContent);
     }).observe(document, { childList: true, subtree: true }),
   );
   await page.goto(url);

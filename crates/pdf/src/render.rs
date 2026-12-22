@@ -457,18 +457,52 @@ impl PageText {
         out.extend(cur);
         out
     }
-    /// Occurrences as one box per line touched.
-    pub fn find(&self, needle: &str, case: bool, whole: bool) -> Vec<(Vec<Area>, String)> {
-        let fold = |c: char| if case { c } else { c.to_lowercase().next().unwrap_or(c) };
-        // Line ends count as a single space so phrases match across lines.
+    /// Letters in reading order with their positions in `chars`. Line ends count as a single space, so phrases
+    /// match across lines.
+    pub fn flow(&self) -> Vec<(char, usize)> {
         let mut hay: Vec<(char, usize)> = Vec::new();
         for (i, (c, _)) in self.chars.iter().enumerate() {
             let c = if c.is_whitespace() { ' ' } else { *c };
             if c == '\0' || c == '\u{FFFE}' || c == ' ' && hay.last().is_some_and(|h| h.0 == ' ') {
                 continue;
             }
-            hay.push((fold(c), i));
+            hay.push((c, i));
         }
+        hay
+    }
+    /// One box for each line that part of the flow touches, and the words around it.
+    pub fn place(&self, hay: &[(char, usize)], r: std::ops::Range<usize>) -> (Vec<Area>, String) {
+        let mut areas: Vec<Area> = vec![];
+        for (c, k) in &hay[r.clone()] {
+            if *c == ' ' {
+                continue;
+            }
+            let a = self.chars[*k].1;
+            match areas.last_mut() {
+                // Text from right to left continues on the other side.
+                Some(l) if (l.y - a.y).abs() < l.h * 0.6 && (a.x >= l.x - 1.0 || (l.x - a.right()).abs() < l.h) => {
+                    *l = union(l, &a)
+                }
+                _ => areas.push(a),
+            }
+        }
+        let ctx: String = hay[r.start.saturating_sub(24)..(r.end + 24).min(hay.len())]
+            .iter()
+            .map(|h| {
+                let c = self.chars[h.1].0;
+                if c.is_whitespace() {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
+        (areas, ctx.trim().to_owned())
+    }
+    /// Occurrences as one box per line touched.
+    pub fn find(&self, needle: &str, case: bool, whole: bool) -> Vec<(Vec<Area>, String)> {
+        let fold = |c: char| if case { c } else { c.to_lowercase().next().unwrap_or(c) };
+        let hay: Vec<(char, usize)> = self.flow().into_iter().map(|(c, i)| (fold(c), i)).collect();
         let n: Vec<char> = needle
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -485,34 +519,7 @@ impl PageText {
             let hit = hay[i..i + n.len()].iter().zip(&n).all(|(a, b)| a.0 == *b);
             let edge = |k: Option<&(char, usize)>| k.is_none_or(|c| !c.0.is_alphanumeric());
             if hit && (!whole || edge(i.checked_sub(1).and_then(|k| hay.get(k))) && edge(hay.get(i + n.len()))) {
-                let mut areas: Vec<Area> = vec![];
-                for (c, k) in &hay[i..i + n.len()] {
-                    if *c == ' ' {
-                        continue;
-                    }
-                    let a = self.chars[*k].1;
-                    match areas.last_mut() {
-                        // Text from right to left continues on the other side.
-                        Some(l)
-                            if (l.y - a.y).abs() < l.h * 0.6 && (a.x >= l.x - 1.0 || (l.x - a.right()).abs() < l.h) =>
-                        {
-                            *l = union(l, &a)
-                        }
-                        _ => areas.push(a),
-                    }
-                }
-                let ctx: String = hay[i.saturating_sub(24)..(i + n.len() + 24).min(hay.len())]
-                    .iter()
-                    .map(|h| {
-                        let c = self.chars[h.1].0;
-                        if c.is_whitespace() {
-                            ' '
-                        } else {
-                            c
-                        }
-                    })
-                    .collect();
-                out.push((areas, ctx.trim().to_owned()));
+                out.push(self.place(&hay, i..i + n.len()));
                 i += n.len();
             } else {
                 i += 1;

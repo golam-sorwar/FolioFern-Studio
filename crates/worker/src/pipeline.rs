@@ -1,11 +1,11 @@
 //! Runs a list of operations over real files. Used unchanged by the editor, quick tools, batch and command line.
-use ff_convert::{formdata, layout, markup, ocr, office, ooxml, scene, slides, tables, text, word, xfdf};
+use ff_convert::{formdata, layout, markup, merge, ocr, office, ooxml, scene, slides, tables, text, word, xfdf};
 use ff_core::protocol::{Input, Produced, Work};
 use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
 use ff_pdf::{
-    annot, archive, compare, compress, draw, edit, facts, forms, images, impose, inspect, object, outline, pages,
-    protect, redact, reflow, sign, split, Doc, Pdfium,
+    annot, archive, clean, compare, compress, draw, edit, facts, fields, forms, images, impose, inspect, object,
+    outline, pages, protect, redact, reflow, sign, split, Doc, Pdfium,
 };
 use std::path::Path;
 
@@ -21,6 +21,10 @@ pub struct Context<'a> {
     pub notes: Vec<Warning>,
     /// The request is a single step, so it may work on the file exactly as supplied.
     pub only: bool,
+    /// Terms that no finished PDF may hold, because an earlier step removed them.
+    pub forbidden: Vec<String>,
+    /// What the last step promises to have removed.
+    pub cleaned: Vec<CleanPart>,
 }
 
 pub fn read(i: &Input) -> Result<Vec<u8>> {
@@ -36,11 +40,8 @@ pub fn read(i: &Input) -> Result<Vec<u8>> {
     }
     Ok(std::fs::read(&i.path)?)
 }
-fn password(i: &Input) -> Option<&str> {
-    (!i.password.0.is_empty()).then_some(i.password.0.as_str())
-}
 pub fn open_pdf(i: &Input) -> Result<Doc> {
-    Doc::open(&read(i)?, password(i))
+    Doc::open(&read(i)?, i.key())
 }
 pub fn is_pdf(b: &[u8]) -> bool {
     b[..b.len().min(1024)].windows(5).any(|w| w == b"%PDF-")
@@ -96,7 +97,7 @@ impl Context<'_> {
         bytes: &[u8],
         count: usize,
         pw: Option<&str>,
-        warnings: Vec<Warning>,
+        mut warnings: Vec<Warning>,
     ) -> Result<()> {
         self.say("verifying", 0, None);
         let v = Pdfium::get()?
@@ -104,6 +105,19 @@ impl Context<'_> {
             .map_err(|_| FfError::verify("the new document could not be reopened"))?;
         if v.pages != count {
             return Err(FfError::verify("the page count changed unexpectedly"));
+        }
+        if !self.forbidden.is_empty() && redact::contains(&Doc::open(bytes, pw)?, bytes, &self.forbidden) {
+            return Err(FfError::verify("a redacted term was found in the saved file"));
+        }
+        if !self.cleaned.is_empty() {
+            let left = clean::find(bytes, pw)?;
+            if let Some(f) = left.iter().find(|f| f.removable && self.cleaned.contains(&f.part)) {
+                return Err(FfError::verify(format!("something was not removed: {}", f.part.name())));
+            }
+            if !left.is_empty() {
+                let l: Vec<_> = left.iter().map(|f| f.part.name()).collect();
+                warnings.push(Warning::new("still-inside", l.join(", ")));
+            }
         }
         self.emit(
             part,
@@ -202,6 +216,19 @@ fn once(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Resu
         made: vec![],
         notes: vec![],
         only: work.steps.len() == 1,
+        forbidden: work
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Operation::Redact { must_not_contain, .. } => Some(must_not_contain.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect(),
+        cleaned: match work.steps.last() {
+            Some(Operation::Sanitise { parts }) => parts.clone().unwrap_or_else(|| clean::USUAL.to_vec()),
+            _ => vec![],
+        },
     };
     let builds = matches!(
         work.steps.first(),
@@ -216,7 +243,7 @@ fn once(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Resu
         let repair = matches!(work.steps.first(), Some(Operation::RepairPdf { .. }));
         if is_pdf(&b) || repair {
             Value::Pdf(Box::new(if repair {
-                let (d, direct) = mend(&b, password(i))?;
+                let (d, direct) = mend(&b, i.key())?;
                 if matches!(work.steps.first(), Some(Operation::RepairPdf { report: true })) {
                     let list = facts::recovery(&b, direct, &d);
                     let s = format!("# Recovery report\n\n- {}\n", list.join("\n- "));
@@ -224,7 +251,7 @@ fn once(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> Resu
                 }
                 d
             } else {
-                Doc::open(&b, password(i))?
+                Doc::open(&b, i.key())?
             }))
         } else if decode::sniff(&b).is_some() {
             // Vector pictures are drawn at the size that will be needed.
@@ -527,7 +554,7 @@ fn append(into: &mut Doc, i: &Input, paper: &Paper) -> Result<(Vec<lopdf::Object
         into.warnings.retain(|w| w.code != "first-page-only");
         return Ok((ids, vec![]));
     }
-    let mut d = Doc::open(&b, password(i))?;
+    let mut d = Doc::open(&b, i.key())?;
     if !d.may_edit {
         return Err(FfError::PermissionDenied);
     }
@@ -861,6 +888,8 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             location,
             page,
             area,
+            field,
+            certify,
         } => {
             // Working from the supplied bytes keeps earlier signatures valid.
             let b = if c.only && !d.was_encrypted {
@@ -876,7 +905,7 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             let count = d.page_ids().len();
             let who = sign::Identity::open(&read(c.input(*certificate)?)?, &pw.0)?;
             let place = area.map(|a| (page.unwrap_or(0), a));
-            let out = sign::sign(
+            let out = sign::sign_with(
                 &b,
                 &who,
                 &sign::Note {
@@ -884,6 +913,10 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
                     location,
                     place,
                     when: std::time::SystemTime::now(),
+                },
+                &sign::Extra {
+                    field: field.as_deref(),
+                    certify: *certify,
                 },
             )?;
             c.emit_pdf("", &out, count, None, d.warnings.clone())?;
@@ -968,7 +1001,13 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             input,
             name_by,
             flatten,
-        } => fill_copies(c, *d, *input, name_by.as_deref(), *flatten)?,
+            map,
+            sheet,
+        } => {
+            let t = formdata::table(&read(c.input(*input)?)?, sheet.as_deref())?;
+            let p = merge::plan(t, &forms::fields(&d), map, name_by.as_deref())?;
+            fill_copies(c, *d, p, *flatten)?;
+        }
         PdfToText {}
         | PdfToMarkdown { .. }
         | PdfToHtml { .. }
@@ -1059,72 +1098,88 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
 }
 
 /// One finished form per record. Any record that does not fit stops the job, naming its row.
-fn fill_copies(c: &mut Context, mut d: Doc, input: usize, name_by: Option<&str>, flat: bool) -> Result<()> {
-    let records = formdata::read(&read(c.input(input)?)?)?;
-    let known: std::collections::HashSet<String> = forms::fields(&d).into_iter().map(|f| f.name).collect();
-    if known.is_empty() {
-        return Err(FfError::invalid("this document has no form fields"));
-    }
-    let given: std::collections::BTreeSet<&str> = records.iter().flatten().map(|v| v.name.as_str()).collect();
-    let extra: Vec<&str> = given.iter().filter(|n| !known.contains(**n)).copied().collect();
-    if extra.len() == given.len() {
+fn fill_copies(c: &mut Context, mut d: Doc, p: merge::Plan, flat: bool) -> Result<()> {
+    let merge::Plan { copies, preview: p } = p;
+    if p.columns.iter().all(|c| c.field.is_none()) {
         return Err(FfError::invalid(
             "no heading in the data file matches a field name; save the form’s data as CSV to get the right headings",
         ));
     }
-    if let Some(n) = name_by.filter(|n| !given.contains(n)) {
-        return Err(FfError::invalid(format!("the data file has no column “{n}”")));
-    }
-    if !extra.is_empty() {
-        c.notes.push(Warning::new("columns-unused", extra.join(", ")));
+    let extra: Vec<&str> = p
+        .columns
+        .iter()
+        .filter(|c| c.field.is_none())
+        .map(|c| c.name.as_str())
+        .collect();
+    let rows = |v: &[usize]| {
+        let mut s: Vec<String> = v.iter().take(20).map(usize::to_string).collect();
+        if v.len() > 20 {
+            s.push(format!("{} more", v.len() - 20));
+        }
+        s.join(", ")
+    };
+    for (code, detail) in [
+        ("columns-unused", extra.join(", ")),
+        ("rows-same-name", rows(&p.same_name)),
+        ("rows-without-name", rows(&p.no_name)),
+        ("rows-repeated", rows(&p.same_row)),
+        ("rows-incomplete", rows(&p.missing)),
+    ] {
+        if !detail.is_empty() {
+            c.notes.push(Warning::new(code, detail));
+        }
     }
     inspect::strip_signatures(&mut d)?;
     if d.was_encrypted {
         unprotect(&mut d);
     }
+    // Every row is tried first, so a bad one near the end doesn't cost the time for all before it.
+    let total = copies.len();
+    let tried = forms::try_out(&d, copies.iter().map(|r| r.values.as_slice()));
+    if let Some((n, why)) = tried.into_iter().enumerate().find_map(|(n, w)| Some((n, w?))) {
+        return Err(FfError::invalid(if total > 1 {
+            format!("record {}: {why}", n + 1)
+        } else {
+            why
+        }));
+    }
     let notes = d.warnings.clone();
     let count = d.page_ids().len();
     let base = d.save()?;
     drop(d);
-    let (total, wide) = (records.len(), records.len().to_string().len().max(3));
-    let mut used = std::collections::HashSet::new();
-    for (n, r) in records.into_iter().enumerate() {
+    for (n, r) in copies.into_iter().enumerate() {
         c.say("filling", n, Some(total));
-        let name = name_by
-            .and_then(|k| r.iter().find(|v| v.name == k))
-            .map(|v| v.value.trim().to_owned())
-            .filter(|v| !v.is_empty());
         let mut d = Doc::open(&base, None)?;
-        // Empty cells leave a field as it is.
-        let values: Vec<_> = r
-            .into_iter()
-            .filter(|v| known.contains(&v.name) && !v.value.is_empty())
-            .collect();
-        let at = |e: FfError| match e {
-            FfError::InvalidRequest { detail } if total > 1 => FfError::invalid(format!("record {}: {detail}", n + 1)),
-            e => e,
-        };
-        forms::fill(&mut d, &values).map_err(at)?;
+        forms::fill(&mut d, &r.values)?;
         if flat {
             annot::flatten(&mut d, false, true)?;
-        }
-        let mut part = name.unwrap_or_else(|| {
-            if total == 1 {
-                String::new()
-            } else {
-                format!("{:0wide$}", n + 1)
-            }
-        });
-        if !used.insert(part.to_lowercase()) {
-            part = format!("{part} {:0wide$}", n + 1);
-            used.insert(part.to_lowercase());
         }
         let mut w = notes.clone();
         w.append(&mut d.warnings);
         let b = d.save()?;
-        c.emit_pdf(&part, &b, count, None, w)?;
+        c.emit_pdf(&r.part, &b, count, None, w)?;
     }
     Ok(())
+}
+/// What filling a form from a data file would do.
+pub fn preview_data(
+    form: &Input,
+    data: &Input,
+    map: &[ColumnUse],
+    name_by: Option<&str>,
+    sheet: Option<&str>,
+) -> Result<DataPreview> {
+    let d = open_pdf(form)?;
+    let t = formdata::table(&read(data)?, sheet)?;
+    let mut p = merge::plan(t, &forms::fields(&d), map, name_by)?;
+    let tried = forms::try_out(&d, p.copies.iter().map(|r| r.values.as_slice()));
+    p.preview.refused = tried
+        .into_iter()
+        .enumerate()
+        .filter_map(|(n, w)| Some((n + 1, w?)))
+        .take(200)
+        .collect();
+    Ok(p.preview)
 }
 
 fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
@@ -1855,22 +1910,56 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
             required,
             tooltip,
         } => forms::add_field(&mut d, *page, area, *kind, name, options, *required, tooltip)?,
+        AddFields { fields: list } => fields::add_all(&mut d, list)?,
+        ChangeField {
+            name,
+            rename,
+            tooltip,
+            required,
+            read_only,
+            rule,
+        } => fields::change(
+            &mut d,
+            name,
+            &fields::Change {
+                rename: rename.as_deref(),
+                tooltip: tooltip.as_deref(),
+                required: *required,
+                read_only: *read_only,
+                rule: rule.as_ref(),
+            },
+        )?,
+        DeleteField { name } => fields::delete(&mut d, name)?,
+        OrderFields { names } => fields::arrange(&mut d, names)?,
         Redact {
             marks,
             dpi,
             colour,
             must_not_contain,
+            repeat,
+            whole_pages,
+            searchable,
         } => {
             let w = std::mem::take(&mut d.warnings);
-            let (b, _) = redact::redact(&d.save()?, marks, *dpi, colour, must_not_contain)?;
+            let b = d.save()?;
+            let marks = redact::marks(&b, marks, repeat, whole_pages)?;
+            let (b, _) = redact::redact(&b, &marks, *dpi, colour, must_not_contain)?;
             d = Doc::open(&b, None)?;
             d.warnings = w;
-            d.warn(
-                "text-became-pixels",
-                "the redacted copy is made of page pictures; run text recognition to search it",
-            );
+            if searchable.is_empty() {
+                d.warn(
+                    "text-became-pixels",
+                    "the redacted copy is made of page pictures; run text recognition to search it",
+                );
+            } else {
+                recognise_cleaned(c, &mut d, &b, &marks, searchable)?;
+                redact::verify_words(&d.copy().save()?, &marks, must_not_contain)?;
+            }
         }
-        Sanitise {} => redact::sanitise(&mut d)?,
+        Sanitise { parts } => match parts {
+            None => redact::sanitise(&mut d)?,
+            Some(p) => clean::clean(&mut d, p)?,
+        },
         Ocr {
             languages,
             mode,
@@ -1892,6 +1981,23 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
         }
     }
     Ok(d)
+}
+
+/// Reads the words of a redacted copy from its cleaned pictures. Nothing of the original takes part.
+fn recognise_cleaned(c: &Context, d: &mut Doc, b: &[u8], marks: &[RedactMark], languages: &[String]) -> Result<()> {
+    let o = ocr::Options::new(languages, OcrProfile::default(), false);
+    let view = Pdfium::get()?.open(b.to_vec(), None)?;
+    let mut read = vec![];
+    for i in 0..view.pages {
+        c.say("recognising", i, Some(view.pages));
+        let dpi = ocr::dpi(view.size(i)?);
+        let mut p = ocr::read(&image::DynamicImage::ImageRgba8(view.render(i, dpi)?), &o, None, dpi)?;
+        p.page = i;
+        p.words.retain(|w| redact::may_keep(&w.text, &w.area, i, marks));
+        read.push(p);
+    }
+    ocr::searchable(d, b, &o, OcrMode::Missing, &[], &read, &|_, _| {})?;
+    Ok(())
 }
 
 /// Runs a find and replace and reports on every match. Also used to try one out.

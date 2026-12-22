@@ -1,5 +1,7 @@
 //! Values exchanged between the interface, the broker and the workers.
-use crate::{recipe::Conflict, Area, FfError, FieldKind, ImageFormat, Kind, MetadataPolicy, Operation, OutlineItem};
+use crate::{
+    recipe::Conflict, Area, FfError, FieldKind, FieldRule, ImageFormat, Kind, MetadataPolicy, Operation, OutlineItem,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -246,6 +248,10 @@ pub struct FormField {
     pub area: Area,
     pub required: bool,
     pub read_only: bool,
+    /// What it works out or accepts, as far as it is known.
+    pub rule: Option<FieldRule>,
+    /// It holds a script that was not understood. It is never run.
+    pub script: bool,
 }
 
 /// What a page is made of, which decides what can be done with its words.
@@ -590,6 +596,136 @@ pub struct SignatureInfo {
     pub integrity: Integrity,
     /// Content was added to the file after this signature.
     pub later_changes: bool,
+    /// Which saved version of the file it covers, counted from 1, and how many there are.
+    pub version: usize,
+    pub versions: usize,
+    /// Bytes under this signature.
+    pub covered: u64,
+    /// What was added afterwards. None when that could not be worked out.
+    pub additions: Option<Vec<Addition>>,
+    /// The author certified the document: 1 allows no change, 2 filling in and signing, 3 comments too.
+    pub certified: Option<u8>,
+    /// Whether later changes stay within that. None without a certification or when it is not known.
+    pub allowed: Option<bool>,
+    pub trust: ChainTrust,
+    /// Names from the signer up to the last certificate that was found.
+    pub chain: Vec<String>,
+    pub revoked: Revocation,
+    pub stamp: Option<TimeStamp>,
+    /// The whole signature is a time stamp for the document, not a person's.
+    pub is_stamp: bool,
+}
+
+/// Something added to a document after it was signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum Addition {
+    /// Certificates and revocation lists that help to check signatures.
+    Evidence,
+    TimeStamp,
+    Signature,
+    Answers,
+    Comments,
+    /// Pages, text, scripts or anything else.
+    Content,
+}
+/// Whether a certificate leads to one that the person chose to trust on this computer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ChainTrust {
+    /// Certificates between the signer and a trusted one are missing, or nothing was chosen to be trusted.
+    #[default]
+    Unknown,
+    Trusted,
+    /// The chain is complete and ends at a certificate nobody chose to trust.
+    NotTrusted,
+    /// A certificate in the chain is not valid for this: expired, badly signed or not allowed to issue others.
+    Invalid,
+}
+/// What lists stored inside the document say. Nothing is ever fetched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum Revocation {
+    #[default]
+    Unknown,
+    NotListed,
+    /// A list was found, but it doesn't cover the time that matters.
+    Outdated,
+    Revoked,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TimeStamp {
+    /// Stated by the time stamp, not by this computer.
+    pub time: String,
+    pub authority: String,
+    pub integrity: Integrity,
+    pub trust: ChainTrust,
+}
+
+/// Something in a file that its pages don't show, or don't show clearly.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HiddenItem {
+    pub part: crate::CleanPart,
+    pub count: usize,
+    /// A few names or kinds, for recognising it.
+    pub examples: Vec<String>,
+    pub pages: Vec<usize>,
+    /// Cleaning can remove it. Otherwise it needs another tool.
+    pub removable: bool,
+}
+
+/// Text that may need to be removed, for review.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SensitiveHit {
+    pub kind: crate::SensitiveKind,
+    pub text: String,
+    pub page: usize,
+    pub areas: Vec<Area>,
+    pub context: String,
+}
+
+/// A column of a data file and where its values go.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DataColumn {
+    pub name: String,
+    pub field: Option<String>,
+    pub empty: usize,
+    pub sample: String,
+}
+/// What filling a form from a data file would do, before anything is made.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DataPreview {
+    pub rows: usize,
+    pub columns: Vec<DataColumn>,
+    /// Fields that can be filled.
+    pub fields: Vec<String>,
+    /// Fields that no column fills.
+    pub unfilled: Vec<String>,
+    pub sheets: Vec<String>,
+    pub sheet: Option<String>,
+    /// Names of the first copies.
+    pub names: Vec<String>,
+    /// Rows, counted from 1, whose name repeats an earlier one or lacks a value.
+    pub same_name: Vec<usize>,
+    pub no_name: Vec<usize>,
+    /// Rows that repeat an earlier row completely.
+    pub same_row: Vec<usize>,
+    /// Rows without a value for a required field.
+    pub missing: Vec<usize>,
+    /// Rows with a value its field refuses, and why.
+    pub refused: Vec<(usize, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

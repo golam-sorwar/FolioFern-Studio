@@ -1,4 +1,4 @@
-//! Form values to and from JSON, XFDF and CSV.
+//! Form values to and from JSON, XFDF and CSV, and from XLSX.
 use ff_core::{FfError, FieldValue, FormDataFormat, Result};
 
 const LIMIT: usize = 64 << 20;
@@ -72,6 +72,34 @@ fn rows(s: &str, sep: char) -> Result<Vec<Vec<String>>> {
     Ok(out)
 }
 
+/// The rows of a data file, one for each form copy.
+#[derive(Default)]
+pub struct Table {
+    pub records: Vec<Vec<FieldValue>>,
+    /// Sheets of a workbook, and the one that was read.
+    pub sheets: Vec<String>,
+    pub sheet: Option<String>,
+}
+pub fn table(b: &[u8], sheet: Option<&str>) -> Result<Table> {
+    if !b.starts_with(b"PK\x03\x04") {
+        return Ok(Table {
+            records: read(b)?,
+            ..Default::default()
+        });
+    }
+    if b.len() > LIMIT {
+        return Err(FfError::invalid(
+            "the data file is larger than 64 MB; split it into smaller ones",
+        ));
+    }
+    let s = crate::sheet::read(b, sheet.filter(|s| !s.is_empty()))?;
+    Ok(Table {
+        records: records(s.rows)?,
+        sheets: s.names,
+        sheet: Some(s.name),
+    })
+}
+
 /// Reads one record per form copy. JSON may hold one object or a list; CSV has a heading row.
 pub fn read(b: &[u8]) -> Result<Vec<Vec<FieldValue>>> {
     if b.len() > LIMIT {
@@ -139,7 +167,19 @@ pub fn read(b: &[u8]) -> Result<Vec<Vec<FieldValue>>> {
         .into_iter()
         .max_by_key(|c| (count(*c), *c == ','))
         .unwrap_or(',');
-    let mut all = rows(s, sep)?.into_iter();
+    let mut out = records(rows(s, sep)?)?;
+    // The mark that keeps spreadsheets from running a cell is not part of its value.
+    for v in out.iter_mut().flatten() {
+        if v.value.starts_with('\'') && v.value[1..].starts_with(['=', '@', '+', '-', '\t', '\r']) {
+            v.value.remove(0);
+        }
+    }
+    Ok(out)
+}
+
+/// The first row holds the headings.
+fn records(all: Vec<Vec<String>>) -> Result<Vec<Vec<FieldValue>>> {
+    let mut all = all.into_iter();
     let names: Vec<String> = all
         .next()
         .ok_or_else(|| FfError::invalid("the data file is empty"))?
@@ -158,11 +198,7 @@ pub fn read(b: &[u8]) -> Result<Vec<Vec<FieldValue>>> {
                 .filter(|(n, _)| !n.is_empty())
                 .map(|(name, value)| FieldValue {
                     name: name.clone(),
-                    // The mark that keeps spreadsheets from running a cell is not part of its value.
-                    value: value
-                        .strip_prefix('\'')
-                        .filter(|v| v.starts_with(['=', '@', '+', '-', '\t', '\r']))
-                        .map_or(value.clone(), str::to_owned),
+                    value,
                 })
                 .collect()
         })
@@ -200,6 +236,37 @@ mod tests {
             assert_eq!(back, want, "{f:?}: {s}");
         }
         assert!(write(&v, FormDataFormat::Csv).unwrap().0.contains("'=1+1"));
+    }
+    #[test]
+    fn a_workbook_reads_like_the_same_table_as_text() {
+        let sheet = |name: &str, rows: &[&[&str]]| {
+            let cells = rows.iter().enumerate().flat_map(|(r, line)| {
+                line.iter().enumerate().map(move |(c, text)| ff_core::TableCell {
+                    row: r,
+                    column: c,
+                    down: 1,
+                    across: 1,
+                    text: (*text).to_owned(),
+                    ..Default::default()
+                })
+            });
+            ff_core::FoundTable {
+                name: name.into(),
+                rows: rows.len(),
+                columns: rows[0].len(),
+                cells: cells.collect(),
+                ..Default::default()
+            }
+        };
+        let people = sheet("People", &[&["name", "code"], &["Ana Ñandú", "007"]]);
+        let more = sheet("More", &[&["name"], &["Bo"], &["Cy"]]);
+        let b = crate::ooxml::xlsx(&[people, more], false).unwrap();
+        let t = table(&b, None).unwrap();
+        assert_eq!((t.sheets.len(), t.sheet.as_deref()), (2, Some("People")));
+        let v: Vec<_> = t.records[0].iter().map(|v| v.value.as_str()).collect();
+        assert_eq!(v, ["Ana Ñandú", "007"]);
+        assert_eq!(table(&b, Some("More")).unwrap().records.len(), 2);
+        assert!(table(&b, Some("None")).is_err() && table(&b[..b.len() / 2], None).is_err());
     }
     #[test]
     fn spreadsheets_in_the_wild() {

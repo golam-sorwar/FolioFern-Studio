@@ -199,13 +199,20 @@ impl Broker {
         self.viewer.release();
         self.thumbs.release();
     }
+    /// Certificates the person chose to trust. They only count on this computer and for checking signatures.
+    fn certificates(&self) -> PathBuf {
+        self.places.config.join("trusted")
+    }
     fn add_font(&self) -> Result<Option<Vec<String>>> {
-        let Some(from) = self
-            .shell
-            .pick_files(false, &["ttf", "otf", "ttc", "otc"])
-            .into_iter()
-            .next()
-        else {
+        let r = self.add_file(&["ttf", "otf", "ttc", "otc"], &self.fonts(), |input| Ask::FontFile {
+            input,
+        });
+        self.reload_fonts();
+        r
+    }
+    /// Asks for a file, has a worker check it, and keeps a copy in a folder of the settings.
+    fn add_file(&self, kinds: &[&str], to: &Path, ask: impl FnOnce(Input) -> Ask) -> Result<Option<Vec<String>>> {
+        let Some(from) = self.shell.pick_files(false, kinds).into_iter().next() else {
             return Ok(None);
         };
         let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -218,13 +225,12 @@ impl Broker {
                 name: name.clone(),
                 password: Secret::default(),
             };
-            let Answer::Names(names) = self.thumbs.ask(None, Ask::FontFile { input })?.0 else {
+            let Answer::Names(names) = self.thumbs.ask(None, ask(input))?.0 else {
                 return Err(FfError::WorkerCrashed);
             };
-            fs::create_dir_all(self.fonts())?;
-            let part = self.fonts().join(format!(".{}", id()));
-            let end =
-                fs::copy(&staged, &part).and_then(|_| fs::rename(&part, self.fonts().join(ff_export::sanitise(&name))));
+            fs::create_dir_all(to)?;
+            let part = to.join(format!(".{}", id()));
+            let end = fs::copy(&staged, &part).and_then(|_| fs::rename(&part, to.join(ff_export::sanitise(&name))));
             if end.is_err() {
                 let _ = fs::remove_file(&part);
             }
@@ -232,11 +238,13 @@ impl Broker {
             Ok(Some(names))
         })();
         let _ = fs::remove_file(&staged);
-        self.reload_fonts();
         r
     }
     fn added_fonts(&self) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(self.fonts())
+        Self::files_in(&self.fonts())
+    }
+    fn files_in(folder: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(folder)
             .into_iter()
             .flatten()
             .flatten()
@@ -789,7 +797,10 @@ impl Broker {
                     c.0 = h.clone();
                     !c.1.remove(&h)
                 },
-                Ask::Check { input },
+                Ask::Check {
+                    input,
+                    trusted: Some(self.certificates()),
+                },
             );
             let mut c = checking();
             if c.0 == h {
@@ -1387,6 +1398,74 @@ impl Broker {
                 fs::remove_file(self.fonts().join(&name))?;
                 self.reload_fonts();
                 done()
+            }
+            Command::AddTrusted => to_json(self.add_file(
+                &["cer", "crt", "der", "pem"],
+                &self.certificates(),
+                |input| Ask::Certificate { input },
+            )?),
+            Command::Trusted => to_json(Self::files_in(&self.certificates())),
+            Command::RemoveTrusted { name } => {
+                if !Self::files_in(&self.certificates()).contains(&name) {
+                    return Err(missing("certificate"));
+                }
+                fs::remove_file(self.certificates().join(&name))?;
+                done()
+            }
+            Command::Hidden { handle } => {
+                let ask = |input| self.thumbs.ask(None, Ask::Hidden { input });
+                let r = match self.queue.output(&handle) {
+                    Some(o) => ask(Input {
+                        path: o.path,
+                        name: o.name,
+                        password: Secret::default(),
+                    })?,
+                    None => self.briefly(handle, ask)?,
+                };
+                match r.0 {
+                    Answer::Hidden(h) => to_json(h),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::Sensitive { handle, kinds, terms } => {
+                let r = self.briefly(handle, |input| {
+                    self.thumbs.ask(None, Ask::Sensitive { input, kinds, terms })
+                })?;
+                match r.0 {
+                    Answer::Sensitive(h) => to_json(h),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::SuggestFields { session, page } => {
+                let d = self.doc(&session)?;
+                match self.viewer.ask(Some(&d), Ask::SuggestFields { id: session, page })?.0 {
+                    Answer::Suggested(f) => to_json(f),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::PreviewData {
+                form,
+                data,
+                map,
+                name_by,
+                sheet,
+            } => {
+                let r = self.briefly(form, |form| {
+                    self.briefly(data, |data| {
+                        let ask = Ask::PreviewData {
+                            form,
+                            data,
+                            map,
+                            name_by,
+                            sheet,
+                        };
+                        self.thumbs.ask(None, ask)
+                    })
+                })?;
+                match r.0 {
+                    Answer::Data(d) => to_json(d),
+                    _ => Err(FfError::WorkerCrashed),
+                }
             }
             Command::Details { session, what } => match self
                 .viewer
