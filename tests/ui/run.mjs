@@ -607,7 +607,7 @@ const flows = {
     await answer(join(out, 'scans.pdf'));
     await page.getByRole('button', { name: 'Home', exact: true }).click();
     await page.getByRole('button', { name: 'Open files' }).click();
-    await view().getByText('Page 1 of 4').waitFor({ timeout: 30000 });
+    await view().getByText('of 4', { exact: true }).waitFor({ timeout: 30000 });
     await view().getByRole('button', { name: 'Two pages' }).click();
     await page.waitForTimeout(500);
     await shot('facing');
@@ -1258,7 +1258,13 @@ const flows = {
     await panel.getByRole('button', { name: 'Note', exact: true }).click();
     await jump.fill('1');
     await jump.press('Enter');
-    const sheet = await page.locator('.pages .layer').first().boundingBox();
+    // The click counts only once the view stands still at the first page.
+    let sheet = null;
+    await until(async () => {
+      const last = sheet?.y;
+      sheet = await page.locator('.pages .layer').first().boundingBox();
+      return sheet?.y > 0 && sheet.y === last;
+    }, 'page 1 stands still');
     await page.mouse.click(sheet.x + 300, sheet.y + 120);
     await panel.getByRole('textbox', { name: 'Comment, optional' }).fill('Check this number');
     await panel.getByRole('button', { name: 'Add', exact: true }).click();
