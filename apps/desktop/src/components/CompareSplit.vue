@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Original and result on the same spot with a draggable divider; zoom and scroll are shared. */
-import { computed, ref, useTemplateRef } from 'vue';
+import { ref, useTemplateRef, watchEffect } from 'vue';
 import TileSurface from './TileSurface.vue';
 import ZoomStage from './ZoomStage.vue';
 export interface Side {
@@ -18,13 +18,18 @@ const zoom = ref(1),
   sheet = useTemplateRef<HTMLElement>('sheet'),
   tick = ref(0);
 /** Divider position measured inside the picture, in screen pixels. */
-const cut = computed(() => {
-  void tick.value;
-  void zoom.value;
-  const r = stage.value?.root?.getBoundingClientRect(),
-    s = sheet.value?.getBoundingClientRect();
-  return r && s ? r.left + r.width * split.value - s.left : 0;
-});
+const cut = ref(0);
+watchEffect(
+  () => {
+    void tick.value;
+    void zoom.value;
+    void props.after;
+    const r = stage.value?.root?.getBoundingClientRect(),
+      s = sheet.value?.getBoundingClientRect();
+    cut.value = r && s ? r.left + r.width * split.value - s.left : 0;
+  },
+  { flush: 'post' },
+);
 function drag(e: PointerEvent) {
   const el = e.currentTarget as HTMLElement,
     r = el.parentElement!.getBoundingClientRect();
@@ -77,12 +82,10 @@ defineExpose({ stage });
     </template>
     <template #over>
       <div class="tag left">
-        <strong>{{ before.label }}</strong
-        ><span class="num">{{ before.note }}</span>
+        <strong>{{ before.label }}</strong><span class="num">{{ before.note }}</span>
       </div>
       <div v-if="after" class="tag right">
-        <strong>{{ after.label }}</strong
-        ><span class="num">{{ after.note }}</span>
+        <strong>{{ after.label }}</strong><span class="num">{{ after.note }}</span>
       </div>
       <div
         v-if="after"

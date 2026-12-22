@@ -562,7 +562,20 @@ pub fn replace_image(doc: &mut Doc, page: usize, object: usize, bytes: &[u8], ev
         res.set("XObject", xo);
         ops[i].operands[0] = crate::doc::name(&n);
         Ok(())
-    })
+    })?;
+    release_picture(doc, id, &p.path, old)
+}
+/// Lets go of a picture that this page no longer shows, so it can't be recovered from the saved file.
+fn release_picture(doc: &mut Doc, page: ObjectId, path: &[usize], old: ObjectId) -> Result<()> {
+    crate::pages::trim_resources(doc, page)?;
+    let held = crate::walk::page_xobjects(doc, page).contains(&old);
+    if held && (path.len() > 1 || !walk::walk(doc, page)?.pictures.iter().any(|x| x.id == Some(old))) {
+        doc.warn(
+            "picture-remains",
+            "the old picture is no longer shown but is still stored in the file",
+        );
+    }
+    Ok(())
 }
 pub fn delete_image(doc: &mut Doc, page: usize, object: usize) -> Result<()> {
     let id = doc.page(page)?;
@@ -574,5 +587,9 @@ pub fn delete_image(doc: &mut Doc, page: usize, object: usize) -> Result<()> {
     edit_at(doc, id, &p.path, &mut |ops, i, _| {
         ops.remove(i);
         Ok(())
-    })
+    })?;
+    match p.id {
+        Some(old) => release_picture(doc, id, &p.path, old),
+        None => Ok(()),
+    }
 }

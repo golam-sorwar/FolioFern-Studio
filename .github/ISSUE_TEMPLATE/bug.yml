@@ -1,0 +1,23 @@
+name: Something doesn't work
+description: Report a problem using a made-up example file
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach a real or private document.** Make a small example that shows the same problem, or describe the file.
+        For a security problem, follow SECURITY.md instead of opening an issue.
+  - type: textarea
+    id: steps
+    attributes: { label: Steps, description: What you did, what you expected, and what happened }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version and system, placeholder: 0.1.0 on Windows 11 }
+    validations: { required: true }
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Example files
+      options:
+        - label: Anything I attached is synthetic and contains no personal data.
+          required: true

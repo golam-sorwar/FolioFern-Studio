@@ -52,7 +52,10 @@ const format = computed<ImageFormat>(() => {
   const f = encodable[info.value?.format ?? ''] ?? 'jpeg';
   return f;
 });
-const lossyless = computed(() => v.goal === 'lossless' && format.value === 'avif');
+/** Formats that can hold exactly the same pixels; a JPG can only be repacked as a JPG. */
+const holds = computed(
+  () => !(format.value === 'avif' || (format.value === 'jpeg' && info.value?.format !== 'jpeg' && !!info.value)),
+);
 const goals: { value: Goal; label: string }[] = [
   { value: 'smart', label: 'Quality' },
   { value: 'limit', label: 'Size limit' },
@@ -76,8 +79,8 @@ const steps = computed<Operation[]>(() => [
 const blocked = computed(() =>
   v.goal === 'limit' && !v.limit
     ? 'Enter a size limit.'
-    : lossyless.value
-      ? 'AVIF can’t be saved without loss here. Choose WebP or PNG.'
+    : v.goal === 'lossless' && !holds.value
+      ? `${format.value === 'avif' ? 'AVIF' : 'JPG'} can’t be saved without loss here. Choose WebP or PNG.`
       : '',
 );
 const { output, error, working, saving, touch, save, ready, stop } = useCandidate(() =>
@@ -90,6 +93,7 @@ watch(steps, () => {
     output.value = null;
   } else touch();
 });
+let gone = false;
 async function close(s: Session | null) {
   if (s) {
     forget(s.session);
@@ -110,7 +114,12 @@ watch(
     }
     if (info.value && !encodable[info.value.format] && v.goal === 'lossless') v.goal = 'smart';
     try {
-      before.value = await call('open', { handle: f.handle });
+      const s = await call('open', { handle: f.handle });
+      if (gone || file.value?.handle !== f.handle) {
+        void close(s);
+        return;
+      }
+      before.value = s;
       touch();
     } catch (e) {
       report(e);
@@ -127,7 +136,7 @@ watch(output, async (o) => {
   }
   try {
     const s = await call('open', { handle: (await call('useOutput', { handle: o.handle })).handle });
-    if (output.value !== o) {
+    if (gone || output.value !== o) {
       void close(s);
       return;
     }
@@ -138,6 +147,7 @@ watch(output, async (o) => {
   }
 });
 onUnmounted(() => {
+  gone = true;
   void close(before.value);
   void close(after.value);
 });
@@ -221,8 +231,7 @@ useShortcuts({
         <div v-if="error" class="note bad" role="alert">
           <AppIcon name="warning" :size="18" />
           <div>
-            <strong>{{ explain(error).title }}</strong
-            ><br />{{ explain(error).next }}
+            <strong>{{ explain(error).title }}</strong><br />{{ explain(error).next }}
           </div>
         </div>
         <div v-for="w in output?.facts.warnings ?? []" :key="w.code" class="note">

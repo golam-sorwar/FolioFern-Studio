@@ -52,8 +52,7 @@ onUnmounted(() => {
     <figcaption>
       <span class="clip">{{
         /\.pdf$/i.test(now.name) && (now.facts.pages ?? 1) > 1 ? `First page of ${now.name}` : now.name
-      }}</span
-      ><template v-if="list.length > 1"
+      }}</span><template v-if="list.length > 1"
         ><button type="button" class="icon-btn back" aria-label="Previous file" :disabled="at === 0" @click="at--">
           <AppIcon name="chevron" :size="17" /></button
         ><span class="num">{{ at + 1 }} of {{ list.length }}</span

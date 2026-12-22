@@ -237,6 +237,8 @@ async function findSecret() {
     const hits = await call('search', { session: ed.id, text: secret.value, matchCase: false, wholeWord: false });
     ed.marks.value = [...ed.marks.value, ...hits.flatMap((h) => h.areas.map((area) => ({ page: h.page, area })))];
     found.value = hits.length;
+    if (hits.length && !ed.secrets.value.includes(secret.value.trim()))
+      ed.secrets.value = [...ed.secrets.value, secret.value.trim()];
   } catch (e) {
     report(e);
   } finally {
@@ -244,6 +246,10 @@ async function findSecret() {
   }
 }
 const found = ref(-1);
+function unmark() {
+  ed.marks.value = [];
+  ed.secrets.value = [];
+}
 watch(secret, () => {
   found.value = -1;
 });
@@ -254,10 +260,10 @@ async function redact() {
       marks: ed.marks.value,
       dpi: dpi.value,
       colour: '#000000',
-      mustNotContain: found.value > 0 ? [secret.value.trim()] : [],
+      mustNotContain: ed.secrets.value,
     })
   ) {
-    ed.marks.value = [];
+    unmark();
     secret.value = '';
   }
 }
@@ -276,7 +282,10 @@ async function insertFile() {
     report(e);
   }
 }
-const extract = () => void exportOnce(ed.id, [{ op: 'keep-pages', pages: list.value }], `${stem(ed.tab.file.name)}-pages.pdf`);
+async function extract() {
+  const pages = list.value;
+  if (await ed.settle()) await exportOnce(ed.id, [{ op: 'keep-pages', pages }], `${stem(ed.tab.file.name)}-pages.pdf`);
+}
 const toStart = () => act({ op: 'reorder-pages', order: moved(all.value, ed.chosen.value, 0) }),
   toEnd = () => act({ op: 'reorder-pages', order: moved(all.value, ed.chosen.value, all.value) });
 
@@ -292,18 +301,19 @@ const checks = computed(() => {
   ] as [boolean, string, string][];
 });
 /** Other tools read the document as it is now, unsaved changes included. */
-const openWith = (tool: string) =>
+const openWith = async (tool: string) => {
+  if (!(await ed.settle())) return;
   openTool(tool, [
     { handle: ed.id, revision: '', name: ed.tab.file.name, bytes: ed.tab.session.bytes, info: ed.tab.session.info, error: null },
   ]);
+};
 </script>
 <template>
   <aside class="inspector scroll stack" aria-label="Inspector">
     <div v-if="ed.failure.value" class="note bad" role="alert">
       <AppIcon name="warning" :size="18" />
       <div>
-        <strong>{{ explain(ed.failure.value).title }}</strong
-        ><br />{{ explain(ed.failure.value).next }}
+        <strong>{{ explain(ed.failure.value).title }}</strong><br />{{ explain(ed.failure.value).next }}
       </div>
     </div>
 
@@ -634,7 +644,7 @@ const openWith = (tool: string) =>
       </p>
       <div class="row">
         <strong class="grow">{{ plural(ed.marks.value.length, 'area') }} marked</strong
-        ><button v-if="ed.marks.value.length" type="button" class="link" @click="ed.marks.value = []">Clear</button>
+        ><button v-if="ed.marks.value.length" type="button" class="link" @click="unmark">Clear</button>
       </div>
       <ul v-if="ed.marks.value.length" class="marks scroll">
         <li v-for="(m, i) in ed.marks.value" :key="i">

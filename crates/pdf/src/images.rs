@@ -43,6 +43,12 @@ pub fn embed(doc: &mut Doc, bytes: &[u8]) -> Result<(ObjectId, u32, u32)> {
     for w in p.warnings.clone() {
         doc.warn(&w.code, w.detail);
     }
+    if p.frames.len() > 1 {
+        doc.warn(
+            "first-frame-only",
+            "a PDF can’t play animation, so only the first frame was placed",
+        );
+    }
     let (w, h) = p.size();
     let photo = matches!(p.source_format.as_str(), "jpeg" | "heic" | "avif") && !p.has_alpha();
     let id = add_pixels(doc, p.image(), photo.then_some(90))?;
@@ -126,11 +132,19 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
     if s.dict.has(b"Decode") || matches!(s.dict.get(b"ImageMask"), Ok(Object::Boolean(true))) {
         return Ok(None);
     }
+    // Colour keys name exact sample values, which re-encoding would change.
+    if doc.key(&s.dict, "Mask").is_some_and(|m| m.as_array().is_ok()) {
+        return Ok(None);
+    }
+    let Some((n, palette)) = doc.key(&s.dict, "ColorSpace").and_then(|c| space(doc, c)) else {
+        return Ok(None);
+    };
     let f = filter(doc, s);
     if f == "DCTDecode" {
         if ff_imaging::decode::inspect(&s.content, "")
-            .map(|i| i.profile.as_deref() == Some("CMYK"))
+            .map(|i| i.profile.as_deref() == Some("CMYK") || i.channels as usize != n)
             .unwrap_or(true)
+            || palette.is_some()
         {
             return Ok(None);
         }
@@ -139,13 +153,6 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
     if !(f.is_empty() || f == "FlateDecode" || f == "LZWDecode") {
         return Ok(None);
     }
-    let Some(cs) = doc.key(&s.dict, "ColorSpace") else {
-        return Ok(None);
-    };
-    let (n, palette) = match space(doc, cs) {
-        Some(x) => x,
-        None => return Ok(None),
-    };
     let data = s.get_plain_content_with_limit(crate::doc::STREAM_LIMIT).map_err(err)?;
     let row = (w as usize * n * bpc as usize).div_ceil(8);
     if data.len() < row * h as usize || !(bpc == 8 || bpc < 8 && n == 1 && bpc > 0) {
@@ -175,6 +182,17 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
         })),
         _ => return Ok(None),
     }))
+}
+/// Whether the samples are plain RGB, so a re-encoded picture can keep its own colour space.
+pub fn is_rgb(doc: &Doc, s: &Stream) -> bool {
+    matches!(
+        doc.key(&s.dict, "ColorSpace").and_then(|c| space(doc, c)),
+        Some((3, None))
+    )
+}
+/// Grey or RGB numbers, whatever profile describes them.
+pub fn plain_space(doc: &Doc, o: &Object) -> bool {
+    matches!(space(doc, o), Some((_, None)))
 }
 /// Component count and optional RGB palette.
 fn space(doc: &Doc, o: &Object) -> Option<(usize, Option<Vec<u8>>)> {
@@ -215,8 +233,11 @@ fn space(doc: &Doc, o: &Object) -> Option<(usize, Option<Vec<u8>>)> {
 }
 
 /// Original embedded pictures, combined with their transparency masks where present.
-pub fn extract(doc: &Doc) -> Result<Vec<(String, &'static str, Vec<u8>)>> {
+/// The second value counts pictures in encodings that can't be written as a common file.
+#[allow(clippy::type_complexity)]
+pub fn extract(doc: &Doc) -> Result<(Vec<(String, &'static str, Vec<u8>)>, usize)> {
     let mut out = vec![];
+    let mut skipped = 0;
     let mut seen = std::collections::HashSet::new();
     for (pi, page) in doc.page_ids().into_iter().enumerate() {
         for id in crate::walk::page_xobjects(doc, page) {
@@ -239,7 +260,10 @@ pub fn extract(doc: &Doc) -> Result<Vec<(String, &'static str, Vec<u8>)>> {
                 }
                 _ => {}
             }
-            let Some(img) = pixels(doc, s)? else { continue };
+            let Some(img) = pixels(doc, s)? else {
+                skipped += 1;
+                continue;
+            };
             let mut rgba = img.to_rgba8();
             if let Some(m) = mask.map(|m| pixels(doc, m)).transpose()?.flatten() {
                 let m = m
@@ -253,7 +277,7 @@ pub fn extract(doc: &Doc) -> Result<Vec<(String, &'static str, Vec<u8>)>> {
             out.push((label, "png", c.into_inner()));
         }
     }
-    Ok(out)
+    Ok((out, skipped))
 }
 
 /// One page per image. `page` is a size in points; none uses the image's own print size.

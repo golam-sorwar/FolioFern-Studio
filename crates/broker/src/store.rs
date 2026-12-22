@@ -10,7 +10,7 @@ use ff_core::{
     recipe::{validate_pattern, validate_steps, Conflict, Recipe},
     *,
 };
-use ff_export::{publish, Identity, Outcome};
+use ff_export::{is_one_of, publish, Identity, Outcome};
 use ff_jobs::{id, viewer::Doc, Item, Queue, Target, Viewer};
 use serde_json::{json, Value};
 use std::{
@@ -28,6 +28,8 @@ struct FileRef {
     name: String,
     identity: Identity,
     password: Secret,
+    /// A private copy made for one request.
+    copy: bool,
 }
 struct Sess {
     file: FileRef,
@@ -35,6 +37,8 @@ struct Sess {
     at: usize,
     saved_at: usize,
     version: u32,
+    /// Being written to disk; changes wait until that is over.
+    saving: bool,
 }
 #[derive(Clone)]
 enum Allowed {
@@ -74,13 +78,14 @@ fn to_json(v: impl serde::Serialize) -> Result<Reply> {
 }
 /// A result never takes the place of a file it was made from through a plain save.
 fn keep_original(to: &Path, guards: &[(PathBuf, Identity)]) -> Result<()> {
-    let same =
-        Identity::of(to).is_ok_and(|t| guards.iter().any(|g| g.1.same_file(&t))) || guards.iter().any(|g| g.0 == to);
-    if same {
+    if is_one_of(to, guards) {
         Err(FfError::invalid("choose another name so the original file is kept"))
     } else {
         Ok(())
     }
+}
+fn busy() -> FfError {
+    FfError::invalid("wait until the document is saved")
 }
 fn missing(what: &str) -> FfError {
     FfError::invalid(format!("the {what} is no longer available"))
@@ -175,7 +180,7 @@ impl Broker {
         let mut seen: Vec<Identity> = vec![];
         for p in paths {
             if p.is_dir() {
-                out.extend(self.add(files::collect(&p, true)));
+                out.extend(self.add(files::collect(&p, true).unwrap_or_default()));
                 continue;
             }
             let name = p
@@ -204,6 +209,7 @@ impl Broker {
                             name,
                             identity: i,
                             password: Secret::default(),
+                            copy: false,
                         },
                     );
                 }
@@ -301,6 +307,7 @@ impl Broker {
             steps: r.steps,
             pattern: r.output.name,
             target: Target::Folder(to.into(), r.output.conflict),
+            private: vec![],
         }])
     }
 
@@ -333,8 +340,15 @@ impl Broker {
             warnings,
         })
     }
+    /// The present state, unless it is being saved and so must not change.
+    fn editable(&self, s: &str) -> Result<Doc> {
+        if self.lock().sessions.get(s).is_some_and(|x| x.saving) {
+            return Err(busy());
+        }
+        self.doc(s)
+    }
     fn goto(&self, s: &str, step: isize) -> Result<Reply> {
-        let d = self.doc(s)?;
+        let d = self.editable(s)?;
         let at =
             d.at.checked_add_signed(step)
                 .filter(|a| *a <= d.edits.len())
@@ -352,30 +366,47 @@ impl Broker {
         }
         self.show(s, a)
     }
-    /// Writes the current state of a document to a private file that a job can read.
-    fn snapshot(&self, s: &str) -> Result<FileRef> {
-        let d = self.doc(s)?;
+    /// Runs a request on one file, then removes the private copy that was made for it.
+    fn briefly<T>(&self, handle: String, f: impl FnOnce(Input) -> Result<T>) -> Result<T> {
+        let i = self.source(&JobInput {
+            handle,
+            revision: String::new(),
+        })?;
+        let r = f(Self::input(&i));
+        if i.copy {
+            let _ = fs::remove_file(&i.path);
+        }
+        r
+    }
+    /// Writes a state of a document to a private file that a job can read.
+    fn snapshot(&self, d: &Doc) -> Result<FileRef> {
+        let s = d.id.as_str();
         let to = self.scratch.join(id());
         self.viewer.ask(
-            Some(&d),
+            Some(d),
             Ask::Save {
                 id: s.into(),
                 to: to.clone(),
             },
         )?;
-        let password = if d.at == 0 { d.input.password } else { Secret::default() };
+        let password = if d.at == 0 {
+            d.input.password.clone()
+        } else {
+            Secret::default()
+        };
         Ok(FileRef {
             identity: Identity::of(&to)?,
             path: to,
-            name: d.input.name,
+            name: d.input.name.clone(),
             password,
+            copy: true,
         })
     }
     /// A job input is either an opened file or the present state of an open document.
     fn source(&self, i: &JobInput) -> Result<FileRef> {
         let edited = self.lock().sessions.get(&i.handle).map(|s| (s.at > 0, s.file.clone()));
         match edited {
-            Some((true, _)) => self.snapshot(&i.handle),
+            Some((true, _)) => self.snapshot(&self.doc(&i.handle)?),
             Some((false, f)) => Ok(f),
             None => {
                 let f = self.file(&i.handle)?;
@@ -416,6 +447,7 @@ impl Broker {
                 steps: r.steps.clone(),
                 pattern: r.pattern.clone(),
                 target: target.clone(),
+                private: own.iter().filter(|f| f.copy).map(|f| f.path.clone()).collect(),
             }
         };
         let own = r.inputs.iter().map(|i| self.source(i)).collect::<Result<Vec<_>>>()?;
@@ -435,6 +467,9 @@ impl Broker {
         };
         let items: Vec<Item> = items;
         if let Target::File(p) = &target {
+            if items.len() > 1 {
+                return Err(FfError::invalid("choose a folder for several files"));
+            }
             for i in &items {
                 keep_original(p, &i.guards)?;
             }
@@ -448,7 +483,14 @@ impl Broker {
             return Err(missing("result"));
         }
         let r = match g {
-            Allowed::Folder(d) => publish(&o.path, d, &o.name, c, &o.guards)?,
+            Allowed::Folder(d) => {
+                let c = if c == Conflict::Replace && (o.apart || is_one_of(&d.join(&o.name), &o.guards)) {
+                    Conflict::Number
+                } else {
+                    c
+                };
+                publish(&o.path, d, &o.name, c, &o.guards)?
+            }
             Allowed::File(f) => {
                 keep_original(f, &o.guards)?;
                 publish(
@@ -532,6 +574,20 @@ impl Broker {
         r.map(|_| ())
     }
     fn save_session(&self, s: &str, g: &str, replace: bool) -> Result<Reply> {
+        {
+            let mut st = self.lock();
+            let x = st.sessions.get_mut(s).ok_or_else(|| missing("document"))?;
+            if std::mem::replace(&mut x.saving, true) {
+                return Err(busy());
+            }
+        }
+        let r = self.write_session(s, g, replace);
+        if let Some(x) = self.lock().sessions.get_mut(s) {
+            x.saving = false;
+        }
+        r
+    }
+    fn write_session(&self, s: &str, g: &str, replace: bool) -> Result<Reply> {
         let Allowed::File(to) = self.allowed(g)? else {
             return Err(FfError::invalid("choose a file name"));
         };
@@ -564,7 +620,7 @@ impl Broker {
                 return Err(FfError::SignedDocument);
             }
         }
-        let f = self.snapshot(s)?;
+        let f = self.snapshot(&d)?;
         let (dir, name) = (
             to.parent().unwrap_or(Path::new(".")).to_path_buf(),
             to.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -588,6 +644,7 @@ impl Broker {
                     path: to.clone(),
                     name: name.clone(),
                     password: f.password,
+                    copy: false,
                 };
                 x.edits.clear();
                 (x.at, x.saved_at) = (0, 0);
@@ -697,7 +754,7 @@ impl Broker {
             Command::PickInputFolder { recursive } => to_json(
                 self.shell
                     .pick_folder()
-                    .map_or(vec![], |d| self.add(files::collect(&d, recursive))),
+                    .map_or(vec![], |d| self.add(files::collect(&d, recursive).unwrap_or_default())),
             ),
             Command::PickFolder => to_json(self.shell.pick_folder().map(|p| self.grant(Allowed::Folder(p)))),
             Command::PickSave { name } => to_json(
@@ -737,17 +794,7 @@ impl Broker {
                 done()
             }
             Command::Thumb { handle, max } => {
-                let f = self.source(&JobInput {
-                    handle,
-                    revision: String::new(),
-                })?;
-                self.pixels(self.thumbs.ask(
-                    None,
-                    Ask::Thumb {
-                        input: Self::input(&f),
-                        max,
-                    },
-                )?)
+                self.pixels(self.briefly(handle, |input| self.thumbs.ask(None, Ask::Thumb { input, max }))?)
             }
 
             Command::Open { handle } => {
@@ -778,6 +825,7 @@ impl Broker {
                         at: 0,
                         saved_at: 0,
                         version: 1,
+                        saving: false,
                     },
                 );
                 self.show(&s, a)
@@ -789,7 +837,7 @@ impl Broker {
                 done()
             }
             Command::Edit { session, op, extras } => {
-                let d = self.doc(&session)?;
+                let d = self.editable(&session)?;
                 let extras = extras
                     .iter()
                     .map(|h| {
@@ -886,34 +934,19 @@ impl Broker {
                 )?)
             }
             Command::Compare { left, right } => {
-                let f = |h: String| {
-                    self.source(&JobInput {
-                        handle: h,
-                        revision: String::new(),
-                    })
-                    .map(|f| Self::input(&f))
-                };
-                match self
-                    .thumbs
-                    .ask(
-                        None,
-                        Ask::Compare {
-                            left: f(left)?,
-                            right: f(right)?,
-                        },
-                    )?
-                    .0
-                {
+                let r = self.briefly(left, |left| {
+                    self.briefly(right, |right| self.thumbs.ask(None, Ask::Compare { left, right }))
+                })?;
+                match r.0 {
                     Answer::Differences(d) => to_json(d),
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
             Command::Check { handle } => {
-                let f = self.source(&JobInput {
-                    handle,
-                    revision: String::new(),
-                })?;
-                match self.thumbs.ask(None, Ask::Check { input: Self::input(&f) })?.0 {
+                match self
+                    .briefly(handle, |input| self.thumbs.ask(None, Ask::Check { input }))?
+                    .0
+                {
                     Answer::Checked(r) => to_json(r),
                     _ => Err(FfError::WorkerCrashed),
                 }
@@ -988,17 +1021,26 @@ impl Broker {
                 self.shell.reveal(&o.path)?;
                 done()
             }
-            Command::UseOutput { handle } => {
-                let o = self
+            Command::UseOutput { handle, keep } => {
+                let mut o = self
                     .queue
                     .output(&handle)
                     .filter(|o| o.path.is_file())
                     .ok_or_else(|| missing("result"))?;
+                if keep == Some(true) && !o.saved {
+                    // Saving or forgetting the job removes its draft while a tab may still show it.
+                    let own = self.scratch.join(id());
+                    if fs::hard_link(&o.path, &own).is_err() {
+                        fs::copy(&o.path, &own)?;
+                    }
+                    o.path = own;
+                }
                 let f = FileRef {
                     identity: Identity::of(&o.path)?,
                     path: o.path,
                     name: o.name,
                     password: Secret::default(),
+                    copy: false,
                 };
                 let h = id();
                 let r = OpenedFile {
@@ -1092,6 +1134,7 @@ impl Broker {
                 }
                 self.viewer.release();
                 self.thumbs.release();
+                let drafts = self.queue.drafts();
                 let used: Vec<PathBuf> = {
                     let s = self.lock();
                     s.files
@@ -1103,6 +1146,7 @@ impl Broker {
                                 .values()
                                 .flat_map(|x| x.edits.iter().flat_map(|e| e.extras.iter().map(|i| &i.path))),
                         )
+                        .chain(&drafts)
                         .filter(|p| p.starts_with(&self.scratch))
                         .cloned()
                         .collect()
@@ -1130,8 +1174,8 @@ impl Broker {
     /// Ends all work and removes private files.
     pub fn close(&self) {
         self.queue.close();
-        self.viewer.release();
-        self.thumbs.release();
+        self.viewer.end();
+        self.thumbs.end();
         let _ = fs::remove_dir_all(&self.scratch);
     }
 }

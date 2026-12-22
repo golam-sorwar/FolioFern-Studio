@@ -278,7 +278,10 @@ function side(axis: 'w' | 'h', v: number | null) {
     if (axis === 'w') a.h = v / held.value;
     else a.w = v * held.value;
   }
-  setCrop(a);
+  // Too large for the picture: shrink both sides together so the shape stays.
+  const [W, H] = dims.value.g,
+    k = held.value ? Math.min(1, W / a.w, H / a.h) : 1;
+  setCrop({ ...a, w: a.w * k, h: a.h * k });
 }
 
 // Rotate: earlier crops and marks would point at the wrong place, so they follow or reset.
@@ -409,12 +412,16 @@ function many() {
     steps: [
       ...studio.geometry(s),
       ...studio.adjusted(s),
+      ...studio.marks({ ...s, hide: { ...s.hide, areas: [] } }),
       ...studio.resizing(s),
       ...plainSteps().filter((o) => ['density', 'metadata', 'encode'].includes(o.op)),
     ],
     pattern: studio.pattern(s).replace('-edited', ''),
     files: [props.tab.file],
   };
+  const left = [s.crop && 'the crop', s.hide.areas.length && 'hidden areas'].filter(Boolean).join(' and ');
+  if (left)
+    notify(`Not carried over: ${left}`, 'These belong to one picture. Everything else applies to the whole batch.', 'error');
   show('batch');
 }
 const mm = computed(() => dims.value.o.map((v) => ((v / ppi.value) * 25.4).toFixed(1)));
@@ -568,8 +575,10 @@ useShortcuts({
             </div>
           </div>
           <div v-if="!s.locked && mismatch && (s.mode === 'cover' || s.mode === 'pad')" class="field">
-            <span class="label">{{ s.mode === 'cover' ? 'Part to keep' : 'Position' }}</span
-            ><AnchorPicker v-model="s.anchor" label="Position" />
+            <span class="label">{{ s.mode === 'cover' ? 'Part to keep' : 'Position' }}</span><AnchorPicker
+              v-model="s.anchor"
+              label="Position"
+            />
           </div>
           <div v-if="s.mode === 'pad' && mismatch" class="field">
             <span class="label">Border colour</span><ColourField v-model="s.background" label="Border colour" />

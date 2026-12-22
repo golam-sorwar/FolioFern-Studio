@@ -25,12 +25,19 @@ fn guarded<T>(f: impl FnOnce() -> ff_core::Result<T>) -> ff_core::Result<T> {
 }
 
 fn view() {
-    let (mut v, mut input, mut out) = (
-        Viewer::default(),
-        stdin().lock(),
-        std::io::BufWriter::new(stdout().lock()),
-    );
-    while let Ok((ask, _)) = receive::<Ask>(&mut input) {
+    let (mut v, mut out) = (Viewer::default(), std::io::BufWriter::new(stdout().lock()));
+    // Reading on its own thread notices a closed application even while a page is being drawn.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut input = stdin().lock();
+        while let Ok((ask, _)) = receive::<Ask>(&mut input) {
+            if tx.send(ask).is_err() {
+                return;
+            }
+        }
+        stop_group()
+    });
+    while let Ok(ask) = rx.recv() {
         let (a, data) = guarded(|| Ok(v.answer(ask))).unwrap_or_else(|e| (Answer::Failed(e), vec![]));
         if send(&mut out, &a, &data).is_err() {
             return;

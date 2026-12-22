@@ -4,6 +4,7 @@ use crate::{
     Pdfium,
 };
 use ff_core::{Area, PageDifference, Result};
+use std::collections::HashSet;
 
 /// Longest common subsequence as matched index pairs.
 fn lcs<T>(a: &[T], b: &[T], eq: impl Fn(&T, &T) -> bool) -> Vec<(usize, usize)> {
@@ -33,20 +34,12 @@ fn lcs<T>(a: &[T], b: &[T], eq: impl Fn(&T, &T) -> bool) -> Vec<(usize, usize)> 
     }
     out
 }
-fn similar(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    let set = |s: &str| {
-        s.split_whitespace()
-            .map(str::to_owned)
-            .collect::<std::collections::HashSet<_>>()
-    };
-    let (x, y) = (set(a), set(b));
+/// Pages count as the same when more than half of their distinct words agree.
+fn similar(x: &HashSet<&str>, y: &HashSet<&str>) -> bool {
     if x.is_empty() || y.is_empty() {
         return x.is_empty() && y.is_empty();
     }
-    x.intersection(&y).count() as f64 / x.union(&y).count() as f64 > 0.5
+    x.intersection(y).count() as f64 / x.union(y).count() as f64 > 0.5
 }
 
 /// `margin` in points is ignored on every edge; `tolerance` is 0..255 per channel.
@@ -59,7 +52,11 @@ pub fn compare(left: Vec<u8>, right: Vec<u8>, margin: f32, tolerance: u8) -> Res
         lt.iter().map(PageText::plain).collect(),
         rt.iter().map(PageText::plain).collect(),
     );
-    let pairs = lcs(&la, &ra, |a, b| similar(a, b));
+    let (lw, rw): (Vec<HashSet<&str>>, Vec<HashSet<&str>>) = (
+        la.iter().map(|s| s.split_whitespace().collect()).collect(),
+        ra.iter().map(|s| s.split_whitespace().collect()).collect(),
+    );
+    let pairs = lcs(&lw, &rw, similar);
     let mut order: Vec<(Option<usize>, Option<usize>)> = vec![];
     let (mut i, mut j) = (0, 0);
     for (a, b) in pairs.into_iter().chain([(l.pages, r.pages)]) {

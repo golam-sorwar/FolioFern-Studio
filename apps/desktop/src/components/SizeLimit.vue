@@ -10,6 +10,12 @@ const value = ref<number | null>(model.value ? model.value / 1000 : null),
 watch([value, unit], () => {
   model.value = value.value === null ? null : byteLimit(value.value, unit.value);
 });
+const one = { KB: 1000, MB: 1e6, KiB: 1024, MiB: 1048576 };
+// Undo and presets change the limit from outside.
+watch(model, (n) => {
+  const mine = value.value === null ? null : byteLimit(value.value, unit.value);
+  if ((n ?? null) !== (mine ?? null)) value.value = n ? n / one[unit.value] : null;
+});
 </script>
 <template>
   <div class="stack tight">

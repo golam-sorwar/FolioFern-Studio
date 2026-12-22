@@ -8,6 +8,8 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "test": "vitest run",
+    "format": "prettier --write src tests",
+    "format:check": "prettier --check src tests",
     "tauri": "tauri"
   },
   "dependencies": {

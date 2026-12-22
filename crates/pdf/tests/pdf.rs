@@ -882,7 +882,7 @@ fn compression_and_grey() {
         .pixels()
         .all(|p| p[0].abs_diff(p[1]) < 6 && p[1].abs_diff(p[2]) < 6));
     assert!(text(&g, 0).contains("Room 12"));
-    assert_eq!(images::extract(&Doc::open(&src, None).unwrap()).unwrap().len(), 2);
+    assert_eq!(images::extract(&Doc::open(&src, None).unwrap()).unwrap().0.len(), 2);
 }
 
 #[test]

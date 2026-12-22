@@ -23,7 +23,7 @@ import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { describe } from '@/lib/describe';
 import { bytes, change, explain, plural } from '@/lib/format';
-import { ended, finished, handoff, jobs, notify, report, settings, track } from '@/lib/store';
+import { dropJob, ended, finished, handoff, jobs, notify, report, settings, track } from '@/lib/store';
 import { problems, start, tools, type Tool } from '@/lib/tools';
 
 const files = ref<OpenedFile[]>([]),
@@ -64,17 +64,18 @@ const plan = computed<{ steps: Operation[]; pattern: string } | null>(() => {
       return null;
     }
   }
+  const whole = (n: number | null): n is number => n !== null && Number.isInteger(n) && n >= 1 && n <= 65000;
   const steps: Operation[] = [{ op: 'orient', mode: 'auto' }];
   if (im.resize === 'longest') {
-    if (!im.longest) return null;
+    if (!whole(im.longest)) return null;
     steps.push({ op: 'resize', longest: im.longest, neverUpscale: !im.enlarge });
   }
   if (im.resize === 'percent') {
-    if (!im.percent) return null;
+    if (!im.percent || im.percent <= 0) return null;
     steps.push({ op: 'resize', percent: im.percent });
   }
   if (im.resize === 'exact') {
-    if (!im.w || !im.h) return null;
+    if (!whole(im.w) || !whole(im.h)) return null;
     steps.push({
       op: 'resize',
       width: im.w,
@@ -112,7 +113,8 @@ const target = ref<Grant | null>(null),
   conflict = ref<Conflict>(settings.conflict),
   job = ref(''),
   filter = ref<'all' | 'failed'>('all'),
-  paused = ref(false);
+  paused = ref(false),
+  starting = ref(false);
 const snap = computed(() => jobs.get(job.value)),
   items = computed(() => snap.value?.items ?? []),
   over = computed(() => !!snap.value && ended(snap.value.state));
@@ -139,12 +141,11 @@ async function choose() {
 }
 async function run() {
   const p = plan.value;
-  if (!p || !files.value.length) return;
-  if (!target.value) {
-    await choose();
-    if (!target.value) return;
-  }
+  if (!p || !files.value.length || starting.value) return;
+  starting.value = true;
   try {
+    if (!target.value) await choose();
+    if (!target.value) return;
     const id = await call('start', {
       request: {
         schema: 1,
@@ -159,6 +160,7 @@ async function run() {
     filter.value = 'all';
     paused.value = false;
     job.value = id;
+    starting.value = false;
     await finished(id);
     if (job.value === id)
       notify(
@@ -168,6 +170,8 @@ async function run() {
       );
   } catch (e) {
     report(e);
+  } finally {
+    starting.value = false;
   }
 }
 const act = (p: Promise<unknown>) => void p.catch(report);
@@ -188,7 +192,7 @@ async function retry(c?: Conflict) {
 function again() {
   const id = job.value;
   job.value = '';
-  if (id) act(call('forgetJob', { job: id }));
+  if (id) void dropJob(id);
 }
 const states: Record<string, string> = {
   queued: 'Waiting',
@@ -270,6 +274,11 @@ watch(
   handoff,
   (h) => {
     if (!h) return;
+    if (snap.value && !ended(snap.value.state)) {
+      notify('A batch is still running', 'Wait for it to finish or cancel it, then try again.');
+      handoff.value = null;
+      return;
+    }
     preset.value = { name: 'From the editor', steps: h.steps, pattern: h.pattern };
     task.value = 'preset';
     files.value = [...h.files];
@@ -300,8 +309,7 @@ watch(
                     ? 'Cancelled'
                     : `${plural(completed, 'file')} done`
                 : `${items.length - waiting} of ${items.length} finished`
-            }}</strong
-            ><span v-if="completed" class="muted num"
+            }}</strong><span v-if="completed" class="muted num"
               >{{ bytes(sizes.before) }} to {{ bytes(sizes.after) }}, {{ change(sizes.before, sizes.after).toLowerCase() }}</span
             >
           </div>
@@ -494,8 +502,9 @@ watch(
             </p>
             <div v-for="r in recipes" :key="r.name" class="line">
               <button type="button" class="grow" @click="use(r)">
-                <strong class="clip">{{ r.name }}</strong
-                ><span class="hint clip">{{ r.recipe.steps.map(describe).join(', ') }}</span></button
+                <strong class="clip">{{ r.name }}</strong><span class="hint clip">{{
+                  r.recipe.steps.map(describe).join(', ')
+                }}</span></button
               ><button
                 type="button"
                 class="icon-btn"

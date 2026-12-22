@@ -47,7 +47,7 @@ pub fn arrange(doc: &mut Doc, order: &[usize]) -> Result<()> {
 
 /// Forgets pictures and fonts a page lists but never uses. Some programs give every page one shared
 /// list, which would otherwise carry the pictures of removed pages into the new file.
-fn trim_resources(doc: &mut Doc, page: ObjectId) -> Result<()> {
+pub(crate) fn trim_resources(doc: &mut Doc, page: ObjectId) -> Result<()> {
     let Ok(ops) = crate::walk::decode(&doc.page_content(page)?) else {
         return Ok(());
     };
@@ -254,9 +254,19 @@ pub fn resize(doc: &mut Doc, pages: &[usize], w: f64, h: f64, fit: PageFit) -> R
 }
 
 /// Bakes a user-space transform into a page.
-pub fn transform(doc: &mut Doc, id: ObjectId, _g: &PageGeo, m: Matrix, media: [f64; 4]) -> Result<()> {
+pub fn transform(doc: &mut Doc, id: ObjectId, g: &PageGeo, m: Matrix, media: [f64; 4]) -> Result<()> {
     let old = doc.page_content(id)?;
-    let mut c = format!("q\n{} cm\n", m.ops()).into_bytes();
+    // The new paper may be larger than what the old crop showed.
+    let v = g.crop;
+    let mut c = format!(
+        "q\n{} cm\n{:.3} {:.3} {:.3} {:.3} re W n\n",
+        m.ops(),
+        v[0],
+        v[1],
+        v[2] - v[0],
+        v[3] - v[1]
+    )
+    .into_bytes();
     c.extend(old);
     c.extend(b"\nQ");
     doc.set_page_content(id, c)?;

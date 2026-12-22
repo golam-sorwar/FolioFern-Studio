@@ -17,6 +17,8 @@ pub struct Context<'a> {
     pub out: Option<&'a Path>,
     pub progress: &'a (dyn Fn(&str, u32, Option<u32>) + Sync),
     pub made: Vec<Produced>,
+    /// Facts about the source that belong with every result, such as pages that could not be read.
+    pub notes: Vec<Warning>,
     /// The request is a single step, so it may work on the file exactly as supplied.
     pub only: bool,
 }
@@ -73,6 +75,11 @@ impl Context<'_> {
         let file = dir.join(format!("{:06}", self.made.len()));
         std::fs::write(&file, bytes)?;
         facts.bytes = bytes.len() as u64;
+        for n in &self.notes {
+            if !facts.warnings.contains(n) {
+                facts.warnings.push(n.clone());
+            }
+        }
         self.made.push(Produced {
             file,
             part: part.into(),
@@ -118,6 +125,7 @@ pub fn run(work: &Work, progress: &(dyn Fn(&str, u32, Option<u32>) + Sync)) -> R
         out: Some(&work.out),
         progress,
         made: vec![],
+        notes: vec![],
         only: work.steps.len() == 1,
     };
     let builds = matches!(
@@ -452,11 +460,23 @@ fn ff_convert_stem(n: &str) -> String {
     n.rsplit_once('.').map_or(n, |x| x.0).to_owned()
 }
 
+fn unprotect(d: &mut Doc) {
+    d.warn(
+        "protection-removed",
+        "the new copy opens without a password; protect it again if needed",
+    );
+    d.was_encrypted = false;
+}
+
 fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
     use Operation::*;
     if op.needs_edit_permission() && !d.may_edit {
         return Err(FfError::PermissionDenied);
     }
+    if d.was_encrypted && matches!(op, Split { .. } | ArchivePdf { .. }) {
+        unprotect(&mut d);
+    }
+    c.notes = d.warnings.clone();
     match op {
         Split { rule } => {
             inspect::strip_signatures(&mut d)?;
@@ -537,9 +557,10 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             let b = if c.only && !d.was_encrypted {
                 read(c.input(0)?)?
             } else {
+                // The file is written anew, which would leave earlier signatures present but broken.
+                inspect::strip_signatures(&mut d)?;
                 if d.was_encrypted {
-                    d.warn("protection-removed", "the signed copy opens without a password");
-                    d.was_encrypted = false;
+                    unprotect(&mut d);
                 }
                 d.save()?
             };
@@ -594,9 +615,19 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             }
         }
         ExtractImages {} => {
-            let all = images::extract(&d)?;
+            let (all, skipped) = images::extract(&d)?;
             if all.is_empty() {
-                return Err(FfError::invalid("this document contains no pictures"));
+                return Err(FfError::invalid(if skipped > 0 {
+                    "the pictures in this document use a fax or print encoding that can’t be extracted; convert its pages to pictures instead"
+                } else {
+                    "this document contains no pictures"
+                }));
+            }
+            if skipped > 0 {
+                c.notes.push(Warning::new(
+                    "pictures-skipped",
+                    format!("{skipped} with a fax or print encoding could not be extracted"),
+                ));
             }
             for (label, ext, b) in all {
                 c.emit(&label, ext, None, &b, OutputFacts::default())?;
@@ -769,11 +800,7 @@ pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
     }
     inspect::strip_signatures(&mut d)?;
     if d.was_encrypted {
-        d.warn(
-            "protection-removed",
-            "the new copy opens without a password; protect it again if needed",
-        );
-        d.was_encrypted = false;
+        unprotect(&mut d);
     }
     let count = d.page_ids().len();
     let set = |s: &str| parse_set(s, count);

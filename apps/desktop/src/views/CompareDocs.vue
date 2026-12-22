@@ -40,14 +40,16 @@ watch(pane, (p) => {
   sizes.disconnect();
   if (p) sizes.observe(p);
 });
+let gone = false;
 async function run() {
   const [a, b] = files.value;
   if (!a || !b) return;
   busy.value = true;
   try {
-    const [l, r] = await Promise.all([call('open', { handle: a.handle }), call('open', { handle: b.handle })]);
-    left.value = l;
-    right.value = r;
+    left.value = await call('open', { handle: a.handle });
+    if (gone) return close();
+    right.value = await call('open', { handle: b.handle });
+    if (gone) return close();
     rows.value = await call('compare', { left: a.handle, right: b.handle });
     at.value = 0;
     only.value = changed.value.length > 0;
@@ -67,6 +69,7 @@ function close() {
   left.value = right.value = rows.value = null;
 }
 onUnmounted(() => {
+  gone = true;
   sizes.disconnect();
   close();
 });
@@ -96,8 +99,7 @@ onUnmounted(() => {
         >
       </div>
       <button v-for="(d, i) in shown" :key="i" type="button" :class="{ on: at === i }" @click="at = i">
-        <strong>{{ d.left !== null ? `Page ${d.left + 1}` : `New page ${d.right! + 1}` }}</strong
-        ><span class="muted">{{
+        <strong>{{ d.left !== null ? `Page ${d.left + 1}` : `New page ${d.right! + 1}` }}</strong><span class="muted">{{
           d.left === null
             ? 'Added'
             : d.right === null

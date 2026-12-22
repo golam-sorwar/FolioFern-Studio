@@ -313,5 +313,9 @@ header.row {
   .hero h1 {
     font-size: 27px;
   }
+  /* Keeps the drawing clear of the buttons. */
+  .art {
+    right: -90px;
+  }
 }
 </style>

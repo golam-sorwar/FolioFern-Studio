@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
     process::{ChildStdin, ChildStdout},
     sync::{
-        atomic::{AtomicU32, AtomicU64, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst},
         Mutex,
     },
     time::{Duration, Instant},
@@ -37,14 +37,31 @@ pub struct Viewer {
     scratch: PathBuf,
     live: Mutex<Option<Live>>,
     pid: AtomicU32,
-    busy: AtomicU64,
+    /// When the present request is overdue, in milliseconds since `begun`; 0 while idle.
+    due: AtomicU64,
+    /// The worker was ended because its request was overdue.
+    late: AtomicBool,
     used: Mutex<Instant>,
     begun: Instant,
 }
 
 const IDLE: Duration = Duration::from_secs(300);
-/// No interactive request may take longer than this.
+/// Drawing or reading a page may not take longer than this.
 const HANG: u64 = 120_000;
+/// Requests that go through whole documents may legitimately take minutes.
+const LONG: u64 = 30 * 60_000;
+fn limit(a: &Ask) -> u64 {
+    match a {
+        Ask::Open { .. }
+        | Ask::Edit { .. }
+        | Ask::Goto { .. }
+        | Ask::Save { .. }
+        | Ask::Compare { .. }
+        | Ask::Check { .. }
+        | Ask::Search { .. } => LONG,
+        _ => HANG,
+    }
+}
 
 impl Viewer {
     pub fn new(exe: PathBuf, scratch: PathBuf) -> Self {
@@ -53,7 +70,8 @@ impl Viewer {
             scratch,
             live: Mutex::new(None),
             pid: AtomicU32::new(0),
-            busy: AtomicU64::new(0),
+            due: AtomicU64::new(0),
+            late: AtomicBool::new(false),
             used: Mutex::new(Instant::now()),
             begun: Instant::now(),
         }
@@ -80,6 +98,10 @@ impl Viewer {
                     *live = None;
                     self.pid.store(0, SeqCst);
                     last = FfError::WorkerCrashed;
+                    // Asking again would only take as long again.
+                    if self.late.swap(false, SeqCst) {
+                        break;
+                    }
                 }
             }
         }
@@ -107,9 +129,10 @@ impl Viewer {
         }
         let Some(l) = live.as_mut() else { return Err(None) };
         let mut go = |a: &Ask| -> std::result::Result<(Answer, Vec<u8>), Option<FfError>> {
-            self.busy.store(self.begun.elapsed().as_millis() as u64 + 1, SeqCst);
+            self.due
+                .store(self.begun.elapsed().as_millis() as u64 + limit(a), SeqCst);
             let r = send(&mut l.input, a, &[]).and_then(|_| receive::<Answer>(&mut l.output));
-            self.busy.store(0, SeqCst);
+            self.due.store(0, SeqCst);
             r.map_err(|_| None)
         };
         if let Some(d) = doc {
@@ -141,13 +164,24 @@ impl Viewer {
             self.pid.store(0, SeqCst);
         }
     }
+    /// Stops the worker even while it is busy, for use when the application ends.
+    pub fn end(&self) {
+        let pid = self.pid.load(SeqCst);
+        if self.due.load(SeqCst) != 0 && pid != 0 {
+            self.late.store(true, SeqCst);
+            stop(pid);
+        }
+        self.release();
+    }
     /// Called periodically: ends a stuck request and stops an idle worker.
     pub fn tend(&self) {
-        let b = self.busy.load(SeqCst);
-        if b != 0 && self.begun.elapsed().as_millis() as u64 > b + HANG {
-            stop(self.pid.load(SeqCst));
+        let due = self.due.load(SeqCst);
+        let pid = self.pid.load(SeqCst);
+        if due != 0 && pid != 0 && self.begun.elapsed().as_millis() as u64 > due {
+            self.late.store(true, SeqCst);
+            stop(pid);
         }
-        if self.running() && b == 0 && self.used.lock().is_ok_and(|u| u.elapsed() > IDLE) {
+        if self.running() && due == 0 && self.used.lock().is_ok_and(|u| u.elapsed() > IDLE) {
             self.release();
         }
     }

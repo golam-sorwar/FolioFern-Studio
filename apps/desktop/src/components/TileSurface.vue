@@ -135,11 +135,11 @@ defineExpose({ refresh: () => soon(0) });
   <div
     ref="box"
     class="surface"
-    role="img"
+    role="group"
     :aria-label="label"
     :style="{ width: `${width * zoom}px`, height: `${height * zoom}px` }"
   >
-    <div ref="layer" class="layer" />
+    <div ref="layer" class="layer" role="img" :aria-label="label" />
     <div v-if="failed" class="failed">
       <span>This page couldn’t be drawn.</span><button type="button" class="btn" @click="soon(0)">Try again</button>
     </div>

@@ -720,3 +720,120 @@ fn background_removal_is_local() {
     let r = image::open(a.path("out/vase.png")).unwrap().to_rgba8();
     assert!(r.get_pixel(320, 250)[3] > 240 && r.get_pixel(15, 15)[3] < 15 && r.get_pixel(620, 460)[3] < 15);
 }
+
+/// Replacing older results never reaches the files being worked on, their siblings or signed evidence.
+#[test]
+fn replace_spares_inputs_and_new_results() {
+    let a = app();
+    let dir = a.path("out");
+    let solid = |n: &str, f, c: [u8; 3]| {
+        image::RgbImage::from_pixel(40, 30, image::Rgb(c))
+            .save_with_format(dir.join(n), f)
+            .unwrap()
+    };
+    solid("p.png", image::ImageFormat::Png, [200, 0, 0]);
+    solid("p.webp", image::ImageFormat::WebP, [0, 0, 200]);
+    solid("p.jpg", image::ImageFormat::Jpeg, [0, 200, 0]);
+    let blue = std::fs::read(dir.join("p.webp")).unwrap();
+    let v = a.pick(&["p.png", "p.webp", "p.jpg"].map(|n| dir.join(n)));
+    let inputs: Vec<Value> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| json!({"handle":f["handle"],"revision":f["revision"]}))
+        .collect();
+    let webp = json!([{"op":"encode","format":"webp","quality":80}]);
+    let s = a.job(
+        json!([inputs[0], inputs[2], inputs[1]]),
+        webp,
+        json!({"destination":{"grant":a.folder(),"conflict":"replace"}}),
+    );
+    // Only an item's own file may be replaced by its own result.
+    assert_eq!(
+        s.items.iter().filter(|i| i.state == JobState::Completed).count(),
+        3,
+        "{s:?}"
+    );
+    let names: std::collections::HashSet<_> = s.items.iter().map(|i| i.outputs[0].name.clone()).collect();
+    assert_eq!(names.len(), 3, "three results, three files: {names:?}");
+    let red = image::open(dir.join(&s.items[0].outputs[0].name)).unwrap().to_rgb8();
+    assert!(red.get_pixel(5, 5)[0] > 150);
+    let own = image::open(dir.join(&s.items[2].outputs[0].name)).unwrap().to_rgb8();
+    assert!(own.get_pixel(5, 5)[2] > 150, "the blue picture still exists");
+    let _ = blue;
+
+    // One exact file name cannot take several results.
+    *a.shell.save.lock().unwrap() = Some(a.path("one.webp"));
+    let g = a.call(json!({"do":"pickSave","name":"one.webp"})).unwrap()["grant"].clone();
+    assert!(a
+        .start(
+            json!([inputs[0], inputs[2]]),
+            json!([{"op":"encode","format":"png"}]),
+            json!({"destination":{"grant":g}})
+        )
+        .is_err());
+}
+
+/// Private copies of edited documents go away with the request that needed them, and unsaved results stay.
+#[test]
+fn private_copies_are_released() {
+    let a = app();
+    let f = a.file("r.pdf", &document(3));
+    let s = a.call(json!({"do":"open","handle":f["handle"]})).unwrap()["session"].clone();
+    a.call(json!({"do":"edit","session":s,"op":{"op":"rotate-pages","pages":"1","degrees":90},"extras":[]}))
+        .unwrap();
+    let held = || a.call(json!({"do":"cacheBytes"})).unwrap().as_u64().unwrap();
+    let before = held();
+    for _ in 0..3 {
+        a.raw(json!({"do":"thumb","handle":s,"max":100}));
+        a.call(json!({"do":"check","handle":s})).unwrap();
+        a.call(json!({"do":"compare","left":s,"right":f["handle"]})).unwrap();
+    }
+    assert_eq!(held(), before);
+    let j = a.job(
+        json!([{"handle":s,"revision":""}]),
+        json!([{"op":"pdf-to-text"}]),
+        json!({}),
+    );
+    a.call(json!({"do":"forgetJob","job":j.job})).unwrap();
+    assert_eq!(held(), before);
+
+    let j = a.job(json!([f]), json!([{"op":"delete-pages","pages":"1"}]), json!({}));
+    let o = json!(j.items[0].outputs[0].handle);
+    a.call(json!({"do":"clearCache"})).unwrap();
+    // A result opened as a document outlives the job that made it.
+    let kept = a.call(json!({"do":"useOutput","handle":o,"keep":true})).unwrap();
+    let d = a.call(json!({"do":"open","handle":kept["handle"]})).unwrap()["session"].clone();
+    a.call(json!({"do":"forgetJob","job":j.job})).unwrap();
+    a.call(json!({"do":"releaseMemory"})).unwrap();
+    let e = a
+        .call(json!({"do":"edit","session":d,"op":{"op":"rotate-pages","pages":"1","degrees":90},"extras":[]}))
+        .unwrap();
+    assert_eq!(e["info"]["pages"].as_array().unwrap().len(), 2);
+}
+
+/// Changes wait while a document is being written, so none is lost or wrongly called saved.
+#[test]
+fn edits_during_a_save_are_never_lost() {
+    let a = app();
+    let f = a.file("r.pdf", &document(60));
+    let s = a.call(json!({"do":"open","handle":f["handle"]})).unwrap()["session"].clone();
+    let turn = json!({"do":"edit","session":s,"op":{"op":"rotate-pages","pages":"all","degrees":90},"extras":[]});
+    a.call(turn.clone()).unwrap();
+    *a.shell.save.lock().unwrap() = Some(a.path("copy.pdf"));
+    let g = a.call(json!({"do":"pickSave","name":"copy.pdf"})).unwrap()["grant"].clone();
+    let save = json!({"do":"saveSession","session":s,"grant":g,"replaceOriginal":false});
+    let mut made = 1;
+    let b = a.b.clone();
+    let t = std::thread::spawn(move || b.run(serde_json::from_value(save).unwrap()).map(|_| ()));
+    while !t.is_finished() {
+        made += a.call(turn.clone()).is_ok() as usize;
+    }
+    t.join().unwrap().unwrap();
+    // Whatever was accepted can be undone, and only unsaved work is called unsaved.
+    let mut undone = 0;
+    while a.call(json!({"do":"undo","session":s})).is_ok() {
+        undone += 1;
+    }
+    assert_eq!(undone, made);
+}

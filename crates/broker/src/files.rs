@@ -60,7 +60,9 @@ pub fn supported(p: &Path) -> bool {
 }
 
 /// Files in a folder. Each real folder is visited once, so links cannot cause a loop.
-pub fn collect(root: &Path, recursive: bool) -> Vec<PathBuf> {
+/// Fails only when the folder itself can't be read, for example because its drive is gone.
+pub fn collect(root: &Path, recursive: bool) -> std::io::Result<Vec<PathBuf>> {
+    fs::read_dir(root)?;
     let (mut out, mut seen, mut todo) = (vec![], HashSet::new(), vec![root.to_path_buf()]);
     while let Some(d) = todo.pop() {
         let Ok(real) = fs::canonicalize(&d) else { continue };
@@ -81,12 +83,12 @@ pub fn collect(root: &Path, recursive: bool) -> Vec<PathBuf> {
                 out.push(p);
             }
             if out.len() >= MOST {
-                return out;
+                return Ok(out);
             }
         }
     }
     out.sort_by(|a, b| natural(&a.to_string_lossy(), &b.to_string_lossy()));
-    out
+    Ok(out)
 }
 
 #[cfg(test)]

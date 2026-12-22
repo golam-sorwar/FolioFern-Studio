@@ -93,7 +93,11 @@ pub fn run(b: Weak<Broker>) {
         let rules = b.watches();
         seen.retain(|k, _| rules.iter().any(|r| r.enabled && r.id == *k));
         for r in rules.iter().filter(|r| r.enabled) {
-            let now: Vec<(PathBuf, Identity)> = files::collect(&r.source, false)
+            // A disconnected drive is not an empty folder; everything already known stays known.
+            let Ok(list) = files::collect(&r.source, false) else {
+                continue;
+            };
+            let now: Vec<(PathBuf, Identity)> = list
                 .into_iter()
                 .filter_map(|p| Identity::of(&p).ok().map(|i| (p, i)))
                 .collect();

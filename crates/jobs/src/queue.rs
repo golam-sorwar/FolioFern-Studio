@@ -9,7 +9,7 @@ use ff_core::{
     recipe::Conflict,
     *,
 };
-use ff_export::{expand, names, publish, Identity, Outcome, Tokens};
+use ff_export::{expand, is_one_of, names, publish, Identity, Outcome, Tokens};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -30,6 +30,8 @@ pub struct Item {
     pub steps: Vec<Operation>,
     pub pattern: String,
     pub target: Target,
+    /// Private copies made for this item, removed with the job.
+    pub private: Vec<PathBuf>,
 }
 
 /// A finished file: a private draft until saved.
@@ -38,6 +40,8 @@ pub struct Output {
     pub path: PathBuf,
     pub name: String,
     pub saved: bool,
+    /// Never takes the place of an existing file: it removed content, protection or a signature.
+    pub apart: bool,
     pub guards: Vec<(PathBuf, Identity)>,
     pub facts: OutputFacts,
 }
@@ -52,6 +56,8 @@ struct Job {
     slots: Vec<Slot>,
     paused: bool,
     state: JobState,
+    /// Names in the results folder already used by an item of this job.
+    claimed: HashMap<String, usize>,
 }
 #[derive(Default)]
 struct State {
@@ -135,6 +141,7 @@ impl Queue {
                 slots,
                 paused: false,
                 state: JobState::Queued,
+                claimed: HashMap::new(),
             },
         );
         drop(s);
@@ -250,6 +257,9 @@ impl Queue {
             return;
         }
         let Some(j) = s.jobs.remove(job) else { return };
+        for p in j.slots.iter().flat_map(|x| &x.item.private) {
+            let _ = std::fs::remove_file(p);
+        }
         for o in j.slots.iter().flat_map(|x| &x.view.outputs) {
             if let Some(o) = s.outputs.remove(&o.handle) {
                 if !o.saved {
@@ -260,6 +270,15 @@ impl Queue {
     }
     pub fn output(&self, handle: &str) -> Option<Output> {
         self.0.lock().outputs.get(handle).cloned()
+    }
+    /// Results nobody saved yet.
+    pub fn drafts(&self) -> Vec<PathBuf> {
+        let s = self.0.lock();
+        s.outputs
+            .values()
+            .filter(|o| !o.saved)
+            .map(|o| o.path.clone())
+            .collect()
     }
     pub fn mark_saved(&self, handle: &str, path: PathBuf) -> Option<OutputFile> {
         let mut s = self.0.lock();
@@ -305,6 +324,20 @@ impl Queue {
         drop(s);
         pids.into_iter().for_each(stop);
         self.0.wake.notify_all();
+        // Moving a finished file into place takes moments; leaving now would strand a partial copy.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            let committing = self
+                .0
+                .lock()
+                .jobs
+                .values()
+                .any(|j| j.slots.iter().any(|x| x.view.state == JobState::Committing));
+            if !committing {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }
 
@@ -415,7 +448,7 @@ impl Inner {
         std::fs::create_dir(&dir)?;
         let r = self.work(job, i, &item, &dir).and_then(|made| {
             self.update(job, i, |x| x.view.state = JobState::Committing);
-            self.finish(i, &item, made)
+            self.finish(job, i, &item, made)
         });
         // Drafts are moved out by `finish`; whatever remains here is scratch.
         let _ = std::fs::remove_dir_all(&dir);
@@ -464,7 +497,24 @@ impl Inner {
         }
     }
 
-    fn finish(&self, i: usize, item: &Item, made: Vec<Produced>) -> Result<Vec<OutputFile>> {
+    /// Replacing is meant for older results. It never reaches an input of this job or a result it just made.
+    fn may_replace(&self, job: &str, i: usize, to: &Path) -> bool {
+        let mut s = self.lock();
+        let Some(j) = s.jobs.get_mut(job) else { return false };
+        // Lower case, because most desktop file systems ignore letter case.
+        let owner = *j.claimed.entry(to.to_string_lossy().to_lowercase()).or_insert(i);
+        let others: Vec<_> = j
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != i)
+            .flat_map(|(_, x)| x.item.guards.clone())
+            .collect();
+        drop(s);
+        owner == i && !is_one_of(to, &others)
+    }
+
+    fn finish(&self, job: &str, i: usize, item: &Item, made: Vec<Produced>) -> Result<Vec<OutputFile>> {
         let many = made.len() > 1;
         let mut out: Vec<OutputFile> = vec![];
         let mut saved: Vec<PathBuf> = vec![];
@@ -485,6 +535,11 @@ impl Inner {
             };
             let mut name = expand(pattern, &t)?;
             let mut facts = p.facts;
+            let apart = item.steps.iter().any(Operation::sensitive)
+                || facts
+                    .warnings
+                    .iter()
+                    .any(|w| matches!(w.code.as_str(), "signature-removed" | "protection-removed"));
             let (path, done) = match &item.target {
                 Target::Draft => {
                     let to = self.scratch.join(id());
@@ -495,7 +550,9 @@ impl Inner {
                     &p.file,
                     d,
                     &name,
-                    if *c == Conflict::Replace && item.steps.iter().any(Operation::sensitive) {
+                    if *c == Conflict::Replace
+                        && (apart || saved.contains(&d.join(&name)) || !self.may_replace(job, i, &d.join(&name)))
+                    {
                         Conflict::Number
                     } else {
                         *c
@@ -540,6 +597,7 @@ impl Inner {
                     path,
                     name: name.clone(),
                     saved: done,
+                    apart,
                     guards: item.guards.clone(),
                     facts: facts.clone(),
                 },

@@ -51,8 +51,10 @@ export const useVisible = (): ComputedRef<boolean> =>
 /** Later registrations win, so an open document handles Save before the window does. */
 type Handlers = Partial<Record<CommandName, () => void>>;
 const stack: { on: ComputedRef<boolean>; h: Handlers }[] = [];
+/** Open dialogs; nothing behind one may react to a key. */
+export const modals = { open: 0 };
 function onKey(e: KeyboardEvent): void {
-  if (e.defaultPrevented) return;
+  if (e.defaultPrevented || modals.open) return;
   const p = pressed(e),
     text = typing(e.target);
   for (const name of Object.keys(commands) as CommandName[]) {

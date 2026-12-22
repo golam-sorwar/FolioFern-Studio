@@ -16,6 +16,35 @@ fn sub_name<'a>(doc: &'a Doc, d: &'a Dictionary, k: &str) -> &'a [u8] {
     doc.key(d, k).and_then(|n| n.as_name().ok()).unwrap_or(b"")
 }
 
+/// Gives fonts written directly inside a resource list their own object, so every check sees them.
+fn separate_fonts(doc: &mut Doc) {
+    fn lift(o: &mut Object, new: &mut Vec<Dictionary>, next: u32) {
+        let d = match o {
+            Object::Array(a) => return a.iter_mut().for_each(|o| lift(o, new, next)),
+            Object::Dictionary(d) => d,
+            Object::Stream(s) => &mut s.dict,
+            _ => return,
+        };
+        for (k, v) in d.iter_mut() {
+            if let (b"Font", Object::Dictionary(list)) = (k.as_slice(), &mut *v) {
+                for (_, f) in list.iter_mut() {
+                    if let Object::Dictionary(font) = f {
+                        new.push(std::mem::take(font));
+                        *f = Object::Reference((next + new.len() as u32, 0));
+                    }
+                }
+            }
+            lift(v, new, next);
+        }
+    }
+    let (mut new, next) = (vec![], doc.d.max_id);
+    doc.d.objects.values_mut().for_each(|o| lift(o, &mut new, next));
+    for mut f in new {
+        f.set("Type", name("Font"));
+        doc.d.add_object(f);
+    }
+}
+
 /// Fonts whose glyphs are not in the file, as (object, name).
 pub fn missing_fonts(doc: &Doc) -> Vec<(ObjectId, String)> {
     let mut v: Vec<_> = doc
@@ -106,6 +135,7 @@ pub fn convert(doc: &mut Doc, substitute: bool) -> Result<()> {
         ));
     }
     forms::refresh(doc)?;
+    separate_fonts(doc);
     let missing = missing_fonts(doc);
     if let (Some((_, f)), false) = (missing.first(), substitute) {
         return Err(FfError::UnsupportedFont {
@@ -213,6 +243,7 @@ fn catalogue(doc: &mut Doc, removed: &mut Vec<&str>) -> Result<()> {
 }
 
 fn annotations(doc: &mut Doc, removed: &mut Vec<&str>) -> Result<()> {
+    let mut hidden = false;
     for p in doc.page_ids() {
         let Some(list) = doc.key(doc.dict(p)?, "Annots").and_then(|a| a.as_array().ok()).cloned() else {
             continue;
@@ -230,6 +261,13 @@ fn annotations(doc: &mut Doc, removed: &mut Vec<&str>) -> Result<()> {
                 removed.push("media and attachments");
                 continue;
             }
+            // Every remaining annotation must be shown, so concealed ones can't stay.
+            let flags = doc.key(&d, "F").and_then(num).unwrap_or(0.0) as i64;
+            if kind != b"Popup" && flags & (2 | 32) != 0 {
+                removed.push("hidden comments and fields");
+                hidden = true;
+                continue;
+            }
             let flat = doc
                 .rect_of(&d, "Rect")
                 .is_none_or(|r| r[2] - r[0] < 0.01 || r[3] - r[1] < 0.01);
@@ -245,10 +283,7 @@ fn annotations(doc: &mut Doc, removed: &mut Vec<&str>) -> Result<()> {
                 }
             }
             if kind != b"Popup" {
-                d.set(
-                    "F",
-                    (doc.key(&d, "F").and_then(num).unwrap_or(0.0) as i64 | 4) & !(1 | 2 | 32 | 256),
-                );
+                d.set("F", (flags | 4) & !(1 | 2 | 32 | 256));
             }
             if kind == b"Widget" {
                 d.remove(b"A");
@@ -264,6 +299,10 @@ fn annotations(doc: &mut Doc, removed: &mut Vec<&str>) -> Result<()> {
         }
         doc.dict_mut(p)?.set("Annots", Object::Array(kept));
     }
+    if hidden {
+        forms::drop_orphans(doc)?;
+    }
+    removed.sort_unstable();
     removed.dedup();
     Ok(())
 }

@@ -1,5 +1,5 @@
 /** State and actions of one open PDF, shared by the page views, rail and inspector. */
-import { computed, reactive, ref, shallowReactive, watch, type InjectionKey } from 'vue';
+import { computed, reactive, ref, shallowReactive, shallowRef, watch, type InjectionKey } from 'vue';
 import type { AnnotKind } from '@/bindings/AnnotKind';
 import type { Area } from '@/bindings/Area';
 import type { FfError } from '@/bindings/FfError';
@@ -93,6 +93,11 @@ export function moved(count: number, pages: Set<number>, before: number): number
   return [...rest.slice(0, at), ...all.filter((i) => pages.has(i)), ...rest.slice(at)];
 }
 
+const pale = '#ffd84d',
+  ink = '#1b4f8f';
+/** Fixed sizes the engine uses for comments. */
+export const NOTE_TEXT = 12,
+  NOTE_LINE = 2;
 export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mode) {
   const info = computed(() => tab.session.info as PdfInfo & { type: 'pdf' }),
     id = tab.session.session;
@@ -108,13 +113,13 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     fill: '',
     opacity: 1,
     text: '',
-    mark: '#ffd84d',
+    mark: pale,
     substitute: true,
     fit: false,
     everywhere: false,
   });
   const contents = shallowReactive(new Map<number, PageContent>()),
-    loading = new Set<number>();
+    loading = new Map<number, Promise<PageContent | null>>();
   const current = ref(0),
     busy = ref(false),
     failure = ref<FfError | null>(null);
@@ -125,14 +130,26 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     hits = ref<SearchHit[]>([]),
     hit = ref(-1),
     entries = reactive<Record<string, string>>({}),
-    chosen = ref(new Set<number>());
+    chosen = ref(new Set<number>()),
+    searching = ref(false),
+    /** Phrases whose matches were marked; each must be gone afterwards. */
+    secrets = ref<string[]>([]),
+    /** Finishes text being typed on a page. */
+    pendingText = shallowRef<(() => Promise<boolean>) | null>(null);
 
-  async function load(page: number): Promise<PageContent | null> {
-    const have = contents.get(page),
-      at = tab.session.version;
-    if (have) return have;
-    if (loading.has(page)) return null;
-    loading.add(page);
+  function load(page: number): Promise<PageContent | null> {
+    const have = contents.get(page);
+    if (have) return Promise.resolve(have);
+    const same = loading.get(page);
+    if (same) return same;
+    const mine = read(page).finally(() => {
+      if (loading.get(page) === mine) loading.delete(page);
+    });
+    loading.set(page, mine);
+    return mine;
+  }
+  async function read(page: number): Promise<PageContent | null> {
+    const at = tab.session.version;
     try {
       const c = await call('page', { session: id, page });
       if (at === tab.session.version) contents.set(page, c);
@@ -140,8 +157,6 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     } catch (e) {
       failure.value = asError(e);
       return null;
-    } finally {
-      loading.delete(page);
     }
   }
   function took(s: typeof tab.session, pagesMoved: boolean): void {
@@ -154,9 +169,22 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     if (pagesMoved) {
       chosen.value = new Set();
       marks.value = [];
+      secrets.value = [];
     }
     current.value = Math.min(current.value, info.value.pages.length - 1);
     forget(id, s.version);
+    if (Object.keys(entries).length) void dropLostEntries();
+  }
+  /** Entries typed for fields that no longer exist would make every later save fail. */
+  async function dropLostEntries(): Promise<void> {
+    const at = tab.session.version,
+      names = new Set<string>();
+    for (let page = 0; page < info.value.pages.length; page++) {
+      const c = contents.get(page) ?? (await call('page', { session: id, page }).catch(() => null));
+      if (!c || at !== tab.session.version) return;
+      for (const f of c.fields) names.add(f.name);
+    }
+    for (const n of Object.keys(entries)) if (!names.has(n)) delete entries[n];
   }
   /** Applies one change; the document stays as it was when the change is refused. */
   async function edit(op: Operation, extras: string[] = []): Promise<boolean> {
@@ -190,19 +218,35 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
       busy.value = false;
     }
   }
-  async function search(text: string, matchCase: boolean, wholeWord: boolean): Promise<void> {
+  let round = 0;
+  /** Reports whether these are still the newest results. */
+  async function search(text: string, matchCase: boolean, wholeWord: boolean): Promise<boolean> {
+    const mine = ++round;
     if (!text.trim()) {
       hits.value = [];
       hit.value = -1;
-      return;
+      searching.value = false;
+      return false;
     }
+    searching.value = true;
     try {
-      hits.value = await call('search', { session: id, text, matchCase, wholeWord });
+      const found = await call('search', { session: id, text, matchCase, wholeWord });
+      if (mine !== round) return false;
+      hits.value = found;
       const i = hits.value.findIndex((h) => h.page >= current.value);
       hit.value = hits.value.length ? Math.max(0, i) : -1;
+      return true;
     } catch (e) {
-      report(e);
+      if (mine === round) report(e);
+      return false;
+    } finally {
+      if (mine === round) searching.value = false;
     }
+  }
+  /** Puts everything typed but not yet applied into the document. */
+  async function settle(): Promise<boolean> {
+    if (pendingText.value && !(await pendingText.value())) return false;
+    return applyEntries();
   }
   async function applyEntries(): Promise<boolean> {
     const values = Object.entries(entries).map(([name, value]) => ({ name, value }));
@@ -212,13 +256,13 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     return true;
   }
   async function save(replace = false): Promise<boolean> {
-    // Typed form entries belong in the saved file.
-    if (!(await applyEntries())) return false;
+    if (!(await settle())) return false;
     try {
       const g = await call('pickSave', {
         name: replace ? tab.file.name : tab.session.dirty ? `${stem(tab.file.name)}-edited.pdf` : tab.file.name,
       });
       if (!g) return false;
+      busy.value = true;
       const s = await call('saveSession', { session: id, grant: g.grant, replaceOriginal: replace });
       if (s.version !== tab.session.version) took(s, false);
       else Object.assign(tab.session, s);
@@ -237,6 +281,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
         notify(m.title, m.next, 'error');
       }
       return false;
+    } finally {
+      busy.value = false;
     }
   }
   const selected = computed(() => {
@@ -250,6 +296,13 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   watch([addTool, noteTool, formTool], () => {
     draft.value = null;
   });
+  // Yellow suits a highlight and is unreadable as text or thin lines.
+  watch(noteTool, (now) => {
+    const thin = now === 'free-text' || now === 'ink';
+    if (thin && style.mark === pale) style.mark = ink;
+    else if (!thin && style.mark === ink) style.mark = pale;
+  });
+  const pending = computed(() => tab.session.dirty || Object.keys(entries).length > 0 || !!pendingText.value);
   const author = () => settings.author || 'Reviewer';
   return {
     tab,
@@ -279,6 +332,12 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     search,
     save,
     applyEntries,
+    settle,
+    open: ref(true),
+    pending,
+    pendingText,
+    searching,
+    secrets,
     author,
     goTo: (p: number) => {
       void p;

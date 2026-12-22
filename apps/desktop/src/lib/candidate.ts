@@ -6,7 +6,7 @@ import type { Operation } from '@/bindings/Operation';
 import type { OutputFile } from '@/bindings/OutputFile';
 import { asError, call } from './bridge';
 import { explain } from './format';
-import { finished, notify, report, settings, track } from './store';
+import { dropJob, finished, notify, report, settings, track } from './store';
 
 export interface Wish {
   file: OpenedFile;
@@ -23,10 +23,7 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
     live = '',
     kept = '';
   const drop = (j: string) => {
-    if (j)
-      void call('cancel', { job: j })
-        .then(() => call('forgetJob', { job: j }))
-        .catch(() => undefined);
+    if (j) void dropJob(j);
   };
 
   async function make(): Promise<void> {
@@ -143,7 +140,9 @@ export async function exportOnce(handle: string, steps: Operation[], name: strin
   try {
     const g = await call('pickSave', { name });
     if (!g) return;
-    const id = await call('start', { request: { schema: 1, inputs: [{ handle, revision: '' }], steps, pattern: name } });
+    const id = await call('start', {
+      request: { schema: 1, inputs: [{ handle, revision: '' }], steps, pattern: name.replace(/[{}]/g, '') },
+    });
     await track(id);
     const i = (await finished(id)).items[0],
       o = i?.outputs[0];
@@ -159,7 +158,7 @@ export async function exportOnce(handle: string, steps: Operation[], name: strin
       const x = explain(r.error);
       notify(x.title, x.next, 'error');
     } else if (r?.file) notify('Saved', r.file.name);
-    void call('forgetJob', { job: id });
+    void dropJob(id);
   } catch (e) {
     report(e);
   }

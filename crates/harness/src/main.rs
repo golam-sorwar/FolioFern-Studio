@@ -3,11 +3,12 @@ use ff_broker::{Broker, Event, Places, Reply, Shell};
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     time::Duration,
 };
-use tiny_http::{Header, Response, Server};
 
 #[derive(Default)]
 struct Bridge {
@@ -49,8 +50,9 @@ impl Shell for Bridge {
 }
 /// The desktop window's policy, with this server in place of the native bridge.
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
-fn header(k: &str, v: &str) -> Header {
-    Header::from_bytes(k, v).unwrap()
+struct Answer(u16, &'static str, Vec<u8>);
+fn js(v: Value, code: u16) -> Answer {
+    Answer(code, "application/json", v.to_string().into_bytes())
 }
 
 fn main() {
@@ -70,83 +72,90 @@ fn main() {
         },
     )
     .unwrap();
-    let server = Arc::new(Server::http(format!("127.0.0.1:{}", a[3])).unwrap());
+    let server = TcpListener::bind(format!("127.0.0.1:{}", a[3])).unwrap();
     println!("ready");
-    let threads: Vec<_> = (0..12)
-        .map(|_| {
-            let (s, b, shell, dist) = (server.clone(), b.clone(), shell.clone(), dist.clone());
-            std::thread::spawn(move || loop {
-                let Ok(mut r) = s.recv() else { return };
-                let mut body = String::new();
-                let _ = r.as_reader().read_to_string(&mut body);
-                let url = r.url().split('?').next().unwrap_or("/").to_owned();
-                let js = |v: Value, code: u16| {
-                    Response::from_data(v.to_string())
-                        .with_status_code(code)
-                        .with_header(header("Content-Type", "application/json"))
-                };
-                let _ = match url.as_str() {
-                    "/call" => match serde_json::from_str(&body) {
-                        Err(e) => r.respond(js(json!({"code":"invalidRequest","detail":e.to_string()}), 400)),
-                        Ok(c) => match b.run(c) {
-                            Ok(Reply::Json(v)) => r.respond(js(v, 200)),
-                            Ok(Reply::Pixels(p)) => r.respond(
-                                Response::from_data(p).with_header(header("Content-Type", "application/octet-stream")),
-                            ),
-                            Err(e) => r.respond(js(serde_json::to_value(e).unwrap(), 400)),
-                        },
-                    },
-                    "/events" => {
-                        let from: usize = body.parse().unwrap_or(0);
-                        let g = shell.events.lock().unwrap();
-                        let (g, _) = shell
-                            .wake
-                            .wait_timeout_while(g, Duration::from_secs(10), |e| e.len() <= from)
-                            .unwrap();
-                        let v = json!(g.get(from..).unwrap_or(&[]));
-                        drop(g);
-                        r.respond(js(v, 200))
-                    }
-                    "/shell" => {
-                        shell
-                            .answers
-                            .lock()
-                            .unwrap()
-                            .push_back(serde_json::from_str(&body).unwrap());
-                        r.respond(js(Value::Null, 200))
-                    }
-                    "/drop" => {
-                        b.opened(serde_json::from_str(&body).unwrap());
-                        r.respond(js(Value::Null, 200))
-                    }
-                    "/log" => r.respond(js(json!(*shell.log.lock().unwrap()), 200)),
-                    u => {
-                        let p = dist.join(if u == "/" {
-                            "index.html"
-                        } else {
-                            u.trim_start_matches('/')
-                        });
-                        let kind = match p.extension().and_then(|e| e.to_str()) {
-                            Some("html") => "text/html",
-                            Some("js") => "text/javascript",
-                            Some("css") => "text/css",
-                            Some("svg") => "image/svg+xml",
-                            _ => "application/octet-stream",
-                        };
-                        match std::fs::read(&p) {
-                            Ok(d) if !u.contains("..") => r.respond(
-                                Response::from_data(d)
-                                    .with_header(header("Content-Type", kind))
-                                    .with_header(header("Content-Security-Policy", CSP)),
-                            ),
-                            _ => r.respond(js(Value::Null, 404)),
-                        }
-                    }
-                };
-            })
-        })
-        .collect();
-    for t in threads {
-        let _ = t.join();
+    // One thread and one request per connection: slow calls and event polling never hold up another request.
+    for c in server.incoming().flatten() {
+        let (b, shell, dist) = (b.clone(), shell.clone(), dist.clone());
+        std::thread::spawn(move || serve(c, |url, body| answer(&b, &shell, &dist, url, body)));
+    }
+}
+
+fn serve(mut c: TcpStream, f: impl Fn(&str, &str) -> Answer) -> Option<()> {
+    let mut r = BufReader::new(c.try_clone().ok()?);
+    let mut line = String::new();
+    r.read_line(&mut line).ok()?;
+    let url = line.split_whitespace().nth(1)?.split('?').next()?.to_owned();
+    let mut length = 0;
+    loop {
+        line.clear();
+        r.read_line(&mut line).ok()?;
+        let Some((k, v)) = line.split_once(':') else { break };
+        if k.eq_ignore_ascii_case("content-length") {
+            length = v.trim().parse().ok()?;
+        }
+    }
+    let mut body = vec![0; length];
+    r.read_exact(&mut body).ok()?;
+    let Answer(code, kind, data) = f(&url, &String::from_utf8(body).ok()?);
+    write!(
+        c,
+        "HTTP/1.1 {code} Reply\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nContent-Security-Policy: {CSP}\r\nConnection: close\r\n\r\n",
+        data.len()
+    )
+    .ok()?;
+    c.write_all(&data).ok()
+}
+
+fn answer(b: &Broker, shell: &Bridge, dist: &Path, url: &str, body: &str) -> Answer {
+    match url {
+        "/call" => match serde_json::from_str(body) {
+            Err(e) => js(json!({"code":"invalidRequest","detail":e.to_string()}), 400),
+            Ok(c) => match b.run(c) {
+                Ok(Reply::Json(v)) => js(v, 200),
+                Ok(Reply::Pixels(p)) => Answer(200, "application/octet-stream", p),
+                Err(e) => js(serde_json::to_value(e).unwrap(), 400),
+            },
+        },
+        "/events" => {
+            let from: usize = body.parse().unwrap_or(0);
+            let g = shell.events.lock().unwrap();
+            let (g, _) = shell
+                .wake
+                .wait_timeout_while(g, Duration::from_secs(10), |e| e.len() <= from)
+                .unwrap();
+            js(json!(g.get(from..).unwrap_or(&[])), 200)
+        }
+        "/shell" => {
+            shell
+                .answers
+                .lock()
+                .unwrap()
+                .push_back(serde_json::from_str(body).unwrap());
+            js(Value::Null, 200)
+        }
+        "/drop" => {
+            b.opened(serde_json::from_str(body).unwrap());
+            js(Value::Null, 200)
+        }
+        "/log" => js(json!(*shell.log.lock().unwrap()), 200),
+        u => {
+            let p = dist.join(if u == "/" {
+                "index.html"
+            } else {
+                u.trim_start_matches('/')
+            });
+            let kind = match p.extension().and_then(|e| e.to_str()) {
+                Some("html") => "text/html",
+                Some("js") => "text/javascript",
+                Some("css") => "text/css",
+                Some("svg") => "image/svg+xml",
+                _ => "application/octet-stream",
+            };
+            match std::fs::read(&p) {
+                Ok(d) if !u.contains("..") => Answer(200, kind, d),
+                _ => js(Value::Null, 404),
+            }
+        }
     }
 }

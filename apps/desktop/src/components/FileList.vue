@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The input files of a tool: add, reorder, remove, and see problems inline. */
-import { onUnmounted, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import type { Kind } from '@/bindings/Kind';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import { call } from '@/lib/bridge';
@@ -19,7 +19,7 @@ const over = ref(false),
   drag = ref(-1),
   loading = ref(0);
 const words: Record<Kind, string> = { pdf: 'PDFs', image: 'images', document: 'documents', file: 'files' };
-const what = props.kinds.map((k) => words[k]).join(' or ') || 'files';
+const what = computed(() => props.kinds.map((k) => words[k]).join(' or ') || 'files');
 const type = (f: OpenedFile): Kind | null => (f.info ? f.info.type : null);
 
 async function add(list: OpenedFile[]) {
@@ -40,7 +40,7 @@ async function add(list: OpenedFile[]) {
     if (wrong.length)
       notify(
         wrong.length === 1 ? `${wrong[0]} wasn’t added` : `${plural(wrong.length, 'file')} weren’t added`,
-        `This tool works with ${what}.`,
+        `This tool works with ${what.value}.`,
       );
     if (rows.length) emit('added', rows);
   } catch (e) {

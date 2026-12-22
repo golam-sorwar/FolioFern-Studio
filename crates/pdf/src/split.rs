@@ -33,16 +33,19 @@ pub fn plan(doc: &Doc, bytes: &[u8], rule: &SplitBy) -> Result<Vec<Part>> {
             ranges
                 .iter()
                 .map(|r| {
-                    ff_core::pages::parse_sequence(r, n, &[]).map(|p| {
+                    ff_core::pages::parse_sequence(r, n, &[]).and_then(|p| {
+                        if p.is_empty() {
+                            return Err(FfError::invalid(format!("“{r}” contains no pages")));
+                        }
                         let run = p.windows(2).all(|w| w[1] == w[0] + 1);
-                        Part {
+                        Ok(Part {
                             label: if run {
                                 range(p[0], p[p.len() - 1]).label
                             } else {
                                 format!("pages-{}", r.replace([' ', ','], "_").trim_matches('_'))
                             },
                             pages: p,
-                        }
+                        })
                     })
                 })
                 .collect::<Result<_>>()?

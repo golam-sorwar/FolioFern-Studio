@@ -1,0 +1,92 @@
+# Builds and tests on every supported system. Nothing is signed or published here.
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, heif: true }
+          - { os: macos-14, heif: true }
+          - { os: windows-2022, heif: false }
+    runs-on: ${{ matrix.os }}
+    env:
+      FEATURES: ${{ matrix.heif && '--features ff-worker/heif' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Linux libraries and checkers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm qpdf poppler-utils openssl \
+            tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben libreoffice python3-pil python3-numpy
+      - name: macOS libraries and checkers
+        if: runner.os == 'macOS'
+        run: |
+          brew install libheif nasm qpdf poppler openssl@3 tesseract tesseract-lang
+          brew install --cask libreoffice
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - name: Windows checkers
+        if: runner.os == 'Windows'
+        run: choco install -y nasm qpdf poppler openssl libreoffice-fresh tesseract
+      - run: rustup component add rustfmt clippy
+      - run: node scripts/setup.mjs
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: pnpm build && pnpm test && pnpm format:check
+        working-directory: apps/desktop
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets $FEATURES -- -D warnings
+      - run: cargo build --workspace $FEATURES
+      - run: cargo test --workspace $FEATURES
+      - name: Complete workflows in a browser
+        if: runner.os == 'Linux'
+        run: |
+          npm install --global playwright
+          npx playwright install --with-deps chromium
+          NODE_PATH="$(npm root --global)" node tests/ui/run.mjs
+      - run: node scripts/notices.mjs --check
+        if: runner.os == 'Linux'
+  package:
+    needs: test
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, macos-13, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm
+      - if: runner.os == 'macOS'
+        run: brew install nasm
+      - if: runner.os == 'Windows'
+        run: choco install -y nasm
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: node scripts/package.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ matrix.os }}
+          path: target/release/bundle/*/*.*
+          retention-days: 7

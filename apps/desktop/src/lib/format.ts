@@ -121,6 +121,8 @@ const notes: Record<string, string> = {
   'metadata-dropped': 'Camera details aren’t stored in this format',
   'dimensions-reduced': 'Dimensions were reduced to meet the size limit',
   'signature-removed': 'This copy is no longer signed',
+  'picture-remains': 'The old picture is no longer shown but is still stored in the file',
+  'field-font-changed': 'Field text was drawn in a standard font',
   'protection-removed': 'This copy opens without a password',
   'labels-removed': 'Custom page labels were removed',
   'fields-renamed': 'Form fields with the same name were renamed',
@@ -150,6 +152,7 @@ export function note(w: Warning): string {
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
   if (w.code === 'replace-skipped')
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
+  if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
   if (w.code === 'archive-removed') return `Removed for archiving: ${w.detail}`;
   if (w.code === 'recognised') return capital(w.detail);
   return notes[w.code] ?? capital(w.detail);

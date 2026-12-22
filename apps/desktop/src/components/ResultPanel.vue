@@ -82,7 +82,7 @@ async function zip() {
 const run = (p: Promise<unknown>) => void p.catch(report);
 async function openHere(handle: string) {
   try {
-    await openFiles([await call('useOutput', { handle })]);
+    await openFiles([await call('useOutput', { handle, keep: true })]);
   } catch (e) {
     report(e);
   }
@@ -100,8 +100,9 @@ async function retry() {
   <section v-if="s" class="result" :class="{ compact }" aria-live="polite">
     <template v-if="!over">
       <div class="row">
-        <strong class="grow">{{ status }}</strong
-        ><span v-if="items.length > 1" class="muted num">{{ done }} of {{ items.length }}</span>
+        <strong class="grow">{{ status }}</strong><span v-if="items.length > 1" class="muted num"
+          >{{ done }} of {{ items.length }}</span
+        >
       </div>
       <div
         class="progress"

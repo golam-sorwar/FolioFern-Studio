@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Every page as a card: choose, drag to reorder, and act on the chosen pages. */
-import { computed, inject, ref, useTemplateRef } from 'vue';
+import { computed, inject, nextTick, ref, useTemplateRef } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import TileSurface from '@/components/TileSurface.vue';
 import { editorKey, moved, ranges } from '@/lib/editor';
@@ -45,9 +45,13 @@ async function reorder(set: Set<number>, at: number) {
   const order = moved(pages.value.length, set, at);
   if (order.some((v, i) => v !== i)) await ed.edit({ op: 'reorder-pages', order });
 }
-function shift(i: number, by: number) {
+async function shift(i: number, by: number) {
   const to = by < 0 ? i - 1 : i + 2;
-  if (to >= 0 && to <= pages.value.length) void reorder(new Set([i]), to);
+  if (to < 0 || to > pages.value.length) return;
+  await reorder(new Set([i]), to);
+  // Focus stays with the page that moved.
+  await nextTick();
+  root.value?.querySelectorAll<HTMLElement>('.pick')[i + by]?.focus();
 }
 const list = computed(() => ranges(ed.chosen.value));
 defineExpose({ list });

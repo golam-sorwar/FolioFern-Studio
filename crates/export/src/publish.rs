@@ -27,8 +27,8 @@ impl Identity {
             use std::os::unix::fs::MetadataExt;
             (m.dev(), m.ino())
         };
-        #[cfg(not(unix))]
-        let unique = (0, 0);
+        #[cfg(windows)]
+        let unique = file_index(p).unwrap_or((0, 0));
         Ok(Self {
             len: m.len(),
             modified: m.modified().ok(),
@@ -45,6 +45,25 @@ impl Identity {
     /// Whether both describe one physical file, including through links.
     pub fn same_file(&self, o: &Self) -> bool {
         self.unique != (0, 0) && self.unique == o.unique
+    }
+}
+
+/// Volume and file number, which stay the same whatever name or letter case leads to the file.
+#[cfg(windows)]
+fn file_index(p: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    let f = File::open(p).ok()?;
+    // SAFETY: the handle is open for the whole call and the structure is plain data filled by it.
+    unsafe {
+        let mut i: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
+        (GetFileInformationByHandle(f.as_raw_handle(), &mut i) != 0).then(|| {
+            (
+                // Never (0, 0), which stands for unknown.
+                i.dwVolumeSerialNumber as u64 | 1 << 32,
+                (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64,
+            )
+        })
     }
 }
 
@@ -150,6 +169,11 @@ pub fn publish(
         }
     }
     Err(FfError::DestinationExists)
+}
+
+/// Whether a path leads to one of these files, by any name.
+pub fn is_one_of(p: &Path, files: &[(PathBuf, Identity)]) -> bool {
+    files.iter().any(|f| f.0 == p) || Identity::of(p).is_ok_and(|i| files.iter().any(|f| f.1.same_file(&i)))
 }
 
 fn sync_dir(_dir: &Path) {

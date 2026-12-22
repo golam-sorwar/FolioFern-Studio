@@ -71,7 +71,7 @@ useShortcuts({
   palette: () => {
     palette.value = true;
   },
-  close: () => void closeTab(activeId.value),
+  close: () => closeTab(activeId.value),
   settings: () => show('settings'),
 });
 </script>
@@ -179,7 +179,7 @@ useShortcuts({
       @close="leaving = null"
     >
       <p v-if="leaving.unsaved.length" class="muted">
-        Unsaved changes: <strong>{{ leaving.unsaved.join(', ') }}</strong>. The files on disk stay as they are.
+        Not saved yet: <strong>{{ leaving.unsaved.join(', ') }}</strong>. The files on disk stay as they are.
       </p>
       <p v-if="leaving.working" class="muted">Files are still being processed. Finished results are kept, the rest will stop.</p>
       <div class="actions">
@@ -189,7 +189,12 @@ useShortcuts({
     </ModalDialog>
     <ModalDialog v-if="closing" title="Close without saving?" @close="closing = null">
       <p class="muted">
-        Your changes to <strong>{{ closing.title }}</strong> haven’t been saved. The file on disk stays as it is.
+        {{ closing.kind === 'document' ? 'Your changes to' : 'The finished result of' }} <strong>{{ closing.title }}</strong>
+        {{
+          closing.kind === 'document'
+            ? 'haven’t been saved. The file on disk stays as it is.'
+            : 'hasn’t been saved. Closing the tab discards it.'
+        }}
       </p>
       <div class="actions">
         <button
@@ -200,8 +205,8 @@ useShortcuts({
             closing = null;
           "
         >
-          Discard changes</button
-        ><button type="button" class="btn primary" autofocus @click="closing = null">Keep editing</button>
+          Discard</button
+        ><button type="button" class="btn primary" autofocus @click="closing = null">Keep open</button>
       </div>
     </ModalDialog>
   </div>

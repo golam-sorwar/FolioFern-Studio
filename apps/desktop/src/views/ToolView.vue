@@ -8,9 +8,9 @@ import ResultPreview from '@/components/ResultPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
-import { capabilities, ended, finished, jobs, report, settings, track } from '@/lib/store';
+import { capabilities, dropJob, ended, finished, jobs, report, settings, track, unsaved } from '@/lib/store';
 import { problems, start, type Tool } from '@/lib/tools';
-const props = defineProps<{ tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[] }>();
+const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[] }>();
 const files = ref<OpenedFile[]>([...props.files]),
   values = ref(start(props.tool.fields)),
   job = ref(''),
@@ -82,19 +82,21 @@ async function run() {
   }
 }
 function again() {
-  if (job.value) void call('forgetJob', { job: job.value });
+  if (job.value) void dropJob(job.value);
   job.value = '';
+  stale.value = false;
 }
+/** The list changed after this result was made. */
+const stale = ref(false);
+const drafts = computed(() => outputs.value.some((o) => !o.saved));
+unsaved.set(props.id, () => drafts.value);
 watch(files, () => {
-  if (job.value) again();
+  // A finished result that nobody saved is worth more than an up-to-date form.
+  if (drafts.value) stale.value = true;
+  else if (job.value) again();
 });
 onUnmounted(() => {
-  if (job.value) {
-    const j = job.value;
-    void call('cancel', { job: j })
-      .then(() => call('forgetJob', { job: j }))
-      .catch(() => undefined);
-  }
+  if (job.value) void dropJob(job.value);
 });
 </script>
 <template>
@@ -111,11 +113,13 @@ onUnmounted(() => {
       <ResultPreview v-if="outputs.length" :key="job" :outputs="outputs" />
     </div>
     <aside class="inspector scroll" aria-label="Settings">
+      <p v-if="stale" class="hint" role="status">
+        The file list has changed since this result was made. Save it, or choose Change settings to run again.
+      </p>
       <ResultPanel v-if="job" :job="job" @again="again" />
       <form v-else class="stack form" @submit.prevent="run">
         <div v-if="tool.extra" class="field">
-          <span class="label">{{ tool.extra.label }}</span
-          ><button type="button" class="btn wide" @click="pickExtra">
+          <span class="label">{{ tool.extra.label }}</span><button type="button" class="btn wide" @click="pickExtra">
             <AppIcon name="open" :size="18" /><span class="clip">{{ extra?.name ?? 'Choose…' }}</span></button
           ><span class="hint">{{ tool.extra.hint }}</span>
         </div>

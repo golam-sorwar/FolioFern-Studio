@@ -14,11 +14,13 @@ const props = defineProps<{
 }>();
 const model = defineModel<number | null>({ required: true });
 const text = ref(show(model.value));
+let typing = false;
 function show(n: number | null) {
   return n === null || !Number.isFinite(n) ? '' : String(Math.round(n * 1000) / 1000);
 }
 watch(model, (n) => {
-  if (parse(text.value) !== n) text.value = show(n);
+  // Rounding by the owner must not rewrite a number while it is being typed.
+  if (!typing && parse(text.value) !== n) text.value = show(n);
 });
 function parse(s: string) {
   const t = s.trim().replace(',', '.');
@@ -26,9 +28,15 @@ function parse(s: string) {
 }
 function type(e: Event) {
   text.value = (e.target as HTMLInputElement).value;
+  typing = true;
   model.value = parse(text.value);
 }
+function leave() {
+  typing = false;
+  text.value = show(model.value);
+}
 function nudge(by: number) {
+  typing = false;
   const v = (model.value ?? 0) + by * (props.step ?? 1);
   model.value = Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, Math.round(v * 1000) / 1000));
 }
@@ -46,7 +54,7 @@ function nudge(by: number) {
       :placeholder="placeholder"
       :disabled="disabled"
       @input="type"
-      @blur="text = show(model)"
+      @blur="leave"
       @keydown.up.prevent="nudge($event.shiftKey ? 10 : 1)"
       @keydown.down.prevent="nudge($event.shiftKey ? -10 : -1)"
     /><span v-if="unit">{{ unit }}</span></span

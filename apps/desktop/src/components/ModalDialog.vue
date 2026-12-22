@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Keeps focus inside, closes on Escape and returns focus where it was. */
 import { onMounted, onUnmounted, useId, useTemplateRef } from 'vue';
+import { modals } from '@/lib/shortcuts';
 defineProps<{ title: string }>();
 const emit = defineEmits<{ close: [] }>();
 const box = useTemplateRef<HTMLElement>('box'),
@@ -22,12 +23,18 @@ function tab(e: KeyboardEvent) {
     first.focus();
   }
 }
-onMounted(() => (box.value?.querySelector<HTMLElement>('[autofocus]') ?? stops()[0])?.focus());
-onUnmounted(() => before?.focus());
+onMounted(() => {
+  modals.open++;
+  (box.value?.querySelector<HTMLElement>('[autofocus]') ?? stops()[0])?.focus();
+});
+onUnmounted(() => {
+  modals.open--;
+  before?.focus();
+});
 </script>
 <template>
   <div class="veil" @pointerdown.self="emit('close')" @keydown.esc.stop="emit('close')">
-    <div ref="box" class="dialog" role="dialog" aria-modal="true" :aria-labelledby="id" @keydown.tab="tab">
+    <div ref="box" class="dialog" tabindex="-1" role="dialog" aria-modal="true" :aria-labelledby="id" @keydown.tab="tab">
       <h2 :id="id">{{ title }}</h2>
       <slot />
     </div>

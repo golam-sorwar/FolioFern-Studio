@@ -317,10 +317,12 @@ pub fn labels(doc: &Doc, count: usize) -> Vec<Option<String>> {
             .take(e.get(i + 1).map_or(count, |n| n.0).min(count))
             .skip(*from)
         {
-            let n = st + (k - from) as u32;
+            let n = st.max(1).saturating_add((k - from) as u32);
             *slot = Some(
                 pre.clone()
                     + &match s {
+                        // Letters and numerals grow with the number; past any real use, digits stay readable.
+                        Some(b"r" | b"R" | b"A" | b"a") if n > 4000 => n.to_string(),
                         Some(b"r") => ff_core::pages::roman(n, false),
                         Some(b"R") => ff_core::pages::roman(n, true),
                         Some(b"A" | b"a") => {

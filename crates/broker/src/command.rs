@@ -146,6 +146,10 @@ pub enum Command {
     /// Makes a result available as an input, for comparison or further work.
     UseOutput {
         handle: String,
+        /// Keep an unsaved result readable after its job is forgotten.
+        #[serde(default)]
+        #[ts(optional)]
+        keep: Option<bool>,
     },
 
     Settings,

@@ -42,7 +42,20 @@ api! {
     FPDFText_CountChars(P) -> c_int;
     FPDFText_GetUnicode(P, c_int) -> c_uint;
     FPDFText_GetLooseCharBox(P, c_int, *mut [f32; 4]) -> c_int;
+    FPDF_GetFormType(P) -> c_int;
+    FPDFDOC_InitFormFillEnvironment(P, *mut FormInfo) -> P;
+    FPDFDOC_ExitFormFillEnvironment(P);
+    FORM_OnAfterLoadPage(P, P);
+    FORM_OnBeforeClosePage(P, P);
+    FPDF_FFLDraw(P, P, P, c_int, c_int, c_int, c_int, c_int, c_int);
     FPDF_SaveAsCopy(P, *mut FileWrite, c_ulong) -> c_int;
+}
+
+/// Callbacks of the form module. None are supplied, so forms can be drawn but never act.
+#[repr(C)]
+struct FormInfo {
+    version: c_int,
+    callbacks: [usize; 63],
 }
 
 #[repr(C)]
@@ -125,19 +138,33 @@ impl Pdfium {
             });
         }
         let pages = unsafe { (a.FPDF_GetPageCount)(h) }.max(0) as usize;
+        // Field values are painted by the form module, not with the page.
+        let mut info = Box::new(FormInfo {
+            version: 1,
+            callbacks: [0; 63],
+        });
+        let form = if unsafe { (a.FPDF_GetFormType)(h) } == 0 {
+            std::ptr::null_mut()
+        } else {
+            unsafe { (a.FPDFDOC_InitFormFillEnvironment)(h, &mut *info) }
+        };
         Ok(View {
             lib: self,
             h,
+            form,
+            _info: info,
             pages,
             _bytes: bytes,
         })
     }
 }
 
-/// An open document. The bytes outlive the native handle.
+/// An open document. The bytes and form callbacks outlive the native handles.
 pub struct View {
     lib: &'static Pdfium,
     h: P,
+    form: P,
+    _info: Box<FormInfo>,
     pub pages: usize,
     _bytes: Vec<u8>,
 }
@@ -145,17 +172,29 @@ unsafe impl Send for View {}
 impl Drop for View {
     fn drop(&mut self) {
         let a = self.api();
-        unsafe { (a.FPDF_CloseDocument)(self.h) }
+        unsafe {
+            if !self.form.is_null() {
+                (a.FPDFDOC_ExitFormFillEnvironment)(self.form);
+            }
+            (a.FPDF_CloseDocument)(self.h)
+        }
     }
 }
 
 struct Page<'a> {
     a: &'a Api,
     h: P,
+    /// Set while the form module holds this page.
+    form: P,
 }
 impl Drop for Page<'_> {
     fn drop(&mut self) {
-        unsafe { (self.a.FPDF_ClosePage)(self.h) }
+        unsafe {
+            if !self.form.is_null() {
+                (self.a.FORM_OnBeforeClosePage)(self.h, self.form);
+            }
+            (self.a.FPDF_ClosePage)(self.h)
+        }
     }
 }
 
@@ -178,7 +217,11 @@ impl View {
         if h.is_null() {
             Err(FfError::damaged(format!("page {} could not be read", i + 1)))
         } else {
-            Ok(Page { a, h })
+            Ok(Page {
+                a,
+                h,
+                form: std::ptr::null_mut(),
+            })
         }
     }
     /// Full rights are reported as every permission bit set; the two lowest bits are reserved.
@@ -204,7 +247,11 @@ impl View {
         annotations: bool,
     ) -> Result<image::RgbaImage> {
         let a = self.api();
-        let p = self.page(&a, i)?;
+        let mut p = self.page(&a, i)?;
+        if annotations && !self.form.is_null() {
+            unsafe { (a.FORM_OnAfterLoadPage)(p.h, self.form) };
+            p.form = self.form;
+        }
         let (pw, ph) = unsafe { ((a.FPDF_GetPageWidthF)(p.h), (a.FPDF_GetPageHeightF)(p.h)) };
         let (fw, fh) = ((pw * scale).round().max(1.0), (ph * scale).round().max(1.0));
         if !(fw < 1e6 && fh < 1e6) || w == 0 || h == 0 || w > 16384 || h > 16384 {
@@ -220,9 +267,22 @@ impl View {
                 });
             }
             (a.FPDFBitmap_FillRect)(b, 0, 0, w as c_int, h as c_int, 0xFFFF_FFFF);
-            // REVERSE_BYTE_ORDER yields RGBA; ANNOT paints annotations and form fields.
+            // REVERSE_BYTE_ORDER yields RGBA; ANNOT paints annotations other than form fields.
             let flags = 0x10 | if annotations { 0x01 } else { 0 };
             (a.FPDF_RenderPageBitmap)(b, p.h, -(x as c_int), -(y as c_int), fw as c_int, fh as c_int, 0, flags);
+            if !p.form.is_null() {
+                (a.FPDF_FFLDraw)(
+                    p.form,
+                    b,
+                    p.h,
+                    -(x as c_int),
+                    -(y as c_int),
+                    fw as c_int,
+                    fh as c_int,
+                    0,
+                    flags,
+                );
+            }
             (a.FPDFBitmap_Destroy)(b);
         }
         buf.chunks_exact_mut(4).for_each(|p| p[3] = 255);

@@ -1,0 +1,373 @@
+//! Defects found in review. Each test failed before its fix.
+use ff_core::*;
+use ff_pdf::{
+    annot, archive, compress,
+    doc::{name, rect, text},
+    draw, edit, forms, images, outline, pages, redact, render, split, Doc, Pdfium,
+};
+use lopdf::{Dictionary, Object, ObjectId, Stream};
+
+fn area(x: f32, y: f32, w: f32, h: f32) -> Area {
+    Area { x, y, w, h }
+}
+fn dict<const N: usize>(e: [(&str, Object); N]) -> Dictionary {
+    Dictionary::from_iter(e)
+}
+fn blank(n: usize) -> Doc {
+    let mut d = Doc::blank();
+    let ids: Vec<ObjectId> = (0..n)
+        .map(|_| pages::blank_page(&mut d, 300.0, 400.0, None).unwrap())
+        .collect();
+    d.set_pages(&ids).unwrap();
+    d
+}
+fn view(b: &[u8]) -> render::View {
+    Pdfium::get().unwrap().open(b.to_vec(), None).unwrap()
+}
+/// Share of dark pixels in a page area.
+fn ink(b: &[u8], page: usize, a: Area) -> f64 {
+    let i = view(b).render(page, 72.0).unwrap();
+    let c = image::imageops::crop_imm(&i, a.x as u32, a.y as u32, a.w as u32, a.h as u32).to_image();
+    pages::coverage(&c)
+}
+fn attach(d: &mut Doc, a: Dictionary) -> ObjectId {
+    let id = d.d.add_object(a);
+    let p = d.page(0).unwrap();
+    annot::attach(d, p, id).unwrap();
+    id
+}
+fn set_form(d: &mut Doc, fields: &[ObjectId], more: Dictionary) {
+    let mut f = more;
+    f.set("Fields", Object::Array(fields.iter().map(|i| (*i).into()).collect()));
+    let root = d.root_id().unwrap();
+    d.dict_mut(root).unwrap().set("AcroForm", f);
+}
+fn field(name_: &str, value: &str, y: f64) -> Dictionary {
+    dict([
+        ("Type", name("Annot")),
+        ("Subtype", name("Widget")),
+        ("FT", name("Tx")),
+        ("T", text(name_)),
+        ("V", text(value)),
+        ("F", 4.into()),
+        ("Rect", rect([40.0, y, 200.0, y + 24.0])),
+        ("DA", Object::string_literal("/Helv 14 Tf 0 g")),
+    ])
+}
+
+#[test]
+fn field_values_are_drawn_and_survive_redaction() {
+    let mut d = blank(1);
+    forms::add_field(
+        &mut d,
+        0,
+        &area(40.0, 100.0, 200.0, 30.0),
+        FieldKind::Text,
+        "n",
+        &[],
+        false,
+        "",
+    )
+    .unwrap();
+    let value = FieldValue {
+        name: "n".into(),
+        value: "Margaret Example".into(),
+    };
+    forms::fill(&mut d, &[value]).unwrap();
+    let b = d.save().unwrap();
+    let inside = area(44.0, 104.0, 150.0, 22.0);
+    assert!(ink(&b, 0, inside) > 0.03, "the viewer shows the value");
+    let marks = [RedactMark {
+        page: 0,
+        area: area(10.0, 300.0, 50.0, 20.0),
+    }];
+    let (r, _) = redact::redact(&b, &marks, 150.0, "#000000", &[]).unwrap();
+    assert!(ink(&r, 0, inside) > 0.03, "an unrelated redaction keeps it");
+}
+
+#[test]
+fn values_without_appearances_are_drawn_before_the_flag_goes() {
+    let mut d = blank(1);
+    let a = attach(&mut d, field("a", "", 300.0));
+    let b = attach(&mut d, field("b", "Kept", 200.0));
+    set_form(&mut d, &[a, b], dict([("NeedAppearances", true.into())]));
+    let v = FieldValue {
+        name: "a".into(),
+        value: "New".into(),
+    };
+    forms::fill(&mut d, &[v]).unwrap();
+    assert!(d.dict(b).unwrap().has(b"AP"));
+    let out = d.save().unwrap();
+    assert!(ink(&out, 0, area(40.0, 176.0, 100.0, 24.0)) > 0.02);
+}
+
+#[test]
+fn filled_text_follows_colour_alignment_and_background() {
+    let mut d = blank(1);
+    let mut f = field("a", "", 300.0);
+    f.set("DA", Object::string_literal("/Helv 14 Tf 1 0 0 rg"));
+    f.set("Q", 2);
+    f.set(
+        "MK",
+        dict([("BG", Object::Array(vec![0.8.into(), 0.9.into(), 1.into()]))]),
+    );
+    let a = attach(&mut d, f);
+    set_form(&mut d, &[a], Dictionary::new());
+    let v = FieldValue {
+        name: "a".into(),
+        value: "Hi".into(),
+    };
+    forms::fill(&mut d, &[v]).unwrap();
+    let i = view(&d.save().unwrap()).render(0, 72.0).unwrap();
+    let red =
+        |x0: u32, x1: u32| (x0..x1).any(|x| (76..100).any(|y| i.get_pixel(x, y)[0] > 200 && i.get_pixel(x, y)[1] < 90));
+    assert!(red(170, 200) && !red(40, 150), "red text sits on the right");
+    assert!(i.get_pixel(60, 88)[0] < 215, "the background is kept");
+}
+
+#[test]
+fn a_radio_button_may_be_called_no() {
+    let mut d = blank(1);
+    let mut kids = vec![];
+    for (n, x) in [("Yes", 40.0), ("No", 80.0)] {
+        let look = d.add_stream(
+            dict([("Subtype", name("Form")), ("BBox", rect([0.0, 0.0, 10.0, 10.0]))]),
+            b"0 0 10 10 re f".to_vec(),
+        );
+        kids.push(attach(
+            &mut d,
+            dict([
+                ("Subtype", name("Widget")),
+                ("Rect", rect([x, 300.0, x + 10.0, 310.0])),
+                ("AS", name("Off")),
+                ("AP", dict([("N", dict([(n, look.into())]).into())]).into()),
+            ]),
+        ));
+    }
+    let group = d.d.add_object(dict([
+        ("FT", name("Btn")),
+        ("Ff", (1i64 << 15).into()),
+        ("T", text("r")),
+        ("Kids", Object::Array(kids.iter().map(|i| (*i).into()).collect())),
+    ]));
+    set_form(&mut d, &[group], Dictionary::new());
+    let v = FieldValue {
+        name: "r".into(),
+        value: "No".into(),
+    };
+    forms::fill(&mut d, &[v]).unwrap();
+    let on = |i: ObjectId| d.dict(i).unwrap().get(b"AS").unwrap().as_name().unwrap().to_vec();
+    assert_eq!((on(kids[0]), on(kids[1])), (b"Off".to_vec(), b"No".to_vec()));
+}
+
+#[test]
+fn sanitising_reaches_nested_actions_and_hidden_fields() {
+    let js = |s: &str| dict([("S", name("JavaScript")), ("JS", Object::string_literal(s))]);
+    let mut d = blank(1);
+    let mut hidden = field("h", "HIDDENVALUE", 300.0);
+    hidden.set("F", 2);
+    let shown = attach(&mut d, field("s", "SHOWNVALUE", 200.0));
+    let h = attach(&mut d, hidden);
+    set_form(&mut d, &[h, shown], Dictionary::new());
+    let link = |a: Dictionary| {
+        dict([
+            ("Subtype", name("Link")),
+            ("Rect", rect([10.0, 10.0, 50.0, 30.0])),
+            ("A", a.into()),
+        ])
+    };
+    let mut chain = dict([
+        ("S", name("URI")),
+        ("URI", Object::string_literal("https://example.com/")),
+    ]);
+    chain.set("Next", Object::Array(vec![js("NEXTJS").into()]));
+    attach(&mut d, link(chain));
+    // An annotation written directly in the page's list.
+    let p = d.page(0).unwrap();
+    let mut list = d.dict(p).unwrap().get(b"Annots").unwrap().as_array().unwrap().clone();
+    list.push(link(js("DIRECTJS")).into());
+    d.dict_mut(p).unwrap().set("Annots", Object::Array(list));
+    redact::sanitise(&mut d).unwrap();
+    let b = d.save().unwrap();
+    let d = Doc::open(&b, None).unwrap();
+    let has = |t: &str| redact::contains(&d, &b, &[t.to_owned()]);
+    for t in ["HIDDENVALUE", "NEXTJS", "DIRECTJS", "JavaScript"] {
+        assert!(!has(t), "{t} is gone");
+    }
+    assert!(has("SHOWNVALUE") && has("https://example.com/"));
+}
+
+#[test]
+fn archiving_never_reveals_hidden_marks() {
+    let mut d = blank(1);
+    draw::add_text(
+        &mut d,
+        0,
+        &area(20.0, 20.0, 200.0, 30.0),
+        "Report",
+        14.0,
+        "#000000",
+        false,
+    )
+    .unwrap();
+    let look = d.add_stream(
+        dict([("Subtype", name("Form")), ("BBox", rect([0.0, 0.0, 50.0, 50.0]))]),
+        b"1 0 0 rg 0 0 50 50 re f".to_vec(),
+    );
+    attach(
+        &mut d,
+        dict([
+            ("Subtype", name("Square")),
+            ("Rect", rect([100.0, 100.0, 150.0, 150.0])),
+            ("F", 2.into()),
+            ("AP", dict([("N", look.into())]).into()),
+        ]),
+    );
+    archive::convert(&mut d, true).unwrap();
+    assert!(d
+        .warnings
+        .iter()
+        .any(|w| w.code == "archive-removed" && w.detail.contains("hidden")));
+    assert_eq!(ink(&d.save().unwrap(), 0, area(100.0, 250.0, 50.0, 50.0)), 0.0);
+}
+
+#[test]
+fn fonts_inside_resource_lists_are_checked_before_archiving() {
+    let mut d = blank(1);
+    let p = d.page(0).unwrap();
+    let font = dict([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Helvetica")),
+    ]);
+    d.dict_mut(p)
+        .unwrap()
+        .set("Resources", dict([("Font", dict([("F1", font.into())]).into())]));
+    d.set_page_content(p, b"BT /F1 20 Tf 40 300 Td (Hello) Tj ET".to_vec())
+        .unwrap();
+    let copy = d.save().unwrap();
+    assert!(matches!(
+        archive::convert(&mut Doc::open(&copy, None).unwrap(), false),
+        Err(FfError::UnsupportedFont { .. })
+    ));
+    let mut d = Doc::open(&copy, None).unwrap();
+    archive::convert(&mut d, true).unwrap();
+    assert!(archive::missing_fonts(&d).is_empty());
+    assert!(ink(&d.save().unwrap(), 0, area(40.0, 80.0, 60.0, 24.0)) > 0.02);
+}
+
+/// A half black, half light one-channel JPEG in the given colour space.
+fn scan(space: Object, extra: Option<(&str, Object)>) -> Doc {
+    let img = image::GrayImage::from_fn(800, 800, |x, y| {
+        image::Luma([if x < 400 { 250 } else { 20 + (y % 7) as u8 }])
+    });
+    let mut c = std::io::Cursor::new(vec![]);
+    img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut c, 95))
+        .unwrap();
+    let mut d = blank(1);
+    let mut i = dict([
+        ("Type", name("XObject")),
+        ("Subtype", name("Image")),
+        ("Width", 800.into()),
+        ("Height", 800.into()),
+        ("BitsPerComponent", 8.into()),
+        ("Filter", name("DCTDecode")),
+        ("ColorSpace", space),
+    ]);
+    if let Some((k, v)) = extra {
+        i.set(k, v);
+    }
+    let x = d.d.add_object(Stream::new(i, c.into_inner()).with_compression(false));
+    let p = d.page(0).unwrap();
+    d.dict_mut(p)
+        .unwrap()
+        .set("Resources", dict([("XObject", dict([("Im0", x.into())]).into())]));
+    d.set_page_content(p, b"q 200 0 0 200 50 100 cm /Im0 Do Q".to_vec())
+        .unwrap();
+    d
+}
+
+#[test]
+fn compressing_never_reinterprets_inks_or_colour_keys() {
+    let function = dict([
+        ("FunctionType", 2.into()),
+        ("Domain", Object::Array(vec![0.into(), 1.into()])),
+        ("C0", Object::Array(vec![1.into()])),
+        ("C1", Object::Array(vec![0.into()])),
+        ("N", 1.into()),
+    ]);
+    let ink_space = Object::Array(vec![
+        name("Separation"),
+        name("Black"),
+        name("DeviceGray"),
+        function.into(),
+    ]);
+    let key = Object::Array(vec![245.into(), 255.into()]);
+    for mut d in [scan(ink_space, None), scan(name("DeviceGray"), Some(("Mask", key)))] {
+        let src = d.save().unwrap();
+        let (out, _) = compress::compress(&src, Preset::Smallest, None, None, None, &|| false).unwrap();
+        for x in [60.0, 170.0] {
+            let a = area(x, 110.0, 60.0, 180.0);
+            assert!((ink(&src, 0, a) - ink(&out, 0, a)).abs() < 0.1, "at {x}");
+        }
+    }
+}
+
+#[test]
+fn resizing_keeps_cropped_content_out_of_sight() {
+    let mut d = blank(1);
+    draw::add_text(
+        &mut d,
+        0,
+        &area(20.0, 60.0, 250.0, 40.0),
+        "CONFIDENTIAL",
+        30.0,
+        "#000000",
+        true,
+    )
+    .unwrap();
+    pages::crop(&mut d, &[0], 0.0, 100.0, 0.0, 0.0).unwrap();
+    pages::resize(&mut d, &[0], 300.0, 400.0, PageFit::Fit).unwrap();
+    assert_eq!(ink(&d.save().unwrap(), 0, area(0.0, 0.0, 300.0, 400.0)), 0.0);
+}
+
+#[test]
+fn a_deleted_picture_leaves_the_file() {
+    let mut d = blank(1);
+    let mut c = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_pixel(80, 80, image::Rgb([200, 10, 10]))
+        .write_to(&mut c, image::ImageFormat::Png)
+        .unwrap();
+    draw::add_image(&mut d, 0, &area(20.0, 20.0, 80.0, 80.0), c.get_ref(), 1.0).unwrap();
+    let mut d = Doc::open(&d.save().unwrap(), None).unwrap();
+    edit::delete_image(&mut d, 0, 0).unwrap();
+    let hidden = d.warnings.iter().any(|w| w.code == "picture-remains");
+    let left = images::extract(&Doc::open(&d.save().unwrap(), None).unwrap())
+        .unwrap()
+        .0;
+    assert!(left.is_empty() || hidden, "{} left without a word", left.len());
+}
+
+#[test]
+fn odd_numbers_and_empty_ranges_are_handled() {
+    let mut d = blank(1);
+    let r = split::split(
+        &mut d,
+        &SplitBy::Ranges {
+            ranges: vec!["even".into()],
+        },
+    );
+    assert!(matches!(r, Err(FfError::InvalidRequest { .. })));
+    let root = d.root_id().unwrap();
+    let labels = |st: i64, s: &str| {
+        dict([(
+            "Nums",
+            Object::Array(vec![0.into(), dict([("S", name(s)), ("St", st.into())]).into()]),
+        )])
+    };
+    for (st, s) in [(0, "a"), (4_000_000_000, "R"), (-3, "A")] {
+        d.dict_mut(root).unwrap().set("PageLabels", labels(st, s));
+        let l = outline::labels(&d, 1);
+        assert!(l.iter().flatten().all(|l| l.len() < 200));
+    }
+}

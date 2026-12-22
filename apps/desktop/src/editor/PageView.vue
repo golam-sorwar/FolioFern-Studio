@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /** One page with whatever the current mode lets you select, type or draw on it. */
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import type { Area } from '@/bindings/Area';
 import type { FormField } from '@/bindings/FormField';
 import type { Point } from '@/bindings/Point';
 import type { TextRun } from '@/bindings/TextRun';
 import AreaBox from '@/components/AreaBox.vue';
 import TileSurface from '@/components/TileSurface.vue';
-import { areasOf, editorKey, wordAt } from '@/lib/editor';
+import { areasOf, editorKey, NOTE_LINE, NOTE_TEXT, wordAt } from '@/lib/editor';
 const props = defineProps<{ page: number; zoom: number; root: HTMLElement | null }>();
 const ed = inject(editorKey)!;
 const size = computed(() => ed.info.value.pages[props.page] ?? { width: 1, height: 1 });
@@ -167,6 +167,13 @@ const line = (pts: Point[], breaks: number[] = []) =>
 const typing = ref<{ run: TextRun; text: string } | null>(null),
   box = ref<HTMLInputElement[]>([]);
 async function write(run: TextRun) {
+  if (ed.pendingText.value) {
+    // The change moves positions on, so the next line is chosen again afterwards.
+    if (!(await ed.pendingText.value())) return;
+    const same = (await ed.load(props.page))?.runs.find((r) => r.index === run.index && r.text === run.text);
+    if (!same) return;
+    run = same;
+  }
   ed.picked.value = { page: props.page, type: 'run', index: run.index };
   if (run.blocked && !ed.style.substitute) return;
   if (run.hidden) return;
@@ -174,12 +181,12 @@ async function write(run: TextRun) {
   await nextTick();
   box.value[0]?.select();
 }
-async function commit() {
+async function commit(): Promise<boolean> {
   const t = typing.value;
-  if (!t) return;
+  if (!t) return true;
   if (t.text === t.run.text) {
     typing.value = null;
-    return;
+    return true;
   }
   const ok = await ed.edit({
     op: 'replace-text',
@@ -190,9 +197,22 @@ async function commit() {
     allowSubstitute: ed.style.substitute,
     fitWidth: ed.style.fit,
   });
-  if (ok) typing.value = null;
+  if (ok && typing.value === t) typing.value = null;
+  return ok;
 }
-watch(mode, () => {
+const changed = computed(() => !!typing.value && typing.value.text !== typing.value.run.text);
+watch(changed, (on) => {
+  if (on) ed.pendingText.value = commit;
+  else if (ed.pendingText.value === commit) ed.pendingText.value = null;
+});
+onUnmounted(() => {
+  if (ed.pendingText.value !== commit) return;
+  // Scrolling far away removes the page, not what was typed on it.
+  ed.pendingText.value = null;
+  if (ed.open.value) void commit();
+});
+watch(mode, async () => {
+  if (await commit()) return;
   typing.value = null;
 });
 
@@ -234,7 +254,7 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
           :aria-label="`Picture ${im.index + 1}`"
           @click="
             ed.picked.value = { page, type: 'image', index: im.index };
-            typing = null;
+            commit();
           "
         />
         <button
@@ -349,7 +369,7 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
           <path
             :d="line(draft.points, draft.breaks)"
             :stroke="mode === 'annotate' ? ed.style.mark : ed.style.colour"
-            :stroke-width="ed.style.width"
+            :stroke-width="mode === 'annotate' ? NOTE_LINE : ed.style.width"
           />
         </svg>
         <AreaBox
@@ -365,7 +385,11 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
           <div
             v-if="(mode === 'add' && ed.addTool.value === 'text') || (mode === 'annotate' && ed.noteTool.value === 'free-text')"
             class="ghost"
-            :style="{ fontSize: `${ed.style.size * zoom}px`, color: ed.style.colour, fontWeight: ed.style.bold ? 700 : 400 }"
+            :style="
+              mode === 'annotate'
+                ? { fontSize: `${NOTE_TEXT * zoom}px`, color: ed.style.mark }
+                : { fontSize: `${ed.style.size * zoom}px`, color: ed.style.colour, fontWeight: ed.style.bold ? 700 : 400 }
+            "
           >
             {{ ed.style.text || 'Type in the panel' }}
           </div>
@@ -387,7 +411,11 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
       </template>
       <i v-if="live" class="live" :class="{ black: mode === 'redact' }" :style="at(live)" />
       <svg v-if="trace.length" class="ink" :viewBox="`0 0 ${size.width} ${size.height}`">
-        <path :d="line(trace)" :stroke="mode === 'annotate' ? ed.style.mark : ed.style.colour" :stroke-width="ed.style.width" />
+        <path
+          :d="line(trace)"
+          :stroke="mode === 'annotate' ? ed.style.mark : ed.style.colour"
+          :stroke-width="mode === 'annotate' ? NOTE_LINE : ed.style.width"
+        />
       </svg>
     </div>
   </TileSurface>

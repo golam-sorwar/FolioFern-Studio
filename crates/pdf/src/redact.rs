@@ -175,6 +175,46 @@ pub fn contains(d: &Doc, raw: &[u8], terms: &[String]) -> bool {
             .any(|o| strings(o, &hit) || matches!(o, Object::Stream(s) if d.stream_data(s).is_ok_and(|b| hit(&b))))
 }
 
+/// Clears actions and private data wherever they are nested in one object.
+fn scrub(o: &mut Object, note: &mut dyn FnMut(bool, &'static str)) {
+    let d = match o {
+        Object::Array(a) => return a.iter_mut().for_each(|o| scrub(o, note)),
+        Object::Dictionary(d) => d,
+        Object::Stream(s) => &mut s.dict,
+        _ => return,
+    };
+    // Structure elements also use S; only names of actions count here.
+    let element = d.has_type(b"StructElem") || d.has(b"K") || d.has(b"P");
+    let kind = d
+        .get(b"S")
+        .and_then(Object::as_name)
+        .ok()
+        .filter(|_| !element)
+        .unwrap_or(b"")
+        .to_vec();
+    match kind.as_slice() {
+        b"JavaScript" | b"Launch" | b"SubmitForm" | b"ImportData" | b"ResetForm" | b"Hide" | b"SetOCGState"
+        | b"Rendition" | b"Trans" | b"GoTo3DView" | b"RichMediaExecute" | b"GoToE" | b"GoToR" | b"Sound" | b"Movie"
+        | b"Named" => {
+            *d = Dictionary::new();
+            return note(true, "scripts and launch actions");
+        }
+        // A link may start a chain of further actions.
+        b"URI" | b"GoTo" => note(d.remove(b"Next").is_some(), "scripts and launch actions"),
+        _ => {}
+    }
+    for k in ["AA", "JS", "JavaScript", "PieceInfo", "LastModified"] {
+        note(d.remove(k.as_bytes()).is_some(), "scripts and application data");
+    }
+    if !d.has_type(b"Metadata") {
+        note(d.remove(b"Metadata").is_some(), "embedded metadata");
+    }
+    d.iter_mut().for_each(|(_, o)| scrub(o, note));
+    if d.get(b"A").and_then(Object::as_dict).is_ok_and(Dictionary::is_empty) {
+        d.remove(b"A");
+    }
+}
+
 /// Removes active actions, attachments, hidden data and identifying metadata, keeping the visible pages.
 pub fn sanitise(doc: &mut Doc) -> Result<()> {
     let mut removed: Vec<&str> = vec![];
@@ -246,42 +286,12 @@ pub fn sanitise(doc: &mut Doc) -> Result<()> {
             note(d.remove(k.as_bytes()).is_some(), w);
         }
     }
+    // Fields whose widgets were just removed would keep their hidden values.
+    let before = crate::forms::fields(doc).len();
+    crate::forms::drop_orphans(doc)?;
+    note(crate::forms::fields(doc).len() != before, "hidden form fields");
     for o in doc.d.objects.values_mut() {
-        let d = match o {
-            Object::Dictionary(d) => d,
-            Object::Stream(s) => &mut s.dict,
-            _ => continue,
-        };
-        let bad = d
-            .get(b"A")
-            .and_then(Object::as_dict)
-            .ok()
-            .and_then(|a| a.get(b"S").ok())
-            .and_then(|s| s.as_name().ok())
-            .is_some_and(|s| !matches!(s, b"URI" | b"GoTo"));
-        if bad {
-            d.remove(b"A");
-            note(true, "scripts and launch actions");
-        }
-        for k in ["AA", "JS", "JavaScript", "PieceInfo", "LastModified"] {
-            if d.remove(k.as_bytes()).is_some() {
-                note(true, "scripts and application data");
-            }
-        }
-        if !d.has_type(b"Metadata") && d.remove(b"Metadata").is_some() {
-            note(true, "embedded metadata");
-        }
-    }
-    // Actions stored as separate objects keep no payload.
-    for o in doc.d.objects.values_mut() {
-        if let Object::Dictionary(d) = o {
-            if d.get(b"S")
-                .and_then(Object::as_name)
-                .is_ok_and(|s| matches!(s, b"JavaScript" | b"Launch" | b"SubmitForm" | b"ImportData"))
-            {
-                *d = Dictionary::new();
-            }
-        }
+        scrub(o, &mut note);
     }
     let cat = doc.catalog()?;
     let (layers, crop) = (

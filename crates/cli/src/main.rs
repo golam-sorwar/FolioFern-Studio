@@ -170,21 +170,38 @@ fn main() -> ExitCode {
     }
 }
 
-struct Scratch(PathBuf);
+/// A private folder. The lock is held while it is in use, so folders left by an interrupted run can be told apart.
+struct Scratch(PathBuf, #[allow(dead_code)] std::fs::File);
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 fn scratch() -> Result<Scratch> {
-    let d = std::env::temp_dir().join(format!("work-{}", ff_jobs::id()));
+    const NAME: &str = "foliofern-work-";
+    let temp = std::env::temp_dir();
+    for e in std::fs::read_dir(&temp)?.flatten() {
+        let p = e.path();
+        if e.file_name().to_string_lossy().starts_with(NAME)
+            && std::fs::File::open(p.join("lock")).is_ok_and(|f| f.try_lock().is_ok())
+        {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+    let d = temp.join(format!("{NAME}{}", ff_jobs::id()));
     std::fs::create_dir(&d)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
     }
-    Ok(Scratch(d))
+    // Locked before it gets its final name, so another run never sees it unlocked.
+    let made = d.join("lock.new");
+    let lock = std::fs::File::create(&made)?;
+    lock.try_lock()
+        .map_err(|_| FfError::invalid("the private folder could not be locked"))?;
+    std::fs::rename(made, d.join("lock"))?;
+    Ok(Scratch(d, lock))
 }
 fn worker() -> Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)))
@@ -445,6 +462,7 @@ fn run(cmd: Cmd) -> Result<bool> {
             steps: s.clone(),
             pattern: pattern.clone(),
             target: Target::Folder(out.clone(), conflict),
+            private: vec![],
         }
     };
     let items: Vec<Item> = if combine {

@@ -249,10 +249,22 @@ pub fn clean_html(src: &str) -> (String, bool) {
         out += rest;
     }
     // Style sheets may still import or reference files.
-    let low = out.to_ascii_lowercase();
-    if low.contains("@import") || low.contains("url(") && !low.contains("url(data:") {
-        out = out.replace("@import", "@blocked").replace("url(", "blocked(");
-        changed = true;
+    for (find, put) in [("@import", "@blocked"), ("url(", "blocked(")] {
+        // Lower-casing ASCII keeps every byte position.
+        let low = out.to_ascii_lowercase();
+        let (mut safe, mut from) = (String::with_capacity(out.len()), 0);
+        for (at, _) in low.match_indices(find) {
+            let inside = low[at + find.len()..].trim_start_matches([' ', '\t', '\n', '\'', '"']);
+            if find == "url(" && inside.starts_with("data:") {
+                continue;
+            }
+            safe += &out[from..at];
+            safe += put;
+            from = at + find.len();
+            changed = true;
+        }
+        safe += &out[from..];
+        out = safe;
     }
     ("<meta charset=\"utf-8\">".to_owned() + &out, changed)
 }

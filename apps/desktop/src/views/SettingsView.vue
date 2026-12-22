@@ -269,8 +269,7 @@ const credits = [
           <template v-else-if="section === 'Shortcuts'">
             <p class="muted">Choose a shortcut, then press the new keys. Escape cancels.</p>
             <div v-for="[id, c] in Object.entries(commands) as [CommandName, readonly [string, string]][]" :key="id" class="key">
-              <span class="grow">{{ c[0] }}</span
-              ><button
+              <span class="grow">{{ c[0] }}</span><button
                 v-if="settings.shortcuts[id]"
                 type="button"
                 class="link"

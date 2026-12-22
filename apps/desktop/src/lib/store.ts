@@ -8,7 +8,7 @@ import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, watchEffect } from 'vue';
 import { asError, call, listen, windowDo } from './bridge';
-import { explain } from './format';
+import { explain, note } from './format';
 import { toolById } from './tools';
 
 export type Tab =
@@ -99,18 +99,31 @@ export function openTool(tool: string, files: OpenedFile[] = []): void {
   activeId.value = id;
 }
 
-/** Files waiting for a password, resolved one at a time by the password dialog. */
+/** Tabs holding work outside the native document: unapplied form entries, unsaved results. */
+export const unsaved = shallowReactive(new Map<string, () => boolean>());
+export const hasUnsaved = (t: Tab): boolean => (t.kind === 'document' && t.session.dirty) || !!unsaved.get(t.id)?.();
+
+/** The file whose password is being asked for. */
 export const locked = ref<{ file: OpenedFile; error: FfError; done: (f: OpenedFile | null) => void } | null>(null);
+let prompts: Promise<unknown> = Promise.resolve();
+/** Asks for one password at a time, however many protected files arrive together. */
+function askPassword(file: OpenedFile, error: FfError): Promise<OpenedFile | null> {
+  const answer = prompts.then(async () => {
+    const f = await new Promise<OpenedFile | null>((done) => {
+      locked.value = { file, error, done };
+    });
+    locked.value = null;
+    return f;
+  });
+  prompts = answer;
+  return answer;
+}
 /** Reads facts about a file, asking for its password when needed. */
 export async function identify(f: OpenedFile): Promise<OpenedFile> {
   if (!f.handle || f.info) return f;
   let r = await call('inspect', { handle: f.handle });
   while (r.error?.code === 'passwordRequired' || r.error?.code === 'wrongPassword') {
-    const error = r.error;
-    const answer = await new Promise<OpenedFile | null>((done) => {
-      locked.value = { file: r, error, done };
-    });
-    locked.value = null;
+    const answer = await askPassword(r, r.error);
     if (!answer) break;
     r = answer;
   }
@@ -152,6 +165,7 @@ export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {
   const id = `doc-${session.session}`;
   tabs.push({ id, kind: 'document', title: f.name, session, file: f, mode });
   activeId.value = id;
+  if (session.warnings.length) notify(f.name, session.warnings.map(note).join('. '), 'error');
   void refreshRecents();
 }
 export async function pickAndOpen(): Promise<void> {
@@ -163,19 +177,19 @@ export async function pickAndOpen(): Promise<void> {
 }
 
 export const closing = ref<Tab | null>(null);
-export async function closeTab(id: string, sure = false): Promise<void> {
+export function closeTab(id: string, sure = false): void {
   const i = tabs.findIndex((t) => t.id === id),
     t = tabs[i];
   if (!t || t.id === 'home') return;
-  if (t.kind === 'document') {
-    if (t.session.dirty && !sure) {
-      activeId.value = id;
-      closing.value = t;
-      return;
-    }
-    await call('close', { session: t.session.session }).catch(report);
+  if (hasUnsaved(t) && !sure) {
+    activeId.value = id;
+    closing.value = t;
+    return;
   }
+  // The tab goes first, so a second click can't reach its neighbour while the engine closes the file.
   tabs.splice(i, 1);
+  unsaved.delete(id);
+  if (t.kind === 'document') void call('close', { session: t.session.session }).catch(report);
   if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
 }
 
@@ -196,11 +210,30 @@ const waiting = new Map<string, (() => void)[]>();
 export const ended = (s: string) => s === 'completed' || s === 'failed' || s === 'cancelled';
 /** Resolves when a job has stopped, whatever the outcome. */
 export async function finished(job: string): Promise<JobSnapshot> {
+  // Listen before asking: a quick job may end while the first answer is on its way.
+  const end = new Promise<void>((r) => waiting.set(job, [...(waiting.get(job) ?? []), r]));
   const s = await track(job);
-  if (!ended(s.state)) await new Promise<void>((r) => waiting.set(job, [...(waiting.get(job) ?? []), r]));
+  if (!ended(s.state)) await end;
+  else {
+    waiting.get(job)?.forEach((f) => f());
+    waiting.delete(job);
+  }
   const last = await call('snapshot', { job });
   jobs.set(job, last);
   return last;
+}
+
+/** Stops a job if it still runs, then releases its unsaved results. */
+export async function dropJob(job: string): Promise<void> {
+  try {
+    await call('cancel', { job });
+    await finished(job);
+    await call('forgetJob', { job });
+  } catch {
+    // Already gone.
+  }
+  jobs.delete(job);
+  seen.delete(job);
 }
 
 export const dropped = ref<((f: OpenedFile[]) => void) | null>(null);
@@ -209,13 +242,13 @@ export const palette = ref(false);
 /** Closing the window: at once when nothing would be lost, otherwise after a question. */
 export const leaving = ref<{ unsaved: string[]; working: boolean } | null>(null);
 function leave() {
-  const unsaved = tabs.flatMap((t) => (t.kind === 'document' && t.session.dirty ? [t.title] : [])),
+  const names = tabs.filter(hasUnsaved).map((t) => t.title),
     working = [...jobs.values()].some((j) => !ended(j.state));
-  if (!unsaved.length && !working) {
+  if (!names.length && !working) {
     void windowDo('leave');
     return;
   }
-  leaving.value = { unsaved, working };
+  leaving.value = { unsaved: names, working };
   void windowDo('stay');
 }
 

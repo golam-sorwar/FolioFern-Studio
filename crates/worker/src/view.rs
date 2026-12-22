@@ -17,6 +17,8 @@ struct PdfDoc {
     edits: Vec<Edit>,
     at: usize,
     states: Vec<(usize, Arc<Vec<u8>>, Vec<Warning>)>,
+    /// Problems found in the file itself.
+    found: Vec<Warning>,
     view: View,
     model: Option<Doc>,
 }
@@ -55,6 +57,7 @@ pub fn inspect(i: &Input) -> Result<Inspection> {
 impl PdfDoc {
     fn open(input: Input, bytes: Vec<u8>, edits: Vec<Edit>, at: usize) -> Result<Self> {
         let mut d = pipeline_open(&input, &bytes)?;
+        let found = std::mem::take(&mut d.warnings);
         // An encrypted file is decrypted once here; PDFium then renders the plain working copy.
         let source = Arc::new(if d.was_encrypted || d.recovered {
             d.save()?
@@ -68,6 +71,7 @@ impl PdfDoc {
             edits,
             at: 0,
             states: vec![],
+            found,
             view,
             model: None,
         };
@@ -102,8 +106,7 @@ impl PdfDoc {
         self.states
             .iter()
             .find(|s| s.0 == self.at)
-            .map(|s| s.2.clone())
-            .unwrap_or_default()
+            .map_or_else(|| self.found.clone(), |s| s.2.clone())
     }
     fn goto(&mut self, at: usize) -> Result<()> {
         if at > self.edits.len() {
@@ -136,6 +139,7 @@ impl PdfDoc {
                     out: None,
                     progress: &quiet,
                     made: vec![],
+                    notes: vec![],
                     only: false,
                 },
                 d,

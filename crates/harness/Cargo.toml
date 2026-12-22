@@ -8,4 +8,3 @@ publish.workspace = true
 [dependencies]
 ff-broker = { path = "../broker" }
 serde_json.workspace = true
-tiny_http = "0.12"

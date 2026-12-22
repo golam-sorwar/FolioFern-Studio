@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, reactive, ref, useTemplateRef, watch } from 'vue';
 import type { OutlineItem } from '@/bindings/OutlineItem';
 import AppIcon from '@/components/AppIcon.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
@@ -12,7 +12,7 @@ import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { pageList, printPages } from '@/lib/print';
 import { hint, typing, useShortcuts, useVisible } from '@/lib/shortcuts';
-import { report, type Tab } from '@/lib/store';
+import { report, unsaved, type Tab } from '@/lib/store';
 import type { Mode } from '@/lib/tools';
 const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
 const modes: { id: Mode; label: string; icon: IconName }[] = [
@@ -26,6 +26,7 @@ const modes: { id: Mode; label: string; icon: IconName }[] = [
 ];
 const ed = createEditor(props.tab, modes.find((m) => m.id === props.tab.mode)?.id ?? 'view');
 provide(editorKey, ed);
+unsaved.set(props.tab.id, () => ed.pending.value);
 const visible = useVisible(),
   root = useTemplateRef<HTMLElement>('root'),
   rail = useTemplateRef<HTMLElement>('rail');
@@ -114,6 +115,9 @@ onMounted(() => {
   if (root.value) size.observe(root.value);
   document.addEventListener('copy', copy);
 });
+onBeforeUnmount(() => {
+  ed.open.value = false;
+});
 onUnmounted(() => {
   size?.disconnect();
   document.removeEventListener('copy', copy);
@@ -164,9 +168,19 @@ const searching = ref(false),
 let wait = 0;
 function lookup() {
   clearTimeout(wait);
-  wait = window.setTimeout(() => void ed.search(query.value, matchCase.value, whole.value).then(() => showHit()), 220);
+  wait = window.setTimeout(
+    () => void ed.search(query.value, matchCase.value, whole.value).then((fresh) => fresh && showHit()),
+    220,
+  );
 }
 watch([query, matchCase, whole], lookup);
+// An edit moves or removes matches, so they are found again without moving the page.
+watch(
+  () => props.tab.session.version,
+  () => {
+    if (searching.value && query.value) void ed.search(query.value, matchCase.value, whole.value);
+  },
+);
 function showHit() {
   const h = ed.hits.value[ed.hit.value];
   if (h) goTo(h.page, Math.max(0, (h.areas[0]?.y ?? 0) - 120));
@@ -187,7 +201,7 @@ function openSearch() {
 function closeSearch() {
   searching.value = false;
   query.value = '';
-  ed.hits.value = [];
+  void ed.search('', false, false);
   root.value?.focus();
 }
 
@@ -201,6 +215,10 @@ async function print() {
   if (!l) return;
   printed.value = 0;
   try {
+    if (!(await ed.settle())) {
+      printing.value = false;
+      return;
+    }
     await printPages(ed.id, pages.value, l, props.tab.title, (n) => {
       printed.value = n;
       return printing.value;
@@ -214,7 +232,7 @@ async function print() {
 }
 const menu = ref(false),
   replacing = ref(false),
-  gate = computed(() => props.tab.session.dirty || Object.keys(ed.entries).length > 0);
+  gate = ed.pending;
 async function save() {
   menu.value = false;
   await ed.save();
@@ -223,6 +241,8 @@ function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     ed.draft.value = ed.selection.value = ed.picked.value = null;
   }
+  // The page grid scrolls by itself.
+  if (ed.mode.value === 'pages') return;
   if (e.key === 'PageDown' && !typing(e.target)) {
     e.preventDefault();
     goTo(Math.min(pages.value.length - 1, ed.current.value + 1));
@@ -327,7 +347,7 @@ useShortcuts({
           ><button
             type="button"
             role="menuitem"
-            :disabled="!props.tab.session.dirty || ed.info.value.signed"
+            :disabled="!gate || ed.info.value.signed"
             @click="
               menu = false;
               replacing = true;
@@ -381,8 +401,12 @@ useShortcuts({
             :disabled="o.item.page === null"
             @click="o.item.page !== null && goTo(o.item.page)"
           >
-            {{ o.item.title }}</button
-          ><button type="button" class="icon-btn" :aria-label="`Remove bookmark ${o.item.title}`" @click="unmark(i)">
+            {{ o.item.title }}</button><button
+            type="button"
+            class="icon-btn"
+            :aria-label="`Remove bookmark ${o.item.title}`"
+            @click="unmark(i)"
+          >
             <AppIcon name="close" :size="14" />
           </button>
         </div>
@@ -422,7 +446,13 @@ useShortcuts({
           placeholder="Find in document"
           @keydown.enter.shift.prevent="next(-1)"
         /><span class="muted num" role="status">{{
-          query ? (ed.hits.value.length ? `${ed.hit.value + 1} of ${ed.hits.value.length}` : 'No matches') : ''
+          query
+            ? ed.searching.value && !ed.hits.value.length
+              ? 'Searching…'
+              : ed.hits.value.length
+                ? `${ed.hit.value + 1} of ${ed.hits.value.length}`
+                : 'No matches'
+            : ''
         }}</span
         ><button type="button" class="chip" :aria-pressed="matchCase" title="Match case" @click="matchCase = !matchCase">
           Aa</button

@@ -111,7 +111,9 @@ fn shrink(doc: &mut Doc, sizes: &HashMap<ObjectId, (f64, f64)>, dpi: f64, q: u8)
         d.set("Width", nw as i64);
         d.set("Height", nh as i64);
         d.set("BitsPerComponent", 8);
-        d.set("ColorSpace", name("DeviceRGB"));
+        if !images::is_rgb(doc, &s) {
+            d.set("ColorSpace", name("DeviceRGB"));
+        }
         d.set("Filter", name("DCTDecode"));
         doc.d
             .objects
@@ -222,11 +224,33 @@ pub fn verify_same(a: &[u8], b: &[u8]) -> Result<()> {
 pub fn grayscale(doc: &mut Doc) -> Result<()> {
     let luma = |r: f64, g: f64, b: f64| Object::Real((0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0));
     let left = std::cell::Cell::new(false);
-    let convert = |data: &[u8]| -> Result<Vec<u8>> {
+    let convert = |doc: &Doc, data: &[u8], res: &Dictionary| -> Result<Vec<u8>> {
         let mut ops = walk::decode(data)?;
+        // Named spaces such as inks or Lab hold numbers that aren't red, green and blue.
+        let known = |n: &[u8]| {
+            matches!(n, b"DeviceRGB" | b"DeviceGray" | b"DeviceCMYK" | b"Pattern")
+                || doc
+                    .sub(res, "ColorSpace")
+                    .and_then(|c| c.get(n).ok())
+                    .is_some_and(|c| images::plain_space(doc, doc.get(c)))
+        };
+        let mut odd = [false; 2];
         for o in &mut ops {
             let v: Vec<f64> = o.operands.iter().filter_map(num).collect();
             let fill = o.operator.chars().next().is_some_and(char::is_lowercase);
+            match o.operator.as_str() {
+                "cs" | "CS" => {
+                    let n = o.operands.first().and_then(|n| n.as_name().ok()).unwrap_or(b"");
+                    odd[fill as usize] = !known(n);
+                }
+                "rg" | "RG" | "g" | "G" | "k" | "K" => odd[fill as usize] = false,
+                "BI" => left.set(true),
+                _ => {}
+            }
+            if odd[fill as usize] && matches!(o.operator.as_str(), "sc" | "SC" | "scn" | "SCN") {
+                left.set(true);
+                continue;
+            }
             let new = match (o.operator.as_str(), v.len()) {
                 ("rg" | "RG", 3) | ("sc" | "SC" | "scn" | "SCN", 3) => Some(luma(v[0], v[1], v[2])),
                 ("k" | "K", 4) | ("sc" | "SC" | "scn" | "SCN", 4) => {
@@ -248,7 +272,7 @@ pub fn grayscale(doc: &mut Doc) -> Result<()> {
     let pages = doc.page_ids();
     let mut forms = std::collections::HashSet::new();
     for p in pages {
-        let c = convert(&doc.page_content(p)?)?;
+        let c = convert(doc, &doc.page_content(p)?, &doc.resources(p))?;
         doc.set_page_content(p, c)?;
         forms.extend(walk::page_xobjects(doc, p));
         for a in doc
@@ -302,7 +326,8 @@ pub fn grayscale(doc: &mut Doc) -> Result<()> {
             };
             doc.d.objects.insert(id, Object::Stream(st));
         } else {
-            let c = convert(&doc.stream_data(&s)?)?;
+            let res = doc.sub(&s.dict, "Resources").cloned().unwrap_or_default();
+            let c = convert(doc, &doc.stream_data(&s)?, &res)?;
             if let Ok(Object::Stream(x)) = doc.d.get_object_mut(id) {
                 x.set_plain_content(c);
                 let _ = x.compress();

@@ -22,7 +22,16 @@ interface Base {
 }
 export type Field = Base &
   (
-    | { type: 'number'; value: number | null; min?: number; max?: number; step?: number; unit?: string; optional?: boolean }
+    | {
+        type: 'number';
+        value: number | null;
+        min?: number;
+        max?: number;
+        step?: number;
+        unit?: string;
+        optional?: boolean;
+        decimal?: boolean;
+      }
     | { type: 'length'; value: number; min?: number; max?: number }
     | { type: 'text'; value: string; placeholder?: string; optional?: boolean; lines?: number }
     | { type: 'pages'; value: string }
@@ -405,6 +414,7 @@ export const tools: Tool[] = [
         key: 'megabytes',
         label: 'Largest file',
         type: 'number',
+        decimal: true,
         value: 5,
         min: 0.05,
         step: 0.5,
@@ -676,7 +686,7 @@ export const tools: Tool[] = [
         max: 12,
         when: (v) => s(v, 'text').includes('{bates}'),
       },
-      { key: 'size', label: 'Text size', type: 'number', value: 10, min: 4, max: 72, unit: 'pt' },
+      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 10, min: 4, max: 72, unit: 'pt' },
       { key: 'margin', label: 'Distance from the edge', type: 'length', value: 28, min: 0 },
       { key: 'colour', label: 'Colour', type: 'colour', value: '#333333' },
     ],
@@ -749,9 +759,9 @@ export const tools: Tool[] = [
       { key: 'text', label: 'Text', type: 'text', value: 'Draft' },
       pages(),
       { key: 'position', label: 'Position', type: 'anchor', value: 'centre' },
-      { key: 'size', label: 'Text size', type: 'number', value: 64, min: 4, max: 400, unit: 'pt' },
-      { key: 'angle', label: 'Angle', type: 'number', value: 45, min: -180, max: 180, unit: '°' },
-      { key: 'opacity', label: 'Strength', type: 'number', value: 20, min: 1, max: 100, unit: '%' },
+      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 64, min: 4, max: 400, unit: 'pt' },
+      { key: 'angle', label: 'Angle', type: 'number', decimal: true, value: 45, min: -180, max: 180, unit: '°' },
+      { key: 'opacity', label: 'Strength', type: 'number', decimal: true, value: 20, min: 1, max: 100, unit: '%' },
       { key: 'colour', label: 'Colour', type: 'colour', value: '#7a7a7a' },
       { key: 'tile', label: 'Repeat across the page', type: 'toggle', value: false },
     ],
@@ -1473,6 +1483,7 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
         out[f.key] = f.type === 'length' ? 'Use a larger value' : `Use ${f.min} or more`;
       else if (f.max !== undefined && Number(x) > f.max)
         out[f.key] = f.type === 'length' ? 'Use a smaller value' : `Use ${f.max} or less`;
+      else if (f.type === 'number' && !f.decimal && !Number.isInteger(Number(x))) out[f.key] = 'Use a whole number';
     } else if ((f.type === 'text' || f.type === 'password') && !f.optional && !String(x ?? '').trim())
       out[f.key] = 'This can’t be empty';
     else if (f.type === 'pages' && !String(x ?? '').trim()) out[f.key] = 'Enter pages, or all';

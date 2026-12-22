@@ -228,6 +228,87 @@ pub fn fields(doc: &Doc) -> Vec<FormField> {
         .collect()
 }
 
+/// Colour numbers as RGB, from one grey, three RGB or four CMYK values.
+fn rgb(v: &[f64]) -> Option<String> {
+    let c = match v {
+        [g] => [*g; 3],
+        [r, g, b] => [*r, *g, *b],
+        [c, m, y, k] => [c, m, y].map(|x| (1.0 - x) * (1.0 - k)),
+        _ => return None,
+    }
+    .map(|x| x.clamp(0.0, 1.0));
+    Some(format!("{:.3} {:.3} {:.3}", c[0], c[1], c[2]))
+}
+/// Text colour named by a default appearance; black when it names none.
+fn colour_of(da: &str) -> String {
+    let t: Vec<&str> = da.split_whitespace().collect();
+    t.iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, o)| {
+            let n = match *o {
+                "g" => 1,
+                "rg" => 3,
+                "k" => 4,
+                _ => return None,
+            };
+            let v: Vec<f64> = t
+                .get(i.checked_sub(n)?..i)?
+                .iter()
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            if v.len() == n {
+                rgb(&v)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "0 0 0".into())
+}
+/// Whether the asked font looks like the one used to draw values.
+fn plain_font(doc: &Doc, da: &str) -> bool {
+    let key = da
+        .split_whitespace()
+        .find(|t| t.starts_with('/'))
+        .map_or("Helv", |t| &t[1..]);
+    let base = form(doc)
+        .and_then(|f| doc.sub(f, "DR"))
+        .and_then(|d| doc.sub(d, "Font"))
+        .and_then(|d| doc.sub(d, key))
+        .and_then(|d| doc.key(d, "BaseFont"))
+        .and_then(|n| n.as_name().ok())
+        .map_or_else(|| key.to_owned(), |n| String::from_utf8_lossy(n).into_owned());
+    let b = base.to_lowercase();
+    ["helv", "arial", "liberationsans"].iter().any(|n| b.contains(n)) && !b.contains("bold") && !b.contains("oblique")
+}
+/// Background and border from the widget's own look.
+fn frame(doc: &Doc, d: &Dictionary, w: f64, h: f64) -> String {
+    let Some(mk) = doc.sub(d, "MK") else {
+        return String::new();
+    };
+    let colour = |k: &str| doc.key(mk, k).map(|c| doc.numbers(c)).and_then(|v| rgb(&v));
+    let width = doc
+        .sub(d, "BS")
+        .and_then(|b| doc.key(b, "W"))
+        .and_then(num)
+        .unwrap_or(1.0)
+        .clamp(0.0, w.min(h) / 4.0);
+    let mut s = String::new();
+    if let Some(c) = colour("BG") {
+        s += &format!("q {c} rg 0 0 {w:.2} {h:.2} re f Q\n");
+    }
+    if let (Some(c), true) = (colour("BC"), width > 0.0) {
+        s += &format!(
+            "q {c} RG {width:.2} w {:.2} {:.2} {:.2} {:.2} re S Q\n",
+            width / 2.0,
+            width / 2.0,
+            w - width,
+            h - width
+        );
+    }
+    s
+}
+
 /// Draws a field value into a widget-sized form, in the widget's own space.
 fn text_appearance(doc: &mut Doc, w: ObjectId, value: &str, da: &str, multiline: bool) -> Result<()> {
     let d = doc.dict(w)?.clone();
@@ -250,6 +331,16 @@ fn text_appearance(doc: &mut Doc, w: ObjectId, value: &str, da: &str, multiline:
         .find(|t| t[1] == "Tf")
         .and_then(|t| t[0].parse::<f64>().ok())
         .unwrap_or(0.0);
+    let ink = colour_of(da);
+    let align = [Some(&d), doc.sub(&d, "Parent"), form(doc)]
+        .into_iter()
+        .flatten()
+        .find_map(|x| doc.key(x, "Q").and_then(num))
+        .unwrap_or(0.0) as i64;
+    let frame = frame(doc, &d, bw, bh);
+    if !plain_font(doc, da) {
+        doc.warn("field-font-changed", "field text was drawn in a standard font");
+    }
     let (mut f, st) = (Fonts::default(), Style::default());
     let mut size = if asked > 0.0 {
         asked
@@ -281,7 +372,7 @@ fn text_appearance(doc: &mut Doc, w: ObjectId, value: &str, da: &str, multiline:
         }
     }
     let mut c = Canvas {
-        ops: format!("/Tx BMC q 1 1 {:.2} {:.2} re W n\n", bw - 2.0, bh - 2.0),
+        ops: format!("{frame}/Tx BMC q 1 1 {:.2} {:.2} re W n\n", bw - 2.0, bh - 2.0),
         ..Default::default()
     };
     for (i, l) in lines.iter().enumerate() {
@@ -290,7 +381,14 @@ fn text_appearance(doc: &mut Doc, w: ObjectId, value: &str, da: &str, multiline:
         } else {
             (bh - size * 0.7) / 2.0
         };
-        c.line(doc, &mut f, l, st, size, "0 0 0", Matrix::translate(2.0, y))?;
+        let room = bw - 4.0 - f.width(l, st)? * size;
+        let x = 2.0
+            + match align {
+                1 => (room / 2.0).max(0.0),
+                2 => room.max(0.0),
+                _ => 0.0,
+            };
+        c.line(doc, &mut f, l, st, size, &ink, Matrix::translate(x, y))?;
     }
     c.ops += "Q EMC";
     f.finish(doc)?;
@@ -354,7 +452,9 @@ pub fn fill(doc: &mut Doc, values: &[FieldValue]) -> Result<()> {
                 }
             }
             b"Btn" if f.flags & PUSH == 0 => {
-                let off = matches!(v.value.to_ascii_lowercase().as_str(), "" | "off" | "false" | "no" | "0");
+                // A button may itself be called “No” or “0”.
+                let named = f.widgets.iter().any(|w| states(doc, *w).contains(&v.value));
+                let off = !named && matches!(v.value.to_ascii_lowercase().as_str(), "" | "off" | "false" | "no" | "0");
                 let mut found = off;
                 for w in &f.widgets {
                     let st = states(doc, *w);
@@ -393,6 +493,8 @@ pub fn fill(doc: &mut Doc, values: &[FieldValue]) -> Result<()> {
             "this form has calculations; check totals yourself",
         );
     }
+    // The flag asks viewers to draw every value, so all of them need an appearance before it goes.
+    refresh(doc)?;
     set_form(doc, |f| {
         f.remove(b"NeedAppearances");
     })
@@ -413,7 +515,8 @@ pub fn refresh(doc: &mut Doc) -> Result<()> {
         }
         for w in &f.widgets {
             if !doc.dict(*w)?.has(b"AP") {
-                text_appearance(doc, *w, &f.value, &f.da, f.flags & MULTILINE != 0)?;
+                let shown = f.options.iter().find(|o| o.0 == f.value).map_or(&f.value, |o| &o.1);
+                text_appearance(doc, *w, shown, &f.da, f.flags & MULTILINE != 0)?;
             }
         }
     }

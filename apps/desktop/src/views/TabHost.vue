@@ -32,6 +32,7 @@ const form = computed(() => {
         v-else-if="tab.tool === 'compare'"
         :files="tab.files" /><CheckDocs v-else-if="tab.tool === 'check'" :files="tab.files" /><ToolView
         v-else-if="form"
+        :id="tab.id"
         :tool="form"
         :files="tab.files"
     /></template>

@@ -11,8 +11,7 @@ const fill = computed(() => `${((model.value - props.min) / (props.max - props.m
 <template>
   <div class="slider">
     <div class="row">
-      <label class="label grow" :for="id">{{ label }}</label
-      ><output class="num muted" :for="id">{{ model }}{{ unit }}</output>
+      <label class="label grow" :for="id">{{ label }}</label><output class="num muted" :for="id">{{ model }}{{ unit }}</output>
     </div>
     <input
       :id="id"
