@@ -43,7 +43,7 @@ const page = join(root, 'crates/pdf/tests/made/browser.pdf');
 const before = readFileSync(page);
 run(cli, ['inspect', page]);
 run(cli, ['compress', page, '-o', work]);
-run(cli, ['convert', '--to', 'webp', join(root, 'docs/screenshots/home.png'), '-o', work]);
+run(cli, ['convert', '--to', 'webp', join(root, 'docs/screenshots/home-light.png'), '-o', work]);
 const made = readdirSync(work);
 assert.ok(made.some((f) => f.endsWith('.pdf')) && made.some((f) => f.endsWith('.webp')), `missing results: ${made}`);
 assert.ok(readFileSync(page).equals(before), 'the original changed');
@@ -51,11 +51,16 @@ assert.ok(readFileSync(page).equals(before), 'the original changed');
 // The window opens and stays open.
 mkdirSync(join(root, 'tried'), { recursive: true });
 const shot = join(root, 'tried', `${name}.png`);
+/** Ends the application, and on Linux the virtual screen around it. */
+function close(child) {
+  if (platform === 'linux') process.kill(-child.pid);
+  else child.kill();
+}
 /** Starts the application and leaves it alone for a while. */
 async function open(app) {
   const [f, a] = platform === 'linux' ? ['xvfb-run', ['-a', app, page]] : [app, [page]];
   // Without FUSE, an AppImage unpacks itself first.
-  const child = spawn(f, a, { stdio: 'inherit', env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' } });
+  const child = spawn(f, a, { stdio: 'inherit', detached: platform === 'linux', env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' } });
   let ended = null;
   child.once('exit', (c, s) => (ended = `${c ?? s}`));
   child.once('error', (e) => (ended = e.message));
@@ -65,7 +70,8 @@ async function open(app) {
 }
 if (platform === 'linux') {
   run('chmod', ['+x', file('.AppImage')]);
-  (await open(file('.AppImage'))).kill();
+  close(await open(file('.AppImage')));
+  await wait(2000);
 }
 const child = await open(join(dir, `foliofern-studio${exe}`));
 try {
@@ -79,6 +85,6 @@ try {
 } catch (e) {
   console.log(`No picture of the screen: ${e.message}`);
 }
-child.kill();
+close(child);
 console.log('Installed, converted, opened and stayed open.');
 process.exit(0);

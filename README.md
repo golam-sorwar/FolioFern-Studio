@@ -1,21 +1,42 @@
+<div align="center">
+
+<img src="apps/desktop/src-tauri/icons/128x128.png" width="88" alt="">
+
 # FolioFern Studio
 
-[![Tests](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-116449)](LICENSE)
+**Free PDF and picture tools that work entirely on your computer.**<br>
+No account, no uploads, no limits, no tracking.
 
-A desktop application for PDFs and pictures that works entirely on your computer. No account, no uploads, no limits, no tracking.
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-windows-x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-116449?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-apple-silicon.dmg"><img alt="Download for a Mac with Apple silicon" src="https://img.shields.io/badge/Mac_Apple_silicon-Download-116449?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-intel.dmg"><img alt="Download for a Mac with Intel" src="https://img.shields.io/badge/Mac_Intel-Download-116449?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.deb"><img alt="Download the Debian and Ubuntu package" src="https://img.shields.io/badge/Linux_.deb-Download-116449?style=for-the-badge"></a>
+<a href="https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.AppImage"><img alt="Download the AppImage" src="https://img.shields.io/badge/Linux_AppImage-Download-116449?style=for-the-badge"></a>
+
+[![Version](https://img.shields.io/github/v/release/golam-sorwar/FolioFern-Studio?color=116449)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest) [![Tests](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml) [![Licence](https://img.shields.io/badge/licence-Apache--2.0-116449)](LICENSE)
+
+[Install](#install) · [Features](#features) · [Help](docs/help.md) · [Build it yourself](#build-it-yourself) · [All versions](https://github.com/golam-sorwar/FolioFern-Studio/releases) · [Report a problem](https://github.com/golam-sorwar/FolioFern-Studio/issues/new/choose)
+
+</div>
+
+![Rewriting a paragraph in a PDF](docs/screenshots/edit-pdf.png)
+
+## Features
 
 - **PDFs:** read, search, rewrite paragraphs in their own fonts, move and restyle what is on the page, comment, fill and build forms, redact, organise, compress, protect, sign, compare, archive and print.
-- **Pictures:** resize to exact sizes, compress below an exact number of bytes, crop, straighten, adjust, mark up, remove backgrounds, clean up photographed pages, and convert JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, ICO, SVG and HEIC.
+- **Pictures:** resize to exact sizes, compress below an exact number of bytes, crop, straighten, adjust, mark up, remove backgrounds, clean up photographed pages, and convert JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, ICO and SVG. HEIC opens on Linux.
 - **Documents:** Office files, web pages and Markdown to PDF; PDF to Word, PowerPoint, Excel, CSV, Markdown, HTML and text.
 - **Many files at once:** batches, saved recipes, folder rules and a command line.
 
 Your originals are never changed unless you choose Replace.
 
-![Editing original text in a PDF](docs/screenshots/edit-pdf.png)
+| Resize a picture | Home, dark |
+| --- | --- |
+| ![Resizing a picture](docs/screenshots/resize-dark.png) | ![The home page in dark colours](docs/screenshots/home-dark.png) |
 
 ## Install
 
-Free, with nothing to register. Choose the file for your computer:
+Nothing to register, and no developer tools needed. Choose the file for your computer:
 
 | System | Download | Then |
 | --- | --- | --- |
@@ -34,7 +55,23 @@ Free, with nothing to register. Choose the file for your computer:
 | Converting Word, Excel and PowerPoint files | [LibreOffice](https://www.libreoffice.org/download/) |
 | Recognising text in scans | [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) |
 
-To remove the application, use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove folio-fern-studio`.
+**Update:** download the new version and install it over the old one. The application never goes online, so it does not look for updates. To hear about new versions, choose **Watch → Custom → Releases** on GitHub.
+
+**Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove folio-fern-studio`.
+
+<details>
+<summary><b>Installing does not work?</b></summary>
+
+| What you see | What to do |
+| --- | --- |
+| *Windows protected your PC* | Choose **More info**, then **Run anyway** |
+| *Apple could not verify…* | Choose **Done**, then **System Settings → Privacy & Security → Open Anyway** |
+| The Mac application does not start | Check **Apple menu → About This Mac**. "Chip: Apple" needs the Apple silicon file, "Processor: Intel" the Intel one. macOS 12 or later is needed |
+| `apt` reports missing packages | The package needs Ubuntu 24.04, Debian 13 or later. Try the AppImage on another recent system |
+| The AppImage does nothing | Install FUSE (`sudo apt install libfuse2t64`), or start it with `--appimage-extract-and-run` |
+| Something else | [Report it](https://github.com/golam-sorwar/FolioFern-Studio/issues/new/choose) with your system and its version |
+
+</details>
 
 ## Status
 
@@ -60,6 +97,13 @@ foliofern resize --width 600 --height 600 --mode cover photo.jpg -o out
 foliofern compress --max 200KB scan.pdf -o out
 foliofern run --recipe recipe.json *.jpg -o out --dry-run
 ```
+
+The command is installed with the application. On Linux it is ready to use after installing the `.deb`. Elsewhere, use its full path:
+
+| System | Path |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\FolioFern Studio\foliofern.exe` |
+| Mac | `/Applications/FolioFern Studio.app/Contents/MacOS/foliofern` |
 
 `foliofern help` lists every command. Results can be printed as JSON, and passwords are asked for, never taken as arguments.
 
