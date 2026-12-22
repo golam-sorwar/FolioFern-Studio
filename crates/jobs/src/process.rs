@@ -15,15 +15,20 @@ pub struct Worker {
 #[cfg(target_os = "macos")]
 const PROFILE: &str = "(version 1)(allow default)(deny network*)(allow network* (local unix-socket))";
 
-/// The worker program and the folder it finds recognition models in.
+/// The worker program and the folders it finds recognition models and other components in.
 #[derive(Debug, Clone)]
 pub struct Program {
     pub exe: PathBuf,
     pub languages: Option<PathBuf>,
+    pub components: Option<PathBuf>,
 }
 impl From<PathBuf> for Program {
     fn from(exe: PathBuf) -> Self {
-        Self { exe, languages: None }
+        Self {
+            exe,
+            languages: None,
+            components: None,
+        }
     }
 }
 
@@ -51,6 +56,9 @@ pub fn start(program: &Program, mode: &str, scratch: &Path) -> io::Result<Worker
         .env("FF_FONTS", own_fonts());
     if let Some(l) = &program.languages {
         c.env("FF_LANGUAGES", l);
+    }
+    if let Some(p) = &program.components {
+        c.env("FF_COMPONENTS", p);
     }
     // Where somebody keeps the settings of their scanners.
     if let Some(d) = std::env::var_os("SANE_CONFIG_DIR").filter(|_| mode == "scan") {

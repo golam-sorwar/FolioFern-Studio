@@ -1,6 +1,7 @@
 /** The only door to the native side. It carries typed commands and opaque handles, never paths. */
 import type { AddedModel } from '@/bindings/AddedModel';
 import type { Capabilities } from '@/bindings/Capabilities';
+import type { Components } from '@/bindings/Components';
 import type { Command } from '@/bindings/Command';
 import type { DataPreview } from '@/bindings/DataPreview';
 import type { DocumentCheck } from '@/bindings/DocumentCheck';
@@ -123,6 +124,10 @@ interface Results {
   scannerAbilities: ScannerAbilities;
   scan: number;
   cancelScan: null;
+  components: Components;
+  addComponents: AddedModel[];
+  removeComponent: null;
+  checkComponents: Components;
   recognise: OcrPage;
   readScan: OcrPage;
   guessLanguage: LanguageGuess;

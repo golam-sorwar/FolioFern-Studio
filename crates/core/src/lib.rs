@@ -1,4 +1,5 @@
 //! Shared contracts: operations, page selections, units, errors and recipes.
+pub mod components;
 pub mod convert;
 pub mod detail;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod ready;
 pub mod recipe;
 pub mod units;
 
+pub use components::{Component, ComponentFile, ComponentKind, Components, InstalledComponent};
 pub use convert::*;
 pub use detail::*;
 pub use error::{FfError, Result};

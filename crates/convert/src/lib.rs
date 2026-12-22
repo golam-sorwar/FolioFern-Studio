@@ -1,4 +1,5 @@
 //! Conversion between documents, text, spreadsheets, slides and pictures.
+pub mod components;
 pub mod digest;
 pub mod engines;
 pub mod formdata;
@@ -16,6 +17,7 @@ pub mod sheets;
 pub mod slides;
 pub mod tables;
 pub mod text;
+pub mod translate;
 pub mod values;
 pub mod word;
 pub mod xfdf;

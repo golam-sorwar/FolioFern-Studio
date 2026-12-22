@@ -12,6 +12,7 @@ import PageLanguages from './PageLanguages.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import SizeLimit from './SizeLimit.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
+import TranslationField from './TranslationField.vue';
 defineProps<{ field: Field; problem?: string }>();
 const model = defineModel<Value>({ required: true });
 const id = useId(),
@@ -119,6 +120,7 @@ const list = computed({
     <SizeLimit v-else-if="field.type === 'limit'" v-model="number" :label="field.label" :invalid="!!problem" />
     <LanguageField v-else-if="field.type === 'languages'" v-model="list" :label="field.label" />
     <PageLanguages v-else-if="field.type === 'page-languages'" v-model="list" :label="field.label" />
+    <TranslationField v-else-if="field.type === 'translation'" v-model="list" />
     <span v-if="problem" class="bad" role="alert">{{ problem }}</span>
     <span v-else-if="field.hint" class="hint">{{ field.hint }}</span>
   </div>

@@ -329,7 +329,7 @@ fn try_out(id: &str, path: &Path, f: &Facts) -> Result<()> {
 }
 
 /// Copies a file while computing its size and digest.
-fn copy(from: &Path, o: &mut dyn Write) -> Result<(u64, String)> {
+pub(crate) fn copy(from: &Path, o: &mut dyn Write) -> Result<(u64, String)> {
     let mut i = fs::File::open(from)?;
     let (mut h, mut n, mut b) = (Sha256::new(), 0, vec![0; 1 << 20]);
     loop {
@@ -349,14 +349,14 @@ fn copy(from: &Path, o: &mut dyn Write) -> Result<(u64, String)> {
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
-/// Model files at the given places; folders are searched a few levels deep.
-fn collect(paths: &[PathBuf]) -> Vec<PathBuf> {
-    fn go(p: &Path, deep: usize, out: &mut Vec<PathBuf>) {
+/// Files of the wanted kind at the given places; folders are searched a few levels deep.
+pub(crate) fn collect(paths: &[PathBuf], wanted: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    fn go(p: &Path, deep: usize, wanted: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
         if out.len() >= MOST {
             return;
         }
         if p.is_file() {
-            if p.extension().is_some_and(|x| x.eq_ignore_ascii_case(EXT)) {
+            if wanted(p) {
                 out.push(p.to_path_buf());
             }
         } else if deep < 5 {
@@ -365,23 +365,17 @@ fn collect(paths: &[PathBuf]) -> Vec<PathBuf> {
             for e in v {
                 // Links could lead out of the folder that was chosen.
                 if e.file_type().is_ok_and(|t| !t.is_symlink()) {
-                    go(&e.path(), deep + 1, out);
+                    go(&e.path(), deep + 1, wanted, out);
                 }
             }
         }
     }
     let mut out = vec![];
-    paths.iter().for_each(|p| go(p, 0, &mut out));
+    paths.iter().for_each(|p| go(p, 0, wanted, &mut out));
     out
 }
-
-/// Adds models to the application's folder. Each file is copied aside, checked and tried first;
-/// an earlier copy is replaced only by one that works.
-pub fn add(root: &Path, paths: &[PathBuf], progress: &dyn Fn(usize, usize)) -> Result<Vec<AddedModel>> {
-    let files = collect(paths);
-    if files.is_empty() {
-        return Err(FfError::invalid("there are no .traineddata files here"));
-    }
+/// A folder for copies that are still being checked, inside the folder they will move to.
+pub(crate) fn aside(root: &Path) -> Result<tempfile::TempDir> {
     fs::create_dir_all(root)?;
     // Left behind when an earlier attempt was interrupted.
     for e in fs::read_dir(root)?.flatten() {
@@ -389,7 +383,17 @@ pub fn add(root: &Path, paths: &[PathBuf], progress: &dyn Fn(usize, usize)) -> R
             let _ = fs::remove_dir_all(e.path());
         }
     }
-    let t = tempfile::Builder::new().prefix(".new-").tempdir_in(root)?;
+    Ok(tempfile::Builder::new().prefix(".new-").tempdir_in(root)?)
+}
+
+/// Adds models to the application's folder. Each file is copied aside, checked and tried first;
+/// an earlier copy is replaced only by one that works.
+pub fn add(root: &Path, paths: &[PathBuf], progress: &dyn Fn(usize, usize)) -> Result<Vec<AddedModel>> {
+    let files = collect(paths, &|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(EXT)));
+    if files.is_empty() {
+        return Err(FfError::invalid("there are no .traineddata files here"));
+    }
+    let t = aside(root)?;
     Ok(files
         .iter()
         .enumerate()

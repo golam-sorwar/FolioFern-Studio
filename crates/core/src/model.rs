@@ -563,6 +563,9 @@ pub struct Capabilities {
     /// The local subject separation model, and an independent PDF/A validator.
     pub background: bool,
     pub archive_check: bool,
+    /// Identifiers of the components that are ready, such as `en-de` and `restore`.
+    #[serde(default)]
+    pub components: Vec<String>,
     pub encoders: Vec<ImageFormat>,
     pub version: String,
     pub platform: String,

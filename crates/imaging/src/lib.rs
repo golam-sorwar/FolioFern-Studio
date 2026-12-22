@@ -9,6 +9,7 @@ pub mod heic;
 pub mod jpeg;
 pub mod mask;
 pub mod metadata;
+pub mod network;
 pub mod overlay;
 mod psd;
 pub mod scan;

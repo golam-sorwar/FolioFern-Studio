@@ -1830,6 +1830,7 @@ dependencies = [
  "ff-core",
  "ff-imaging",
  "ff-pdf",
+ "ff-translate",
  "image",
  "lopdf",
  "pulldown-cmark",
@@ -1948,6 +1949,10 @@ dependencies = [
  "fast_image_resize",
  "image",
 ]
+
+[[package]]
+name = "ff-translate"
+version = "0.1.0"
 
 [[package]]
 name = "ff-worker"

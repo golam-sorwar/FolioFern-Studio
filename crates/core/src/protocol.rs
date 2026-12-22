@@ -1,8 +1,8 @@
 //! Messages between the broker and its workers. Everything travels over standard input and
 //! output, so file names and passwords never appear on a command line.
 use crate::{
-    AddedModel, FfError, Inspection, InstalledModel, LanguageGuess, Languages, OcrPage, OcrProfile, Operation,
-    OutputFacts, PageContent, PageDifference, Replacement, SearchHit, Secret, TextDraft, Tier, Warning,
+    AddedModel, Components, FfError, Inspection, InstalledModel, LanguageGuess, Languages, OcrPage, OcrProfile,
+    Operation, OutputFacts, PageContent, PageDifference, Replacement, SearchHit, Secret, TextDraft, Tier, Warning,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -232,6 +232,17 @@ pub enum Ask {
         tier: Tier,
     },
     CheckModels,
+    /// Models for translation and pictures: the known ones and those on this computer.
+    Components,
+    /// Checks and keeps the files of components, or those in folders.
+    AddComponents {
+        paths: Vec<PathBuf>,
+    },
+    RemoveComponent {
+        id: String,
+    },
+    /// Compares every component with its published digests and lets it work once.
+    CheckComponents,
     /// Words of one page or picture, for review.
     Recognise {
         input: Input,
@@ -283,6 +294,7 @@ pub enum Answer {
     Data(crate::DataPreview),
     Verdicts(Vec<crate::ready::Verdict>),
     Languages(Languages),
+    Components(Components),
     Added(Vec<AddedModel>),
     Models(Vec<InstalledModel>),
     Recognised(OcrPage),

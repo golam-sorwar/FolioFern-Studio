@@ -1,7 +1,7 @@
 //! Versioned declarative recipes.
 use crate::{
     ready::{Needs, NeedsPlan, Source},
-    FfError, Kind, OcrFormat, Operation, Result,
+    FfError, Kind, OcrFormat, Operation, Result, TranslationFormat,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -120,7 +120,13 @@ pub fn result_ending(name: &str, steps: &[Operation]) -> (String, bool) {
                 "…".into()
             }
             PdfToText {} => "txt".into(),
-            PdfToMarkdown { .. } | KeySentences { .. } => "md".into(),
+            PdfToMarkdown { .. } | KeySentences { .. } | FindPassages { .. } => "md".into(),
+            Translate { format, .. } => match format {
+                TranslationFormat::Text => "txt".into(),
+                TranslationFormat::Markdown => "md".into(),
+                TranslationFormat::Bilingual => "html".into(),
+                TranslationFormat::BilingualDocx => "docx".into(),
+            },
             PdfToHtml { .. } => "html".into(),
             PdfToDocx { .. } => "docx".into(),
             PdfToXlsx { .. } => "xlsx".into(),

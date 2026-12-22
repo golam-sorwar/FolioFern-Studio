@@ -4,21 +4,24 @@ use ff_imaging::Picture;
 use image::{imageops::FilterType, DynamicImage, GrayImage};
 use tract_onnx::prelude::*;
 
-pub const MODEL: &str = "u2netp.onnx";
 const SIDE: usize = 320;
 
-/// How strongly each part belongs to the main subject, as a small picture.
-pub fn guess(img: &DynamicImage) -> Result<GrayImage> {
-    let file = ff_convert::engines::model(MODEL).ok_or(FfError::PackMissing {
-        pack: "background".into(),
-    })?;
-    let failed = |_: TractError| FfError::damaged("the background model could not run");
-    let net = tract_onnx::onnx()
+pub fn open(file: &std::path::Path) -> Result<std::sync::Arc<TypedRunnableModel>> {
+    tract_onnx::onnx()
         .model_for_path(file)
         .and_then(|m| m.with_input_fact(0, f32::fact([1, 3, SIDE, SIDE]).into()))
         .and_then(|m| m.into_optimized())
         .and_then(|m| m.into_runnable())
-        .map_err(failed)?;
+        .map_err(failed)
+}
+fn failed(_: TractError) -> FfError {
+    FfError::damaged("the background model could not run")
+}
+
+/// How strongly each part belongs to the main subject, as a small picture.
+pub fn guess(img: &DynamicImage) -> Result<GrayImage> {
+    let files = ff_convert::components::files(ff_convert::components::root().as_deref(), "background")?;
+    let net = open(&files[0])?;
     let small = img
         .resize_exact(SIDE as u32, SIDE as u32, FilterType::Lanczos3)
         .to_rgb8();

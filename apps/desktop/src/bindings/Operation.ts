@@ -55,6 +55,7 @@ import type { TableOptions } from "./TableOptions";
 import type { TextAlign } from "./TextAlign";
 import type { TextFit } from "./TextFit";
 import type { TextStyle } from "./TextStyle";
+import type { TranslationFormat } from "./TranslationFormat";
 
 export type Operation = { "op": "media", format: string, settings: Record<string, unknown>, } | { "op": "orient", mode: OrientMode, } | { "op": "crop", x: number, y: number, width: number, height: number, } | { "op": "crop-to-ratio", width: number, height: number, anchor?: Anchor, } | { "op": "resize", width?: number, height?: number, percent?: number, 
 /**
@@ -72,7 +73,11 @@ input: number, x?: number, y?: number, width?: number, opacity?: number, angle?:
 /**
  * Fills the whole area behind transparent parts instead.
  */
-behind?: boolean, } | { "op": "pick-page", page: number, } | { "op": "metadata", policy: MetadataPolicy, colour?: ColourPolicy, } | { "op": "encode", format: ImageFormat, 
+behind?: boolean, } | { "op": "pick-page", page: number, } | { "op": "restore", scale: number, 
+/**
+ * Keeps more of the grain that is there.
+ */
+gentle?: boolean, } | { "op": "metadata", policy: MetadataPolicy, colour?: ColourPolicy, } | { "op": "encode", format: ImageFormat, 
 /**
  * Codec-specific 1..100. Ignored when `lossless` or `maxBytes` applies.
  */
@@ -240,7 +245,11 @@ map?: Array<ColumnUse>,
 /**
  * Sheet of a workbook; the first one with data when left out.
  */
-sheet?: string, } | { "op": "export-comments", format: CommentFormat, } | { "op": "compare-report", input: number, format: ReportFormat, options?: CompareOptions, } | { "op": "access-report", } | { "op": "key-sentences", count: number, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", 
+sheet?: string, } | { "op": "export-comments", format: CommentFormat, } | { "op": "compare-report", input: number, format: ReportFormat, options?: CompareOptions, } | { "op": "access-report", } | { "op": "key-sentences", count: number, 
+/**
+ * This many for every part of the document, under the headings of the parts.
+ */
+byPart?: boolean, } | { "op": "find-passages", question: string, count?: number, } | { "op": "translate", from: string, to: string, format: TranslationFormat, } | { "op": "render-pages", pages?: string, dpi: number, format: ImageFormat, quality?: number, } | { "op": "extract-images", } | { "op": "pdf-to-text", } | { "op": "pdf-to-markdown", 
 /**
  * Stores pictures inside the text.
  */

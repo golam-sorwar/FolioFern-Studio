@@ -144,6 +144,7 @@ impl Broker {
         let program = Program {
             exe: places.worker.clone(),
             languages: Some(places.config.join("languages")),
+            components: Some(places.config.join("components")),
         };
         let queue = Queue::new(
             program.clone(),
@@ -563,6 +564,12 @@ impl Broker {
         }
         self.keep(s);
         self.show(s, a)
+    }
+    fn components(&self, ask: Ask) -> Result<Reply> {
+        match self.reader.ask(None, ask)?.0 {
+            Answer::Components(c) => to_json(c),
+            _ => Err(FfError::WorkerCrashed),
+        }
     }
     /// Runs a request on one file, then removes the private copy that was made for it.
     fn further(&self, handles: &[String]) -> Result<Vec<Input>> {
@@ -1590,6 +1597,26 @@ impl Broker {
                 self.scanning.cancel();
                 done()
             }
+            Command::Components => self.components(Ask::Components),
+            Command::AddComponents { folder } => {
+                let paths = if folder {
+                    self.shell.pick_folder().into_iter().collect()
+                } else {
+                    self.shell.pick_files(true, &["bin", "spm", "onnx"])
+                };
+                if paths.is_empty() {
+                    return to_json(Vec::<AddedModel>::new());
+                }
+                match self.reader.ask(None, Ask::AddComponents { paths })?.0 {
+                    Answer::Added(a) => to_json(a),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
+            Command::RemoveComponent { id } => {
+                self.reader.ask(None, Ask::RemoveComponent { id })?;
+                done()
+            }
+            Command::CheckComponents => self.components(Ask::CheckComponents),
             Command::Recognise {
                 handle,
                 page,

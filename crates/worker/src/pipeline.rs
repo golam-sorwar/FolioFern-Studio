@@ -1,5 +1,8 @@
 //! Runs a list of operations over real files. Used unchanged by the editor, quick tools, batch and command line.
-use ff_convert::{formdata, layout, markup, merge, ocr, office, ooxml, scene, slides, tables, text, word, xfdf};
+use ff_convert::{
+    components, digest, formdata, layout, markup, merge, ocr, office, ooxml, scene, slides, tables, text, translate,
+    word, xfdf,
+};
 use ff_core::protocol::{Input, Produced, Work};
 use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
@@ -387,6 +390,16 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 crate::cutout::remove(&mut p, background.as_deref(), strokes, edge, None)?;
                 Ok(Value::Image(p, b))
             }
+            Operation::Restore { scale, gentle } => {
+                let progress = c.progress;
+                crate::restore::restore(&mut p, *scale, *gentle, &|n, t| {
+                    progress("restoring", n as u32, Some(t as u32))
+                })?;
+                Ok(Value::Image(p, b))
+            }
+            Operation::Translate { .. } => Err(FfError::invalid(
+                "recognise the text of this picture first, then translate the result",
+            )),
             Operation::OcrData {
                 languages,
                 format,
@@ -430,6 +443,17 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
         },
         Value::Document(b, name) => {
             let kind = office::sniff(&b, &name).ok_or_else(|| FfError::unsupported("this file type"))?;
+            if let Operation::Translate { .. } = op {
+                if !matches!(kind, "md" | "txt") {
+                    return Err(FfError::invalid(
+                        "convert this file to PDF first, then translate the PDF",
+                    ));
+                }
+                let s = String::from_utf8_lossy(&b);
+                let page = translate::plain_blocks(s.trim_start_matches('\u{FEFF}'), kind == "md");
+                translated(c, &[page], &ff_convert_stem(&name), false, op, vec![])?;
+                return Ok(Value::Nothing);
+            }
             let (pdf, warnings) = match op {
                 Operation::MarkupToPdf {
                     width, height, margin, ..
@@ -1016,6 +1040,8 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
         | PdfToXlsx { .. }
         | PdfToCsv { .. }
         | PdfToPptx { .. }
+        | Translate { .. }
+        | FindPassages { .. }
         | KeySentences { .. } => convert(c, &mut d, op)?,
         ExportComments { format } => {
             let title = || ff_convert_stem(&c.inputs[0].name);
@@ -1183,8 +1209,38 @@ pub fn preview_data(
     Ok(p.preview)
 }
 
+/// Translates blocks of text and writes the result with everything that needs a look.
+fn translated(
+    c: &mut Context,
+    pages: &[layout::PageLayout],
+    title: &str,
+    paged: bool,
+    op: &Operation,
+    mut warnings: Vec<Warning>,
+) -> Result<()> {
+    let Operation::Translate { from, to, format } = op else {
+        return Err(FfError::invalid("not a translation"));
+    };
+    let plan = translate::Plan::new(components::root().as_deref(), from, to)?;
+    let progress = c.progress;
+    let t = plan.run(pages, title, paged, *format, &|n, all| {
+        progress("translating", n as u32, Some(all as u32))
+    })?;
+    warnings.extend(t.warnings);
+    let facts = OutputFacts {
+        pages: paged.then_some(pages.len() as u32),
+        warnings,
+        ..Default::default()
+    };
+    c.emit("", t.ext, None, &t.bytes, facts)
+}
+
 fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
     use ff_core::PageLook;
+    // A missing component is named before a long document is read.
+    if let Operation::Translate { from, to, .. } = op {
+        translate::Plan::new(components::root().as_deref(), from, to)?;
+    }
     let title = inspect::info(d)?
         .title
         .unwrap_or_else(|| ff_convert_stem(&c.inputs[0].name));
@@ -1267,8 +1323,21 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
         }
     };
     match op {
-        Operation::KeySentences { count } => {
-            let (text, compared, all) = ff_convert::digest::key_sentences(&l, *count)?;
+        Operation::Translate { .. } => translated(c, &l, &title, true, op, w),
+        Operation::FindPassages { question, count } => {
+            let a = digest::passages(&l, question, *count)?;
+            if !a.absent.is_empty() {
+                w.push(Warning::new("words-absent", a.absent.join(", ")));
+            }
+            let head = text::plain_line(question);
+            c.emit("", "md", None, format!("# {head}\n\n{}", a.text).as_bytes(), facts(w))
+        }
+        Operation::KeySentences { count, by_part } => {
+            let (text, compared, all) = if *by_part {
+                digest::key_sentences_by_part(&l, *count)?
+            } else {
+                digest::key_sentences(&l, *count)?
+            };
             if compared < all {
                 w.push(Warning::new(
                     "sentences-sampled",

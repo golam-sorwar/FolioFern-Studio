@@ -67,6 +67,8 @@ fn limit(a: &Ask) -> u64 {
         | Ask::Verify { .. }
         | Ask::AddModels { .. }
         | Ask::CheckModels
+        | Ask::AddComponents { .. }
+        | Ask::CheckComponents
         | Ask::Recognise { .. }
         | Ask::GuessLanguage { .. }
         | Ask::Search { .. } => LONG,

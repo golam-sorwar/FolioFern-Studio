@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import type { Settings } from '@/bindings/Settings';
 import AddedFonts from '@/components/AddedFonts.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import BrandMark from '@/components/BrandMark.vue';
+import ComponentManager from '@/components/ComponentManager.vue';
 import LanguageField from '@/components/LanguageField.vue';
 import LanguageManager from '@/components/LanguageManager.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
+import { settingsAt } from '@/lib/components';
 import { bytes, plural } from '@/lib/format';
 import { languages, refreshLanguages } from '@/lib/languages';
 import { combo, commands, label, pressed, type CommandName } from '@/lib/shortcuts';
@@ -18,6 +20,14 @@ const sections = ['General', 'Privacy', 'Shortcuts', 'Text recognition', 'Compon
   section = ref<(typeof sections)[number]>('General'),
   cache = ref(0),
   author = ref(settings.author);
+watch(
+  settingsAt,
+  (v) => {
+    section.value = sections.find((s) => s === v) ?? section.value;
+    settingsAt.value = '';
+  },
+  { immediate: true },
+);
 const set = <K extends keyof Settings>(k: K) =>
   computed({
     get: () => settings[k],
@@ -332,6 +342,8 @@ const credits = [
               </div>
               <span class="badge" :class="p.ok ? 'good' : 'warn'">{{ p.ok ? 'Ready' : 'Not available' }}</span>
             </div>
+            <h3>Local models</h3>
+            <ComponentManager />
             <AddedFonts />
           </template>
           <template v-else>

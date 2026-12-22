@@ -8,4 +8,8 @@ export type Capabilities = { pdf: boolean, office: boolean, ocrLanguages: Array<
 /**
  * The local subject separation model, and an independent PDF/A validator.
  */
-background: boolean, archiveCheck: boolean, encoders: Array<ImageFormat>, version: string, platform: string, };
+background: boolean, archiveCheck: boolean, 
+/**
+ * Identifiers of the components that are ready, such as `en-de` and `restore`.
+ */
+components: Array<string>, encoders: Array<ImageFormat>, version: string, platform: string, };

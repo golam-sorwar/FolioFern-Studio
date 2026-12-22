@@ -8,6 +8,7 @@ publish.workspace = true
 ff-core = { path = "../core" }
 ff-imaging = { path = "../imaging" }
 ff-pdf = { path = "../pdf" }
+ff-translate = { path = "../translate" }
 image.workspace = true
 serde_json.workspace = true
 roxmltree = "0.21"
