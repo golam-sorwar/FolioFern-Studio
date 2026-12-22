@@ -25,8 +25,8 @@ debug = false
 [profile.dev.package.ff-pdf]
 opt-level = 1
 [profile.dev.package.ff-imaging]
-# Keep the edit loop cheap. Codec dependencies stay optimized above.
-opt-level = 0
+# Enlarging runs its network here. Without optimisation one small picture takes minutes.
+opt-level = 2
 [profile.dev.package.ff-translate]
 opt-level = 3
 [profile.dev.package.ff-resize]
