@@ -403,7 +403,26 @@ impl Editor<'_> {
         if let Some(f) = self.faces.get(&key) {
             return f.map(Source::Face);
         }
-        let f = font::installed(&name, bold, italic, text).map(|f| self.fonts.install(f));
+        // The application carries some of the very fonts documents are set in.
+        let own = || {
+            let faces = self
+                .fonts
+                .faces(
+                    text,
+                    Face {
+                        bold,
+                        italic,
+                        ..Face::like(&name)
+                    },
+                )
+                .ok()?;
+            let f = *faces.first()?;
+            (faces.iter().all(|x| *x == f) && font::family(&self.fonts.name(f)) == fam).then_some(f)
+        };
+        let f = match own() {
+            Some(f) => Some(f),
+            None => font::installed(&name, bold, italic, text).map(|f| self.fonts.install(f)),
+        };
         self.faces.insert(key, f);
         f.map(Source::Face)
     }

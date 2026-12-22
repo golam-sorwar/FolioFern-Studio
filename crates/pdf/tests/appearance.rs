@@ -377,3 +377,116 @@ fn text_that_reads_from_the_right_is_edited_in_place() {
     let e = reflow::edit_text(&mut open(src), &request(b, "مسح الغابة السنوي")).unwrap_err();
     assert!(matches!(e, FfError::UnsupportedFont { .. }), "{e:?}");
 }
+
+/// The edits people make most, on one page with mixed styles, accents, a photograph, a table and turned text.
+#[test]
+fn everyday_corrections_keep_everything_around_them() {
+    let src: &[u8] = include_bytes!("made/letter.pdf");
+    let all = blocks(&open(src));
+    let (was, was2) = (pdfium(src), poppler(src, "letter"));
+    for (find, from, to) in [
+        ("12 Mill Lane", "12 Mill Lane", "12 Mill Lane, Fern Hill, Galway"),
+        ("annual survey", "every team records", "every team also records"),
+        ("annual survey", "annual survey", "annual annual survey"),
+        ("Zoë", "Zoë Müller", "José Müller"),
+        ("Morning", "Morning over the valley", "Morning over the oval valley"),
+        ("Draft for", "review board", "board"),
+        ("640 mm", "640", "460"),
+    ] {
+        let b = all
+            .iter()
+            .find(|b| b.text.contains(find))
+            .unwrap_or_else(|| panic!("{find}: {all:#?}"));
+        let text = b.text.replace(from, to);
+        let mut d = open(src);
+        let t = reflow::edit_text(&mut d, &request(b, &text)).unwrap_or_else(|e| panic!("{to}: {e:?}"));
+        assert!(t.missing.is_empty() && t.warnings.is_empty(), "{to}: {t:?}");
+        let made = d.save().unwrap();
+        assert_eq!(
+            outside(&grey(&was), &grey(&pdfium(&made)), t.changed),
+            0,
+            "{to}: PDFium"
+        );
+        if let Some(w) = &was2 {
+            assert_eq!(
+                outside(w, &poppler(&made, "after").unwrap(), t.changed),
+                0,
+                "{to}: Poppler"
+            );
+        }
+        let now = blocks(&open(&made));
+        assert_eq!(now.len(), all.len(), "{to}");
+        for (o, n) in all.iter().zip(&now) {
+            if o.index == b.index {
+                assert_eq!(n.text, text);
+                // The same runs in the same looks, apart from their length.
+                let looks = |b: &TextBlock| {
+                    let mut v: Vec<_> = b
+                        .spans
+                        .iter()
+                        .map(|s| (s.font.clone(), s.size, s.colour.clone(), s.bold, s.italic))
+                        .collect();
+                    v.dedup();
+                    v
+                };
+                assert_eq!(looks(n), looks(o), "{to}");
+                assert_eq!((n.align, n.angle.round()), (o.align, o.angle.round()), "{to}");
+            } else {
+                assert_eq!((&n.text, n.area), (&o.text, o.area), "{to}");
+            }
+        }
+        if find == "12 Mill Lane" {
+            assert!(
+                t.changed.x + t.changed.w < 173.0,
+                "a longer address stays in its box: {:?}",
+                t.changed
+            );
+        }
+        if let Some(w) = words(&made) {
+            let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(w.contains(&flat(to)), "{to}: not found in “{w}”");
+        }
+    }
+}
+
+/// Two pages that paint the very same stream: changing one must leave the other as it was.
+#[test]
+fn a_page_that_shares_its_content_is_changed_alone() {
+    let mut d = Doc::blank();
+    let a = ff_pdf::pages::blank_page(&mut d, 300.0, 200.0, None).unwrap();
+    let b = ff_pdf::pages::blank_page(&mut d, 300.0, 200.0, None).unwrap();
+    d.set_pages(&[a, b]).unwrap();
+    use lopdf::{Dictionary, Object, Stream};
+    let name = |n: &str| Object::Name(n.as_bytes().to_vec());
+    let font = d.d.add_object(Dictionary::from_iter([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Helvetica")),
+    ]));
+    let c = d.d.add_object(Stream::new(
+        Dictionary::new(),
+        b"BT /F1 14 Tf 30 120 Td (Invoice for March) Tj 0 -40 Td (Second line) Tj ET".to_vec(),
+    ));
+    let res = d.d.add_object(Dictionary::from_iter([(
+        "Font",
+        Object::Dictionary(Dictionary::from_iter([("F1", Object::Reference(font))])),
+    )]));
+    for p in [a, b] {
+        let p = d.d.get_object_mut(p).unwrap().as_dict_mut().unwrap();
+        p.set("Contents", c);
+        p.set("Resources", res);
+    }
+    let src = d.save().unwrap();
+    let page = |b: &[u8], i: usize| {
+        let v = Pdfium::get().unwrap().open(b.to_vec(), None).unwrap();
+        grey(&v.render(i, DPI).unwrap())
+    };
+    let mut d = open(&src);
+    let b = blocks(&d)[0].clone();
+    reflow::edit_text(&mut d, &request(&b, &b.text.replace("March", "April"))).unwrap();
+    let made = d.save().unwrap();
+    assert!(page(&made, 1) == page(&src, 1), "the second page is untouched");
+    assert!(page(&made, 0) != page(&src, 0));
+    let text = |i| inspect::page_content(&open(&made), i).unwrap().blocks[0].text.clone();
+    assert!(text(0).starts_with("Invoice for April") && text(1).starts_with("Invoice for March"));
+}
