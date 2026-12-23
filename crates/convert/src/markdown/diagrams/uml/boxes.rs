@@ -110,11 +110,7 @@ fn named(t: &str) -> Name {
 /// Splits `B : words` behind a line; a colon can also belong to a name.
 fn cut(t: &str) -> (&str, &str) {
     let t = t.trim();
-    let skip = if t.starts_with(':') {
-        t[1..].find(':').map_or(0, |i| i + 2)
-    } else {
-        0
-    };
+    let skip = t.strip_prefix(':').and_then(|t| t.find(':')).map_or(0, |i| i + 2);
     let mut closing = None;
     let mut last = ' ';
     for (i, c) in t.char_indices().skip_while(|p| p.0 < skip) {

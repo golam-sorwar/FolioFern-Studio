@@ -423,7 +423,7 @@ pub fn inside(rings: &[Vec<P>]) -> Option<(P, f64)> {
             .map(|w| w[0].0 + (y - w[0].1) / (w[1].1 - w[0].1) * (w[1].0 - w[0].0))
             .collect();
         cuts.sort_by(f64::total_cmp);
-        for c in cuts.chunks_exact(2) {
+        for c in cuts.as_chunks::<2>().0 {
             let wide = c[1] - c[0];
             // Words look best away from the ends.
             let worth = wide * (1.0 - (k - 0.5).abs());
@@ -515,7 +515,7 @@ mod tests {
     fn words_stand_inside_of_an_area() {
         let square = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)];
         let hole = vec![(3.0, 1.0), (9.0, 1.0), (9.0, 9.0), (3.0, 9.0), (3.0, 1.0)];
-        let ((x, y), _) = inside(&[square.clone()]).unwrap();
+        let ((x, y), _) = inside(std::slice::from_ref(&square)).unwrap();
         assert!((x - 5.0).abs() < 0.1 && (y - 5.0).abs() < 1.0);
         let ((x, y), _) = inside(&[square, hole]).unwrap();
         assert!(x < 3.0 || !(1.0..9.0).contains(&y), "{x} {y}");

@@ -5,7 +5,7 @@ mod shapes;
 use super::{
     board::{between, colour, contrast, on, pen, raw, trouble, Board, Made, Point, GRID, SOFT, WHITE},
     charts::{
-        data::{self, Cell, Row, Rows},
+        data::{self, Cell, Row},
         format,
         json::{self, place},
         plot::{dot, exact, legends_below, legends_beside, ramp, shade, titles, whole, Form, Legend, FORMS},
@@ -738,10 +738,9 @@ fn regions(
         None => a.id.clone().or_else(|| a.name()),
     };
     let mut joined: HashMap<String, Row> = HashMap::new();
-    let mut rows = Rows::default();
     if let Some(v) = s.get(&at("rows")) {
         let path = s.whole(&at("rows"));
-        rows = data::read(b, v, s.source, &path)?;
+        let rows = data::read(b, v, s.source, &path)?;
         let Some(key) = s.text(&at("key"))? else {
             return s.bad(
                 &at("rows"),

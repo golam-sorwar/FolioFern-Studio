@@ -118,9 +118,6 @@ impl Type {
     pub fn bold(self) -> Self {
         Self { bold: true, ..self }
     }
-    pub fn italic(self) -> Self {
-        Self { italic: true, ..self }
-    }
     pub fn colour(self, colour: Rgb) -> Self {
         Self { colour, ..self }
     }
@@ -149,7 +146,7 @@ pub fn raw(text: &str) -> String {
 fn spans(text: &str) -> Vec<Vec<Span>> {
     let mut out = vec![vec![]];
     let mut now = Span::default();
-    fn flush(now: &mut Span, out: &mut Vec<Vec<Span>>) {
+    fn flush(now: &mut Span, out: &mut [Vec<Span>]) {
         if !now.text.is_empty() {
             if let Some(l) = out.last_mut() {
                 l.push(now.clone());
@@ -376,9 +373,6 @@ impl<'a> Board<'a> {
         let w = (natural + 0.2).min(most.max(least.min(most * 1.4))).max(0.1);
         let (ops, h) = press.boxed(&blocks, w).map_err(refused)?;
         Ok(Words { ops, w, h })
-    }
-    pub fn line(&mut self, text: &str, t: Type) -> Made<Words> {
-        self.words(text, t, f64::MAX, Align::Start)
     }
     fn grow(&mut self, [l, t, r, b]: [f64; 4]) {
         let e = &mut self.reach;

@@ -4,6 +4,7 @@ use super::{
     graph::{Edge, Graph, Look, Node, Set, Shape, Tip, Trace},
     layers::At,
     mermaid::{label, look, Line, Script},
+    Notes,
 };
 use crate::markdown::board::{raw, trouble, Made};
 use std::collections::HashMap;
@@ -70,7 +71,7 @@ struct Classes {
     ids: HashMap<String, usize>,
     looks: HashMap<String, Look>,
     worn: Vec<(usize, String)>,
-    notes: Vec<(usize, usize, String)>,
+    notes: Notes,
 }
 impl Classes {
     fn node(&mut self, id: &str, frame: Option<usize>) -> usize {
@@ -176,7 +177,7 @@ fn relation(t: &str) -> Option<Relation<'_>> {
     })
 }
 
-pub fn read(s: &Script) -> Made<(Graph, Vec<(usize, usize, String)>)> {
+pub fn read(s: &Script) -> Made<(Graph, Notes)> {
     let mut c = Classes::default();
     c.g.title = s.title.clone();
     // A class whose members follow, and the packages that are open.

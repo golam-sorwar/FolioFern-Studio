@@ -76,7 +76,7 @@ pub fn round(s: &Script, b: &mut Board) -> Made<String> {
         }
     }
     let sum: f64 = slices.iter().map(|s| s.value).sum();
-    if !(sum > 0.0) {
+    if sum.is_nan() || sum <= 0.0 {
         return Err(trouble(s.first, 0, "there are no amounts to draw"));
     }
     if slices.len() > 8 {
@@ -610,10 +610,10 @@ pub fn sankey(s: &Script, b: &mut Board) -> Made<String> {
         }
     }
     let last = rank.iter().copied().max().unwrap_or(0);
-    for i in 0..n {
+    for (i, r) in rank.iter_mut().enumerate() {
         // Ends stand at the right side.
         if !flows.iter().any(|f| f.0 == i) {
-            rank[i] = last;
+            *r = last;
         }
     }
     let k = b.size / 9.7;

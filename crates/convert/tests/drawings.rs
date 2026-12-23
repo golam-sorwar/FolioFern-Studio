@@ -1088,3 +1088,76 @@ fn wrong_maps_say_where() {
     );
     stir("map", &[&own], 300);
 }
+
+/// The largest sources that are still drawn, and the first ones that are refused.
+#[test]
+fn large_sources_end_in_time() {
+    let mut dice = 7usize;
+    let mut next = |n: usize| {
+        dice = dice
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (dice >> 33) % n
+    };
+    let lines = |arrow: &str, n: usize, m: usize, next: &mut dyn FnMut(usize) -> usize| -> String {
+        (0..m).map(|_| format!("n{} {arrow} n{}\n", next(n), next(n))).collect()
+    };
+    let dense = lines("-->", 1400, 2900, &mut next);
+    let many = lines("-->", 1400, 3100, &mut next);
+    let steps: String = (0..1300).map(|i| format!(":step {i};\n")).collect();
+    let nested = format!("start\n{}{}", "if (a) then (b)\n:x;\n".repeat(55), "endif\n".repeat(55));
+    let talk: String = (0..3900)
+        .map(|i| format!("a{} -> a{} : m{i}\n", i % 190, (i * 7) % 190))
+        .collect();
+    let rows: String = (0..19_000).map(|i| format!("{i},{}\\n", (i * 37) % 1000)).collect();
+    let chart = format!("{{\"data\":{{\"values\":\"x,y\\n{rows}\"}},\"mark\":\"point\",\"encoding\":{{\"x\":{{\"field\":\"x\",\"type\":\"quantitative\"}},\"y\":{{\"field\":\"y\",\"type\":\"quantitative\"}}}}}}");
+    let ring: Vec<String> = (0..200_000)
+        .map(|i| {
+            let a = i as f64 / 200_000.0 * std::f64::consts::TAU;
+            format!("[{},{}]", 40.0 * a.cos() + (a * 900.0).sin(), 40.0 * a.sin())
+        })
+        .collect();
+    let map = format!("{{\"type\":\"Polygon\",\"coordinates\":[[{}]]}}", ring.join(","));
+    let near: String = (0..1200)
+        .map(|i| format!("n{i} --> n{}\nn{i} --> n{}\n", i + 1 + next(6), i + 1 + next(3)))
+        .collect();
+    let all = [
+        ("mermaid", format!("flowchart TD\n{near}")),
+        ("mermaid", format!("flowchart TD\n{dense}")),
+        ("mermaid", format!("flowchart TD\n{many}")),
+        ("mermaid", format!("stateDiagram-v2\n{dense}")),
+        ("mermaid", format!("classDiagram\n{dense}")),
+        ("mermaid", format!("mindmap\n root\n{}", "  leaf\n".repeat(1400))),
+        ("dot", format!("digraph {{ {} }}", lines("->", 1400, 2900, &mut next))),
+        (
+            "dot",
+            format!(
+                "digraph {{ {{{}}} -> {{{}}} }}",
+                "a b c d ".repeat(20),
+                (0..900).map(|i| format!("z{i} ")).collect::<String>()
+            ),
+        ),
+        ("plantuml", format!("start\n{steps}stop")),
+        ("plantuml", nested),
+        ("plantuml", talk),
+        ("plantuml", format!("[a]\n{}", lines("-->", 1400, 2900, &mut next))),
+        ("vega-lite", chart),
+        ("geojson", map),
+        ("geojson", "[".repeat(200_000)),
+        ("dot", "digraph{".repeat(20_000)),
+        ("plantuml", "(".repeat(200_000)),
+        ("plantuml", format!("a {} b", "-".repeat(200_000))),
+        ("mermaid", format!("flowchart TD\n{}", "a-->".repeat(50_000))),
+    ];
+    for (i, (language, source)) in all.iter().enumerate() {
+        let start = std::time::Instant::now();
+        let done = export(&ask(language, source), Kind::Svg);
+        let took = start.elapsed().as_secs_f64();
+        println!(
+            "{i} {language}: {took:.1} s, {:?}",
+            done.as_ref().map(Vec::len).map_err(|t| &t.message)
+        );
+        // Without optimising; far more than it takes, so that only a hang fails.
+        assert!(took < 60.0, "{i} {language}: {took}");
+    }
+}

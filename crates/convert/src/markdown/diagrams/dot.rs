@@ -3,6 +3,7 @@ use super::{
     graph::{Edge, Graph, Look, Node, Set, Shape, Tip, Trace},
     layers::{At, Way},
     mermaid::LONGEST,
+    Notes,
 };
 use crate::markdown::board::{colour, raw, trouble, Made};
 use std::collections::{BTreeMap, HashMap};
@@ -197,7 +198,7 @@ struct Reader {
     root: Marks,
     /// Lines with their marks, and the clusters they are cut at.
     lines: Vec<(usize, usize, Marks)>,
-    notes: Vec<(usize, usize, String)>,
+    notes: Notes,
     groups: usize,
 }
 const DEEPEST: usize = 40;
@@ -696,7 +697,7 @@ const QUIET: [&str; 20] = [
     "shape",
 ];
 
-pub fn read(source: &str) -> Made<(Graph, Vec<(usize, usize, String)>)> {
+pub fn read(source: &str) -> Made<(Graph, Notes)> {
     if source.len() > LONGEST {
         return Err(trouble(0, 0, "this graph is longer than 256 KB"));
     }
@@ -770,7 +771,7 @@ pub fn read(source: &str) -> Made<(Graph, Vec<(usize, usize, String)>)> {
             format!("the layout “{l}” is not supported; boxes are placed in ranks"),
         ));
     }
-    let mut look = |m: &Marks, known: &[&str], odd: &mut BTreeMap<String, ()>| {
+    let look = |m: &Marks, known: &[&str], odd: &mut BTreeMap<String, ()>| {
         let mut l = Look::default();
         let style = one(m, "style").unwrap_or_default();
         let has = |s: &str| style.split(',').any(|p| p.trim() == s);

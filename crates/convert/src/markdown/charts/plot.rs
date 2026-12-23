@@ -8,7 +8,7 @@ use crate::{
         numbers,
     },
     markdown::board::{
-        between, circle, dashed, on, open, pen, polygon, raw, turn, Board, Made, Point, Theme, GRID, SOFT, WHITE,
+        between, circle, on, open, pen, polygon, raw, turn, Board, Made, Point, Theme, GRID, SOFT, WHITE,
     },
 };
 use std::f64::consts::PI;
@@ -34,7 +34,7 @@ pub enum Scale {
 impl Scale {
     /// Round ends around the values.
     pub fn numbers(mut lo: f64, mut hi: f64, zero: bool, fixed: [Option<f64>; 2]) -> Self {
-        if !(lo <= hi) {
+        if lo.is_nan() || hi.is_nan() || lo > hi {
             (lo, hi) = (0.0, 1.0);
         }
         if zero {
@@ -508,7 +508,7 @@ impl Plot {
         let marks = self.marks;
         let mut worded = vec![];
         let mut made = Ok(());
-        let mut all = |b: &mut Board| {
+        let all = |b: &mut Board| {
             for m in marks {
                 if matches!(m, Mark::Words { .. }) {
                     worded.push(m);
@@ -1010,10 +1010,6 @@ pub fn percent(share: f64) -> String {
     } else {
         format!("{} %", numbers::general((p * 10.0).round() / 10.0, 8))
     }
-}
-/// Lines that divide a plot in quarters and the like.
-pub fn faint(k: f64) -> crate::builtin::ink::Stroke {
-    dashed(SOFT, 0.7 * k)
 }
 
 #[cfg(test)]

@@ -25,6 +25,8 @@ use ff_core::MdFamily;
 pub use graph::some;
 use mermaid::Script;
 
+/// Lines, columns and what is to be said about them.
+type Notes = Vec<(usize, usize, String)>;
 /// What the first line of a fence asks for: `{theme=grey}`.
 pub fn theme(fence: &Fence, own: bool) -> Theme {
     let a = fence.info.find('{').and_then(|i| inline::attributes(&fence.info[i..]));
@@ -113,7 +115,7 @@ impl FenceRenderer for Uml {
         b.done(told)
     }
 }
-fn say(b: &mut Board, notes: Vec<(usize, usize, String)>) {
+fn say(b: &mut Board, notes: Notes) {
     for (l, c, m) in notes {
         b.note(l, c, m);
     }

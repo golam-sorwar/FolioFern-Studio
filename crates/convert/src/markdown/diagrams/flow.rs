@@ -3,6 +3,7 @@ use super::{
     graph::{Edge, Graph, Look, Node, Set, Shape, Tip, Trace},
     layers::{At, Way},
     mermaid::{label, look},
+    Notes,
 };
 use crate::markdown::board::{trouble, Made};
 use std::collections::HashMap;
@@ -119,11 +120,11 @@ struct Flow<'a> {
     worn_sets: Vec<(usize, String)>,
     styled: Vec<(usize, Look)>,
     lines: Vec<(Option<usize>, Look)>,
-    notes: Vec<(usize, usize, String)>,
+    notes: Notes,
 }
 
 /// `source` holds everything behind the first line; places count from its beginning.
-pub fn read(source: &str, way: Way) -> Made<(Graph, Vec<(usize, usize, String)>)> {
+pub fn read(source: &str, way: Way) -> Made<(Graph, Notes)> {
     let mut f = Flow {
         r: Reader::new(source),
         g: Graph {

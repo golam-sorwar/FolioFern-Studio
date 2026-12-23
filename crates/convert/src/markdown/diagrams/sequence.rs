@@ -2,6 +2,7 @@
 use super::{
     graph::{sign, Tip},
     mermaid::{label, Script},
+    Notes,
 };
 use crate::{
     builtin::{
@@ -751,7 +752,7 @@ impl Cast {
         self.s.actors.len() - 1
     }
 }
-pub fn read(s: &Script) -> Made<(Sequence, Vec<(usize, usize, String)>)> {
+pub fn read(s: &Script) -> Made<(Sequence, Notes)> {
     let mut c = Cast::default();
     c.s.title = s.title.clone();
     c.s.feet = s

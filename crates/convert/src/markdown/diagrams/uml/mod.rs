@@ -6,7 +6,7 @@ mod messages;
 use super::{
     graph::Tip,
     mermaid::{label, Line, Script, LONGEST},
-    state,
+    state, Notes,
 };
 use crate::markdown::board::{colour, trouble, Board, Made};
 use std::collections::{HashMap, HashSet};
@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 struct Page {
     title: String,
     lines: Vec<Line>,
-    notes: Vec<(usize, usize, String)>,
+    notes: Notes,
     /// `left to right direction`
     level: bool,
     hidden: Vec<String>,

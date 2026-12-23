@@ -196,7 +196,8 @@ pub fn plan(items: &[Item], links: &[Link], frames: &[Frame], way: Way, gaps: Ga
         }
     }
     // What stands in a finished frame moves with it.
-    let mut held: HashMap<usize, (Vec<At>, Vec<usize>, Vec<usize>)> = HashMap::new();
+    type Held = (Vec<At>, Vec<usize>, Vec<usize>);
+    let mut held: HashMap<usize, Held> = HashMap::new();
     let mut by_home: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
     for (i, l) in links.iter().enumerate() {
         let (a, b) = (outer(l.from), outer(l.to));
@@ -709,7 +710,7 @@ impl<'a> Layers<'a> {
             let mut path = vec![hi];
             let mut label = None;
             if r0 != r1 {
-                let mid = if (r1 - r0) % 2 == 0 {
+                let mid = if (r1 - r0).is_multiple_of(2) {
                     (r0 + r1) / 2
                 } else {
                     (r0 + r1).div_ceil(2)
@@ -754,11 +755,11 @@ impl<'a> Layers<'a> {
                 filled.insert((f, v.rank));
             }
         }
-        for f in 0..m {
-            if span[f][0] > span[f][1] {
-                span[f] = [0, 0];
+        for (f, own) in span.iter_mut().enumerate().take(m) {
+            if own[0] > own[1] {
+                *own = [0, 0];
             }
-            for r in span[f][0]..=span[f][1] {
+            for r in own[0]..=own[1] {
                 if !filled.contains(&(f, r)) {
                     s.add(Spot {
                         rank: r,
@@ -1244,7 +1245,7 @@ impl<'a> Layers<'a> {
                 i = e + 1;
                 while i <= n {
                     tree[i] += 1;
-                    i += i & i.wrapping_neg();
+                    i += i.isolate_lowest_one();
                 }
             }
         }
@@ -1570,7 +1571,7 @@ impl<'a> Layers<'a> {
                     } else {
                         list().map(|o| x[o.0] * o.1).sum::<f64>() / all
                     }
-                } else if (v - n) % 2 == 0 {
+                } else if (v - n).is_multiple_of(2) {
                     hi
                 } else {
                     lo
@@ -1793,12 +1794,12 @@ mod tests {
         let ways = [Way::Down, Way::Up, Way::Right, Way::Left];
         for seed in 1..300u64 {
             let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-            let m = if seed % 3 == 0 { 0 } else { dice(&mut s) % 5 };
+            let m = if seed.is_multiple_of(3) { 0 } else { dice(&mut s) % 5 };
             let frames: Vec<Frame> = (0..m)
                 .map(|f| Frame {
-                    parent: (f > 0 && dice(&mut s) % 2 == 0).then(|| dice(&mut s) % f.max(1)),
+                    parent: (f > 0 && dice(&mut s).is_multiple_of(2)).then(|| dice(&mut s) % f.max(1)),
                     title: [(dice(&mut s) % 90) as f64, 12.0],
-                    way: (dice(&mut s) % 3 == 0).then(|| ways[dice(&mut s) % 4]),
+                    way: (dice(&mut s).is_multiple_of(3)).then(|| ways[dice(&mut s) % 4]),
                 })
                 .collect();
             let n = 2 + dice(&mut s) % 22;
@@ -1810,22 +1811,22 @@ mod tests {
                     frame: if i < m {
                         Some(i)
                     } else {
-                        (m > 0 && dice(&mut s) % 2 == 0).then(|| dice(&mut s) % m)
+                        (m > 0 && dice(&mut s).is_multiple_of(2)).then(|| dice(&mut s) % m)
                     },
                     same: None,
-                    stiff: dice(&mut s) % 5 == 0,
+                    stiff: dice(&mut s).is_multiple_of(5),
                 })
                 .collect();
             let links: Vec<Link> = (0..dice(&mut s) % 40)
                 .map(|_| {
                     let mut l = Link::new(At::Item(dice(&mut s) % n), At::Item(dice(&mut s) % n));
-                    if dice(&mut s) % 3 == 0 {
+                    if dice(&mut s).is_multiple_of(3) {
                         l.label = Some([10.0 + (dice(&mut s) % 70) as f64, 11.0]);
                     }
-                    if dice(&mut s) % 4 == 0 {
+                    if dice(&mut s).is_multiple_of(4) {
                         l.ends = [Some([12.0, 9.0]), Some([22.0, 9.0])];
                     }
-                    if m > 0 && dice(&mut s) % 6 == 0 {
+                    if m > 0 && dice(&mut s).is_multiple_of(6) {
                         l.to = At::Frame(dice(&mut s) % m);
                     }
                     l.span = 1 + dice(&mut s) % 3;

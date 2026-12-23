@@ -23,6 +23,8 @@ const MOST_MARKS: usize = 20_000;
 const MOST_NAMES: usize = 2000;
 const TABLE: usize = 5000;
 
+/// A point of a line or area: its number, its place and its two sides.
+type Step = (usize, f64, (f64, f64));
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Amount,
@@ -32,7 +34,7 @@ enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Sum {
     Count,
-    Sum,
+    Total,
     Mean,
     Median,
     Min,
@@ -214,7 +216,7 @@ impl Channel {
             (Some(Sum::Count), ..) => "Number of rows".into(),
             (Some(s), ..) => {
                 let w = match s {
-                    Sum::Sum => "Sum",
+                    Sum::Total => "Sum",
                     Sum::Mean => "Mean",
                     Sum::Median => "Median",
                     Sum::Min => "Smallest",
@@ -528,7 +530,7 @@ fn channel(
     if let Some(a) = o.get("aggregate") {
         c.sum = Some(match a.as_str().unwrap_or("") {
             "count" => Sum::Count,
-            "sum" => Sum::Sum,
+            "sum" => Sum::Total,
             "mean" | "average" => Sum::Mean,
             "median" => Sum::Median,
             "min" => Sum::Min,
@@ -566,7 +568,7 @@ fn channel(
                 q.get("step")
                     .and_then(Value::as_f64)
                     .filter(|s| *s > 0.0)
-                    .map_or(-most.clamp(1.0, 500.0), |s| s),
+                    .unwrap_or(-most.clamp(1.0, 500.0)),
             );
         }
         _ => {}
@@ -1034,7 +1036,7 @@ fn points(b: &mut Board, r: &Reader, channels: &mut BTreeMap<&'static str, Chann
             out.push(p);
             continue;
         }
-        let key: String = p.v.iter().map(|(k, _)| format!("{k}\u{1}{}\u{2}", p.key(k))).collect();
+        let key: String = p.v.keys().map(|k| format!("{k}\u{1}{}\u{2}", p.key(k))).collect();
         let i = *places.entry(key).or_insert_with(|| {
             out.push(p);
             lists.push(BTreeMap::new());
@@ -1062,7 +1064,7 @@ fn points(b: &mut Board, r: &Reader, channels: &mut BTreeMap<&'static str, Chann
                 Sum::Count => v.len() as f64,
                 Sum::Distinct => v.iter().map(cell_name).collect::<HashSet<_>>().len() as f64,
                 _ if n.is_empty() => continue,
-                Sum::Sum => sum,
+                Sum::Total => sum,
                 Sum::Mean => sum / n.len() as f64,
                 Sum::Median => (n[(n.len() - 1) / 2] + n[n.len() / 2]) / 2.0,
                 Sum::Min => n[0],
@@ -1363,7 +1365,7 @@ fn axis(r: &Reader, units: &[Unit], name: &'static str, clip: &mut bool) -> Made
             first.unit.unwrap_or('t'),
         )
     } else if first.log {
-        if !(hi > 0.0) && first.ends.is_none() {
+        if (hi.is_nan() || hi <= 0.0) && first.ends.is_none() {
             return r.bad(&["encoding", name], "a logarithmic scale needs values above zero");
         }
         if given.iter().flatten().any(|v| *v <= 0.0) {
@@ -1590,7 +1592,7 @@ fn layer(
     let middle = |q: &Point, k: usize| -> Option<f64> {
         let name = ["x", "y"][k];
         match (u.channels.get(name), q.v.get(name)?) {
-            (Some(c), Val::Num(v)) if c.wide(*v).is_none() => Some(axis(k).at(*v)).filter(|_| !c.log || *v > 0.0),
+            (Some(c), Val::Num(v)) if c.wide(*v).is_none() => (!c.log || *v > 0.0).then(|| axis(k).at(*v)),
             // A month on a line stands at its beginning, as in the data.
             (Some(c), Val::Num(v)) if c.bin.is_none() && u.mark != "text" => Some(axis(k).at(*v)),
             _ => span(q, k, true).map(|s| (s.0 + s.1) / 2.0),
@@ -1801,7 +1803,7 @@ fn layer(
                     ),
                 };
                 // A place without a value leaves a gap instead of a line that nobody measured.
-                let mut runs: Vec<Vec<(usize, f64, (f64, f64))>> = vec![vec![]];
+                let mut runs: Vec<Vec<Step>> = vec![vec![]];
                 for i in list {
                     let q = &u.points[i];
                     match (place(i), reach(i, q)) {
@@ -2016,7 +2018,7 @@ fn round(b: &mut Board, r: &Reader, u: &Unit, title: [&str; 2], size: Option<f64
     all.sort_by_key(|s| s.0);
     let mut all: Vec<Slice> = all.into_iter().map(|s| s.1).collect();
     let sum: f64 = all.iter().map(|s| s.value).sum();
-    if !(sum > 0.0) {
+    if sum.is_nan() || sum <= 0.0 {
         return r.bad(&["encoding", "theta"], "all amounts are zero");
     }
     if all.len() > 200 {
