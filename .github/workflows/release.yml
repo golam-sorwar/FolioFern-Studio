@@ -72,7 +72,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm meson ninja-build pkgconf xvfb python3-gi gir1.2-gtk-3.0
       - if: runner.os == 'macOS'
-        run: brew install nasm meson pkgconf
+        # Homebrew compiles Meson's Python for Intel, which takes longer than everything else here.
+        run: |
+          brew install nasm pkgconf
+          python3 -m venv "$RUNNER_TEMP/meson"
+          "$RUNNER_TEMP/meson/bin/pip" install meson==1.9.1 ninja==1.13.0
+          echo "$RUNNER_TEMP/meson/bin" >> "$GITHUB_PATH"
       - if: runner.os == 'Windows'
         run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - run: rustup toolchain install 1.100.1 --profile minimal

@@ -147,7 +147,22 @@ function close(child) {
   if (platform === 'linux') process.kill(-child.pid);
   else child.kill();
 }
-/** Starts the application and leaves it alone for a while. */
+const history = () => (existsSync(join(config, 'history.json')) ? JSON.parse(readFileSync(join(config, 'history.json'), 'utf8')) : []);
+/** What a Linux computer was doing when the file did not open, and which part of the desktop held it up. */
+async function why(f, a) {
+  const tell = (c) => console.log(execFileSync('bash', ['-c', `${c} 2>&1 || true`], { encoding: 'utf8' }));
+  tell(`ls -la ${config} /dev/dri; env | grep -E 'XDG|DBUS|WEBKIT'; ps -eo pid,etimes,stat,wchan:20,cmd | grep -iE 'folio|webkit|portal|dbus' | cut -c1-200`);
+  for (const env of [{ WEBKIT_DISABLE_DMABUF_RENDERER: '1' }, { DBUS_SESSION_BUS_ADDRESS: 'disabled:' }, { GTK_USE_PORTAL: '0', GDK_DEBUG: 'no-portals' }]) {
+    const since = Date.now();
+    const child = spawn(f, a, { stdio: 'inherit', detached: true, env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', ...env } });
+    while (Date.now() - since < 30000 && !opened(since)) await wait(500);
+    console.log(env, opened(since) ? `opened after ${Date.now() - since} ms` : 'did not open');
+    close(child);
+    await wait(2000);
+  }
+}
+const opened = (since) => history().some((e) => e.path === page && e.at >= Math.floor(since / 1000));
+/** Starts the application with a file, waits until the file is open, and leaves it alone for a while. */
 async function open(app) {
   const [f, a] = platform === 'linux' ? ['xvfb-run', ['-a', app, page]] : [app, [page]];
   // Without FUSE, an AppImage unpacks itself first.
@@ -155,7 +170,17 @@ async function open(app) {
   let ended = null;
   child.once('exit', (c, s) => (ended = `${c ?? s}`));
   child.once('error', (e) => (ended = e.message));
-  await wait(20000);
+  const since = Date.now();
+  while (Date.now() - since < 90000 && ended === null && !opened(since)) await wait(500);
+  const took = Date.now() - since;
+  if (ended === null && !opened(since) && platform === 'linux') {
+    close(child);
+    await why(f, a);
+  }
+  assert.equal(ended, null, `the application ended on its own (${ended})`);
+  assert.ok(opened(since), `the file was not open after ${took} ms`);
+  console.log(`The file was open after ${took} ms.`);
+  await wait(10000);
   assert.equal(ended, null, `the application ended on its own (${ended})`);
   return child;
 }
@@ -180,7 +205,7 @@ close(child);
 await wait(2000);
 for (const [k, v] of Object.entries(kept))
   assert.deepEqual(JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))[k], v, `the update lost the setting ${k}`);
-const seen = JSON.parse(readFileSync(join(config, 'history.json'), 'utf8')).map((e) => e.path);
+const seen = history().map((e) => e.path);
 assert.ok(seen.includes(page) && seen.includes(listed), `the update lost the history: ${seen}`);
 console.log('Updated from 0.2.0 with its settings and history, converted, opened and stayed open.');
 process.exit(0);
