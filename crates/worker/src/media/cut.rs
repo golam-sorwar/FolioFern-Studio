@@ -325,15 +325,24 @@ fn stored_keys(source: &Source, from: f64, to: f64) -> Result<Vec<(f64, f64)>> {
     Ok(found)
 }
 
-/// Moves every boundary to the next key frame, so parts that are copied neither overlap nor leave a gap.
+/// Moves every boundary to the closest key frame, so parts that are copied neither overlap nor leave a gap.
 pub fn snap(source: &Source, parts: &mut Vec<Part>) -> Result<()> {
     for i in 1..parts.len() {
-        let (at, to) = (parts[i].0, parts[i].1);
-        let next = keys(source, (at - 0.5).max(0.), to)?
-            .into_iter()
-            .find(|t| *t >= at - 0.002);
+        let (first, at, last) = (parts[i - 1].0, parts[i].0, parts[i].1);
+        let mut found = None;
+        // Most files have one within seconds, and only a stretch without any is read further.
+        for reach in [10., 60., f64::MAX] {
+            let (from, to) = ((at - reach).max(first), (at + reach).min(last));
+            found = keys(source, from, to)?
+                .into_iter()
+                .filter(|t| *t > first + 0.02 && *t < last)
+                .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()));
+            if found.is_some() || (from <= first && to >= last) {
+                break;
+            }
+        }
         // Without one, this part becomes the end of the part before.
-        let at = next.unwrap_or(to);
+        let at = found.unwrap_or(last);
         parts[i - 1].1 = at;
         parts[i].0 = at;
     }

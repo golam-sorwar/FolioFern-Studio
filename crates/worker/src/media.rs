@@ -618,9 +618,17 @@ impl Plan<'_> {
         }
         steps.extend(self.kept.audio(n));
         if let Some(speed) = s.speed {
-            // Chain atempo within its pitch-preserving 0.5–2 interval.
-            let stage = speed.sqrt();
-            steps.push(format!("atempo={stage},atempo={stage}"));
+            // The filter keeps the pitch from 0.5 to 2. Every stage may move a sound by some milliseconds,
+            // so a second one is only added beyond that.
+            // It keeps the first moment in place and brings later ones up to 21 ms of the source forward.
+            // Half of that as a delay leaves the sound equally close to the picture everywhere.
+            let late = format!("adelay=delays={}:all=1", (10. / speed).round());
+            steps.push(if (0.5..=2.).contains(&speed) {
+                format!("atempo={speed},{late}")
+            } else {
+                let stage = speed.sqrt();
+                format!("atempo={stage},atempo={stage},{late}")
+            });
         }
         let mut g = from;
         let added = self

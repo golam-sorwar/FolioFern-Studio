@@ -259,6 +259,10 @@ fn removed_parts_leave_picture_and_sound_together() {
         // 20 beats, less those at 4, 5, 6, 16 and 17 seconds.
         together(&made.file, 15);
     }
+    for speed in [0.5, 2.5] {
+        let made = b.one(&[&source], "mp4", json!({"speed": speed, "preset": "small"}));
+        together(&made.file, 20);
+    }
     let trimmed = b.one(&[&source], "mp4", json!({"start": 2.4, "duration": 10.}));
     together(&trimmed.file, 10);
 }
@@ -336,7 +340,7 @@ fn a_file_is_divided_without_losing_or_repeating_anything() {
     );
     assert_eq!(made.iter().map(|p| count(&p.file)).sum::<usize>(), whole);
     // Divided between two beats, because a block of sound at an edge may belong to both sides.
-    let made = parts(json!({"by": "times", "times": [3.3, 6.2, 9.4]}));
+    let made = parts(json!({"by": "times", "times": [3.3, 6.4, 9.4]}));
     for (p, beats) in made.iter().zip([4, 3, 3, 2]) {
         together(&p.file, beats);
     }
