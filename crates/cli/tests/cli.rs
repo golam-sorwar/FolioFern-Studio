@@ -288,7 +288,13 @@ fn languages_are_listed_and_missing_ones_are_named() {
         assert_eq!(o.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&o.stderr).contains("ocr-cym"));
     } else {
-        assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+        // The picture is a pattern without words. Only noise can be taken for some, which differs between builds.
+        let said = String::from_utf8_lossy(&o.stderr);
+        assert!(!said.contains("ocr-cym"), "{said}");
+        assert!(
+            o.status.code() == Some(0) || said.contains("no text was found"),
+            "{said}"
+        );
     }
     let o = run(t.path(), &["recognise", "chart.png", "-l", "../eng", "-o", "out"]);
     assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
