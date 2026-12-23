@@ -1434,7 +1434,8 @@ impl<'a> Reader<'a> {
             self.sign = None;
         }
         if let Some((sign, look, _)) = self.sign.take() {
-            let w = self.ink.width(&sign, &look).unwrap_or(10.0) + look.size * 0.4;
+            // Dots begin where a number of one digit does, so lists of both kinds line up.
+            let w = (self.ink.width(&sign, &look).unwrap_or(10.0) + look.size * 0.4).max(look.size * 1.15);
             p.first = -w;
             p.tabs = vec![Tab {
                 at: p.left,

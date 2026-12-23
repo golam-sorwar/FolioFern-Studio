@@ -485,6 +485,14 @@ fn open_document(kind: &str, own: &str, body: &str, pages: &str) -> Vec<u8> {
 }
 
 #[test]
+fn dots_and_numbers_of_web_lists_begin_at_the_same_place() {
+    let b = "<ol start='3'><li>Measure</li></ol><p>Between</p><ul><li>Levels<ul><li>deeper</li></ul></li></ul>";
+    let r = Pages::web(b, None);
+    near(r.word(0, "3.").area.x, r.word(0, "•").area.x, 0.6);
+    near(r.word(0, "Measure").area.x, r.word(0, "Levels").area.x, 0.1);
+}
+
+#[test]
 fn an_open_document_text_keeps_styles_lists_tables_and_notes() {
     let own = "<style:style style:name=\"A\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"end\" fo:break-before=\"page\"/><style:text-properties fo:font-size=\"20pt\"/></style:style>\
         <style:style style:name=\"B\" style:family=\"text\"><style:text-properties fo:font-weight=\"bold\" fo:color=\"#0000ff\"/></style:style>\
