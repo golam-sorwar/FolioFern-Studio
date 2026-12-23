@@ -50,8 +50,14 @@ export interface Logo {
 export interface Cutout {
   strokes: MaskStroke[];
   edge: Required<MaskEdge>;
-  fill: 'clear' | 'colour' | 'picture';
+  /** A wall of one colour behind the subject; null finds the subject with the model. */
+  wall: { colour: string | null; reach: number; spill: number } | null;
+  fill: 'clear' | 'colour' | 'gradient' | 'blur' | 'picture';
   colour: string;
+  /** Second colour and direction of a gradient. */
+  second: string;
+  angle: number;
+  blur: number;
   picture: OpenedFile | null;
 }
 export interface Studio {
@@ -105,11 +111,15 @@ export const neutral: Required<Adjust> = {
   curveGreen: [],
   curveBlue: [],
 };
-export const separate = (): Cutout => ({
+export const separate = (wall = false): Cutout => ({
   strokes: [],
-  edge: { soft: 50, grow: 0, fine: true },
+  edge: { soft: 50, grow: 0, fine: true, clean: true },
+  wall: wall ? { colour: null, reach: 35, spill: 100 } : null,
   fill: 'clear',
   colour: '#ffffff',
+  second: '#9fb8c8',
+  angle: 90,
+  blur: 40,
   picture: null,
 });
 const own: Partial<Record<string, ImageFormat>> = {
@@ -230,6 +240,13 @@ export function base(s: Studio): Operation[] {
             background: c.fill === 'colour' ? c.colour : undefined,
             strokes: c.strokes,
             edge: c.edge,
+            backdrop:
+              c.fill === 'gradient'
+                ? { kind: 'gradient', from: c.colour, to: c.second, angle: c.angle }
+                : c.fill === 'blur'
+                  ? { kind: 'blur', amount: c.blur }
+                  : undefined,
+            wall: c.wall ? { ...c.wall, colour: c.wall.colour ?? undefined } : undefined,
           } satisfies Operation,
         ]
       : []),

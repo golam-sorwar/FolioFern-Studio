@@ -83,21 +83,21 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 62 | Flip image | I03 | Done | – | all_orientations_become_upright |
 | 63 | Watermark image | I03 | Done | Text or a picture | edits_overlay_and_obscure, UI flow studio |
 | 64 | Text and shapes | I03 | Done | – | shapes_scale_with_the_picture |
-| 65 | Remove background | I03 | Done | Brush to add and remove parts, edge settings | the_brush_brings_parts_back_and_takes_parts_away, the_edge_of_a_cut_out_follows_the_picture_and_the_settings |
-| 66 | Replace background | I03 | Done | Colour or another picture | another_picture_goes_over_or_behind |
+| 65 | Remove background | I03 | Done | Brush to add and remove parts, edge settings, soft edges without the old background, green or blue walls | hair_brings_no_bright_rim_along, a_green_wall_goes_with_its_light_and_hair_stays, UI flow wall, the_brush_brings_parts_back_and_takes_parts_away, the_edge_of_a_cut_out_follows_the_picture_and_the_settings |
+| 66 | Replace background | I03 | Done | Colour, gradient, blur or another picture | another_picture_goes_over_or_behind, a_blurred_background_holds_nothing_of_the_subject, a_gradient_runs_the_chosen_way_and_sixteen_bits_stay |
 | 67 | Blur or pixelate | I03 | Done | And solid cover. Areas are drawn by hand | edits_overlay_and_obscure |
 | 68 | Remove photo details | I03 | Done | – | lossless_jpeg_removes_gps_but_keeps_rotation |
 | 69 | Adjust colour | I03 | Done | – | edits_overlay_and_obscure |
-| 70 | ID photo size | I02 | Done | – | id_photo_flow, id_photo_print_size |
+| 70 | ID photo size | I02 | Done | With format, size limit and photo details in one choice | id_photo_flow, id_photo_print_size, UI flow upload |
 | 71 | JPG ↔ PNG | I01 | Done | – | alpha_depth_and_density |
 | 72 | WebP | I01 | Done | – | animation_is_kept_or_reported |
-| 73 | HEIC | I01 | Partial | Read with the codec of macOS or Windows, and libheif on Linux. Not tried in the installers | heic_pictures_open_when_this_computer_can |
+| 73 | HEIC | I01 | Partial | Read with the codec of macOS or Windows, and libheif on Linux. Not tried in the installers or with files of a real phone | heic_pictures_open_when_this_computer_can, a_phone_photo_becomes_an_upload_without_its_place |
 | 74 | SVG to picture | I01 | Done | – | hostile_inputs_fail_cleanly |
-| 75 | AVIF | I01 | Done | Reading and writing everywhere, without a system codec | avif_pictures_of_every_layout_look_as_drawn, avif_tiles_turns_and_transparency_are_put_together |
+| 75 | AVIF | I01 | Done | Reading and writing everywhere, without a system codec. Animations are read, not written | an_animated_avif_opens_with_every_frame_time_and_soft_edge, hdr_stays_hdr_where_the_format_can_hold_it, avif_pictures_of_every_layout_look_as_drawn, avif_tiles_turns_and_transparency_are_put_together |
 | 76 | Drag and drop | §2 | Partial | Built; tested only through the test bridge | – |
 | 77 | Several files | §9 | Done | – | batch_isolates_failures_and_retries |
 | 78 | Download as ZIP | §9 | Done | – | several_results_in_one_archive |
-| 79 | Quality comparison | §8 | Done | Split view at the same zoom | UI flow images |
+| 79 | Quality comparison | §8 | Done | Divider, side by side, difference, and measured numbers | time_and_transparent_edges_are_judged_apart_from_colours, UI flows images and upload |
 | 80 | Size comparison | §8 | Done | – | UI flow batch |
 | 81 | Recipes | §9 | Done | – | rejects_unsafe, specification_example |
 | 82 | Undo and redo | §2 | Done | – | document_sessions |
@@ -137,7 +137,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | C1.3 | Small figures, logos and codes stay readable; every page is compared afterwards | Done | Untested | small_figures_of_a_scan_stay_readable, logos_and_codes_are_never_blurred, a_changed_word_on_any_page_is_noticed | – |
 | D1.1 | HEIC and AVIF | Partial | Untested | heic_pictures_open_when_this_computer_can, damaged_containers_are_refused_without_a_crash | HEIC with the codecs of macOS and Windows was only compiled |
 | D1.2 | Animation timing, TIFF pages, icons, Photoshop pictures | Done | Untested | animations_keep_their_timing_and_number_of_plays, any_page_of_a_tiff_can_be_chosen, photoshop_files_show_their_finished_picture | Camera RAW is refused, because its decoders have an unsuitable licence |
-| D1.3 | Curves, colour picker, pixel grid, background brush, picture marks, face guides, saved sizes | Partial | Untested | UI flow studio | Saved sizes in batches, contact sheet as a picture |
+| D1.3 | Curves, colour picker, pixel grid, background brush, picture marks, face guides, saved sizes with format and limit | Partial | Untested | UI flows studio and upload | Saved sizes in batches, contact sheet as a picture |
 | D1.4 | Exact fitting: 4032 × 3024 in 600 × 600 becomes 600 × 450, with borders of 75 | Done | Untested | a_phone_photo_fits_a_square_with_exact_borders | – |
 | D1.5 | Names from the capture date, with a preview of collisions | Done | Untested | photos_are_named_by_when_they_were_taken | – |
 | E1.1 | Sheets, ranges, headings, notes, hidden slides and missing fonts of Office files | Done | Untested | print_settings_of_a_workbook_are_followed, notes_and_hidden_slides_are_printed_on_request | – |

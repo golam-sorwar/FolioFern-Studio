@@ -5,6 +5,7 @@ import type { AnnotKind } from "./AnnotKind";
 import type { Area } from "./Area";
 import type { AssembleItem } from "./AssembleItem";
 import type { Axis } from "./Axis";
+import type { Backdrop } from "./Backdrop";
 import type { BoxKind } from "./BoxKind";
 import type { CleanPart } from "./CleanPart";
 import type { ColourPolicy } from "./ColourPolicy";
@@ -49,6 +50,7 @@ import type { ReportFormat } from "./ReportFormat";
 import type { ResizeMode } from "./ResizeMode";
 import type { ReviewStatus } from "./ReviewStatus";
 import type { ScanLook } from "./ScanLook";
+import type { Screen } from "./Screen";
 import type { Secret } from "./Secret";
 import type { ShapeKind } from "./ShapeKind";
 import type { SplitBy } from "./SplitBy";
@@ -82,7 +84,15 @@ edges?: boolean,
 /**
  * Paints a row of punch holes in the colour of the paper.
  */
-holes?: boolean, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, strokes?: Array<MaskStroke>, edge?: MaskEdge, } | { "op": "picture-overlay", 
+holes?: boolean, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, strokes?: Array<MaskStroke>, edge?: MaskEdge, 
+/**
+ * Goes behind the subject instead of a colour.
+ */
+backdrop?: Backdrop, 
+/**
+ * Tells the subject from a wall of one colour instead of using the model. Works on animations too.
+ */
+wall?: Screen, } | { "op": "picture-overlay", 
 /**
  * Which of the files of this job to use; the first one is the picture itself.
  */

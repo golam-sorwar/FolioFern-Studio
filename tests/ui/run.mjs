@@ -176,6 +176,132 @@ const flows = {
     assert.equal(b.readUInt32BE(16), 600, 'the file has the chosen width');
   },
 
+  /** A phone photo becomes an upload with one choice, and is compared before and after it is saved. */
+  async upload({ page, answer, shot, out, log, tool, view }) {
+    const photo = join(root, 'crates/imaging/tests/made/phone.heic'),
+      before = digest(photo);
+    await answer(photo);
+    await tool('Resize image', 'Resize', 2);
+    await view().getByLabel('Ready-made sizes').selectOption({ label: 'ID photo upload, 600 × 600 px JPG under 200 KB' });
+    await view().getByRole('radio', { name: /Add borders/ }).click();
+    await page.getByRole('button', { name: /^Save \d+ × \d+ for later$/ }).click();
+    await page.getByLabel('Name for this size').fill('Visa portal');
+    await page.getByRole('switch', { name: /^With format, size limit/ }).waitFor();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: /Visa portal\s*600 × 600, JPG, up to 200 KB/ }).waitFor();
+    await page.getByRole('button', { name: 'Reset' }).click();
+    await page.getByRole('button', { name: /Visa portal/ }).first().click();
+    const save = page.getByRole('button', { name: 'Save a copy' });
+    await page.waitForFunction(() => /600 × 600/.test(document.querySelector('.host .total')?.textContent ?? ''));
+    await page.locator('.total').getByText(/KB/).waitFor({ timeout: 60000 });
+    await shot('upload');
+
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    const facts = view().locator('.facts');
+    await facts.getByText(/of the pixels differ, by [\d.]+ of 255 on average/).waitFor({ timeout: 60000 });
+    for (const z of [100, 200, 400]) {
+      await view().getByRole('button', { name: `${z}%`, exact: true }).first().click();
+      await view().getByRole('button', { name: `${z}%`, exact: true, pressed: true }).waitFor();
+    }
+    await view().getByRole('radio', { name: 'Side by side' }).click();
+    const both = view().locator('.compare').getByLabel('Picture area');
+    await until(async () => (await both.count()) === 2, 'two pictures beside each other');
+    // Moving one moves the other.
+    await both.first().evaluate((e) => e.scrollTo(150, 90));
+    await until(
+      () => both.last().evaluate((e) => e.scrollLeft === 150 && e.scrollTop === 90),
+      'the second picture follows the first',
+    );
+    await page.waitForTimeout(700);
+    await shot('upload-beside');
+    await view().getByRole('radio', { name: 'Difference' }).click();
+    await view().getByText('Black means equal').waitFor();
+    await page.waitForTimeout(700);
+    await shot('upload-difference');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+
+    await page.getByRole('button', { name: 'Copy picture' }).click();
+    await until(async () => (await log()).some((l) => l.startsWith('picture 600 600 [255, 255, 255, 255]')), 'the picture is copied');
+    await page.getByRole('button', { name: 'Copy file' }).click();
+    await until(async () => (await log()).some((l) => /^file .*phone-600x600\.jpg$/.test(l)), 'the file is copied');
+
+    const to = join(out, 'upload.jpg');
+    await answer(to);
+    await save.click();
+    await until(() => existsSync(to), 'the upload is saved', 300);
+    // An independent reader looks at the saved file.
+    const said = execFileSync('python3', [
+      '-I',
+      '-c',
+      `import sys, os
+from PIL import Image
+i = Image.open(sys.argv[1]); i.load()
+print(i.format, *i.size, os.path.getsize(sys.argv[1]) < 200000, len(i.getexif()), b'Exif' in open(sys.argv[1], 'rb').read(), min(i.getpixel((5, 300))) >= 253)`,
+      to,
+    ]);
+    assert.equal(String(said).trim(), 'JPEG 600 600 True 0 False True');
+    assert.equal(digest(photo), before, 'the original changed');
+  },
+
+  /** A green wall goes by its colour, with every kind of new background. */
+  async wall({ page, answer, shot, fx, out, tool, view }) {
+    await answer('wall.png');
+    await tool('Resize image', 'Resize', 2);
+    await page.getByRole('tab', { name: 'Background', exact: true }).click();
+    await shot('wall-start');
+    await page.getByRole('button', { name: 'Remove a green or blue wall' }).click();
+    const seen = (x, y) =>
+      page.evaluate(
+        ([x, y]) => {
+          const c = document.querySelector('.sheet canvas');
+          return [...c.getContext('2d').getImageData(c.width * x, c.height * y, 1, 1).data];
+        },
+        [x, y],
+      );
+    const turns = (test, what) => until(async () => test(await seen(0.03, 0.05)), what, 300);
+    await turns((p) => p[3] === 0, 'the wall is gone');
+    assert.equal((await seen(0.5, 0.6))[3], 255);
+    await page.waitForTimeout(500);
+    await shot('wall-clear');
+    const fill = (name) => page.getByRole('radio', { name, exact: true }).click();
+    await fill('Gradient');
+    await turns((p) => p[3] === 255 && p[0] > 230, 'a gradient is behind the subject');
+    await shot('wall-gradient');
+    await fill('Colour');
+    await page.getByRole('textbox', { name: 'Background colour, code' }).fill('#141e3c');
+    await turns((p) => p.join() === '20,30,60,255', 'the colour is behind the subject');
+    await page.waitForTimeout(500);
+    await shot('wall-colour');
+    await page.getByRole('button', { name: 'Pick it from the picture' }).click();
+    const sheet = await page.locator('.sheet canvas').boundingBox();
+    // The strongest light on the wall is at the left; the preview shows the colour that was put there.
+    await page.mouse.move(sheet.x + sheet.width * 0.03, sheet.y + sheet.height * 0.05);
+    await page.getByText(/^#[0-9a-f]{6} at/).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Pick a colour from the picture', pressed: true }).click();
+
+    await page.getByRole('tab', { name: 'Format', exact: true }).click();
+    await page.getByRole('radio', { name: 'PNG', exact: true }).click();
+    const to = join(out, 'wall.png');
+    await answer(to);
+    await page.getByRole('button', { name: 'Save a copy' }).click({ timeout: 90000 });
+    await until(() => existsSync(to), 'the picture is saved', 300);
+    // Compared with the same drawing made without any wall.
+    const said = execFileSync('python3', [
+      '-I',
+      '-c',
+      `import sys
+import numpy as np
+from PIL import Image
+a, b = (np.asarray(Image.open(p).convert('RGB')).astype(int) for p in sys.argv[1:])
+d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 0], a[..., 2]) + 20 < a[..., 1]).mean() < 0.001, round(float(d.mean()), 3), int(d.max()))`,
+      to,
+      join(fx, 'wall-true.png'),
+    ]);
+    console.log(`     wall: ${String(said).trim()}`);
+    assert.match(String(said), /^True True True/);
+  },
+
   async history({ page, answer, shot, out, home, tool, choose, press, saveAs }) {
     const past = page.locator('.past');
     const visit = () => page.getByRole('button', { name: 'History', exact: true }).click();

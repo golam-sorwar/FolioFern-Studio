@@ -42,6 +42,10 @@ pub struct SavedSize {
     #[serde(default)]
     pub anchor: Anchor,
     pub background: Option<String>,
+    /// What a place that takes the picture asks for besides its size.
+    pub format: Option<ff_core::ImageFormat>,
+    pub max_bytes: Option<u64>,
+    pub policy: Option<ff_core::MetadataPolicy>,
 }
 impl SavedSize {
     fn fits(&self) -> bool {
@@ -51,6 +55,7 @@ impl SavedSize {
             && side(self.width)
             && side(self.height)
             && self.ppi.is_none_or(|p| (1.0..=10_000.0).contains(&p))
+            && self.max_bytes.is_none_or(|n| (1_000..=1 << 40).contains(&n))
             && self.background.as_ref().is_none_or(|b| b.len() <= 9)
     }
 }

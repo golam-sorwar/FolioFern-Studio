@@ -24,6 +24,20 @@ Under **Edit original → Type**, a note above the paragraph says when lines hav
 
 Choose **Compress image** and open a picture. Compare the preview with the original before saving a copy. For a strict limit, “under 200 KB” allows at most 199,999 bytes. If keeping the selected quality prevents a match, review the dimensions and quality before changing them.
 
+**Divider**, **Side by side** and **Difference** show both pictures at the same spot, at 100, 200 or 400 %. Difference is black where nothing changed; 8× and 32× make small changes visible. The line below says how many pixels differ and by how much, measured in the two files. In the picture editor, **Compare** does the same with your edited picture before and after it is packed into its format.
+
+## A picture for a website that sets rules
+
+1. Open **Resize image** and choose a ready-made size, such as the ID photo of 600 × 600 pixels under 200 KB, or enter your own.
+2. Choose the limit and what happens to the photo details under **Format**. The place where a photo was taken is removed unless you keep everything.
+3. **Save … for later** keeps the size under a name, with its format, limit and details if you like.
+
+## Change the background of a picture
+
+Under **Background**, **Remove the background** finds the subject with a model on this computer. For a subject before an evenly lit green or blue wall, choose **Remove a green or blue wall**; it also works on animations. Then choose nothing, a colour, a gradient, the old background out of focus, or another picture. The brush brings parts back or takes them away. **Clean soft edges** takes the old background out of hair.
+
+**Copy picture** puts the pixels on the clipboard, **Copy file** the finished file. Copy the file again if you close QuireHut before pasting something you have not saved.
+
 ![Image compression settings and preview](screenshots/compress.png)
 
 ## Convert video or extract audio

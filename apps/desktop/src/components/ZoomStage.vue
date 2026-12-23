@@ -3,15 +3,25 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { typing, useVisible } from '@/lib/shortcuts';
 import AppIcon from './AppIcon.vue';
-const props = withDefaults(defineProps<{ width: number; height: number; pan?: boolean; pad?: number }>(), {
-  pan: false,
-  pad: 28,
-});
+const props = withDefaults(
+  defineProps<{
+    width: number;
+    height: number;
+    pan?: boolean;
+    pad?: number;
+    /** Another stage decides the scale. */ led?: boolean;
+  }>(),
+  {
+    pan: false,
+    led: false,
+    pad: 28,
+  },
+);
 const zoom = defineModel<number>('zoom', { required: true });
 const emit = defineEmits<{ scrolled: [] }>();
 const root = useTemplateRef<HTMLElement>('root'),
   size = ref({ w: 0, h: 0 }),
-  fitted = ref(true),
+  fitted = ref(!props.led),
   space = ref(false),
   drag = ref(false);
 const fitZoom = computed(() =>
@@ -121,7 +131,7 @@ defineExpose({ root, fit, zoomTo, fitted, size });
       </div>
     </div>
     <slot name="over" :size="size" />
-    <div class="zoom" role="group" aria-label="Zoom">
+    <div v-if="!led" class="zoom" role="group" aria-label="Zoom">
       <button type="button" class="icon-btn" aria-label="Zoom out" @click="zoomTo(zoom / 1.25)">
         <AppIcon name="minus" :size="16" />
       </button>

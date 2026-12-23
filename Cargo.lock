@@ -1879,6 +1879,7 @@ dependencies = [
 name = "ff-imaging"
 version = "0.3.0"
 dependencies = [
+ "avif-serialize",
  "ff-core",
  "ff-resize",
  "image",

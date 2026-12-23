@@ -1,10 +1,9 @@
 //! Finds the best measured file within the caller's constraints.
 use crate::{
     codec::{self, Settings},
-    decode, geometry, metadata, Encoded, Picture,
+    compare, decode, geometry, metadata, Encoded, Picture,
 };
 use ff_core::{FfError, Filter, ImageFormat, MetadataPolicy, Operation, OutputFacts, Result};
-use image::DynamicImage;
 use rayon::prelude::*;
 
 const DEFAULT_QUALITY: u8 = 82;
@@ -14,15 +13,11 @@ fn same_pixels(a: &Picture, b: &[u8]) -> bool {
     let Ok(b) = decode::decode(b, None) else {
         return false;
     };
-    a.frames.len() == b.frames.len()
-        && a.frames.iter().zip(&b.frames).all(|(x, y)| {
-            x.delay_ms == y.delay_ms
-                && match (&x.image, &y.image) {
-                    (DynamicImage::ImageRgba8(p), DynamicImage::ImageRgba8(q)) => p == q,
-                    (DynamicImage::ImageRgba16(p), DynamicImage::ImageRgba16(q)) => p == q,
-                    (p, q) => p.to_rgba16() == q.to_rgba16(),
-                }
-        })
+    // The same numbers with another meaning would be other colours.
+    a.hdr == b.hdr
+        && a.frames.len() == b.frames.len()
+        && a.frames.iter().zip(&b.frames).all(|(x, y)| x.delay_ms == y.delay_ms)
+        && compare::same(a, &b)
 }
 
 pub fn encode(pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Encoded> {
@@ -137,16 +132,32 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             "transparent areas were filled with the background colour",
         );
     }
-    if matches!(pic.image(), DynamicImage::ImageRgba16(_)) && !matches!(f, ImageFormat::Png | ImageFormat::Tiff) {
-        pic.warn("depth-reduced", "16-bit colour was reduced to 8-bit");
+    codec::limits(&mut pic, f);
+    let moving = pic.frames.len() > 1;
+    if pic.hdr.is_some() && !(f == ImageFormat::Avif || f == ImageFormat::Png && !moving) {
+        crate::hdr::to_screen(&mut pic)?;
     }
-    if pic.icc.is_some() && !matches!(f, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp) {
-        metadata::to_srgb(&mut pic)?;
+    if let Some(icc) = pic.icc.as_deref().filter(|i| !metadata::is_srgb(i)) {
+        let kept = match f {
+            ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp | ImageFormat::Tiff => true,
+            ImageFormat::Avif => metadata::numbered(icc).is_some(),
+            _ => false,
+        };
+        if !kept {
+            pic.warn("colours-converted", "the colours were converted to sRGB");
+            metadata::to_srgb(&mut pic)?;
+        }
+    }
+    if pic.ppi != metadata::ppi(original, pic.exif.as_deref()) && !matches!(f, ImageFormat::Jpeg | ImageFormat::Png) {
+        pic.warn("density-dropped", "this format is written without a print resolution");
     }
     let m = metadata::plan(&pic);
     if pic.policy == MetadataPolicy::Preserve
         && pic.exif.is_some()
-        && !matches!(f, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp)
+        && !matches!(
+            f,
+            ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp | ImageFormat::Avif
+        )
     {
         pic.warn("metadata-dropped", "this format is written without camera details");
     }
@@ -159,7 +170,7 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             return finish(pic, bytes, f, None, *max_bytes, false);
         }
     }
-    let run = |p: &Picture, quality: u8| -> Result<Vec<u8>> {
+    let make = |p: &Picture, quality: u8, full_chroma: bool| -> Result<Vec<u8>> {
         if cancelled() {
             return Err(FfError::Cancelled);
         }
@@ -167,11 +178,12 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             quality,
             lossless: set.lossless,
             progressive: set.progressive,
-            full_chroma: set.full_chroma,
+            full_chroma,
             background: set.background,
         };
         metadata::embed(codec::encode(p, f, &s)?, f, &m, false)
     };
+    let run = |p: &Picture, quality: u8| make(p, quality, set.full_chroma);
 
     let Some(max) = *max_bytes else {
         let bytes = run(&pic, set.quality)?;
@@ -193,7 +205,7 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
         );
     };
     let lossy = f.has_quality() && !*lossless;
-    let top = if lossy { quality.unwrap_or(95).max(floor) } else { 100 };
+    let top = if lossy { quality.unwrap_or(100).max(floor) } else { 100 };
     let (full_w, full_h) = pic.size();
     let mut scaled = None;
     let mut smallest = (u64::MAX, full_w, full_h, 100);
@@ -209,8 +221,27 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
         if least < smallest.0 {
             smallest = (least, cur.size().0, cur.size().1, at);
         }
-        if let Some((q, b)) = best {
+        if let Some((mut q, mut b)) = best {
             let mut cur = scaled.unwrap_or(pic);
+            // Lower quality with every colour can look closer to the picture than higher quality with half of them,
+            // for example with coloured writing. Both are measured where that takes little time.
+            let (w, h) = cur.size();
+            if f == ImageFormat::Jpeg
+                && lossy
+                && !set.full_chroma
+                && q < codec::FULL_CHROMA
+                && w as u64 * h as u64 <= 4_000_000
+                && !cur.has_alpha()
+            {
+                let full = |p: &Picture, quality: u8| make(p, quality, true);
+                if let (Some((q2, b2)), _) = search(&cur, floor, q, max, &full)? {
+                    let loss =
+                        |b: &[u8]| Ok::<_, FfError>(compare::pictures(cur.clone(), decode::decode(b, None)?)?.mean);
+                    if loss(&b2)? < loss(&b)? * 0.9 {
+                        (q, b) = (q2, b2);
+                    }
+                }
+            }
             if *lossless {
                 verify_exact(&cur, &b)?;
             }
@@ -252,6 +283,7 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             touched: true,
             warnings: pic.warnings.clone(),
             icc: pic.icc.clone(),
+            hdr: pic.hdr,
             exif: pic.exif.clone(),
             source_format: pic.source_format.clone(),
             orientation: pic.orientation,
@@ -410,13 +442,16 @@ fn lossless_same(pic: &Picture, original: &[u8], f: ImageFormat, density_changed
 
 /// Reopens the exact bytes before accepting them.
 fn finish(
-    pic: Picture,
+    mut pic: Picture,
     bytes: Vec<u8>,
     f: ImageFormat,
     quality: Option<u8>,
     max: Option<u64>,
     unchanged: bool,
 ) -> Result<Encoded> {
+    if unchanged {
+        pic.warnings.retain(|w| w.code != "gain-map-dropped");
+    }
     let info = decode::inspect(&bytes, "")?;
     let (mut w, mut h) = pic.size();
     if pic.orientation >= 5 {

@@ -29,6 +29,7 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PageContent } from '@/bindings/PageContent';
 import type { Point } from '@/bindings/Point';
 import type { PageDifference } from '@/bindings/PageDifference';
+import type { PictureDifference } from '@/bindings/PictureDifference';
 import type { RecipeList } from '@/bindings/RecipeList';
 import type { Saved } from '@/bindings/Saved';
 import type { Replacement } from '@/bindings/Replacement';
@@ -79,6 +80,7 @@ interface Results {
   removeFont: null;
   replacements: Replacement[];
   compare: PageDifference[];
+  comparePictures: PictureDifference;
   details: PdfDetails;
   splitPlan: SplitPart[];
   weigh: SizeReport;
@@ -130,6 +132,7 @@ interface Results {
   saveDrafts: Saved[];
   openOutput: null;
   revealOutput: null;
+  copyOutput: null;
   openWebsite: null;
   useOutput: OpenedFile;
   settings: Settings;
