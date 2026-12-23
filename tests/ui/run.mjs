@@ -2800,6 +2800,33 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await shot('md-over');
     await list.getByRole('button', { name: 'line 125' }).click();
     await until(async () => (await line()) === 125, 'and the line');
+
+    // Selected text as a picture of its own.
+    await text.evaluate((f) => {
+      f.focus();
+      f.setSelectionRange(2, 6);
+      f.dispatchEvent(new Event('select'));
+    });
+    await view().getByText('4 letters selected').waitFor();
+    for (const [label, name, start] of [
+      ['PNG picture', 'wide.png', '\x89PNG'],
+      ['JPEG picture', 'wide.jpg', '\xff\xd8'],
+    ]) {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type('selection as a picture');
+      await page.waitForTimeout(200);
+      await page.keyboard.press('Enter');
+      const ask = page.getByRole('dialog', { name: 'Save the selection as a picture' });
+      await ask.getByLabel('Format').selectOption({ label });
+      await until(() => ask.getByRole('button', { name: 'Save…' }).isEnabled(), 'the picture is made', 600);
+      if (name.endsWith('png')) await shot('md-selection');
+      await answer(join(home, name));
+      await ask.getByRole('button', { name: 'Save…' }).click();
+      await ask.waitFor({ state: 'hidden' });
+      const b = readFileSync(join(home, name));
+      assert.ok(b.toString('latin1').startsWith(start), name);
+      if (name.endsWith('png')) assert.ok(b.readUInt32BE(16) < 300 && b.readUInt32BE(20) < 200, 'only as large as the words');
+    }
   },
 
   /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */

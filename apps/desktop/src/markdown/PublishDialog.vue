@@ -9,13 +9,22 @@ import type { Desk } from '@/lib/markdown/desk';
 import { mistakes } from '@/lib/markdown/drawings';
 import { pagesOf, sourceOf, wrongIn } from '@/lib/markdown/pages';
 import { formats, losses } from '@/lib/markdown/publish';
-const props = defineProps<{ desk: Desk }>();
+const props = defineProps<{
+  desk: Desk;
+  /** A selection that is saved as a picture. Without one, the whole document is saved. */
+  part?: [number, number];
+}>();
 const emit = defineEmits<{ close: []; fix: [line: number] }>();
-const own = formats.filter(([f]) => f !== 'pdf'),
-  to = ref('docx'),
+const own = props.part
+    ? [
+        ['png', 'PNG picture'],
+        ['jpeg', 'JPEG picture'],
+      ]
+    : formats.filter(([f]) => f !== 'pdf'),
+  to = ref(props.part ? 'png' : 'docx'),
   pages = pagesOf(props.desk);
 const wrong = computed(() => Object.keys(wrongIn(pages)).length > 0);
-const made = useCandidate(() => (wrong.value ? null : sourceOf(props.desk, pages, to.value)), 0);
+const made = useCandidate(() => (wrong.value ? null : sourceOf(props.desk, pages, to.value, undefined, props.part)), 0);
 onMounted(() => void made.make());
 watch(to, () => made.touch());
 const warnings = computed(() => made.outputs.value.flatMap((o) => o.facts.warnings)),
@@ -31,7 +40,7 @@ async function save() {
 }
 </script>
 <template>
-  <ModalDialog title="Save in another format" @close="emit('close')">
+  <ModalDialog :title="part ? 'Save the selection as a picture' : 'Save in another format'" @close="emit('close')">
     <form class="stack" @submit.prevent="save">
       <label class="field"
         ><span class="label">Format</span

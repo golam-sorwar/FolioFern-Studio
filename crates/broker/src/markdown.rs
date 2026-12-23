@@ -707,7 +707,7 @@ impl Broker {
     }
     /// The present state with plain names for the files it uses, so that two of one name are not mistaken.
     /// Gives the written text, which is private, and the files with these names.
-    pub(crate) fn gathered(&self, id: &str, p: &Paper) -> Result<(PathBuf, Vec<Named>)> {
+    pub(crate) fn gathered(&self, id: &str, p: &Paper, part: Option<[u32; 2]>) -> Result<(PathBuf, Vec<Named>)> {
         let MdAnswer::Assets(all) = self.answer(id, p, MdAsk::Wish(MdWish::Assets))? else {
             return Err(FfError::WorkerCrashed);
         };
@@ -735,7 +735,11 @@ impl Broker {
             }
         }
         let to = self.scratch.join(ff_jobs::id());
-        let ask = MdAsk::Print { to: to.clone(), list };
+        let ask = MdAsk::Print {
+            to: to.clone(),
+            list,
+            part,
+        };
         let MdTold::Files(wanted) = self.tell(id, p, ask)? else {
             return Err(FfError::WorkerCrashed);
         };

@@ -193,6 +193,31 @@ pub fn to_pdf(
     beside: &mut Beside,
     registry: &Registry,
 ) -> Result<(Vec<u8>, Vec<Warning>)> {
+    if let Some(part) = options.part {
+        let own = MarkdownOptions {
+            contents: false,
+            design: ff_core::MdDesign {
+                cover: false,
+                margins: None,
+                header: String::new(),
+                footer: String::new(),
+                new_page: 0,
+                notes_last: true,
+                ..options.design.clone()
+            },
+            ..options.clone()
+        };
+        return laid_out(&doc.part(part)?, paper, &own, beside, registry);
+    }
+    laid_out(doc, paper, options, beside, registry)
+}
+fn laid_out(
+    doc: &Document,
+    paper: Paper,
+    options: &MarkdownOptions,
+    beside: &mut Beside,
+    registry: &Registry,
+) -> Result<(Vec<u8>, Vec<Warning>)> {
     let job = Job {
         doc,
         paper,
@@ -262,8 +287,11 @@ pub fn to_pdf(
             s.blocks.extend(notes.into_iter().flatten());
         }
     }
-    let pages = Press::story(&mut ink, &story)?;
+    let mut pages = Press::story(&mut ink, &story)?;
     let spills = pages::spills(&pages, paper.margin, ink.tags.as_ref());
+    if options.part.is_some() {
+        pages::crop(&mut pages, paper.margin);
+    }
     let (mut d, mut told) = ink.finish(pages)?;
     describe(&facts, &mut d)?;
     told.extend(warnings);

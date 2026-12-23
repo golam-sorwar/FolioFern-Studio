@@ -174,6 +174,7 @@ The fourth button shows the finished PDF itself. **Save as PDF…** saves exactl
 - In header and footer, `|` divides left, middle and right. `{page}`, `{pages}`, `{title}`, `{author}`, `{date}` and `{section}` are filled in. Title, author and date come from the front matter.
 - `<!-- pagebreak -->` starts a page. `{.landscape}` after a heading turns the pages of its section, and `<!-- landscape -->` and `<!-- portrait -->` turn them from that place on.
 - **Other formats…** saves a Word document, a web page, the document with its files, pictures of the pages, or the drawings. What the format can't keep is listed before you save.
+- **Selected text as a picture:** select it in the source, then choose **Save the selection as a picture…** beside **Save**. The PNG or JPEG is as large as its contents. Code, tables, formulas and drawings are taken whole, and several lines with their whole lines.
 
 Saving to another folder asks whether addresses of pictures and links should be changed so that they still lead to the same files.
 

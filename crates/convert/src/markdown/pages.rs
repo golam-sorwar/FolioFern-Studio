@@ -12,7 +12,7 @@ use crate::{
 };
 use ff_core::{FfError, MarkdownOptions, Result};
 use ff_pdf::geom::Matrix;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 /// Whether a page lies on its long side or stands on its short one. Nothing for the usual way.
 pub(super) type Lies = Option<bool>;
@@ -183,6 +183,7 @@ pub(super) fn spills(
             area: [margin[3] - 9.0, 0.0, p.w - margin[1] + 9.0, p.h],
             found: vec![],
             read: vec![],
+            reach: Default::default(),
         };
         s.look(&p.ops, Matrix::ID, None, tags::NONE, 0);
         let mut lines = vec![];
@@ -203,6 +204,21 @@ pub(super) fn spills(
     }
     out
 }
+/// Ends pages a margin behind what is on them.
+pub(super) fn crop(pages: &mut [Page], margin: [f64; 4]) {
+    for p in pages {
+        let mut s = Search {
+            area: [f64::MIN, f64::MIN, f64::MAX, f64::MAX],
+            found: vec![],
+            read: vec![],
+            reach: Default::default(),
+        };
+        s.look(&p.ops, Matrix::ID, None, tags::NONE, 0);
+        let [x, y] = s.reach.get();
+        p.w = (x + margin[1]).clamp(margin[3] + margin[1] + 1.0, p.w);
+        p.h = (y + margin[2]).clamp(margin[0] + margin[2] + 1.0, p.h);
+    }
+}
 /// Looks for what reaches out of an area.
 struct Search {
     area: [f64; 4],
@@ -210,17 +226,23 @@ struct Search {
     found: Vec<(&'static str, f64, usize)>,
     /// Heights of what is read, with its element.
     read: Vec<(f64, usize)>,
+    /// How far everything goes to the right and down.
+    reach: Rc<Cell<[f64; 2]>>,
 }
 impl Search {
     fn look(&mut self, ops: &[Op], m: Matrix, clip: Option<[f64; 4]>, tag: usize, depth: usize) {
         if depth > 60 || self.found.len() > 200 {
             return;
         }
-        let area = self.area;
+        let (area, reach) = (self.area, self.reach.clone());
         let out = |b: [f64; 4]| {
             let b = m.bounds(b);
             // What a clip hides on purpose, such as the rest of a tile, is on another page.
             let b = clip.map_or(b, |c| [b[0].max(c[0]), b[1].max(c[1]), b[2].min(c[2]), b[3].min(c[3])]);
+            if b[0] <= b[2] && b[1] <= b[3] {
+                let r = reach.get();
+                reach.set([r[0].max(b[2]), r[1].max(b[3])]);
+            }
             let over = b[0] < area[0] || b[1] < area[1] || b[2] > area[2] || b[3] > area[3];
             (b[0] < b[2] && b[1] < b[3] && over).then_some((b[1] + b[3]) / 2.0)
         };

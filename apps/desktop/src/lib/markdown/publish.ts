@@ -301,7 +301,8 @@ function design(v: Values): MdDesign {
   if (v.notesLast) d.notesLast = true;
   return d;
 }
-export function plan(v: Values, files = 0): Plan {
+/** `part` is a selection, printed alone on a sheet that ends with it. */
+export function plan(v: Values, files = 0, part?: [number, number]): Plan {
   const [w, h] = own(v) ? [Number(v.width), Number(v.height)] : (papers[String(v.paper)] ?? papers.a4!),
     turned = !own(v) && v.landscape === 'landscape',
     to = String(v.to),
@@ -309,8 +310,9 @@ export function plan(v: Values, files = 0): Plan {
   const page = {
     width: turned ? h : w,
     height: turned ? w : h,
-    margin: Number(v.margin),
+    margin: part ? 12 : Number(v.margin),
     markdown: {
+      ...(part ? { part } : {}),
       extended: v.extended === true,
       contents: v.contents === true,
       lineNumbers: v.numbers === true,

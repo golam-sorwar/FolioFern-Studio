@@ -199,24 +199,23 @@ impl Desk {
         all.iter_mut().for_each(|a| a.range = self.range(a.range));
         all
     }
-    /// Files that charts and maps of the document name.
-    pub fn drawing_files(&self) -> Vec<String> {
-        let mut out = vec![];
-        for (i, b) in self.doc.tree().blocks.iter().enumerate() {
+    /// The text or a part of it with other addresses, and the files that charts and maps in it name. Nothing
+    /// changes here.
+    pub fn printed(&self, list: Vec<(String, String)>, part: Option<[u32; 2]>) -> Result<(String, Vec<String>)> {
+        let own = part.map(|p| self.doc.part(p)).transpose()?;
+        let doc = own.as_ref().unwrap_or(&self.doc);
+        let mut files = vec![];
+        for (i, b) in doc.tree().blocks.iter().enumerate() {
             if let Block::Extension { language, .. } = &b.kind {
-                for f in super::figure::files(language, &self.doc.code(i)) {
-                    if !out.contains(&f) {
-                        out.push(f);
+                for f in super::figure::files(language, &doc.code(i)) {
+                    if !files.contains(&f) {
+                        files.push(f);
                     }
                 }
             }
         }
-        out
-    }
-    /// The text with other addresses. Nothing changes here.
-    pub fn with_addresses(&self, list: Vec<(String, String)>) -> Result<String> {
-        let c = self.doc.command(MdRange::default(), &MdCommand::Addresses { list })?;
-        super::edit::preview(self.text(), &c)
+        let c = doc.command(MdRange::default(), &MdCommand::Addresses { list })?;
+        Ok((super::edit::preview(doc.text(), &c)?, files))
     }
     /// How a text from outside differs, when both were made from `base`.
     pub fn compare(&self, theirs: &[u8], base: &[u8]) -> Result<MdCompared> {

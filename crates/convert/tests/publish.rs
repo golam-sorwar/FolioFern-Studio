@@ -783,3 +783,39 @@ fn a_place_over_the_margin_is_named_with_its_page_and_its_line() {
     let want = format!("page {}: text (line {})", m.page("sticks out"), line("sticks out"));
     assert!(m.says("md-overflow").contains(&want), "{want} in {:?}", m.told);
 }
+fn part(name: &str, src: &str, from: &str, to: &str) -> Made {
+    let a = src.find(from).unwrap();
+    let z = a + src[a..].find(to).unwrap() + to.len();
+    let units = |n: usize| src[..n].encode_utf16().count() as u32;
+    let o = MarkdownOptions {
+        part: Some([units(a), units(z)]),
+        contents: true,
+        ..MarkdownOptions::template(MdTemplate::Report)
+    };
+    make(name, src, &o, vec![])
+}
+#[test]
+fn a_selection_is_printed_alone_on_a_page_that_ends_with_it() {
+    let src = "---\ntitle: 𝄞 Top\n---\n\n# One\n\nBefore it. **Marked words** and a [link][l].[^n]\n\n- first\n    - inner\n    - second\n- last\n\n```rust\nfn a() {}\nfn b() {}\n```\n\nAfter.\n\n[l]: https://a.example/\n[^n]: Its note.\n";
+    let words = |m: &Made| m.pages.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let m = part("part-words", src, "words", "[l].[^n]");
+    assert_eq!(words(&m), "Marked words and a link. 1 1 Its note.");
+    // Whole lines, without the indentation that would make them code.
+    assert_eq!(words(&part("part-list", src, "nner", "sec")), "• inner • second");
+    // Code isn't cut.
+    assert_eq!(words(&part("part-code", src, "b()", "b()")), "fn a() {} fn b() {}");
+    let m = part("part-one", src, "Before", "it");
+    let (w, h) = m.sizes[0];
+    assert!(words(&m) == "Before it" && w < 200.0 && h < 150.0, "{:?}", m.sizes);
+    let o = MarkdownOptions {
+        part: Some([3, 3]),
+        ..Default::default()
+    };
+    assert!(markup::markdown_to_pdf(src.as_bytes(), A4, &o, &mut markup::Beside::default()).is_err());
+    // Places outside of the text are its end.
+    let o = MarkdownOptions {
+        part: Some([u32::MAX, 0]),
+        ..Default::default()
+    };
+    assert!(make("part-all", src, &o, vec![]).pages[0].contains("After."));
+}

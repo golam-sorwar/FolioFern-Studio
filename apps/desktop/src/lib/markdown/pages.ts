@@ -23,13 +23,13 @@ export function pagesOf(d: Desk): Pages {
 }
 export const wrongIn = (p: Pages): Record<string, string> => problems(fields, { ...p.values, to: 'pdf' });
 /** Makes one format of the present text. `begun` hears when the text is settled and about to be taken. */
-export function sourceOf(d: Desk, p: Pages, to: string, begun?: () => void): Source {
+export function sourceOf(d: Desk, p: Pages, to: string, begun?: () => void, part?: [number, number]): Source {
   return {
     start: async () => {
       await d.flush();
       begun?.();
       const own = p.style ? [{ handle: p.style.handle, revision: p.style.revision }] : [];
-      return d.stage(plan({ ...p.values, to }).steps, own);
+      return d.stage(plan({ ...p.values, to }, 0, part).steps, own);
     },
     save: (job, grant) => d.saveStage(job, grant),
   };

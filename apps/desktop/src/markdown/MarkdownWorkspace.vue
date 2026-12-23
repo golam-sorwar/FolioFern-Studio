@@ -644,7 +644,15 @@ function putDrawing(t: MdDrawingTemplate) {
 }
 const switching = ref(false),
   reverting = ref(false),
-  publishing = ref(false);
+  publishing = ref(false),
+  /** The selected text that becomes a picture. */
+  picturing = ref<[number, number]>();
+function picture() {
+  const { start, end } = d.selection.value;
+  if (!shows.value.source || !l.slice(start, end).trim())
+    return notify('Nothing is selected', 'Select text in the source first.', 'error');
+  picturing.value = [start, end];
+}
 const troubles = computed(() =>
   d.diagnostics.value.slice(0, 2000).map((x) => ({ start: d.ahead(x.range.start), end: d.ahead(x.range.end) })),
 );
@@ -879,6 +887,14 @@ const acts = computed<Act[]>(() => {
       icon: 'doc',
       words: 'export word docx html web page png jpeg svg zip bundle',
       run: () => (publishing.value = true),
+    },
+    {
+      id: 'picture-of-selection',
+      group: 'Document',
+      label: 'Save the selection as a picture…',
+      icon: 'image',
+      words: 'export selected text png jpeg image',
+      run: picture,
     },
   ];
 });
@@ -1256,7 +1272,17 @@ function jumpTo(s: Span) {
               publishing = true;
             "
           >
-            Save in another format…
+            Save in another format…</button
+          ><button
+            v-if="shows.source && spot.chosen"
+            type="button"
+            role="menuitem"
+            @click="
+              menu = '';
+              picture();
+            "
+          >
+            Save the selection as a picture…
           </button>
         </div>
       </div>
@@ -1401,12 +1427,17 @@ function jumpTo(s: Span) {
       ><span role="status">{{ d.saving.value ? 'Saving…' : d.saved.value ? 'Saved' : 'Unsaved changes' }}</span>
     </div>
     <PublishDialog
-      v-if="publishing"
+      v-if="publishing || picturing"
       :desk="d"
-      @close="publishing = false"
+      :part="picturing"
+      @close="
+        publishing = false;
+        picturing = undefined;
+      "
       @fix="
         (line) => {
           publishing = false;
+          picturing = undefined;
           fix(l.start(line - 1));
         }
       "
