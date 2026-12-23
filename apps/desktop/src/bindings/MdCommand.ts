@@ -3,4 +3,4 @@
 /**
  * A formatting command. Each is taken back by giving it again.
  */
-export type MdCommand = { "do": "strong" } | { "do": "emphasis" } | { "do": "strike" } | { "do": "highlight" } | { "do": "code" } | { "do": "link", to: string, } | { "do": "heading", level: number, } | { "do": "bullets" } | { "do": "numbers" } | { "do": "tasks" } | { "do": "quote" } | { "do": "toggle-task" } | { "do": "meta", key: string, value: string, };
+export type MdCommand = { "do": "strong" } | { "do": "emphasis" } | { "do": "strike" } | { "do": "highlight" } | { "do": "code" } | { "do": "link", to: string, } | { "do": "heading", level: number, } | { "do": "addresses", list: Array<[string, string]>, } | { "do": "bullets" } | { "do": "numbers" } | { "do": "tasks" } | { "do": "quote" } | { "do": "toggle-task" } | { "do": "meta", key: string, value: string, };

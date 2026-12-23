@@ -2,9 +2,9 @@
 //!
 //! A command writes signs around words or at the start of lines and touches nothing else. A change with
 //! several parts is made, taken back and repeated as one.
-use super::{source::Offsets, Document};
+use super::{again, parse, source::Offsets, Document};
 use ff_core::{
-    FfError, MdBlockKind as Block, MdChange, MdCommand, MdEdit, MdInlineKind as Kind, MdMetaFormat, MdRange, MdTree,
+    FfError, MdBlock, MdBlockKind as Block, MdChange, MdCommand, MdEdit, MdInlineKind as Kind, MdMetaFormat, MdRange,
     OffsetUnit, Result,
 };
 use std::collections::HashMap;
@@ -64,6 +64,11 @@ pub struct Applied {
     pub back: MdChange,
     /// Identifiers of the blocks that are new or have another text or kind. Only these are drawn again.
     pub touched: Vec<u32>,
+    /// The whole document was read again, because the change could have an effect anywhere.
+    pub whole: bool,
+    /// Where the blocks that were read stand in the tree, and how many stood there before.
+    pub read: std::ops::Range<usize>,
+    pub gone: usize,
 }
 
 impl Document {
@@ -72,22 +77,40 @@ impl Document {
         let (text, back) = made(self.text(), &c.edits)?;
         let old_text = self.text().to_owned();
         self.source.put(text)?;
-        let mut tree = super::parse::tree(self.source.text(), &self.extensions);
-        let touched = keep_names(
-            &self.tree,
-            &mut tree,
-            &c.edits,
-            &old_text,
-            self.source.text(),
-            &mut self.last,
-        );
-        self.tree = tree;
+        let new_text = self.source.text();
+        let (touched, whole, read, gone) =
+            match again::part(&self.tree, &old_text, new_text, &c.edits, &self.extensions) {
+                Some(part) => {
+                    let (fresh, old) = again::put(&mut self.tree, part);
+                    let mut touched = parse::settle(&mut self.tree, new_text, fresh.clone());
+                    let new = &mut self.tree.blocks[fresh.clone()];
+                    for (blocks, sign) in [(&old[..], -1), (&*new, 1)] {
+                        let (w, l) = count(blocks);
+                        self.counts.0 += sign * w;
+                        self.counts.1 += sign * l;
+                    }
+                    touched.extend(keep_names(&old, new, &c.edits, &old_text, new_text, &mut self.last));
+                    (touched, false, fresh, old.len())
+                }
+                None => {
+                    let mut tree = parse::tree(new_text, &self.extensions);
+                    let (old, new) = (&self.tree.blocks, &mut tree.blocks);
+                    let touched = keep_names(old, new, &c.edits, &old_text, new_text, &mut self.last);
+                    let gone = self.tree.blocks.len();
+                    self.tree = tree;
+                    self.counts = count(&self.tree.blocks);
+                    (touched, true, 0..self.tree.blocks.len(), gone)
+                }
+            };
         Ok(Applied {
             back: MdChange {
                 edits: back,
                 selection: MdRange::default(),
             },
             touched,
+            whole,
+            read,
+            gone,
         })
     }
     /// What a command writes for a selection, both counted in bytes. No edits when it has nothing to do.
@@ -101,6 +124,7 @@ impl Document {
             MdCommand::Highlight => self.wrapped(at, "==", |k| *k == Kind::Highlight),
             MdCommand::Code => self.code_marks(at),
             MdCommand::Link { to } => return self.linked(at, to),
+            MdCommand::Addresses { list } => self.addresses(list)?,
             MdCommand::Heading { level } => self.heading(at, *level, &o)?,
             MdCommand::Bullets => self.listed(at, &o, "- ", false),
             MdCommand::Numbers => self.listed(at, &o, "1. ", true),
@@ -301,18 +325,74 @@ impl Document {
         }
         out
     }
+    /// Writes other addresses. One that is not written the way it is meant stays as it is.
+    fn addresses(&self, list: &[(String, String)]) -> Result<Vec<MdEdit>> {
+        if list.iter().any(|(_, to)| to.contains(['\n', '\r']) || to.len() > 8000) {
+            return Err(FfError::invalid("the address of a link stands on one line"));
+        }
+        let new = |a: &str| list.iter().find(|(old, _)| old == a).map(|l| &*l.1);
+        let mut edits: Vec<MdEdit> = vec![];
+        let mut put = |range: MdRange, old: &str| {
+            let Some(to) = new(old) else { return };
+            let s = &self.text()[range.at()];
+            // The last place, because a picture in a link holds both. Its words may say the same.
+            let from = s.rfind("](").map_or(0, |i| i + 1);
+            let spelled = [format!("<{old}>"), old.to_owned()];
+            let found = spelled
+                .iter()
+                .find_map(|w| s[from..].find(w.as_str()).map(|i| (from + i, w.len())));
+            let Some((i, len)) = found.filter(|f| f.1 > 0) else {
+                return;
+            };
+            let start = range.start as usize + i;
+            edits.push(MdEdit {
+                range: MdRange::new(start, start + len),
+                text: address(to),
+            });
+        };
+        for b in &self.tree.blocks {
+            for i in &b.inlines {
+                if let Kind::Link { to, form, .. } = &i.kind {
+                    if *form == ff_core::MdLinkForm::Inline {
+                        put(i.range, to);
+                    }
+                }
+            }
+        }
+        for a in &self.tree.assets {
+            put(a.range, &a.address);
+        }
+        for d in &self.tree.definitions {
+            put(d.range, &d.to);
+        }
+        let html = self.tree.blocks.iter().flat_map(|b| {
+            let own = (b.kind == Block::Html).then_some(b.range);
+            let inside = b.inlines.iter().filter(|i| i.kind == Kind::Html).map(|i| i.range);
+            own.into_iter().chain(inside)
+        });
+        for r in html {
+            let s = &self.text()[r.at()];
+            for (old, to) in list.iter().filter(|l| !l.0.is_empty()) {
+                for sign in ['"', '\''] {
+                    let old = format!("{sign}{}{sign}", crate::text::esc(old));
+                    edits.extend(s.match_indices(&old).map(|(i, _)| MdEdit {
+                        range: MdRange::new(r.start as usize + i + 1, r.start as usize + i + old.len() - 1),
+                        text: crate::text::esc(to),
+                    }));
+                }
+            }
+        }
+        edits.sort_by_key(|e| e.range.start);
+        edits.dedup_by(|b, a| a.range.end > b.range.start || a.range == b.range);
+        Ok(edits)
+    }
     fn linked(&self, at: MdRange, to: &str) -> Result<MdChange> {
         if to.contains(['\n', '\r']) || to.len() > 8000 {
             return Err(FfError::invalid("the address of a link stands on one line"));
         }
         let text = self.text();
         let r = self.stretches(at).first().copied().unwrap_or(at);
-        let odd = to.contains([' ', '(', ')', '<', '>']) || to.is_empty();
-        let to = if odd {
-            format!("<{}>", to.replace('<', "%3C").replace('>', "%3E"))
-        } else {
-            to.to_owned()
-        };
+        let to = address(to);
         let mut links = self
             .tree
             .blocks
@@ -679,6 +759,14 @@ impl Document {
         })
     }
 }
+/// An address as it stands in a link.
+pub(super) fn address(to: &str) -> String {
+    if to.contains([' ', '(', ')', '<', '>']) || to.is_empty() {
+        format!("<{}>", to.replace('<', "%3C").replace('>', "%3E"))
+    } else {
+        to.to_owned()
+    }
+}
 /// Whether a stretch lies between the marks of a part.
 fn inside(i: &ff_core::MdInline, r: MdRange, text: &str) -> bool {
     let s = &text[i.range.at()];
@@ -695,13 +783,27 @@ fn inside(i: &ff_core::MdInline, r: MdRange, text: &str) -> bool {
     r.start >= i.range.start + n && r.end + n <= i.range.end
 }
 
+/// The numbers of the notes in a block, which change with the notes before it.
+fn notes(b: &MdBlock) -> impl Iterator<Item = &Kind> {
+    b.inlines
+        .iter()
+        .map(|n| &n.kind)
+        .filter(|k| matches!(k, Kind::Note { .. }))
+}
 /// Gives blocks the identifiers they had. Returns those that are new or have changed.
-fn keep_names(old: &MdTree, new: &mut MdTree, edits: &[MdEdit], before: &str, after: &str, last: &mut u32) -> Vec<u32> {
+fn keep_names(
+    old: &[MdBlock],
+    new: &mut [MdBlock],
+    edits: &[MdEdit],
+    before: &str,
+    after: &str,
+    last: &mut u32,
+) -> Vec<u32> {
     use std::mem::{discriminant, Discriminant};
     type Old = (u32, u32, usize, bool);
     let mut at: HashMap<(u32, Discriminant<Block>), Vec<Old>> = HashMap::new();
     let mut anywhere: HashMap<u32, Vec<(u32, Discriminant<Block>)>> = HashMap::new();
-    for (i, b) in old.blocks.iter().enumerate() {
+    for (i, b) in old.iter().enumerate() {
         let start = moved(b.range.start, edits, false);
         let key = (start, discriminant(&b.kind));
         at.entry(key)
@@ -710,7 +812,7 @@ fn keep_names(old: &MdTree, new: &mut MdTree, edits: &[MdEdit], before: &str, af
         anywhere.entry(start).or_default().push(key);
     }
     let mut touched = vec![];
-    for b in &mut new.blocks {
+    for b in new {
         let kind = discriminant(&b.kind);
         // Edits at the very start may have moved it by the signs that were added.
         let mut take = |key: &(u32, Discriminant<Block>)| {
@@ -727,9 +829,10 @@ fn keep_names(old: &MdTree, new: &mut MdTree, edits: &[MdEdit], before: &str, af
         match found {
             Some((id, i)) => {
                 b.id = id;
-                let o = &old.blocks[i];
+                let o = &old[i];
                 if o.kind != b.kind && !matches!(b.kind, Block::Item { .. })
                     || before.get(o.range.at()) != after.get(b.range.at())
+                    || !notes(o).eq(notes(b))
                 {
                     touched.push(id);
                 }
@@ -744,11 +847,43 @@ fn keep_names(old: &MdTree, new: &mut MdTree, edits: &[MdEdit], before: &str, af
     touched
 }
 
+/// Words and letters as a reader sees them. Scripts that are written without room count each sign as a word.
+pub(super) fn count(blocks: &[MdBlock]) -> (i64, i64) {
+    let (mut words, mut letters) = (0, 0);
+    for b in blocks {
+        if matches!(b.kind, Block::Html | Block::Comment | Block::Extension { .. }) {
+            continue;
+        }
+        let mut open = false;
+        for n in &b.inlines {
+            if !matches!(n.kind, Kind::Text | Kind::Code) {
+                open &= !matches!(n.kind, Kind::SoftBreak | Kind::HardBreak);
+                continue;
+            }
+            for c in n.text.chars() {
+                letters += !matches!(c, '\n' | '\r') as i64;
+                let alone = matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}');
+                let part = c.is_alphanumeric() || open && (matches!(c, '\'' | '’' | '-') || ff_pdf::bidi::is_mark(c));
+                words += (alone || part && !open) as i64;
+                open = part && !alone;
+            }
+        }
+    }
+    (words, letters)
+}
+
+/// A change together with what is selected before and after it.
+#[derive(Debug, Clone)]
+struct Past {
+    back: MdChange,
+    before: MdRange,
+    after: MdRange,
+}
 /// Changes that can be taken back and made again, each as a whole.
 #[derive(Debug, Clone, Default)]
 pub struct History {
-    done: Vec<MdChange>,
-    undone: Vec<MdChange>,
+    done: Vec<Past>,
+    undone: Vec<Past>,
     size: usize,
 }
 impl History {
@@ -756,31 +891,158 @@ impl History {
     const MOST: usize = 128 << 20;
 
     pub fn make(&mut self, d: &mut Document, c: &MdChange) -> Result<Applied> {
+        self.step(d, c, MdRange::default(), false)
+    }
+    /// Makes a change. A joined one is taken back together with the one before it.
+    pub fn step(&mut self, d: &mut Document, c: &MdChange, before: MdRange, joined: bool) -> Result<Applied> {
         let a = d.apply(c)?;
-        self.size += weight(&a.back);
-        self.done.push(a.back.clone());
+        let after = c.selection;
+        match self.done.last_mut().filter(|_| joined && self.undone.is_empty()) {
+            Some(p) => {
+                let back = compose(d.text(), &a.back.edits, &p.back.edits);
+                self.size = self.size.saturating_sub(weight(&p.back));
+                p.back.edits = back;
+                p.after = after;
+                self.size += weight(&p.back);
+            }
+            None => {
+                self.size += weight(&a.back);
+                let back = a.back.clone();
+                self.done.push(Past { back, before, after });
+            }
+        }
         self.undone.clear();
         while self.size > Self::MOST && self.done.len() > 1 {
-            self.size = self.size.saturating_sub(weight(&self.done.remove(0)));
+            self.size = self.size.saturating_sub(weight(&self.done.remove(0).back));
         }
         Ok(a)
     }
-    pub fn undo(&mut self, d: &mut Document) -> Result<Option<Applied>> {
-        let Some(c) = self.done.last() else { return Ok(None) };
-        let a = d.apply(c)?;
-        self.size = self.size.saturating_sub(weight(c));
-        self.done.pop();
-        self.undone.push(a.back.clone());
-        Ok(Some(a))
+    /// What taking the last change back, or making it again, will write.
+    pub fn next(&self, undo: bool) -> Option<&MdChange> {
+        let list = if undo { &self.done } else { &self.undone };
+        list.last().map(|p| &p.back)
     }
-    pub fn redo(&mut self, d: &mut Document) -> Result<Option<Applied>> {
-        let Some(c) = self.undone.last() else { return Ok(None) };
-        let a = d.apply(c)?;
-        self.undone.pop();
+    pub fn can(&self) -> (bool, bool) {
+        (!self.done.is_empty(), !self.undone.is_empty())
+    }
+    /// Takes the last change back. Gives what was written for that, with what to select.
+    pub fn undo(&mut self, d: &mut Document) -> Result<Option<(MdChange, Applied)>> {
+        let Some(p) = self.done.last() else { return Ok(None) };
+        let a = d.apply(&p.back)?;
+        let Some(p) = self.done.pop() else { return Ok(None) };
+        self.size = self.size.saturating_sub(weight(&p.back));
+        self.undone.push(Past {
+            back: a.back.clone(),
+            ..p
+        });
+        let change = MdChange {
+            selection: p.before,
+            ..p.back
+        };
+        Ok(Some((change, a)))
+    }
+    pub fn redo(&mut self, d: &mut Document) -> Result<Option<(MdChange, Applied)>> {
+        let Some(p) = self.undone.last() else { return Ok(None) };
+        let a = d.apply(&p.back)?;
+        let Some(p) = self.undone.pop() else { return Ok(None) };
         self.size += weight(&a.back);
-        self.done.push(a.back.clone());
-        Ok(Some(a))
+        self.done.push(Past {
+            back: a.back.clone(),
+            ..p
+        });
+        let change = MdChange {
+            selection: p.after,
+            ..p.back
+        };
+        Ok(Some((change, a)))
     }
+}
+type Piece<T> = (std::ops::Range<usize>, Vec<T>);
+/// Two sets of edits as one. The second counts in the text the first one makes. `get` gives part of the
+/// text both start from, in whatever units the edits count.
+fn composed<T: Copy>(
+    get: impl Fn(std::ops::Range<usize>) -> Vec<T>,
+    first: &[Piece<T>],
+    second: &[Piece<T>],
+) -> Vec<Piece<T>> {
+    let mut out = vec![];
+    let (mut i, mut j) = (0, 0);
+    // How much longer the text is behind the edits that were passed.
+    let mut by = 0i64;
+    let wrote = |i: usize, by: i64| {
+        let at = |e: &Piece<T>| (e.0.start as i64 + by) as usize;
+        first.get(i).map(|e| at(e)..at(e) + e.1.len())
+    };
+    while i < first.len() || j < second.len() {
+        // Both stretches count in the text between the two: what the first wrote, what the second replaces.
+        let takes = second.get(j).map(|e| e.0.start);
+        let start = wrote(i, by)
+            .map(|r| r.start)
+            .into_iter()
+            .chain(takes)
+            .min()
+            .unwrap_or(0);
+        let from = (start as i64 - by) as usize;
+        let (mut end, mut middle, mut seen, own) = (start, vec![], from, j);
+        loop {
+            if let Some(w) = wrote(i, by).filter(|w| w.start <= end) {
+                let e = &first[i];
+                middle.extend(get(seen..e.0.start));
+                middle.extend_from_slice(&e.1);
+                seen = e.0.end;
+                by += e.1.len() as i64 - e.0.len() as i64;
+                (end, i) = (end.max(w.end), i + 1);
+            } else if let Some(t) = second.get(j).filter(|t| t.0.start <= end) {
+                (end, j) = (end.max(t.0.end), j + 1);
+            } else {
+                break;
+            }
+        }
+        let rest = (end as i64 - by) as usize;
+        middle.extend(get(seen..rest));
+        let (mut new, mut at) = (vec![], 0);
+        for e in &second[own..j] {
+            let (a, z) = (e.0.start - start, e.0.end - start);
+            new.extend_from_slice(middle.get(at..a).unwrap_or_default());
+            new.extend_from_slice(&e.1);
+            at = z;
+        }
+        new.extend_from_slice(middle.get(at..).unwrap_or_default());
+        if from < rest || !new.is_empty() {
+            out.push((from..rest, new));
+        }
+    }
+    out
+}
+fn split<T>(e: &[MdEdit], f: impl Fn(&str) -> Vec<T>) -> Vec<Piece<T>> {
+    e.iter().map(|e| (e.range.at(), f(&e.text))).collect()
+}
+fn joined<T>(e: Vec<Piece<T>>, f: impl Fn(Vec<T>) -> String) -> Vec<MdEdit> {
+    e.into_iter()
+        .map(|(r, t)| MdEdit {
+            range: MdRange::new(r.start, r.end),
+            text: f(t),
+        })
+        .collect()
+}
+/// Two sets of edits, counted in bytes, as one.
+pub fn compose(text: &str, first: &[MdEdit], second: &[MdEdit]) -> Vec<MdEdit> {
+    let bytes = |s: &str| s.as_bytes().to_vec();
+    let get = |r: std::ops::Range<usize>| text.as_bytes().get(r).unwrap_or_default().to_vec();
+    joined(composed(get, &split(first, bytes), &split(second, bytes)), |t| {
+        String::from_utf8_lossy(&t).into_owned()
+    })
+}
+/// The same for places counted as the page does.
+pub(super) fn compose_units(
+    get: impl Fn(std::ops::Range<usize>) -> Vec<u16>,
+    first: &[MdEdit],
+    second: &[MdEdit],
+) -> Vec<MdEdit> {
+    let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    joined(composed(get, &split(first, units), &split(second, units)), |t| {
+        String::from_utf16_lossy(&t)
+    })
 }
 fn weight(c: &MdChange) -> usize {
     c.edits.iter().map(|e| e.text.len() + 32).sum()

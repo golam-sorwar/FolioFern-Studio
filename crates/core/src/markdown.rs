@@ -515,6 +515,10 @@ pub enum MdCommand {
     Heading {
         level: u8,
     },
+    /// Writes other addresses for files the document speaks of: the old one, then the new one.
+    Addresses {
+        list: Vec<(String, String)>,
+    },
     Bullets,
     Numbers,
     Tasks,
@@ -554,4 +558,192 @@ impl Default for MarkdownOptions {
             size: 11.0,
         }
     }
+}
+
+/// An outermost block as the preview shows it, or some of what is inside a very long one: its identifier,
+/// the first part inside and how many (0 for the whole block), and where it starts and ends.
+pub type MdPart = [u32; 5];
+
+/// What a document looks like from outside, without the contents of its blocks.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MdFrame {
+    pub state: MdState,
+    pub parts: Vec<MdPart>,
+    pub headings: Vec<MdHeading>,
+    pub diagnostics: Vec<MdDiagnostic>,
+    pub meta: Vec<MdMeta>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MdHeading {
+    pub id: u32,
+    pub level: u8,
+    /// The name links use.
+    pub anchor: String,
+    pub words: String,
+    pub start: u32,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MdState {
+    /// Grows with every change.
+    pub version: u32,
+    /// Length of the text.
+    pub length: u32,
+    pub undo: bool,
+    pub redo: bool,
+    /// Words and letters as a reader sees them, without marks.
+    pub words: u32,
+    pub letters: u32,
+    pub encoding: MdEncoding,
+    /// The encoding is a guess, and nothing can be changed before a person confirms it.
+    pub guessed: bool,
+    pub line_end: String,
+}
+/// How a change moved the frame. Parts behind the new ones moved by `by`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MdPatch {
+    pub state: MdState,
+    pub from: u32,
+    pub gone: u32,
+    pub parts: Vec<MdPart>,
+    pub by: i32,
+    /// Contents of the new parts, unless there are many.
+    pub pieces: Vec<MdPiece>,
+    /// Outermost blocks elsewhere that look different now, such as notes with another number.
+    pub redraw: Vec<u32>,
+    /// All headings, when one of them changed. Their places move with the text otherwise.
+    pub headings: Option<Vec<MdHeading>>,
+    /// All messages, when there are others now. Their places move with the text otherwise.
+    pub diagnostics: Option<Vec<MdDiagnostic>>,
+    pub meta: Vec<MdMeta>,
+}
+/// Everything needed to show one part. Places of blocks in the list count inside of it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MdPiece {
+    pub part: MdPart,
+    pub blocks: Vec<MdBlock>,
+    pub assets: Vec<MdAsset>,
+    /// Written HTML with harmless elements only, by the place of its block.
+    pub html: Vec<(u32, String)>,
+    /// Colours of code by the place of its block: pairs of a colour and how much text has it.
+    pub hues: Vec<(u32, Vec<[u32; 2]>)>,
+    /// Words for references such as `@fig:name`.
+    pub names: Vec<(String, String)>,
+}
+/// One step of a history. A joined change belongs to the one before it, like the letters of a word.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "step", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum MdStep {
+    Change {
+        change: MdChange,
+        /// What was selected before, to select it again when the change is taken back.
+        before: MdRange,
+        joined: bool,
+    },
+    Undo,
+    Redo,
+}
+/// What the page asks of an open document. Places are counted in the units of its strings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "ask", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum MdWish {
+    Frame,
+    Text,
+    /// Contents of some parts, counted from the first.
+    Look {
+        from: u32,
+        count: u32,
+    },
+    /// Makes changes, or takes one back. The steps count one after the other.
+    Steps {
+        steps: Vec<MdStep>,
+    },
+    /// What a command would write. Nothing is changed.
+    Command {
+        at: MdRange,
+        command: MdCommand,
+    },
+    /// Files the document speaks of.
+    Assets,
+}
+/// A text from outside against the open one, both made from the same earlier text.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MdCompared {
+    /// What makes the open text into the other one.
+    pub change: MdChange,
+    /// What brings the changes of the other one into the open text. Nothing when both touch the same place.
+    pub merge: Option<MdChange>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum MdAnswer {
+    Frame(Box<MdFrame>),
+    Text(String),
+    Pieces(Vec<MdPiece>),
+    /// The second is what was taken back or made again, for the page to do the same.
+    Patch(Box<MdPatch>, Option<MdChange>),
+    Change(MdChange),
+    Assets(Vec<MdAsset>),
+    Compared(Box<MdCompared>),
+}
+
+/// A formula to draw. The size is that of the text around it, in pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MdFormula {
+    pub tex: String,
+    /// It stands on lines of its own.
+    pub display: bool,
+    pub size: f32,
+    pub colour: [u8; 3],
+}
+/// What only the worker and the broker say to each other about a document.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum MdAsk {
+    /// Reads a file and makes the steps again, counted in bytes.
+    Open {
+        path: std::path::PathBuf,
+        steps: Vec<MdStep>,
+        agreed: Option<bool>,
+    },
+    Close,
+    Wish(MdWish),
+    /// Confirms what was read when the encoding is a guess. `true` saves as UTF-8 from now on.
+    Agree(bool),
+    /// Writes the present state to a file.
+    Save(std::path::PathBuf),
+    /// Writes the present state with other addresses, for printing alone.
+    Print {
+        to: std::path::PathBuf,
+        list: Vec<(String, String)>,
+    },
+    /// Compares with a file. Both come from the text of the second.
+    Compare {
+        theirs: std::path::PathBuf,
+        base: std::path::PathBuf,
+    },
+    /// Gives pixels, and as the second number of the full size how many stand below the line.
+    Formula(MdFormula),
+    /// A picture that is written into the document.
+    Embedded {
+        address: String,
+        max: u32,
+    },
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum MdTold {
+    /// The document is not open here, because this worker is new.
+    Unknown,
+    Done,
+    /// The steps that were made, counted in bytes.
+    Answer(Box<MdAnswer>, Vec<MdStep>),
 }

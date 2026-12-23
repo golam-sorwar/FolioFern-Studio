@@ -2,6 +2,7 @@
 //! The interface sends `Command`s holding opaque handles and never sees a path.
 mod command;
 mod history;
+mod markdown;
 mod print;
 mod recovery;
 mod settings;
@@ -11,6 +12,9 @@ mod watch;
 pub use command::{Command, Event, Reply, Saved};
 pub use ff_export::files::natural;
 pub use history::{HistoryItem, Visit};
+pub use markdown::{
+    MarkdownAsk, MarkdownChange, MarkdownFile, MarkdownOpened, MarkdownPrint, MarkdownReply, MarkdownSaved,
+};
 pub use recovery::Unsaved;
 pub use settings::{SavedRecipe, Settings, WatchRule};
 pub use store::Broker;

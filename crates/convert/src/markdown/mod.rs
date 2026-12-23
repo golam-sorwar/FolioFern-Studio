@@ -3,15 +3,19 @@
 //! * `Document::open` keeps the bytes of a file (`source`) and reads them into a tree of blocks with places
 //!   in the source (`parse`, types in `ff_core::markdown`). `snapshot` gives the tree to the page in the
 //!   units of its strings.
+//! * `again` reads only the part of the text that a change can have an effect on.
 //! * `edit` turns a command into the smallest change of the source; `Document::apply` makes it, and
 //!   `History` takes several parts back as one.
+//! * `desk` is an open document as the page works with it: in parts, with a history.
 //! * `registry` is where owners of diagrams, charts, maps and formulas add what draws a fence.
 //! * `maths` lays formulas out, `cite` reads lists of sources and `code` colours code.
 //! * `print` lays a document out as a PDF with the engine of web pages and Office files.
 //!
 //! The tree never replaces the source: whatever is not understood stays in the text and is reported.
+mod again;
 mod cite;
 mod code;
+pub mod desk;
 pub mod edit;
 mod front;
 mod inline;
@@ -33,17 +37,21 @@ pub struct Document {
     tree: MdTree,
     /// The highest identifier given so far, so none is used twice.
     last: u32,
+    /// Words and letters.
+    counts: (i64, i64),
 }
 impl Document {
     pub fn open(bytes: &[u8], extensions: MdExtensions) -> Result<Self> {
         let source = Source::open(bytes)?;
         let tree = parse::tree(source.text(), &extensions);
         let last = tree.blocks.iter().map(|b| b.id).max().unwrap_or(0);
+        let counts = edit::count(&tree.blocks);
         Ok(Self {
             source,
             extensions,
             tree,
             last,
+            counts,
         })
     }
     pub fn source(&self) -> &Source {
@@ -57,6 +65,10 @@ impl Document {
     }
     pub fn extensions(&self) -> &MdExtensions {
         &self.extensions
+    }
+    /// Words and letters as a reader sees them, without marks.
+    pub fn counts(&self) -> (u32, u32) {
+        (self.counts.0.max(0) as u32, self.counts.1.max(0) as u32)
     }
     /// The tree with its places counted in another unit.
     pub fn snapshot(&self, unit: OffsetUnit) -> MdTree {
@@ -93,6 +105,32 @@ impl Document {
             }
         }
         b.content.end as usize
+    }
+    /// A person confirmed what is shown. `utf8` writes the file as UTF-8 from now on.
+    pub fn agree(&mut self, utf8: bool) {
+        self.source.agree(utf8);
+    }
+    /// Words for references such as `@fig:name`: what a figure, table, formula or heading is called.
+    pub(crate) fn names(&self) -> std::collections::HashMap<String, String> {
+        let mut out = std::collections::HashMap::new();
+        for b in &self.tree.blocks {
+            let (name, id) = match &b.kind {
+                MdBlockKind::Figure { number: Some(n) } => (format!("Figure {n}"), &b.attributes.id),
+                MdBlockKind::Caption { number: Some(n) } => (format!("Table {n}"), &b.attributes.id),
+                MdBlockKind::Maths {
+                    number: Some(n),
+                    anchor,
+                } => (format!("({n})"), anchor),
+                MdBlockKind::Heading { .. } if b.attributes.id.is_some() => {
+                    (format!("“{}”", parse::words(&b.inlines)), &b.attributes.id)
+                }
+                _ => continue,
+            };
+            if let Some(id) = id {
+                out.insert(id.clone(), name);
+            }
+        }
+        out
     }
     /// The headings: place in the list of blocks, level, name for links and words.
     pub fn headings(&self) -> Vec<(usize, u8, &str, String)> {

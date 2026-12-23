@@ -5,6 +5,7 @@ import type { Conflict } from "./Conflict";
 import type { DetailKind } from "./DetailKind";
 import type { JobRequest } from "./JobRequest";
 import type { Kind } from "./Kind";
+import type { MarkdownAsk } from "./MarkdownAsk";
 import type { MediaAsk } from "./MediaAsk";
 import type { Needs } from "./Needs";
 import type { OcrProfile } from "./OcrProfile";
@@ -39,4 +40,4 @@ extras: Array<string>, } | { "do": "findPage", session: string, } | { "do": "fon
 /**
  * Keep an unsaved result readable after its job is forgotten.
  */
-keep?: boolean, } | { "do": "settings" } | { "do": "setSettings", settings: Settings, } | { "do": "recipes" } | { "do": "saveRecipe", name: string, recipe: Recipe, } | { "do": "deleteRecipe", name: string, } | { "do": "importRecipe" } | { "do": "exportRecipe", name: string, } | { "do": "watches" } | { "do": "saveWatch", rule: WatchRule, } | { "do": "deleteWatch", id: string, } | { "do": "history" } | { "do": "forgetHistory", id: string, } | { "do": "clearHistory" } | { "do": "openFile", handle: string, } | { "do": "revealFile", handle: string, } | { "do": "cacheBytes" } | { "do": "clearCache" } | { "do": "releaseMemory" };
+keep?: boolean, } | { "do": "settings" } | { "do": "setSettings", settings: Settings, } | { "do": "recipes" } | { "do": "saveRecipe", name: string, recipe: Recipe, } | { "do": "deleteRecipe", name: string, } | { "do": "importRecipe" } | { "do": "exportRecipe", name: string, } | { "do": "watches" } | { "do": "saveWatch", rule: WatchRule, } | { "do": "deleteWatch", id: string, } | { "do": "history" } | { "do": "forgetHistory", id: string, } | { "do": "clearHistory" } | { "do": "openFile", handle: string, } | { "do": "revealFile", handle: string, } | { "do": "cacheBytes" } | { "do": "clearCache" } | { "do": "releaseMemory" } | { "do": "markdown", ask: MarkdownAsk, };

@@ -2,6 +2,7 @@
 use crate::{
     command::{Command, Event, Grant, RecipeList, Reply, Saved},
     history::{self, History, Visit},
+    markdown::{self, Papers},
     recovery::Recovery,
     settings::{self, read, write, Settings},
     watch, Places, Shell,
@@ -26,15 +27,15 @@ use std::{
 };
 
 #[derive(Clone)]
-struct FileRef {
-    path: PathBuf,
-    name: String,
-    identity: Identity,
-    password: Secret,
+pub(crate) struct FileRef {
+    pub(crate) path: PathBuf,
+    pub(crate) name: String,
+    pub(crate) identity: Identity,
+    pub(crate) password: Secret,
     /// A private copy made for one request.
-    copy: bool,
+    pub(crate) copy: bool,
     /// The folder it was found in, when a whole folder was chosen.
-    from: Option<PathBuf>,
+    pub(crate) from: Option<PathBuf>,
 }
 struct Sess {
     file: FileRef,
@@ -46,30 +47,33 @@ struct Sess {
     saving: bool,
 }
 #[derive(Clone)]
-enum Allowed {
+pub(crate) enum Allowed {
     Folder(PathBuf),
     File(PathBuf),
 }
 
 #[derive(Default)]
-struct State {
-    files: HashMap<String, FileRef>,
+pub(crate) struct State {
+    pub(crate) files: HashMap<String, FileRef>,
     sessions: HashMap<String, Sess>,
     grants: HashMap<String, Allowed>,
     settings: Settings,
 }
 
 pub struct Broker {
-    shell: Arc<dyn Shell>,
+    pub(crate) shell: Arc<dyn Shell>,
     places: Places,
-    scratch: PathBuf,
-    history: Arc<History>,
-    recovery: Recovery,
+    pub(crate) scratch: PathBuf,
+    pub(crate) history: Arc<History>,
+    pub(crate) recovery: Recovery,
     _lock: fs::File,
     state: Mutex<State>,
     queue: Queue,
     viewer: Viewer,
-    thumbs: Viewer,
+    pub(crate) thumbs: Viewer,
+    pub(crate) papers: Papers,
+    /// Holds the Markdown documents, so that typing never waits for anything else.
+    pub(crate) writer: Viewer,
     /// Goes through whole documents, so that pictures never wait for it.
     checks: Viewer,
     /// The file being checked, then those whose check was given up before it began.
@@ -88,7 +92,7 @@ pub(crate) fn revision(i: &Identity) -> String {
     format!("{i:?}").hash(&mut h);
     format!("{:016x}", h.finish())
 }
-fn to_json(v: impl serde::Serialize) -> Result<Reply> {
+pub(crate) fn to_json(v: impl serde::Serialize) -> Result<Reply> {
     serde_json::to_value(v)
         .map(Reply::Json)
         .map_err(|_| FfError::invalid("reply"))
@@ -104,7 +108,7 @@ fn keep_original(to: &Path, guards: &[(PathBuf, Identity)]) -> Result<()> {
 fn busy() -> FfError {
     FfError::invalid("wait until the document is saved")
 }
-fn missing(what: &str) -> FfError {
+pub(crate) fn missing(what: &str) -> FfError {
     FfError::invalid(format!("the {what} is no longer available"))
 }
 
@@ -164,6 +168,8 @@ impl Broker {
             recovery: Recovery::new(&places.cache, &run),
             viewer: viewer(&scratch),
             thumbs: viewer(&scratch),
+            papers: Papers::default(),
+            writer: viewer(&scratch),
             checks: viewer(&scratch),
             checking: Mutex::default(),
             reader: viewer(&scratch),
@@ -184,12 +190,15 @@ impl Broker {
         let w = Arc::downgrade(&b);
         std::thread::spawn(move || watch::run(w));
         let w = Arc::downgrade(&b);
+        std::thread::spawn(move || markdown::watch(w));
+        let w = Arc::downgrade(&b);
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(5));
             match w.upgrade() {
                 Some(b) => {
                     b.viewer.tend();
                     b.thumbs.tend();
+                    b.writer.tend();
                     b.checks.tend();
                     b.reader.tend();
                 }
@@ -261,8 +270,11 @@ impl Broker {
         v.sort_by_key(|n| n.to_lowercase());
         v
     }
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub(crate) fn keeps_unsaved(&self) -> bool {
+        self.lock().settings.keep_unsaved
     }
     pub(crate) fn config(&self) -> &Path {
         &self.places.config
@@ -271,7 +283,7 @@ impl Broker {
         self.queue.active()
     }
     pub fn unsaved(&self) -> usize {
-        self.lock().sessions.values().filter(|s| s.at != s.saved_at).count()
+        self.lock().sessions.values().filter(|s| s.at != s.saved_at).count() + self.papers_unsaved()
     }
 
     /// Registers files the user chose, dropped or passed on start-up.
@@ -340,7 +352,7 @@ impl Broker {
         }
     }
 
-    fn file(&self, h: &str) -> Result<FileRef> {
+    pub(crate) fn file(&self, h: &str) -> Result<FileRef> {
         self.lock().files.get(h).cloned().ok_or_else(|| missing("file"))
     }
     fn input(f: &FileRef) -> Input {
@@ -385,7 +397,7 @@ impl Broker {
         self.lock().grants.insert(g.grant.clone(), a);
         g
     }
-    fn allowed(&self, g: &str) -> Result<Allowed> {
+    pub(crate) fn allowed(&self, g: &str) -> Result<Allowed> {
         self.lock().grants.get(g).cloned().ok_or_else(|| missing("destination"))
     }
     pub(crate) fn folder(&self, g: &str) -> Result<PathBuf> {
@@ -1079,7 +1091,7 @@ impl Broker {
         self.show(s, a)
     }
 
-    fn pixels(&self, r: (Answer, Vec<u8>)) -> Result<Reply> {
+    pub(crate) fn pixels(&self, r: (Answer, Vec<u8>)) -> Result<Reply> {
         let (
             Answer::Pixels {
                 width,
@@ -1200,7 +1212,9 @@ impl Broker {
                 self.show(&s, a)
             }
             Command::Unsaved => to_json(self.recovery.list(&self.places.cache.join("work"))),
+            Command::Recover { id } if self.recovery.has_draft(&id) => self.recover_draft(&id),
             Command::Recover { id } => self.recover(&id),
+            Command::Markdown { ask } => self.markdown(ask),
             Command::ForgetUnsaved { id } => {
                 self.recovery.forget(&id)?;
                 done()
@@ -1895,6 +1909,7 @@ impl Broker {
                 }
                 self.viewer.release();
                 self.thumbs.release();
+                self.writer.release();
                 self.checks.release();
                 self.reader.release();
                 let drafts = self.queue.drafts();
@@ -1930,6 +1945,7 @@ impl Broker {
             Command::ReleaseMemory => {
                 self.viewer.release();
                 self.thumbs.release();
+                self.writer.release();
                 self.checks.release();
                 self.reader.release();
                 done()
@@ -1941,6 +1957,7 @@ impl Broker {
         self.queue.close();
         self.viewer.end();
         self.thumbs.end();
+        self.writer.end();
         self.recovery.end();
         self.checks.end();
         self.reader.end();

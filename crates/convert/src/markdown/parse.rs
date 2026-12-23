@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 /// Blocks inside blocks, and formatting inside formatting. What is deeper joins the level above.
 pub const DEEPEST: usize = 40;
-const BLOCKS: usize = 1_000_000;
-const MESSAGES: usize = 1000;
+pub(super) const BLOCKS: usize = 1_000_000;
+pub(super) const MESSAGES: usize = 1000;
 
 /// The last part of an address as the name of a file, with its letters readable.
 pub fn file_name(address: &str) -> String {
@@ -80,23 +80,38 @@ struct Build<'a> {
     /// Formatting that is open in the current line, and what the line holds so far.
     marks: Vec<Option<Node>>,
     line: Vec<Node>,
-    notes: HashMap<String, (u32, u32)>,
     column: u32,
 }
-impl Build<'_> {
-    fn say(&mut self, code: &str, severity: MdSeverity, detail: impl Into<String>, range: MdRange) {
-        if self.t.diagnostics.len() >= MESSAGES {
-            return;
+fn say(t: &mut MdTree, lines: &Offsets, code: &str, severity: MdSeverity, detail: impl Into<String>, range: MdRange) {
+    if t.diagnostics.len() >= MESSAGES {
+        return;
+    }
+    let (line, column) = lines.position(range.start as usize);
+    t.diagnostics.push(MdDiagnostic {
+        code: code.into(),
+        severity,
+        detail: detail.into(),
+        range,
+        line,
+        column,
+    });
+}
+impl<'a> Build<'a> {
+    fn new(src: &'a str, x: &'a MdExtensions) -> Self {
+        Self {
+            src,
+            x,
+            lines: Offsets::new(src),
+            t: MdTree::default(),
+            open: vec![],
+            implied: false,
+            marks: vec![],
+            line: vec![],
+            column: 0,
         }
-        let (line, column) = self.lines.position(range.start as usize);
-        self.t.diagnostics.push(MdDiagnostic {
-            code: code.into(),
-            severity,
-            detail: detail.into(),
-            range,
-            line,
-            column,
-        });
+    }
+    fn say(&mut self, code: &str, severity: MdSeverity, detail: impl Into<String>, range: MdRange) {
+        say(&mut self.t, &self.lines, code, severity, detail, range);
     }
     fn top(&self) -> Option<usize> {
         self.open.iter().rev().find_map(|o| *o)
@@ -156,6 +171,10 @@ impl Build<'_> {
         });
         let b = &mut self.t.blocks[i];
         b.next = next;
+        // The parser counts the paragraph behind a list of definitions to it.
+        if let (Block::Definitions, Some(s)) = (&b.kind, inside) {
+            b.range.end = b.range.end.min(s.1);
+        }
         let (a, z) = match (first, last, inside) {
             (Some(a), Some(z), _) => (a, z),
             (_, _, Some(s)) => s,
@@ -701,14 +720,11 @@ impl Build<'_> {
             Event::SoftBreak => self.leaf(Kind::SoftBreak, r, ""),
             Event::HardBreak => self.leaf(Kind::HardBreak, r, ""),
             Event::FootnoteReference(l) => {
-                let next = self.notes.len() as u32 + 1;
-                let n = self.notes.entry(l.to_lowercase()).or_insert((next, 0));
-                let (number, again) = *n;
-                n.1 += 1;
+                // Its number follows from the notes before it, once they are all known.
                 let kind = Kind::Note {
                     label: l.to_string(),
-                    number,
-                    again,
+                    number: 0,
+                    again: 0,
                 };
                 self.leaf(kind, r, "");
             }
@@ -721,165 +737,190 @@ impl Build<'_> {
             }
         }
     }
+}
+/// Messages of `settle`. They are found again whenever a document is settled.
+pub(super) const SETTLED: [&str; 2] = ["anchor-twice", "link-target-missing"];
 
-    /// Names, numbers and messages that need the whole document.
-    fn settle(&mut self) {
-        let mut taken: HashSet<String> = HashSet::new();
-        let mut twice = vec![];
-        for b in &self.t.blocks {
-            if let Some(id) = &b.attributes.id {
-                if !taken.insert(id.clone()) {
-                    twice.push((id.clone(), b.range));
-                }
+/// Names, numbers and messages that need the whole document. `fresh` are the blocks that were read just now;
+/// the others were settled before. Gives the other blocks that look different now.
+pub(super) fn settle(t: &mut MdTree, src: &str, fresh: std::ops::Range<usize>) -> Vec<u32> {
+    let mut changed = vec![];
+    for i in fresh.clone() {
+        if beside_table(t, i) {
+            caption(t, src, i);
+        }
+    }
+    let lines = std::cell::OnceCell::new();
+    let lines = || lines.get_or_init(|| Offsets::new(src));
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut twice = vec![];
+    for b in &t.blocks {
+        if let Some(id) = &b.attributes.id {
+            if !taken.insert(id.clone()) {
+                twice.push((id.clone(), b.range));
             }
         }
-        for (id, r) in twice {
-            self.say("anchor-twice", MdSeverity::Hint, id, r);
-        }
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        let (mut figures, mut tables, mut formulas) = (0, 0, 0);
-        for i in 0..self.t.blocks.len() {
-            let own = self.t.blocks[i].attributes.id.clone();
-            let beside_table = {
-                let is = |j: usize| {
-                    self.t
-                        .blocks
-                        .get(j)
-                        .is_some_and(|b| matches!(b.kind, Block::Table { .. }))
-                };
-                let b = &self.t.blocks[i];
-                let siblings = self.t.children(b.parent.map(|p| p as usize));
-                let plain = b.kind == Block::Paragraph
-                    && b.inlines
-                        .first()
-                        .is_some_and(|n| n.kind == Kind::Text && n.text.starts_with("Table:"));
-                plain && {
-                    let mut before = None;
-                    let mut found = false;
-                    for s in siblings {
-                        if s > i {
-                            found |= is(s);
-                            break;
-                        }
-                        if s == i {
-                            found |= before.is_some_and(is);
-                        }
-                        before = Some(s);
-                    }
-                    found
-                }
+    }
+    for (id, r) in twice {
+        say(t, lines(), "anchor-twice", MdSeverity::Hint, id, r);
+    }
+    let mut notes: HashMap<String, (u32, u32)> = HashMap::new();
+    for (i, b) in t.blocks.iter_mut().enumerate() {
+        for n in &mut b.inlines {
+            let Kind::Note { label, number, again } = &mut n.kind else {
+                continue;
             };
-            if beside_table {
-                self.caption(i);
+            let next = notes.len() as u32 + 1;
+            let now = notes.entry(label.to_lowercase()).or_insert((next, 0));
+            if (*number, *again) != *now && !fresh.contains(&i) && changed.last() != Some(&b.id) {
+                changed.push(b.id);
             }
-            let b = &mut self.t.blocks[i];
-            let id = b.attributes.id.clone().or(own);
-            match &mut b.kind {
-                Block::Heading { anchor, .. } => {
-                    *anchor = match id {
-                        Some(id) => id,
-                        None => {
-                            let base = slug(&words(&b.inlines));
-                            let mut name = base.clone();
-                            let n = counts.entry(base.clone()).or_default();
-                            while taken.contains(&name) || name.is_empty() {
-                                *n += 1;
-                                name = if base.is_empty() {
-                                    format!("section-{n}")
-                                } else {
-                                    format!("{base}-{n}")
-                                };
-                            }
-                            taken.insert(name.clone());
-                            name
+            (*number, *again) = *now;
+            now.1 += 1;
+        }
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let (mut figures, mut tables, mut formulas) = (0, 0, 0);
+    let count = |n: &mut u32| {
+        *n += 1;
+        Some(*n)
+    };
+    for (i, b) in t.blocks.iter_mut().enumerate() {
+        let named = b.attributes.id.is_some();
+        let new = match &b.kind {
+            Block::Heading { .. } => {
+                let anchor = match &b.attributes.id {
+                    Some(id) => id.clone(),
+                    None => {
+                        let base = slug(&words(&b.inlines));
+                        let mut name = base.clone();
+                        let n = counts.entry(base.clone()).or_default();
+                        while taken.contains(&name) || name.is_empty() {
+                            *n += 1;
+                            name = if base.is_empty() {
+                                format!("section-{n}")
+                            } else {
+                                format!("{base}-{n}")
+                            };
                         }
-                    };
-                }
-                Block::Figure { number } if id.is_some() => {
-                    figures += 1;
-                    *number = Some(figures);
-                }
-                Block::Caption { number } if id.is_some() => {
-                    tables += 1;
-                    *number = Some(tables);
-                }
-                Block::Maths {
-                    number,
-                    anchor: Some(a),
-                } => {
-                    formulas += 1;
-                    *number = Some(formulas);
-                    taken.insert(a.clone());
-                }
-                Block::Footnote { label, number } => {
-                    *number = self.notes.get(&label.to_lowercase()).map_or(0, |n| n.0);
-                }
-                _ => {}
-            }
-        }
-        // A caption gets its name while it is made.
-        taken.extend(self.t.blocks.iter().filter_map(|b| b.attributes.id.clone()));
-        // Names in written HTML count too.
-        for b in &self.t.blocks {
-            for n in b.inlines.iter().filter(|n| n.kind == Kind::Html) {
-                taken.extend(safe::names(&n.text));
-            }
-        }
-        let mut lost = vec![];
-        for n in self.t.blocks.iter().flat_map(|b| &b.inlines) {
-            match &n.kind {
-                Kind::Link { to, form, .. } => {
-                    let Some(a) = to.strip_prefix('#').filter(|a| !a.is_empty()) else {
-                        continue;
-                    };
-                    let wiki = *form == MdLinkForm::Wiki && taken.contains(&slug(a));
-                    if !wiki && !taken.contains(a) && !taken.contains(&file_name(&format!("/{a}"))) {
-                        lost.push((to.clone(), n.range));
+                        taken.insert(name.clone());
+                        name
                     }
+                };
+                match &mut b.kind {
+                    Block::Heading { anchor: old, .. } if *old != anchor => {
+                        *old = anchor;
+                        true
+                    }
+                    _ => false,
                 }
-                Kind::Reference { to } if !taken.contains(to) => lost.push((format!("@{to}"), n.range)),
-                _ => {}
             }
-        }
-        for (to, r) in lost {
-            self.say("link-target-missing", MdSeverity::Problem, to, r);
-        }
-        self.t.diagnostics.sort_by_key(|d| d.range.start);
-    }
-    fn caption(&mut self, i: usize) {
-        let src = self.src;
-        let b = &mut self.t.blocks[i];
-        let mut last = match b.inlines.last() {
-            Some(n) if n.parent.is_none() => vec![Node {
-                kind: n.kind.clone(),
-                range: n.range,
-                text: n.text.clone(),
-                kids: vec![],
-            }],
-            _ => vec![],
+            Block::Figure { .. } if named => put(&mut b.kind, count(&mut figures)),
+            Block::Caption { .. } if named => put(&mut b.kind, count(&mut tables)),
+            Block::Maths { anchor: Some(a), .. } => {
+                taken.insert(a.clone());
+                put(&mut b.kind, count(&mut formulas))
+            }
+            Block::Footnote { label, .. } => {
+                let n = notes.get(&label.to_lowercase()).map_or(0, |n| n.0);
+                put(&mut b.kind, Some(n))
+            }
+            _ => false,
         };
-        if let Some(a) = inline::trailing(&mut last, src) {
-            b.attributes = a;
-            match last.pop() {
-                Some(n) => {
-                    if let Some(l) = b.inlines.last_mut() {
-                        (l.text, l.range) = (n.text, n.range);
-                    }
-                }
-                None => {
-                    b.inlines.pop();
-                    let len = b.inlines.len() as u32;
-                    b.inlines.iter_mut().for_each(|n| n.next = n.next.min(len));
+        if new && !fresh.contains(&i) && changed.last() != Some(&b.id) {
+            changed.push(b.id);
+        }
+    }
+    // Names in written HTML count too.
+    for n in t.blocks.iter().flat_map(|b| &b.inlines) {
+        if n.kind == Kind::Html {
+            taken.extend(safe::names(&n.text));
+        }
+    }
+    let mut lost = vec![];
+    for n in t.blocks.iter().flat_map(|b| &b.inlines) {
+        match &n.kind {
+            Kind::Link { to, form, .. } => {
+                let Some(a) = to.strip_prefix('#').filter(|a| !a.is_empty()) else {
+                    continue;
+                };
+                let wiki = *form == MdLinkForm::Wiki && taken.contains(&slug(a));
+                if !wiki && !taken.contains(a) && !taken.contains(&file_name(&format!("/{a}"))) {
+                    lost.push((to.clone(), n.range));
                 }
             }
+            Kind::Reference { to } if !taken.contains(to) => lost.push((format!("@{to}"), n.range)),
+            _ => {}
         }
-        if let Some(n) = b.inlines.first_mut() {
-            let rest = n.text["Table:".len()..].trim_start().to_owned();
-            n.range.start = n.range.end - rest.len() as u32;
-            n.text = rest;
-        }
-        b.kind = Block::Caption { number: None };
     }
+    for (to, r) in lost {
+        say(t, lines(), "link-target-missing", MdSeverity::Problem, to, r);
+    }
+    t.diagnostics.sort_by_key(|d| d.range.start);
+    changed
+}
+/// Gives a block its number. Returns whether it had another one.
+fn put(kind: &mut Block, n: Option<u32>) -> bool {
+    match kind {
+        Block::Figure { number } | Block::Caption { number } | Block::Maths { number, .. } if *number != n => {
+            *number = n;
+            true
+        }
+        Block::Footnote { number, .. } if Some(*number) != n => {
+            *number = n.unwrap_or(0);
+            true
+        }
+        _ => false,
+    }
+}
+/// Whether a paragraph is `Table: words` right before or after a table.
+fn beside_table(t: &MdTree, i: usize) -> bool {
+    let b = &t.blocks[i];
+    let first = b.inlines.first();
+    if b.kind != Block::Paragraph || !first.is_some_and(|n| n.kind == Kind::Text && n.text.starts_with("Table:")) {
+        return false;
+    }
+    let table = |j: &usize| matches!(t.blocks[*j].kind, Block::Table { .. });
+    let after = Some(b.next as usize).filter(|n| t.blocks.get(*n).is_some_and(|n| n.parent == b.parent));
+    // Blocks before it that hold others are passed as a whole on the way back.
+    let before = (0..i)
+        .rev()
+        .find(|j| t.blocks[*j].parent == b.parent || Some(*j as u32) == b.parent);
+    let before = before.filter(|j| Some(*j as u32) != b.parent);
+    after.as_ref().is_some_and(table) || before.as_ref().is_some_and(table)
+}
+fn caption(t: &mut MdTree, src: &str, i: usize) {
+    let b = &mut t.blocks[i];
+    let mut last = match b.inlines.last() {
+        Some(n) if n.parent.is_none() => vec![Node {
+            kind: n.kind.clone(),
+            range: n.range,
+            text: n.text.clone(),
+            kids: vec![],
+        }],
+        _ => vec![],
+    };
+    if let Some(a) = inline::trailing(&mut last, src) {
+        b.attributes = a;
+        match last.pop() {
+            Some(n) => {
+                if let Some(l) = b.inlines.last_mut() {
+                    (l.text, l.range) = (n.text, n.range);
+                }
+            }
+            None => {
+                b.inlines.pop();
+                let len = b.inlines.len() as u32;
+                b.inlines.iter_mut().for_each(|n| n.next = n.next.min(len));
+            }
+        }
+    }
+    if let Some(n) = b.inlines.first_mut() {
+        let rest = n.text["Table:".len()..].trim_start().to_owned();
+        n.range.start = n.range.end - rest.len() as u32;
+        n.text = rest;
+    }
+    b.kind = Block::Caption { number: None };
 }
 /// All words of a line as they are read.
 pub fn words(inlines: &[MdInline]) -> String {
@@ -933,18 +974,7 @@ fn options(x: &MdExtensions) -> Options {
 }
 
 pub(super) fn tree(src: &str, x: &MdExtensions) -> MdTree {
-    let mut b = Build {
-        src,
-        x,
-        lines: Offsets::new(src),
-        t: MdTree::default(),
-        open: vec![],
-        implied: false,
-        marks: vec![],
-        line: vec![],
-        notes: HashMap::new(),
-        column: 0,
-    };
+    let mut b = Build::new(src, x);
     let mut base = 0;
     if let Some((format, end, body)) = x.front_matter.then(|| front::find(src)).flatten() {
         let i = b.begin(Block::FrontMatter { format }, MdRange::new(0, end));
@@ -963,65 +993,80 @@ pub(super) fn tree(src: &str, x: &MdExtensions) -> MdTree {
         }
         base = end;
     }
-    // The parser would take a line of three colons for a definition, and lose the first of them.
-    let hidden = hide_containers(&src[base..]);
-    let rest = hidden.as_deref().unwrap_or(&src[base..]);
-    let mut broken: Vec<(String, MdRange)> = vec![];
-    let mut note = |l: BrokenLink| {
-        if !matches!(l.link_type, LinkType::Shortcut | LinkType::ShortcutUnknown) && !l.reference.starts_with('^') {
-            broken.push((
-                l.reference.to_string(),
-                MdRange::new(base + l.span.start, base + l.span.end),
-            ));
-        }
-        None
-    };
-    let p = Parser::new_with_broken_link_callback(rest, options(x), Some(&mut note));
-    let mut definitions: Vec<MdDefinition> = p
-        .reference_definitions()
-        .iter()
-        .map(|(label, d)| MdDefinition {
-            label: label.to_owned(),
-            to: d.dest.to_string(),
-            title: d.title.as_deref().unwrap_or("").to_owned(),
-            range: MdRange::new(base + d.span.start, base + d.span.end),
-        })
-        .collect();
-    definitions.sort_by_key(|d| d.range.start);
-    for (e, r) in p.into_offset_iter() {
-        let own = |t: CowStr<'_>| -> CowStr<'static> {
-            match src.get(base + r.start..base + r.end) {
-                Some(s) if t.contains(HIDDEN) && s.len() == t.len() => s.to_owned().into(),
-                _ => t.replace(HIDDEN, ":").into(),
-            }
-        };
-        let e = match e {
-            Event::Text(t) if hidden.is_some() => Event::Text(own(t)),
-            Event::Code(t) if hidden.is_some() => Event::Code(own(t)),
-            Event::Html(t) if hidden.is_some() => Event::Html(own(t)),
-            Event::InlineHtml(t) if hidden.is_some() => Event::InlineHtml(own(t)),
-            Event::InlineMath(t) if hidden.is_some() => Event::InlineMath(own(t)),
-            Event::DisplayMath(t) if hidden.is_some() => Event::DisplayMath(own(t)),
-            e => e,
-        };
-        b.event(e, MdRange::new(base + r.start, base + r.end));
-    }
-    b.close_implied();
-    while !b.open.is_empty() {
-        b.end();
-    }
-    b.t.definitions = definitions;
-    broken.sort_by_key(|l| l.1.start);
-    broken.dedup();
-    for (l, r) in broken {
-        b.say("reference-missing", MdSeverity::Problem, l, r);
-    }
-    b.settle();
+    b.read(base);
+    let mut t = b.t;
+    let all = 0..t.blocks.len();
+    settle(&mut t, src, all);
+    t
+}
+/// Part of a document that starts and ends between blocks, without what needs the rest of it.
+pub(super) fn piece(src: &str, x: &MdExtensions) -> MdTree {
+    let mut b = Build::new(src, x);
+    b.read(0);
     b.t
+}
+impl Build<'_> {
+    fn read(&mut self, base: usize) {
+        let src = self.src;
+        let b = self;
+        // The parser would take a line of three colons for a definition, and lose the first of them.
+        let hidden = hide_containers(&src[base..]);
+        let rest = hidden.as_deref().unwrap_or(&src[base..]);
+        let mut broken: Vec<(String, MdRange)> = vec![];
+        let mut note = |l: BrokenLink| {
+            if !matches!(l.link_type, LinkType::Shortcut | LinkType::ShortcutUnknown) && !l.reference.starts_with('^') {
+                broken.push((
+                    l.reference.to_string(),
+                    MdRange::new(base + l.span.start, base + l.span.end),
+                ));
+            }
+            None
+        };
+        let p = Parser::new_with_broken_link_callback(rest, options(b.x), Some(&mut note));
+        let mut definitions: Vec<MdDefinition> = p
+            .reference_definitions()
+            .iter()
+            .map(|(label, d)| MdDefinition {
+                label: label.to_owned(),
+                to: d.dest.to_string(),
+                title: d.title.as_deref().unwrap_or("").to_owned(),
+                range: MdRange::new(base + d.span.start, base + d.span.end),
+            })
+            .collect();
+        definitions.sort_by_key(|d| d.range.start);
+        for (e, r) in p.into_offset_iter() {
+            let own = |t: CowStr<'_>| -> CowStr<'static> {
+                match src.get(base + r.start..base + r.end) {
+                    Some(s) if t.contains(HIDDEN) && s.len() == t.len() => s.to_owned().into(),
+                    _ => t.replace(HIDDEN, ":").into(),
+                }
+            };
+            let e = match e {
+                Event::Text(t) if hidden.is_some() => Event::Text(own(t)),
+                Event::Code(t) if hidden.is_some() => Event::Code(own(t)),
+                Event::Html(t) if hidden.is_some() => Event::Html(own(t)),
+                Event::InlineHtml(t) if hidden.is_some() => Event::InlineHtml(own(t)),
+                Event::InlineMath(t) if hidden.is_some() => Event::InlineMath(own(t)),
+                Event::DisplayMath(t) if hidden.is_some() => Event::DisplayMath(own(t)),
+                e => e,
+            };
+            b.event(e, MdRange::new(base + r.start, base + r.end));
+        }
+        b.close_implied();
+        while !b.open.is_empty() {
+            b.end();
+        }
+        b.t.definitions = definitions;
+        broken.sort_by_key(|l| l.1.start);
+        broken.dedup();
+        for (l, r) in broken {
+            b.say("reference-missing", MdSeverity::Problem, l, r);
+        }
+    }
 }
 
 /// Stands for a colon while the parser reads. It takes as much room, so every place stays right.
-const HIDDEN: char = '\u{1}';
+pub(super) const HIDDEN: char = '\u{1}';
 fn hide_containers(src: &str) -> Option<String> {
     let marks = |l: &str| l.trim_start_matches([' ', '\t', '>']).starts_with(":::");
     if src.contains(HIDDEN) || !src.lines().any(marks) {

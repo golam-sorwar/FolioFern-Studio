@@ -198,23 +198,8 @@ impl Writer<'_> {
             if let Block::Footnote { label, .. } = &b.kind {
                 self.defined.entry(label.to_lowercase()).or_insert(i);
             }
-            let name = match &b.kind {
-                Block::Figure { number: Some(n) } => format!("Figure {n}"),
-                Block::Caption { number: Some(n) } => format!("Table {n}"),
-                Block::Maths {
-                    number: Some(n),
-                    anchor: Some(a),
-                } => {
-                    self.targets.insert(a.clone(), format!("({n})"));
-                    continue;
-                }
-                Block::Heading { .. } => format!("“{}”", parse::words(&b.inlines)),
-                _ => continue,
-            };
-            if let Some(id) = &b.attributes.id {
-                self.targets.insert(id.clone(), name);
-            }
         }
+        self.targets = self.doc.names();
         for d in &t.diagnostics {
             let code = match d.code.as_str() {
                 "reference-missing" | "note-missing" | "link-target-missing" => "md-not-found",
