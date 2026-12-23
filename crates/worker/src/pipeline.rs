@@ -464,12 +464,22 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
             }
             let (pdf, warnings) = match op {
                 Operation::MarkupToPdf {
+                    width,
+                    height,
+                    margin,
+                    files,
+                    markdown,
+                } if kind == "md" => {
+                    let paper = [*width as f64, *height as f64, *margin as f64];
+                    markup::markdown_to_pdf(&b, paper, markdown, &mut beside(c, files)?)?
+                }
+                Operation::MarkupToPdf {
                     width, height, margin, ..
-                } if matches!(kind, "md" | "txt" | "csv" | "css") => {
+                } if matches!(kind, "txt" | "csv" | "css") => {
                     let s = String::from_utf8_lossy(&b);
                     markup::to_pdf(
                         s.trim_start_matches('\u{FEFF}'),
-                        kind == "md",
+                        false,
                         *width as f64,
                         *height as f64,
                         *margin as f64,
@@ -480,22 +490,22 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                     height,
                     margin,
                     files,
+                    ..
                 } if kind == "html" => {
-                    let mut beside = markup::Beside::default();
-                    for i in files {
-                        let f = c.input(*i)?;
-                        beside.files.push((f.name.clone(), read(f)?));
-                    }
                     let paper = [*width as f64, *height as f64, *margin as f64];
-                    markup::html_to_pdf(&b, Some(paper), beside)?
+                    markup::html_to_pdf(&b, Some(paper), beside(c, files)?)?
                 }
                 Operation::OfficeToPdf { .. } if kind == "html" => markup::html_to_pdf(&b, None, Default::default())?,
                 Operation::OfficeToPdf { office } if !matches!(kind, "md" | "txt" | "css") => {
                     office::to_pdf(&b, kind, office)?
                 }
                 Operation::MarkupToPdf { .. } => office::to_pdf(&b, kind, &Default::default())?,
+                Operation::OfficeToPdf { .. } if kind == "md" => {
+                    let paper = [595.28, 841.89, 56.0];
+                    markup::markdown_to_pdf(&b, paper, &Default::default(), &mut Default::default())?
+                }
                 Operation::OfficeToPdf { .. } => {
-                    markup::to_pdf(&String::from_utf8_lossy(&b), kind == "md", 595.28, 841.89, 56.0)?
+                    markup::to_pdf(&String::from_utf8_lossy(&b), false, 595.28, 841.89, 56.0)?
                 }
                 _ => return Err(FfError::invalid("convert this file to PDF first")),
             };
@@ -508,6 +518,15 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
     }
 }
 
+/// Files a person chose to go with a page or a document.
+fn beside(c: &Context, files: &[usize]) -> Result<markup::Beside> {
+    let mut all = markup::Beside::default();
+    for i in files {
+        let f = c.input(*i)?;
+        all.files.push((f.name.clone(), read(f)?));
+    }
+    Ok(all)
+}
 /// How pictures become pages.
 #[derive(Default)]
 struct Paper {

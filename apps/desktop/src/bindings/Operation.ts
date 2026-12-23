@@ -18,6 +18,7 @@ import type { FieldValue } from "./FieldValue";
 import type { Filter } from "./Filter";
 import type { FormDataFormat } from "./FormDataFormat";
 import type { ImageFormat } from "./ImageFormat";
+import type { MarkdownOptions } from "./MarkdownOptions";
 import type { MaskEdge } from "./MaskEdge";
 import type { MaskStroke } from "./MaskStroke";
 import type { MetadataPolicy } from "./MetadataPolicy";
@@ -261,4 +262,8 @@ background?: boolean, } | { "op": "office-to-pdf", office?: OfficeOptions, } | {
 /**
  * Chosen files that a saved web page may use. Nothing else is loaded.
  */
-files?: Array<number>, };
+files?: Array<number>, 
+/**
+ * For Markdown files alone.
+ */
+markdown?: MarkdownOptions, };

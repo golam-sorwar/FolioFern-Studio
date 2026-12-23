@@ -1,0 +1,147 @@
+//! Markdown files as PDFs. With QH_KEEP set, the files are left in that folder to be looked at.
+use ff_convert::{markup, office::sniff};
+use ff_core::{MarkdownOptions, Warning};
+use ff_pdf::{Doc, Pdfium};
+
+const A4: [f64; 3] = [595.28, 841.89, 56.0];
+
+fn picture(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        let mark = (x as i32 - y as i32).abs() < 6 || (x + y) as i32 - w as i32 == 0;
+        image::Rgb(if mark { [200, 40, 40] } else { [225, 235, 250] })
+    });
+    let mut c = std::io::Cursor::new(vec![]);
+    img.write_to(&mut c, image::ImageFormat::Png).unwrap();
+    c.into_inner()
+}
+fn make(name: &str, src: &[u8], options: &MarkdownOptions) -> (Vec<u8>, String, Vec<Warning>) {
+    make_with(name, src, options, vec![("my mark.png".into(), picture(180, 90))])
+}
+fn make_with(
+    name: &str,
+    src: &[u8],
+    options: &MarkdownOptions,
+    files: Vec<(String, Vec<u8>)>,
+) -> (Vec<u8>, String, Vec<Warning>) {
+    let mut beside = markup::Beside::default();
+    beside.files.extend(files);
+    let (b, w) = markup::markdown_to_pdf(src, A4, options, &mut beside).unwrap();
+    if let Some(d) = std::env::var_os("QH_KEEP") {
+        std::fs::write(std::path::Path::new(&d).join(format!("{name}.pdf")), &b).unwrap();
+    }
+    let v = Pdfium::get().unwrap().open(b.clone(), None).unwrap();
+    let t = (0..v.pages).map(|p| v.text(p).unwrap().plain() + "\n").collect();
+    (b, t, w)
+}
+fn said<'a>(w: &'a [Warning], code: &str) -> Option<&'a str> {
+    w.iter().find(|w| w.code == code).map(|w| w.detail.as_str())
+}
+
+#[test]
+fn a_mixed_document_becomes_pages_with_its_picture_and_marked_source() {
+    let src = "# Plan für Übersicht\n\nWords with *slant*, **weight**, ~~old~~, `code` and [a link](https://a.example).\n\n- one\n    1. deep **bold**\n    2. next\n- [x] done\n- three\n\n  second paragraph\n\n| Name | Sum |\n|:--|--:|\n| a \\| b | `x` |\n| বাংলা | 漢字 |\n\n![A mark](img/my%20mark.png \"The mark\")\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n> A quote\n\n```rust\nfn main() {}\n```\n\n![Far](https://a.example/far.png)\n";
+    let (b, t, w) = make("mixed", src.as_bytes(), &MarkdownOptions::default());
+    for x in [
+        "Plan für Übersicht",
+        "1. deep bold",
+        "2. next",
+        "[x] done",
+        "second paragraph",
+        "a | b",
+        "The mark",
+        "A --> B",
+        "shown as its source",
+        "A quote",
+        "fn main() {}",
+        "[Far]",
+    ] {
+        assert!(t.contains(x), "{x} is missing in {t}");
+    }
+    assert!(!t.contains("```") && !t.contains("**") && !t.contains(":--"));
+    assert!(said(&w, "md-drawings-as-source").unwrap().contains("line 20"), "{w:?}");
+    assert!(said(&w, "files-not-chosen").unwrap().contains("far.png"));
+    let d = Doc::open(&b, None).unwrap();
+    assert_eq!(d.page_ids().len(), 1);
+    // The title is known to readers, and the link leads somewhere.
+    let leads = |o: &lopdf::Object| {
+        let to = o.as_dict().ok()?.get(b"A").ok()?.as_dict().ok()?.get(b"URI").ok()?;
+        to.as_str().ok().map(|s| s == b"https://a.example")
+    };
+    assert!(d.d.objects.values().any(|o| leads(o) == Some(true)));
+}
+
+#[test]
+fn a_page_is_the_same_with_every_line_end_and_mark() {
+    let src = "# One\n\n- a\n- b\n\n    code\n\ntext  \nbreak\n";
+    let one = make("ends", src.as_bytes(), &MarkdownOptions::default()).1;
+    let crlf = src.replace('\n', "\r\n");
+    let mut wide = vec![0xFF, 0xFE];
+    wide.extend(crlf.encode_utf16().flat_map(u16::to_le_bytes));
+    for (i, b) in [crlf.clone().into_bytes(), format!("\u{FEFF}{src}").into_bytes(), wide]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(make("ends-2", b, &MarkdownOptions::default()).1, one, "{i}");
+    }
+    let (_, t, w) = make("western", b"caf\xE9 \x80 5", &MarkdownOptions::default());
+    assert!(t.contains("café € 5") && said(&w, "md-encoding-guessed").is_some());
+}
+
+#[test]
+fn contents_numbers_notes_and_names_reach_the_pages() {
+    let mut src = String::from("---\ntitle: The report\nauthor: Ada Example\n---\n\n# Report\n\n[TOC]\n\n");
+    for i in 1..5 {
+        src += &format!(
+            "## Part {i}\n\nSee note[^{i}] and [part 2](#part-2) and @fig:mark.\n\n{}\n\n",
+            "Many words fill this page. ".repeat(110)
+        );
+    }
+    src += "![Words](my%20mark.png){#fig:mark width=50%}\n\nTable: Sums {#tbl:s}\n\n| a |\n|---|\n| 1 |\n\nTerm\n: Meaning\n\n> [!warning] Take care\n> Body\n\nH~2~O and x^2^ and ==seen==.\n\n[^1]: First note\n[^2]: Second\n[^3]: Third\n[^4]: Fourth\n";
+    let (b, t, w) = make("report", src.as_bytes(), &MarkdownOptions::default());
+    for x in [
+        "Part 4",
+        "First note",
+        "Figure 1: Words",
+        "and Figure 1.",
+        "Table 1: Sums",
+        "Meaning",
+        "Take care",
+        "H2O",
+    ] {
+        assert!(t.contains(x), "{x} is missing in {t}");
+    }
+    assert!(!t.contains("[^") && !t.contains("[TOC]") && !t.contains("@fig"));
+    let d = Doc::open(&b, None).unwrap();
+    assert!(d.page_ids().len() >= 3);
+    let info = ff_pdf::inspect::info(&d).unwrap();
+    assert_eq!(
+        (info.title.as_deref(), info.author.as_deref()),
+        (Some("The report"), Some("Ada Example"))
+    );
+    assert!(format!("{:?}", info.outline).contains("Part 4"), "{:?}", info.outline);
+    assert!(w.iter().all(|w| w.code == "letters-missing"), "{w:?}");
+}
+
+#[test]
+fn a_long_table_repeats_its_heading_and_keeps_every_cell() {
+    let mut src = String::from("| No | Name | Address |\n|--:|:--|---|\n");
+    for i in 0..200 {
+        src += &format!("| {i} | row-{i} | https://a.example/a/very/long/address/that/goes/on/{i} |\n");
+    }
+    let (b, t, _) = make("table", src.as_bytes(), &MarkdownOptions::default());
+    let pages = Doc::open(&b, None).unwrap().page_ids().len();
+    assert_eq!(t.matches("Address").count(), pages);
+    for i in 0..200 {
+        assert!(t.contains(&format!("row-{i}")), "{i}");
+    }
+}
+
+#[test]
+fn files_with_a_markdown_name_are_known_in_every_case_and_encoding() {
+    for n in ["a.md", "A.MD", "a.Markdown", "README.MDOWN"] {
+        assert_eq!(sniff(b"# x", n), Some("md"), "{n}");
+        assert_eq!(sniff(b"caf\xE9", n), Some("md"), "{n}");
+        assert_eq!(sniff(b"\xFF\xFE#\0", n), Some("md"), "{n}");
+        assert_eq!(sniff(b"a\0b\x01", n), None, "{n}");
+    }
+}

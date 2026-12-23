@@ -185,6 +185,7 @@ const notes: Record<string, string> = {
   'no-tables': 'No tables were found, so each line became a row',
   'look-kept': 'Every line stands on its own, so text doesn’t move to the next line as you type',
   'slide-sizes': 'Pages of other sizes were fitted onto the same slide',
+  'md-encoding-guessed': 'The file isn’t in UTF-8. It was read as Western text, so compare letters with accents',
   'macros-ignored': 'Macros were not run',
   'active-content-removed': 'Scripts and linked files were not loaded',
   'uneven-inputs': 'The files have different page counts',
@@ -214,6 +215,13 @@ const detailed: Record<string, string> = {
   'rows-without-name': 'Named by number because the value is empty in rows',
   'rows-repeated': 'These rows repeat an earlier one',
   'rows-incomplete': 'A required answer is missing in rows',
+  'md-not-found': 'A link, reference or note leads nowhere',
+  'md-cells-left-out': 'A table row has more cells than its heading, so the rest was left out',
+  'md-kept-as-source': 'Shown as it was written',
+  'md-too-deep': 'Nested too deeply, so shown as it was written',
+  'md-drawing-failed': 'A drawing has a mistake, so its source is shown',
+  'md-drawings-as-source': 'Drawings are not drawn yet, so their source is shown',
+  'md-formulas-as-source': 'Formulas shown as their source',
 };
 export function note(w: Warning): string {
   if (w.code === 'look-flattened') return `Shown as a picture that can’t be edited: ${w.detail}`;
@@ -229,7 +237,7 @@ export function note(w: Warning): string {
   if (w.code === 'office-left-out') return `Not carried over or shown differently: ${w.detail}`;
   if (w.code === 'letters-missing') return `No font on this computer has these characters: ${w.detail}`;
   if (w.code === 'slides-hidden') return `${plural(Number(w.detail), 'hidden slide')} left out`;
-  if (w.code === 'files-not-chosen') return `The page asks for files you didn’t choose: ${w.detail}`;
+  if (w.code === 'files-not-chosen') return `It asks for files you didn’t choose: ${w.detail}`;
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
   if (w.code === 'replace-skipped')
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;

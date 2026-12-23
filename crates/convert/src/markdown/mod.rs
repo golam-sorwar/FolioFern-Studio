@@ -4,11 +4,13 @@
 //!   in the source (`parse`, types in `ff_core::markdown`). `snapshot` gives the tree to the page in the
 //!   units of its strings.
 //! * `registry` is where owners of diagrams, charts, maps and formulas add what draws a fence.
+//! * `print` lays a document out as a PDF with the engine of web pages and Office files.
 //!
 //! The tree never replaces the source: whatever is not understood stays in the text and is reported.
 mod front;
 mod inline;
 pub mod parse;
+pub mod print;
 pub mod registry;
 mod safe;
 pub mod source;

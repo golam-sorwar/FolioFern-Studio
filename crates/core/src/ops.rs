@@ -1476,6 +1476,10 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         files: Vec<usize>,
+        /// For Markdown files alone.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        markdown: crate::MarkdownOptions,
     },
 }
 
