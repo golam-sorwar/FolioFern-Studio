@@ -12,7 +12,7 @@ const numbers = ref(false),
   address = computed(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(props.drawing.svg)}`),
   size = computed(() => ({ width: `${(props.drawing.w * props.zoom * 4) / 3}px` })),
   part = (v: number, of: number) => `${(v / of) * 100}%`;
-const place = (n: MdDrawingNote) => `Line ${n.line + 1}, column ${n.column + 1}`;
+const place = (n: MdDrawingNote) => `Line ${n.line + 1} of the source, column ${n.column + 1}`;
 </script>
 <template>
   <figure class="drawing">
@@ -69,22 +69,30 @@ const place = (n: MdDrawingNote) => `Line ${n.line + 1}, column ${n.column + 1}`
   position: relative;
   max-width: 100%;
 }
-.sheet img {
+.sheet > img {
   display: block;
   width: 100%;
   background: #fff;
 }
-.sheet span {
+.sheet > span {
   position: absolute;
 }
-.stale img {
+.stale > img {
   opacity: 0.45;
 }
 .fault {
   display: flex;
   gap: 8px;
   align-items: flex-start;
+  height: auto;
+  margin-block: 4px;
   text-align: start;
+  white-space: normal;
+  color: var(--danger);
+}
+.fault svg {
+  flex: none;
+  margin-top: 0.25em;
 }
 .old,
 .notes {

@@ -3,6 +3,7 @@
  * the engine and is still copied element by element, so nothing else can reach the page.
  */
 import type { MdAsset } from '@/bindings/MdAsset';
+import type { MdBlock } from '@/bindings/MdBlock';
 import type { MdInline } from '@/bindings/MdInline';
 import type { MdPiece } from '@/bindings/MdPiece';
 
@@ -10,9 +11,23 @@ export interface Shows {
   /** Puts a picture, or a word about why there is none, into a box. */
   picture: (box: HTMLElement, asset: MdAsset, alt: string) => void;
   formula: (box: HTMLElement, tex: string, display: boolean) => void;
+  /** Puts a drawing before its source, which stays hidden while there is something to see. */
+  drawing: (box: HTMLElement, fence: Fenced) => void;
   /** Fills in a list of contents. */
   contents: (box: HTMLElement) => void;
   note: (label: string) => string;
+}
+/** A fence that may become a drawing. */
+export interface Fenced {
+  part: MdPiece['part'];
+  /** Where the part begins, which moves when something is written before it. */
+  at: number;
+  /** How many fences stand before it in the same part. */
+  nth: number;
+  block: MdBlock;
+  language: string;
+  info: string;
+  source: string;
 }
 /** Where words and elements stand in the source, counted from the start of their part. */
 export const places = new WeakMap<Node, [number, number]>();
@@ -322,13 +337,31 @@ class Builder {
       }
       case 'code':
       case 'extension': {
+        const text = b.inlines.map((n) => n.text).join('');
+        if (k.type === 'extension' && k.family === 'maths') {
+          const own = el('div', 'formula display');
+          this.s.formula(own, text, true);
+          return own;
+        }
         const box = el('figure', k.type === 'extension' ? 'code source' : 'code'),
           name = k.type === 'code' ? (k.title ?? k.language) : k.language;
         if (name) box.append(el('figcaption', '', k.type === 'extension' ? `${name}, shown as its source` : name));
         const pre = el('pre', k.type === 'code' && k.numbered ? 'numbered' : '', this.code(i));
         pre.tabIndex = 0;
         box.append(pre);
-        return box;
+        if (k.type === 'code') return box;
+        const own = el('div', 'drawn', box),
+          nth = this.p.blocks.slice(0, i).filter((x) => x.kind.type === 'extension').length;
+        this.s.drawing(own, {
+          part: this.p.part,
+          at: this.p.part[3],
+          nth,
+          block: b,
+          language: k.language,
+          info: k.info,
+          source: text,
+        });
+        return own;
       }
       case 'maths': {
         const box = el('div', 'formula display');

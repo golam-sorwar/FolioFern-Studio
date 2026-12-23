@@ -1881,7 +1881,10 @@ const flows = {
     await live.getByRole('heading', { name: 'Report' }).waitFor();
     await live.locator('.formula canvas').first().waitFor();
     await live.locator('td', { hasText: 'Milk | cream' }).waitFor();
+    // Only what is near is drawn, so the preview goes there and back.
+    await live.evaluate((e) => (e.scrollTop = 900));
     assert.equal(await live.locator('b').textContent(), 'Written');
+    await live.evaluate((e) => (e.scrollTop = 0));
     await shot('md-split');
     // Untouched, it is written back as it was.
     await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
@@ -2234,6 +2237,149 @@ const flows = {
       async () => (await text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length)) === 9,
       'at the second one',
     );
+  },
+
+  /** Fences become drawings beside their source, mistakes lead to their line, and the PDF holds the same drawings. */
+  async drawings({ page, answer, home, view, shot, told }) {
+    const file = join(home, 'plans', 'plan.md'),
+      out = join(home, 'made');
+    mkdirSync(join(home, 'plans', 'data'), { recursive: true });
+    mkdirSync(out);
+    writeFileSync(join(home, 'plans', 'data', 'sales.csv'), 'month,sum\nMay,3\nJune,5\n');
+    writeFileSync(join(home, 'plans', 'other.csv'), 'month,sum\nMay,3\nAugust,9\n');
+    const chart = (name) =>
+      `{"data":{"url":"${name}"},"mark":"bar","encoding":{"x":{"field":"month","type":"nominal"},"y":{"field":"sum","type":"quantitative"}}}`;
+    writeFileSync(
+      file,
+      `# Plan\n\n> \`\`\`mermaid {caption="The way of a letter"}\n> flowchart LR\n>   A[Letter] --> B[Desk]\n> \`\`\`\n\n\`\`\`vega-lite\n${chart('data/sales.csv')}\n\`\`\`\n\n\`\`\`d2\na -> b\n\`\`\`\n\nThe end.\n`,
+    );
+    await page.getByRole('button', { name: 'Markdown Studio' }).click();
+    await answer(file);
+    await view().getByRole('button', { name: 'Open…' }).click();
+    const text = view().getByRole('textbox', { name: 'Markdown source' }),
+      live = view().getByRole('document'),
+      value = () => text.inputValue(),
+      letter = live.locator('.drawn').first(),
+      bars = live.locator('.drawn').nth(1),
+      d2 = live.locator('.drawn').nth(2),
+      loaded = (d) => d.locator('.sheet img').evaluate((i) => i.decode().then(() => i.naturalWidth > 50));
+    await letter.locator('.sheet img').waitFor();
+    assert.ok(await loaded(letter), 'the drawing can be seen');
+    await letter.getByText('The way of a letter').waitFor();
+    assert.equal(await letter.locator('pre').isVisible(), false, 'the source stands on the other side alone');
+    await d2.getByText('d2, shown as its source').waitFor();
+
+    // Files are read only after their folder was allowed.
+    await bars.getByText(/sales\.csv is used after you allow its folder/).waitFor();
+    assert.equal(await bars.locator('.sheet').count(), 0);
+    await answer(join(home, 'plans'));
+    await bars.getByRole('button', { name: 'Allow…' }).click();
+    await bars.locator('.sheet img').waitFor();
+    await bars.getByRole('button', { name: 'Show the numbers' }).click();
+    await bars.getByRole('cell', { name: 'June' }).waitFor();
+    await shot('md-drawings');
+
+    // A mistake keeps the last drawing, marked as old, and leads to its line.
+    await text.evaluate((f) => {
+      f.focus();
+      const at = f.value.indexOf(' --> B[Desk]') + 12;
+      f.setSelectionRange(at, at);
+    });
+    await page.keyboard.type(' -->');
+    await letter.getByText(/last drawing without a mistake/).waitFor();
+    await letter.locator('.sheet.stale img').waitFor();
+    assert.equal(await letter.getByRole('button', { name: /^Save this drawing/ }).count(), 0, 'an old one isn’t saved');
+    await shot('md-drawing-wrong');
+    await page.keyboard.press('Control+Home');
+    await letter.getByRole('alert').click();
+    const line = () => text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length);
+    await until(async () => (await line()) === 5, 'the mistake leads to its line');
+
+    // Before the PDF is saved, a person decides about it.
+    const mode = (name) => view().getByRole('radio', { name, exact: true }).click();
+    await mode('Print preview');
+    const pdf = view().getByRole('button', { name: 'Save as PDF…' }),
+      ask = page.getByRole('dialog', { name: 'A drawing has a mistake' });
+    await until(() => pdf.isEnabled(), 'the pages are laid out', 60000);
+    await pdf.click();
+    await ask.waitFor();
+    await shot('md-drawing-ask');
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await ask.waitFor({ state: 'hidden' });
+    await pdf.click();
+    const kept = join(out, 'kept.pdf');
+    await answer(kept);
+    await ask.getByRole('button', { name: 'Save with the source' }).click();
+    await until(() => existsSync(kept), 'the PDF with the source is saved');
+    assert.match(execFileSync('pdftotext', ['-layout', kept, '-']).toString(), /-->/);
+    await pdf.click();
+    await ask.getByRole('button', { name: 'Fix it' }).click();
+    await until(async () => (await line()) === 5, 'back at the line of the mistake');
+    await page.keyboard.press('Control+z');
+    await until(async () => !/Desk\] -->/.test(await value()), 'the mistake is gone');
+    await letter.locator('.sheet:not(.stale) img').waitFor();
+
+    // One drawing as a file, and its source.
+    for (const [kind, start] of [
+      ['SVG', '<svg'],
+      ['PNG', '\x89PNG'],
+      ['PDF', '%PDF'],
+    ]) {
+      const to = join(out, `letter.${kind.toLowerCase()}`);
+      await answer(to);
+      await letter.hover();
+      await letter.getByRole('button', { name: `Save this drawing as ${kind}…` }).click();
+      await until(() => existsSync(to), `${kind} is saved`);
+      assert.ok(readFileSync(to).toString('latin1').startsWith(start), kind);
+    }
+    await letter.hover();
+    await Promise.all([told('Source copied'), letter.getByRole('button', { name: 'Copy the source of this drawing' }).click()]);
+
+    // A file that is gone is chosen again.
+    renameSync(join(home, 'plans', 'data', 'sales.csv'), join(home, 'plans', 'data', 'away.csv'));
+    await text.evaluate((f) => {
+      f.focus();
+      const at = f.value.indexOf('"bar"') + 1;
+      f.setSelectionRange(at, at + 3);
+    });
+    await page.keyboard.type('line');
+    await bars.getByText(/data\/sales\.csv wasn’t found/).waitFor();
+    await answer(join(home, 'plans', 'other.csv'));
+    await bars.getByRole('button', { name: 'Choose a file…' }).click();
+    await until(async () => (await value()).includes('"url":"other.csv"'), 'the source names the other file');
+    await bars.locator('.sheet:not(.stale) img').waitFor();
+
+    // An example is looked at and put in, also with the keyboard alone.
+    await text.focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n/drawing…');
+    await page.keyboard.press('Enter');
+    const example = page.getByRole('dialog', { name: 'Insert a drawing' });
+    await example.locator('.sheet img').waitFor();
+    await example.getByRole('combobox', { name: /Example/ }).selectOption({ label: 'Gantt plan' });
+    await example.getByRole('img', { name: /Move to the new office/ }).waitFor();
+    await shot('md-drawing-examples');
+    await example.getByRole('button', { name: 'Insert', exact: true }).click();
+    await until(async () => /```mermaid\ngantt/.test(await value()), 'the example is in the document');
+
+    // The finished PDF holds the drawings as lines and words, and no source but the one that can't be drawn.
+    await mode('Print preview');
+    await page.waitForTimeout(1200);
+    await until(() => pdf.isEnabled(), 'the pages are laid out again', 60000);
+    const whole = join(out, 'plan.pdf');
+    await answer(whole);
+    await pdf.click();
+    await until(() => existsSync(whole), 'the PDF is saved');
+    const words = execFileSync('pdftotext', ['-layout', whole, '-']).toString();
+    for (const w of [/Letter/, /Desk/, /The way of a letter/, /August/, /d2/]) assert.match(words, w);
+    assert.doesNotMatch(words, /flowchart|vega-lite|encoding|gantt/i);
+    const pictures = execFileSync('pdfimages', ['-list', whole]).toString().trim().split('\n');
+    assert.equal(pictures.length, 2, 'drawings are lines and words, not pictures');
+    await shot('md-drawings-print');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await mode('Read');
+    await letter.locator('.sheet img').waitFor();
+    await shot('md-drawings-small');
   },
 
   /** A new document from a template, a folder of documents with links between them, pictures, sections and the look. */

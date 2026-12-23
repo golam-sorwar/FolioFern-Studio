@@ -1,3 +1,5 @@
+import type { MdBlock } from '@/bindings/MdBlock';
+import { mistakes, placeOf, renamed } from '@/lib/markdown/drawings';
 import { describe, expect, it } from 'vitest';
 import type { MdChange } from '@/bindings/MdChange';
 import { search } from '@/lib/markdown/find';
@@ -330,7 +332,13 @@ describe('find and replace', () => {
 
 describe('the preview', () => {
   const range = { start: 0, end: 0 };
-  const shows = { picture: () => undefined, formula: () => undefined, contents: () => undefined, note: (s: string) => s };
+  const shows = {
+    picture: () => undefined,
+    formula: () => undefined,
+    drawing: () => undefined,
+    contents: () => undefined,
+    note: (s: string) => s,
+  };
   it('takes over only known elements of written HTML, even when it was not cleaned before', () => {
     const box = document.createElement('div');
     box.append(
@@ -513,5 +521,36 @@ describe('values put into a table', () => {
   it('are refused where a cell would be lost', () => {
     const l = new Lines('| a |\n|---|\n| 1 | 2 |');
     expect(typeof table.fill(l, 2, [['x']])).toBe('string');
+  });
+});
+
+describe('drawings', () => {
+  const block = {
+    range: { start: 0, end: 60 },
+    content: { start: 10, end: 50 },
+    inlines: [
+      // Two lines behind the marks of a quote, each on its own.
+      { text: 'pie\n', range: { start: 12, end: 16 } },
+      { text: '"😀b" : x\n', range: { start: 18, end: 28 } },
+    ],
+  } as unknown as MdBlock;
+  it('finds a mistake behind the marks of a quote and after letters of two units', () => {
+    expect(placeOf(block, { line: 0, column: 1, message: '' })).toBe(13);
+    expect(placeOf(block, { line: 1, column: 2, message: '' })).toBe(21);
+    expect(placeOf(block, { line: 1, column: 99, message: '' })).toBe(27);
+    expect(placeOf(block, { line: 7, column: 0, message: '' })).toBe(50);
+  });
+  it('lists every mistake that would be printed as its source', () => {
+    const w = (code: string, detail: string) => ({ code, detail });
+    const all = [w('md-not-found', 'line 1: x'), w('md-drawing-failed', 'line 4: Pie chart: a; b is wrong; line 19: Map: no')];
+    expect(mistakes(all)).toEqual([
+      { line: 4, words: 'Line 4: Pie chart: a; b is wrong' },
+      { line: 19, words: 'Line 19: Map: no' },
+    ]);
+  });
+  it('changes the name of a file only where it stands as a whole', () => {
+    const source = '{"data":{"url":"a.csv"},"title":"from a.csv"}';
+    expect(renamed(source, 'a.csv', 'b "$&".csv')).toBe('{"data":{"url":"b \\"$&\\".csv"},"title":"from a.csv"}');
+    expect(renamed(source, 'c.csv', 'd.csv')).toBeNull();
   });
 });

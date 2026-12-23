@@ -34,7 +34,7 @@ it('shows a drawing as a picture with its description, hints and numbers', async
 it('says that an old drawing is out of date and where the mistake is', () => {
   const trouble = { line: 0, column: 9, message: '“]” is missing' },
     old = mount(DrawingView, { props: { drawing: { ...good, stale: true, trouble } } });
-  expect(old.get('[role=alert]').text()).toBe('Line 1, column 10: “]” is missing');
+  expect(old.get('[role=alert]').text()).toBe('Line 1 of the source, column 10: “]” is missing');
   expect(old.text()).toContain('out of date');
   const none = mount(DrawingView, { props: { drawing: { ...good, svg: '', table: [], notes: [], spots: [], trouble } } });
   expect(none.find('img').exists()).toBe(false);

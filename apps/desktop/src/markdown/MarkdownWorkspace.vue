@@ -2,6 +2,7 @@
 /** An open Markdown document: source, live preview and printed pages, with everything that can be done to it. */
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { MdCompared } from '@/bindings/MdCompared';
+import type { MdDrawingTemplate } from '@/bindings/MdDrawingTemplate';
 import type { MdHeading } from '@/bindings/MdHeading';
 import type { MarkdownView } from '@/bindings/MarkdownView';
 import AppIcon from '@/components/AppIcon.vue';
@@ -14,6 +15,8 @@ import type { Act } from '@/lib/markdown/acts';
 import { plural } from '@/lib/format';
 import type { Desk } from '@/lib/markdown/desk';
 import { hunks, type Hunk } from '@/lib/markdown/diff';
+import * as drawings from '@/lib/markdown/drawings';
+import type { Fenced } from '@/lib/markdown/preview';
 import * as sections from '@/lib/markdown/sections';
 import * as lists from '@/lib/markdown/lists';
 import * as links from '@/lib/markdown/links';
@@ -44,6 +47,7 @@ import {
 import { copyText } from '@/lib/clipboard';
 import BlockMenu from './BlockMenu.vue';
 import CheckList from './CheckList.vue';
+import DrawingDialog from './DrawingDialog.vue';
 import DiffList from './DiffList.vue';
 import FindBar from './FindBar.vue';
 import FolderList from './FolderList.vue';
@@ -628,6 +632,15 @@ function everyHit(list: Hit[]) {
   d.extras.value = rest;
   closeFind();
 }
+const examples = shallowRef<MdDrawingTemplate[]>([]),
+  choosing = ref(false);
+onMounted(() => void drawings.templates().then((t) => (examples.value = t), report));
+function putDrawing(t: MdDrawingTemplate) {
+  choosing.value = false;
+  const text = drawings.written(t),
+    a = text.indexOf('\u0001');
+  apply(links.block(l, d.selection.value.end, text.replace('\u0001', ''), a, a));
+}
 const switching = ref(false),
   reverting = ref(false);
 const troubles = computed(() =>
@@ -679,6 +692,22 @@ const acts = computed<Act[]>(() => {
       },
     })),
     { id: 'md-link', group: 'Blocks', label: 'Link…', icon: 'link', words: 'address url', run: () => link(false) },
+    {
+      id: 'drawing',
+      group: 'Blocks',
+      label: 'Drawing…',
+      icon: 'ink',
+      words: 'diagram chart map mermaid',
+      run: () => (choosing.value = true),
+    },
+    ...examples.value.map((t, i): Act => ({
+      id: `drawing-${i}`,
+      group: 'Drawings',
+      label: t.name,
+      icon: drawings.icons[t.group] ?? 'ink',
+      words: `drawing diagram ${t.group} ${t.language}`,
+      run: () => putDrawing(t),
+    })),
     { id: 'picture', group: 'Blocks', label: 'Picture…', icon: 'image', words: 'image photo', run: () => link(true) },
     {
       id: 'md-tick',
@@ -959,6 +988,25 @@ async function relink(address: string, picture = true) {
   }
 }
 const allow = () => void d.allowFolder().catch(report);
+/** Goes to a mistake where it can be put right. */
+async function fix(at: number) {
+  if (!shows.value.source) await show('split');
+  go(at);
+}
+/** Lets a drawing read another file than the one its source names. */
+async function dataFile(f: Fenced, name: string) {
+  try {
+    const to = await d.choose(false);
+    if (!to) return;
+    await d.flush();
+    const from = f.block.range.start - f.part[3],
+      [start, end] = [from + f.at, from + f.at + f.block.range.end - f.block.range.start],
+      text = drawings.renamed(l.slice(start, end), name, to.replace(/^<(.*)>$/, '$1'));
+    if (text !== null) d.edit(put(start, end, text));
+  } catch (e) {
+    report(e);
+  }
+}
 const heads: [number, string][] = [
   [0, 'Text'],
   [1, 'Heading 1'],
@@ -1297,9 +1345,11 @@ function jumpTo(s: Span) {
             @link="follow"
             @allow="allow"
             @relink="relink"
+            @fault="(at) => fix(d.ahead(at))"
+            @data="dataFile"
           />
         </div>
-        <PrintPreview v-if="mode === 'print'" :desk="d" :visible="visible" />
+        <PrintPreview v-if="mode === 'print'" :desk="d" :visible="visible" @fix="(line) => fix(l.start(line - 1))" />
       </div>
     </div>
     <div v-if="!quiet" class="status num">
@@ -1320,7 +1370,7 @@ function jumpTo(s: Span) {
     <BlockMenu
       v-if="adding"
       ref="blocks"
-      :acts="acts.filter((a) => a.group === 'Blocks' || a.id === 'toc')"
+      :acts="acts.filter((a) => a.group === 'Blocks' || a.id === 'toc' || (typedWords && a.group === 'Drawings'))"
       :query="typedWords"
       :x="adding.x"
       :y="adding.y"
@@ -1336,6 +1386,7 @@ function jumpTo(s: Span) {
       @put="linked"
       @remove="linked(null)"
     />
+    <DrawingDialog v-if="choosing" :desk="d" @close="choosing = false" @put="putDrawing" />
     <PasteTable
       v-if="pasted !== null"
       :text="pasted"

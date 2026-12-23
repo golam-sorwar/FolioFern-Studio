@@ -2,7 +2,7 @@
 import type { IconName } from '@/lib/icons';
 export interface Act {
   id: string;
-  group: 'Blocks' | 'Text' | 'Lines' | 'Table' | 'Document' | 'View';
+  group: 'Blocks' | 'Drawings' | 'Text' | 'Lines' | 'Table' | 'Document' | 'View';
   label: string;
   icon: IconName;
   /** Other words people look for. */

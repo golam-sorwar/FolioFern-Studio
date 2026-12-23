@@ -1,9 +1,19 @@
 /** Pictures and formulas of an open document. Nothing is shown from a place that nobody allowed. */
+import { h, render } from 'vue';
+import type { MarkdownDrawing } from '@/bindings/MarkdownDrawing';
 import type { MarkdownFile } from '@/bindings/MarkdownFile';
+import type { MdDrawingKind } from '@/bindings/MdDrawingKind';
+import type { MdDrawingNote } from '@/bindings/MdDrawingNote';
 import type { MdAsset } from '@/bindings/MdAsset';
 import { drawMarkdown, type Pixels } from '@/lib/bridge';
 import { paint } from '@/lib/tiles';
-import type { Desk } from './desk';
+import { copyText } from '@/lib/clipboard';
+import { call } from '@/lib/bridge';
+import { notify, report } from '@/lib/store';
+import FenceDrawing from '@/markdown/FenceDrawing.vue';
+import { fence, placeOf } from './drawings';
+import { ask, keyOf, type Desk } from './desk';
+import type { Fenced } from './preview';
 
 const KEPT = 60;
 /** Keeps the last few drawings, so that a part drawn again does not flicker. */
@@ -33,13 +43,130 @@ export class Figures {
   private queue: (() => void)[] = [];
   constructor(
     private desk: Desk,
-    private act: { allow: () => void; relink: (address: string) => void },
+    private act: {
+      allow: () => void;
+      relink: (address: string) => void;
+      /** A place in the tree where something is wrong. */
+      show: (at: number) => void;
+      /** Another file for a drawing whose source stands there. */
+      data: (block: Fenced, name: string) => void;
+    },
     /** Told when a box got another size. */
     private sized: () => void,
   ) {}
   forget(): void {
     this.files.clear();
     this.drawn.clear();
+    this.latest.clear();
+  }
+  // ---- diagrams, charts and maps ----
+  private names = new Map<string, number>();
+  private count = 0;
+  private latest = new Kept<{ of: string; made: MarkdownDrawing }>();
+  private wanted = new Map<number, { box: HTMLElement; f: Fenced }>();
+  private inHand = new Set<number>();
+  /** Boxes that hold a component, which has to be taken down with them. */
+  private held = new Set<HTMLElement>();
+  /** Takes down what left the page. */
+  tidy(all = false): void {
+    for (const x of this.held)
+      if (all || !x.isConnected) {
+        render(null, x);
+        this.held.delete(x);
+      }
+  }
+  private nameOf(f: Fenced): number {
+    const key = `${this.desk.lastingOf(keyOf(f.part))}/${f.nth}`;
+    let n = this.names.get(key);
+    if (n === undefined) this.names.set(key, (n = ++this.count));
+    return n;
+  }
+  /** Fences whose part is still in the document. */
+  private present(): number[] {
+    const parts = new Set(this.desk.lasting.values());
+    for (const k of this.names.keys()) if (!parts.has(parseInt(k))) this.names.delete(k);
+    return [...this.names.values()];
+  }
+  drawing = (box: HTMLElement, f: Fenced): void => {
+    const n = this.nameOf(f),
+      old = this.latest.get(String(n));
+    // Until the new one is there, the one before keeps the place.
+    if (old) this.put(box, f, n, old.made);
+    if (old?.of === `${f.language} ${f.info}\n${f.source}`) return;
+    this.wanted.set(n, { box, f });
+    if (!this.inHand.has(n)) void this.work(n);
+  };
+  /** Draws a fence until nothing newer waits. What was typed over in the meantime is never drawn. */
+  private async work(n: number): Promise<void> {
+    this.inHand.add(n);
+    for (let w = this.wanted.get(n); w; w = this.wanted.get(n)) {
+      const { box, f } = w;
+      let made: MarkdownDrawing;
+      try {
+        made = await this.take(() => {
+          this.wanted.delete(n);
+          return ask<MarkdownDrawing>({
+            act: 'drawing',
+            session: this.desk.session,
+            fence: fence(n, f.language, f.info, f.source),
+            keep: this.present(),
+          });
+        });
+      } catch {
+        const trouble = { line: 0, column: 0, message: 'This could not be drawn.' };
+        made = { drawing: { svg: '', w: 0, h: 0, alt: '', notes: [], table: [], spots: [], stale: false, trouble }, lacks: [] };
+      }
+      this.latest.set(String(n), { of: `${f.language} ${f.info}\n${f.source}`, made });
+      const now = this.wanted.get(n)?.box ?? box;
+      if (now.isConnected) this.put(now, f, n, made);
+    }
+    this.inHand.delete(n);
+  }
+  private put(box: HTMLElement, f: Fenced, n: number, made: MarkdownDrawing): void {
+    const source = box.lastElementChild as HTMLElement;
+    let host = box.firstElementChild as HTMLElement;
+    if (host === source) {
+      host = document.createElement('div');
+      box.prepend(host);
+      this.held.add(host);
+    }
+    source.hidden = !!made.drawing?.svg;
+    const wish = (k: string) => f.block.attributes.pairs.find((x) => x[0] === k)?.[1] ?? '',
+      percent = /^(\d{1,3}(?:\.\d+)?)%$/.exec(wish('width'));
+    render(
+      made.drawing
+        ? h(FenceDrawing, {
+            made,
+            caption: wish('caption'),
+            share: percent ? Math.min(1, Math.max(0.05, Number(percent[1]) / 100)) : 1,
+            onShow: (x: MdDrawingNote) => this.act.show(placeOf(f.block, x) - f.part[3] + this.startOf(f)),
+            onCopy: () => void this.copy(f),
+            onSave: (kind: MdDrawingKind) => void this.save(f, n, kind),
+            onAllow: this.act.allow,
+            onChoose: (name: string) => this.act.data(f, name),
+          })
+        : null,
+      host,
+    );
+    this.sized();
+  }
+  /** Where the part of a fence begins now. */
+  startOf(f: Fenced): number {
+    const key = keyOf(f.part);
+    return this.desk.parts.find((p) => keyOf(p) === key)?.[3] ?? f.part[3];
+  }
+  private async copy(f: Fenced): Promise<void> {
+    if (await copyText(f.source)) notify('Source copied');
+  }
+  private async save(f: Fenced, n: number, kind: MdDrawingKind): Promise<void> {
+    try {
+      const g = await call('pickSave', { name: `${f.language}.${kind}` });
+      if (!g) return;
+      const own = fence(n, f.language, f.info, f.source);
+      notify('Saved', await ask<string>({ act: 'saveDrawing', session: this.desk.session, fence: own, kind, grant: g.grant }));
+    } catch (e) {
+      report(e);
+    }
   }
   private async take<T>(f: () => Promise<T>): Promise<T> {
     if (this.busy >= 2) await new Promise<void>((r) => this.queue.push(r));

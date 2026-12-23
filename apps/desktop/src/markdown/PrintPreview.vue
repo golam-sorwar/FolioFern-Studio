@@ -6,6 +6,7 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PdfInfo } from '@/bindings/PdfInfo';
 import type { Session } from '@/bindings/Session';
 import AppIcon from '@/components/AppIcon.vue';
+import ModalDialog from '@/components/ModalDialog.vue';
 import NumberInput from '@/components/NumberInput.vue';
 import TileSurface from '@/components/TileSurface.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
@@ -13,10 +14,12 @@ import { call } from '@/lib/bridge';
 import { useCandidate } from '@/lib/candidate';
 import { explain, note } from '@/lib/format';
 import type { Desk } from '@/lib/markdown/desk';
+import { mistakes } from '@/lib/markdown/drawings';
 import { report } from '@/lib/store';
 import { forget } from '@/lib/tiles';
 import { papers } from '@/lib/tools';
 const props = defineProps<{ desk: Desk; visible: boolean }>();
+const emit = defineEmits<{ fix: [line: number] }>();
 const paper = ref(/^(en-(US|CA)|es-(MX|CO|CL|VE)|fr-CA)$/i.test(navigator.language) ? 'letter' : 'a4'),
   landscape = ref(false),
   size = ref<number | null>(11),
@@ -119,8 +122,17 @@ onUnmounted(() => {
 });
 const said = computed(() => [...new Set(made.output.value?.facts.warnings.map(note) ?? [])]);
 const wrong = computed(() => (made.error.value ? explain(made.error.value) : null));
-/** Opens the pages like any other PDF, where they can be printed with all settings. */
-const save = () => made.save();
+const faults = computed(() => mistakes(made.output.value?.facts.warnings ?? [])),
+  asking = ref(false);
+/** A drawing with a mistake is printed as its source, which nobody should find out afterwards. */
+function save() {
+  if (faults.value.length) asking.value = true;
+  else void made.save();
+}
+function mend(line: number) {
+  asking.value = false;
+  emit('fix', line);
+}
 defineExpose({ save });
 </script>
 <template>
@@ -178,6 +190,31 @@ defineExpose({ save });
         />
       </template>
     </div>
+    <ModalDialog
+      v-if="asking"
+      :title="faults.length === 1 ? 'A drawing has a mistake' : `${faults.length} drawings have mistakes`"
+      @close="asking = false"
+    >
+      <p class="muted">In the PDF, the source would stand in place of the drawing.</p>
+      <ul class="faults scroll">
+        <li v-for="f in faults" :key="f.words">
+          <button type="button" class="link" @click="mend(f.line)">{{ f.words }}</button>
+        </li>
+      </ul>
+      <div class="actions">
+        <button type="button" class="btn" @click="asking = false">Cancel</button
+        ><button
+          type="button"
+          class="btn"
+          @click="
+            asking = false;
+            made.save();
+          "
+        >
+          Save with the source</button
+        ><button type="button" class="btn primary" autofocus @click="mend(faults[0]!.line)">Fix it</button>
+      </div>
+    </ModalDialog>
   </div>
 </template>
 <style scoped>
@@ -219,6 +256,14 @@ defineExpose({ save });
 .sheet {
   margin: 0 auto 18px;
   box-shadow: var(--shadow-2);
+}
+.faults {
+  max-height: 200px;
+  margin: 10px 0;
+  padding-inline-start: 18px;
+}
+.faults .link {
+  text-align: start;
 }
 .icon-btn[aria-pressed='true'] {
   background: var(--tint);

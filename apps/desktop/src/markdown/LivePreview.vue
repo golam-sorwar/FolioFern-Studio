@@ -5,16 +5,33 @@ import type { MdPatch } from '@/bindings/MdPatch';
 import type { MdPiece } from '@/bindings/MdPiece';
 import { keyOf, type Desk } from '@/lib/markdown/desk';
 import { Figures } from '@/lib/markdown/figures';
-import { build, places } from '@/lib/markdown/preview';
+import { build, places, type Fenced } from '@/lib/markdown/preview';
 const props = defineProps<{ desk: Desk; size: number; leading: number; label: string }>();
-const emit = defineEmits<{ scrolled: []; go: [number]; link: [string]; allow: []; relink: [string] }>();
+const emit = defineEmits<{
+  scrolled: [];
+  go: [number];
+  link: [string];
+  allow: [];
+  relink: [string];
+  fault: [number];
+  data: [Fenced, string];
+}>();
 const root = useTemplateRef<HTMLElement>('root'),
   above = useTemplateRef<HTMLElement>('above'),
   below = useTemplateRef<HTMLElement>('below'),
   host = useTemplateRef<HTMLElement>('host');
 const d = props.desk,
   EDGE = 800;
-const figures = new Figures(d, { allow: () => emit('allow'), relink: (a) => emit('relink', a) }, () => later());
+const figures = new Figures(
+  d,
+  {
+    allow: () => emit('allow'),
+    relink: (a) => emit('relink', a),
+    show: (at) => emit('fault', at),
+    data: (f, name) => emit('data', { ...f, at: d.ahead(figures.startOf(f)) }, name),
+  },
+  () => later(),
+);
 
 let heights: number[] = [],
   from = 0,
@@ -33,6 +50,7 @@ const sum = (a: number, z: number) => {
 const shows = {
   picture: figures.picture,
   formula: figures.formula,
+  drawing: figures.drawing,
   contents(box: HTMLElement) {
     box.dataset.contents = '1';
     list(box);
@@ -89,6 +107,7 @@ function draw(a: number, z: number) {
     if (box.children[k] !== x.el) box.insertBefore(x.el, box.children[k] ?? null);
   });
   drawn = now;
+  figures.tidy();
   [from, to] = [a, z];
 }
 let asking = false;
@@ -335,6 +354,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   d.patched.delete(patched);
+  figures.tidy(true);
   watcher?.disconnect();
   cancelAnimationFrame(frame);
   clearTimeout(quiet);

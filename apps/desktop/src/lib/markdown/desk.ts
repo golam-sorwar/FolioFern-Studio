@@ -83,6 +83,9 @@ export class Desk {
   readonly allowed = ref(0);
   parts: MdPart[] = [];
   readonly pieces = new Map<string, MdPiece>();
+  /** Parts by a number that stays while someone writes in them, which their own name does not. */
+  readonly lasting = new Map<string, number>();
+  private count = 0;
   /** Told about every change of the text; nothing means that all of it is new. */
   readonly heard = new Set<(touched: Touched[] | null) => void>();
   /** Told about every change of the tree. */
@@ -126,6 +129,7 @@ export class Desk {
   private reframe(f: MdFrame): void {
     this.parts = f.parts;
     this.pieces.clear();
+    this.lasting.clear();
     this.headings.value = f.headings;
     this.diagnostics.value = f.diagnostics;
     this.meta.value = f.meta;
@@ -297,7 +301,14 @@ export class Desk {
   private follow(p: MdPatch, by: Waiting[]): void {
     const { parts } = this,
       old = p.from + p.gone;
-    for (let i = p.from; i < old; i++) this.pieces.delete(keyOf(parts[i]!));
+    const gone = parts.slice(p.from, old).map((x) => {
+      const key = keyOf(x),
+        n = this.lasting.get(key);
+      this.pieces.delete(key);
+      this.lasting.delete(key);
+      return n;
+    });
+    if (p.gone === p.parts.length) gone.forEach((n, i) => n !== undefined && this.lasting.set(keyOf(p.parts[i]!), n));
     const tail = parts.slice(old);
     if (p.by) for (const t of tail) [t[3], t[4]] = [t[3] + p.by, t[4] + p.by];
     this.parts = [...parts.slice(0, p.from), ...p.parts, ...tail];
@@ -316,6 +327,12 @@ export class Desk {
     this.state.value = p.state;
     this.drawn.value++;
     this.patched.forEach((f) => f(p));
+  }
+  /** A number for a part that stays while someone writes in it. */
+  lastingOf(key: string): number {
+    let n = this.lasting.get(key);
+    if (n === undefined) this.lasting.set(key, (n = ++this.count));
+    return n;
   }
   wish(wish: MdWish): Promise<MarkdownReply> {
     return ask<MarkdownReply>({ act: 'wish', session: this.session, wish });
