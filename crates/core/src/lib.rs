@@ -4,6 +4,7 @@ pub mod convert;
 pub mod detail;
 pub mod error;
 pub mod languages;
+pub mod markdown;
 pub mod model;
 pub mod ops;
 pub mod pages;
@@ -17,6 +18,7 @@ pub use convert::*;
 pub use detail::*;
 pub use error::{FfError, Result};
 pub use languages::{AddedModel, InstalledModel, LanguageModel, Languages, ModelFile, ModelKind, OcrProfile, Tier};
+pub use markdown::*;
 pub use model::*;
 pub use ops::*;
 

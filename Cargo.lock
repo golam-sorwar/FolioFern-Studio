@@ -1839,6 +1839,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "unicode-script",
+ "unicode-segmentation",
  "zip",
 ]
 
