@@ -1414,6 +1414,21 @@ impl Broker {
                 fs::remove_file(self.certificates().join(&name))?;
                 done()
             }
+            Command::LookAtMedia { handle, ask } => {
+                // Listening to a long file takes a while, so pictures and plans don't wait behind it.
+                let helper = if matches!(ask, MediaAsk::Wave { .. }) {
+                    &self.reader
+                } else {
+                    &self.thumbs
+                };
+                match self
+                    .briefly(handle, |input| helper.ask(None, Ask::Media { input, look: ask }))?
+                    .0
+                {
+                    Answer::Media(v) => Ok(Reply::Json(v)),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
             Command::Hidden { handle } => {
                 let ask = |input| self.thumbs.ask(None, Ask::Hidden { input });
                 let r = match self.queue.output(&handle) {

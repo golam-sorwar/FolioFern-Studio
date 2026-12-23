@@ -1561,6 +1561,128 @@ const flows = {
   },
 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
+  async clips({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
+    const system = (name, args) => execFileSync(`/usr/bin/${name}`, ['-v', 'error', ...args], { encoding: 'utf8' });
+    if (!existsSync('/usr/bin/ffmpeg')) return;
+    const file = (n) => join(home, n);
+    const picture = (s, more = '') => ['-f', 'lavfi', '-i', `testsrc2=s=640x360:r=25:d=${s}${more}`];
+    const tone = (s, hz) => ['-f', 'lavfi', '-i', `sine=${hz}:d=${s}`];
+    writeFileSync(file('words.srt'), '1\n00:00:01,000 --> 00:00:06,000\nA line to read\n');
+    system('ffmpeg', [...picture(12), ...tone(12, 300), ...tone(12, 700), '-map', '0', '-map', '1', '-map', '2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata:s:a:1', 'language=deu', file('trip.mkv')]);
+    system('ffmpeg', [...picture(4, ',hue=h=90'), ...tone(4, 500), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file('more.mp4')]);
+    system('ffmpeg', [...tone(3, 900), file('song.wav')]);
+    const facts = (f) => JSON.parse(system('ffprobe', ['-of', 'json', '-show_streams', '-show_format', '-show_chapters', f]));
+    const kinds = (f, kind) => facts(f).streams.filter((s) => s.codec_type === kind);
+    const length = (f) => Number(facts(f).format.duration);
+    const pick = async (name, file) => {
+      await answer(file);
+      await view().locator('.field', { hasText: name }).getByRole('button').click();
+    };
+
+    await tool('Convert and compress video');
+    await choose(file('trip.mkv'));
+    const plan = view().getByRole('region', { name: 'What happens to each track' });
+    await plan.getByText('Sound · German, AAC, mono').waitFor();
+    await plan.getByText('converted to AAC').or(plan.getByText('encoded again as AAC')).first().waitFor();
+    await view().locator('.film img[src^="data:"]').nth(11).waitFor({ state: 'attached' });
+    await view().locator('canvas.loud').waitFor();
+    // Two parts are taken out by typing exact times.
+    for (const [a, b] of [
+      ['0:02', '0:04.5'],
+      ['8', '9.5'],
+    ]) {
+      await view().getByRole('textbox', { name: 'End time' }).fill(b);
+      await view().getByRole('textbox', { name: 'End time' }).press('Enter');
+      await view().getByRole('textbox', { name: 'Start time' }).fill(a);
+      await view().getByRole('textbox', { name: 'Start time' }).press('Enter');
+      await press('Remove this range');
+    }
+    await view().getByRole('button', { name: 'Keep 0:08.00 to 0:09.50' }).waitFor();
+    await view().getByText('0:08.02', { exact: true }).waitFor();
+    await view().getByRole('combobox', { name: 'Save as' }).selectOption('webm');
+    await press('Try 5 seconds');
+    await view().getByText(/About \d/).waitFor({ timeout: 60000 });
+    await page.waitForTimeout(400);
+    await shot('clips-convert');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await shot('clips-small');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await press('Process video');
+    const cut = await saveAs('trip.webm');
+    assert.ok(Math.abs(length(cut) - 8) < 0.1, `${length(cut)} s`);
+    assert.equal(kinds(cut, 'audio').length, 2);
+
+    // The page can't play every format, and gets a light copy of such a file.
+    system('ffmpeg', ['-i', file('trip.mkv'), '-c:v', 'mpeg4', '-c:a', 'libmp3lame', file('old.avi')]);
+    await tool('Repair video or audio');
+    await choose(file('old.avi'));
+    await press('Prepare a preview');
+    await view().getByText('A light copy is shown').waitFor({ timeout: 60000 });
+    await view().locator('video').waitFor();
+    await shot('clips-light');
+    await press('Repair');
+    await saveAs('old.mp4');
+
+    await tool('Split video');
+    await choose(file('trip.mkv'));
+    await view().getByRole('combobox', { name: 'Divide' }).selectOption('count');
+    await view().getByRole('textbox', { name: 'Number of parts' }).fill('3');
+    await view().getByRole('combobox', { name: 'Quality' }).selectOption('small');
+    await shot('clips-split');
+    await press('Split');
+    await view().getByText('Ready to save').waitFor({ timeout: 60000 });
+    await answer(out);
+    await view().getByRole('button', { name: /^Save (all|\d+)/ }).click();
+    await view().getByText('3 files saved').waitFor();
+    const parts = readdirSync(out).filter((n) => /^trip-0\d\.mp4$/.test(n));
+    assert.equal(parts.length, 3, parts.join());
+    assert.ok(parts.every((p) => Math.abs(length(join(out, p)) - 4) < 0.1));
+
+    await tool('Join videos');
+    await choose(file('trip.mkv'), file('more.mp4'));
+    await press('Join');
+    const joined = await saveAs('joined.mp4');
+    assert.ok(Math.abs(length(joined) - 16) < 0.1);
+    assert.equal(facts(joined).chapters.length, 2);
+
+    await tool('Add sound to a video');
+    await choose(file('trip.mkv'));
+    await pick('Sound', file('song.wav'));
+    await shot('clips-sound');
+    await press('Add sound');
+    await saveAs('sound.mp4');
+
+    await tool('Subtitles');
+    await choose(file('more.mp4'));
+    await pick('Subtitle file', file('words.srt'));
+    await press('Try 5 seconds');
+    await view().getByText(/About \d/).waitFor({ timeout: 60000 });
+    await shot('clips-subtitles');
+    await press('Apply');
+    assert.equal(kinds(await saveAs('words.mp4'), 'subtitle').length, 0);
+
+    await tool('Watermark video');
+    await choose(file('more.mp4'));
+    await view().getByRole('textbox', { name: 'Text', exact: true }).fill('Draft');
+    await shot('clips-watermark');
+    await press('Add watermark');
+    await saveAs('marked.mp4');
+
+    await tool('Pictures from a video');
+    await choose(file('trip.mkv'));
+    await view().getByRole('radio', { name: 'Contact sheet' }).click();
+    await press('Take pictures');
+    await saveAs('sheet.jpg');
+    await shot('clips-sheet');
+
+    await tool('Convert and extract audio');
+    await choose(file('song.wav'));
+    await view().getByRole('combobox', { name: 'Save as' }).selectOption('aiff');
+    await shot('clips-audio');
+    await press('Process audio');
+    assert.equal(kinds(await saveAs('song.aiff'), 'audio')[0].codec_name, 'pcm_s16be');
+  },
   async access({ page, shot, tool, view }) {
     await page.setViewportSize({ width: 1024, height: 640 });
     for (const name of ['Home', 'All tools', 'Batch', 'Settings']) {

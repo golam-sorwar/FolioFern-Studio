@@ -236,6 +236,6 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | --- | --- |
 | PDF | Adaptive search, Decode arrays, additional image decoders and optional raster output. Test broader colour profiles, masks, forms and signed document derivatives. |
 | Pictures | Target-size, animation timing, lossless and HEIC regressions. Manual cutout correction and picture replacement are covered by rows 65–66. Packaged HEIC and AVIF verification remains open. |
-| Video and audio | Conversion with the included engine, target encoding, audio extraction, trim, speed, crop and rotation. Multi-clip editing, subtitle editing, moving backgrounds and device testing remain open. |
+| Video and audio | Playback and conversion, compression to a size, audio editing, cutting, splitting, joining, subtitles, watermarks, chroma key and repair: `crates/worker/tests/media.rs` and UI flow clips, checked with a second FFmpeg. Cutting out a person is not built, see [limitations](limitations.md). The encoders of macOS and Windows, real HDR footage and real cameras remain untested. |
 | Queue | Priority ordering, pause between files and retry. In-flight suspension, recovery, transfers, tray controls and battery-aware scheduling remain open. |
 | Validation | [Synthetic fixtures and limits](benchmarks.md). Large-file performance, accessibility and full packaged validation remain open. |

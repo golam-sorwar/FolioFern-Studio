@@ -18,6 +18,26 @@ Choose **Compress image** and open a picture. Compare the preview with the origi
 
 Open **Video Tools → Convert and compress video** or **Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Nothing else needs to be installed. To save the soundtrack, select a video in the audio tool.
 
+- **See what happens first.** Below the settings, every track is listed as copied, converted or left out. **Try 5 seconds** makes a short sample and estimates the size.
+- **Cut.** Drag **Start** and **End**, or type a time such as `1:05.5`. **Remove this range** takes the marked range out, and you can mark the next one.
+- **If the player stays empty**, choose **Prepare a preview**. It makes a small copy for looking only. The result always comes from the original.
+- **Email and messaging** are choices under **Quality**. Change their size and height to what your service allows; the values are kept.
+
+More tools are under **All tools → Video Tools** and **Audio Tools**:
+
+| To | Open |
+| --- | --- |
+| Divide a file by length, size, chapters, silence or times | Split video, Split audio |
+| Put clips or songs together | Join videos, Join audio |
+| Add music or speech | Add sound to a video |
+| Draw, add, move or save subtitles | Subtitles |
+| Save stills or a contact sheet | Pictures from a video |
+| Lay a text or logo over a video | Watermark video |
+| Put a picture or video behind a person in front of a green wall | Replace a green screen |
+| Save what is left of a damaged file | Repair video or audio |
+
+**Original** copies without loss, so it is quick, but parts then begin at the nearest key frame. The other choices cut exactly.
+
 ## Manage background jobs
 
 Use **Pause queue** to hold pending files. Work already running can finish. Choose **Resume** to continue, or **Retry** after correcting a failed or cancelled job.

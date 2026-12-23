@@ -53,7 +53,7 @@ impl Shell for Bridge {
     }
 }
 /// The desktop window's policy, with this server in place of the native bridge.
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
 struct Answer(u16, &'static str, Vec<u8>);
 fn js(v: Value, code: u16) -> Answer {
     Answer(code, "application/json", v.to_string().into_bytes())
@@ -81,26 +81,47 @@ fn main() {
     // One thread and one request per connection: slow calls and event polling never hold up another request.
     for c in server.incoming().flatten() {
         let (b, shell, dist) = (b.clone(), shell.clone(), dist.clone());
-        std::thread::spawn(move || serve(c, |url, body| answer(&b, &shell, &dist, url, body)));
+        std::thread::spawn(move || serve(c, &b, |url, body| answer(&b, &shell, &dist, url, body)));
     }
 }
 
-fn serve(mut c: TcpStream, f: impl Fn(&str, &str) -> Answer) -> Option<()> {
+/// Parts of a video or sound file, as the application hands them to its web view.
+fn play(mut c: TcpStream, b: &Broker, handle: &str, range: Option<&str>) -> Option<()> {
+    let part = b.preview(handle, range, false)?;
+    let (from, to) = part.range?;
+    write!(
+        c,
+        "HTTP/1.1 206 Part\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{to}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        part.mime,
+        part.size,
+        part.data.len()
+    )
+    .ok()?;
+    c.write_all(&part.data).ok()
+}
+
+fn serve(mut c: TcpStream, b: &Broker, f: impl Fn(&str, &str) -> Answer) -> Option<()> {
     let mut r = BufReader::new(c.try_clone().ok()?);
     let mut line = String::new();
     r.read_line(&mut line).ok()?;
     let url = line.split_whitespace().nth(1)?.split('?').next()?.to_owned();
     let mut length = 0;
+    let mut range = None;
     loop {
         line.clear();
         r.read_line(&mut line).ok()?;
         let Some((k, v)) = line.split_once(':') else { break };
         if k.eq_ignore_ascii_case("content-length") {
             length = v.trim().parse().ok()?;
+        } else if k.eq_ignore_ascii_case("range") {
+            range = Some(v.trim().to_owned());
         }
     }
     let mut body = vec![0; length];
     r.read_exact(&mut body).ok()?;
+    if let Some(handle) = url.strip_prefix("/ffmedia/") {
+        return play(c, b, handle, range.as_deref());
+    }
     let Answer(code, kind, data) = f(&url, &String::from_utf8(body).ok()?);
     write!(
         c,

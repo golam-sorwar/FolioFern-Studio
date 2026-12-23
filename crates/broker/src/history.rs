@@ -15,11 +15,11 @@ use ts_rs::TS;
 
 const MOST: usize = 200;
 /// Kinds of files that another program may be asked to show.
-pub const CONTENT: [&str; 47] = [
+pub const CONTENT: [&str; 49] = [
     "pdf", "jpg", "jpeg", "png", "webp", "avif", "heic", "heif", "tif", "tiff", "bmp", "gif", "ico", "docx", "xlsx",
     "pptx", "odt", "ods", "odp", "rtf", "csv", "txt", "md", "json", "xfdf", "zip", "mp4", "m4v", "mov", "mkv", "avi",
     "webm", "mpg", "mpeg", "ts", "flv", "mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "aiff", "html", "p7s",
-    "log",
+    "log", "srt", "vtt",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

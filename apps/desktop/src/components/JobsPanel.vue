@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { jobs, ended, report, finished } from '@/lib/store';
 import { call } from '@/lib/bridge';
+import { doing } from '@/lib/format';
 import ModalDialog from './ModalDialog.vue';
 defineEmits<{ close: [] }>();
 const rows = computed(() =>
@@ -31,8 +32,8 @@ async function retry(job: string) {
       <article v-for="r in rows" :key="r.job" class="stack">
         <strong class="clip">{{ r.current?.name ?? r.items[0]?.name }}</strong>
         <span class="hint"
-          >{{ r.current?.phase || r.current?.state || r.state }} · {{ r.items.length - r.remaining }} of
-          {{ r.items.length }} finished</span
+          >{{ r.current?.phase ? doing(r.current.phase, 0) : (r.current?.state ?? r.state) }} ·
+          {{ r.items.length - r.remaining }} of {{ r.items.length }} finished</span
         >
         <progress v-if="r.current?.total" :value="r.current.done" :max="r.current.total" aria-label="Current step"></progress>
         <div class="row">

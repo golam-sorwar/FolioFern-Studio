@@ -5,8 +5,8 @@ import { byteLimit, byteUnits, exact, type ByteUnit } from '@/lib/format';
 import NumberInput from './NumberInput.vue';
 withDefaults(defineProps<{ label: string; invalid?: boolean }>(), { invalid: false });
 const model = defineModel<number | null>({ required: true });
-const value = ref<number | null>(model.value ? model.value / 1000 : null),
-  unit = ref<ByteUnit>('KB'),
+const unit = ref<ByteUnit>((model.value ?? 0) >= 1e6 ? 'MB' : 'KB'),
+  value = ref<number | null>(model.value ? model.value / byteUnits[unit.value] : null),
   rule = ref<'most' | 'under'>('most');
 const own = () => (value.value === null ? null : byteLimit(value.value, unit.value, rule.value === 'under'));
 watch([value, unit, rule], () => {

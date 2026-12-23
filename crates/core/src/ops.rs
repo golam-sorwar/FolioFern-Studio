@@ -1479,6 +1479,23 @@ pub enum Operation {
     },
 }
 
+/// What the page asks about a video or sound file before anything is made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "look", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub enum MediaAsk {
+    /// What a request would copy, convert or leave out.
+    Plan {
+        format: String,
+        #[ts(type = "Record<string, unknown>")]
+        settings: serde_json::Value,
+    },
+    /// Small pictures along a stretch. An end of 0 stands for the end of the file.
+    Film { count: u32, start: f64, end: f64 },
+    /// How loud the sound is along the file.
+    Wave { points: u32 },
+}
+
 /// How some pages are recognised, when they differ from the rest.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]

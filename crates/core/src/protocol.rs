@@ -221,6 +221,11 @@ pub enum Ask {
         /// Quality it was saved with, which can't be read from the file.
         quality: Option<u8>,
     },
+    /// Facts, pictures and loudness of a video or sound file.
+    Media {
+        input: Input,
+        look: crate::MediaAsk,
+    },
     /// The known recognition models and those on this computer.
     Languages,
     /// Checks, tries and keeps model files, or the model files of folders.
@@ -280,6 +285,7 @@ pub enum Answer {
     Block(crate::TextBlock),
     Draft(TextDraft),
     Replacements(Vec<Replacement>),
+    Media(serde_json::Value),
     Hits(Vec<SearchHit>),
     Corners(Option<Vec<crate::Point>>),
     Names(Vec<String>),

@@ -64,7 +64,7 @@ pub fn inspect(i: &Input) -> Result<Inspection> {
         .is_some_and(|(_, ext)| MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
     {
         return Ok(Inspection::Media {
-            details: crate::media::probe(&i.path)?,
+            details: crate::media::look::probe(&i.path)?,
         });
     }
     let b = pipeline::read(i)?;
@@ -765,6 +765,7 @@ impl Viewer {
                 just(Answer::Checked(ff_pdf::check::check_with(&b, input.key(), &trusted)?))
             }
             Ask::Certificate { input } => just(Answer::Names(ff_pdf::trust::names(&pipeline::read(&input)?)?)),
+            Ask::Media { input, look } => just(Answer::Media(crate::media::look::answer(&input, &look)?)),
             Ask::Hidden { input } => just(Answer::Hidden(ff_pdf::clean::find(
                 &pipeline::read(&input)?,
                 input.key(),
