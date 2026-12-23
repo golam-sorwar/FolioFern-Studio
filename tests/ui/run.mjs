@@ -203,11 +203,16 @@ const flows = {
       await view().getByRole('button', { name: `${z}%`, exact: true }).first().click();
       await view().getByRole('button', { name: `${z}%`, exact: true, pressed: true }).waitFor();
     }
-    await view().getByRole('radio', { name: 'Side by side' }).click();
     const both = view().locator('.compare').getByLabel('Picture area');
+    // Moving one moves the other, even before the second has told that it came to the same place.
+    const beside = await view().getByRole('radio', { name: 'Side by side' }).elementHandle();
+    await both.first().evaluate(async (e, b) => {
+      b.click();
+      // Within the same frame, so both have moved before either is told.
+      for (let i = 0; i < 50; i++) await null;
+      e.scrollTo(150, 90);
+    }, beside);
     await until(async () => (await both.count()) === 2, 'two pictures beside each other');
-    // Moving one moves the other.
-    await both.first().evaluate((e) => e.scrollTo(150, 90));
     await until(
       () => both.last().evaluate((e) => e.scrollLeft === 150 && e.scrollTop === 90),
       'the second picture follows the first',

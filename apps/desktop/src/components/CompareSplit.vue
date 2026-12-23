@@ -63,12 +63,26 @@ const facts = computed(() => {
   return found.value ? differs(found.value) : measuring.value ? ['Comparing every pixel…'] : [];
 });
 
+/** Where a picture was last put by the other one. */
+const put = new WeakMap<HTMLElement, [number, number]>();
 /** Both pictures show the same place, whichever of them was moved. */
 function follow(from: typeof stage.value, to: typeof stage.value) {
   tick.value++;
   if (!from?.root || !to?.root) return;
   if (to.root.scrollLeft !== from.root.scrollLeft) to.root.scrollLeft = from.root.scrollLeft;
   if (to.root.scrollTop !== from.root.scrollTop) to.root.scrollTop = from.root.scrollTop;
+  put.set(to.root, [to.root.scrollLeft, to.root.scrollTop]);
+}
+function moved(from: typeof stage.value, to: typeof stage.value) {
+  const el = from?.root,
+    at = el && put.get(el);
+  // The news of being put somewhere arrives later, when the other may already have gone on. It must not lead then.
+  if (at && at[0] === el.scrollLeft && at[1] === el.scrollTop) {
+    tick.value++;
+    return;
+  }
+  if (el) put.delete(el);
+  follow(from, to);
 }
 watch(view, () => void nextTick(() => follow(stage.value, second.value)));
 const magnify = (z: number) => stage.value?.zoomTo(z);
@@ -141,7 +155,7 @@ defineExpose({ stage });
         :width="before.width"
         :height="before.height"
         pan
-        @scrolled="follow(stage, second)"
+        @scrolled="moved(stage, second)"
       >
         <template #default="{ root }">
           <div
@@ -220,7 +234,7 @@ defineExpose({ stage });
         :width="before.width"
         :height="before.height"
         pan
-        @scrolled="follow(second, stage)"
+        @scrolled="moved(second, stage)"
       >
         <template #default="{ root }">
           <TileSurface
