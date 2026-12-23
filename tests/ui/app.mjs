@@ -101,6 +101,8 @@ export async function launch({
         '/drop',
         files.map((f) => (f.startsWith('/') ? f : join(fx, f))),
       ),
+    /** Puts a plain picture on the system's clipboard. */
+    clip: (w, h) => post('/clip', [w, h]),
     /** Ends the application the hard way, as a crash would, and starts it again. */
     crash: async () => {
       await page.goto('about:blank');

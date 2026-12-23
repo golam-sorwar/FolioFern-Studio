@@ -1630,6 +1630,16 @@ export const tools: Tool[] = [
       };
     },
   }),
+  {
+    id: 'markdown-studio',
+    view: 'page',
+    name: 'Markdown Studio',
+    summary: 'Write and read Markdown documents with tables, lists and a live preview',
+    icon: 'pen',
+    group: 'Convert',
+    aliases: 'md markdown editor write readme notes source preview outline mdown',
+    kinds: D,
+  },
   form({
     id: 'text-to-pdf',
     name: 'Web page or text to PDF',

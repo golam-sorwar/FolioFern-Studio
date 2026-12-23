@@ -20,10 +20,12 @@ import {
   closeTab,
   closing,
   dismiss,
+  hasUnsaved,
   leaving,
   notices,
   palette,
   pickAndOpen,
+  savers,
   saveSettings,
   settings,
   show,
@@ -100,6 +102,10 @@ async function drop(t: Tab) {
   carried.value = null;
   if (c && to) await send(c.from, to, c.pages);
 }
+async function saveAndClose(id: string) {
+  closing.value = null;
+  if (await savers.get(id)?.()) closeTab(id);
+}
 useShortcuts({
   open: () => void pickAndOpen(),
   palette: () => {
@@ -128,6 +134,17 @@ useShortcuts({
             @click="show(n.id)"
           >
             <AppIcon :name="n.icon" /><span v-if="!collapsed">{{ n.label }}</span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
+            :class="{ on: active.kind === 'tool' && active.tool === 'markdown-studio' }"
+            aria-label="Markdown Studio"
+            :title="collapsed ? 'Markdown Studio' : undefined"
+            @click="openTool('markdown-studio')"
+          >
+            <AppIcon name="pen" /><span v-if="!collapsed">Markdown Studio</span>
           </button>
         </li>
         <li v-for="n in ['video', 'audio'] as const" :key="n">
@@ -181,7 +198,10 @@ useShortcuts({
         >
           <button type="button" role="tab" :aria-selected="t.id === activeId" :title="t.title" @click="activeId = t.id">
             <AppIcon :name="icon(t)" :size="16" /><span class="clip">{{ t.title }}</span
-            ><i v-if="t.kind === 'document' && t.session.dirty" class="dot" title="Unsaved changes"
+            ><i
+              v-if="(t.kind === 'document' && t.session.dirty) || (savers.has(t.id) && hasUnsaved(t))"
+              class="dot"
+              title="Unsaved changes"
               ><span class="sr">, unsaved changes</span></i
             >
           </button>
@@ -238,9 +258,10 @@ useShortcuts({
     </ModalDialog>
     <ModalDialog v-if="closing" title="Close without saving?" @close="closing = null">
       <p class="muted">
-        {{ closing.kind === 'document' ? 'Your changes to' : 'The finished result of' }} <strong>{{ closing.title }}</strong>
+        {{ closing.kind === 'document' || savers.has(closing.id) ? 'Your changes to' : 'The finished result of' }}
+        <strong>{{ closing.title }}</strong>
         {{
-          closing.kind === 'document'
+          closing.kind === 'document' || savers.has(closing.id)
             ? 'haven’t been saved. The file on disk stays as it is.'
             : 'hasn’t been saved. Closing the tab discards it.'
         }}
@@ -255,7 +276,17 @@ useShortcuts({
           "
         >
           Discard</button
-        ><button type="button" class="btn primary" autofocus @click="closing = null">Keep open</button>
+        ><button
+          type="button"
+          class="btn"
+          :class="{ primary: !savers.has(closing.id) }"
+          :autofocus="!savers.has(closing.id)"
+          @click="closing = null"
+        >
+          Keep open</button
+        ><button v-if="savers.has(closing.id)" type="button" class="btn primary" autofocus @click="saveAndClose(closing.id)">
+          Save
+        </button>
       </div>
     </ModalDialog>
   </div>

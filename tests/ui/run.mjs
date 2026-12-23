@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch, root } from './app.mjs';
@@ -1702,6 +1702,359 @@ const flows = {
     assert.match(words, /Use\s*\.+\s*1[\s\S]*Read me|Read me[\s\S]*Use/);
     assert.match(words, /A --> B/);
     assert.deepEqual(readFileSync(one), before, 'the Markdown file stays as it was');
+  },
+
+  /** A Markdown document is opened, read, written, undone and saved, and both sides show the same place. */
+  async write({ page, answer, home, view, shot, told, crash }) {
+    const file = join(home, 'Größe.md'),
+      first = readFileSync(join(root, 'crates/convert/tests/made/mixed.markdown'), 'utf8').replaceAll('\n', '\r\n');
+    writeFileSync(
+      file,
+      `${first}\r\n${Array.from({ length: 120 }, (_, i) => `## Part ${i}\r\n\r\nWords of part ${i}.\r\n`).join('\r\n')}`,
+    );
+    const before = readFileSync(file);
+    await page.getByRole('button', { name: 'Markdown Studio' }).click();
+    await view().getByRole('heading', { name: 'Markdown Studio' }).waitFor();
+    await shot('md-start');
+    await answer(file);
+    await view().getByRole('button', { name: 'Open…' }).click();
+    const text = view().getByRole('textbox', { name: 'Markdown source' }),
+      live = view().getByRole('document');
+    await live.getByRole('heading', { name: 'Report' }).waitFor();
+    await live.locator('.formula canvas').first().waitFor();
+    await live.locator('td', { hasText: 'Milk | cream' }).waitFor();
+    assert.equal(await live.locator('b').textContent(), 'Written');
+    await shot('md-split');
+    // Untouched, it is written back as it was.
+    await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
+    assert.deepEqual(readFileSync(file), before, 'an untouched document stays the same to the byte');
+
+    // The words under the colours stand where the field shows them.
+    const lines = await view().evaluate((v) => {
+      const f = v.querySelector('textarea'),
+        m = v.querySelector('.mirror');
+      return [f.scrollHeight, m.offsetHeight, f.value === [...m.children].map((c) => c.textContent).join('\n')];
+    });
+    assert.ok(Math.abs(lines[0] - lines[1]) <= 2 && lines[2], `field and colours differ: ${lines}`);
+
+    await text.focus();
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n## Ünï 👩‍👩‍👧\n\nHello *there* world');
+    await live.getByText('Hello there world').waitFor();
+    await shot('md-typed');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await until(async () => !(await text.inputValue()).includes('there world'), 'words go one after the other');
+    assert.match(await text.inputValue(), /Hello/);
+    for (let i = 0; i < 20; i++) await page.keyboard.press('Control+z');
+    await until(async () => (await text.inputValue()).replaceAll('\n', '\r\n') === before.toString(), 'everything is taken back');
+    await view().getByText('Saved', { exact: true }).waitFor();
+    for (let i = 0; i < 20 && !/Hello/.test(await text.inputValue()); i++) await page.keyboard.press('Control+y');
+
+    // Outline, both-way scrolling and a click in the preview.
+    await view().getByRole('list', { name: 'Outline' }).getByRole('button', { name: 'Part 60', exact: true }).click();
+    const near = (where, words) =>
+      until(async () => {
+        const [a, b] = [await where.boundingBox(), await live.getByText(words, { exact: true }).boundingBox()];
+        return a && b && b.y > a.y - 5 && b.y < a.y + 160;
+      }, `${words} is on top`);
+    await near(live, 'Part 60');
+    await live.hover();
+    await page.mouse.wheel(0, 2500);
+    await page.waitForTimeout(500);
+    const seen = await view().evaluate((v) => {
+      const top = (e) => e.getBoundingClientRect().top;
+      const s = v.querySelector('.source'),
+        p = v.querySelector('.live');
+      const line = [...s.querySelectorAll('.line')].find((x) => /^## Part/.test(x.textContent) && top(x) > top(s)),
+        h = [...p.querySelectorAll('h2')].find((x) => top(x) > top(p));
+      return [line.textContent.replace(/^## /, ''), h.textContent];
+    });
+    const n = seen.map((x) => Number(/\d+/.exec(x)[0]));
+    assert.ok(Math.abs(n[0] - n[1]) <= 1 && n[0] > 62, `both sides show the same part: ${seen}`);
+    await live.getByText(`Words of part ${n[1]}.`, { exact: true }).click({ position: { x: 5, y: 5 } });
+    const at = await text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length);
+    const want = (await text.inputValue()).split('\n').indexOf(`Words of part ${n[1]}.`) + 1;
+    assert.equal(at, want, 'a click in the preview goes to its line');
+
+    // The four views, by keyboard and by button.
+    const mode = (name) => view().getByRole('radio', { name, exact: true }).click();
+    await mode('Read');
+    await shot('md-read');
+    await mode('Source');
+    await shot('md-source');
+    await mode('Print preview');
+    await view()
+      .getByText(/^\d+ pages$/)
+      .waitFor({ timeout: 60000 });
+    await view().locator('.sheet canvas').first().waitFor();
+    await shot('md-print');
+    await mode('Source and preview');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(300);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('md-small');
+
+    // What was not saved is there again after a crash, and can be taken back.
+    await page.keyboard.press('Control+Home');
+    await page.waitForTimeout(400);
+    await crash();
+    await page.getByRole('button', { name: /^Open Größe\.md with its changes/ }).click();
+    await until(async () => /Hello/.test(await text.inputValue()), 'the draft is back');
+    await text.focus();
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await until(async () => !/Hello/.test(await text.inputValue()), 'steps from before the crash can be taken back');
+    await page.keyboard.press('Control+y');
+    await until(async () => /Ünï/.test(await text.inputValue()), 'and made again');
+    await page.getByRole('button', { name: /^Close Größe/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await until(() => readFileSync(file, 'utf8').includes('Ünï 👩‍👩‍👧\r\n'), 'saved with its line ends');
+  },
+
+  /** A file that another program changes, renames and deletes, and one that is saved to another folder. */
+  async outside({ page, answer, home, view, shot, told }) {
+    const file = join(home, 'notes.md');
+    writeFileSync(file, '# Notes\n\none\n\ntwo\n\nthree\n');
+    await page.getByRole('button', { name: 'Markdown Studio' }).click();
+    await answer(file);
+    await view().getByRole('button', { name: 'Open…' }).click();
+    const text = view().getByRole('textbox', { name: 'Markdown source' });
+    await text.waitFor();
+    writeFileSync(file, '# Notes\n\none\n\nTWO\n\nthree\n');
+    await told('changed by another program');
+    await until(async () => /TWO/.test(await text.inputValue()), 'loaded again');
+    await text.focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('mine');
+    writeFileSync(file, '# Notes\n\nONE\n\nTWO\n\nthree\n');
+    await view().getByRole('button', { name: 'Compare…' }).click();
+    const box = page.getByRole('dialog');
+    await box.getByText('Both sides changed other places').waitFor();
+    await shot('md-compare');
+    await box.getByRole('button', { name: 'Keep both' }).click();
+    await until(async () => (await text.inputValue()) === '# Notes\n\nONE\n\nTWO\n\nthree\nmine', 'both changes are there');
+    await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
+    assert.equal(readFileSync(file, 'utf8'), '# Notes\n\nONE\n\nTWO\n\nthree\nmine');
+    renameSync(file, join(home, 'other.md'));
+    await view().getByRole('button', { name: 'Go on with the new name' }).click();
+    await page.getByRole('tab', { name: 'other.md' }).waitFor();
+    rmSync(join(home, 'other.md'));
+    await view().getByText('The file was moved or deleted').waitFor();
+    await view().getByRole('button', { name: 'Write it again' }).click();
+    await until(() => existsSync(join(home, 'other.md')), 'written again');
+    // Another folder: the address of a picture has to change.
+    await text.focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n\n![P](p.png)');
+    mkdirSync(join(home, 'deep'));
+    await answer(join(home, 'deep', 'copy.md'));
+    await page.keyboard.press('Control+Shift+s');
+    await box.getByText('../p.png').waitFor();
+    await shot('md-moving');
+    await box.getByRole('button', { name: 'Change them' }).click();
+    await until(() => existsSync(join(home, 'deep/copy.md')), 'saved there');
+    assert.match(readFileSync(join(home, 'deep/copy.md'), 'utf8'), /!\[P\]\(\.\.\/p\.png\)$/);
+  },
+
+  /** Tables and lists are changed in the source: by keys, by commands, by pasting and by a repair that is looked at first. */
+  async grids({ page, answer, home, view, shot }) {
+    const file = join(home, 'tables.md');
+    writeFileSync(
+      file,
+      '# Tables\n\n| Name | Sum |\n|---|--:|\n| b | 10 |\n| a | 9 |\n\nText\n\n| x | y |\n|---|---|\n| 1 | `a|b` | 3 |\n| 2 |\n\n1. one\n2. two\n   - child\n3. three\n\n- [ ] task\n',
+    );
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'Markdown Studio' }).click();
+    await answer(file);
+    await view().getByRole('button', { name: 'Open…' }).click();
+    const text = view().getByRole('textbox', { name: 'Markdown source' }),
+      live = view().getByRole('document'),
+      box = page.getByRole('dialog'),
+      value = () => text.inputValue();
+    /** Puts the cursor right behind some words, as a click would. */
+    const to = async (words) => {
+      await text.focus();
+      await text.evaluate((f, w) => {
+        const n = f.value.indexOf(w) + w.length;
+        f.setSelectionRange(n, n);
+      }, words);
+      await page.waitForTimeout(50);
+    };
+    const paste = async (words) => {
+      await page.evaluate((w) => navigator.clipboard.writeText(w), words);
+      await page.keyboard.press('Control+v');
+    };
+    const act = async (name) => {
+      await view().getByRole('button', { name: 'Table', exact: true }).click();
+      await view().getByRole('menuitem', { name, exact: true }).click();
+    };
+    await live.locator('td', { hasText: '10' }).waitFor();
+    await to('| b');
+    await act('Sort rows, smallest first');
+    await until(async () => /a +\|[^\n]*\n\| b/.test(await value()), 'whole rows are sorted');
+    await to('| b');
+    await act('Row below');
+    await page.keyboard.type('new');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('7');
+    await live.locator('td', { hasText: 'new' }).waitFor();
+    assert.match(await value(), /\| new +\| +7 +\|/);
+    await page.keyboard.press('Control+z');
+
+    // Values from a spreadsheet are looked at first and stay what they are.
+    await to('Text');
+    await paste('Code\tPrice\tDate\n007\t€ 1.50\t01/02/2024\n=A1+1\t"two\nlines"\ta|b\n');
+    await box.getByText('3 rows, 3 columns').waitFor();
+    await shot('md-paste');
+    await box.getByRole('button', { name: 'Paste the table' }).click();
+    await live.locator('td', { hasText: '=A1+1' }).waitFor();
+    assert.match(await value(), /\| 007 +\| € 1\.50 +\| 01\/02\/2024 \|/);
+    assert.equal(await live.locator('td', { hasText: 'a|b' }).first().textContent(), 'a|b');
+    await to('| 007');
+    await act('Copy for a spreadsheet');
+    await until(
+      async () => (await page.evaluate(() => navigator.clipboard.readText())).includes('007\t€ 1.50\t01/02/2024'),
+      'copied with tabs',
+    );
+    await to('Text');
+    await paste('only words, not a table');
+    await until(async () => (await value()).includes('Textonly words, not a table'), 'words are pasted as they are');
+
+    // A broken table is mended only where it was chosen.
+    await to('| 1 ');
+    const before = await value();
+    await act('Repair…');
+    await box.getByRole('list', { name: 'Mistakes in the table' }).waitFor();
+    await shot('md-repair');
+    assert.equal(await value(), before, 'nothing changes before it is confirmed');
+    await box.getByRole('button', { name: /^Repair (one place|\d+ places)$/ }).click();
+    await until(async () => (await value()) !== before, 'repaired');
+    await page.keyboard.press('Control+z');
+    await until(async () => (await value()) === before, 'one step takes the repair back');
+
+    // Lists.
+    await to('2. two');
+    await page.keyboard.press('Alt+ArrowUp');
+    await until(async () => (await value()).includes('1. two\n   - child\n2. one\n3. three'), 'an item moves with its children');
+    await to('3. three');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('four');
+    assert.match(await value(), /3\. three\n4\. four/);
+    await page.keyboard.press('Tab');
+    await until(async () => /3\. three\n   1\. four/.test(await value()), 'Tab moves the item in');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    assert.match(await value(), /4\. four\n\n/, 'an empty item ends the list');
+    await to('[ ] task');
+    await page.keyboard.press('Control+Enter');
+    await until(async () => (await value()).includes('- [x] task'), 'ticked');
+    assert.equal(await view().locator('.line.near').count(), 1, 'only the line with the cursor is marked');
+    await shot('md-tables');
+  },
+
+  /** Finding with patterns, several cursors, blocks by a slash, links, pictures, checks and the switcher. */
+  async studio({ page, answer, home, view, shot, clip }) {
+    const file = join(home, 'words.md');
+    writeFileSync(
+      file,
+      '# Words\n\ncat 12, cat 7\n\n## Same\n\nSee [there](#nowhere) and ![gone](gone.png).\n\n## Same\n\n```js\nconst a = 1;\n```\n\ncat end\n',
+    );
+    await page.getByRole('button', { name: 'Markdown Studio' }).click();
+    await answer(file);
+    await view().getByRole('button', { name: 'Open…' }).click();
+    const text = view().getByRole('textbox', { name: 'Markdown source' }),
+      live = view().getByRole('document'),
+      box = page.getByRole('dialog'),
+      value = () => text.inputValue();
+    await live.getByRole('heading', { name: 'Words' }).waitFor();
+    await text.focus();
+    await page.keyboard.press('Control+Home');
+
+    await page.keyboard.press('Control+h');
+    await page.keyboard.type('cat (\\d+)');
+    await view().getByRole('button', { name: 'Regular expression' }).click();
+    await view().getByText('1 of 2', { exact: true }).waitFor();
+    await view().getByRole('textbox', { name: 'Replace with' }).fill('$1 dogs');
+    await shot('md-find');
+    await view().getByRole('button', { name: 'All…' }).click();
+    await box.getByText('12 dogs').first().waitFor();
+    await shot('md-replace');
+    await box.getByRole('button', { name: 'Replace 2' }).click();
+    await until(async () => (await value()).includes('12 dogs, 7 dogs'), 'both are replaced');
+    await view().getByRole('textbox', { name: 'Find', exact: true }).fill('(');
+    await view().locator('.finder .bad').waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+z');
+    await until(async () => (await value()).includes('cat 12, cat 7'), 'one step takes all back');
+
+    // Several cursors.
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Control+d');
+    await page.keyboard.type('cow');
+    await until(async () => /cow 12, cow 7[^]*cow end/.test(await value()), 'written at three places');
+    await page.keyboard.press('Escape');
+
+    // A slash in an empty line offers blocks.
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n/tab');
+    await page.getByRole('option', { name: 'Table', exact: true }).waitFor();
+    await shot('md-slash');
+    await page.keyboard.press('Enter');
+    await until(
+      async () => (await value()).includes('| Heading | Heading |') && !(await value()).includes('/tab'),
+      'a table is put in',
+    );
+
+    // A link with its dialog.
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n\n');
+    await view().getByRole('button', { name: 'Link…', exact: true }).click();
+    await box.getByRole('textbox', { name: 'Words' }).fill('up [there');
+    await box.getByLabel('Or a heading in this document').selectOption('#words');
+    await shot('md-link');
+    await box.getByRole('button', { name: 'Insert' }).click();
+    await live.getByRole('link', { name: 'up [there' }).waitFor();
+
+    // Checks lead to the mistakes.
+    await view().getByRole('tab', { name: 'Checks' }).click();
+    await view().getByText('No place here has this name').waitFor();
+    await shot('md-checks');
+    await view()
+      .getByRole('button', { name: /No place here has this name/ })
+      .click();
+    assert.equal(await text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length), 7);
+
+    // A screenshot is kept beside the document only after a question.
+    await clip(40, 30);
+    await page.keyboard.press('Control+End');
+    await text.evaluate((f) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(4)], 'image.png', { type: 'image/png' }));
+      f.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await box.getByLabel('Name').waitFor();
+    assert.ok(!existsSync(join(home, 'assets')), 'nothing is written before the answer');
+    await box.getByLabel('Name').fill('Blue Größe');
+    await shot('md-screenshot');
+    await box.getByRole('button', { name: 'Save and insert' }).click();
+    await until(() => existsSync(join(home, 'assets')), 'the picture is kept');
+    assert.equal(readdirSync(join(home, 'assets')).length, 1);
+    await live.getByRole('img', { name: 'Blue Größe' }).waitFor();
+
+    await page.keyboard.press('Control+Shift+o');
+    await box.getByRole('combobox', { name: 'Name' }).fill('same');
+    await shot('md-switch');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await until(
+      async () => (await text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length)) === 9,
+      'at the second one',
+    );
   },
 
   /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */
