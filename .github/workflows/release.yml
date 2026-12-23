@@ -7,12 +7,16 @@ on:
         description: Put the installers in a draft release
         type: boolean
         default: false
+      publish:
+        description: Publish that draft when every test and installer passed (owner only)
+        type: boolean
+        default: false
 permissions:
   contents: read
 # A newer trial build replaces an older one. A build for a draft is never stopped.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ !inputs.draft }}
+  cancel-in-progress: ${{ !inputs.draft && !inputs.publish }}
 env:
   RUSTUP_TOOLCHAIN: 1.100.1
 jobs:
@@ -144,7 +148,7 @@ jobs:
           if-no-files-found: error
   # The owner looks at the draft and publishes it on GitHub, which also creates the version tag.
   draft:
-    if: inputs.draft
+    if: inputs.draft || inputs.publish
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -170,3 +174,20 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+  # Only when the owner chose it. If the tests are not finished yet, the draft stays and this job can be run again.
+  publish:
+    if: inputs.publish
+    needs: draft
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: installer-*, path: all, merge-multiple: true }
+      - run: cd all && sha256sum -- * > SHA256SUMS.txt
+      - run: scripts/publish.sh all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LC_ALL: C
