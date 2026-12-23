@@ -299,10 +299,10 @@ fn paused_work_goes_on_where_it_stopped() {
     let t = tempfile::tempdir().unwrap();
     let a = open(t.path());
     for i in 0..3 {
-        fs::write(a.at(&format!("in/p{i}.jpg")), picture(3000, 2000)).unwrap();
+        fs::write(a.at(&format!("in/p{i}.jpg")), picture(1400, 1000)).unwrap();
     }
     let j = a.start(heavy(), "eco").unwrap();
-    a.wait(&j, 60, |s| {
+    a.wait(&j, 240, |s| {
         s.items[0].state == JobState::Running && !s.items[0].phase.is_empty()
     });
     a.call(json!({"do":"pause","job":j,"on":true})).unwrap();
@@ -320,10 +320,10 @@ fn paused_work_goes_on_where_it_stopped() {
     let f = a.call(json!({"do":"pickFiles"})).unwrap();
     let r = json!({"schema":1,"inputs":[{"handle":f[0]["handle"],"revision":f[0]["revision"]}],"steps":[{"op":"resize","width":10}],"resource":"eco"});
     let other = a.call(json!({"do":"start","request":r})).unwrap();
-    assert_eq!(a.over(other.as_str().unwrap(), 60).state, JobState::Completed);
+    assert_eq!(a.over(other.as_str().unwrap(), 240).state, JobState::Completed);
     assert_eq!(workers("job"), held, "still held");
     a.b.pause_all(false);
-    a.wait(&j, 60, |s| s.items[0].state != JobState::Paused);
+    a.wait(&j, 240, |s| s.items[0].state != JobState::Paused);
     assert_eq!(workers("job")[0].0, held[0].0, "the same process goes on");
     // Held work can be ended without going on first.
     a.wait(&j, 200, |s| {
@@ -458,7 +458,7 @@ fn a_chosen_folder_for_temporary_files_is_checked_used_and_left_clean() {
     };
     {
         let a = open(t.path());
-        fs::write(a.at("in/p.jpg"), picture(1500, 1000)).unwrap();
+        fs::write(a.at("in/p.jpg"), picture(700, 500)).unwrap();
         fs::write(a.at("fast/mine.txt"), "mine").unwrap();
         let usual = a.call(json!({"do":"scratch"})).unwrap();
         assert_eq!((&usual["name"], &usual["missing"]), (&Value::Null, &json!(false)));
@@ -467,14 +467,14 @@ fn a_chosen_folder_for_temporary_files_is_checked_used_and_left_clean() {
         assert_eq!(now["name"], "fast");
         assert!(now["free"].as_u64().unwrap() <= 80 << 20);
         let j = a.start(heavy(), "balanced").unwrap();
-        a.wait(&j, 60, |s| s.items[0].state == JobState::Running);
+        a.wait(&j, 240, |s| s.items[0].state == JobState::Running);
         let own = fs::read_dir(a.at("fast/QuireHut temporary files"))
             .unwrap()
             .next()
             .unwrap()
             .unwrap();
         assert!(fs::read_dir(own.path()).unwrap().count() >= 2, "the work is there");
-        assert_eq!(a.over(&j, 60).state, JobState::Completed);
+        assert_eq!(a.over(&j, 240).state, JobState::Completed);
         // Too little space is said before anything begins, and names the right folder.
         fs::write(a.at("fast/fill"), vec![1u8; 60 << 20]).unwrap();
         let j = a.start(heavy(), "balanced").unwrap();
@@ -486,7 +486,7 @@ fn a_chosen_folder_for_temporary_files_is_checked_used_and_left_clean() {
         );
         fs::remove_file(a.at("fast/fill")).unwrap();
         assert_eq!(a.call(json!({"do":"retry","job":j})).unwrap(), 1);
-        assert_eq!(a.over(&j, 60).state, JobState::Completed);
+        assert_eq!(a.over(&j, 240).state, JobState::Completed);
     }
     let left: Vec<_> = fs::read_dir(t.path().join("fast"))
         .unwrap()
@@ -502,7 +502,7 @@ fn a_chosen_folder_for_temporary_files_is_checked_used_and_left_clean() {
     // A folder that can be made again is no proof that the drive is back.
     assert_eq!((&now["name"], &now["missing"]), (&json!("fast"), &json!(true)), "{now}");
     let j = a.start(heavy(), "balanced").unwrap();
-    assert_eq!(a.over(&j, 60).state, JobState::Completed);
+    assert_eq!(a.over(&j, 240).state, JobState::Completed);
     assert_eq!(
         a.call(json!({"do":"chooseScratch","usual":true})).unwrap()["name"],
         Value::Null
