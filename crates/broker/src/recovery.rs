@@ -217,12 +217,12 @@ impl Recovery {
         let _ = fs::remove_dir(dir);
         let _ = dir.parent().map(fs::remove_dir);
     }
-    /// What runs that are over have left behind. A run that still works keeps its folder in `work`.
+    /// What runs that are over have left behind. A run that still works holds the lock of its folder in `work`.
     pub fn list(&self, work: &Path) -> Vec<Unsaved> {
         let mut out = vec![];
         for run in fs::read_dir(&self.root).into_iter().flatten().flatten() {
             let name = run.file_name().to_string_lossy().into_owned();
-            if !plain(&name) || name == self.run || work.join(&name).exists() {
+            if !plain(&name) || name == self.run || ff_jobs::notes::goes_on(&work.join(&name)) {
                 continue;
             }
             for f in fs::read_dir(run.path()).into_iter().flatten().flatten() {
@@ -297,7 +297,11 @@ mod tests {
         assert_eq!(next.get(&l[0].id).unwrap().path, i.path);
         // Another run that still works is left alone, and names cannot lead elsewhere.
         fs::create_dir_all(work.join("run1")).unwrap();
+        let held = fs::File::create(work.join("run1/lock")).unwrap();
+        held.try_lock().unwrap();
         assert!(next.list(&work).is_empty());
+        held.unlock().unwrap();
+        assert_eq!(next.list(&work).len(), 1, "a folder that stayed hides nothing");
         assert!(next.get("../run1/s1").is_err() && next.forget("run1/../x").is_err());
         i.password = Secret("open".into());
         r.keep("s1", &i, "x".into(), &[turn()], &work).unwrap();

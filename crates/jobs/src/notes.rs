@@ -12,10 +12,18 @@ use std::{
 
 const LIMIT: u64 = 512 << 20;
 
+/// Whether the run that a working folder belongs to still goes on: then it holds the lock in there.
+///
+/// The folder alone says nothing. One of a killed run stays when it can't be removed, as on Windows for as long
+/// as a process that run had started keeps a file open.
+pub fn goes_on(work: &Path) -> bool {
+    fs::File::open(work.join("lock")).is_ok_and(|f| f.try_lock().is_err())
+}
+
 #[derive(Debug, Clone)]
 pub struct Notes {
     root: PathBuf,
-    /// Working folders of runs. One that still exists belongs to a run that goes on.
+    /// Working folders of runs.
     work: PathBuf,
     run: String,
 }
@@ -95,7 +103,7 @@ impl Notes {
         let mut out = vec![];
         for run in fs::read_dir(&self.root).into_iter().flatten().flatten() {
             let name = run.file_name().to_string_lossy().into_owned();
-            if !plain(&name) || name == self.run || self.work.join(&name).exists() {
+            if !plain(&name) || name == self.run || goes_on(&self.work.join(&name)) {
                 continue;
             }
             for f in fs::read_dir(run.path()).into_iter().flatten().flatten() {
@@ -154,8 +162,13 @@ mod tests {
         // The end came in the middle of a line.
         private(&a.own("x", "log"), true).unwrap().write_all(b"{\"cu").unwrap();
         fs::create_dir_all(t.path().join("work/run1")).unwrap();
+        let lock = fs::File::create(t.path().join("work/run1/lock")).unwrap();
+        lock.try_lock().unwrap();
         assert!(b.left().is_empty(), "that run still works");
-        fs::remove_dir(t.path().join("work/run1")).unwrap();
+        // The folder of a killed run can't always be removed, and it must not hide what is left.
+        lock.unlock().unwrap();
+        assert_eq!(b.left(), ["run1/x"]);
+        fs::remove_dir_all(t.path().join("work/run1")).unwrap();
         assert_eq!(b.left(), ["run1/x"]);
         let (n, l): (Vec<String>, Vec<u32>) = b.read("run1/x").unwrap();
         assert_eq!((n.len(), l), (2, vec![1, 2]));

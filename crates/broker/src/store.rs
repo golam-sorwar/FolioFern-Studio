@@ -137,24 +137,23 @@ pub(crate) fn missing(what: &str) -> FfError {
 
 /// Holds the working folders in a place that somebody chose.
 const CHOSEN: &str = "QuireHut temporary files";
-/// Private working folder. Folders left by crashed runs are removed; those in use are locked.
+/// Removes the folders that crashed runs have left, as far as nothing keeps them. Those in use are locked.
+fn sweep(root: &Path) {
+    for e in fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let own = name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        if own && e.file_type().is_ok_and(|t| t.is_dir()) && !ff_jobs::notes::goes_on(&e.path()) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
+}
+/// Private working folder.
 fn workspace(root: &Path) -> Result<(PathBuf, fs::File)> {
     fs::create_dir_all(root)?;
     if !fs::symlink_metadata(root)?.is_dir() {
         return Err(FfError::invalid("choose another folder; a link stands in the way here"));
     }
-    for e in fs::read_dir(root)?.flatten() {
-        let p = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        let own = name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit());
-        if !own || !e.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let free = fs::File::open(p.join("lock")).map_or(true, |f| f.try_lock().is_ok());
-        if free {
-            let _ = fs::remove_dir_all(p);
-        }
-    }
+    sweep(root);
     let dir = root.join(id());
     fs::create_dir(&dir)?;
     #[cfg(unix)]
@@ -2247,6 +2246,8 @@ impl Broker {
         self.reader.end();
         for d in self.scratches() {
             let _ = fs::remove_dir_all(&d);
+            // What could not be removed at the start is free by now.
+            d.parent().iter().for_each(|p| sweep(p));
             // Only goes when nobody else uses the folder that was made for this.
             let _ = d.parent().filter(|p| p.ends_with(CHOSEN)).map(fs::remove_dir);
         }

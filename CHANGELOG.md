@@ -26,7 +26,7 @@
 - While you type, you are told when a paragraph runs over other content or has no room at the end of its page. The last lines can go on the next page, above a paragraph you choose or as the beginning of it, and both pages show the result before you apply it
 - Copy files safely: a folder, stick or card is copied and every copy is read back and compared before it counts. Moving is a separate choice and removes an original only after that. A drive that is unplugged or full stops the transfer, which goes on later, and a list of the files can be saved as CSV, JSON or Markdown. `foliofern copy` does the same
 - Jobs show speed and remaining time once they can be told, can be put in another order, and are paused in the middle of a file on Linux and macOS
-- Batches and transfers that a crash interrupted are offered on Home, to finish the rest
+- Batches and transfers that a crash interrupted are offered on Home, to finish the rest. On Windows they are offered too when a leftover process still keeps a file of the ended application open, and so are unsaved documents
 - Automatic, Eco, Balanced and Performance decide how much works at once. Automatic looks at the battery and free memory
 - Temporary files can go to a folder you choose, and too little space is said before the work begins
 - Find a tool suggests what suits the open file before you type. Ctrl or ⌘ and J opens the jobs
