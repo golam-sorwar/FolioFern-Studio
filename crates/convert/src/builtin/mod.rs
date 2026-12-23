@@ -19,6 +19,7 @@ pub mod rtf;
 pub mod shapes;
 pub mod sheet;
 pub mod symbols;
+pub mod tags;
 pub mod xlsx;
 
 use ff_core::{FfError, OfficeOptions, Result, Warning};

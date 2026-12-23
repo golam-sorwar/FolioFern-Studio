@@ -17,6 +17,7 @@ use crate::{
         html,
         ink::{Ink, Op},
         lines::{Inline, Number, Piece},
+        tags::{self, Tags},
     },
     markup::Beside,
     text::{esc, rtl},
@@ -209,6 +210,8 @@ pub fn to_pdf(
     if sheets.iter().all(|s| s.2) {
         return Err(FfError::invalid("the document is empty"));
     }
+    // From here on the document itself says what each part is.
+    ink.tags = Some(Tags::default());
     let mut story = Story {
         collapse: true,
         ..Default::default()
@@ -222,14 +225,20 @@ pub fn to_pdf(
             s.valign = 0.35;
         } else {
             let strip = |t: &str, ink: &mut Ink| pages::strip(t, &facts, &css, options, &paper.section(lies), ink);
+            // Running lines are not part of the text.
+            let tags = ink.tags.take();
             s.headers[0] = strip(&options.design.header, &mut ink)?;
             s.footers[0] = strip(&options.design.footer, &mut ink)?;
+            ink.tags = tags;
             s.first = options.design.plain_first && !cover && story.sections.is_empty();
         }
         story.sections.push(s);
     }
     let small = css_for(None) + &format!("body{{font-size:{:.2}pt}} p{{margin-bottom:.3em}}", size * 0.82);
-    for n in &notes {
+    for (i, n) in notes.iter().enumerate() {
+        if let Some(t) = &mut ink.tags {
+            t.now = t.notes.get(&i).copied().unwrap_or(tags::NONE);
+        }
         let n = format!("<body>{n}</body>");
         story
             .notes
@@ -263,6 +272,10 @@ fn describe(f: &Facts, d: &mut ff_pdf::Doc) -> Result<()> {
         if !v.trim().is_empty() {
             d.info_mut()?.set(k, lopdf::text_string(v));
         }
+    }
+    if !f.title.trim().is_empty() {
+        let show = lopdf::Dictionary::from_iter([("DisplayDocTitle", true.into())]);
+        d.catalog_mut()?.set("ViewerPreferences", show);
     }
     if !f.language.is_empty() {
         let language = lopdf::Object::string_literal(f.language.as_str());
@@ -636,7 +649,11 @@ impl Writer<'_> {
                 self.out += "</figure>";
             }
             Block::Caption { number } => {
-                let _ = write!(self.out, "<p class=\"caption\"{id}{}>", dir(&parse::words(&b.inlines)));
+                let _ = write!(
+                    self.out,
+                    "<p class=\"caption\" x-role=\"Caption\"{id}{}>",
+                    dir(&parse::words(&b.inlines))
+                );
                 if let Some(n) = number {
                     let _ = write!(self.out, "Table {n}: ");
                 }
@@ -672,7 +689,7 @@ impl Writer<'_> {
             .filter(|h| h.1 >= least && h.1 < least + depth)
             .take(5000)
             .collect();
-        self.out += "<div class=\"toc\">";
+        self.out += "<div class=\"toc\" x-role=\"TOC\">";
         for (_, level, anchor, words) in list {
             let a = esc(anchor);
             let number = match self.target {
@@ -681,7 +698,7 @@ impl Writer<'_> {
             };
             let _ = write!(
                 self.out,
-                "<p{} style=\"padding-left:{}pt\"><a href=\"#{a}\">{}</a>{number}</p>",
+                "<p{} style=\"padding-left:{}pt\" x-role=\"TOCI\"><a href=\"#{a}\">{}</a>{number}</p>",
                 if rtl(words) { " dir=\"rtl\"" } else { "" },
                 (level - least) as usize * 14,
                 esc(words)
@@ -714,7 +731,7 @@ impl Writer<'_> {
                 }
             }
             if numbered {
-                let _ = write!(self.out, "<span class=\"no\">{:>wide$}  </span>", i + 1);
+                let _ = write!(self.out, "<span class=\"no\" x-role=\"\">{:>wide$}  </span>", i + 1);
             }
             for (hue, words) in l {
                 let theme = self.options.design.code;
@@ -826,6 +843,7 @@ impl Writer<'_> {
                     Drawing {
                         w: d.h,
                         h: d.w,
+                        alt: d.alt,
                         ops: vec![Op::Group {
                             m: Matrix([0.0, -1.0, 1.0, 0.0, 0.0, d.w]),
                             clip: None,
@@ -859,8 +877,8 @@ impl Writer<'_> {
                 }];
                 (d.w, d.h) = (d.w * k, d.h * k);
             }
-            let d = self.place(d);
-            let _ = write!(self.out, "<p class=\"drawing\">{d}</p>");
+            let d = self.place(d, "Figure");
+            let _ = write!(self.out, "<p class=\"drawing\" x-role=\"-\">{d}</p>");
             if !words.is_empty() {
                 let _ = write!(self.out, "<figcaption>{}</figcaption>", esc(&words));
             }
@@ -930,7 +948,7 @@ impl Writer<'_> {
         ) {
             Ok(mut d) => {
                 d.alt = tex.trim().to_owned();
-                Some(self.place(d))
+                Some(self.place(d, "Formula"))
             }
             Err(t) => {
                 let source = &self.doc.text()[at.at()];
@@ -952,7 +970,7 @@ impl Writer<'_> {
         }
     }
     /// Keeps a drawing for later and writes where it goes. Too large ones are made smaller.
-    fn place(&mut self, mut d: Drawing) -> String {
+    fn place(&mut self, mut d: Drawing, role: &str) -> String {
         if self.target == Target::Web {
             return self.web_drawing(d);
         }
@@ -973,9 +991,14 @@ impl Writer<'_> {
         } else {
             d
         };
-        self.drawings.push(d);
         // The slot of a page number holds its place in the line; no name in a document has a space.
-        format!("<x-ref to=\"draw {}\" was=\"\">", self.drawings.len() - 1)
+        let n = self.drawings.len();
+        let slot = format!(
+            "<x-ref to=\"draw {n}\" was=\"\" x-role=\"{role}\" alt=\"{}\">",
+            esc(&d.alt)
+        );
+        self.drawings.push(d);
+        slot
     }
     fn picture(&mut self, list: &[MdInline], i: usize, sizes: &str) {
         let Kind::Image { asset, .. } = list[i].kind else {
@@ -1188,6 +1211,11 @@ fn tiles(d: Drawing, w: f64, h: f64) -> Vec<(Drawing, String)> {
                 w: tw,
                 h: th,
                 ops: vec![group(Matrix::ID, Some(clip), vec![inner])],
+                alt: if words.is_empty() {
+                    d.alt.clone()
+                } else {
+                    format!("{} ({words})", d.alt)
+                },
                 ..Default::default()
             };
             out.push((tile, words));
@@ -1242,13 +1270,22 @@ fn fill(blocks: &mut [Laid], all: &[Rc<Inline>], depth: usize) {
         match b {
             Laid::Para(p) => {
                 let slot = |x: &Piece| match x {
-                    Piece::Number(Number::PageOf(n, _), _) => n.strip_prefix("#draw ")?.parse::<usize>().ok(),
+                    Piece::Number(Number::PageOf(n, _), l) => {
+                        Some((n.strip_prefix("#draw ")?.parse::<usize>().ok()?, l.tag))
+                    }
                     _ => None,
                 };
                 if p.pieces.iter().any(|x| slot(x).is_some()) {
                     for x in &mut Rc::make_mut(p).pieces {
-                        if let Some(d) = slot(x).and_then(|i| all.get(i)) {
-                            *x = Piece::Object(d.clone());
+                        let Some((i, tag)) = slot(x) else { continue };
+                        if let Some(d) = all.get(i) {
+                            let mut d = d.clone();
+                            if tag != tags::NONE {
+                                let d = Rc::make_mut(&mut d);
+                                let ops = std::mem::take(&mut d.ops);
+                                d.ops = vec![Op::Tag { tag, ops }];
+                            }
+                            *x = Piece::Object(d);
                         }
                     }
                 }

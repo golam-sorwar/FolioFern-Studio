@@ -192,6 +192,14 @@ struct Chunk {
     tied: bool,
 }
 impl Chunk {
+    /// The same once more, for the eye alone.
+    fn repeated(&self) -> Self {
+        let ops = self.ops.clone();
+        Self {
+            ops: vec![Op::Tag { tag: 0, ops }],
+            ..*self
+        }
+    }
     fn lifted(self, by: f64) -> Self {
         Self {
             y: self.y + by,
@@ -1353,8 +1361,11 @@ impl<'a> Press<'a> {
                                 cell: k,
                                 top: area.y,
                                 past: 0.0,
-                                chunks: l.chunks.clone(),
-                                front: l.front.clone(),
+                                chunks: l.chunks.iter().map(Chunk::repeated).collect(),
+                                front: vec![Op::Tag {
+                                    tag: 0,
+                                    ops: l.front.clone(),
+                                }],
                                 h: l.h,
                                 whole: true,
                                 cut: false,
@@ -1826,7 +1837,7 @@ fn headings(ops: &[Op], out: &mut Vec<String>) {
             Op::Heading {
                 level: 1 | 2, title, ..
             } => out.push(short(title)),
-            Op::Group { ops, .. } => headings(ops, out),
+            Op::Group { ops, .. } | Op::Tag { ops, .. } => headings(ops, out),
             _ => {}
         }
     }
@@ -1842,7 +1853,7 @@ fn named(ops: &[Op], f: &mut dyn FnMut(&str)) {
     for o in ops {
         match o {
             Op::Place { name, .. } => f(name),
-            Op::Group { ops, .. } => named(ops, f),
+            Op::Group { ops, .. } | Op::Tag { ops, .. } => named(ops, f),
             _ => {}
         }
     }

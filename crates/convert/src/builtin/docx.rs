@@ -1761,6 +1761,7 @@ impl<'b> Reader<'_, 'b> {
                 ops.push(Op::Link {
                     area: [0.0, 0.0, w, h],
                     to: Target::Web(r.target.clone()),
+                    tag: 0,
                 });
             }
             if a.is("inline") {

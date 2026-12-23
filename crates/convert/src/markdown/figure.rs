@@ -338,6 +338,7 @@ impl Svg<'_> {
                     self.ops(ops, depth + 1)?;
                     self.out += if clip.is_some() { "</g></g>" } else { "</g>" };
                 }
+                Op::Tag { ops, .. } => self.ops(ops, depth + 1)?,
                 Op::Picture { .. } => return Err(FfError::unsupported("pictures in drawings")),
                 // Drawings lead nowhere.
                 Op::Link { .. } | Op::Place { .. } | Op::Heading { .. } => {}

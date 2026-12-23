@@ -216,6 +216,7 @@ fn look(ops: &[Op], m: Matrix, clip: Option<[f64; 4]>, area: [f64; 4], depth: us
                 };
                 look(ops, next, c, area, depth + 1, found);
             }
+            Op::Tag { ops, .. } => look(ops, m, clip, area, depth + 1, found),
             _ => {}
         }
     }

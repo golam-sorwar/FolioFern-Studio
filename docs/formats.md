@@ -61,7 +61,7 @@
 | Template, font, size, code colours | – | – | Yes | Yes | Yes |
 | Your style file (.css) | – | – | A safe part; the rest is named | No | A safe part; the rest is named |
 
-A web page holds no scripts and loads nothing. In a PDF, words can be searched and copied, but there are no tags for screen readers.
+A web page holds no scripts and loads nothing. A PDF says what each part is, for screen readers: headings, lists, tables with their headings, code, links, notes, and pictures with their descriptions, in the order of the document. A drawing brings a description of its own, and a formula its source.
 
 ## Video and sound
 

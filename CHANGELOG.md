@@ -11,6 +11,7 @@
 - Letters that no font on the computer has are no longer copied and found in the PDF as other letters, and a drawing names them
 - Markdown pages have templates for reports, technical documentation, README files, academic papers and plain pages, with cover, numbered contents, header, footer, own margins, turned sections and a safe part of your own style file. Wide tables turn their page, are divided with their first column repeated, or get smaller letters, and are never cut
 - Markdown becomes Word documents, web pages, bundles with all files, pictures of pages and SVG drawings, in Markdown Studio, Convert, Batch and on the command line. What a format can't keep is said first
+- PDFs from Markdown hold their headings, lists, tables, links, notes and descriptions of pictures and drawings for screen readers, in the order of the document
 - What the print preview shows is the finished file: the same bytes are saved and printed, and nothing is saved when something changed in between
 - Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
 - Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept

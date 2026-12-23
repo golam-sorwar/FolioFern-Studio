@@ -970,6 +970,7 @@ impl Scene<'_, '_> {
             out.push(Op::Link {
                 area: [f.x, f.y, f.w, f.h],
                 to: Target::Web(r.target.clone()),
+                tag: 0,
             });
         }
         Ok(out)

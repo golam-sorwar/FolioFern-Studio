@@ -739,12 +739,14 @@ impl Ink {
             let (a, w) = (&line[k], advance[k]);
             let l = &a.look;
             notes.extend(a.note);
+            // Readers need the space between two lines, which nobody sees.
+            let read = l.tag > 0 && k >= last && matches!(a.kind, Kind::Space) && a.w < l.size;
             let drawn = k < last || matches!(a.kind, Kind::Tab);
             if drawn && w > 0.0 {
                 b.marks(l, pen, w);
             }
             match (&a.kind, &a.text) {
-                (Kind::Word | Kind::Space, Some(g)) if k < last => {
+                (Kind::Word | Kind::Space, Some(g)) if k < last || read && k == last => {
                     let mut marks = g.shaped.marks.clone();
                     let unit = 1000.0 / (g.size * l.stretch).max(0.01);
                     if l.spacing != 0.0 {
@@ -780,6 +782,7 @@ impl Ink {
                                     colour: l.colour,
                                     alpha: l.alpha,
                                     marks,
+                                    tag: l.tag,
                                 },
                             ));
                             b.under.push(l.rise);
@@ -840,6 +843,8 @@ impl Ink {
                     colour: l.colour,
                     alpha: l.alpha,
                     marks: s.marks.clone(),
+                    // Dots before a number and hyphens of divided words are not read.
+                    tag: 0,
                 }),
             });
             x += s.width * size * l.stretch;
@@ -930,8 +935,9 @@ impl Drawn {
         }
         if let Some(t) = &l.link {
             let (y, h) = (self.base - l.size * 0.8, l.size);
-            if let Some(Op::Link { area, to }) = self.ops.iter_mut().rev().find(|o| matches!(o, Op::Link { .. })) {
-                if to == t.as_ref() && same(area[0] + area[2], x) {
+            let last = self.ops.iter_mut().rev().find(|o| matches!(o, Op::Link { .. }));
+            if let Some(Op::Link { area, to, tag }) = last {
+                if to == t.as_ref() && (*tag > 0) == (l.tag > 0) && same(area[0] + area[2], x) {
                     area[2] += w;
                     return;
                 }
@@ -939,6 +945,7 @@ impl Drawn {
             self.ops.push(Op::Link {
                 area: [x, y, w, h],
                 to: Target::clone(t),
+                tag: l.tag,
             });
         }
     }

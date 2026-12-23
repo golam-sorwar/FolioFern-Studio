@@ -153,8 +153,11 @@ struct Element {
     role: String,
     depth: usize,
     page: Option<ObjectId>,
-    marks: Vec<(ObjectId, i64)>,
+    /// Page, number, and how many came before in the whole structure.
+    marks: Vec<(ObjectId, i64, usize)>,
     alt: Option<String>,
+    /// The words it stands for, where the letters on the page don't say them.
+    said: Option<String>,
     parent: Option<usize>,
 }
 fn elements(doc: &Doc) -> Vec<Element> {
@@ -177,6 +180,7 @@ fn elements(doc: &Doc) -> Vec<Element> {
     };
     let mut out: Vec<Element> = vec![];
     let mut seen = HashSet::new();
+    let mut count = 0;
     // Kids are pushed in reverse, so that they come out in reading order.
     let mut todo: Vec<(&Object, usize, Option<ObjectId>, Option<usize>)> = vec![];
     if let Ok(k) = root.get(b"K") {
@@ -191,14 +195,16 @@ fn elements(doc: &Doc) -> Vec<Element> {
             Object::Array(a) => todo.extend(a.iter().rev().map(|k| (k, depth, page, parent))),
             Object::Integer(n) => {
                 if let (Some(p), Some(e)) = (page, parent) {
-                    out[e].marks.push((p, *n));
+                    out[e].marks.push((p, *n, count));
+                    count += 1;
                 }
             }
             Object::Dictionary(d) => {
                 let page = d.get(b"Pg").and_then(Object::as_reference).ok().or(page);
                 if let Some(n) = doc.key(d, "MCID").and_then(|n| n.as_i64().ok()) {
                     if let (Some(p), Some(e)) = (page, parent) {
-                        out[e].marks.push((p, n));
+                        out[e].marks.push((p, n, count));
+                        count += 1;
                     }
                     continue;
                 }
@@ -215,6 +221,7 @@ fn elements(doc: &Doc) -> Vec<Element> {
                     page,
                     marks: vec![],
                     alt: doc.key(d, "Alt").and_then(read_text),
+                    said: doc.key(d, "ActualText").and_then(read_text),
                     parent,
                 });
                 if let Ok(k) = d.get(b"K") {
@@ -251,14 +258,22 @@ fn marked_text(doc: &Doc, page: ObjectId) -> Result<HashMap<i64, String>> {
         at.push(open.iter().rev().find_map(|m| *m));
     }
     let mut out: HashMap<i64, String> = HashMap::new();
+    // Where the last letters of a mark ended. What goes on right there is the same word.
+    let mut ends: HashMap<i64, (f64, f64)> = HashMap::new();
     let c = walk::walk(doc, page)?;
     for s in &c.shows {
         let Some(m) = s.path.first().and_then(|p| at.get(*p).copied().flatten()) else {
             continue;
         };
         let t = out.entry(m).or_default();
+        let far = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+        let from = s.matrix.apply(0.0, 0.0);
+        let em = far(from, s.matrix.apply(0.0, s.size));
+        let last = ends.insert(m, s.matrix.apply(s.advance, 0.0));
+        let near = last.is_some_and(|l| far(l, from) < em * 0.12);
         if t.chars().count() < 400 {
-            if !t.is_empty() && !t.ends_with(' ') && s.glyphs.first().is_some_and(|g| !g.text.starts_with(' ')) {
+            if !near && !t.is_empty() && !t.ends_with(' ') && s.glyphs.first().is_some_and(|g| !g.text.starts_with(' '))
+            {
                 t.push(' ');
             }
             t.extend(s.glyphs.iter().map(|g| g.text.as_str()));
@@ -275,29 +290,43 @@ pub fn tags(doc: &Doc) -> Vec<TagFact> {
         .iter()
         .map(|e| e.page.and_then(|p| pages.get(&p).copied()))
         .collect();
+    // Words of parents and of what is inside them come in the order of the structure.
+    let mut marks: Vec<(usize, usize, ObjectId, i64)> = vec![];
     for (i, e) in all.iter().enumerate() {
-        for (p, m) in &e.marks {
-            if !pages.contains_key(p) {
-                continue;
+        marks.extend(e.marks.iter().map(|(p, m, n)| (*n, i, *p, *m)));
+    }
+    marks.sort_unstable();
+    let mut used = HashSet::new();
+    for (_, i, p, m) in marks {
+        if !pages.contains_key(&p) {
+            continue;
+        }
+        let w = words
+            .entry(p)
+            .or_insert_with(|| marked_text(doc, p).unwrap_or_default());
+        let Some(mut t) = w.get(&m) else { continue };
+        let mut up = Some(i);
+        let mut new = true;
+        while let Some(k) = up {
+            if let Some(s) = &all[k].said {
+                new = used.insert(k);
+                t = s;
             }
-            let w = words
-                .entry(*p)
-                .or_insert_with(|| marked_text(doc, *p).unwrap_or_default());
-            let Some(t) = w.get(m) else { continue };
-            // Parents say what their parts say, up to a readable length.
-            let mut up = Some(i);
-            while let Some(k) = up {
-                if said[k].chars().count() < 160 {
-                    if !said[k].is_empty() {
-                        said[k].push(' ');
-                    }
-                    said[k].extend(t.trim().chars().take(160));
+            up = all[k].parent;
+        }
+        // Parents say what their parts say, up to a readable length.
+        let mut up = Some(i);
+        while let Some(k) = up {
+            if new && said[k].chars().count() < 160 {
+                if !said[k].is_empty() {
+                    said[k].push(' ');
                 }
-                if place[k].is_none() {
-                    place[k] = pages.get(p).copied();
-                }
-                up = all[k].parent;
+                said[k].extend(t.trim().chars().take(160));
             }
+            if place[k].is_none() {
+                place[k] = pages.get(&p).copied();
+            }
+            up = all[k].parent;
         }
     }
     all.into_iter()
