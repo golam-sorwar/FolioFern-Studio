@@ -407,3 +407,34 @@ fn a_full_drive_and_a_drive_that_goes_away_leave_the_originals() {
     assert!(p.at("card/small.bin").exists() && p.at("card/big.bin").exists());
     assert_eq!(fs::read_dir(p.at("disk")).unwrap().count(), 0);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn moving_keeps_an_original_whose_details_would_be_lost() {
+    let p = Place::new();
+    for f in ["plain", "tagged", "downloaded"] {
+        p.put(&format!("card/day/{f}.txt"), f);
+    }
+    let c = |s: &str| std::ffi::CString::new(s).unwrap();
+    let mark = |file: &str, name: &str| {
+        let (path, name) = (c(p.at(file).to_str().unwrap()), c(name));
+        // SAFETY: both strings end with a zero byte, and the value is as long as is said.
+        unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), b"holiday".as_ptr().cast(), 7, 0) == 0 }
+    };
+    assert!(
+        mark("card/day/tagged.txt", "user.xdg.tags"),
+        "this file system has no extended attributes"
+    );
+    assert!(mark("card/day/downloaded.txt", "user.xdg.origin.url"));
+    for e in &p.list().entries {
+        let d = p.go(e, Conflict::Number, true).unwrap();
+        let there = e.root.join(&e.rel).exists();
+        if e.rel.ends_with("tagged.txt") {
+            assert_eq!((d.state, there), (FileState::Kept, true));
+            assert!(d.note.unwrap().to_string().contains("user.xdg.tags"));
+        } else {
+            assert_eq!((d.state, there), (FileState::Moved, false), "{:?}", e.rel);
+        }
+    }
+    assert_eq!(p.there().len(), 3, "the contents are copied either way");
+}

@@ -20,7 +20,8 @@ pub struct CopyArgs {
     /// Folder that receives the copies. A copied folder gets its own place inside
     #[arg(long)]
     to: PathBuf,
-    /// Remove each original after its copy was read back and the original was read once more
+    /// Remove each original after its copy was read back and the original was read once more. An original with
+    /// tags or other details that can't be copied stays
     #[arg(long = "move")]
     remove: bool,
     /// When a file exists: number, skip, ask (report an error) or replace

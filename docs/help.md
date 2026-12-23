@@ -68,7 +68,7 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 2. Look at the summary: what is there already, which names are taken and what is left out. Links are never followed.
 3. Choose **Copy**. Each copy is read back from the destination and compared before it counts.
 
-Originals stay unless you choose **Move instead of copy**. Then each one is removed after its copy was compared and the original was read once more. If the drive is unplugged or full, connect it or make space, and choose **Go on**. Eject a drive before you unplug it.
+Originals stay unless you choose **Move instead of copy**. Then each one is removed after its copy was compared and the original was read once more. An original with tags or other details that can't be copied stays, and the list says so. If the drive is unplugged or full, connect it or make space, and choose **Go on**. Eject a drive before you unplug it.
 
 From the command line: `foliofern copy /media/card --to ~/Pictures --report copied.csv`
 

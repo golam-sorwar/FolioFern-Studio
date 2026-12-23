@@ -366,7 +366,9 @@ pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) ->
         key,
     };
     if plan.remove {
-        match remove(&parent, e, &own, &landed, tick) {
+        // An earlier attempt may have made these folders and ended before they were on the drive.
+        let safe = inside.ancestors().try_for_each(|a| sync_folder(&plan.to.path.join(a)));
+        match safe.and_then(|()| remove(&parent, e, &own, &landed, tick)) {
             Ok(()) => done.state = FileState::Moved,
             Err(x) => (done.state, done.note) = (FileState::Kept, Some(x)),
         }
@@ -395,13 +397,118 @@ fn remove(parent: &File, e: &Entry, own: &[u8; 32], copy: &Identity, tick: Tick)
     if Identity::of_file(&src)? != e.identity {
         return Err(FfError::InputChanged);
     }
+    nothing_beside(&src, e)?;
     let (now, _) = hash(&mut src, e.identity.len, &mut |n| tick(Step::Again, n))?;
+    nothing_beside(&src, e)?;
     if now != *own || Identity::of_file(&src)? != e.identity || !still(parent, e)? {
         return Err(FfError::InputChanged);
     }
     drop(src);
     unlink(parent, e)?;
     Ok(())
+}
+
+/// Details that a system or a browser adds by itself. Losing them loses nothing a person made.
+const OWN_DETAILS: [&str; 16] = [
+    "security.selinux",
+    "security.ima",
+    "security.evm",
+    "security.SMACK64",
+    "user.xdg.origin.url",
+    "user.xdg.referrer.url",
+    "user.DOSATTRIB",
+    "com.apple.provenance",
+    "com.apple.lastuseddate#PS",
+    "com.apple.quarantine",
+    "com.apple.macl",
+    "com.apple.TextEncoding",
+    "com.apple.metadata:kMDItemWhereFroms",
+    "com.apple.metadata:kMDItemDownloadedDate",
+    "::$DATA",
+    ":Zone.Identifier:$DATA",
+];
+/// Whether something beside the contents would be lost with the original, because the copy doesn't have it.
+fn lost(name: &str) -> bool {
+    // The file system answers these by itself; only access lists are made by people.
+    let made_up = name.starts_with("system.") && name != "system.posix_acl_access";
+    !name.is_empty() && !made_up && !OWN_DETAILS.contains(&name)
+}
+/// An original with tags, a second part or other details of its own is no longer only its contents.
+fn nothing_beside(src: &File, e: &Entry) -> Result<()> {
+    match details(src, e)?.into_iter().find(|n| lost(n)) {
+        None => Ok(()),
+        Some(n) => {
+            let n: String = n.chars().filter(|c| !c.is_control()).take(80).collect();
+            Err(FfError::invalid(format!(
+                "the original has details that can’t be copied ({n}), so it stays"
+            )))
+        }
+    }
+}
+/// Names of extended attributes, which on a Mac include tags and the resource fork.
+#[cfg(unix)]
+fn details(src: &File, _: &Entry) -> Result<Vec<String>> {
+    use std::os::fd::AsRawFd;
+    let ask = |buf: &mut [u8]| {
+        let (at, size) = (buf.as_mut_ptr().cast(), buf.len());
+        // SAFETY: the file is open and the buffer is as long as is said. A length of zero only asks for the size.
+        #[cfg(not(target_os = "macos"))]
+        let n = unsafe { libc::flistxattr(src.as_raw_fd(), at, size) };
+        // SAFETY: as above.
+        #[cfg(target_os = "macos")]
+        let n = unsafe { libc::flistxattr(src.as_raw_fd(), at, size, 0) };
+        usize::try_from(n).map_err(|_| io::Error::last_os_error())
+    };
+    // Few names fit any file; more than this is refused by the systems themselves.
+    let mut buf = vec![0u8; 64 << 10];
+    match ask(&mut buf) {
+        Ok(n) => Ok(buf[..n]
+            .split(|b| *b == 0)
+            .map(|n| String::from_utf8_lossy(n).into_owned())
+            .collect()),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::ENOSYS)) => Ok(vec![]),
+        Err(e) => Err(e.into()),
+    }
+}
+/// Names of the streams of a file on NTFS.
+#[cfg(windows)]
+fn details(_: &File, e: &Entry) -> Result<Vec<String>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem::*};
+    const END: i32 = 38;
+    const NOT_KNOWN_HERE: [i32; 3] = [1, 50, 87];
+    let path: Vec<u16> = e.root.join(&e.rel).as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the structure is plain numbers, for which zero is a value.
+    let mut d: WIN32_FIND_STREAM_DATA = unsafe { std::mem::zeroed() };
+    // SAFETY: the path ends with a zero, and the structure is the one this level asks for.
+    let h = unsafe { FindFirstStreamW(path.as_ptr(), FindStreamInfoStandard, (&raw mut d).cast(), 0) };
+    if h == INVALID_HANDLE_VALUE {
+        let e = io::Error::last_os_error();
+        let none = e
+            .raw_os_error()
+            .is_some_and(|c| c == END || NOT_KNOWN_HERE.contains(&c));
+        return if none { Ok(vec![]) } else { Err(e.into()) };
+    }
+    let mut out = vec![];
+    let end = loop {
+        let n = d
+            .cStreamName
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(d.cStreamName.len());
+        out.push(String::from_utf16_lossy(&d.cStreamName[..n]));
+        // SAFETY: the search is open and the structure is as above.
+        if unsafe { FindNextStreamW(h, (&raw mut d).cast()) } == 0 {
+            break io::Error::last_os_error();
+        }
+    };
+    // SAFETY: the search is open and is not used again.
+    unsafe { FindClose(h) };
+    if end.raw_os_error() == Some(END) {
+        Ok(out)
+    } else {
+        Err(end.into())
+    }
 }
 
 /// Removes what a crash left under a hidden name of this module, and nothing else.
@@ -458,6 +565,20 @@ fn plain(rel: &Path) -> Result<Vec<&std::ffi::OsStr>> {
         .collect()
 }
 
+/// Has the names in a folder written to the drive. Some file systems can't be asked for that, and say so.
+fn sync_folder(_dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    if let Err(e) = File::open(_dir)?.sync_all() {
+        if !matches!(
+            e.raw_os_error(),
+            Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF)
+        ) {
+            return Err(e.into());
+        }
+    }
+    Ok(())
+}
+
 /// A folder inside the destination, made when `make` allows it. Each part must be a real folder.
 fn enter(root: &Path, rel: &Path, make: bool) -> Result<PathBuf> {
     let mut p = root.to_path_buf();
@@ -467,7 +588,10 @@ fn enter(root: &Path, rel: &Path, make: bool) -> Result<PathBuf> {
             Ok(m) if m.file_type().is_symlink() => return Err(link()),
             Ok(m) if m.is_dir() => {}
             Ok(_) => return Err(FfError::invalid("a file has the name of a folder that is needed")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound && make => fs::create_dir(&p)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && make => {
+                fs::create_dir(&p)?;
+                sync_folder(p.parent().unwrap_or(root))?;
+            }
             Err(e) => return Err(e.into()),
         }
     }

@@ -231,7 +231,7 @@ const text = (r: TransferRow) =>
         <ToggleSwitch
           v-model="remove"
           label="Move instead of copy"
-          hint="Removes each original after its copy was compared and the original was read once more."
+          hint="Removes each original after its copy was compared and the original was read once more. Files with tags or other details that can’t be copied keep their original."
         />
         <ToggleSwitch v-model="hidden" label="Include hidden files" />
         <p v-if="remove" class="note warn">
