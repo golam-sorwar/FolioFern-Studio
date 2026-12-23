@@ -403,6 +403,15 @@ pub fn copy_part(
     execute(cmd, "splitting", b - a, progress)
 }
 
+/// A path as the list for joining writes it. A name with a line break could add a line of its own.
+fn listed(path: &Path) -> Result<String> {
+    let path = std::path::absolute(path)?;
+    path.to_str()
+        .filter(|p| !p.contains(char::is_control))
+        .map(|p| format!("'{}'", p.replace('\'', r"'\''")))
+        .ok_or_else(|| FfError::invalid("rename the files with ordinary letters first"))
+}
+
 /// Joins files that were made the same way, copying their pictures one after the other. Sound is stored in
 /// blocks that never end exactly with the picture, so it is joined to the sample and written again.
 pub fn join_copies(
@@ -414,16 +423,7 @@ pub fn join_copies(
 ) -> Result<Source> {
     let mut text = String::from("ffconcat version 1.0\n");
     for c in clips {
-        let path = std::path::absolute(&c.path)?;
-        let path = path
-            .to_str()
-            .ok_or_else(|| FfError::invalid("rename the files with ordinary letters first"))?;
-        let _ = writeln!(
-            text,
-            "file '{}'\nduration {:.6}",
-            path.replace('\'', r"'\''"),
-            c.duration
-        );
+        let _ = writeln!(text, "file {}\nduration {:.6}", listed(&c.path)?, c.duration);
     }
     let names = out.join("join.txt");
     fs::write(&names, text)?;
@@ -485,6 +485,13 @@ mod tests {
 
     fn kept(v: serde_json::Value) -> Result<Kept> {
         Kept::new(&parse(&v).unwrap(), 60.)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_file_name_cannot_add_lines_to_the_list() {
+        assert_eq!(listed(Path::new("/a/it's.mp4")).unwrap(), r"'/a/it'\''s.mp4'");
+        assert!(listed(Path::new("/a/x\nfile /b/other.mp4")).is_err());
     }
 
     #[test]
