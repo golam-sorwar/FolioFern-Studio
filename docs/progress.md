@@ -45,7 +45,7 @@ The [current screenshots](screenshots) use the built Vue interface, the local Ru
 | Speed and memory | `node scripts/measure.mjs` |
 | Licences | `node scripts/notices.mjs --check` |
 
-Result on Linux for 0.4.0, 23 December 2026: no warnings; 957 engine tests, the interface tests and all complete workflows passed. Speed and memory are in [performance.md](performance.md); Home uses 211 MiB, 11 MiB above the target.
+Result on Linux for 0.4.0, 23 December 2026: no warnings; 959 engine tests, the interface tests and all complete workflows passed. Speed and memory are in [performance.md](performance.md); Home uses 211 MiB, 11 MiB above the target.
 
 ## Review
 
