@@ -7,7 +7,7 @@ QuireHut is a desktop application for PDFs and pictures. Three promises decide e
 ## Before you change anything
 
 1. Read [docs/architecture.md](docs/architecture.md) and [docs/specification-notes.md](docs/specification-notes.md). The second lists what must never happen.
-2. Run `node scripts/setup.mjs` once. It fetches the pinned engines and turns on the commit check.
+2. Run `node scripts/setup.mjs` once. It fetches the pinned engines and turns on the checks before a commit and a push.
 3. Look for existing code that does the job. Most helpers already exist in `crates/core`, `crates/pdf` or `apps/desktop/src/lib`.
 4. Check [docs/limitations.md](docs/limitations.md) before calling something a bug or a missing feature.
 
@@ -137,7 +137,7 @@ Write short sentences in plain English. Mark partial things as partial. Never wr
 
 1. Set the same version in `Cargo.toml` and `apps/desktop/package.json`. Update `CHANGELOG.md` and the links in `docs/release-notes.md`.
 2. Run the **release** workflow by hand. It builds, installs and tries every installer without publishing.
-3. When the owner wants a release, run it again with **draft** turned on. It puts the installers, checksums and release page in a draft. **Only the owner publishes it**, on GitHub, which also creates the tag. Never push a version tag.
+3. When the owner wants a release, run it again with **draft** turned on. It puts the installers, checksums and release page in a draft. **Only the owner decides to publish**: on GitHub, or by asking for a run with **publish** turned on for that version. That run publishes with the script `publish`, and only when all tests passed on the same commit and the draft holds the files of that run. Never turn it on without being asked for that version. Never push a version tag.
 4. Never replace the files of a published version. Fix the problem and publish a new one.
 5. Installer names stay the same in every version, because the download links in the README depend on them.
 

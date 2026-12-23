@@ -30,11 +30,7 @@ const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
 process.env.RUSTFLAGS = [process.env.RUSTFLAGS, `--remap-path-prefix=${root}=/app`, `--remap-path-prefix=${cargoHome}=/cargo`]
   .filter(Boolean)
   .join(' ');
-run('cargo', ['build', '--release', '-p', 'ff-worker', '-p', 'ff-cli', ...(heif ? ['--features', 'ff-worker/heif'] : [])]);
 mkdirSync(join(shell, 'binaries'), { recursive: true });
-for (const name of ['quirehut-worker', 'quirehut-cli']) {
-  copyFileSync(join(root, 'target/release', name + exe), join(shell, 'binaries', `${name}-${triple}${exe}`));
-}
 copyFileSync(join(root, 'vendor/tesseract', `quirehut-tesseract${exe}`), join(shell, 'binaries', `quirehut-tesseract-${triple}${exe}`));
 
 // Beside the application, where the bundler also signs them on a Mac.
@@ -67,8 +63,21 @@ const programs = ['quirehut-worker', 'quirehut-cli', 'quirehut-tesseract', ...me
 const bundle = { externalBin: programs.map((n) => `binaries/${n}`), resources };
 if (platform === 'darwin') bundle.macOS = { frameworks: [`${top}vendor/pdfium/lib/libpdfium.dylib`] };
 if (platform === 'linux' && heif) bundle.linux = { deb: { depends: ['libheif1 (>= 1.17)'] } };
-const config = join(shell, 'binaries/bundle.json');
-writeFileSync(config, JSON.stringify({ bundle }));
+const config = (name, bundle) => {
+  const at = join(shell, 'binaries', name);
+  writeFileSync(at, JSON.stringify({ bundle }));
+  return at;
+};
+
+// All programs are compiled together, so that shared parts are compiled once. The bundler's list of
+// programs comes afterwards, because the application's build looks for them before they are made.
+const { externalBin, ...early } = bundle;
+const packages = ['ff-worker', 'ff-cli', 'quirehut-desktop'].flatMap((p) => ['-p', p]);
+const features = heif ? ['--features', 'ff-worker/heif'] : [];
+run('pnpm', ['tauri', 'build', '--no-bundle', '--config', config('build.json', early), '--', '--locked', ...packages, ...features], app);
+for (const name of ['quirehut-worker', 'quirehut-cli']) {
+  copyFileSync(join(root, 'target/release', name + exe), join(shell, 'binaries', `${name}-${triple}${exe}`));
+}
 
 const wanted = process.argv[2] ?? { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[platform];
-run('pnpm', ['tauri', 'build', '--config', config, '--bundles', wanted], app);
+run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', wanted], app);
