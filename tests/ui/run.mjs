@@ -64,6 +64,23 @@ async function until(test, what, tries = 60) {
   assert.fail(`never happened: ${what}`);
 }
 
+/** Everything that can be pressed lies inside of the window, or inside of something that scrolls. */
+async function reachable(page, what) {
+  await page.waitForTimeout(300);
+  const out = await page.evaluate(() =>
+    [...document.querySelectorAll('button, input, select, textarea, [role=tab]')]
+      .filter((e) => {
+        const b = e.getBoundingClientRect();
+        if (!e.checkVisibility() || !b.width || (b.left >= 0 && b.right <= innerWidth + 0.5)) return false;
+        for (let p = e.parentElement; p; p = p.parentElement)
+          if (/auto|scroll/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth) return false;
+        return true;
+      })
+      .map((e) => `${e.getAttribute('aria-label') ?? e.textContent.trim()} ends at ${Math.round(e.getBoundingClientRect().right)}`),
+  );
+  assert.deepEqual(out, [], what);
+}
+
 const flows = {
   async images({ page, answer, shot, fx, view }) {
     const before = digest(join(fx, 'hills.jpg'));
@@ -1168,7 +1185,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
     // 200% zoom of the smallest window leaves half its size in each direction.
     for (const [width, height] of [
-      [1024, 640],
+      [900, 600],
       [640, 400],
       [512, 320],
     ]) {
@@ -1287,7 +1304,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       .click();
     await view().getByRole('heading', { name: 'Prepare for upload' }).waitFor();
     assert.equal(await field('Largest file').inputValue(), '59.999');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(300);
     await shot('prepare-small');
   },
@@ -1783,7 +1800,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const text = (n) => execFileSync('pdftotext', ['-f', n, '-l', n, join(process.env.FF_PRINTING, 'sent.pdf'), '-']).toString();
     assert.match(text('1'), /Valley Survey/);
     assert.match(text('2'), /Appendix 4/);
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(700);
     await shot('print-hand-small');
     await box.getByRole('button', { name: 'Print the backs' }).click();
@@ -1911,7 +1928,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.mouse.up();
     await until(async () => (await view().locator('.preview tr').count()) > 3, 'the drawn area is read');
     await until(async () => (await lines.count()) === 4, 'the columns of the drawn area can be moved');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(500);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(wide <= 0, `tables are ${wide}px too wide`);
@@ -1977,7 +1994,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByLabel('Saved settings').selectOption('Reports');
     assert.equal(await view().getByRole('switch', { name: 'Start with a table of contents' }).isChecked(), true);
     await shot('markdown');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
     await shot('markdown-small');
     await press('Convert to PDF');
@@ -2098,12 +2115,14 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       .waitFor({ timeout: 60000 });
     await view().locator('.sheet canvas').first().waitFor();
     await shot('md-print');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     const field = view().getByLabel('Text size in points');
     assert.ok((await field.evaluate((e) => e.clientWidth)) > 30, 'the size can be read in a small window');
     await shot('md-print-small');
-    await mode('Source and preview');
-    await page.waitForTimeout(300);
+    for (const m of ['Source', 'Read', 'Print preview', 'Source and preview']) {
+      await mode(m);
+      await reachable(page, `${m} in the smallest window`);
+    }
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
     await shot('md-small');
 
@@ -2278,7 +2297,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await to('[ ] task');
     await page.keyboard.press('Control+Enter');
     await until(async () => (await value()).includes('- [x] task'), 'ticked');
-    assert.equal(await view().locator('.line.near').count(), 1, 'only the line with the cursor is marked');
+    await until(async () => (await view().locator('.line.near').count()) === 1, 'only the line with the cursor is marked');
     await shot('md-tables');
   },
 
@@ -2382,6 +2401,36 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       async () => (await text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length)) === 9,
       'at the second one',
     );
+
+    // What does nothing doesn't look as if it did, and what no export has is not shown.
+    writeFileSync(
+      join(home, 'idle.md'),
+      '<div>One <svg><script>hidden()</script><text>hidden</text></svg><a href="javascript:x()">two</a></div>\n\nThree <svg><script>hidden()</script></svg>[four](javascript:x) [five](#one)\n',
+    );
+    await answer(join(home, 'idle.md'));
+    await page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
+    await view().getByRole('button', { name: 'Open…' }).click();
+    await live.getByText('Three').waitFor();
+    assert.match(await live.textContent(), /^\s*One\s+two\s*Three four five\s*$/);
+    assert.deepEqual(await live.getByRole('link').allTextContents(), ['five']);
+
+    // Documents made to stop the page: marks without end in one line.
+    for (const [name, words] of [
+      ['refs.md', `[x]: http://a.example/${'y'.repeat(4000)}\n\n${'[x] '.repeat(60000)}\n`],
+      ['bomb.md', '[a](<b'.repeat(60000)],
+      ['marks.md', '*a* '.repeat(30000)],
+    ]) {
+      writeFileSync(join(home, name), words);
+      await answer(join(home, name));
+      const began = Date.now();
+      await page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
+      await view().getByRole('button', { name: 'Open…' }).click();
+      await live.locator('p.lengthy').first().waitFor();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))));
+      const took = Date.now() - began;
+      assert.ok(took < 6000, `${name} took ${took} ms`);
+    }
+    await live.getByText('Shown without its formatting, because it has too many parts.').waitFor();
   },
 
   /** Fences become drawings beside their source, mistakes lead to their line, and the PDF holds the same drawings. */
@@ -2435,7 +2484,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await letter.locator('.sheet.stale img').waitFor();
     assert.equal(await letter.getByRole('button', { name: /^Save this drawing/ }).count(), 0, 'an old one isn’t saved');
     await shot('md-drawing-wrong');
+    assert.match(await letter.getByRole('alert').textContent(), /^Line 5, column \d+: /, 'the line of the document');
     await page.keyboard.press('Control+Home');
+    await page.keyboard.press('Enter');
+    await letter.getByText(/^Line 6, column/).waitFor();
+    await page.keyboard.press('Control+z');
+    await letter.getByText(/^Line 5, column/).waitFor();
     await letter.getByRole('alert').click();
     const line = () => text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length);
     await until(async () => (await line()) === 5, 'the mistake leads to its line');
@@ -2521,9 +2575,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const pictures = execFileSync('pdfimages', ['-list', whole]).toString().trim().split('\n');
     assert.equal(pictures.length, 2, 'drawings are lines and words, not pictures');
     await shot('md-drawings-print');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await mode('Read');
     await letter.locator('.sheet img').waitFor();
+    await reachable(page, 'the smallest window');
     await shot('md-drawings-small');
   },
 
@@ -2741,9 +2796,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await told('5 files saved');
     assert.equal(readdirSync(join(home, 'sheets')).filter((f) => f.endsWith('.png')).length, 5);
     assert.equal(digest(report), before2, 'the document stays as it was');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(300);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await reachable(page, 'the smallest window');
     await shot('md-pages-small');
   },
 
@@ -2775,7 +2831,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await shot('device');
     await press('Scan the backs');
     await until(async () => (await pages.count()) === 21, 'the backs');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(500);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
     await shot('device-small');
@@ -2822,10 +2878,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await look.getByRole('button', { name: 'Show the scan before' }).click();
     await page.waitForTimeout(400);
     await shot('scan-look');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(400);
     const end = await look.getByRole('button', { name: 'Done' }).boundingBox();
-    assert.ok(end.y + end.height <= 640 && end.x + end.width <= 1024, 'the dialog fits');
+    assert.ok(end.y + end.height <= 600 && end.x + end.width <= 900, 'the dialog fits');
     await shot('scan-look-small');
     await page.setViewportSize({ width: 1280, height: 800 });
     await look.getByRole('button', { name: 'Use the original scan' }).click();
@@ -2885,7 +2941,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view()
       .getByText(/Next scan in/)
       .waitFor({ timeout: 20000 });
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(300);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
     await shot('scan-book-small');
@@ -2932,7 +2988,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view()
       .getByText(new RegExp(`${some} missing sides? will be left out`))
       .waitFor();
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(500);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
     await shot('scan-missing-small');
@@ -3013,7 +3069,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       .waitFor({ timeout: 60000 });
     await page.waitForTimeout(400);
     await shot('clips-convert');
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await shot('clips-small');
     await page.setViewportSize({ width: 1280, height: 800 });
     await press('Process video');
@@ -3096,7 +3152,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.equal(kinds(await saveAs('song.aiff'), 'audio')[0].codec_name, 'pcm_s16be');
   },
   async access({ page, shot, tool, view }) {
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     for (const name of ['Home', 'All tools', 'Batch', 'Settings']) {
       await page.getByRole('button', { name, exact: true }).first().click();
       await page.waitForTimeout(250);
@@ -3134,7 +3190,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       assert.ok(b.x >= 0 && b.x + b.width <= 512 && b.y >= 0 && b.y + b.height <= 320, `${name} can’t be scrolled to`);
       await shot(`zoom-${name.split(' ').join('-').toLowerCase()}`);
     }
-    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.setViewportSize({ width: 900, height: 600 });
     await page.getByRole('button', { name: 'Home', exact: true }).click();
     const reached = new Set();
     for (let i = 0; i < 40; i++) {
