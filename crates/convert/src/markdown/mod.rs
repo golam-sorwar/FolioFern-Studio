@@ -16,6 +16,7 @@
 //! The tree never replaces the source: whatever is not understood stays in the text and is reported.
 mod again;
 mod board;
+mod charts;
 mod cite;
 mod code;
 pub mod desk;

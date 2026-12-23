@@ -403,3 +403,274 @@ fn mistakes_in_classes_entities_and_states_are_placed() {
     assert_eq!(fails("mermaid", "stateDiagram-v2\nstate X <<odd>>").0, 1);
     stir("mermaid", &[CLASSES, ENTITIES, STATES], 260);
 }
+
+const BARS: &str = r#"{
+  "title": {"text": "Visitors", "subtitle": "each quarter"},
+  "data": {"values": [
+    {"q": "Q1", "place": "North", "n": 1200.5}, {"q": "Q2", "place": "North", "n": 1900},
+    {"q": "Q1", "place": "South", "n": 800}, {"q": "Q2", "place": "South", "n": -300},
+    {"q": "Q3", "place": "South", "n": "many"}, {"q": "Q3", "place": "North"}
+  ]},
+  "mark": "bar",
+  "encoding": {
+    "x": {"field": "q", "type": "ordinal", "title": "Quarter"},
+    "xOffset": {"field": "place"},
+    "y": {"field": "n", "type": "quantitative", "title": "Visitors (persons)"},
+    "color": {"field": "place", "title": "Region"}
+  }
+}"#;
+const STACKED: &str = r#"{
+  "data": {"values": "day,kind,h\nMon,Work,7.5\nMon,Sleep,8\nTue,Work,6\nTue,Sleep,7.25\nTue,A < B & c,2"},
+  "layer": [
+    {"mark": "bar"},
+    {"mark": {"type": "text", "color": "white"}, "encoding": {"text": {"field": "h", "format": ".1f"}, "x": {"field": "h", "aggregate": "sum", "stack": "zero"}}}
+  ],
+  "encoding": {
+    "y": {"field": "day", "type": "nominal", "sort": null, "title": null},
+    "x": {"field": "h", "aggregate": "sum", "title": "Hours"},
+    "color": {"field": "kind", "legend": {"title": "Kind"}}
+  }
+}"#;
+const LINES: &str = r#"{
+  "data": {"values": [
+    {"d": "2024-01-05", "t": 3.5, "s": "Oslo"}, {"d": "2024-02-11", "t": 4.5, "s": "Oslo"}, {"d": "2024-03-05", "t": null, "s": "Oslo"},
+    {"d": "2024-04-05", "t": 9, "s": "Oslo"}, {"d": "2024-05-05", "t": 14, "s": "Oslo"},
+    {"d": "2024-01-05", "t": 12, "s": "Rome"}, {"d": "2024-03-05", "t": 15.25, "s": "Rome"}, {"d": "2024-05-05", "t": 21, "s": "Rome"}
+  ]},
+  "layer": [
+    {"mark": {"type": "line", "point": true}, "encoding": {"color": {"field": "s", "title": "Town"}}},
+    {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"x": {"datum": "2024-03-20"}, "y": null}}
+  ],
+  "encoding": {"x": {"field": "d", "type": "temporal", "title": "Day"}, "y": {"field": "t", "type": "quantitative", "title": "Temperature (°C)"}}
+}"#;
+const AREA: &str = r##"{"data": {"url": "folder/sales.csv"}, "mark": "area", "encoding": {
+  "x": {"field": "month", "type": "temporal", "timeUnit": "yearmonth", "title": "Month"},
+  "y": {"field": "amount", "aggregate": "sum", "stack": "normalize", "title": "Share"},
+  "color": {"field": "product", "scale": {"range": ["#336699", "#cc6633"]}}}}"##;
+const DOTS: &str = r#"{"data": {"url": "cars.json", "format": {"property": "rows"}}, "mark": "point", "encoding": {
+  "x": {"field": "weight", "type": "quantitative", "scale": {"zero": false}, "title": "Weight (kg)"},
+  "y": {"field": "use", "type": "quantitative", "title": "Use (l)"},
+  "size": {"field": "power", "type": "quantitative"}, "shape": {"field": "kind"}, "color": {"field": "kind"}}}"#;
+const HEAT: &str = r#"{"title": "Busy hours", "data": {"values": [
+  {"d": "Mon", "h": 9, "n": 5}, {"d": "Mon", "h": 10, "n": 15}, {"d": "Tue", "h": 9, "n": 25}, {"d": "Tue", "h": 10, "n": 2}, {"d": "Wed", "h": 9, "n": 11}]},
+  "mark": "rect", "encoding": {"x": {"field": "h", "type": "ordinal", "title": "Hour"}, "y": {"field": "d", "type": "nominal", "sort": ["Mon", "Tue", "Wed"], "title": "Day"},
+  "color": {"field": "n", "type": "quantitative", "title": "Calls"}}}"#;
+const RING: &str = r#"{"title": "Parts", "data": {"values": [{"k": "One", "v": 50}, {"k": "Two", "v": 30}, {"k": "Three", "v": 19}, {"k": "Four", "v": 0.5}, {"k": "Five", "v": 0.5}]},
+  "mark": {"type": "arc", "innerRadius": 60}, "encoding": {"theta": {"field": "v", "type": "quantitative"}, "color": {"field": "k", "sort": null, "title": "Part"}}}"#;
+const HISTOGRAM: &str = r#"{"data": {"values": [1.2, 1.9, 2.2, 3.1, 3.3, 3.9, 4.4, 5.8, 9.9]}, "mark": "bar", "encoding": {
+  "x": {"field": "data", "bin": {"step": 2}, "title": "Size"}, "y": {"aggregate": "count"}}}"#;
+const LOG: &str = r#"{"data": {"values": [{"a": 1, "b": 3}, {"a": 2, "b": 900}, {"a": 3, "b": 54000}, {"a": 4, "b": 0}]}, "mark": "circle", "encoding": {
+  "x": {"field": "a", "type": "quantitative"}, "y": {"field": "b", "type": "quantitative", "scale": {"type": "log"}}}}"#;
+
+fn files() -> Vec<(String, Vec<u8>)> {
+    vec![
+        ("sales.csv".into(), b"month,product,amount\n2024-01-03,Tea,10\n2024-01-20,Tea,5\n2024-01-03,Coffee,15\n2024-02-01,Tea,30\n2024-02-01,Coffee,10\n2024-03-01,Tea,1\n2024-03-01,Coffee,3\n".to_vec()),
+        ("cars.json".into(), br#"{"rows": [{"weight": 900, "use": 5.1, "power": 60, "kind": "small"}, {"weight": 1400, "use": 7.5, "power": 120, "kind": "large"}, {"weight": 1800, "use": 9.9, "power": 240, "kind": "large"}, {"weight": 1100, "use": 5.6, "power": 75, "kind": "small"}]}"#.to_vec()),
+    ]
+}
+/// What the page shows of a chart: its table and notes.
+fn shown(language: &str, source: &str) -> std::sync::Arc<ff_convert::markdown::figure::Shown> {
+    let f = files();
+    let a = Ask {
+        files: &f,
+        ..ask(language, source)
+    };
+    let v = Shelf::default().show(0, &a);
+    assert!(v.trouble.is_none(), "{:?}", v.trouble);
+    v.shown.unwrap()
+}
+#[test]
+fn charts_show_their_data() {
+    let f = files();
+    let with = |s| Ask {
+        files: &f,
+        ..ask("vega-lite", s)
+    };
+    let t = check(
+        "chart-bars",
+        &with(BARS),
+        &[
+            "Visitors",
+            "each quarter",
+            "Quarter",
+            "Visitors (persons)",
+            "Region",
+            "North",
+            "South",
+            "Q3",
+            "2,000",
+            "−500",
+        ],
+    );
+    assert!(!t.contains("many"));
+    check(
+        "chart-stacked",
+        &with(STACKED),
+        &["Mon", "Tue", "Hours", "Kind", "A < B & c", "7.5", "7.3"],
+    );
+    check(
+        "chart-lines",
+        &with(LINES),
+        &["Oslo", "Rome", "Town", "Temperature (°C)", "Feb 2024"],
+    );
+    check("chart-area", &with(AREA), &["Month", "Share", "100%", "Tea", "Coffee"]);
+    check(
+        "chart-dots",
+        &with(DOTS),
+        &["Weight (kg)", "Use (l)", "small", "large", "power", "240"],
+    );
+    check(
+        "chart-heat",
+        &with(HEAT),
+        &["Busy hours", "Hour", "Day", "Calls", "25", "Wed"],
+    );
+    check(
+        "chart-ring",
+        &with(RING),
+        &["Parts", "Part", "One", "50 %", "30 %", "0.5 %"],
+    );
+    check("chart-histogram", &with(HISTOGRAM), &["Size", "Number of rows"]);
+    check("chart-log", &with(LOG), &["1", "10", "100,000"]);
+}
+#[test]
+fn charts_keep_every_digit_and_name_what_is_missing() {
+    let s = shown("chart", BARS);
+    assert_eq!(s.table[0], ["Quarter", "Visitors (persons)", "Region"]);
+    assert_eq!(s.table[1], ["Q1", "1200.5", "North"]);
+    let n: Vec<_> = s.notes.iter().map(|n| (n.line, n.message.as_str())).collect();
+    assert!(
+        n.contains(&(5, "row 5: “n” is “many”, which is no number; it was left out")),
+        "{n:?}"
+    );
+    assert!(n.contains(&(5, "row 6 has no value for “n”")), "{n:?}");
+    let s = shown("chart", STACKED);
+    assert!(
+        s.table
+            .contains(&vec!["Sleep".to_owned(), "7.25".to_owned(), "Tue".to_owned()])
+            || s.table.iter().any(|r| r.contains(&"7.25".to_owned())),
+        "{:?}",
+        s.table
+    );
+    let s = shown("chart", AREA);
+    assert!(
+        s.table.contains(&vec!["Jan 2024".into(), "15".into(), "Tea".into()]),
+        "{:?}",
+        s.table
+    );
+    let s = shown("chart", HISTOGRAM);
+    assert_eq!(
+        s.table[1..],
+        [["0–2", "2"], ["2–4", "4"], ["4–6", "2"], ["8–10", "1"]].map(|r| r.map(str::to_owned).to_vec())
+    );
+    assert!(s.svg.contains("<title>Size: 2–4\nNumber of rows: 4</title>"));
+    assert!(shown("chart", LOG)
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("1 values of zero")));
+    // Marks stand where their numbers say: 0.1 + 0.2 is 0.3.
+    let s = shown(
+        "chart",
+        r#"{"data":{"values":[{"a":"x","b":0.1},{"a":"x","b":0.2}]},"mark":"bar","encoding":{"x":{"field":"a"},"y":{"field":"b","aggregate":"sum"}}}"#,
+    );
+    assert_eq!(s.table[1], ["x", "0.3"]);
+}
+#[test]
+fn mistakes_in_charts_are_placed() {
+    let one = |e: &str| {
+        format!("{{\n \"data\": {{\"values\": [{{\"a\": \"x\", \"b\": 1}}]}},\n \"mark\": \"bar\",\n \"encoding\": {{\n  {e}\n }}\n}}")
+    };
+    assert_eq!(fails("chart", "{\n \"a\": 1,\n}").0, 2);
+    assert_eq!(fails("chart", "{\"mark\": \"bar\"}").2, "“data” is missing");
+    let f = fails("chart", &one("\"x\": {\"field\": \"c\"}"));
+    assert_eq!((f.0, f.2.as_str()), (4, "no row has a field “c”; there are: a, b"));
+    assert_eq!(
+        fails("chart", &one("\"x\": {\"field\": \"a\", \"type\": \"odd\"}")).0,
+        4
+    );
+    assert_eq!(
+        fails(
+            "chart",
+            &one("\"y\": {\"field\": \"b\", \"scale\": {\"type\": \"pow\"}}")
+        )
+        .0,
+        4
+    );
+    assert_eq!(
+        fails(
+            "chart",
+            "{\"data\": {\"url\": \"https://example.org/a.csv\"}, \"mark\": \"bar\"}"
+        )
+        .2,
+        "addresses are not followed; choose the file from this computer instead"
+    );
+    assert_eq!(
+        fails("chart", "{\"data\": {\"url\": \"a.csv\"}, \"mark\": \"bar\"}").2,
+        "the file “a.csv” was not chosen for this document"
+    );
+    assert!(fails("chart", "{\"hconcat\": []}").2.contains("several charts"));
+    assert!(fails("chart", "{\"data\":{\"values\":[1]},\"mark\":\"boxplot\"}")
+        .2
+        .contains("“boxplot” is not supported"));
+    stir("chart", &[BARS, STACKED, LINES, HEAT, RING, HISTOGRAM, LOG], 500);
+}
+
+const PIE: &str = "pie showData\n  title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85.9\n  \"Rats\" : 15\n";
+const XY: &str = "xychart-beta\n  title \"Sales <b>\"\n  x-axis [jan, feb, \"mar, apr\", may]\n  y-axis \"Revenue (€)\" 4000 --> 11000\n  bar \"Shop\" [5000, 6000, 7500, 8200]\n  line \"Web\" [5000, 6200, 7000, 10500.5]\n";
+const QUADRANT: &str = "quadrantChart\n  title Reach and engagement\n  x-axis Low Reach --> High Reach\n  y-axis Low --> High\n  quadrant-1 We should expand\n  quadrant-2 Need to promote\n  quadrant-3 Re-evaluate\n  quadrant-4 May be improved\n  Campaign A: [0.3, 0.6]\n  Campaign B: [0.45, 0.23] radius: 12, color: #ff3300\n  Campaign C:::big: [0.57, 0.69]\n  Campaign D: [0.57, 0.68]\n  classDef big color: #109060, radius: 9\n";
+const SANKEY: &str = "sankey-beta\n\nCoal,Power,30.5\nGas,Power,20\nGas,Heat,15\nPower,Homes,25\nPower,\"Loss, waste\",25.5\nHeat,Homes,14\nHeat,\"Loss, waste\",1\n";
+#[test]
+fn short_charts_are_drawn() {
+    check(
+        "pie",
+        &ask("mermaid", PIE),
+        &["Pets", "Dogs [386]", "79.3 %", "17.6 %", "3.1 %"],
+    );
+    check(
+        "xy",
+        &ask("mermaid", XY),
+        &[
+            "Sales",
+            "jan",
+            "mar, apr",
+            "Revenue (€)",
+            "Shop",
+            "Web",
+            "4,000",
+            "10,000",
+        ],
+    );
+    check(
+        "xy-lying",
+        &ask("mermaid", &XY.replacen("beta", "beta horizontal", 1)),
+        &["jan", "Shop", "10,000"],
+    );
+    check(
+        "quadrant",
+        &ask("mermaid", QUADRANT),
+        &[
+            "Reach and engagement",
+            "We should expand",
+            "Low Reach",
+            "Campaign A",
+            "Campaign B",
+            "Campaign C",
+            "Campaign D",
+        ],
+    );
+    check(
+        "sankey",
+        &ask("mermaid", SANKEY),
+        &["Coal 30.5", "Power 50.5", "Gas 35", "Homes 39", "Loss, waste 26.5"],
+    );
+    assert_eq!(shown("mermaid", XY).table[3], ["mar, apr", "7500", "7000"]);
+    assert_eq!(fails("mermaid", "pie\n \"a\" : x"), (1, 7, "“x” is no number".into()));
+    assert_eq!(fails("mermaid", "pie\n \"a\" : -3").0, 1);
+    assert_eq!(
+        fails("mermaid", "xychart-beta\n bar [1, 2, z]"),
+        (1, 12, "“z” is no number".into())
+    );
+    assert_eq!(fails("mermaid", "quadrantChart\n A: [0.3, 1.6]").0, 1);
+    assert_eq!(fails("mermaid", "sankey-beta\na,b").0, 1);
+    assert!(fails("mermaid", "sankey-beta\na,b,1\nb,a,1").2.contains("circle"));
+    stir("mermaid", &[PIE, XY, QUADRANT, SANKEY], 400);
+}

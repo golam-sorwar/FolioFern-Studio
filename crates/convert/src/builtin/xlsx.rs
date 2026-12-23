@@ -1417,7 +1417,7 @@ fn figure(t: &str) -> Option<f64> {
             .unwrap_or(0.0)
     })
 }
-fn fields(t: &str) -> Vec<Vec<String>> {
+pub(crate) fn fields(t: &str) -> Vec<Vec<String>> {
     let t = t.trim_start_matches('\u{FEFF}');
     let (mut sep, mut t) = (None, t);
     if let Some(r) = t.strip_prefix("sep=") {

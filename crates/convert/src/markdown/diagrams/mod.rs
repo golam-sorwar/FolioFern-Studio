@@ -5,12 +5,13 @@ mod er;
 mod flow;
 mod graph;
 mod layers;
-mod mermaid;
+pub mod mermaid;
 mod sequence;
 mod state;
 
 use super::{
     board::{trouble, Board, Made, Theme},
+    charts::more,
     inline,
     registry::{Drawing, Fence, FenceRenderer, Surface, Trouble},
 };
@@ -120,6 +121,10 @@ fn drawn(s: &Script, b: &mut Board) -> Made<String> {
             g.draw(b, 0.0)?;
             Ok(g.told("States"))
         }
+        "pie" => more::round(s, b),
+        "xychart-beta" | "xychart" => more::xy(s, b),
+        "quadrantChart" => more::quadrant(s, b),
+        "sankey-beta" | "sankey" => more::sankey(s, b),
         k => Err(trouble(
             s.first,
             0,

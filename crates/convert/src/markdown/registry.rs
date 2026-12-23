@@ -55,6 +55,10 @@ pub fn label(language: &str, source: &str) -> &'static str {
             "timeline" => "Timeline",
             "journey" => "User journey",
             "gitGraph" => "Git graph",
+            "xychart-beta" | "xychart" => "Chart",
+            "quadrantChart" => "Quadrant chart",
+            "sankey-beta" | "sankey" => "Flow of amounts",
+            "architecture-beta" | "architecture" => "Architecture",
             _ => "Diagram",
         };
         return name;
@@ -102,6 +106,8 @@ pub struct Drawing {
     pub notes: Vec<Trouble>,
     /// The numbers of a chart or map as a table, headings first.
     pub table: Vec<Vec<String>>,
+    /// Boxes and the words they show when somebody points at them.
+    pub spots: Vec<([f64; 4], String)>,
 }
 /// Why a fence could not be drawn. Line and column count from 0 inside its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +131,7 @@ impl Registry {
     pub fn standard() -> Self {
         let mut r = Self::default();
         r.add(Box::new(super::diagrams::Mermaid));
+        r.add(Box::new(super::charts::Charts));
         r
     }
     /// Later ones are asked first.

@@ -47,6 +47,8 @@ const GREYS: [Rgb; 8] = [
 const LONGEST: usize = 4000;
 /// Marks one drawing may be made of.
 const MOST: usize = 200_000;
+/// More would make a page slow.
+const MOST_SPOTS: usize = 3000;
 
 pub fn trouble(line: usize, column: usize, message: impl Into<String>) -> Trouble {
     Trouble {
@@ -263,6 +265,7 @@ pub struct Board<'a> {
     pub theme: Theme,
     pub notes: Vec<Trouble>,
     pub table: Vec<Vec<String>>,
+    spots: Vec<([f64; 4], String)>,
     ops: Vec<Op>,
     reach: [f64; 4],
 }
@@ -291,9 +294,33 @@ impl<'a> Board<'a> {
             theme,
             notes: vec![],
             table: vec![],
+            spots: vec![],
             ops: vec![],
             reach: [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
         }
+    }
+    /// An empty board for a part that is placed later.
+    pub fn sheet(&mut self) -> Board<'_> {
+        Board {
+            ink: self.ink,
+            size: self.size,
+            room: self.room,
+            files: self.files,
+            theme: self.theme,
+            notes: vec![],
+            table: vec![],
+            spots: vec![],
+            ops: vec![],
+            reach: [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+        }
+    }
+    /// How far up the drawing reaches.
+    pub fn top(&self) -> f64 {
+        self.reach[1]
+    }
+    /// Everything drawn so far, and how far it reaches: left, top, right and bottom.
+    pub fn taken(self) -> (Vec<Op>, [f64; 4]) {
+        (self.ops, self.reach)
     }
     pub fn letters(&self) -> Type {
         Type::new(self.size)
@@ -406,6 +433,25 @@ impl<'a> Board<'a> {
             stroke,
         });
     }
+    /// Words that a part shows when somebody points at it.
+    pub fn spot(&mut self, area: [f64; 4], words: String) {
+        if self.spots.len() < MOST_SPOTS && !words.is_empty() {
+            self.spots.push((area, words));
+        }
+    }
+    /// Draws something of which only the part inside a box is seen.
+    pub fn within(&mut self, [x, y, w, h]: [f64; 4], f: impl FnOnce(&mut Self)) {
+        let (ops, reach) = (std::mem::take(&mut self.ops), self.reach);
+        f(self);
+        let inside = std::mem::replace(&mut self.ops, ops);
+        self.reach = reach;
+        self.grow([x, y, x + w, y + h]);
+        self.ops.push(Op::Group {
+            m: Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+            clip: Some(crate::builtin::ink::oblong(x, y, w, h)),
+            ops: inside,
+        });
+    }
     pub fn rule(&mut self, a: Point, b: Point, s: Stroke) {
         self.path(vec![Seg::M(a.0, a.1), Seg::L(b.0, b.1)], None, Some(s));
     }
@@ -421,7 +467,7 @@ impl<'a> Board<'a> {
         if !(r > l && b > t) || ![l, t, r, b].iter().all(|v| v.abs() < 1e7) {
             return Err(trouble(0, 0, "there is nothing to draw"));
         }
-        let m = 1.5;
+        let (m, t0) = (1.5, t);
         Ok(Drawing {
             w: r - l + 2.0 * m,
             h: b - t + 2.0 * m,
@@ -430,6 +476,11 @@ impl<'a> Board<'a> {
             alt,
             notes: self.notes,
             table: self.table,
+            spots: self
+                .spots
+                .into_iter()
+                .map(|([x, y, w, h], t)| ([x + m - l, y + m - t0, w, h], t))
+                .collect(),
         })
     }
 }

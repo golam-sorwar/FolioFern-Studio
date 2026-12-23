@@ -313,6 +313,17 @@ pub fn svg(d: &Drawing, ink: &Ink) -> Result<String> {
         mark: format!("g{:x}-", h.finish() & 0xFF_FFFF),
     };
     s.ops(&d.ops, 0)?;
+    for ([x, y, w, h], words) in &d.spots {
+        let _ = write!(
+            s.out,
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" pointer-events=\"all\"><title>{}</title></rect>",
+            n(*x),
+            n(*y),
+            n(*w),
+            n(*h),
+            esc(words)
+        );
+    }
     let (w, h) = (n(d.w), n(d.h));
     Ok(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}pt\" height=\"{h}pt\" viewBox=\"0 0 {w} {h}\" role=\"img\"><title>{}</title><defs>{}</defs><rect width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>{}</svg>\n",
