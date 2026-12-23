@@ -180,6 +180,10 @@ jobs:
         run: |
           tag="v$(jq -r .version apps/desktop/package.json)"
           title="QuireHut ${tag#v}"
+          # GitHub refuses a release for a commit that no branch leads to when workflow files are in question.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" != "$GITHUB_SHA" ]; then
+            echo "::warning::$GITHUB_REF_NAME has moved on. If GitHub refuses the draft, push a branch work/release-${tag#v} at $GITHUB_SHA and run this job again."
+          fi
           state=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
           if [ "$state" = false ]; then
             echo "::error::$tag is already published, and its files are never replaced."
