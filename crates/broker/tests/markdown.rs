@@ -511,6 +511,54 @@ fn a_folder_lists_its_documents_and_nothing_else() {
     assert!(a.ask("open", json!({"handle":l[0]["handle"]})).is_ok());
 }
 #[test]
+fn pictures_with_signs_in_their_names_reach_the_pages() {
+    let a = app();
+    let names = ["c#d.png", "q?.png", "100%.png", "a b.png", "a(b).png"];
+    // Windows allows no question mark in a name.
+    let names = names.iter().filter(|n| !cfg!(windows) || !n.contains('?'));
+    fs::create_dir_all(a.path("doc/p")).unwrap();
+    let mut text = String::new();
+    for n in names {
+        image::RgbImage::from_pixel(20, 10, image::Rgb([9, 9, 200]))
+            .save(a.path("doc/p").join(n))
+            .unwrap();
+        let there = n
+            .replace('%', "%25")
+            .replace('#', "%23")
+            .replace('?', "%3F")
+            .replace('(', "\\(")
+            .replace(')', "\\)");
+        text += &format!("![m](<p/{there}>) ");
+    }
+    text += "![m](p/a\\(b\\).png)";
+    let s = id(&a.open("doc/a.md", text.as_bytes()).unwrap());
+    a.pick(&a.path("doc"));
+    a.ask("allowFolder", json!({"session":s})).unwrap();
+    for step in [
+        json!({"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0}),
+        json!({"op":"publish-markdown","format":"html","width":595.0,"height":842.0,"margin":56.0}),
+    ] {
+        let (_, out) = a.stage(&s, json!([step]));
+        let told = out[0]["facts"]["warnings"].to_string();
+        assert!(!told.contains("files-not-chosen"), "{told}");
+    }
+    // In another folder every address leads back to its picture.
+    fs::create_dir(a.path("other")).unwrap();
+    let list = a
+        .ask("moved", json!({"session":s,"grant":a.grant("other/a.md")}))
+        .unwrap();
+    let wish = json!({"ask":"command","at":{"start":0,"end":0},"command":{"do":"addresses","list":list}});
+    let r = a.ask("wish", json!({"session":s,"wish":wish})).unwrap();
+    let step = json!({"step":"change","change":r["answer"]["data"],"before":{"start":0,"end":0},"joined":false});
+    a.steps(&s, json!([step])).unwrap();
+    let moved = a.text(&s);
+    assert_eq!(
+        moved.matches("../doc/p/").count(),
+        text.matches("p/").count(),
+        "{moved}"
+    );
+}
+#[test]
 fn what_was_shown_is_saved_and_nothing_that_is_out_of_date() {
     let a = app();
     fs::create_dir(a.path("doc")).unwrap();

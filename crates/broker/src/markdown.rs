@@ -356,17 +356,6 @@ fn unquoted(a: &str) -> String {
     }
     String::from_utf8(out).unwrap_or_else(|_| a.to_owned())
 }
-fn quoted(name: &str) -> String {
-    name.chars()
-        .map(|c| match c {
-            '%' => "%25".into(),
-            '#' => "%23".into(),
-            '?' => "%3F".into(),
-            c if c.is_control() => format!("%{:02X}", c as u32),
-            c => c.to_string(),
-        })
-        .collect()
-}
 /// The way from a folder to a file as an address, when there is one.
 fn way(from: &Path, to: &Path) -> Option<String> {
     let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
@@ -375,7 +364,11 @@ fn way(from: &Path, to: &Path) -> Option<String> {
         return None;
     }
     let mut parts = vec!["..".to_owned(); a.len() - same];
-    parts.extend(b[same..].iter().map(|c| quoted(&c.as_os_str().to_string_lossy())));
+    parts.extend(
+        b[same..]
+            .iter()
+            .map(|c| ff_core::file_address(&c.as_os_str().to_string_lossy())),
+    );
     Some(parts.join("/"))
 }
 /// Where an address leads, without looking whether anything is there.
@@ -731,7 +724,7 @@ impl Broker {
                     extras.push((f, name.clone()));
                     name
                 });
-                list.push((a.address, name));
+                list.push((a.address, ff_core::file_address(&name)));
             }
         }
         let to = self.scratch.join(ff_jobs::id());
@@ -1020,7 +1013,7 @@ impl Broker {
                     return Err(FfError::DestinationExists);
                 };
                 p.files.push(fs::canonicalize(&to)?);
-                to_json(format!("assets/{}", quoted(&named(Some(&to)))))
+                to_json(format!("assets/{}", ff_core::file_address(&named(Some(&to)))))
             }
             MarkdownAsk::Beside { session, address } => {
                 let p = self.paper(&session)?;

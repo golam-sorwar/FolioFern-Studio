@@ -203,9 +203,13 @@ pub fn to_bundle(doc: &Document, name: &str, beside: &Beside) -> Result<(Files, 
             continue;
         }
         let own = parse::file_name(&address);
-        let found = beside.files.iter().position(|f| f.0.eq_ignore_ascii_case(&own));
+        let found = beside.position(&address);
         let Some(i) = found.filter(|_| place == MdPlace::Local) else {
-            let told = if place == MdPlace::Local { own } else { address };
+            let told = if place == MdPlace::Local && !beside.unsure(&own) {
+                own
+            } else {
+                address
+            };
             if !told.is_empty() && !missing.contains(&told) {
                 missing.push(told);
             }
@@ -218,7 +222,7 @@ pub fn to_bundle(doc: &Document, name: &str, beside: &Beside) -> Result<(Files, 
         });
         // What follows the name of the file, such as a place inside of it, stays.
         let rest = address.find(['#', '?']).map_or("", |i| &address[i..]);
-        let to = super::edit::address(to) + rest;
+        let to = ff_core::file_address(to) + rest;
         if to != address {
             list.push((address, to));
         }

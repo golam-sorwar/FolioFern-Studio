@@ -340,7 +340,8 @@ impl Document {
             let spelled = [format!("<{old}>"), old.to_owned()];
             let found = spelled
                 .iter()
-                .find_map(|w| s[from..].find(w.as_str()).map(|i| (from + i, w.len())));
+                .find_map(|w| s[from..].find(w.as_str()).map(|i| (from + i, w.len())))
+                .or_else(|| written(s, old));
             let Some((i, len)) = found.filter(|f| f.1 > 0) else {
                 return;
             };
@@ -373,8 +374,11 @@ impl Document {
         for r in html {
             let s = &self.text()[r.at()];
             for (old, to) in list.iter().filter(|l| !l.0.is_empty()) {
-                for sign in ['"', '\''] {
-                    let old = format!("{sign}{}{sign}", crate::text::esc(old));
+                // An `&` may stand there as it is.
+                let mut spelled = vec![crate::text::esc(old), old.clone()];
+                spelled.dedup();
+                for (old, sign) in spelled.iter().flat_map(|o| [(o, '"'), (o, '\'')]) {
+                    let old = format!("{sign}{old}{sign}");
                     edits.extend(s.match_indices(&old).map(|(i, _)| MdEdit {
                         range: MdRange::new(r.start as usize + i + 1, r.start as usize + i + old.len() - 1),
                         text: crate::text::esc(to),
@@ -760,6 +764,39 @@ impl Document {
     }
 }
 /// An address as it stands in a link.
+/// Where an address stands that is spelled in another way, such as with `\(` for a bracket.
+fn written(s: &str, old: &str) -> Option<(usize, usize)> {
+    let at = s.rfind("](").or_else(|| s.find("]:"))? + 2;
+    let at = at + (s[at..].len() - s[at..].trim_start().len());
+    let mut hidden = false;
+    let angled = s[at..].starts_with('<');
+    let mut deep = 0;
+    let mut end = s.len();
+    for (i, c) in s[at..].char_indices() {
+        let sign = !hidden;
+        hidden = c == '\\' && sign;
+        match c {
+            '>' if sign && angled => {
+                end = at + i + 1;
+                break;
+            }
+            _ if angled => {}
+            '(' if sign => deep += 1,
+            ')' if sign && deep > 0 => deep -= 1,
+            c if c.is_whitespace() || c == ')' && sign => {
+                end = at + i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let same = format!("[a]({})", &s[at..end]);
+    let mut events = pulldown_cmark::Parser::new(&same);
+    let same = events.any(
+        |e| matches!(e, pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { dest_url, .. }) if *dest_url == *old),
+    );
+    same.then_some((at, end - at))
+}
 pub(super) fn address(to: &str) -> String {
     if to.contains([' ', '(', ')', '<', '>']) || to.is_empty() {
         format!("<{}>", to.replace('<', "%3C").replace('>', "%3E"))

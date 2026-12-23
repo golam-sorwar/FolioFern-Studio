@@ -343,6 +343,8 @@ export function note(w: Warning): string {
   if (w.code === 'letters-missing') return `No font on this computer has these characters: ${w.detail}`;
   if (w.code === 'slides-hidden') return `${plural(Number(w.detail), 'hidden slide')} left out`;
   if (w.code === 'files-not-chosen') return `It asks for files you didn’t choose: ${w.detail}`;
+  if (w.code === 'pictures-unreadable')
+    return `These files are no pictures that can be read, so their descriptions stand in their place: ${w.detail}`;
   if (w.code === 'replaced') return `${plural(Number(w.detail), 'match', 'matches')} replaced`;
   if (w.code === 'replace-skipped')
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;

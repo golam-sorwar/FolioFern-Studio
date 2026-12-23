@@ -16,9 +16,26 @@ pub(super) const MESSAGES: usize = 1000;
 /// The last part of an address as the name of a file, with its letters readable.
 pub fn file_name(address: &str) -> String {
     let a = address.trim().split(['?', '#']).next().unwrap_or("");
-    let last = a.rsplit(['/', '\\']).next().unwrap_or("");
+    unquoted(a.rsplit(['/', '\\']).next().unwrap_or(""))
+}
+/// The same with its folders, without detours: `./a/../b/c.png` is `b/c.png`.
+pub(crate) fn file_way(address: &str) -> String {
+    let a = address.trim().split(['?', '#']).next().unwrap_or("");
+    let mut out: Vec<String> = vec![];
+    for p in a.split(['/', '\\']).map(unquoted) {
+        match p.as_str() {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|l| l != "..") => {
+                out.pop();
+            }
+            _ => out.push(p),
+        }
+    }
+    out.join("/")
+}
+fn unquoted(part: &str) -> String {
     let mut name = vec![];
-    let mut b = last.bytes();
+    let mut b = part.bytes();
     while let Some(c) = b.next() {
         let two = (c == b'%').then(|| b.clone().take(2).collect::<Vec<u8>>());
         let code = two.and_then(|t| u8::from_str_radix(std::str::from_utf8(&t).ok()?, 16).ok());

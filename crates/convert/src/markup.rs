@@ -89,38 +89,95 @@ pub struct Beside {
     pub files: Vec<(String, Vec<u8>)>,
     /// Names the page asked for in vain.
     pub missing: Vec<String>,
+    /// Names of those that are no readable pictures.
+    pub broken: Vec<String>,
     /// How many were used.
     pub used: usize,
 }
 impl Beside {
-    /// Finds a file by the last part of its address. Folders and hosts are ignored, and nothing is loaded.
-    fn find(&mut self, address: &str) -> Option<&(String, Vec<u8>)> {
+    /// The files with this name, whatever folder is named with them.
+    fn named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+        let tail = |f: &str| f.rsplit('/').next().unwrap_or(f).eq_ignore_ascii_case(name);
+        let all = self.files.iter().enumerate();
+        all.filter(move |(_, f)| tail(&f.0)).map(|(i, _)| i)
+    }
+    /// Whether several different files have this name, so that a folder has to tell them apart.
+    pub(crate) fn unsure(&self, name: &str) -> bool {
+        let mut all = self.named(name).map(|i| &self.files[i].1);
+        let first = all.next();
+        all.any(|b| Some(b) != first)
+    }
+    /// The file an address means. Folders matter where several files have the same name, and nothing is loaded.
+    pub(crate) fn position(&self, address: &str) -> Option<usize> {
         let name = file_name(address);
-        let i = self.files.iter().position(|f| f.0.eq_ignore_ascii_case(&name));
+        let first = self.named(&name).next()?;
+        if !self.unsure(&name) {
+            return Some(first);
+        }
+        let whole = crate::markdown::parse::file_way(address);
+        let all: Vec<usize> = self.named(&name).collect();
+        let exact = all.iter().find(|i| self.files[**i].0 == whole);
+        let close = || all.iter().find(|i| self.files[**i].0.eq_ignore_ascii_case(&whole));
+        exact.or_else(close).copied()
+    }
+    fn find(&mut self, address: &str) -> Option<&(String, Vec<u8>)> {
+        let i = self.position(address);
         if i.is_some() {
             self.used += 1;
-        } else if !name.is_empty() && !self.missing.contains(&name) {
-            self.missing.push(name);
+            return i.map(|i| &self.files[i]);
         }
-        i.map(|i| &self.files[i])
+        let name = file_name(address);
+        // The folder is what is missing where the name alone fits several.
+        let told = if self.unsure(&name) { address.into() } else { name };
+        if !told.is_empty() && !self.missing.contains(&told) {
+            self.missing.push(told);
+        }
+        None
+    }
+    /// What has to be told about the files.
+    pub(crate) fn warnings(&self, most: usize) -> Vec<Warning> {
+        let list = [
+            ("files-not-chosen", &self.missing),
+            ("pictures-unreadable", &self.broken),
+        ];
+        let told = list.into_iter().filter(|l| !l.1.is_empty());
+        told.map(|(code, l)| {
+            let more = l.len().saturating_sub(most);
+            let more = if more > 0 {
+                format!(", {more} more")
+            } else {
+                String::new()
+            };
+            Warning::new(code, l[..l.len().min(most)].join(", ") + &more)
+        })
+        .collect()
     }
     /// A chosen picture as part of the page. Formats that could load something themselves are drawn first.
     pub(crate) fn picture(&mut self, address: &str) -> Option<String> {
-        let b = &self.find(address)?.1;
-        let kind = match b.as_slice() {
+        let (name, b) = self.find(address)?;
+        let (name, made) = (name.clone(), Self::shown(b));
+        if made.is_none() && !self.broken.contains(&name) {
+            self.broken.push(name);
+        }
+        made
+    }
+    fn shown(b: &[u8]) -> Option<String> {
+        let kind = match b {
             [0x89, b'P', b'N', b'G', ..] => "png",
             [0xFF, 0xD8, ..] => "jpeg",
             [b'G', b'I', b'F', ..] => "gif",
             _ => "",
         };
+        let p = ff_imaging::decode::decode(b, None).ok()?;
         Some(if kind.is_empty() {
-            let p = ff_imaging::decode::decode(b, None).ok()?;
             format!(
                 "data:image/png;base64,{}",
                 crate::text::base64(&crate::scene::png(p.image()).ok()?)
             )
         } else {
-            format!("data:image/{kind};base64,{}", crate::text::base64(b))
+            // Who took it, where and with what is nobody's business who reads the document.
+            let bare = ff_imaging::metadata::bare(b).ok()?;
+            format!("data:image/{kind};base64,{}", crate::text::base64(&bare))
         })
     }
 }
@@ -289,9 +346,9 @@ fn web_page(src: &[u8], paper: Option<[f64; 3]>, mut beside: Beside, own: bool) 
     } else {
         crate::office::to_pdf(h.as_bytes(), "html", &Default::default())?
     };
-    let left: Vec<String> = beside.missing.iter().take(12).cloned().collect();
-    if !left.is_empty() {
-        w.push(Warning::new("files-not-chosen", left.join(", ")));
+    let told = beside.warnings(12);
+    if !told.is_empty() {
+        w.extend(told);
     } else if changed {
         w.push(Warning::new(
             "active-content-removed",

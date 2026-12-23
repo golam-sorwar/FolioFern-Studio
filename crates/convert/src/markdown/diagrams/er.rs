@@ -61,21 +61,53 @@ impl Entities {
         Ok(i)
     }
 }
-/// `string name PK, FK "words"` as cells.
-fn field(t: &str, l: &Line) -> Made<String> {
-    let (t, words) = match t.split_once('"') {
-        Some((a, b)) => (a, b.trim_end_matches('"')),
-        None => (t, ""),
+/// `string name PK, FK "words"` as cells. Several fields may stand on one line.
+fn fields(t: &str, l: &Line) -> Made<Vec<String>> {
+    let mut out = vec![];
+    let mut rest = t.trim();
+    let word = |rest: &mut &str| -> Option<String> {
+        let end = rest.find(|c: char| c.is_whitespace() || c == '"').unwrap_or(rest.len());
+        let w = (end > 0).then(|| rest[..end].to_owned());
+        *rest = rest[end..].trim_start();
+        w
     };
-    let mut p = t.split_whitespace();
-    let (Some(kind), Some(name)) = (p.next(), p.next()) else {
-        return l.bad("a field needs a type and a name");
-    };
-    let keys: Vec<&str> = p.flat_map(|k| k.split(',')).filter(|k| !k.is_empty()).collect();
-    if let Some(k) = keys.iter().find(|k| !matches!(**k, "PK" | "FK" | "UK")) {
-        return l.bad_at(k, format!("“{k}” is no key; keys are PK, FK and UK"));
+    while !rest.is_empty() {
+        let (Some(kind), Some(name)) = (word(&mut rest), word(&mut rest)) else {
+            return l.bad("a field needs a type and a name");
+        };
+        let mut keys: Vec<String> = vec![];
+        let key = |k: &str| matches!(k, "PK" | "FK" | "UK");
+        loop {
+            let mut next = rest;
+            let Some(w) = word(&mut next) else { break };
+            let mut parts = w.split(',').filter(|k| !k.is_empty());
+            if parts.clone().all(key) {
+                keys.extend(parts.map(str::to_owned));
+                rest = next;
+            } else if next.is_empty() || next.starts_with('"') {
+                // Alone it can't begin another field.
+                let k = parts.find(|k| !key(k)).unwrap_or_default().to_owned();
+                return l.bad_at(&k, format!("“{k}” is no key; keys are PK, FK and UK"));
+            } else {
+                break;
+            }
+        }
+        let mut words = "";
+        if let Some(r) = rest.strip_prefix('"') {
+            let (w, after) = r.split_once('"').unwrap_or((r, ""));
+            (words, rest) = (w, after.trim_start());
+        }
+        out.push(
+            [
+                raw(&kind),
+                format!("<b>{}</b>", raw(&name)),
+                keys.join(", "),
+                raw(words),
+            ]
+            .join("\t"),
+        );
     }
-    Ok([raw(kind), format!("<b>{}</b>", raw(name)), keys.join(", "), raw(words)].join("\t"))
+    Ok(out)
 }
 pub fn read(s: &Script) -> Made<Graph> {
     let mut e = Entities::default();
@@ -89,12 +121,12 @@ pub fn read(s: &Script) -> Made<Graph> {
                 None => (t, false),
             };
             if !t.is_empty() {
-                let f = field(t, l)?;
+                let f = fields(t, l)?;
                 let rows = &mut e.g.nodes[i].rows;
                 if rows.is_empty() {
                     rows.push(vec![]);
                 }
-                rows[0].push(f);
+                rows[0].extend(f);
             }
             if ends {
                 inside = None;
@@ -203,8 +235,7 @@ pub fn read(s: &Script) -> Made<Graph> {
                 None => (body.trim(), false),
             };
             if !body.is_empty() {
-                let f = field(body, l)?;
-                e.g.nodes[i].rows = vec![vec![f]];
+                e.g.nodes[i].rows = vec![fields(body, l)?];
             }
             if !ends {
                 inside = Some(i);

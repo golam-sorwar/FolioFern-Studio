@@ -286,7 +286,14 @@ fn many_scripts_notes_and_broken_input_stay_whole() {
     for i in [0, 20, 50, 79] {
         assert_eq!(m.page(&format!("Claim {i}.")), m.page(&format!("Source {i}.")), "{i}");
     }
-    assert!(all.contains("これは長い日本語") && all.contains("code"));
+    // Without a font for them the letters can't be shown, and that has to be said.
+    let kana = "これは長い日本語";
+    if ff_pdf::font::covering(kana, Default::default()).is_empty() {
+        assert!(m.says("letters-missing").contains('長'), "{:?}", m.told);
+    } else {
+        assert!(all.contains(kana));
+    }
+    assert!(all.contains("code"));
 }
 #[test]
 fn margins_and_sizes_that_leave_no_room_are_refused() {
@@ -419,6 +426,91 @@ fn a_document_leaves_with_the_files_it_uses() {
     );
 }
 #[test]
+fn every_name_of_a_file_survives_the_way_into_a_bundle() {
+    let src = "![1](<p/a b.png>) ![2](p/a%20b.png \"ti\") ![3][r] ![4](p/a(b).png) ![5](p/a\\(b\\).png) ![6](<p/ü ñ.png>)\n![7](p/c%23d.png) ![8](p/q%3F.png) ![9](p/100%25.png) ![10](p/e&f.png)\n<img src=\"p/e&amp;f.png\"> <img src=\"p/e&f.png\"> <img src='p/a b.png'>\n\n[r]: <p/a b.png> \"x\"\n";
+    let names = [
+        "a b.png",
+        "a(b).png",
+        "ü ñ.png",
+        "c#d.png",
+        "q?.png",
+        "100%.png",
+        "e&f.png",
+    ];
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let mut b = markup::Beside::default();
+    b.files.extend(names.map(|n| (n.to_owned(), n.as_bytes().to_vec())));
+    let (files, told) = web::to_bundle(&d, "a", &b).unwrap();
+    assert!(told.is_empty() && files.len() == 8, "{told:?}");
+    // Read again, every address leads to its file in the new folder.
+    let again = markup::read_markdown(&files[0].1, &MarkdownOptions::default()).unwrap();
+    let found: Vec<&str> = again.tree().assets.iter().map(|a| a.name.as_str()).collect();
+    let text = String::from_utf8(files[0].1.clone()).unwrap();
+    assert_eq!(found.len(), d.tree().assets.len(), "{text}");
+    for (new, old) in again.tree().assets.iter().zip(&d.tree().assets) {
+        assert!(
+            new.address.starts_with("assets/") && new.name == old.name,
+            "{new:?} {old:?}\n{text}"
+        );
+    }
+    assert_eq!(text.matches("assets/").count(), 13, "{text}");
+}
+#[test]
+fn files_of_the_same_name_are_told_apart_by_their_folders() {
+    let colour = |c: [u8; 3]| {
+        let mut b = std::io::Cursor::new(vec![]);
+        let i = image::RgbImage::from_pixel(40, 40, image::Rgb(c));
+        i.write_to(&mut b, image::ImageFormat::Png).unwrap();
+        b.into_inner()
+    };
+    let files = || {
+        vec![
+            ("x/pic.png".to_owned(), colour([250, 0, 0])),
+            ("y/pic.png".to_owned(), colour([0, 0, 250])),
+        ]
+    };
+    let src = "![a](./x/pic.png)\n\n![b](y/pic.png)\n\n![c](z/pic.png)\n";
+    let m = make("same-names", src, &MarkdownOptions::default(), files());
+    let v = Pdfium::get()
+        .unwrap()
+        .open(m.bytes.clone(), None)
+        .unwrap()
+        .render(0, 72.0)
+        .unwrap();
+    let first = |r: usize, b: usize| {
+        v.enumerate_pixels()
+            .find(|(_, _, p)| p[r] > 200 && p[b] < 60 && p[1] < 60)
+            .unwrap()
+            .1
+    };
+    assert!(first(0, 2) < first(2, 0));
+    assert_eq!(m.says("files-not-chosen"), "z/pic.png");
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let mut b = markup::Beside::default();
+    b.files = files();
+    let (made, _) = web::to_bundle(&d, "a", &b).unwrap();
+    let text = String::from_utf8(made[0].1.clone()).unwrap();
+    assert!(
+        text.contains("(assets/x_pic.png)") && text.contains("(assets/y_pic.png)") && made.len() == 3,
+        "{text}"
+    );
+}
+#[test]
+fn a_chosen_file_that_is_no_picture_is_named() {
+    let files = vec![
+        ("text.png".to_owned(), b"only words".to_vec()),
+        ("cut.png".to_owned(), picture().1[..60].to_vec()),
+    ];
+    let src = "![a](text.png) ![b](cut.png)\n";
+    let m = make("no-picture", src, &MarkdownOptions::default(), files.clone());
+    assert_eq!(m.says("pictures-unreadable"), "text.png, cut.png", "{:?}", m.told);
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let mut b = markup::Beside::default();
+    b.files = files;
+    let (_, told) = web::to_html(&d, &MarkdownOptions::default(), &mut b).unwrap();
+    assert!(told.iter().any(|w| w.code == "pictures-unreadable"), "{told:?}");
+}
+#[test]
 fn drawings_leave_one_by_one_as_vectors() {
     let src = "```mermaid\nflowchart LR\n A --> B\n```\n\n```mermaid\nnonsense here\n```\n\n```chart\ntype: bar\ndata:\n  - {x: a, y: 1}\n```\n";
     let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
@@ -530,4 +622,19 @@ fn broken_and_empty_documents_give_whole_files_or_an_error() {
     assert!(word::to_docx(&d, A4, &o, &mut Default::default(), &Registry::standard()).is_err());
     let (xml, _, told, _) = docx("very-wide", &wide(80, 2, "v"), &o);
     assert!(xml.contains("v1x79") && xml.matches("<w:tbl>").count() > 1, "{told:?}");
+}
+
+#[test]
+fn merged_cells_stay_and_absurd_ones_do_not() {
+    let html = |src: &str| {
+        let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+        let (b, _) = web::to_html(&d, &MarkdownOptions::default(), &mut markup::Beside::default()).unwrap();
+        String::from_utf8(b).unwrap()
+    };
+    let row = "<tr><td colspan=\"3\" rowspan=\"2\">a</td><td>b</td></tr>";
+    let made = html(&format!("<table>{}</table>\n", row.repeat(400)));
+    assert_eq!(made.matches("colspan=\"3\" rowspan=\"2\"").count(), 400);
+    let cell = "<td colspan=\"100000\" rowspan=\"100000\">c</td>";
+    let made = html(&format!("<table><tr>{}</tr></table>\n", cell.repeat(900)));
+    assert!(!made.contains("colspan") && made.matches("<td>c</td>").count() == 900);
 }

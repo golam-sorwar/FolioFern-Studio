@@ -241,7 +241,12 @@ pub fn read(s: &Script) -> Made<(Graph, Notes)> {
                                 member_or_kind(&mut c.g.nodes[i], m);
                             }
                         }
-                        None => inside = Some(i),
+                        None => {
+                            for m in b.split(';').filter(|m| !m.trim().is_empty()) {
+                                member_or_kind(&mut c.g.nodes[i], m);
+                            }
+                            inside = Some(i);
+                        }
                     }
                 }
                 continue;

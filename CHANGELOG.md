@@ -8,6 +8,7 @@
 - Unsaved Markdown documents come back after a crash, with their undo steps. When another program changes a file, you compare both and can keep both
 - **Markdown to PDF** is a tool of its own for .md, .markdown and .mdown files, with your pictures, notes, contents, formulas, sources, coloured code, settings under a name and a command for the command line
 - Diagrams, charts and maps in Markdown are drawn on your computer: Mermaid, DOT and a part of PlantUML, charts from your numbers, and maps from your own shapes. A mistake is named with its line and column. Markdown Studio shows them while you write, has examples to start from, and saves one drawing as SVG, PNG or PDF
+- Photos in Word documents and web pages made from Markdown lose their camera data, place and author. A chosen file that is no readable picture is named
 - Letters that no font on the computer has are no longer copied and found in the PDF as other letters, and a drawing names them
 - Markdown pages have templates for reports, technical documentation, README files, academic papers and plain pages, with cover, numbered contents, header, footer, own margins, turned sections and a safe part of your own style file. Wide tables turn their page, are divided with their first column repeated, or get smaller letters, and are never cut
 - Markdown becomes Word documents, web pages, bundles with all files, pictures of pages and SVG drawings, in Markdown Studio, Convert, Batch and on the command line. What a format can't keep is said first

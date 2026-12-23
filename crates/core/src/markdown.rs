@@ -764,3 +764,14 @@ pub enum MdTold {
     /// The steps that were made, counted in bytes.
     Answer(Box<MdAnswer>, Vec<MdStep>),
 }
+
+/// The name of a file as a part of an address, so that no sign of it means something else there.
+pub fn file_address(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '%' | '#' | '?' | '\\' | '<' | '>' => format!("%{:02X}", c as u32),
+            c if c.is_ascii_control() => format!("%{:02X}", c as u32),
+            c => c.to_string(),
+        })
+        .collect()
+}

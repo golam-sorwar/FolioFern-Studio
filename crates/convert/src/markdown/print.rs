@@ -280,10 +280,7 @@ impl Writer<'_> {
             }
             out.push(Warning::new(code, detail));
         }
-        let left: Vec<String> = self.beside.missing.iter().take(MESSAGES).cloned().collect();
-        if !left.is_empty() {
-            out.push(Warning::new("files-not-chosen", left.join(", ")));
-        }
+        out.extend(self.beside.warnings(MESSAGES));
         if self.cleaner.removed {
             out.push(Warning::new(
                 "active-content-removed",

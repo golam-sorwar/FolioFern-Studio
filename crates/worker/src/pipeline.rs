@@ -617,7 +617,26 @@ fn beside(c: &Context, files: &[usize]) -> Result<markup::Beside> {
         let f = c.input(*i)?;
         all.files.push((f.name.clone(), read(f)?));
     }
+    // Where names are the same, the folders tell the files apart, as in the addresses of the document.
+    let own = c.input(0)?.path.parent().map(Path::to_owned).unwrap_or_default();
+    let low = |n: &String| n.to_lowercase();
+    let names: Vec<String> = all.files.iter().map(|f| low(&f.0)).collect();
+    for (k, i) in files.iter().enumerate() {
+        if names.iter().filter(|n| **n == names[k]).count() > 1 {
+            if let Some(w) = way(&own, &c.input(*i)?.path) {
+                all.files[k].0 = w;
+            }
+        }
+    }
     Ok(all)
+}
+/// The way from a folder to a file, when there is one.
+fn way(from: &Path, to: &Path) -> Option<String> {
+    let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut parts = vec!["..".to_owned(); a.len() - same];
+    parts.extend(b[same..].iter().map(|c| c.as_os_str().to_string_lossy().into_owned()));
+    (same > 0).then(|| parts.join("/"))
 }
 /// How pictures become pages.
 #[derive(Default)]

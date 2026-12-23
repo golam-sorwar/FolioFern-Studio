@@ -391,5 +391,24 @@ fn markdown_files_become_other_documents_and_the_losses_are_said_first() {
     assert!(facts.to_string().contains("own.css, line 1"), "{facts}");
     let bad = run(d, &["markdown", "One.md", "--to", "doc", "-o", "out"]);
     assert_ne!(bad.status.code(), Some(0));
+    // Files of the same name in two folders are told apart, and a file without `--with` is named.
+    for n in ["x", "y"] {
+        std::fs::create_dir(d.join(n)).unwrap();
+    }
+    std::fs::copy(d.join("chart.png"), d.join("x/pic.png")).unwrap();
+    std::fs::copy(d.join("photo.jpg"), d.join("y/pic.png")).unwrap();
+    std::fs::write(d.join("Same.md"), "![a](x/pic.png) ![b](y/pic.png)\n").unwrap();
+    let args = "markdown Same.md --with x/pic.png --with y/pic.png --to markdown -o same --json";
+    let o = run(d, &args.split(' ').collect::<Vec<_>>());
+    let told = json(&o)["items"][0]["outputs"][0]["facts"]["warnings"].to_string();
+    assert!(!told.contains("files-not-chosen"), "{told}");
+    let b = std::fs::read(d.join("same/Same.zip")).unwrap();
+    let has = |n: &[u8]| b.windows(n.len()).any(|w| w == n);
+    assert!(has(b"assets/x_pic.png") && has(b"assets/y_pic.png"));
+    let bad = run(
+        d,
+        &["markdown", "One.md", "--with", "chart.png", "photo.jpg", "-o", "out"],
+    );
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("photo.jpg is no Markdown file"));
     assert_eq!(std::fs::read_to_string(d.join("One.md")).unwrap(), src);
 }

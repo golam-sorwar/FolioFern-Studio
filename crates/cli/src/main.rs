@@ -704,6 +704,15 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             fn named<T: serde::de::DeserializeOwned>(what: &str, v: &str) -> Result<T> {
                 serde_json::from_value(v.into()).map_err(|_| FfError::invalid(format!("unknown {what}: {v}")))
             }
+            let ext = |f: &PathBuf| f.extension().map(|e| e.to_string_lossy().to_lowercase());
+            let fits =
+                |f: &&PathBuf| ext(f).is_none_or(|e| ["md", "markdown", "mdown", "mkd", "txt"].contains(&e.as_str()));
+            if let Some(f) = c.files.iter().find(|f| !fits(f)) {
+                let n = f.display();
+                return Err(FfError::invalid(format!(
+                    "{n} is no Markdown file; each other file needs its own --with"
+                )));
+            }
             let mut markdown = MarkdownOptions::template(named("template", &template)?);
             markdown.extended = !plain;
             markdown.contents |= contents;

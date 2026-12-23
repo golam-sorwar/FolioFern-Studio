@@ -523,6 +523,68 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
     }
 }
 
+/// A finished JPEG, PNG or GIF without anything about its maker, place, time or camera. Pixels, colours and the way
+/// it is held stay as they are.
+pub fn bare(b: &[u8]) -> Result<Vec<u8>> {
+    if b.starts_with(b"GIF8") {
+        return Ok(bare_gif(b).unwrap_or_else(|| b.to_vec()));
+    }
+    let png = b.starts_with(&[0x89]);
+    let img = img_parts::DynImage::from_bytes(Bytes::copy_from_slice(b))
+        .ok()
+        .flatten()
+        .ok_or_else(|| FfError::damaged("picture"))?;
+    let raw = raw_exif(b);
+    let turn = raw.as_deref().and_then(orientation).unwrap_or(1);
+    let m = Embed {
+        icc: img.icc_profile().map(|p| p.to_vec()),
+        exif: (turn != 1).then(|| clean_exif(EMPTY_TIFF, turn)).flatten(),
+        ppi: ppi(b, raw.as_deref()),
+        hdr: png_chunk(b, b"cICP")
+            .filter(|c| c.len() == 4 && c[2] == 0)
+            .and_then(|c| crate::hdr::of(c[0] as u16, c[1] as u16)),
+    };
+    embed(
+        b.to_vec(),
+        if png { ImageFormat::Png } else { ImageFormat::Jpeg },
+        &m,
+        false,
+    )
+}
+/// Leaves out comments, words and notes of programs. Only what repeats the pictures and describes colours stays.
+fn bare_gif(b: &[u8]) -> Option<Vec<u8>> {
+    let table = |f: u8| if f & 0x80 != 0 { 3 << ((f & 7) + 1) } else { 0 };
+    let blocks = |mut i: usize| -> Option<usize> {
+        while *b.get(i)? != 0 {
+            i += 1 + b[i] as usize;
+        }
+        Some(i + 1)
+    };
+    let mut i = 13 + table(*b.get(10)?);
+    let mut out = b.get(..i)?.to_vec();
+    loop {
+        let end = match *b.get(i)? {
+            0x2C => blocks(i + 11 + table(*b.get(i + 9)?))?,
+            0x21 => blocks(i + 2)?,
+            _ => break,
+        };
+        let own = b.get(i..end)?;
+        let kept = match own {
+            [0x21, 0xF9, ..] | [0x2C, ..] => true,
+            [0x21, 0xFF, 11, name @ ..] => [&b"NETSCAPE2.0"[..], b"ANIMEXTS1.0", b"ICCRGBG1012"]
+                .iter()
+                .any(|n| name.starts_with(n)),
+            _ => false,
+        };
+        if kept {
+            out.extend(own);
+        }
+        i = end;
+    }
+    out.push(0x3B);
+    Some(out)
+}
+
 /// The standard sRGB profile, for files that must name their colour space.
 pub fn srgb_profile() -> Result<Vec<u8>> {
     moxcms::ColorProfile::new_srgb()

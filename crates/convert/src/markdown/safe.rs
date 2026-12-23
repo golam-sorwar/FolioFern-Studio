@@ -194,11 +194,15 @@ pub(super) fn names(s: &str) -> Vec<String> {
 /// tag and its end.
 #[derive(Default)]
 pub(super) struct Cleaner {
+    /// Places in tables that merged cells took so far.
+    merged: u64,
     open: Vec<String>,
     /// The element everything is left out of.
     gone: Option<(String, usize)>,
     pub removed: bool,
 }
+/// What merged cells may take in one piece of HTML. Browsers need minutes to lay out tables that claim more.
+const MERGED: u64 = 100_000;
 impl Cleaner {
     /// Whether what follows belongs to something that is left out, such as a script.
     pub fn silent(&self) -> bool {
@@ -318,6 +322,15 @@ impl Cleaner {
                 }
             }
         }
+        let span = |k: &str| {
+            get(k)
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(1)
+                .min(65_534)
+        };
+        let area = span("colspan") * span("rowspan") * span("span");
+        let merges = area > 1 && self.merged + area <= MERGED;
+        self.merged += area * u64::from(merges);
         for (k, v) in &t.attributes {
             let whole = !v.is_empty() && v.len() < 200;
             let size = whole
@@ -330,9 +343,8 @@ impl Cleaner {
                 "href" => t.name == "a" && link(v).is_some(),
                 "align" | "valign" => whole,
                 "width" | "height" | "cellpadding" | "cellspacing" | "border" => size,
-                "colspan" | "rowspan" | "span" | "start" | "value" => {
-                    v.trim().parse::<u32>().is_ok_and(|v| v <= 100_000)
-                }
+                "colspan" | "rowspan" | "span" => merges && v.trim().parse::<u32>().is_ok(),
+                "start" | "value" => v.trim().parse::<u32>().is_ok_and(|v| v <= 100_000),
                 "type" => matches!(t.name.as_str(), "ol" | "ul" | "li") && whole,
                 "bgcolor" | "color" | "size" => whole,
                 "style" => {

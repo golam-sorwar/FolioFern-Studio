@@ -710,3 +710,49 @@ fn a_text_with_a_comment_first_is_no_drawing() {
         assert!(!svg(no), "{no}");
     }
 }
+
+#[test]
+fn a_picture_for_a_document_says_nothing_about_its_maker() {
+    let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, y| {
+        image::Rgb([x as u8 * 8, y as u8 * 12, 9])
+    }));
+    let of = |f| {
+        let mut b = Cursor::new(vec![]);
+        img.write_to(&mut b, f).unwrap();
+        b.into_inner()
+    };
+    let same = |a: &[u8], b: &[u8]| image::load_from_memory(a).unwrap() == image::load_from_memory(b).unwrap();
+    let jpg = with_exif(of(image::ImageFormat::Jpeg), 6);
+    assert!(decode::inspect(&jpg, "").unwrap().has_gps);
+    let out = ff_imaging::metadata::bare(&jpg).unwrap();
+    let i = decode::inspect(&out, "").unwrap();
+    assert_eq!((i.has_gps, i.orientation), (false, 6));
+    // The one thing left is how the camera was held.
+    let left = ff_imaging::metadata::raw_exif(&out).unwrap();
+    let left = exif::Reader::new().read_raw(left).unwrap();
+    assert!(left.fields().all(|f| f.tag == exif::Tag::Orientation));
+    assert!(same(&jpg, &out));
+    // Words in a PNG stand behind its head, which ends after 33 bytes.
+    let mut png = of(image::ImageFormat::Png);
+    let note = b"tEXtAuthor\0Maker Name";
+    let mut chunk = (note.len() as u32 - 4).to_be_bytes().to_vec();
+    chunk.extend(note);
+    chunk.extend(crc(note).to_be_bytes());
+    png.splice(33..33, chunk);
+    let out = ff_imaging::metadata::bare(&png).unwrap();
+    assert!(!out.windows(5).any(|w| w == b"Maker") && same(&png, &out));
+    let gif = of(image::ImageFormat::Gif);
+    let mut told = gif.clone();
+    let end = told.len() - 1;
+    told.splice(end..end, *b"\x21\xFE\x05Maker\0\x21\xFF\x0BXMP DataXMP\x03abc\0");
+    let out = ff_imaging::metadata::bare(&told).unwrap();
+    assert!(out.len() <= gif.len() && !out.windows(5).any(|w| w == b"Maker") && same(&gif, &out));
+}
+fn crc(b: &[u8]) -> u32 {
+    !b.iter().fold(!0u32, |c, b| {
+        (0..8).fold(
+            c ^ *b as u32,
+            |c, _| if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 },
+        )
+    })
+}

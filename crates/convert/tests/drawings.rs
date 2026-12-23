@@ -1260,3 +1260,25 @@ fn a_source_tells_which_files_it_wants() {
     assert!(figure::files("mermaid", chart).is_empty() && figure::files("chart", "{").is_empty());
     assert!(figure::known("Mermaid") && !figure::known("d2") && !figure::known("text"));
 }
+
+#[test]
+fn members_on_the_line_of_the_bracket_are_not_lost() {
+    let src = "classDiagram\n class Duck{ +String beak\n +swim()\n }\n class Swan{ +int neck; +fly() }";
+    check(
+        "members",
+        &ask("mermaid", src),
+        &["Duck", "+String beak", "+swim()", "+int neck", "+fly()"],
+    );
+    let src = "erDiagram\n CUSTOMER { string name PK \"the name\" int age date born FK, UK }\n ORDER { int number PK\n string town }";
+    check(
+        "fields",
+        &ask("mermaid", src),
+        &[
+            "string", "name", "the name", "int", "age", "date", "born", "FK, UK", "number", "town",
+        ],
+    );
+    for bad in ["int age XX", "int"] {
+        let src = format!("erDiagram\n A {{ {bad} }}");
+        assert!(export(&ask("mermaid", &src), Kind::Svg).is_err(), "{bad}");
+    }
+}
