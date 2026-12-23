@@ -4,6 +4,7 @@ mod command;
 mod history;
 mod markdown;
 mod print;
+mod publish;
 mod recovery;
 mod settings;
 mod store;
@@ -16,6 +17,7 @@ pub use history::{HistoryItem, Visit};
 pub use markdown::{
     MarkdownAsk, MarkdownChange, MarkdownFile, MarkdownOpened, MarkdownPrint, MarkdownReply, MarkdownSaved,
 };
+pub use publish::{MarkdownFormat, MarkdownStage, MarkdownStaged, Publishing};
 pub use recovery::Unsaved;
 pub use settings::{SavedRecipe, Settings, WatchRule};
 pub use store::{Broker, Work};
