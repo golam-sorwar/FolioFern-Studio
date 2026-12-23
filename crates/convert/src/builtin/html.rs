@@ -38,19 +38,20 @@ const BOXES: usize = 6;
 const REM: f64 = 12.0;
 
 #[derive(Default)]
-struct Node {
+pub struct Node {
     /// Empty for text.
-    tag: String,
-    text: String,
+    pub tag: String,
+    pub text: String,
     attrs: Vec<(String, String)>,
-    kids: Vec<usize>,
+    pub kids: Vec<usize>,
     parent: Option<usize>,
     before: Option<usize>,
     place: usize,
     beside: usize,
     depth: usize,
 }
-struct Dom(Vec<Node>);
+/// The parts of a page. The first one holds all others.
+pub struct Dom(pub Vec<Node>);
 impl Tree for Dom {
     fn tag(&self, n: usize) -> &str {
         &self.0[n].tag
@@ -69,7 +70,7 @@ impl Tree for Dom {
     }
 }
 impl Dom {
-    fn read(s: &str) -> Result<Self> {
+    pub fn read(s: &str) -> Result<Self> {
         let mut d = Self(vec![Node::default()]);
         let mut open: Vec<usize> = vec![0];
         let mut rest = s;
@@ -150,9 +151,28 @@ impl Dom {
                 rest = rest[i..].split_once('>').map_or("", |r| r.1);
                 continue;
             }
-            const VOID: [&str; 20] = [
-                "br", "hr", "img", "input", "meta", "link", "col", "area", "base", "embed", "param", "source", "track",
-                "wbr", "x-tab", "x-s", "x-page", "x-pages", "x-note", "x-ref",
+            const VOID: [&str; 21] = [
+                "br",
+                "hr",
+                "img",
+                "input",
+                "meta",
+                "link",
+                "col",
+                "area",
+                "base",
+                "embed",
+                "param",
+                "source",
+                "track",
+                "wbr",
+                "x-tab",
+                "x-s",
+                "x-page",
+                "x-pages",
+                "x-note",
+                "x-ref",
+                "x-section",
             ];
             if !VOID.contains(&tag.as_str()) && depth < DEEP {
                 open.push(n);
@@ -456,6 +476,9 @@ struct Style {
     /// Its name, if there is no room between paragraphs of the same style.
     like: Rc<str>,
     turn: i32,
+    /// Marks for text that is divided by the page, and for lines that go on.
+    flows: Option<Rgb>,
+    hook: Option<Rgb>,
 }
 impl Style {
     fn first() -> Self {
@@ -503,6 +526,8 @@ impl Style {
             tab: 36.0,
             like: "".into(),
             turn: 0,
+            flows: None,
+            hook: None,
         }
     }
     fn inside(&self) -> Self {
@@ -584,16 +609,28 @@ pub fn read(src: &str, paper: Option<[f64; 3]>, ink: &mut Ink) -> Result<Story> 
         Some([w, h, m]) => (section.w, section.h, section.margin) = (w, h, [m; 4]),
         None => ask(&own.page, &mut section),
     }
-    let room = section.w - section.margin[1] - section.margin[3];
-    let tall = section.h - section.margin[0] - section.margin[2];
-    let (blocks, back) = Reader::new(&dom, own, tall, ink).all(room)?;
-    section.back = back.filter(|b| *b != [255; 3]);
-    section.blocks = blocks;
+    fill(&dom, own, &mut section, ink)?;
     Ok(Story {
         sections: vec![section],
         collapse: true,
         ..Default::default()
     })
+}
+/// The same for a page whose size and margins are known, with a style of its own.
+pub fn section(src: &str, css: &str, mut section: Section, ink: &mut Ink) -> Result<Section> {
+    let dom = Dom::read(src)?;
+    let mut own = Sheet::default();
+    own.add(css, (section.w - section.margin[1] - section.margin[3]) / 0.75);
+    fill(&dom, own, &mut section, ink)?;
+    Ok(section)
+}
+fn fill(dom: &Dom, own: Sheet, section: &mut Section, ink: &mut Ink) -> Result<()> {
+    let room = section.w - section.margin[1] - section.margin[3];
+    let tall = section.h - section.margin[0] - section.margin[2];
+    let (blocks, back) = Reader::new(dom, own, tall, ink).all(room)?;
+    section.back = back.filter(|b| *b != [255; 3]);
+    section.blocks = blocks;
+    Ok(())
 }
 /// Text of another format, written as HTML with a few tags of its own, in a room of a known size.
 pub fn blocks(src: &str, room: f64, tall: f64, ink: &mut Ink) -> Result<Vec<Block>> {
@@ -1128,6 +1165,8 @@ impl<'a> Reader<'a> {
             "-times" => s.times = v.parse().ok(),
             "-auto" => s.auto = low == "true",
             "-like" => s.like = v.into(),
+            "-flows" => s.flows = colour(v).map(|c| c.0),
+            "-hook" => s.hook = colour(v).map(|c| c.0),
             "-turn" => s.turn = v.parse().unwrap_or(0),
             "-tab" => s.tab = length(v, em, REM).unwrap_or(s.tab),
             "-tabs" => {
@@ -1291,8 +1330,12 @@ impl<'a> Reader<'a> {
                 self.space = false;
                 return Ok(());
             }
-            "x-page" | "x-pages" => {
-                let what = if tag == "x-page" { Number::Page } else { Number::Pages };
+            "x-page" | "x-pages" | "x-section" => {
+                let what = match tag {
+                    "x-page" => Number::Page,
+                    "x-pages" => Number::Pages,
+                    _ => Number::Section,
+                };
                 self.line.push(Piece::Number(what, Rc::new(up.look.clone())));
                 self.space = false;
                 return Ok(());
@@ -1473,6 +1516,7 @@ impl<'a> Reader<'a> {
             style: st.like.clone(),
             tabs: (*st.tabs).clone(),
             tab: st.tab.max(1.0),
+            hook: st.hook,
             ..Default::default()
         }
     }
@@ -1564,6 +1608,7 @@ impl<'a> Reader<'a> {
                 t.before = mt.max(0.0);
                 t.after = mb.max(0.0);
                 t.rtl = st.look.rtl;
+                t.flows = st.flows;
                 t.align = match (auto(3), auto(1)) {
                     (true, true) => Align::Centre,
                     (true, false) => Align::End,
@@ -1618,7 +1663,14 @@ impl<'a> Reader<'a> {
             self.sign = Some((m.to_owned(), plain(&st.look), true));
         }
         let same = st.back.map(|b| over(b, [255; 3])) == up.back.map(|b| over(b, [255; 3]));
-        let boxed = (st.framed() || !same) && at.boxes < BOXES;
+        let heading = tag
+            .strip_prefix('h')
+            .or(d.attr(n, "level").filter(|_| tag == "x-p"))
+            .and_then(|l| l.parse::<usize>().ok())
+            .filter(|l| (1..=6).contains(l));
+        // A line above or below a heading is no box, so the heading stays with its text.
+        let lined = heading.is_some() && same && st.edge(1).is_none() && st.edge(3).is_none();
+        let boxed = (st.framed() || !same) && !lined && at.boxes < BOXES;
         let mut inner = vec![];
         let inside = Spot {
             left: if boxed { 0.0 } else { at.left + ml + pl },
@@ -1641,11 +1693,6 @@ impl<'a> Reader<'a> {
             self.line.push(Piece::Text(String::new(), Rc::new(st.look.clone())));
             self.flush(&own, inside, &mut inner);
         }
-        let heading = tag
-            .strip_prefix('h')
-            .or(d.attr(n, "level").filter(|_| tag == "x-p"))
-            .and_then(|l| l.parse::<usize>().ok())
-            .filter(|l| (1..=6).contains(l));
         let last = inner.len().saturating_sub(1);
         for (i, b) in inner.iter_mut().enumerate() {
             match b {
@@ -1654,6 +1701,11 @@ impl<'a> Reader<'a> {
                     p.level = p.level.or(heading);
                     p.keep_next |= heading.is_some() || st.keep || st.whole && i < last && last < 40;
                     p.keep_lines |= heading.is_some() || st.whole;
+                    if lined {
+                        let line = |i: usize, gap: f64| st.edge(i).map(|e| Edge { gap, ..e });
+                        p.edges[0] = line(0, pt).filter(|_| i == 0).or(p.edges[0]);
+                        p.edges[2] = line(2, pb).filter(|_| i == last).or(p.edges[2]);
+                    }
                 }
                 Block::Table(t) if st.whole => {
                     let t = Rc::make_mut(t);
@@ -1691,6 +1743,7 @@ impl<'a> Reader<'a> {
                 indent: at.left + ml,
                 before: mt.max(0.0),
                 after: mb.max(0.0),
+                flows: st.flows,
                 ..Default::default()
             })));
         } else if inner.is_empty() {
@@ -1700,8 +1753,10 @@ impl<'a> Reader<'a> {
                 out.push(gap(tall.min(self.tall / 2.0)));
             }
         } else {
-            room(&mut inner[0], true, mt.max(0.0), pt);
-            room(&mut inner[last], false, mb.max(0.0), pb);
+            // The distance to a line belongs to the line.
+            let own = |p: f64, i: usize| if lined && st.edge(i).is_some() { 0.0 } else { p };
+            room(&mut inner[0], true, mt.max(0.0), own(pt, 0));
+            room(&mut inner[last], false, mb.max(0.0), own(pb, 2));
             out.append(&mut inner);
         }
         self.new_page |= st.after;
