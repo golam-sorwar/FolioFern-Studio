@@ -148,6 +148,8 @@ fn a_file_changed_while_it_is_copied_is_not_accepted() {
     p.put("card/log.txt", vec![1u8; 4 << 20]);
     let e = &p.list().entries[0];
     for grow in [true, false] {
+        // Two changes within one tick of the system's clock have the same time.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         let e = Entry {
             identity: ff_export::Identity::of(&p.at("card/log.txt")).unwrap(),
             ..e.clone()

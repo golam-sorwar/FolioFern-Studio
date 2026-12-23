@@ -2013,9 +2013,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await live.locator('.formula canvas').first().waitFor();
     await live.locator('td', { hasText: 'Milk | cream' }).waitFor();
     // Only what is near is drawn, so the preview goes there and back.
-    await live.evaluate((e) => (e.scrollTop = 900));
+    // The wheel is what gives it the lead over the source; a place set by a script would be taken back.
+    await live.hover();
+    await page.mouse.wheel(0, 900);
     assert.equal(await live.locator('b').textContent(), 'Written');
-    await live.evaluate((e) => (e.scrollTop = 0));
+    await page.mouse.wheel(0, -5000);
+    await until(() => live.evaluate((e) => e.scrollTop === 0), 'the preview is at its beginning again');
     await shot('md-split');
     // Untouched, it is written back as it was.
     await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
