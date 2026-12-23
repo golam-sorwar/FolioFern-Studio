@@ -15,6 +15,7 @@ import type { Grant } from '@/bindings/Grant';
 import type { HiddenItem } from '@/bindings/HiddenItem';
 import type { HistoryItem } from '@/bindings/HistoryItem';
 import type { InstalledModel } from '@/bindings/InstalledModel';
+import type { Interrupted } from '@/bindings/Interrupted';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import type { LanguageGuess } from '@/bindings/LanguageGuess';
 import type { Languages } from '@/bindings/Languages';
@@ -33,6 +34,7 @@ import type { Saved } from '@/bindings/Saved';
 import type { Replacement } from '@/bindings/Replacement';
 import type { ScannerAbilities } from '@/bindings/ScannerAbilities';
 import type { Scanners } from '@/bindings/Scanners';
+import type { ScratchPlace } from '@/bindings/ScratchPlace';
 import type { SearchHit } from '@/bindings/SearchHit';
 import type { SensitiveHit } from '@/bindings/SensitiveHit';
 import type { Session } from '@/bindings/Session';
@@ -40,6 +42,10 @@ import type { Settings } from '@/bindings/Settings';
 import type { SizeReport } from '@/bindings/SizeReport';
 import type { TextBlock } from '@/bindings/TextBlock';
 import type { TextDraft } from '@/bindings/TextDraft';
+import type { TransferPlan } from '@/bindings/TransferPlan';
+import type { TransferRow } from '@/bindings/TransferRow';
+import type { TransferStatus } from '@/bindings/TransferStatus';
+import type { Unfinished } from '@/bindings/Unfinished';
 import type { Unsaved } from '@/bindings/Unsaved';
 import type { Warning } from '@/bindings/Warning';
 import type { WatchRule } from '@/bindings/WatchRule';
@@ -99,6 +105,25 @@ interface Results {
   snapshot: JobSnapshot;
   cancel: null;
   prioritize: null;
+  queueOrder: string[];
+  unfinished: Unfinished[];
+  resume: string | null;
+  forgetUnfinished: null;
+  pickTransfer: Grant | null;
+  planTransfer: TransferPlan;
+  startTransfer: string;
+  transfers: TransferStatus[];
+  transferRows: TransferRow[];
+  pauseTransfer: null;
+  cancelTransfer: null;
+  retryTransfer: null;
+  forgetTransfer: null;
+  saveTransferReport: boolean;
+  interruptedTransfers: Interrupted[];
+  resumeTransfer: string;
+  forgetInterrupted: null;
+  scratch: ScratchPlace;
+  chooseScratch: ScratchPlace;
   pause: null;
   retry: number;
   forgetJob: null;
@@ -221,8 +246,12 @@ export async function listen(heard: (e: AppEvent) => void, leaving: () => void):
     }
   })();
 }
-/** Window requests: shown and listening, close now, keep open, print this page. */
-export async function windowDo(what: 'ready' | 'leave' | 'stay' | 'print'): Promise<void> {
+/** Window requests: shown and listening, close now, keep open, go on without the window, print this page. */
+export async function windowDo(what: 'ready' | 'leave' | 'hide' | 'print'): Promise<void> {
   if (native) await (await import('@tauri-apps/api/core')).invoke(what);
   else if (what === 'print') window.print();
+}
+/** Keeps the window open. Tells whether it could be hidden and found again beside the clock. */
+export async function windowStays(): Promise<boolean> {
+  return native ? (await import('@tauri-apps/api/core')).invoke<boolean>('stay') : false;
 }

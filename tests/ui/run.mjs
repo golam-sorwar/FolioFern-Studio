@@ -6,7 +6,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch, root } from './app.mjs';
@@ -856,6 +866,124 @@ const flows = {
     await page.getByText('pages changed').waitFor();
     await page.waitForTimeout(900);
     await shot('compare');
+  },
+
+  /** Copies a folder with every copy compared, then moves it, survives a crash, and orders the queue by hand. */
+  async transfer({ page, answer, shot, home, out, tool, post, crash }) {
+    const card = join(home, 'card'),
+      side = page.getByRole('complementary', { name: 'Settings' });
+    mkdirSync(join(card, 'trip'), { recursive: true });
+    for (let i = 0; i < 12; i++) writeFileSync(join(card, 'trip', `photo ${i}.raw`), Buffer.alloc(200_000 + i, i));
+    symlinkSync('/etc', join(card, 'elsewhere'));
+    const from = async () => {
+      await answer(card);
+      await page.getByRole('button', { name: 'Choose a folder or drive' }).click();
+    };
+    await tool('Copy files safely');
+    await from();
+    await answer(out);
+    await page.getByRole('button', { name: 'Choose the destination' }).click();
+    await page.getByText('12 files, 2.4 MB.').waitFor();
+    await page.getByText('1 entry left out').click();
+    await page.getByText('Link to another place').waitFor();
+    await shot('transfer-plan');
+    await page.getByRole('button', { name: 'Copy 12 files' }).click();
+    await side.getByRole('heading', { name: 'Finished' }).waitFor();
+    await side.getByText('12 files compared and complete, 1 left out.').waitFor();
+    assert.equal(readdirSync(join(card, 'trip')).length, 12, 'the originals stay');
+    assert.deepEqual(readFileSync(join(out, 'card/trip/photo 7.raw')), readFileSync(join(card, 'trip/photo 7.raw')));
+    await page.getByRole('cell', { name: 'trip/photo 7.raw' }).waitFor();
+    await shot('transfer');
+    const list = join(home, 'list.csv');
+    await answer(list);
+    await side.getByRole('button', { name: 'Save' }).click();
+    await until(() => existsSync(list), 'the list is saved');
+    assert.ok(!readFileSync(list, 'utf8').includes(home), 'the list names no place');
+
+    await side.getByRole('button', { name: 'Copy something else' }).click();
+    await from();
+    await page.getByText('12 files seem to be there already').waitFor();
+    writeFileSync(join(out, 'card/trip/photo 3.raw'), 'something else');
+    await side.getByRole('switch', { name: /Move instead of copy/ }).click();
+    await side.getByText('Originals are deleted for good').waitFor();
+    await shot('transfer-move');
+    await side.getByRole('button', { name: 'Move 12 files' }).click();
+    await side.getByRole('heading', { name: 'Finished' }).waitFor();
+    // Only the file whose copy this transfer made and read back has gone.
+    assert.equal(readdirSync(join(card, 'trip')).length, 11);
+    assert.equal(readFileSync(join(out, 'card/trip/photo 3.raw'), 'utf8'), 'something else');
+    await page.getByRole('cell', { name: 'Moved as photo 3 (2).raw' }).waitFor();
+
+    // A crash in the middle: the rest is offered on Home.
+    const many = join(home, 'many');
+    mkdirSync(many);
+    for (let i = 0; i < 40; i++) writeFileSync(join(many, `${i}.bin`), Buffer.alloc(8_000_000, i));
+    const ask = async (command) => post('/call', command);
+    await answer(many);
+    const a = await ask({ do: 'pickTransfer', folder: true });
+    await answer(out);
+    const b = await ask({ do: 'pickFolder' });
+    const id = await ask({ do: 'startTransfer', request: { from: a.grant, to: b.grant } });
+    await until(async () => (await ask({ do: 'transfers' })).find((t) => t.id === id).done > 2, 'some files are copied', 400);
+    await ask({ do: 'pauseTransfer', id, on: true });
+    await page.getByRole('button', { name: /^Background jobs/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Background jobs' });
+    await dialog
+      .getByText(/^Paused/)
+      .first()
+      .waitFor();
+    await shot('jobs-transfer');
+    await crash();
+    await page.getByRole('heading', { name: 'Work that was interrupted' }).waitFor();
+    await shot('interrupted');
+    await page.getByRole('button', { name: 'Go on with the transfer of many' }).click();
+    await side.getByRole('heading', { name: 'Finished' }).waitFor({ timeout: 60000 });
+    assert.equal(readdirSync(join(out, 'many')).length, 40, 'whole files and nothing else');
+  },
+
+  /** Order, pause and cancel in the list of jobs, and where temporary files go. */
+  async jobs({ page, answer, shot, home, out, fx, post }) {
+    const ask = async (command) => post('/call', command),
+      dialog = page.getByRole('dialog', { name: 'Background jobs' });
+    const batch = async (name) => {
+      const d = join(home, name);
+      mkdirSync(d);
+      for (let i = 0; i < 4; i++) copyFileSync(join(fx, 'hills.jpg'), join(d, `${name} ${i}.jpg`));
+      await answer(d);
+      await page.getByRole('region', { name: 'Files' }).getByRole('button', { name: 'Choose a folder' }).click();
+    };
+    await ask({ do: 'setSettings', settings: { ...(await ask({ do: 'settings' })), resource: 'eco' } });
+    await page.reload();
+    await page.getByRole('button', { name: 'Batch', exact: true }).click();
+    await batch('first');
+    await page.getByRole('combobox', { name: 'Size' }).selectOption('longest');
+    await answer(out);
+    await page.getByRole('button', { name: 'Run on 4 files' }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByRole('button', { name: /^Background jobs/ }).click();
+    await dialog.getByText(/(haven’t|hasn’t) started/).waitFor();
+    await dialog.getByRole('button', { name: 'Files' }).click();
+    await dialog.getByRole('button', { name: 'Run first 3.jpg next' }).click();
+    await shot('jobs');
+    await dialog.getByRole('button', { name: 'Resume' }).click();
+    await dialog.getByText('4 of 4 finished').waitFor({ timeout: 30000 });
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    assert.equal(readdirSync(out).length, 4);
+
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await shot('settings');
+    await page.getByRole('radio', { name: 'Automatic' }).click();
+    await page.getByText('Follows this computer').waitFor();
+    await page.getByRole('tab', { name: 'Privacy' }).click();
+    const fast = join(home, 'fast disk');
+    mkdirSync(fast);
+    await answer(fast);
+    await page.getByRole('button', { name: 'Choose a folder' }).click();
+    await page.getByText('In “fast disk”.').waitFor();
+    await shot('settings-privacy');
+    assert.deepEqual(readdirSync(fast), ['QuireHut temporary files']);
+    await page.getByRole('button', { name: 'Use the usual folder' }).click();
+    await page.getByText('In the app’s own folder.').waitFor();
   },
 
   /** The sidebar credit opens one fixed page, once for each deliberate activation, and stays out of results. */

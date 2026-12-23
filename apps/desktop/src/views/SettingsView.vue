@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import type { ScratchPlace } from '@/bindings/ScratchPlace';
 import type { Settings } from '@/bindings/Settings';
 import AddedFonts from '@/components/AddedFonts.vue';
 import AppIcon from '@/components/AppIcon.vue';
@@ -48,6 +49,21 @@ const theme = set('theme'),
       void saveSettings({ keepRecents: v }).then(refreshHistory);
     },
   });
+const speeds: Record<Settings['resource'], string> = {
+  auto: 'Follows this computer: fewer tasks at once on battery, or when memory is short.',
+  eco: 'One task at a time, and helpers close early. Keeps the computer cooler and quieter.',
+  balanced: 'Up to two tasks at once.',
+  fast: 'As many tasks at once as the processor and memory allow.',
+};
+const scratch = ref<ScratchPlace | null>(null);
+async function choose(usual: boolean) {
+  try {
+    scratch.value = await call('chooseScratch', { usual });
+    await measure();
+  } catch (e) {
+    report(e);
+  }
+}
 const measure = () =>
   call('cacheBytes').then((n) => {
     cache.value = n;
@@ -74,6 +90,9 @@ async function release() {
 }
 onMounted(() => {
   void measure();
+  call('scratch').then((s) => {
+    scratch.value = s;
+  }, report);
   void refreshLanguages().catch(report);
   author.value = settings.author;
 });
@@ -204,15 +223,16 @@ const parts = computed(() => {
             <div class="item">
               <div>
                 <h3>Processing speed</h3>
-                <p>Eco runs one task at a time and keeps the computer cooler.</p>
+                <p>{{ speeds[resource] }}</p>
               </div>
               <SegmentedControl
                 v-model="resource"
                 label="Processing speed"
                 :options="[
+                  { value: 'auto', label: 'Automatic' },
                   { value: 'eco', label: 'Eco' },
                   { value: 'balanced', label: 'Balanced' },
-                  { value: 'fast', label: 'Fast' },
+                  { value: 'fast', label: 'Performance' },
                 ]"
               />
             </div>
@@ -262,7 +282,7 @@ const parts = computed(() => {
             <ToggleSwitch
               v-model="unsavedKept"
               label="Keep unsaved changes in case the app stops"
-              hint="A private list of your edits, never a copy of the document. It’s deleted when you save or close. Protected documents are left out."
+              hint="A private list of your edits, and of batches and copies in progress with their places, never a copy of a document. It’s deleted when they are done or you close the app. Protected documents are left out."
             />
             <div class="item">
               <div>
@@ -270,6 +290,26 @@ const parts = computed(() => {
                 <p>Previews and results waiting to be saved use {{ bytes(cache) }}. They’re deleted when the app closes.</p>
               </div>
               <button type="button" class="btn" @click="clear">Clear now</button>
+            </div>
+            <div v-if="scratch" class="item">
+              <div>
+                <h3>Folder for temporary files</h3>
+                <p>
+                  {{
+                    scratch.missing
+                      ? `“${scratch.name}” isn’t available, so the app’s own folder is used until the next start.`
+                      : scratch.name
+                        ? `In “${scratch.name}”.`
+                        : 'In the app’s own folder.'
+                  }}
+                  {{ scratch.free === null ? '' : `${bytes(scratch.free)} free.` }} New files use it; work that has begun ends
+                  where it began.
+                </p>
+              </div>
+              <div class="row">
+                <button v-if="scratch.name" type="button" class="btn" @click="choose(true)">Use the usual folder</button
+                ><button type="button" class="btn" @click="choose(false)">Choose a folder</button>
+              </div>
             </div>
             <div class="item">
               <div>

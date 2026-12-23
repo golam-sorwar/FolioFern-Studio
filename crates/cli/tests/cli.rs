@@ -299,3 +299,38 @@ fn languages_are_listed_and_missing_ones_are_named() {
     let o = run(t.path(), &["recognise", "chart.png", "-l", "../eng", "-o", "out"]);
     assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
 }
+
+#[test]
+fn copying_compares_every_file_and_moves_only_when_asked() {
+    let t = folder();
+    let at = |p: &str| t.path().join(p);
+    std::fs::create_dir_all(at("card/day one")).unwrap();
+    std::fs::create_dir(at("disk")).unwrap();
+    std::fs::rename(at("photo.jpg"), at("card/day one/photo.jpg")).unwrap();
+    std::fs::rename(at("chart.png"), at("card/chart.png")).unwrap();
+    let o = run(t.path(), &["copy", "card", "--to", "disk", "--dry-run", "--json"]);
+    assert_eq!(
+        (o.status.code(), json(&o)["plan"]["files"].as_u64()),
+        (Some(0), Some(2))
+    );
+    assert!(!at("disk/card").exists());
+    let o = run(
+        t.path(),
+        &["copy", "card", "--to", "disk", "--report", "list.csv", "--json"],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(json(&o)["result"]["done"], 2);
+    let same =
+        |p: &str| std::fs::read(at(&format!("disk/card/{p}"))).ok() == std::fs::read(at(&format!("card/{p}"))).ok();
+    assert!(same("chart.png") && same("day one/photo.jpg"));
+    let list = std::fs::read_to_string(at("list.csv")).unwrap();
+    assert!(list.contains("day one/photo.jpg") && !list.contains(t.path().to_str().unwrap()));
+    // An old list isn't written over, and that is said before anything is copied.
+    let o = run(t.path(), &["copy", "card", "--to", "disk", "--report", "list.csv"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = run(t.path(), &["copy", "card/chart.png", "--to", "disk", "--move"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(at("disk/chart.png").exists() && !at("card/chart.png").exists());
+    let o = run(t.path(), &["copy", "card", "broken.jpg", "--to", "disk"]);
+    assert_eq!(o.status.code(), Some(2));
+}

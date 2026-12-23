@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { noun, understand, type Command } from '@/lib/commands';
 import { active, capabilities, openCommand, openTool, palette, settings } from '@/lib/store';
-import { findTools, type Tool } from '@/lib/tools';
+import { findTools, suited, type Tool } from '@/lib/tools';
 import AppIcon from './AppIcon.vue';
 import ModalDialog from './ModalDialog.vue';
 const query = ref(''),
@@ -11,7 +11,9 @@ const reading = computed(() => understand(query.value, capabilities.value?.ocrLa
 type Row = { key: string; command: Command; option: number } | { key: string; tool: Tool };
 /** A tool whose name is being typed comes first, then what the words ask for. */
 const found = computed<Row[]>(() => {
-  const list: Row[] = findTools(query.value).map((tool) => ({ key: tool.id, tool })),
+  // Before anything is typed, tools that suit the open file come first.
+  const fit = query.value.trim() || !present.value[0] ? [] : suited(present.value[0]);
+  const list: Row[] = [...new Set([...fit, ...findTools(query.value)])].map((tool) => ({ key: tool.id, tool })),
     asked: Row[] = reading.value.commands.map((command, option) => ({ key: `ask-${option}`, command, option }));
   const typed = query.value.trim().toLowerCase(),
     first = list[0];

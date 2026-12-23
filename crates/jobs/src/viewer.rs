@@ -47,7 +47,6 @@ pub struct Viewer {
     begun: Instant,
 }
 
-const IDLE: Duration = Duration::from_secs(300);
 /// Drawing or reading a page may not take longer than this.
 const HANG: u64 = 120_000;
 /// Requests that go through whole documents may legitimately take minutes.
@@ -213,15 +212,15 @@ impl Viewer {
         }
         self.release();
     }
-    /// Called periodically: ends a stuck request and stops an idle worker.
-    pub fn tend(&self) {
+    /// Called periodically: ends a stuck request and stops a worker that had nothing to do for `idle`.
+    pub fn tend(&self, idle: Duration) {
         let due = self.due.load(SeqCst);
         let pid = self.pid.load(SeqCst);
         if due != 0 && pid != 0 && self.begun.elapsed().as_millis() as u64 > due {
             self.late.store(true, SeqCst);
             stop(pid);
         }
-        if self.running() && due == 0 && self.used.lock().is_ok_and(|u| u.elapsed() > IDLE) {
+        if self.running() && due == 0 && self.used.lock().is_ok_and(|u| u.elapsed() > idle) {
             self.release();
         }
     }

@@ -1859,6 +1859,8 @@ dependencies = [
  "ff-core",
  "libc",
  "rand 0.9.5",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "windows-sys 0.61.2",
@@ -1909,7 +1911,9 @@ dependencies = [
  "ff-export",
  "libc",
  "rand 0.9.5",
+ "serde",
  "serde_json",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 
@@ -2089,6 +2093,7 @@ dependencies = [
  "arboard",
  "ff-broker",
  "ff-core",
+ "libc",
  "serde",
  "serde_json",
  "tauri",

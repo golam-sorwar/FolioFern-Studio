@@ -3,7 +3,7 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import { asError, unpack } from '@/lib/bridge';
 import { describe as say } from '@/lib/describe';
 import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
-import { byteLimit, bytes, change, explain, note, stem, toPt } from '@/lib/format';
+import { byteLimit, bytes, change, explain, note, pace, stem, timeLeft, toPt } from '@/lib/format';
 import { aligned, follow, inside, magnets, matches, snap, spread, union } from '@/lib/objects';
 import { pageList } from '@/lib/print';
 import { changes, joined, restyle, split } from '@/lib/richtext';
@@ -22,9 +22,51 @@ import {
   output,
   turned,
 } from '@/lib/studio';
-import { findTools, problems, start, toolById, tools } from '@/lib/tools';
+import { findTools, problems, start, suited, toolById, tools } from '@/lib/tools';
 import { covered, difference, fromHtml, hit, places, splice, typedPiece, vertical, wordAround } from '@/lib/typing';
 
+describe('time that is left', () => {
+  it('is told in round words and never as an exact second', () => {
+    expect([4, 32, 54, 61, 600, 3600, 9000].map(timeLeft)).toEqual([
+      'a few seconds left',
+      'about 30 seconds left',
+      'about 50 seconds left',
+      'about 1 minute left',
+      'about 10 minutes left',
+      'about 1 hour left',
+      'about 3 hours left',
+    ]);
+  });
+  it('stays out until the engine has seen enough', () => {
+    expect(pace({ total: 20 })).toBe('');
+    expect(pace({ total: 20, pace: { seconds: 1, rate: null, left: null } })).toBe('');
+    expect(pace({ total: 20, pace: { seconds: 9, rate: 2.5, left: 32 } })).toBe(
+      '2.5 a second · about 30 seconds left in this step',
+    );
+    // Thousandths of a video are no pages or pictures that somebody could count.
+    expect(pace({ total: 1000, pace: { seconds: 9, rate: 12, left: 70 } })).toBe('about 1 minute left in this step');
+  });
+  it('names the folder that has too little space', () => {
+    const e = (scratch: boolean) => explain({ code: 'lowSpace', neededMib: 900, freeMib: 12, scratch });
+    expect(e(true).title).toContain('temporary files');
+    expect(e(false).next).toContain('900 MB');
+  });
+});
+describe('tools for an open file', () => {
+  it('follow what is known about it', () => {
+    const pdf = (more: object) =>
+      suited({
+        bytes: 1000,
+        info: { type: 'pdf', pages: [{}], fonts: ['A'], formFields: 0, encrypted: false, signed: false, ...more } as never,
+      }).map((t) => t.id);
+    expect(pdf({})[0]).toBe('merge');
+    expect(pdf({ fonts: [], pages: [{}, {}] }).slice(0, 2)).toEqual(['ocr', 'organise']);
+    expect(pdf({ encrypted: true, formFields: 3 }).slice(0, 2)).toEqual(['unlock', 'fill-form']);
+    const photo = suited({ bytes: 4e6, info: { type: 'image', hasGps: true } as never }).map((t) => t.id);
+    expect(photo.slice(0, 2)).toEqual(['image-privacy', 'compress-image']);
+    expect(suited({ bytes: 1, info: null })).toEqual([]);
+  });
+});
 describe('picture editor', () => {
   it('knows the size of the result when nothing is enlarged', () => {
     const s = fresh('jpeg', false);

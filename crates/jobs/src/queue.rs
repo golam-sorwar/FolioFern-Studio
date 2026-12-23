@@ -2,19 +2,26 @@
 //! after the worker verified it.
 use crate::{
     id, memory,
-    process::{start, stop, Program},
+    process::{hold, start, stop, Program},
+    profile::{bounds, uses_card, Bounds, Computer},
 };
 use ff_core::{
     protocol::{receive, send, Input, Produced, Report, Work},
     recipe::Conflict,
     *,
 };
-use ff_export::{expand, is_one_of, names, publish, Identity, Outcome, Tokens};
+use ff_export::{disk, expand, is_one_of, names, publish, Identity, Outcome, Tokens};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
+
+/// Free space for temporary files below which nothing is begun, so there is room to finish what runs.
+const SPARE: u64 = 32 << 20;
+/// How long the queue relies on what it knows about the battery and the memory.
+const LOOK: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub enum Target {
@@ -32,6 +39,8 @@ pub struct Item {
     pub target: Target,
     /// Private copies made for this item, removed with the job.
     pub private: Vec<PathBuf>,
+    /// Its number in names, when it isn't its place in this task.
+    pub number: Option<usize>,
 }
 
 /// A finished file: a private draft until saved.
@@ -49,11 +58,46 @@ pub struct Output {
 struct Slot {
     item: Item,
     view: JobItem,
+    /// 0 until a worker has begun.
     pid: u32,
+    /// A turn was given to it, and what it began isn't over yet.
+    taken: bool,
     cancelled: bool,
+    clock: Clock,
+}
+/// Time spent on a file, without the pauses.
+#[derive(Default)]
+struct Clock {
+    spent: Duration,
+    since: Option<Instant>,
+    /// The present step: its name, when it was first heard of, and how far it was then.
+    step: (String, f32, u32),
+}
+impl Clock {
+    fn seconds(&self) -> f32 {
+        (self.spent + self.since.map_or(Duration::ZERO, |s| s.elapsed())).as_secs_f32()
+    }
+    fn run(&mut self, on: bool) {
+        if !on {
+            self.spent += self.since.take().map_or(Duration::ZERO, |s| s.elapsed());
+        } else if self.since.is_none() {
+            self.since = Some(Instant::now());
+        }
+    }
+}
+/// Speed of a step and the time it still needs, once enough of it was seen to tell.
+fn estimate(seconds: f32, made: u32, total: u32, done: u32) -> (Option<f32>, Option<u32>) {
+    let enough = seconds >= 2.0 && made >= 3 && made as f32 / total as f32 >= 0.03;
+    if !enough || done > total {
+        return (None, None);
+    }
+    let rate = made as f32 / seconds;
+    (Some(rate), Some(((total - done) as f32 / rate).ceil() as u32))
 }
 struct Job {
     slots: Vec<Slot>,
+    /// How many files are in each state, so a long list isn't counted again after every step.
+    counts: [usize; 8],
     paused: bool,
     state: JobState,
     /// Names in the results folder already used by an item of this job.
@@ -63,24 +107,136 @@ struct Job {
 struct State {
     jobs: HashMap<String, Job>,
     order: VecDeque<(String, usize)>,
+    /// Files whose held worker may go on as soon as there is a turn for it.
+    thaw: VecDeque<(String, usize)>,
     running: usize,
-    limit: usize,
-    /// Memory that running tasks are expected to take, and may take together, in MiB.
+    resource: Resource,
+    computer: Option<(Instant, Computer)>,
+    /// Memory that begun tasks are expected to take together, in MiB, also while they are held.
     held: u64,
-    budget: u64,
+    /// Bytes of the files that are worked on. Their results need about as much room at most.
+    disk: u64,
+    cards: usize,
     sequence: u64,
     outputs: HashMap<String, Output>,
     closed: bool,
 }
 impl Slot {
-    fn need(&self) -> u64 {
-        memory::need(&self.item.steps, self.view.input_bytes)
+    fn need(&self) -> Need {
+        Need {
+            memory: memory::need(&self.item.steps, self.view.input_bytes),
+            disk: self.view.input_bytes,
+            cards: uses_card(&self.item.steps) as usize,
+        }
+    }
+}
+#[derive(Default, Clone, Copy)]
+struct Need {
+    memory: u64,
+    disk: u64,
+    cards: usize,
+}
+impl Job {
+    /// Changes one file and keeps the counts true.
+    fn change(&mut self, i: usize, f: impl FnOnce(&mut Slot)) {
+        let Some(x) = self.slots.get_mut(i) else { return };
+        let before = x.view.state;
+        f(x);
+        self.counts[before as usize] -= 1;
+        self.counts[x.view.state as usize] += 1;
+    }
+    fn count(&self, s: JobState) -> usize {
+        self.counts[s as usize]
+    }
+    fn settle(&mut self) {
+        let (done, failed) = (self.count(JobState::Completed), self.count(JobState::Failed));
+        let over = done + failed + self.count(JobState::Cancelled) == self.slots.len();
+        self.state = if done == self.slots.len() {
+            JobState::Completed
+        } else if over && failed > 0 {
+            JobState::Failed
+        } else if over {
+            JobState::Cancelled
+        } else if self.paused {
+            JobState::Paused
+        } else {
+            JobState::Running
+        };
     }
 }
 impl State {
-    fn need(&self, k: usize) -> u64 {
+    fn need(&self, k: usize) -> Need {
         let (job, i) = &self.order[k];
-        self.jobs.get(job).map_or(0, |j| j.slots[*i].need())
+        self.jobs.get(job).map_or(Need::default(), |j| j.slots[*i].need())
+    }
+    fn bounds(&mut self) -> Bounds {
+        if self.computer.is_none_or(|(t, _)| t.elapsed() > LOOK) {
+            self.computer = Some((Instant::now(), Computer::now()));
+        }
+        match &self.computer {
+            Some((_, c)) => bounds(self.resource, c, self.held),
+            None => Bounds {
+                tasks: 1,
+                memory: 0,
+                cards: 1,
+            },
+        }
+    }
+    fn take(&mut self, n: Need) {
+        self.held += n.memory;
+        self.disk += n.disk;
+        self.cards += n.cards;
+    }
+    fn give(&mut self, n: Need) {
+        self.held -= n.memory;
+        self.disk -= n.disk;
+        self.cards -= n.cards;
+    }
+    /// Holds a running worker where it is, which frees its turn but not its memory.
+    fn freeze(&mut self, job: &str, i: usize) -> bool {
+        let Some(j) = self.jobs.get_mut(job) else { return false };
+        let x = &j.slots[i];
+        let working = matches!(x.view.state, JobState::Running | JobState::Verifying);
+        if !working || x.view.held || x.cancelled || !hold(x.pid, true) {
+            return false;
+        }
+        j.change(i, |x| {
+            x.clock.run(false);
+            x.view.held = true;
+            x.view.state = JobState::Paused;
+        });
+        self.running -= 1;
+        true
+    }
+    /// The next held worker that may go on.
+    fn next_held(&mut self) -> Option<(String, usize)> {
+        while let Some((job, i)) = self.thaw.pop_front() {
+            let Some(j) = self.jobs.get_mut(&job) else { continue };
+            if j.paused || !j.slots[i].view.held || !hold(j.slots[i].pid, false) {
+                continue;
+            }
+            j.change(i, |x| {
+                x.clock.run(true);
+                x.view.held = false;
+                x.view.state = JobState::Running;
+            });
+            self.running += 1;
+            return Some((job, i));
+        }
+        None
+    }
+    /// Where the next file stands that may begin now.
+    fn next_new(&mut self, b: Bounds, scratch: &Path) -> Option<usize> {
+        let k = self
+            .order
+            .iter()
+            .position(|(j, _)| self.jobs.get(j).is_some_and(|j| !j.paused))?;
+        // It waits its turn rather than being overtaken; one alone may always run.
+        let n = self.need(k);
+        let fits = self.held + n.memory <= b.memory
+            && self.cards + n.cards <= b.cards
+            && disk::free(scratch).is_none_or(|f| f == 0 || self.disk + n.disk <= f);
+        (self.running == 0 || fits).then_some(k)
     }
 }
 type Listener = Box<dyn Fn(JobEvent) + Send + Sync>;
@@ -89,33 +245,30 @@ struct Inner {
     state: Mutex<State>,
     wake: Condvar,
     exe: Program,
-    scratch: PathBuf,
+    /// Folder for the work of files that begin from now on.
+    scratch: Mutex<PathBuf>,
     listen: Listener,
     saved: std::sync::OnceLock<Saved>,
 }
 #[derive(Clone)]
 pub struct Queue(Arc<Inner>);
 
-pub fn permits(r: Resource) -> usize {
-    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    match r {
-        Resource::Eco => 1,
-        Resource::Balanced => 2.min(cores),
-        Resource::Fast => (cores / 2).clamp(2, 6),
-    }
+/// What everything in the queue does together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Overview {
+    /// Files that wait or are worked on.
+    pub files: usize,
+    /// Every task with such files is paused.
+    pub paused: bool,
 }
 
 impl Queue {
     pub fn new(exe: impl Into<Program>, scratch: PathBuf, listen: Listener) -> Self {
         let q = Self(Arc::new(Inner {
-            state: Mutex::new(State {
-                limit: permits(Resource::Balanced),
-                budget: memory::budget(Resource::Balanced, memory::total()),
-                ..Default::default()
-            }),
+            state: Mutex::default(),
             wake: Condvar::new(),
             exe: exe.into(),
-            scratch,
+            scratch: Mutex::new(scratch),
             listen,
             saved: Default::default(),
         }));
@@ -128,20 +281,25 @@ impl Queue {
         let _ = self.0.saved.set(Box::new(f));
     }
     pub fn set_limit(&self, r: Resource) {
-        let mut s = self.0.lock();
-        (s.limit, s.budget) = (permits(r), memory::budget(r, memory::total()));
-        drop(s);
+        self.0.lock().resource = r;
         self.0.wake.notify_all();
+    }
+    /// Another folder for temporary files. What has begun stays where it is.
+    pub fn set_scratch(&self, dir: PathBuf) {
+        *self.0.scratch.lock().unwrap_or_else(|e| e.into_inner()) = dir;
     }
 
     pub fn submit(&self, items: Vec<Item>) -> Result<String> {
+        self.submit_as(id(), items)
+    }
+    /// The same under an identifier that was made before, so somebody can listen for it.
+    pub fn submit_as(&self, job: String, items: Vec<Item>) -> Result<String> {
         if items.is_empty() {
             return Err(FfError::invalid("add at least one file"));
         }
-        let job = id();
         let mut s = self.0.lock();
         s.order.extend((0..items.len()).map(|i| (job.clone(), i)));
-        let slots = items
+        let slots: Vec<Slot> = items
             .into_iter()
             .map(|item| Slot {
                 view: JobItem {
@@ -153,16 +311,23 @@ impl Queue {
                     total: None,
                     outputs: vec![],
                     error: None,
+                    held: false,
+                    pace: None,
                 },
                 item,
                 pid: 0,
+                taken: false,
                 cancelled: false,
+                clock: Clock::default(),
             })
             .collect();
+        let mut counts = [0; 8];
+        counts[JobState::Queued as usize] = slots.len();
         s.jobs.insert(
             job.clone(),
             Job {
                 slots,
+                counts,
                 paused: false,
                 state: JobState::Queued,
                 claimed: HashMap::new(),
@@ -191,45 +356,80 @@ impl Queue {
             .jobs
             .get_mut(job)
             .ok_or_else(|| FfError::invalid("the task no longer exists"))?;
-        let mut changed = vec![];
-        for (i, slot) in j
-            .slots
-            .iter_mut()
-            .enumerate()
-            .filter(|(i, _)| only.is_none_or(|o| o == *i))
-        {
-            if slot.view.state.finished() {
+        let (mut changed, mut stopping) = (vec![], vec![]);
+        for i in 0..j.slots.len() {
+            let x = &j.slots[i];
+            if x.view.state.finished() || only.is_some_and(|o| o != i) {
                 continue;
             }
-            slot.cancelled = true;
+            let pid = x.pid;
             // The committing step is a few milliseconds and must not be torn.
-            if matches!(slot.view.state, JobState::Running | JobState::Verifying) {
-                stop(slot.pid);
-            } else if slot.view.state == JobState::Queued || slot.view.state == JobState::Paused {
-                slot.view.state = JobState::Cancelled;
-                slot.view.error = Some(FfError::Cancelled);
-                changed.push(i);
+            match x.view.state {
+                JobState::Queued | JobState::Paused if !x.taken => {
+                    changed.push(i);
+                    j.change(i, |x| {
+                        x.cancelled = true;
+                        x.view.state = JobState::Cancelled;
+                        x.view.error = Some(FfError::Cancelled);
+                    });
+                }
+                JobState::Queued | JobState::Paused | JobState::Running | JobState::Verifying => {
+                    stopping.push(i);
+                    j.change(i, |x| {
+                        x.cancelled = true;
+                        x.view.phase = "stopping".into();
+                        x.view.total = None;
+                    });
+                    stop(pid);
+                }
+                _ => j.change(i, |x| x.cancelled = true),
             }
         }
         s.order.retain(|(j, i)| j != job || changed.binary_search(i).is_err());
         drop(s);
-        for i in changed {
+        // Said at once; the worker may need a moment longer to go.
+        for i in stopping.into_iter().chain(changed) {
             self.0.announce(job, i);
         }
         Ok(())
     }
-    /// Move pending items together, preserving their relative order and existing holds.
-    pub fn prioritize(&self, job: &str, first: bool) -> Result<()> {
+    /// Moves what waits of a task, or one file of it, to the front or the end of the queue, or before another task.
+    /// Files keep their order among themselves, and what is paused stays paused.
+    pub fn prioritize(&self, job: &str, item: Option<usize>, first: bool, before: Option<&str>) -> Result<()> {
         let mut s = self.0.lock();
-        if !s.jobs.contains_key(job) {
-            return Err(FfError::invalid("the task no longer exists"));
+        for j in [Some(job), before].into_iter().flatten() {
+            if !s.jobs.contains_key(j) {
+                return Err(FfError::invalid("the task no longer exists"));
+            }
         }
-        s.order.make_contiguous().sort_by_key(|(id, _)| (id == job) != first);
+        let (moved, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut s.order)
+            .into_iter()
+            .partition(|(j, i)| j == job && item.is_none_or(|o| o == *i));
+        let at = match before {
+            Some(b) => rest.iter().position(|(j, _)| j == b).unwrap_or(rest.len()),
+            None if first => 0,
+            None => rest.len(),
+        };
+        rest.splice(at..at, moved);
+        s.order = rest.into();
         drop(s);
         self.0.wake.notify_all();
         Ok(())
     }
-    /// Pausing lets running items finish and holds the rest.
+    /// Tasks with files that wait, in the order in which they come.
+    pub fn order(&self) -> Vec<String> {
+        let s = self.0.lock();
+        let mut out: Vec<String> = vec![];
+        let mut seen = std::collections::HashSet::new();
+        for (j, _) in &s.order {
+            if seen.insert(j) {
+                out.push(j.clone());
+            }
+        }
+        out
+    }
+    /// Pausing holds files that wait, and work that has begun where the system can hold it. Elsewhere that work
+    /// is finished first. Held work goes on where it stopped, as long as the application stays open.
     pub fn pause(&self, job: &str, on: bool) -> Result<()> {
         let mut s = self.0.lock();
         let j = s
@@ -242,12 +442,23 @@ impl Queue {
         } else {
             (JobState::Paused, JobState::Queued)
         };
-        let mut changed = vec![];
-        for (i, x) in j.slots.iter_mut().enumerate() {
-            if x.view.state == from {
-                x.view.state = to;
+        let (mut changed, mut begun) = (vec![], vec![]);
+        for i in 0..j.slots.len() {
+            let v = &j.slots[i].view;
+            if v.state == from && !v.held {
+                j.change(i, |x| x.view.state = to);
                 changed.push(i);
+            } else if v.held || !v.state.finished() {
+                begun.push(i);
             }
+        }
+        j.settle();
+        if on {
+            begun.retain(|i| s.freeze(job, *i));
+            changed.extend(begun);
+        } else {
+            begun.retain(|i| s.jobs[job].slots[*i].view.held && !s.thaw.contains(&(job.to_owned(), *i)));
+            s.thaw.extend(begun.into_iter().map(|i| (job.to_owned(), i)));
         }
         drop(s);
         self.0.wake.notify_all();
@@ -255,6 +466,33 @@ impl Queue {
             self.0.announce(job, i);
         }
         Ok(())
+    }
+    pub fn overview(&self) -> Overview {
+        let s = self.0.lock();
+        let open = || s.jobs.values().filter(|j| !j.state.finished());
+        let left = |j: &Job| {
+            j.slots.len() - j.count(JobState::Completed) - j.count(JobState::Failed) - j.count(JobState::Cancelled)
+        };
+        Overview {
+            files: open().map(left).sum(),
+            paused: open().next().is_some() && open().all(|j| j.paused),
+        }
+    }
+    fn unfinished(&self) -> Vec<String> {
+        let s = self.0.lock();
+        let open = s.jobs.iter().filter(|(_, j)| !j.state.finished());
+        open.map(|(id, _)| id.clone()).collect()
+    }
+    /// Pauses every task, or lets every task go on.
+    pub fn pause_all(&self, on: bool) {
+        for j in self.unfinished() {
+            let _ = self.pause(&j, on);
+        }
+    }
+    pub fn cancel_all(&self) {
+        for j in self.unfinished() {
+            let _ = self.cancel(&j, None);
+        }
     }
     /// Runs failed and cancelled items again, optionally with another rule for existing files.
     pub fn retry(&self, job: &str, conflict: Option<Conflict>) -> Result<usize> {
@@ -264,28 +502,27 @@ impl Queue {
             .get_mut(job)
             .ok_or_else(|| FfError::invalid("the task no longer exists"))?;
         let mut again = vec![];
-        for (i, x) in j.slots.iter_mut().enumerate() {
-            if !matches!(x.view.state, JobState::Failed | JobState::Cancelled) {
+        let to = if j.paused { JobState::Paused } else { JobState::Queued };
+        for i in 0..j.slots.len() {
+            if !matches!(j.slots[i].view.state, JobState::Failed | JobState::Cancelled) {
                 continue;
             }
-            if let (Some(c), Target::Folder(_, old)) = (conflict, &mut x.item.target) {
-                *old = c;
-            }
-            (x.cancelled, x.view.state, x.view.error, x.view.done) = (
-                false,
-                if j.paused { JobState::Paused } else { JobState::Queued },
-                None,
-                0,
-            );
-            x.view.phase.clear();
-            x.view.total = None;
-            x.view.outputs.clear();
+            j.change(i, |x| {
+                if let (Some(c), Target::Folder(_, old)) = (conflict, &mut x.item.target) {
+                    *old = c;
+                }
+                (x.cancelled, x.view.state, x.view.error, x.view.done) = (false, to, None, 0);
+                x.view.phase.clear();
+                (x.view.total, x.view.held, x.view.pace) = (None, false, None);
+                x.view.outputs.clear();
+                x.clock = Clock::default();
+            });
             again.push(i);
         }
         if again.is_empty() {
             return Ok(0);
         }
-        j.state = if j.paused { JobState::Paused } else { JobState::Running };
+        j.settle();
         s.order.extend(again.iter().map(|i| (job.to_owned(), *i)));
         drop(s);
         self.0.wake.notify_all();
@@ -353,7 +590,12 @@ impl Queue {
     }
     pub fn active(&self) -> usize {
         let s = self.0.lock();
-        s.running + s.order.len()
+        let begun = |j: &Job| {
+            let over = [JobState::Completed, JobState::Failed, JobState::Cancelled].map(|s| j.count(s));
+            j.slots.len() - over.iter().sum::<usize>()
+        };
+        // Files that a worker hasn't let go of yet still count.
+        s.jobs.values().map(begun).sum::<usize>().max(s.running)
     }
     pub fn close(&self) {
         let mut s = self.0.lock();
@@ -363,25 +605,20 @@ impl Queue {
             .jobs
             .values()
             .flat_map(|j| &j.slots)
-            .filter(|x| x.view.state == JobState::Running)
+            .filter(|x| x.view.held || matches!(x.view.state, JobState::Running | JobState::Verifying))
             .map(|x| x.pid)
             .collect();
         drop(s);
         pids.into_iter().for_each(stop);
         self.0.wake.notify_all();
         // Moving a finished file into place takes moments; leaving now would strand a partial copy.
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < end {
-            let committing = self
-                .0
-                .lock()
-                .jobs
-                .values()
-                .any(|j| j.slots.iter().any(|x| x.view.state == JobState::Committing));
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            let committing = self.0.lock().jobs.values().any(|j| j.count(JobState::Committing) > 0);
             if !committing {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }
@@ -391,36 +628,64 @@ impl Inner {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn scratch(&self) -> PathBuf {
+        self.scratch.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     fn dispatch(self: Arc<Self>) {
+        let mut s = self.lock();
         loop {
-            let mut s = self.lock();
-            let next = loop {
-                if s.closed {
-                    return;
+            if s.closed {
+                return;
+            }
+            // Memory and power are only looked at when something could begin.
+            let b = (!s.thaw.is_empty() || !s.order.is_empty()).then(|| s.bounds());
+            if let Some(b) = b.filter(|b| s.running < b.tasks) {
+                if let Some((job, i)) = s.next_held() {
+                    drop(s);
+                    self.announce(&job, i);
+                    s = self.lock();
+                    continue;
                 }
-                let ready = if s.running < s.limit {
-                    s.order
-                        .iter()
-                        .position(|(j, _)| s.jobs.get(j).is_some_and(|j| !j.paused))
-                } else {
-                    None
-                };
-                // The next task waits its turn rather than being overtaken; one alone may always run.
-                let ready = ready.filter(|k| s.running == 0 || s.held + s.need(*k) <= s.budget);
-                if let Some(k) = ready {
-                    break s.order.remove(k);
+                let dir = self.scratch();
+                if let Some((job, i)) = s.next_new(b, &dir).and_then(|k| s.order.remove(k)) {
+                    let need = s.jobs.get_mut(&job).map_or(Need::default(), |j| {
+                        (j.slots[i].taken, j.slots[i].pid) = (true, 0);
+                        j.slots[i].need()
+                    });
+                    s.running += 1;
+                    s.take(need);
+                    drop(s);
+                    let me = self.clone();
+                    std::thread::spawn(move || me.run(&job, i, need, &dir));
+                    s = self.lock();
+                    continue;
                 }
-                s = self.wake.wait(s).unwrap_or_else(|e| e.into_inner());
+            }
+            // Memory and disk space that others give back tell nobody, so waiting work looks again by itself.
+            let wait = b.is_some() && s.jobs.values().any(|j| !j.paused && !j.state.finished());
+            s = if wait {
+                self.wake.wait_timeout(s, LOOK).unwrap_or_else(|e| e.into_inner()).0
+            } else {
+                self.wake.wait(s).unwrap_or_else(|e| e.into_inner())
             };
-            let Some((job, i)) = next else { continue };
-            let need = s.jobs.get(&job).map_or(0, |j| j.slots[i].need());
-            s.running += 1;
-            s.held += need;
-            drop(s);
-            let me = self.clone();
-            std::thread::spawn(move || {
-                let r = me.item(&job, i);
-                me.update(&job, i, |x| match r {
+        }
+    }
+    fn run(&self, job: &str, i: usize, need: Need, scratch: &Path) {
+        let r = self.item(job, i, scratch);
+        let mut s = self.lock();
+        let mut held = false;
+        if let Some(j) = s.jobs.get_mut(job) {
+            j.change(i, |x| {
+                x.clock.run(false);
+                x.taken = false;
+                held = std::mem::take(&mut x.view.held);
+                x.view.pace = Some(Pace {
+                    seconds: x.clock.seconds(),
+                    rate: None,
+                    left: None,
+                });
+                match r {
                     Ok(outputs) => {
                         x.view.state = JobState::Completed;
                         x.view.outputs = outputs;
@@ -434,19 +699,20 @@ impl Inner {
                         };
                         x.view.error = Some(e);
                     }
-                });
-                let mut s = me.lock();
-                s.running -= 1;
-                s.held -= need;
-                drop(s);
-                me.wake.notify_all();
+                }
             });
         }
+        // The turn of held work was given back when it was held.
+        s.running -= !held as usize;
+        s.give(need);
+        drop(s);
+        self.wake.notify_all();
+        self.announce(job, i);
     }
 
     fn update(&self, job: &str, i: usize, f: impl FnOnce(&mut Slot)) {
-        if let Some(x) = self.lock().jobs.get_mut(job).and_then(|j| j.slots.get_mut(i)) {
-            f(x);
+        if let Some(j) = self.lock().jobs.get_mut(job) {
+            j.change(i, f);
         }
         self.announce(job, i);
     }
@@ -455,20 +721,7 @@ impl Inner {
         s.sequence += 1;
         let sequence = s.sequence;
         let Some(j) = s.jobs.get_mut(job) else { return };
-        let all = |f: fn(JobState) -> bool| j.slots.iter().all(|x| f(x.view.state));
-        j.state = if all(|s| s == JobState::Completed) {
-            JobState::Completed
-        } else if all(JobState::finished) {
-            if j.slots.iter().any(|x| x.view.state == JobState::Failed) {
-                JobState::Failed
-            } else {
-                JobState::Cancelled
-            }
-        } else if j.paused {
-            JobState::Paused
-        } else {
-            JobState::Running
-        };
+        j.settle();
         let e = JobEvent {
             job: job.into(),
             sequence,
@@ -480,7 +733,7 @@ impl Inner {
         (self.listen)(e);
     }
 
-    fn item(&self, job: &str, i: usize) -> Result<Vec<OutputFile>> {
+    fn item(&self, job: &str, i: usize, scratch: &Path) -> Result<Vec<OutputFile>> {
         let item = {
             let mut s = self.lock();
             let x = s
@@ -496,11 +749,22 @@ impl Inner {
         for (p, g) in &item.guards {
             g.check(p)?;
         }
-        let dir = self.scratch.join(id());
+        disk::room(scratch, SPARE, true)?;
+        let dir = scratch.join(id());
         std::fs::create_dir(&dir)?;
         let r = self.work(job, i, &item, &dir).and_then(|made| {
-            self.update(job, i, |x| x.view.state = JobState::Committing);
-            self.finish(job, i, &item, made)
+            self.update(job, i, |x| {
+                x.view.state = JobState::Committing;
+                (x.view.total, x.view.pace) = (None, None);
+            });
+            if let Target::Folder(d, _) = &item.target {
+                let size = made
+                    .iter()
+                    .filter_map(|p| std::fs::metadata(&p.file).ok())
+                    .map(|m| m.len());
+                disk::room(d, size.sum(), false)?;
+            }
+            self.finish(job, i, &item, made, scratch)
         });
         // Drafts are moved out by `finish`; whatever remains here is scratch.
         let _ = std::fs::remove_dir_all(&dir);
@@ -512,15 +776,23 @@ impl Inner {
         let (Some(mut input), Some(mut output)) = (w.child.stdin.take(), w.child.stdout.take()) else {
             return Err(FfError::WorkerCrashed);
         };
-        let mut gone = false;
-        self.update(job, i, |x| {
-            x.pid = w.child.id();
-            x.view.state = JobState::Running;
-            gone = x.cancelled;
-        });
-        if gone {
-            return Err(FfError::Cancelled);
+        {
+            let mut s = self.lock();
+            let j = s.jobs.get_mut(job).ok_or(FfError::Cancelled)?;
+            if j.slots[i].cancelled {
+                return Err(FfError::Cancelled);
+            }
+            j.change(i, |x| {
+                x.pid = w.child.id();
+                x.view.state = JobState::Running;
+                x.clock.run(true);
+            });
+            // Paused while its worker was starting.
+            if j.paused {
+                s.freeze(job, i);
+            }
         }
+        self.announce(job, i);
         send(
             &mut input,
             &Work {
@@ -534,11 +806,30 @@ impl Inner {
         loop {
             match receive::<Report>(&mut output) {
                 Ok((Report::Progress { phase, done, total }, _)) => self.update(job, i, |x| {
-                    x.view.state = if phase == "verifying" {
-                        JobState::Verifying
-                    } else {
-                        JobState::Running
-                    };
+                    if x.cancelled {
+                        return;
+                    }
+                    // What a worker said just before it was held still arrives.
+                    if !x.view.held {
+                        x.view.state = if phase == "verifying" {
+                            JobState::Verifying
+                        } else {
+                            JobState::Running
+                        };
+                    }
+                    let now = x.clock.seconds();
+                    if x.clock.step.0 != phase || done < x.clock.step.2 {
+                        x.clock.step = (phase.clone(), now, done);
+                    }
+                    let (_, from, first) = x.clock.step;
+                    let (rate, left) = total.map_or((None, None), |t| {
+                        estimate(now - from, done.saturating_sub(first), t, done)
+                    });
+                    x.view.pace = Some(Pace {
+                        seconds: now,
+                        rate,
+                        left,
+                    });
                     (x.view.phase, x.view.done, x.view.total) = (phase, done, total);
                 }),
                 Ok((Report::Done(p), _)) => {
@@ -571,7 +862,7 @@ impl Inner {
         owner == i && !is_one_of(to, &others)
     }
 
-    fn finish(&self, job: &str, i: usize, item: &Item, made: Vec<Produced>) -> Result<Vec<OutputFile>> {
+    fn finish(&self, job: &str, i: usize, item: &Item, made: Vec<Produced>, scratch: &Path) -> Result<Vec<OutputFile>> {
         let many = made.len() > 1;
         let mut out: Vec<OutputFile> = vec![];
         let mut saved: Vec<PathBuf> = vec![];
@@ -579,7 +870,7 @@ impl Inner {
             let t = Tokens {
                 stem: names::stem(&item.name).to_owned(),
                 ext: p.ext.clone(),
-                n: if many { k + 1 } else { i + 1 },
+                n: if many { k + 1 } else { item.number.unwrap_or(i + 1) },
                 page: p.page,
                 width: p.facts.width,
                 height: p.facts.height,
@@ -600,7 +891,7 @@ impl Inner {
                     .any(|w| matches!(w.code.as_str(), "signature-removed" | "protection-removed"));
             let (path, done) = match &item.target {
                 Target::Draft => {
-                    let to = self.scratch.join(id());
+                    let to = scratch.join(id());
                     std::fs::rename(&p.file, &to)?;
                     (to, false)
                 }
@@ -694,7 +985,7 @@ mod tests {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
             exe: PathBuf::new().into(),
-            scratch: PathBuf::new(),
+            scratch: Mutex::default(),
             listen: Box::new(|_| {}),
             saved: Default::default(),
         }))
@@ -708,6 +999,7 @@ mod tests {
             pattern: String::new(),
             target: Target::Draft,
             private: vec![],
+            number: None,
         }
     }
 
@@ -717,12 +1009,55 @@ mod tests {
         let a = q.submit(vec![input()]).unwrap();
         let b = q.submit(vec![input(), input()]).unwrap();
         q.pause(&b, true).unwrap();
-        q.prioritize(&b, true).unwrap();
+        q.prioritize(&b, None, true, None).unwrap();
         assert_eq!(q.0.lock().order[0], (b.clone(), 0));
         assert_eq!(q.0.lock().order[1], (b.clone(), 1));
         assert_eq!(q.snapshot(&b).unwrap().state, JobState::Paused);
-        q.prioritize(&b, false).unwrap();
-        assert_eq!(q.0.lock().order[0], (a, 0));
+        q.prioritize(&b, None, false, None).unwrap();
+        assert_eq!(q.0.lock().order[0], (a.clone(), 0));
+        // One file, and a task before another.
+        q.prioritize(&b, Some(1), true, None).unwrap();
+        assert_eq!(q.0.lock().order[0], (b.clone(), 1));
+        assert_eq!(q.order(), [b.clone(), a.clone()]);
+        q.prioritize(&b, None, true, Some(&a)).unwrap();
+        assert_eq!(q.0.lock().order.back(), Some(&(a.clone(), 0)));
+        assert!(q.prioritize(&b, None, true, Some("other")).is_err());
+        assert_eq!(
+            q.overview(),
+            Overview {
+                files: 3,
+                paused: false
+            }
+        );
+        q.pause_all(true);
+        assert!(q.overview().paused);
+        q.cancel_all();
+        assert_eq!((q.active(), q.order().len()), (0, 0));
+    }
+    #[test]
+    fn time_left_is_only_told_once_enough_was_seen() {
+        assert_eq!(estimate(1.0, 50, 100, 50), (None, None), "too early");
+        assert_eq!(estimate(60.0, 2, 10, 2), (None, None), "too few steps");
+        assert_eq!(estimate(60.0, 20, 1000, 20), (None, None), "too small a part");
+        assert_eq!(estimate(10.0, 20, 100, 20), (Some(2.0), Some(40)));
+        assert_eq!(estimate(10.0, 100, 100, 100).1, Some(0));
+        assert_eq!(estimate(10.0, 5, 0, 5), (None, None));
+    }
+    #[test]
+    fn counts_follow_every_change_in_a_long_list() {
+        let q = queue();
+        let id = q.submit((0..5000).map(|_| input()).collect()).unwrap();
+        q.pause(&id, true).unwrap();
+        q.cancel(&id, Some(7)).unwrap();
+        q.pause(&id, false).unwrap();
+        q.cancel(&id, None).unwrap();
+        assert_eq!(q.snapshot(&id).unwrap().state, JobState::Cancelled);
+        assert_eq!(q.retry(&id, None).unwrap(), 5000);
+        let s = q.0.lock();
+        let j = &s.jobs[&id];
+        for state in [JobState::Queued, JobState::Paused, JobState::Cancelled] {
+            assert_eq!(j.count(state), j.slots.iter().filter(|x| x.view.state == state).count());
+        }
     }
     #[test]
     fn retry_does_not_resume_a_held_batch_or_leave_stale_progress() {

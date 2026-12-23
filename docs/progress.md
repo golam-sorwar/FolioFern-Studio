@@ -39,6 +39,7 @@ The [current screenshots](screenshots) use the built Vue interface, the local Ru
 | --- | --- |
 | Formatting and warnings | `cargo fmt --check`, `cargo check-all`, `pnpm format:check` |
 | Engine, broker and command line | `cargo test-all` |
+| Queue with the full 5,000 files and 50 heavy tasks | `FF_FULL=1 cargo test -p ff-broker --test queue -- --test-threads=1` |
 | Interface logic | `pnpm test` |
 | Complete workflows | `node tests/ui/run.mjs` |
 | Speed and memory | `node scripts/measure.mjs` |

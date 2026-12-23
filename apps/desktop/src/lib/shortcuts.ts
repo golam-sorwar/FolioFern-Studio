@@ -18,6 +18,7 @@ export const commands = {
   'zoom-fit': ['Fit to window', 'Mod+0'],
   present: ['Full screen', 'F5'],
   delete: ['Delete selection', 'Delete'],
+  jobs: ['Background jobs', 'Mod+J'],
   settings: ['Settings', 'Mod+,'],
 } as const;
 export type CommandName = keyof typeof commands;

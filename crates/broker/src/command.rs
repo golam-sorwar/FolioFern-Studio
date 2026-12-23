@@ -327,9 +327,81 @@ pub enum Command {
         job: String,
         item: Option<usize>,
     },
+    /// Moves what waits of a task, or one file of it, to the front, the end, or before another task.
     Prioritize {
         job: String,
         first: bool,
+        item: Option<usize>,
+        before: Option<String>,
+    },
+    /// Tasks with files that wait, in the order in which they come.
+    QueueOrder,
+    /// Batches that an unexpected end has left unfinished.
+    Unfinished,
+    /// Runs the files of such a batch that were not over. Gives the new task.
+    Resume {
+        id: String,
+    },
+    ForgetUnfinished {
+        id: String,
+    },
+    /// Asks for files to copy as they are, of any kind, or for a folder.
+    PickTransfer {
+        #[serde(default)]
+        folder: bool,
+    },
+    /// What a transfer would do. Nothing is written.
+    PlanTransfer {
+        request: TransferRequest,
+    },
+    StartTransfer {
+        request: TransferRequest,
+    },
+    Transfers,
+    TransferRows {
+        id: String,
+        from: usize,
+        count: usize,
+        /// Only files that failed, were skipped or kept their original.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        only: bool,
+    },
+    PauseTransfer {
+        id: String,
+        on: bool,
+    },
+    CancelTransfer {
+        id: String,
+    },
+    /// Goes on after a drive is back or has space, and tries failed files again.
+    RetryTransfer {
+        id: String,
+        conflict: Option<Conflict>,
+    },
+    ForgetTransfer {
+        id: String,
+    },
+    /// Asks where to save a list of what happened to each file.
+    SaveTransferReport {
+        id: String,
+        format: ListFormat,
+    },
+    /// Transfers that the end of the application interrupted.
+    InterruptedTransfers,
+    ResumeTransfer {
+        id: String,
+    },
+    ForgetInterrupted {
+        id: String,
+    },
+    /// Where temporary files of the queue go, and how much is free there.
+    Scratch,
+    /// Asks for a folder for temporary files, or goes back to the usual one.
+    ChooseScratch {
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        usual: bool,
     },
     Pause {
         job: String,
@@ -450,6 +522,18 @@ pub enum Event {
     Opened(Vec<OpenedFile>),
     SettingsChanged(Settings),
     Scanned { file: Box<OpenedFile>, blank: bool },
+    Transfer(TransferStatus),
+}
+
+/// The folder for temporary files of the queue. Its name is shown, never its place.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct ScratchPlace {
+    /// `None` for the usual folder of the application.
+    pub name: Option<String>,
+    pub free: Option<u64>,
+    /// The chosen folder can't be used now, so the usual one is.
+    pub missing: bool,
 }
 
 /// A folder or file the user chose in a dialog.
