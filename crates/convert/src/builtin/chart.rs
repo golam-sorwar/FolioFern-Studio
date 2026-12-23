@@ -206,7 +206,8 @@ fn val<'a, 'i: 'a>(e: El<'a, 'i>, name: &str) -> Option<&'a str> {
     e.kid(name)?.at("val")
 }
 fn num(e: El, name: &str) -> Option<f64> {
-    e.kid(name)?.number("val")
+    let v = e.kid(name)?.at("val")?.trim().parse::<f64>().ok()?;
+    Some(v).filter(|v| v.is_finite() && v.abs() < 1e300)
 }
 fn yes(e: El, name: &str) -> bool {
     e.kid(name).is_some_and(|k| k.at("val").is_none_or(on))

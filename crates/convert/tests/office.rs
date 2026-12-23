@@ -568,6 +568,31 @@ fn an_open_document_workbook_shows_its_cells_as_they_were_stored() {
 }
 
 #[test]
+fn large_numbers_and_errors_of_an_open_workbook_are_not_changed() {
+    let own = "<style:style style:name=\"K\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"1.6cm\"/></style:style>";
+    let cell = |v: &str| {
+        format!("<table:table-row><table:table-cell office:value-type=\"float\" office:value=\"{v}\"><text:p>{v}</text:p></table:table-cell></table:table-row>")
+    };
+    let body = format!(
+        "<table:table table:name=\"One\"><table:table-column table:style-name=\"K\"/>{}{}<table:table-row><table:table-cell xmlns:calcext=\"urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0\" office:value-type=\"string\" office:string-value=\"\" calcext:value-type=\"error\"><text:p>#N/A</text:p></table:table-cell></table:table-row></table:table>",
+        cell("123456789012345"),
+        cell("7")
+    );
+    let r = Pages::new(
+        &open_document("spreadsheet", own, &body, ""),
+        "ods",
+        &Default::default(),
+    );
+    assert!(
+        r.text(0).starts_with("1.2") && r.text(0).contains("E+14"),
+        "{}",
+        r.text(0)
+    );
+    let end = |t: &str| r.word(0, t).area.right();
+    near(end("#N/A"), end("7"), 1.5);
+}
+
+#[test]
 fn rich_text_keeps_looks_tables_fields_and_letters_of_old_alphabets() {
     let t = r#"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset204 Arial;}}{\colortbl;\red32\green48\blue64;}{\*\generator Any program;}{\info{\author Somebody}}
 \paperw11906\paperh8391\margl1134\margr1134\margt1134\margb1134{\header\pard Top {\field{\*\fldinst PAGE}{\fldrslt 9}}/{\field{\*\fldinst NUMPAGES}{\fldrslt 9}}\par}
@@ -826,6 +851,31 @@ o.close()",
     let d = Pages::new(&with_chart(&x), "docx", &Default::default());
     assert!(d.note("office-left-out").unwrap().contains("charts"));
     assert!(!d.text(0).contains("Alpha"));
+}
+
+#[test]
+fn a_print_area_is_followed_or_named() {
+    let book = |area: &str| {
+        made(&format!(
+            "import sys,io,zipfile
+from openpyxl import Workbook
+w=Workbook();s=w.active;s.title='Data'
+s['A1']='inside';s['A9']='outside';s.print_area='A1:B2';b=io.BytesIO();w.save(b)
+z=zipfile.ZipFile(b);o=zipfile.ZipFile(sys.argv[1],'w')
+for n in z.namelist():
+  t=z.read(n)
+  if n=='xl/workbook.xml':
+    assert b\"'Data'!$A$1:$B$2\" in t
+    t=t.replace(b\"'Data'!$A$1:$B$2\",b\"{area}\")
+  o.writestr(n,t)
+o.close()"
+        ))
+    };
+    let d = Pages::new(&book("'Data'!$A$1:$B$2"), "xlsx", &Default::default());
+    assert_eq!((d.text(0).as_str(), d.note("office-left-out")), ("inside", None));
+    let d = Pages::new(&book("OFFSET(Data!$A$1,0,0,2,2)"), "xlsx", &Default::default());
+    assert!(d.text(0).contains("outside"));
+    assert!(d.note("office-left-out").unwrap().contains("print areas"));
 }
 
 #[test]

@@ -498,7 +498,11 @@ pub fn read(b: &[u8], ink: &mut Ink) -> Result<Vec<Sheet>> {
         }
         sheet.name = s.at("name").unwrap_or("").to_owned();
         if let Some(a) = names.get(&(i, "_xlnm.Print_Area".to_owned())) {
-            sheet.areas = references(a).iter().filter_map(|a| area(a)).take(1000).collect();
+            // The first cell of a formula is not its result. Names of sheets in quotes may hold anything.
+            let formula = a.split('\'').step_by(2).any(|p| p.contains('('));
+            if !formula {
+                sheet.areas = references(a).iter().filter_map(|a| area(a)).take(1000).collect();
+            }
             if sheet.areas.is_empty() && !a.trim().is_empty() {
                 ink.miss("print areas that a formula works out, so the whole sheet is printed");
             }

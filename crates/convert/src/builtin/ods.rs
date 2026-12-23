@@ -101,6 +101,10 @@ fn numbers(roots: &[El]) -> HashMap<String, Number> {
         .collect()
 }
 /// Whether a number meets a condition such as `value()>=0`.
+/// Whether a cell holds an error. Its plain type says text, and only the newer one tells.
+fn errs(x: El) -> bool {
+    x.attributes().any(|a| a.name() == "value-type" && a.value() == "error")
+}
 fn meets(ask: &str, v: f64) -> bool {
     let ask = ask.trim().trim_start_matches("value()");
     let n = ask.trim_start_matches(['<', '>', '=', '!']);
@@ -463,7 +467,10 @@ impl Reader<'_, '_> {
             let data = data.and_then(|d| self.numbers.get(&d));
             let usual_number =
                 data.is_none_or(|d| d.other.is_empty() && d.colour.is_none()) && x.at("value-type") == Some("float");
-            if let (Some(d), Some(v)) = (data, x.number("value")) {
+            // Counts can be larger than any measure on a page.
+            let stored = x.at("value").and_then(|v| v.trim().parse::<f64>().ok());
+            let stored = stored.filter(|v| v.is_finite());
+            if let (Some(d), Some(v)) = (data, stored) {
                 let other = d
                     .other
                     .iter()
@@ -488,8 +495,10 @@ impl Reader<'_, '_> {
             let value = match x.at("value-type") {
                 _ if text.is_empty() => Value::None,
                 Some("float" | "percentage" | "currency" | "date" | "time") => {
-                    Value::Number(x.number("value").unwrap_or(0.0), usual_number && plain)
+                    Value::Number(stored.unwrap_or(0.0), stored.is_some() && usual_number && plain)
                 }
+                // An error stands where the number would have stood.
+                _ if errs(x) => Value::Number(0.0, false),
                 Some("boolean") => Value::Other,
                 _ => Value::Text,
             };
