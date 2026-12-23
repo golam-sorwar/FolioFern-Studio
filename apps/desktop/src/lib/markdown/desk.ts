@@ -57,6 +57,8 @@ interface Typing {
 }
 export const keyOf = (p: MdPart): string => `${p[0]}:${p[1]}`;
 const PAUSE = 1500;
+/** An answer that takes longer makes words that wait travel as one, in milliseconds. */
+const SLOW = 200;
 
 export class Desk {
   readonly session: string;
@@ -96,6 +98,15 @@ export class Desk {
   private queue: Waiting[] = [];
   private flying: Waiting[] = [];
   private running: Promise<void> | null = null;
+  /** How many changes were made, and how many of them the engine has. */
+  private made = 0;
+  /** The last answer took long. */
+  private slow = false;
+  /** When the changes on their way were sent. */
+  private sent = 0;
+  private known = 0;
+  /** What waits for a number of changes, and goes before everything that was written after them. */
+  private guests: { from: number; run: () => Promise<void> }[] = [];
   private past: Past[] = [];
   private future: Past[] = [];
   /** Steps taken back that only the engine knew. */
@@ -115,6 +126,7 @@ export class Desk {
     this.lines.set(o.text);
     this.moods.reset();
     this.queue = [];
+    this.known = this.made;
     this.past = [];
     this.future = [];
     this.behind = 0;
@@ -195,7 +207,9 @@ export class Desk {
     const meets = !!t && (e.range.end === t.end || e.range.start === t.end || (kind === 'out' && e.range.end === t.at));
     const start = meets && kind === 'in' ? Math.min(t.at, e.range.start) : e.range.start;
     this.typing = { at: start, end: e.range.start + e.text.length, kind, room };
-    return !!t && meets && soon && t.kind === kind && !(t.room && !room) && this.past.length > 0 && !this.future.length;
+    // Every step makes the engine read once more. In a long document whole phrases wait, and become one step back.
+    const word = !(t?.room && !room) || (this.queue.length > 0 && (this.slow || now - this.sent > SLOW));
+    return !!t && meets && soon && t.kind === kind && word && this.past.length > 0 && !this.future.length;
   }
   /** The next letter starts a step of its own. */
   pause(): void {
@@ -249,10 +263,14 @@ export class Desk {
   // ---- the engine ----
   private send(w: Waiting): void {
     this.queue.push(w);
+    this.made++;
     this.marks();
-    this.running ??= this.pump().finally(() => {
-      this.running = null;
-      if (this.queue.length && !this.failed) this.running = this.pump();
+    this.running ??= this.start();
+  }
+  private start(): Promise<void> {
+    return this.pump().finally(() => {
+      this.running = this.queue.length && !this.failed ? this.start() : null;
+      if (!this.running) void this.serve();
     });
   }
   private async pump(): Promise<void> {
@@ -260,10 +278,13 @@ export class Desk {
     await new Promise((r) => setTimeout(r));
     while (this.queue.length) {
       this.flying = this.queue.splice(0, 2000);
+      this.sent = performance.now();
       try {
         const r = await this.wish({ ask: 'steps', steps: this.flying.map((w) => w.step) });
+        this.slow = performance.now() - this.sent > SLOW;
         const own = this.flying;
         this.flying = [];
+        this.known += own.length;
         if (r.answer.type === 'patch') this.follow(r.answer.data[0], own);
         else if (r.answer.type === 'frame') {
           // So much was written that earlier states were given up.
@@ -273,13 +294,26 @@ export class Desk {
         this.failed = false;
         if (!this.queue.length) this.saved.value = r.saved;
         this.marks();
+        await this.serve();
       } catch (e) {
         this.flying = [];
         this.queue = [];
         await this.repair(e);
+        this.known = this.made;
+        await this.serve();
         return;
       }
     }
+  }
+  private async serve(): Promise<void> {
+    const due = this.guests.filter((g) => g.from <= this.known);
+    this.guests = this.guests.filter((g) => g.from > this.known);
+    for (const g of due) await g.run();
+  }
+  /** Asks once the engine has what was written up to now. Neither the preview nor later letters come before it. */
+  private next<T>(f: () => Promise<T>): Promise<T> {
+    if (!this.running) return f();
+    return new Promise<T>((done, no) => this.guests.push({ from: this.made, run: () => f().then(done, no) }));
   }
   /** The engine did not take a change. The text here is what counts, so all of it is sent once more. */
   private async repair(e: unknown): Promise<void> {
@@ -399,9 +433,8 @@ export class Desk {
   private async store(f: () => Promise<MarkdownSaved>, copy = false): Promise<MarkdownSaved> {
     this.saving.value = true;
     try {
-      await this.flush();
       const v = this.version.value,
-        r = await f();
+        r = await this.next(f);
       if (r.state === 'saved' && !copy) {
         [this.name.value, this.folder.value] = [r.name, r.folder];
         if (v === this.version.value) this.saved.value = true;
