@@ -596,6 +596,9 @@ impl Doc {
         Ok(new)
     }
 
+    pub fn catalog_mut(&mut self) -> Result<&mut Dictionary> {
+        self.d.catalog_mut().map_err(err)
+    }
     pub fn info_mut(&mut self) -> Result<&mut Dictionary> {
         let id = match self.d.trailer.get(b"Info").and_then(Object::as_reference) {
             Ok(id) if self.d.get_dictionary(id).is_ok() => id,

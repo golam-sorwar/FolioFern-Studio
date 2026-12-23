@@ -151,10 +151,33 @@ pub enum MarkdownAsk {
         handle: String,
         name: String,
     },
-    /// The present state and the allowed files it uses, as inputs for a job.
-    Print {
+    /// Makes the present state into a PDF or another document that waits to be looked at and saved. The first
+    /// step names the format; files it refers to are the ones the document may use, then `extras`.
+    Stage {
         session: String,
+        steps: Vec<Operation>,
+        /// Further files, such as a style file.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        extras: Vec<JobInput>,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        resource: Resource,
     },
+    /// Whether a staged result still belongs to the present text, files, fonts and settings.
+    IsStaged {
+        session: String,
+        job: String,
+    },
+    /// Saves exactly the staged results. Refused when anything they were made from has changed since.
+    SaveStage {
+        session: String,
+        job: String,
+        grant: String,
+        conflict: Conflict,
+    },
+    /// The formats with what each of them loses, and the settings every template starts with.
+    Publishing,
     /// Markdown files in a chosen folder.
     Folder {
         grant: String,
@@ -218,13 +241,8 @@ pub struct MarkdownDrawing {
     /// Files its source names that could not be used, and why.
     pub lacks: Vec<(String, MarkdownFile)>,
 }
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export)]
-pub struct MarkdownPrint {
-    pub input: JobInput,
-    pub extras: Vec<JobInput>,
-}
-
+/// A file with the name it has in the document.
+pub(crate) type Named = (PathBuf, String);
 /// One open document.
 pub(crate) struct Paper {
     name: String,
@@ -257,6 +275,9 @@ impl Paper {
     }
     fn is_saved(&self) -> bool {
         self.state() == self.saved
+    }
+    pub(crate) fn print_name(&self) -> String {
+        format!("{}.md", names::stem(&self.name))
     }
     fn dir(&self) -> Option<&Path> {
         self.path.as_deref().and_then(Path::parent)
@@ -475,6 +496,7 @@ impl Broker {
         }
     }
     fn leave(&self, id: &str, p: &Paper) {
+        self.stages.leave(id);
         self.recovery.drop(id);
         for f in [&p.base, &p.last] {
             let _ = fs::remove_file(f);
@@ -667,7 +689,7 @@ impl Broker {
             _ => Err(MarkdownFile::Missing),
         }
     }
-    fn register(&self, path: PathBuf, name: String, copy: bool) -> Result<JobInput> {
+    pub(crate) fn register(&self, path: PathBuf, name: String, copy: bool) -> Result<JobInput> {
         let handle = ff_jobs::id();
         let f = FileRef {
             identity: Identity::of(&path)?,
@@ -683,19 +705,32 @@ impl Broker {
             revision: String::new(),
         })
     }
-    /// The present state with short names for the files it uses, so that two of one name are not mistaken.
-    fn for_print(&self, id: &str, p: &Paper) -> Result<MarkdownPrint> {
+    /// The present state with plain names for the files it uses, so that two of one name are not mistaken.
+    /// Gives the written text, which is private, and the files with these names.
+    pub(crate) fn gathered(&self, id: &str, p: &Paper) -> Result<(PathBuf, Vec<Named>)> {
         let MdAnswer::Assets(all) = self.answer(id, p, MdAsk::Wish(MdWish::Assets))? else {
             return Err(FfError::WorkerCrashed);
         };
-        let (mut list, mut extras): (Vec<(String, String)>, _) = (vec![], vec![]);
+        let mut list: Vec<(String, String)> = vec![];
+        let mut extras: Vec<Named> = vec![];
         for a in all {
             if list.iter().any(|l| l.0 == a.address) || list.len() >= 1000 {
                 continue;
             }
             if let Some(f) = Self::allowed_file(p, &a.address).ok().filter(|f| f.is_file()) {
-                let name = format!("file{}.{}", list.len() + 1, names::ext(&named(Some(&f))));
-                extras.push(self.register(f, name.clone(), false)?);
+                let known = extras.iter().find(|e| e.0 == f).map(|e| e.1.clone());
+                let name = known.unwrap_or_else(|| {
+                    let own = named(Some(&f));
+                    let taken = |n: &str| extras.iter().any(|e| e.1.to_lowercase() == n.to_lowercase());
+                    let mut name = own.clone();
+                    let mut i = 2;
+                    while taken(&name) {
+                        name = format!("{}-{i}.{}", names::stem(&own), names::ext(&own));
+                        i += 1;
+                    }
+                    extras.push((f, name.clone()));
+                    name
+                });
                 list.push((a.address, name));
             }
         }
@@ -707,16 +742,11 @@ impl Broker {
         // Drawings find a file by the name in their source.
         for n in wanted.into_iter().take(1000) {
             if let Some(f) = Self::allowed_file(p, &n).ok().filter(|f| f.is_file()) {
-                extras.push(self.register(f, n, false)?);
+                extras.push((f, n));
             }
         }
-        let name = format!("{}.md", names::stem(&p.name));
-        Ok(MarkdownPrint {
-            input: self.register(to, name, true)?,
-            extras,
-        })
+        Ok((to, extras))
     }
-
     pub(crate) fn markdown(&self, ask: MarkdownAsk) -> Result<Reply> {
         let done = || Ok(Reply::Json(serde_json::Value::Null));
         match ask {
@@ -1000,11 +1030,32 @@ impl Broker {
                 let f = f.filter(|f| f.is_file() && known(f));
                 to_json(f.and_then(|f| self.add(vec![f]).pop()))
             }
-            MarkdownAsk::Print { session } => {
+            MarkdownAsk::Stage {
+                session,
+                steps,
+                extras,
+                resource,
+            } => {
                 let p = self.paper(&session)?;
                 let p = lock(&p);
-                to_json(self.for_print(&session, &p)?)
+                to_json(self.stage(&session, &p, steps, &extras, resource)?)
             }
+            MarkdownAsk::IsStaged { session, job } => {
+                let p = self.paper(&session)?;
+                let p = lock(&p);
+                to_json(self.is_staged(&session, &p, &job)?)
+            }
+            MarkdownAsk::SaveStage {
+                session,
+                job,
+                grant,
+                conflict,
+            } => {
+                let p = self.paper(&session)?;
+                let p = lock(&p);
+                to_json(self.save_stage(&session, &p, &job, &grant, conflict)?)
+            }
+            MarkdownAsk::Publishing => to_json(crate::publish::Publishing::known()),
         }
     }
     /// Very much was written. The present text becomes the beginning, and earlier states are given up.

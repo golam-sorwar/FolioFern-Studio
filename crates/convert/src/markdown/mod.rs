@@ -11,7 +11,11 @@
 //! * `diagrams`, `charts` and `maps` draw their fences on a `board`, which measures words and keeps everything
 //!   inside. `figure` gives one drawing alone, as SVG, PNG or PDF.
 //! * `maths` lays formulas out, `cite` reads lists of sources and `code` colours code.
-//! * `print` lays a document out as a PDF with the engine of web pages and Office files.
+//! * `print` writes a document as harmless HTML and lays it out as a PDF with the engine of web pages and Office
+//!   files. `look` has the templates and reads style files, `pages` divides a document into sheets with cover,
+//!   contents and running lines, and `grid` fits tables.
+//! * `web` makes web pages, bundles and single drawings, and `word` a document for word processors, both from
+//!   what `print` writes.
 //!
 //! The tree never replaces the source: whatever is not understood stays in the text and is reported.
 mod again;
@@ -24,15 +28,20 @@ mod diagrams;
 pub mod edit;
 pub mod figure;
 mod front;
+mod grid;
 mod inline;
+mod look;
 mod maps;
 mod maths;
+mod pages;
 pub mod parse;
 pub mod print;
 pub mod registry;
 mod safe;
 pub mod source;
 pub mod templates;
+pub mod web;
+pub mod word;
 
 use ff_core::{MdBlockKind, MdExtensions, MdTree, OffsetUnit, Result};
 use source::{Offsets, Source};

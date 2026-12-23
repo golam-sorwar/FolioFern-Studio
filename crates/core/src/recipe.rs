@@ -1,7 +1,7 @@
 //! Versioned declarative recipes.
 use crate::{
     ready::{Needs, NeedsPlan, Source},
-    FfError, Kind, OcrFormat, Operation, Result, TranslationFormat,
+    FfError, Kind, MdFormat, OcrFormat, Operation, Result, TranslationFormat,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -143,6 +143,20 @@ pub fn result_ending(name: &str, steps: &[Operation]) -> (String, bool) {
                 OcrFormat::Markdown => "md".into(),
                 OcrFormat::Html => "html".into(),
                 OcrFormat::Docx => "docx".into(),
+            },
+            PublishMarkdown { format, .. } => match format {
+                MdFormat::Docx => "docx".into(),
+                MdFormat::Html => "html".into(),
+                MdFormat::HtmlFiles => "zip".into(),
+                // An archive when the document uses files, which is known only after it was read.
+                MdFormat::Markdown => {
+                    many = true;
+                    "md".into()
+                }
+                MdFormat::Svg => {
+                    many = true;
+                    "svg".into()
+                }
             },
             FormData { format } => format!("{format:?}").to_lowercase(),
             s => {

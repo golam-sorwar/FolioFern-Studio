@@ -1,6 +1,6 @@
 //! Running text on pages: paragraphs, tables, floating objects, footnotes, columns and sections.
 use super::{
-    ink::{oblong, Fill, Ink, Op, Page, Rule, Seg, Stroke},
+    ink::{oblong, Fill, Ink, Op, Page, Rgb, Rule, Seg, Stroke},
     lines::{Align, Edge, End, Env, Line, Number, Para, Piece},
 };
 use ff_core::{FfError, Result};
@@ -10,6 +10,8 @@ use std::{collections::HashMap, rc::Rc};
 /// Tables in tables in tables; real documents stay below six.
 const NESTED: usize = 12;
 const PAGES: usize = 20_000;
+/// How often pages are made again until their numbers are right.
+const SETTLE: usize = 5;
 
 #[derive(Debug, Clone)]
 pub enum Block {
@@ -69,6 +71,8 @@ pub struct Table {
     pub frame: [Option<Edge>; 4],
     pub before: f64,
     pub after: f64,
+    /// Text that goes on over pages: no line stands alone at a break, and the break is marked.
+    pub flows: Option<Rgb>,
 }
 #[derive(Debug, Clone, Default)]
 pub struct Row {
@@ -141,7 +145,7 @@ pub struct Section {
     /// Page borders are measured from the text instead of the paper.
     pub edges_from_text: bool,
     pub rtl: bool,
-    pub back: Option<super::ink::Rgb>,
+    pub back: Option<Rgb>,
     pub blocks: Vec<Block>,
 }
 impl Default for Section {
@@ -334,6 +338,8 @@ struct Open {
     front: Vec<Op>,
     h: f64,
     whole: bool,
+    /// Part of it is on the page before.
+    cut: bool,
 }
 
 pub struct Press<'a> {
@@ -506,7 +512,22 @@ impl<'a> Press<'a> {
                     let w = self.columns(t, width)?;
                     let laid = self.cells(&t.rows[..t.rows.len().min(2)], t, &w)?;
                     let h = laid.iter().map(|r| r.1).next().unwrap_or(0.0);
-                    return Ok(need + h);
+                    if t.flows.is_none() {
+                        return Ok(need + h);
+                    }
+                    // The headings of the table with its first row, or as much of that as may stand alone.
+                    let mut h = 0.0;
+                    for (r, (cells, all)) in t.rows.iter().zip(&laid) {
+                        if r.header {
+                            h += all;
+                            continue;
+                        }
+                        let start = |(c, l): (&Cell, &Laid)| lines(&l.chunks, 2) + c.pad[0] + c.pad[2];
+                        let few = r.cells.iter().zip(cells).map(start).fold(0.0, f64::max);
+                        h += if r.whole { *all } else { few.min(*all) };
+                        break;
+                    }
+                    return Ok(need + h + t.before);
                 }
             }
         }
@@ -723,6 +744,11 @@ impl<'a> Press<'a> {
                             ops.push(Op::Heading { level, title, y: ly });
                         }
                     }
+                }
+                if let Some(c) = p.hook.filter(|_| k > 0 || from > 0) {
+                    let size = p.end.size;
+                    let (x, y) = (area.x + p.left - size * 0.95, ly + line.base - size * 0.2);
+                    ops.push(hook(x, y, size * 0.55, c));
                 }
                 if let Some(b) = body.as_deref_mut() {
                     for n in &line.notes {
@@ -1045,6 +1071,10 @@ impl<'a> Press<'a> {
         }
         Ok((least, most))
     }
+    /// What each column of a table needs for its longest word, and for its text on one line.
+    pub fn needs(&mut self, t: &Table) -> Result<(Vec<f64>, Vec<f64>)> {
+        self.spans(t)
+    }
     fn columns(&mut self, t: &Table, room: f64) -> Result<Vec<f64>> {
         let known: f64 = t.grid.iter().sum();
         let open = t.grid.iter().any(|w| *w <= 0.0);
@@ -1234,6 +1264,7 @@ impl<'a> Press<'a> {
                     front: l.front.clone(),
                     h: l.h,
                     whole: true,
+                    cut: false,
                 })
                 .collect();
             // Its cells wait here until a place for the row is found.
@@ -1249,10 +1280,12 @@ impl<'a> Press<'a> {
                     let full = b.floor - b.top - if i >= heads { tall } else { 0.0 };
                     let list = fresh.as_ref().unwrap_or(&open);
                     // Every cell shows at least one line on this page, or the row moves as a whole.
+                    // On a new page there is nothing to gain by waiting.
+                    let waits = t.flows.is_some() && area.y > b.top + tall + 1.0;
+                    let least = 1 + waits as usize;
                     let splits = list.iter().all(|o| {
                         let c = &t.rows[o.row].cells[o.cell];
-                        let first = o.chunks.iter().find(|k| k.h > 0.0);
-                        first.is_none_or(|k| k.y + k.h + c.pad[0] <= room)
+                        lines(&o.chunks, least) + c.pad[0] <= room
                     }) && list.iter().any(|o| !o.chunks.is_empty());
                     let may = !row.whole && !row.exact && i >= heads && splits;
                     if (may && room > 12.0 && (h > full || room > 24.0)) || h > full && area.fresh && splits {
@@ -1299,6 +1332,7 @@ impl<'a> Press<'a> {
                                 front: l.front.clone(),
                                 h: l.h,
                                 whole: true,
+                                cut: false,
                             }));
                             area.y += r.1;
                             for o in &mut again {
@@ -1350,14 +1384,19 @@ impl<'a> Press<'a> {
         me.collapse = story.collapse;
         me.env.pages = "1".into();
         let mut drafts = me.run(story)?;
-        if again {
+        // Numbers of pages can move lines, which can move pages. It settles after a round or two.
+        for _ in 0..if again { SETTLE } else { 0 } {
             let count = drafts.len().to_string();
             let mut places = HashMap::new();
             for d in &drafts {
-                let label = numbered(d.number, &story.sections[d.section].format);
+                let format = story.sections.get(d.section).map_or("", |s| s.format.as_str());
+                let label = numbered(d.number, format);
                 named(&d.ops, &mut |n| {
                     places.entry(n.to_owned()).or_insert_with(|| label.clone());
                 });
+            }
+            if me.env.pages == count && me.env.places == places {
+                break;
             }
             me.env.pages = count;
             me.env.places = places;
@@ -1498,8 +1537,16 @@ impl<'a> Press<'a> {
         let mut out = vec![];
         self.env.pages = drafts.len().to_string();
         self.depth = 0;
+        let mut under = String::new();
         for d in drafts {
             let mut ops = vec![];
+            // The first heading of a page names it. Without one the page goes on under the last heading.
+            let mut own = vec![];
+            headings(&d.ops, &mut own);
+            self.env.section = own.first().unwrap_or(&under).clone();
+            if let Some(l) = own.pop() {
+                under = l;
+            }
             let Some(s) = story.sections.get(d.section) else {
                 out.push(Page { w: d.w, h: d.h, ops });
                 continue;
@@ -1544,6 +1591,44 @@ impl<'a> Press<'a> {
             out.push(Page { w: d.w, h: d.h, ops });
         }
         Ok(out)
+    }
+}
+/// Where the first lines with something on them end.
+fn lines(chunks: &[Chunk], count: usize) -> f64 {
+    let full = chunks.iter().filter(|k| k.h > 0.0).take(count);
+    full.last().map_or(0.0, |k| k.y + k.h)
+}
+/// An arrow around the corner before a line that belongs to the one above.
+fn hook(x: f64, y: f64, size: f64, colour: Rgb) -> Op {
+    let (r, a) = (x + size, size * 0.3);
+    Op::Path {
+        path: vec![
+            Seg::M(x, y - size * 0.8),
+            Seg::L(x, y),
+            Seg::L(r, y),
+            Seg::M(r - a, y - a),
+            Seg::L(r, y),
+            Seg::L(r - a, y + a),
+        ],
+        fill: None,
+        stroke: Some(Stroke {
+            colour,
+            alpha: 1.0,
+            width: (size * 0.12).max(0.4),
+            ..Default::default()
+        }),
+    }
+}
+fn triangle(x: f64, y: f64, tall: f64, colour: Rgb) -> Op {
+    Op::Path {
+        path: vec![
+            Seg::M(x - 3.0, y + tall),
+            Seg::L(x + 3.0, y + tall),
+            Seg::L(x, y),
+            Seg::Z,
+        ],
+        fill: Some(Fill::Flat(colour, 1.0)),
+        stroke: None,
     }
 }
 /// Room for the line above footnotes.
@@ -1648,6 +1733,25 @@ fn uses_numbers(b: &Block, depth: usize) -> bool {
         }
         _ => false,
     }
+}
+/// Words of the main headings, in reading order.
+fn headings(ops: &[Op], out: &mut Vec<String>) {
+    for o in ops {
+        match o {
+            Op::Heading {
+                level: 1 | 2, title, ..
+            } => out.push(short(title)),
+            Op::Group { ops, .. } => headings(ops, out),
+            _ => {}
+        }
+    }
+}
+fn short(t: &str) -> String {
+    let mut s: String = t.chars().take(60).collect();
+    if s.len() < t.len() {
+        s.push('…');
+    }
+    s
 }
 fn named(ops: &[Op], f: &mut dyn FnMut(&str)) {
     for o in ops {
@@ -1795,7 +1899,11 @@ impl Sheet<'_> {
             words.extend(std::mem::take(&mut o.chunks).into_iter().flat_map(|c| c.ops));
             words.append(&mut o.front);
         } else {
-            let keep = o.chunks.iter().take_while(|k| k.y + k.h <= inner + 0.05).count();
+            let mut keep = o.chunks.iter().take_while(|k| k.y + k.h <= inner + 0.05).count();
+            // The last line goes with the one before it.
+            if t.flows.is_some() && keep > 2 && keep + 1 == o.chunks.len() {
+                keep -= 1;
+            }
             let more = o.chunks.split_off(keep);
             words.extend(std::mem::replace(&mut o.chunks, more).into_iter().flat_map(|c| c.ops));
             if let Some(first) = o.chunks.first().map(|c| c.y) {
@@ -1849,6 +1957,17 @@ impl Sheet<'_> {
                 }
             }
         }
+        if let Some(colour) = t.flows {
+            // Small triangles say that the text goes on, or began before.
+            let mid = (l + r) / 2.0;
+            if !last && rest > 0.0 {
+                ops.push(triangle(mid, low - 1.2, -3.0, colour));
+            }
+            if o.cut {
+                ops.push(triangle(mid, top + 1.2, 3.0, colour));
+            }
+        }
+        o.cut = !last && rest > 0.0;
         o.whole = false;
         o.h = rest;
         area.chunks.push(Chunk {

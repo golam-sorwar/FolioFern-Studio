@@ -22,6 +22,7 @@ import type { ImageFormat } from "./ImageFormat";
 import type { MarkdownOptions } from "./MarkdownOptions";
 import type { MaskEdge } from "./MaskEdge";
 import type { MaskStroke } from "./MaskStroke";
+import type { MdFormat } from "./MdFormat";
 import type { MetadataPolicy } from "./MetadataPolicy";
 import type { NewField } from "./NewField";
 import type { NextPage } from "./NextPage";
@@ -297,4 +298,4 @@ files?: Array<number>,
 /**
  * For Markdown files alone.
  */
-markdown?: MarkdownOptions, };
+markdown?: MarkdownOptions, } | { "op": "publish-markdown", format: MdFormat, width: number, height: number, margin: number, files?: Array<number>, markdown?: MarkdownOptions, };

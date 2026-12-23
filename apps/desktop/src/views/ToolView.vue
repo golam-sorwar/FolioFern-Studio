@@ -158,6 +158,14 @@ const outputs = computed(() => {
   const s = job.value ? jobs.get(job.value) : undefined;
   return s && ended(s.state) ? s.items.flatMap((i) => i.outputs) : [];
 });
+const caution = computed(() => {
+  const c = props.tool.caution;
+  return typeof c === 'function' ? c(values.value) : c;
+});
+async function follow(key: string) {
+  const more = await props.tool.follow?.(key, values.value);
+  if (more) values.value = { ...values.value, ...more };
+}
 const visible = computed(() => props.tool.fields.filter((f) => !f.when || f.when(values.value)));
 const missing = computed(() =>
   props.tool.id === 'remove-background' && values.value.by !== 'wall' && capabilities.value && !capabilities.value.background
@@ -337,6 +345,7 @@ onUnmounted(() => {
             v-model="values[f.key]!"
             :field="f"
             :problem="tried ? wrong[f.key] : undefined"
+            @update:model-value="follow(f.key)"
         /></template>
         <SavedSettings v-if="tool.kept" v-model="values" :tool="tool" :blocked="Object.keys(wrong).length > 0" />
         <button
@@ -360,10 +369,12 @@ onUnmounted(() => {
           :file="current"
           :step="asked?.step ?? null"
         />
-        <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
+        <div v-if="caution" class="note"><AppIcon name="info" :size="18" />{{ caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
         <button v-if="missing" type="button" class="link start" @click="addModels">Add models from this computer</button>
-        <button type="submit" class="btn primary big wide" :disabled="starting || !!need">{{ tool.button }}</button>
+        <button type="submit" class="btn primary big wide" :disabled="starting || !!need">
+          {{ typeof tool.button === 'string' ? tool.button : tool.button(values) }}
+        </button>
         <button
           v-if="tool.id === 'ocr' && usable.length === 1"
           type="button"

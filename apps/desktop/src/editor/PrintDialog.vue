@@ -18,7 +18,7 @@ import TileSurface from '@/components/TileSurface.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
 import { useCandidate } from '@/lib/candidate';
-import { editorKey } from '@/lib/editor';
+import { editorKey, type Printable } from '@/lib/editor';
 import { explain, fromPt, toPt } from '@/lib/format';
 import {
   byHand,
@@ -34,8 +34,12 @@ import {
 } from '@/lib/print';
 import { notify, report, saveSettings, settings } from '@/lib/store';
 import { forget } from '@/lib/tiles';
+const props = defineProps<{ source?: Printable }>();
 const emit = defineEmits<{ close: [] }>();
-const ed = inject(editorKey)!;
+const editor = props.source ? null : inject(editorKey)!,
+  ed: Printable = props.source ?? editor!;
+/** The changes of an open PDF go with it. Another file is printed as it is. */
+const file = () => (editor ? { ...editor.tab.file, handle: editor.id, revision: '' } : ed.tab.file);
 const set = reactive({
   pages: 'all',
   layout: 'sheets' as PrintLayout,
@@ -88,7 +92,7 @@ void ed.settle().then((ok) => {
 const made = useCandidate(() =>
   ready.value && range.value
     ? {
-        file: { ...ed.tab.file, handle: ed.id, revision: '' },
+        file: file(),
         steps: [
           {
             op: 'print-sheets',

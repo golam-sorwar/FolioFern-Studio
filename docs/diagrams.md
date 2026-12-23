@@ -33,7 +33,7 @@ Decision trees, organisation charts and networks have no grammar of their own. T
 | Description for people who cannot see it | Yes | No | Yes | No | No | No |
 | Words that can be selected and searched | No | Yes | No, they are outlines | No | No | No |
 
-In Markdown Studio, point at a drawing or go to it with Tab to copy its source or save it as SVG, PNG or PDF. PNG files have 300 dots per inch. Markdown cannot be saved as HTML or DOCX with drawings.
+In Markdown Studio, point at a drawing or go to it with Tab to copy its source or save it as SVG, PNG or PDF. PNG files have 300 dots per inch. **Save in another format…** puts drawings into Word documents and web pages as vectors, or saves all of them as SVG files.
 
 ## Wishes behind the language
 

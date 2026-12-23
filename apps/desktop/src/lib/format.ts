@@ -314,6 +314,17 @@ const detailed: Record<string, string> = {
   'md-drawing-part': 'Something in a drawing was left out or isn’t complete',
   'md-drawing-small': 'A drawing is too large to be read well on this page',
   'md-formulas-as-source': 'Formulas shown as their source',
+  'md-tables-fitted': 'Wide tables were fitted to the page',
+  'md-overflow': 'Something reaches over the margin of a page',
+  'md-style-ignored': 'Parts of the style file were not used',
+  'md-no-title': 'There is no title for a cover, so the cover was left out',
+  'md-links-dropped': 'Links to files on this computer lead nowhere in the result',
+  'docx-table-narrow': 'A table has more columns than fit well. Turn its page or make letters smaller in the word processor',
+  'docx-pages-differ': 'Lines and pages can end elsewhere, because the word processor lays the text out itself',
+  'docx-look-simple': 'Style files and wrapped-line signs are left out. Drawings and formulas become pictures',
+  'html-no-pages': 'A web page has no pages, so margins, headers, footers and page numbers are left out',
+  'markdown-no-look': 'Only the source and its files leave, without page settings',
+  'svg-drawings-only': 'Only drawings leave. Text, tables and formulas do not',
 };
 export function note(w: Warning): string {
   if (w.code === 'media-repaired') return `Saved without converting: ${w.detail}`;
@@ -346,7 +357,7 @@ export function note(w: Warning): string {
     return `${plural(Number(w.detail), 'comment was', 'comments were')} already there and left alone`;
   if (w.code === 'structure-guessed') return `Structure made: ${w.detail}`;
   const about = detailed[w.code];
-  if (about) return `${about}: ${w.detail}`;
+  if (about) return w.detail ? `${about}: ${w.detail}` : about;
   if (w.code === 'still-inside')
     return `Still inside: ${w.detail
       .split(', ')

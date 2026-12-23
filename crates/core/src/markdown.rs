@@ -532,7 +532,7 @@ pub enum MdCommand {
     },
 }
 
-/// How Markdown becomes a PDF.
+/// How Markdown becomes a PDF or another document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export, optional_fields)]
@@ -548,6 +548,8 @@ pub struct MarkdownOptions {
     /// Size of ordinary text in points.
     #[ts(as = "Option<_>")]
     pub size: f32,
+    #[ts(as = "Option<_>")]
+    pub design: crate::MdDesign,
 }
 impl Default for MarkdownOptions {
     fn default() -> Self {
@@ -556,6 +558,7 @@ impl Default for MarkdownOptions {
             contents: false,
             line_numbers: false,
             size: 11.0,
+            design: Default::default(),
         }
     }
 }

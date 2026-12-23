@@ -354,3 +354,42 @@ fn copying_compares_every_file_and_moves_only_when_asked() {
     let o = run(t.path(), &["copy", "card", "broken.jpg", "--to", "disk"]);
     assert_eq!(o.status.code(), Some(2));
 }
+#[test]
+fn markdown_files_become_other_documents_and_the_losses_are_said_first() {
+    let t = folder();
+    let d = t.path();
+    let src = "---\ntitle: One\n---\n# One\n\n![c](pictures/chart.png)\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n## Two\n\ntext\n";
+    std::fs::write(d.join("One.md"), src).unwrap();
+    std::fs::write(d.join("own.css"), "h1{color:#aa0000;position:fixed}").unwrap();
+    for (to, ending, start) in [
+        ("docx", "docx", &b"PK"[..]),
+        ("html", "html", b"<!DOCTYPE html>"),
+        ("html-files", "zip", b"PK"),
+        ("markdown", "zip", b"PK"),
+        ("svg", "svg", b"<svg"),
+        ("png", "png", b"\x89PNG"),
+        ("jpeg", "jpg", b"\xff\xd8"),
+    ] {
+        let args = format!("markdown One.md --with chart.png --to {to} -o {to}");
+        let o = run(d, &args.split(' ').collect::<Vec<_>>());
+        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "{to}: {said}");
+        let made: Vec<_> = std::fs::read_dir(d.join(to)).unwrap().flatten().collect();
+        assert_eq!(made.len(), 1, "{to}");
+        assert!(made[0].file_name().to_string_lossy().ends_with(ending), "{:?}", made[0]);
+        assert!(std::fs::read(made[0].path()).unwrap().starts_with(start), "{to}");
+        assert_eq!(
+            said.starts_with("note: "),
+            !matches!(to, "png" | "jpeg"),
+            "{to}: {said}"
+        );
+    }
+    let args = "markdown One.md --with chart.png --with own.css --template report -o report --json";
+    let o = run(d, &args.split(' ').collect::<Vec<_>>());
+    let facts = json(&o)["items"][0]["outputs"][0]["facts"].clone();
+    assert_eq!(facts["pages"], 3, "a cover, the contents and the text: {facts}");
+    assert!(facts.to_string().contains("own.css, line 1"), "{facts}");
+    let bad = run(d, &["markdown", "One.md", "--to", "doc", "-o", "out"]);
+    assert_ne!(bad.status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(d.join("One.md")).unwrap(), src);
+}

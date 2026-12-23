@@ -57,6 +57,8 @@ pub enum Number {
     Pages,
     /// The page a named place is on, and what stands there until that is known.
     PageOf(String, String),
+    /// The heading a page stands under.
+    Section,
 }
 #[derive(Debug, Clone)]
 pub enum Piece {
@@ -101,6 +103,8 @@ pub struct Para {
     pub end: Rc<Look>,
     /// Text stays on one line whatever its length.
     pub single: bool,
+    /// Lines after the first get a small mark in this colour, which is drawn and never becomes text.
+    pub hook: Option<Rgb>,
 }
 impl Default for Para {
     fn default() -> Self {
@@ -127,6 +131,7 @@ impl Default for Para {
             level: None,
             end: Rc::new(Look::default()),
             single: false,
+            hook: None,
         }
     }
 }
@@ -136,6 +141,7 @@ pub struct Env {
     pub page: String,
     pub pages: String,
     pub places: HashMap<String, String>,
+    pub section: String,
 }
 
 #[derive(Debug, Clone)]
@@ -374,6 +380,7 @@ impl Ink {
                     let t = match n {
                         Number::Page => env.page.clone(),
                         Number::Pages => env.pages.clone(),
+                        Number::Section => env.section.clone(),
                         Number::PageOf(n, cached) => env.places.get(n).unwrap_or(cached).clone(),
                     };
                     self.words(&t, l, None, &mut out)?;

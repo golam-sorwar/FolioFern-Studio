@@ -1,94 +1,128 @@
 <script setup lang="ts">
-/** The pages as they are printed, made by the same way that turns Markdown files into a PDF. */
+/** The pages as they are printed and saved. What is seen here is the finished file itself. */
 import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
-import type { JobInput } from '@/bindings/JobInput';
-import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PdfInfo } from '@/bindings/PdfInfo';
 import type { Session } from '@/bindings/Session';
 import AppIcon from '@/components/AppIcon.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import NumberInput from '@/components/NumberInput.vue';
+import SavedSettings from '@/components/SavedSettings.vue';
 import TileSurface from '@/components/TileSurface.vue';
-import ToggleSwitch from '@/components/ToggleSwitch.vue';
+import ToolField from '@/components/ToolField.vue';
+import PrintDialog from '@/editor/PrintDialog.vue';
 import { call } from '@/lib/bridge';
 import { useCandidate } from '@/lib/candidate';
+import type { Printable } from '@/lib/editor';
 import { explain, note } from '@/lib/format';
 import type { Desk } from '@/lib/markdown/desk';
 import { mistakes } from '@/lib/markdown/drawings';
-import { report } from '@/lib/store';
+import { pagesOf, sourceOf, wrongIn } from '@/lib/markdown/pages';
+import { fields, follow } from '@/lib/markdown/publish';
+import { notify, report } from '@/lib/store';
 import { forget } from '@/lib/tiles';
-import { papers } from '@/lib/tools';
+import { toolById, type Tool, type Values } from '@/lib/tools';
 const props = defineProps<{ desk: Desk; visible: boolean }>();
-const emit = defineEmits<{ fix: [line: number] }>();
-const paper = ref(/^(en-(US|CA)|es-(MX|CO|CL|VE)|fr-CA)$/i.test(navigator.language) ? 'letter' : 'a4'),
-  landscape = ref(false),
-  size = ref<number | null>(11),
-  contents = ref(false),
-  numbers = ref(false);
-const input = shallowRef<{ input: JobInput; extras: JobInput[] } | null>(null);
-const file = (i: JobInput): OpenedFile => ({ ...i, name: '', bytes: 0, info: null, error: null });
-const made = useCandidate(() => {
-  const i = input.value;
-  if (!i) return null;
-  const [w, h] = papers[paper.value]!;
-  return {
-    file: file(i.input),
-    extras: i.extras.map(file),
-    steps: [
-      {
-        op: 'markup-to-pdf',
-        width: landscape.value ? h : w,
-        height: landscape.value ? w : h,
-        margin: 56.7,
-        markdown: {
-          extended: true,
-          contents: contents.value,
-          lineNumbers: numbers.value,
-          size: Math.min(32, Math.max(6, size.value ?? 11)),
-        },
-        ...(i.extras.length ? { files: i.extras.map((_, k) => k + 1) } : {}),
-      },
-    ],
-    pattern: '{stem}.pdf',
-  };
-}, 0);
-/** The state of the text and of allowed places that the pages are made of. */
-const from = ref('');
-let timer = 0;
-const present = () => `${props.desk.version.value}/${props.desk.allowed.value}`;
-const giveBack = (i: typeof input.value) => {
-  if (i) void call('forget', { handles: [i.input, ...i.extras].map((x) => x.handle) }).catch(() => undefined);
+const emit = defineEmits<{ fix: [line: number]; other: [] }>();
+const pages = pagesOf(props.desk),
+  tool = toolById('markdown-to-pdf') as Extract<Tool, { view: 'form' }>;
+const values = computed({
+  get: (): Values => ({ ...pages.values, to: 'pdf' }),
+  set: (v) => {
+    pages.values = v;
+  },
+});
+const setting = ref(false),
+  advanced = ref(false),
+  wrong = computed(() => wrongIn(pages)),
+  barred = ['to', 'template', 'paper', 'landscape', 'size'],
+  field = (key: string) => fields.find((f) => f.key === key)!,
+  listed = computed(() =>
+    fields.filter((f) => !barred.includes(f.key) && (!f.when || f.when(values.value)) && (!f.advanced || advanced.value)),
+  );
+const options = (key: string) => {
+  const f = field(key);
+  return f.type === 'select' ? f.options : [];
 };
-/** Takes the present text to the printing side. Only while the pages are looked at. */
-async function renew() {
-  const d = props.desk;
-  if (!props.visible) return;
-  from.value = present();
+async function set(key: string, value: Values[string]) {
+  pages.values = { ...pages.values, [key]: value };
+  if (key === 'paper' && value === 'custom') setting.value = true;
   try {
-    const old = input.value;
-    input.value = await d.print();
-    await made.make();
-    giveBack(old);
+    const more = await follow(key, pages.values);
+    if (Object.keys(more).length) pages.values = { ...pages.values, ...more };
   } catch (e) {
     report(e);
   }
 }
+/** The state of the text and of allowed places that the pages are made of. */
+const from = ref('');
+let timer = 0;
+const present = () => `${props.desk.version.value}/${props.desk.allowed.value}`;
+const made = useCandidate(
+  () =>
+    Object.keys(wrong.value).length
+      ? null
+      : sourceOf(props.desk, pages, 'pdf', () => {
+          from.value = present();
+        }),
+  300,
+);
 const stale = computed(() => props.visible && present() !== from.value);
 watch(
   [() => props.visible, props.desk.version, props.desk.allowed],
   () => {
     clearTimeout(timer);
-    if (stale.value) timer = window.setTimeout(() => void renew(), input.value ? 700 : 0);
+    if (stale.value) timer = window.setTimeout(() => void made.make(), from.value ? 700 : 0);
   },
   { immediate: true },
 );
-watch([paper, landscape, size, contents, numbers], () => input.value && made.touch());
+watch(pages, () => from.value && made.touch());
+/** Pictures and data can change in other programs while the document stays the same. */
+async function current(): Promise<boolean> {
+  if (stale.value || !made.output.value) return false;
+  const job = made.job(),
+    ok = await props.desk.isStaged(job);
+  if (!ok && job === made.job()) void made.make();
+  return ok;
+}
+const returned = () => {
+  if (props.visible && made.ready.value) void current().catch(report);
+};
+addEventListener('focus', returned);
+async function pickStyle() {
+  try {
+    const f = (await call('pickFiles', { many: false, kinds: ['file'] }))[0];
+    if (!f?.handle) return;
+    if (/\.css$/i.test(f.name)) pages.style = f;
+    else notify('Not a style file', 'Choose a file that ends with .css', 'error');
+  } catch (e) {
+    report(e);
+  }
+}
+const printing = shallowRef<Printable | null>(null);
+/** Prints the file that is shown, after making sure that it is still the present one. */
+async function print() {
+  const s = shown.value,
+    o = made.output.value;
+  if (!s || !o) return;
+  try {
+    if (!(await current())) return notify('Pages are made again', 'Something changed. Look at them and print then', 'error');
+    // A copy of its own, because the result can be saved or made again while the dialog is open.
+    const file = await call('useOutput', { handle: o.handle, keep: true });
+    printing.value = {
+      info: { value: s.info as PdfInfo },
+      tab: { file, title: props.desk.name.value },
+      settle: () => Promise.resolve(true),
+    };
+  } catch (e) {
+    report(e);
+  }
+}
 
 const shown = shallowRef<(Session & { file: string }) | null>(null),
-  pages = computed(() => (shown.value?.info as PdfInfo | undefined)?.pages ?? []);
+  sheets = computed(() => (shown.value?.info as PdfInfo | undefined)?.pages ?? []);
 const root = useTemplateRef<HTMLElement>('root'),
   room = ref(700),
-  zoom = computed(() => Math.min(1.6, (room.value - 56) / Math.max(100, ...pages.value.map((p) => p.width))));
+  zoom = computed(() => Math.min(1.6, (room.value - 56) / Math.max(100, ...sheets.value.map((p) => p.width))));
 let gone = false;
 function close(s: typeof shown.value) {
   if (!s) return;
@@ -117,11 +151,11 @@ onUnmounted(() => {
   gone = true;
   clearTimeout(timer);
   watcher.disconnect();
+  removeEventListener('focus', returned);
   close(shown.value);
-  giveBack(input.value);
 });
 const said = computed(() => [...new Set(made.output.value?.facts.warnings.map(note) ?? [])]);
-const wrong = computed(() => (made.error.value ? explain(made.error.value) : null));
+const failed = computed(() => (made.error.value ? explain(made.error.value) : null));
 const faults = computed(() => mistakes(made.output.value?.facts.warnings ?? [])),
   asking = ref(false);
 /** A drawing with a mistake is printed as its source, which nobody should find out afterwards. */
@@ -139,57 +173,102 @@ defineExpose({ save });
   <div class="print">
     <div class="bar row">
       <label class="row"
+        ><span class="sr">Template</span
+        ><select
+          :value="pages.values.template"
+          class="select"
+          @change="set('template', ($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="[v, name] in options('template')" :key="v" :value="v">{{ name }}</option>
+        </select></label
+      ><label class="row"
         ><span class="sr">Paper size</span
-        ><select v-model="paper" class="select">
-          <option value="a4">A4</option>
-          <option value="letter">US Letter</option>
-          <option value="legal">US Legal</option>
-          <option value="a5">A5</option>
-          <option value="a3">A3</option>
+        ><select :value="pages.values.paper" class="select" @change="set('paper', ($event.target as HTMLSelectElement).value)">
+          <option v-for="[v, name] in options('paper')" :key="v" :value="v">{{ name }}</option>
         </select></label
       >
       <button
         type="button"
         class="icon-btn"
-        :aria-pressed="landscape"
+        :aria-pressed="pages.values.landscape === 'landscape'"
+        :disabled="pages.values.paper === 'custom'"
         aria-label="Landscape"
         title="Landscape"
-        @click="landscape = !landscape"
+        @click="set('landscape', pages.values.landscape === 'landscape' ? 'portrait' : 'landscape')"
       >
         <AppIcon name="rotate" :size="18" />
       </button>
       <label class="row size"
-        ><span class="muted">Text</span><NumberInput v-model="size" :min="6" :max="32" unit="pt" label="Text size in points"
+        ><span class="muted">Text</span
+        ><NumberInput
+          :model-value="pages.values.size as number | null"
+          :min="6"
+          :max="32"
+          unit="pt"
+          label="Text size in points"
+          @update:model-value="set('size', $event ?? null)"
       /></label>
-      <ToggleSwitch v-model="contents" label="Contents" /><ToggleSwitch v-model="numbers" label="Line numbers" />
+      <button type="button" class="btn" :aria-pressed="setting" :aria-expanded="setting" @click="setting = !setting">
+        <AppIcon name="settings" :size="17" />Page settings
+      </button>
       <span class="grow" />
       <span v-if="made.working.value || stale" class="muted" role="status">Laying out…</span
-      ><span v-else-if="pages.length" class="muted num" role="status">{{
-        pages.length === 1 ? 'One page' : `${pages.length} pages`
+      ><span v-else-if="sheets.length" class="muted num" role="status">{{
+        sheets.length === 1 ? 'One page' : `${sheets.length} pages`
       }}</span>
-      <button type="button" class="btn" :disabled="!made.ready.value" @click="save">
+      <button type="button" class="btn" :disabled="!made.ready.value || stale || !shown" @click="print">
+        <AppIcon name="print" :size="17" />Print…
+      </button>
+      <button type="button" class="btn" @click="emit('other')">Other formats…</button>
+      <button type="button" class="btn primary" :disabled="!made.ready.value || stale" @click="save">
         <AppIcon name="save" :size="17" />Save as PDF…
       </button>
     </div>
-    <p v-if="wrong" class="note bad" role="alert">{{ wrong.title }}. {{ wrong.next }}</p>
+    <p v-if="failed" class="note bad" role="alert">{{ failed.title }}. {{ failed.next }}</p>
     <p v-else-if="said.length" class="note">{{ said.join('. ') }}.</p>
-    <div ref="root" class="sheets scroll" tabindex="0" aria-label="Pages">
-      <template v-if="shown">
-        <TileSurface
-          v-for="(p, i) in pages"
-          :key="`${shown.session}/${i}`"
-          class="sheet"
-          :session="shown.session"
-          :version="0"
-          :page="i"
-          :width="p.width"
-          :height="p.height"
-          :zoom="zoom"
-          :root="root"
-          :label="`Page ${i + 1}`"
+    <div class="middle">
+      <div ref="root" class="sheets scroll" tabindex="0" aria-label="Pages">
+        <template v-if="shown">
+          <TileSurface
+            v-for="(p, i) in sheets"
+            :key="`${shown.session}/${i}`"
+            class="sheet"
+            :session="shown.session"
+            :version="0"
+            :page="i"
+            :width="p.width"
+            :height="p.height"
+            :zoom="zoom"
+            :root="root"
+            :label="`Page ${i + 1}`"
+          />
+        </template>
+      </div>
+      <aside v-if="setting" class="settings scroll stack" aria-label="Page settings">
+        <ToolField
+          v-for="f in listed"
+          :key="f.key"
+          :model-value="pages.values[f.key]!"
+          :field="f"
+          :problem="wrong[f.key]"
+          @update:model-value="set(f.key, $event)"
         />
-      </template>
+        <div class="field">
+          <span class="label">Style file</span
+          ><span v-if="pages.style" class="row"
+            ><span class="clip grow">{{ pages.style.name }}</span
+            ><button type="button" class="icon-btn" :aria-label="`Remove ${pages.style.name}`" @click="pages.style = null">
+              <AppIcon name="close" :size="16" /></button></span
+          ><button v-else type="button" class="btn" @click="pickStyle">Choose a .css file…</button
+          ><span class="hint">Fonts, colours, distances and borders are used. Anything else is left out and named</span>
+        </div>
+        <button type="button" class="link start" :aria-expanded="advanced" @click="advanced = !advanced">
+          {{ advanced ? 'Fewer options' : 'More options' }}
+        </button>
+        <SavedSettings v-model="values" :tool="tool" :blocked="Object.keys(wrong).length > 0" />
+      </aside>
     </div>
+    <PrintDialog v-if="printing" :source="printing" @close="printing = null" />
     <ModalDialog
       v-if="asking"
       :title="faults.length === 1 ? 'A drawing has a mistake' : `${faults.length} drawings have mistakes`"
@@ -248,9 +327,21 @@ defineExpose({ save });
   flex: none;
   border-radius: 0;
 }
-.sheets {
+.middle {
   flex: 1;
   min-height: 0;
+  display: flex;
+}
+.settings {
+  flex: none;
+  width: min(290px, 45%);
+  padding: 14px;
+  background: var(--panel);
+  border-inline-start: 1px solid var(--line);
+}
+.sheets {
+  flex: 1;
+  min-width: 0;
   padding: 20px;
 }
 .sheet {
@@ -265,7 +356,8 @@ defineExpose({ save });
 .faults .link {
   text-align: start;
 }
-.icon-btn[aria-pressed='true'] {
+.icon-btn[aria-pressed='true'],
+.btn[aria-pressed='true'] {
   background: var(--tint);
   color: var(--tint-ink);
 }

@@ -43,6 +43,7 @@ const names: Partial<Record<Operation['op'], string>> = {
   'pdf-to-markdown': 'Convert to Markdown',
   'office-to-pdf': 'Convert to PDF',
   'markup-to-pdf': 'Convert to PDF',
+  'publish-markdown': 'Convert Markdown',
   'grayscale-pdf': 'Make greyscale',
   sanitise: 'Remove hidden data',
   'fill-from-data': 'Fill one copy per row',

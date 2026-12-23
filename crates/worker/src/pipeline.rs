@@ -1,7 +1,7 @@
 //! Runs a list of operations over real files. Used unchanged by the editor, quick tools, batch and command line.
 use ff_convert::{
-    components, digest, formdata, layout, markup, merge, ocr, office, ooxml, scene, slides, tables, text, translate,
-    word, xfdf,
+    components, digest, formdata, layout, markdown, markup, merge, ocr, office, ooxml, scene, slides, tables, text,
+    translate, word, xfdf,
 };
 use ff_core::protocol::{Input, Produced, Work};
 use ff_core::{pages::parse_set, *};
@@ -478,6 +478,13 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 translated(c, &[page], &ff_convert_stem(&name), false, op, vec![])?;
                 return Ok(Value::Nothing);
             }
+            if let Operation::PublishMarkdown { .. } = op {
+                if kind != "md" {
+                    return Err(FfError::invalid("only Markdown files can be converted like this"));
+                }
+                publish(c, &b, &ff_convert_stem(&name), op)?;
+                return Ok(Value::Nothing);
+            }
             let (pdf, warnings) = match op {
                 Operation::MarkupToPdf {
                     width,
@@ -534,6 +541,75 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
     }
 }
 
+/// Markdown as another document, with everything that is lost told before anybody saves it.
+fn publish(c: &mut Context, b: &[u8], stem: &str, op: &Operation) -> Result<()> {
+    let Operation::PublishMarkdown {
+        format,
+        width,
+        height,
+        margin,
+        files,
+        markdown: settings,
+    } = op
+    else {
+        return Err(FfError::invalid("this step needs a Markdown file"));
+    };
+    let paper = [*width as f64, *height as f64, *margin as f64];
+    let d = markup::read_markdown(b, settings)?;
+    let mut beside = beside(c, files)?;
+    let bundle = |all: &markdown::web::Files| {
+        let parts: Vec<_> = all.iter().map(|f| (f.0.clone(), f.1.clone())).collect();
+        ooxml::package(&parts)
+    };
+    let (made, mut told) = match format {
+        MdFormat::Docx => {
+            let (b, w) = markdown::word::to_docx(
+                &d,
+                paper,
+                settings,
+                &mut beside,
+                &markdown::registry::Registry::standard(),
+            )?;
+            (vec![(b, "docx")], w)
+        }
+        MdFormat::Html => {
+            let (b, w) = markdown::web::to_html(&d, settings, &mut beside)?;
+            (vec![(b, "html")], w)
+        }
+        MdFormat::HtmlFiles => {
+            let (f, w) = markdown::web::to_html_files(&d, stem, settings, &mut beside)?;
+            (vec![(bundle(&f)?, "zip")], w)
+        }
+        MdFormat::Markdown => {
+            let (mut f, w) = markdown::web::to_bundle(&d, stem, &beside)?;
+            if f.len() == 1 {
+                (vec![(f.remove(0).1, "md")], w)
+            } else {
+                (vec![(bundle(&f)?, "zip")], w)
+            }
+        }
+        MdFormat::Svg => {
+            let room = [paper[0] - 2.0 * paper[2], paper[1] - 2.0 * paper[2]];
+            let (all, w) = markdown::web::drawings(&d, settings.size, room, &beside)?;
+            (all.into_iter().map(|s| (s, "svg")).collect(), w)
+        }
+    };
+    told.extend(format.losses().iter().map(|l| Warning::new(l, "")));
+    let many = made.len() > 1;
+    for (i, (b, ext)) in made.iter().enumerate() {
+        let part = if many {
+            format!("drawing-{}", i + 1)
+        } else {
+            String::new()
+        };
+        let facts = OutputFacts {
+            warnings: told.clone(),
+            ..Default::default()
+        };
+        c.emit(&part, ext, None, b, facts)?;
+    }
+    Ok(())
+}
 /// Files a person chose to go with a page or a document.
 fn beside(c: &Context, files: &[usize]) -> Result<markup::Beside> {
     let mut all = markup::Beside::default();

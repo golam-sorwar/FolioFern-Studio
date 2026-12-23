@@ -1563,6 +1563,19 @@ pub enum Operation {
         #[ts(as = "Option<_>")]
         markdown: crate::MarkdownOptions,
     },
+    /// Markdown as another document, with the same settings as for a PDF.
+    PublishMarkdown {
+        format: crate::MdFormat,
+        width: f32,
+        height: f32,
+        margin: f32,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        files: Vec<usize>,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        markdown: crate::MarkdownOptions,
+    },
 }
 
 /// What the page asks about a video or sound file before anything is made.
@@ -1704,6 +1717,7 @@ impl Operation {
             Media { .. } => (Kind::Media, Kind::File),
             OcrData { .. } | Translate { .. } => (Kind::File, Kind::File),
             OfficeToPdf { .. } | MarkupToPdf { .. } => (Kind::Document, Kind::Pdf),
+            PublishMarkdown { .. } => (Kind::Document, Kind::File),
             _ => (Kind::Pdf, Kind::Pdf),
         }
     }

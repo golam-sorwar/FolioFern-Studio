@@ -4,7 +4,10 @@ import type { MarkdownAsk } from '@/bindings/MarkdownAsk';
 import type { MarkdownChange } from '@/bindings/MarkdownChange';
 import type { MarkdownFile } from '@/bindings/MarkdownFile';
 import type { MarkdownOpened } from '@/bindings/MarkdownOpened';
-import type { MarkdownPrint } from '@/bindings/MarkdownPrint';
+import type { MarkdownStage } from '@/bindings/MarkdownStage';
+import type { MarkdownStaged } from '@/bindings/MarkdownStaged';
+import type { Operation } from '@/bindings/Operation';
+import type { Saved } from '@/bindings/Saved';
 import type { MarkdownReply } from '@/bindings/MarkdownReply';
 import type { MarkdownSaved } from '@/bindings/MarkdownSaved';
 import type { MdAsset } from '@/bindings/MdAsset';
@@ -24,7 +27,7 @@ import type { MdWish } from '@/bindings/MdWish';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import { ref, shallowRef } from 'vue';
 import { call } from '@/lib/bridge';
-import { report } from '@/lib/store';
+import { report, settings } from '@/lib/store';
 import { Moods } from './paint';
 import { Lines, change, moved, type Span, type Touched } from './text';
 
@@ -461,9 +464,20 @@ export class Desk {
     this.allowed.value++;
     return a;
   }
-  async print(): Promise<{ input: JobInput; extras: JobInput[] }> {
+  /** Makes pages or another document of the present text. The result can only be saved while nothing changes. */
+  async stage(steps: Operation[], extras: JobInput[] = []): Promise<string> {
     await this.flush();
-    return ask<MarkdownPrint>({ act: 'print', session: this.session });
+    const s = await ask<MarkdownStage>({ act: 'stage', session: this.session, steps, extras, resource: settings.resource });
+    return s.job;
+  }
+  isStaged(job: string): Promise<boolean> {
+    return ask({ act: 'isStaged', session: this.session, job });
+  }
+  /** Nothing when the text, a file, a font or a setting is another one by now. */
+  async saveStage(job: string, grant: string): Promise<Saved[] | null> {
+    await this.flush();
+    const s = await ask<MarkdownStaged>({ act: 'saveStage', session: this.session, job, grant, conflict: 'number' });
+    return s.stale ? null : s.files;
   }
   close(): void {
     this.heard.clear();

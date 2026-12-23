@@ -121,9 +121,15 @@ impl App {
         self.call(json!({"do":"pickSave","name":"x.md"})).unwrap()["grant"].clone()
     }
     /// Runs a job over what is printed, until it ends.
-    fn finish(&self, p: &Value, steps: Value) -> Value {
-        let r = json!({"schema":1,"inputs":[p["input"]],"extras":p["extras"],"steps":steps});
-        let job = self.call(json!({"do":"start","request":r})).unwrap();
+    /// The result of the first step for the present state of a document.
+    fn stage(&self, session: &str, steps: Value) -> (String, Value) {
+        let r = self.ask("stage", json!({"session":session,"steps":steps})).unwrap();
+        let job = r["job"].as_str().unwrap().to_owned();
+        let done = self.wait(&job);
+        assert_eq!(done["state"], json!(JobState::Completed), "{done}");
+        (job, done["items"][0]["outputs"].clone())
+    }
+    fn wait(&self, job: &str) -> Value {
         loop {
             let j = self.call(json!({"do":"snapshot","job":job})).unwrap();
             if serde_json::from_value::<JobState>(j["state"].clone())
@@ -345,11 +351,15 @@ fn pictures_are_shown_only_from_allowed_places() {
         "../other/a b.png"
     );
     assert_eq!(files()[1], "ready");
-    let p = a.ask("print", json!({"session":s})).unwrap();
-    assert_eq!(p["extras"].as_array().unwrap().len(), 2);
-    let steps = json!([{"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0,"files":[1,2]}]);
-    let done = a.finish(&p, steps);
-    assert_eq!(done["state"], json!(JobState::Completed), "{done}");
+    let (_, out) = a.stage(
+        &s,
+        json!([{"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0}]),
+    );
+    let said = out[0]["facts"]["warnings"].to_string();
+    assert!(
+        said.contains("none.png") && !said.contains("a b.png") && !said.contains("a%20b.png"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -405,11 +415,11 @@ fn drawings_use_only_allowed_files_and_a_wrong_one_is_never_written() {
     assert!(!a.ask("templates", json!({})).unwrap().as_array().unwrap().is_empty());
 
     // The same file goes along when the document is printed.
-    let p = a.ask("print", json!({"session":s})).unwrap();
-    let steps = json!([{"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0,"files":[1]}]);
-    let done = a.finish(&p, steps);
-    assert_eq!(done["state"], json!(JobState::Completed), "{done}");
-    assert!(!done.to_string().contains("md-drawing"), "{done}");
+    let (_, out) = a.stage(
+        &s,
+        json!([{"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0}]),
+    );
+    assert!(!out.to_string().contains("md-drawing"), "{out}");
 }
 #[test]
 fn a_linked_document_opens_only_from_an_allowed_place() {
@@ -499,4 +509,80 @@ fn a_folder_lists_its_documents_and_nothing_else() {
         .collect();
     assert_eq!(names, ["a.md", "b.md", "in/a.markdown"]);
     assert!(a.ask("open", json!({"handle":l[0]["handle"]})).is_ok());
+}
+#[test]
+fn what_was_shown_is_saved_and_nothing_that_is_out_of_date() {
+    let a = app();
+    fs::create_dir(a.path("doc")).unwrap();
+    let picture = |c: u8| {
+        let mut b = std::io::Cursor::new(vec![]);
+        image::RgbImage::from_pixel(20, 10, image::Rgb([c, 9, 9]))
+            .write_to(&mut b, image::ImageFormat::Png)
+            .unwrap();
+        b.into_inner()
+    };
+    fs::write(a.path("doc/mark.png"), picture(200)).unwrap();
+    let s = id(&a.open("doc/a.md", b"# Title\n\n![m](mark.png)\n").unwrap());
+    a.pick(&a.path("doc"));
+    a.ask("allowFolder", json!({"session":s})).unwrap();
+    let pdf = json!([{"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0}]);
+    let stage = |steps: &Value| a.stage(&s, steps.clone());
+    let save = |job: &str, to: &str| {
+        let ask = json!({"session":s,"job":job,"grant":a.grant(to),"conflict":"number"});
+        a.ask("saveStage", ask).unwrap()
+    };
+    // The file that is opened to be looked at has the bytes that are saved.
+    let (job, out) = stage(&pdf);
+    let shown = a.call(json!({"do":"useOutput","handle":out[0]["handle"]})).unwrap();
+    assert_eq!(out[0]["name"], "a.pdf");
+    let r = save(&job, "one.pdf");
+    assert_eq!(
+        (&r["stale"], &r["files"][0]["error"]),
+        (&json!(false), &Value::Null),
+        "{r}"
+    );
+    let bytes = fs::read(a.path("one.pdf")).unwrap();
+    assert!(bytes.starts_with(b"%PDF") && shown["bytes"] == json!(bytes.len()));
+
+    // A letter more, and the old pages can't be saved any more. Taken back, they can.
+    let (job, _) = stage(&pdf);
+    a.write(&s, [0, 0], "x", false);
+    assert_eq!(save(&job, "two.pdf")["stale"], true);
+    assert!(!a.path("two.pdf").exists());
+    a.steps(&s, json!([{"step":"undo"}])).unwrap();
+    assert_eq!(a.ask("isStaged", json!({"session":s,"job":job})).unwrap(), true);
+    // The same for a picture that somebody else changed, or that is gone.
+    fs::write(a.path("doc/mark.png"), picture(20)).unwrap();
+    assert_eq!(save(&job, "two.pdf")["stale"], true);
+    let (job, _) = stage(&pdf);
+    fs::remove_file(a.path("doc/mark.png")).unwrap();
+    assert_eq!(save(&job, "two.pdf")["stale"], true);
+    assert!(!a.path("two.pdf").exists());
+    fs::write(a.path("doc/mark.png"), picture(20)).unwrap();
+
+    // Other formats take the same way, and the names of files stay.
+    for (format, ending) in [("docx", "docx"), ("html", "html"), ("markdown", "zip")] {
+        let steps = json!([{"op":"publish-markdown","format":format,"width":595.0,"height":842.0,"margin":56.0}]);
+        let (job, out) = stage(&steps);
+        assert_eq!(out[0]["name"], format!("a.{ending}"));
+        assert!(!out[0]["facts"]["warnings"].as_array().unwrap().is_empty());
+        let to = format!("all.{ending}");
+        assert_eq!(save(&job, &to)["stale"], false);
+        let b = fs::read(a.path(&to)).unwrap();
+        if format == "markdown" {
+            assert!(b.windows(15).any(|w| w == b"assets/mark.png"));
+        }
+    }
+    assert_eq!(fs::read(a.path("doc/a.md")).unwrap(), b"# Title\n\n![m](mark.png)\n");
+    let known = a.ask("publishing", json!({})).unwrap();
+    assert_eq!(known["templates"].as_array().unwrap().len(), 5);
+    assert!(known["formats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f["losses"] != json!([])));
+    // Only the formats of a document can begin a stage.
+    assert!(a
+        .ask("stage", json!({"session":s,"steps":[{"op":"pdf-to-text"}]}))
+        .is_err());
 }

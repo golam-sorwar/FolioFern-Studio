@@ -83,7 +83,7 @@ pub struct Broker {
     pub(crate) recovery: Recovery,
     _lock: fs::File,
     state: Mutex<State>,
-    queue: Queue,
+    pub(crate) queue: Queue,
     transfers: Transfers,
     /// Notes about transfers and batches, for the start after a crash.
     copies: Notes,
@@ -93,6 +93,8 @@ pub struct Broker {
     viewer: Viewer,
     pub(crate) thumbs: Viewer,
     pub(crate) papers: Papers,
+    /// Results of Markdown documents that wait to be saved.
+    pub(crate) stages: crate::publish::Stages,
     /// Holds the Markdown documents, so that typing never waits for anything else.
     pub(crate) writer: Viewer,
     /// Goes through whole documents, so that pictures never wait for it.
@@ -227,6 +229,7 @@ impl Broker {
             viewer: viewer(&scratch),
             thumbs: viewer(&scratch),
             papers: Papers::default(),
+            stages: Default::default(),
             writer: viewer(&scratch),
             checks: viewer(&scratch),
             checking: Mutex::default(),
@@ -268,7 +271,7 @@ impl Broker {
         });
         Ok(b)
     }
-    fn fonts(&self) -> PathBuf {
+    pub(crate) fn fonts(&self) -> PathBuf {
         self.places.config.join("fonts")
     }
     /// Workers read the installed fonts once, so new ones need new workers. Documents open again by themselves.
@@ -317,7 +320,7 @@ impl Broker {
         let _ = fs::remove_file(&staged);
         r
     }
-    fn added_fonts(&self) -> Vec<String> {
+    pub(crate) fn added_fonts(&self) -> Vec<String> {
         Self::files_in(&self.fonts())
     }
     fn files_in(folder: &Path) -> Vec<String> {
@@ -860,7 +863,7 @@ impl Broker {
         }
         Ok(most)
     }
-    fn start(&self, r: JobRequest) -> Result<String> {
+    pub(crate) fn start(&self, r: JobRequest) -> Result<String> {
         if r.schema != 1 {
             return Err(FfError::invalid("unsupported request version"));
         }
@@ -1065,7 +1068,7 @@ impl Broker {
         }
         Ok(out)
     }
-    fn save_draft(&self, h: &str, g: &Allowed, c: Conflict) -> Result<OutputFile> {
+    pub(crate) fn save_draft(&self, h: &str, g: &Allowed, c: Conflict) -> Result<OutputFile> {
         let o = self.queue.output(h).ok_or_else(|| missing("result"))?;
         if !o.path.is_file() {
             return Err(missing("result"));
@@ -2060,6 +2063,7 @@ impl Broker {
                     .output(&handle)
                     .filter(|o| o.path.is_file())
                     .ok_or_else(|| missing("result"))?;
+                self.stage_seen(&handle, &o.path);
                 if keep == Some(true) && !o.saved {
                     // Saving or forgetting the job removes its draft while a tab may still show it.
                     let own = self.scratch.join(id());

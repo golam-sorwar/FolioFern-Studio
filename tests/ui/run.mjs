@@ -2633,6 +2633,107 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await live.getByRole('heading', { name: 'Second' }).waitFor();
     await page.getByRole('tab', { name: 'second.md' }).waitFor();
     assert.equal(await view().locator('.source.focusing').count(), 1, 'the look holds for every document');
+
+    // The pages, their settings, and the document in other formats.
+    const report = join(home, 'notes', 'report.md'),
+      pages = () => view().getByText(/^(One page|\d+ pages)$/);
+    writeFileSync(
+      report,
+      '---\ntitle: Harvest\nauthor: Ada\n---\n# Fields\n\nWords.\n\n![Hills](pictures/hills.jpg)\n\n```mermaid\nflowchart LR\n A[Seed] --> B[Corn]\n```\n\n## Barns\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n',
+    );
+    const before2 = digest(report);
+    await studio();
+    await answer(report);
+    await view().getByRole('button', { name: 'Open…' }).click();
+    await live.getByRole('heading', { name: 'Fields' }).waitFor();
+    if (await allow.isVisible()) {
+      await answer(join(home, 'notes'));
+      await allow.click();
+    }
+    await live.getByRole('img', { name: 'Hills' }).waitFor();
+    await view().getByRole('radio', { name: 'Print preview', exact: true }).click();
+    const pdf = view().getByRole('button', { name: 'Save as PDF…' });
+    await until(() => pdf.isEnabled(), 'the pages are laid out', 600);
+    await view().getByLabel('Template').selectOption({ label: 'Report' });
+    await view()
+      .getByText(/^3 pages$/)
+      .waitFor({ timeout: 60000 });
+    await view().getByRole('button', { name: 'Page settings' }).click();
+    const panel = view().getByRole('complementary', { name: 'Page settings' });
+    assert.equal(await panel.getByLabel('Header', { exact: true }).inputValue(), '{title}||{section}');
+    await panel.getByLabel('Header', { exact: true }).fill('{title}|from the farm|');
+    writeFileSync(join(home, 'notes', 'own.css'), 'h1 { color: #aa0000; position: fixed }');
+    await answer(join(home, 'notes', 'own.css'));
+    await panel.getByRole('button', { name: 'Choose a .css file…' }).click();
+    await view()
+      .getByText(/Parts of the style file were not used/)
+      .waitFor({ timeout: 60000 });
+    await panel.getByRole('button', { name: 'Save these settings…' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Farm');
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await told('Settings saved');
+    await until(() => pdf.isEnabled(), 'laid out again', 600);
+    await view().locator('.sheets canvas').first().waitFor();
+    await shot('md-pages');
+
+    // A taller picture takes its place behind the application's back: the old pages aren't saved, new ones are made.
+    const kept = join(home, 'harvest.pdf'),
+      picture = join(home, 'notes', 'pictures', 'hills.jpg');
+    writeFileSync(picture, readFileSync(join(fx, 'portrait.jpg')));
+    await answer(kept);
+    await Promise.all([told('Not saved'), pdf.click()]);
+    assert.ok(!existsSync(kept));
+    await until(() => pdf.isEnabled(), 'made again', 600);
+    await answer(kept);
+    await pdf.click();
+    await until(() => existsSync(kept), 'the present pages are saved');
+    const words = execFileSync('pdftotext', ['-layout', kept, '-']).toString();
+    for (const w of [/Harvest/, /Ada/, /from the farm/, /5 ?\/ ?5/, /Barns/, /Corn/]) assert.match(words, w);
+    assert.doesNotMatch(words, /-->/);
+
+    // The printer gets the same file through the dialog that every PDF uses.
+    await view().getByRole('button', { name: 'Print…' }).click();
+    const paper = page.getByRole('dialog', { name: /Print/ });
+    await paper.locator('canvas').first().waitFor({ timeout: 60000 });
+    await shot('md-printing');
+    await page.keyboard.press('Escape');
+    await paper.waitFor({ state: 'hidden' });
+
+    // Other formats say what they lose before anything is saved.
+    await view().getByRole('button', { name: 'Other formats…' }).click();
+    const other = page.getByRole('dialog', { name: 'Save in another format' }),
+      keep = other.getByRole('button', { name: 'Save…' });
+    for (const [label, name, loss, start] of [
+      ['Word document (.docx)', 'harvest.docx', /Lines and pages can end elsewhere/, 'PK'],
+      ['Web page in one file', 'harvest.html', /A web page has no pages/, '<!DOCTYPE html>'],
+      ['Markdown with its files', 'harvest.zip', /Only the source and its files leave/, 'PK'],
+      ['Drawings as SVG files', 'harvest.svg', /Only drawings leave/, '<svg'],
+    ]) {
+      if (!(await other.isVisible())) await view().getByRole('button', { name: 'Other formats…' }).click();
+      await other.getByLabel('Format').selectOption({ label });
+      await other.getByText(loss).waitFor();
+      await until(() => keep.isEnabled(), `${name} is made`, 600);
+      if (name.endsWith('docx')) await shot('md-formats');
+      await answer(join(home, name));
+      await keep.click();
+      await other.waitFor({ state: 'hidden' });
+      assert.ok(readFileSync(join(home, name)).toString('latin1').startsWith(start), name);
+    }
+    const web = readFileSync(join(home, 'harvest.html'), 'utf8');
+    assert.doesNotMatch(web, /<script|https?:\/\/(?!www\.w3\.org)/);
+    await view().getByRole('button', { name: 'Other formats…' }).click();
+    await other.getByLabel('Format').selectOption({ label: 'Pages as PNG pictures' });
+    await other.getByText('5 files for a folder').waitFor({ timeout: 60000 });
+    mkdirSync(join(home, 'sheets'));
+    await answer(join(home, 'sheets'));
+    await keep.click();
+    await told('5 files saved');
+    assert.equal(readdirSync(join(home, 'sheets')).filter((f) => f.endsWith('.png')).length, 5);
+    assert.equal(digest(report), before2, 'the document stays as it was');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(300);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('md-pages-small');
   },
 
   /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */

@@ -1,7 +1,11 @@
 //! A document as pages. The tree is written as harmless HTML and laid out by the engine that prints web
 //! pages and Office files, so lists, tables, pictures and notes behave the same everywhere.
 use super::{
-    cite, code, maths, parse, registry,
+    cite, code,
+    grid::{soft, Tables},
+    look, maths,
+    pages::{self, Facts, Lies, Sheet},
+    parse, registry,
     registry::{Drawing, Fence, Registry, Surface},
     safe::{self, Cleaner},
     source::Offsets,
@@ -18,7 +22,7 @@ use crate::{
     text::{esc, rtl},
 };
 use ff_core::{
-    FfError, MarkdownOptions, MdAlign, MdBlockKind as Block, MdFamily, MdInline, MdInlineKind as Kind, MdLinkForm,
+    FfError, MarkdownOptions, MdBlockKind as Block, MdDesign, MdFamily, MdInline, MdInlineKind as Kind, MdLinkForm,
     MdRange, Result, Warning,
 };
 use ff_pdf::geom::Matrix;
@@ -46,47 +50,59 @@ const ALERTS: [(&str, &str); 7] = [
     ("", "#0969da"),
 ];
 
-fn style(size: f64, room: f64) -> String {
-    format!(
-        "body{{font-family:Arial,sans-serif;font-size:{size}pt;line-height:1.42;color:#1f2328}}
-p,ul,ol,dl,pre,blockquote{{margin-top:0;margin-bottom:.75em}} li p{{margin-bottom:.35em}} li{{margin-bottom:.15em}}
-ul.tight p,ol.tight p{{margin:0}} li ul,li ol{{margin-top:.15em}} ul,ol{{padding-left:2em}} ul.tasks{{list-style-type:none;padding-left:1.2em}}
-h1,h2,h3,h4,h5,h6{{line-height:1.25;margin-top:1.1em;margin-bottom:.55em}}
-h1{{font-size:1.9em}} h2{{font-size:1.45em}} h3{{font-size:1.2em}} h4{{font-size:1.05em}} h5{{font-size:1em}} h6{{font-size:.92em;color:#59636e}}
-code{{font-family:'Courier New',monospace;font-size:.9em;background-color:#eff1f3}}
-pre{{font-family:'Courier New',monospace;font-size:.84em;line-height:1.35;background-color:#f6f8fa;border:.6pt solid #d0d7de;padding:7pt 9pt}}
-pre code{{background:none;font-size:1em}}
-blockquote{{margin-left:0;margin-right:0;border-left:2.6pt solid #d0d7de;padding-left:10pt;color:#59636e}}
-blockquote p,.alert p{{margin-bottom:.4em}}
-.alert{{border-left:2.6pt solid #0969da;padding:2pt 0 2pt 10pt;margin-bottom:.75em}} .alert .name{{font-weight:bold;margin-bottom:.25em}}
-table{{border-collapse:collapse;margin-bottom:.9em}} th,td{{border:.6pt solid #d0d7de;padding:3pt 7pt;vertical-align:top}}
-th{{background-color:#f6f8fa}} table p{{margin:0}} thead tr{{break-inside:avoid}}
-dt{{font-weight:bold}} dd{{margin-left:1.8em;margin-bottom:.4em}} dd p{{margin-bottom:.3em}}
-hr{{border-top:1.2pt solid #d0d7de;margin-top:1.2em;margin-bottom:1.2em}} mark{{background-color:#fff3a3}}
-a[href]{{color:#0969da;text-decoration:none}}
-figure{{margin:0;margin-bottom:.9em;text-align:center;break-inside:avoid}} figcaption,.caption{{font-size:.9em;color:#59636e;margin-top:.3em}} .caption{{text-align:center}}
-.caption{{margin-bottom:.4em;break-after:avoid}}
-.drawing{{text-align:center;margin-bottom:.8em}} .numbered{{-tabs:{mid:.2}pt|center,{room:.2}pt|right;margin-bottom:.8em}}
-.kept{{font-size:.85em;color:#9a6700;margin-bottom:.2em;break-after:avoid}} .no{{color:#8c959f}}
-.toc p{{margin-bottom:.2em;-tabs:{room:.2}pt|right|.}} .toc a[href]{{color:#1f2328}} .toc{{margin-bottom:1em}} .refs p{{margin-bottom:.4em}}\n",
+/// What only paper needs: where text may be divided, and stops for numbers of pages.
+pub(super) fn paper_style(d: &MdDesign, room: f64) -> String {
+    let mut s = format!(
+        "pre{{-flows:#8c959f}} .l{{margin:0;-hook:#8c959f}} table{{-flows:#8c959f}} thead tr{{break-inside:avoid}}
+figure{{break-inside:avoid}} .caption,.part,.kept{{break-after:avoid}}
+.numbered{{-tabs:{mid:.2}pt|center,{room:.2}pt|right;margin-bottom:.8em}}
+.toc p{{margin-bottom:.2em;-tabs:{room:.2}pt|right|.}}\n",
         mid = room / 2.0,
-    )
+    );
+    for l in 1..=d.new_page.min(6) {
+        let _ = writeln!(s, "h{l}{{break-before:page}}");
+    }
+    s
 }
 
-struct Writer<'a> {
-    doc: &'a Document,
-    options: &'a MarkdownOptions,
-    ink: &'a mut Ink,
+/// What a document is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Target {
+    Pages,
+    /// Pages that a word processor makes from their parts.
+    Word,
+    Web,
+}
+pub(super) struct Writer<'a> {
+    pub doc: &'a Document,
+    pub options: &'a MarkdownOptions,
+    pub target: Target,
+    pub ink: &'a mut Ink,
     beside: &'a mut Beside,
     registry: &'a Registry,
     lines: Offsets<'a>,
+    pub paper: Sheet,
+    /// How the present page lies, and how the document wants it apart from single tables.
+    lies: Lies,
+    usual: Lies,
+    /// The level of the heading whose part lies on its own way.
+    until: Option<u8>,
     /// Width and height of the text on a page.
-    room: [f64; 2],
-    out: String,
+    pub room: [f64; 2],
+    /// Room that lists and quotes around the present block take.
+    pub inset: f64,
+    pub css: String,
+    pub facts: Facts,
+    pub tables: Tables,
+    /// Finished sheets: their text, how they lie, and whether they are the cover.
+    pub sheets: Vec<(String, Lies, bool)>,
+    pub failed: Option<FfError>,
+    pub in_cell: bool,
+    pub out: String,
     cleaner: Cleaner,
-    drawings: Vec<Drawing>,
+    pub drawings: Vec<Drawing>,
     /// Text of the notes, in the order they are used.
-    notes: Vec<String>,
+    pub notes: Vec<String>,
     /// Blocks that define notes, by their label.
     defined: HashMap<String, usize>,
     /// Words for `@fig:name` and the like.
@@ -100,6 +116,65 @@ struct Writer<'a> {
     listed: bool,
 }
 
+/// A document with everything that is needed to write it.
+pub(super) struct Job<'a> {
+    pub doc: &'a Document,
+    pub paper: [f64; 3],
+    pub options: &'a MarkdownOptions,
+    pub registry: &'a Registry,
+}
+impl<'a> Job<'a> {
+    pub fn writer(&self, target: Target, ink: &'a mut Ink, beside: &'a mut Beside) -> Result<Writer<'a>> {
+        let paper = Sheet::new(self.paper, self.options)?;
+        let files = beside
+            .files
+            .iter()
+            .filter(|f| f.0.to_ascii_lowercase().ends_with(".css"));
+        let (mut own, mut ignored) = (String::new(), vec![]);
+        for (name, b) in files {
+            let s = look::style_file(&String::from_utf8_lossy(b));
+            own += &s.css;
+            ignored.extend(s.ignored.into_iter().map(|i| format!("{name}, {i}")));
+        }
+        let mut wr = Writer {
+            doc: self.doc,
+            options: self.options,
+            target,
+            ink,
+            registry: self.registry,
+            lines: Offsets::new(self.doc.text()),
+            paper,
+            lies: None,
+            usual: None,
+            until: None,
+            room: paper.room(None),
+            inset: 0.0,
+            css: look::shared(self.options) + &own,
+            facts: Facts::of(self.doc),
+            tables: Tables::new(),
+            sheets: vec![],
+            failed: None,
+            in_cell: false,
+            out: String::new(),
+            cleaner: Cleaner::default(),
+            drawings: vec![],
+            notes: vec![],
+            defined: HashMap::new(),
+            targets: HashMap::new(),
+            anchors: self.doc.headings().into_iter().map(|h| h.2.to_owned()).collect(),
+            said: BTreeMap::new(),
+            in_note: false,
+            sources: cite::Library::read(&beside.files),
+            listed: false,
+            beside,
+        };
+        if !ignored.is_empty() {
+            wr.said.insert("md-style-ignored", ignored);
+        }
+        Ok(wr)
+    }
+}
+
 /// Lays a document out. Files a person chose come from `beside`; nothing else is opened.
 pub fn to_pdf(
     doc: &Document,
@@ -108,93 +183,163 @@ pub fn to_pdf(
     beside: &mut Beside,
     registry: &Registry,
 ) -> Result<(Vec<u8>, Vec<Warning>)> {
-    let [w, h, m] = paper;
-    if !(w - 2.0 * m >= 72.0 && h - 2.0 * m >= 72.0) {
-        return Err(FfError::invalid("the margins leave no room for text"));
-    }
+    let job = Job {
+        doc,
+        paper,
+        options,
+        registry,
+    };
     let mut ink = Ink::new();
     let size = (options.size as f64).clamp(6.0, 32.0);
-    let room = [w - 2.0 * m, h - 2.0 * m];
-    let mut wr = Writer {
-        doc,
-        options,
-        ink: &mut ink,
-        registry,
-        lines: Offsets::new(doc.text()),
-        room,
-        out: String::new(),
-        cleaner: Cleaner::default(),
-        drawings: vec![],
-        notes: vec![],
-        defined: HashMap::new(),
-        targets: HashMap::new(),
-        anchors: doc.headings().into_iter().map(|h| h.2.to_owned()).collect(),
-        said: BTreeMap::new(),
-        in_note: false,
-        sources: cite::Library::read(&beside.files),
-        listed: false,
-        beside,
-    };
+    let mut wr = job.writer(Target::Pages, &mut ink, beside)?;
+    let (paper, facts) = (wr.paper, wr.facts.clone());
+    let shared = std::mem::take(&mut wr.css);
+    let css_for = |lies| shared.clone() + &paper_style(&options.design, paper.room(lies)[0]);
+    wr.css = css_for(None);
     wr.whole();
-    let (body, notes, drawings) = (wr.out, wr.notes, wr.drawings);
-    let (said, removed) = (wr.said, wr.cleaner.removed);
-    if body.trim().is_empty() {
+    wr.leaf(None);
+    if let Some(e) = wr.failed {
+        return Err(e);
+    }
+    let (sheets, notes) = (std::mem::take(&mut wr.sheets), std::mem::take(&mut wr.notes));
+    let (all, warnings) = (std::mem::take(&mut wr.drawings), wr.warnings());
+    if sheets.iter().all(|s| s.2) {
         return Err(FfError::invalid("the document is empty"));
     }
-    let css = style(size, room[0]);
-    let page = format!("<style>{css}</style><body>{body}</body>");
-    let mut story = html::read(&page, Some(paper), &mut ink)?;
-    for n in &notes {
-        // Notes have no style sheet of their own.
-        let n = format!(
-            "<div style=\"font-family:Arial;font-size:{:.2}pt\">{n}</div>",
-            size * 0.82
-        );
-        story.notes.push(html::blocks(&n, room[0], room[1], &mut ink)?);
-    }
-    draw(&mut story, drawings);
-    let pages = Press::story(&mut ink, &story)?;
-    let (mut d, mut warnings) = ink.finish(pages)?;
-    title(doc, &mut d)?;
-    for (code, list) in said {
-        let more = list.len().saturating_sub(MESSAGES);
-        let mut detail = list[..list.len() - more].join("; ");
-        if more > 0 {
-            let _ = write!(detail, "; {more} more");
-        }
-        warnings.push(Warning::new(code, detail));
-    }
-    let left: Vec<String> = beside.missing.iter().take(MESSAGES).cloned().collect();
-    if !left.is_empty() {
-        warnings.push(Warning::new("files-not-chosen", left.join(", ")));
-    }
-    if removed {
-        warnings.push(Warning::new(
-            "active-content-removed",
-            "scripts and linked files were not loaded",
-        ));
-    }
-    Ok((d.save()?, warnings))
-}
-/// Title and author come from the front matter or the first heading. Nothing else is added.
-fn title(doc: &Document, d: &mut ff_pdf::Doc) -> Result<()> {
-    let get = |k: &str| {
-        let m = doc.tree().meta.iter().find(|m| m.key.eq_ignore_ascii_case(k))?;
-        (!m.values.is_empty()).then(|| m.values.join(", "))
+    let mut story = Story {
+        collapse: true,
+        ..Default::default()
     };
-    let title = get("title").or_else(|| doc.headings().into_iter().find(|h| h.1 == 1).map(|h| h.3));
-    let info = [("Title", title), ("Author", get("author").or_else(|| get("authors")))];
-    for (k, v) in info {
-        if let Some(v) = v.filter(|v| !v.trim().is_empty()) {
-            let v: String = v.chars().take(500).collect();
-            d.info_mut()?.set(k, lopdf::text_string(&v));
+    let cover = sheets[0].2;
+    for (body, lies, front) in sheets {
+        let css = css_for(lies);
+        let page = format!("<body>{body}</body>");
+        let mut s = html::section(&page, &css, paper.section(lies), &mut ink)?;
+        if front {
+            s.valign = 0.35;
+        } else {
+            let strip = |t: &str, ink: &mut Ink| pages::strip(t, &facts, &css, options, &paper.section(lies), ink);
+            s.headers[0] = strip(&options.design.header, &mut ink)?;
+            s.footers[0] = strip(&options.design.footer, &mut ink)?;
+            s.first = options.design.plain_first && !cover && story.sections.is_empty();
         }
+        story.sections.push(s);
+    }
+    let small = css_for(None) + &format!("body{{font-size:{:.2}pt}} p{{margin-bottom:.3em}}", size * 0.82);
+    for n in &notes {
+        let n = format!("<body>{n}</body>");
+        story
+            .notes
+            .push(html::section(&n, &small, paper.section(None), &mut ink)?.blocks);
+    }
+    draw(&mut story, all);
+    let pages = Press::story(&mut ink, &story)?;
+    let spills = pages::spills(&pages, paper.margin);
+    let (mut d, mut told) = ink.finish(pages)?;
+    describe(&facts, &mut d)?;
+    told.extend(warnings);
+    if !spills.is_empty() {
+        let list = spills
+            .iter()
+            .take(MESSAGES)
+            .map(|(p, what)| format!("page {p}: {what}"));
+        let more = spills.len().saturating_sub(MESSAGES);
+        let more = if more > 0 {
+            format!("; {more} more")
+        } else {
+            String::new()
+        };
+        let detail = list.collect::<Vec<_>>().join("; ") + &more;
+        told.push(Warning::new("md-overflow", detail));
+    }
+    Ok((d.save()?, told))
+}
+/// Title, author and language come from the front matter or the first heading. Nothing else is added.
+fn describe(f: &Facts, d: &mut ff_pdf::Doc) -> Result<()> {
+    for (k, v) in [("Title", &f.title), ("Author", &f.author)] {
+        if !v.trim().is_empty() {
+            d.info_mut()?.set(k, lopdf::text_string(v));
+        }
+    }
+    if !f.language.is_empty() {
+        let language = lopdf::Object::string_literal(f.language.as_str());
+        d.catalog_mut()?.set("Lang", language);
     }
     Ok(())
 }
 
 impl Writer<'_> {
-    fn whole(&mut self) {
+    /// What was said while the document was written.
+    pub fn warnings(&mut self) -> Vec<Warning> {
+        let mut out = vec![];
+        for (code, list) in std::mem::take(&mut self.said) {
+            let more = list.len().saturating_sub(MESSAGES);
+            let mut detail = list[..list.len() - more].join("; ");
+            if more > 0 {
+                let _ = write!(detail, "; {more} more");
+            }
+            out.push(Warning::new(code, detail));
+        }
+        let left: Vec<String> = self.beside.missing.iter().take(MESSAGES).cloned().collect();
+        if !left.is_empty() {
+            out.push(Warning::new("files-not-chosen", left.join(", ")));
+        }
+        if self.cleaner.removed {
+            out.push(Warning::new(
+                "active-content-removed",
+                "scripts and linked files were not loaded",
+            ));
+        }
+        out
+    }
+    /// Whether the present place is outside of every list, quote and written HTML, so a page may end here.
+    pub fn free(&self) -> bool {
+        self.target != Target::Web && self.inset == 0.0 && self.cleaner.depth() == 0 && !self.in_note
+    }
+    /// Ends the present sheet and lets the next one lie as given.
+    pub fn leaf(&mut self, next: Lies) {
+        if !self.out.trim().is_empty() {
+            self.sheets.push((std::mem::take(&mut self.out), self.lies, false));
+        }
+        self.lies = next;
+        self.room = self.paper.room(next);
+    }
+    fn lie(&mut self, next: Lies) {
+        if self.paper.size(next) != self.paper.size(self.lies) && self.paper.takes(next) {
+            self.leaf(next);
+        }
+    }
+    /// Wishes of the document for how its pages lie: `<!-- landscape -->`, or a heading with `{.landscape}`
+    /// for everything below it.
+    fn orient(&mut self, i: usize) {
+        let doc = self.doc;
+        let b = &doc.tree().blocks[i];
+        let named = |t: &str| match t {
+            "landscape" => Some(true),
+            "portrait" => Some(false),
+            _ => None,
+        };
+        match &b.kind {
+            Block::Comment => {
+                let t = doc.text()[b.range.at()].trim();
+                let t = t.trim_start_matches("<!--").trim_end_matches("-->").trim();
+                if let Some(l) = named(&t.to_ascii_lowercase()) {
+                    (self.usual, self.until) = (Some(l), None);
+                }
+            }
+            Block::Heading { level, .. } => {
+                if self.until.is_some_and(|u| *level <= u) {
+                    (self.usual, self.until) = (None, None);
+                }
+                if let Some(l) = b.attributes.classes.iter().find_map(|c| named(c)) {
+                    (self.usual, self.until) = (Some(l), Some(*level));
+                }
+            }
+            _ => return,
+        }
+        self.lie(self.usual);
+    }
+    pub fn whole(&mut self) {
         let t = self.doc.tree();
         for (i, b) in t.blocks.iter().enumerate() {
             if let Block::Footnote { label, .. } = &b.kind {
@@ -224,23 +369,57 @@ impl Writer<'_> {
         if self.doc.source().guessed() {
             self.said.entry("md-encoding-guessed").or_default();
         }
+        if self.options.design.cover {
+            if self.facts.title.trim().is_empty() {
+                self.said.insert(
+                    "md-no-title",
+                    vec!["title in the front matter, or a first heading".into()],
+                );
+            } else if self.target != Target::Web {
+                self.sheets.push((self.facts.cover(), None, true));
+            } else {
+                self.out += &self.facts.cover();
+            }
+        }
         if self.options.contents && !t.blocks.iter().any(|b| b.kind == Block::Contents) {
             self.contents();
+            if self.options.design.cover && self.target != Target::Web {
+                self.out += "<div style=\"break-after:page\"></div>";
+            }
         }
         self.cited();
         self.blocks(None);
         self.out += &self.cleaner.close(0);
         self.references();
     }
-    fn say(&mut self, code: &'static str, at: MdRange, words: &str) {
+    pub fn say(&mut self, code: &'static str, at: MdRange, words: &str) {
         let line = self.lines.position(at.start as usize).0;
         self.said.entry(code).or_default().push(format!("line {line}: {words}"));
     }
     fn blocks(&mut self, parent: Option<usize>) {
         let floor = self.cleaner.depth();
         let doc = self.doc;
-        for i in doc.tree().children(parent) {
-            self.block(i, floor);
+        let list: Vec<usize> = doc.tree().children(parent).collect();
+        let outer = parent.is_none() && self.target != Target::Web;
+        let mut k = 0;
+        while k < list.len() {
+            if outer && self.free() {
+                self.orient(list[k]);
+                // A table that needs the long side of the paper takes its heading and caption along.
+                let table = self.led(&list[k..]).filter(|t| self.table_fit(*t));
+                if let Some(t) = table {
+                    let caption = |i: &usize| matches!(doc.tree().blocks[*i].kind, Block::Caption { .. });
+                    let mut end = list.iter().position(|i| *i == t).unwrap_or(k) + 1;
+                    end += list.get(end).is_some_and(caption) as usize;
+                    self.lie(Some(true));
+                    list[k..end].iter().for_each(|i| self.block(*i, floor));
+                    self.lie(self.usual);
+                    k = end;
+                    continue;
+                }
+            }
+            self.block(list[k], floor);
+            k += 1;
         }
         self.out += &self.cleaner.close(floor);
     }
@@ -274,7 +453,7 @@ impl Writer<'_> {
             }
             Block::Quote => {
                 self.out += "<blockquote>";
-                self.blocks(Some(i));
+                self.inside(12.6, |me| me.blocks(Some(i)));
                 self.out += "</blockquote>";
             }
             Block::Alert { name, title, .. } => {
@@ -292,7 +471,7 @@ impl Writer<'_> {
                     dir(&title),
                     esc(&title)
                 );
-                self.blocks(Some(i));
+                self.inside(12.6, |me| me.blocks(Some(i)));
                 self.out += "</div>";
             }
             Block::List {
@@ -322,9 +501,8 @@ impl Writer<'_> {
                     String::new()
                 };
                 let _ = write!(self.out, "<{tag} class=\"{class}\"{start}{d}>");
-                for k in items {
-                    self.block(k, floor);
-                }
+                let deep = self.options.size as f64 * if tasks { 1.2 } else { 2.0 };
+                self.inside(deep, |me| items.into_iter().for_each(|k| me.block(k, floor)));
                 let _ = write!(self.out, "</{tag}>");
             }
             Block::Item { task, .. } => {
@@ -336,11 +514,8 @@ impl Writer<'_> {
                         // The box stands in the line of its words.
                         let floor = self.cleaner.depth();
                         let n = &doc.tree().blocks[i + 1];
-                        let _ = write!(
-                            self.out,
-                            "<p{}><span style=\"font-family:'Courier New'\">{s}</span>",
-                            dir(&parse::words(&n.inlines))
-                        );
+                        let _ = write!(self.out, "<p{}>", dir(&parse::words(&n.inlines)));
+                        self.out += &box_for(self.target, s);
                         self.line(&n.inlines);
                         self.out += "</p>";
                         for k in doc.tree().children(Some(i)).skip(1) {
@@ -350,7 +525,7 @@ impl Writer<'_> {
                         self.out += "</li>";
                         return;
                     }
-                    self.out += s;
+                    self.out += &box_for(self.target, s);
                 }
                 self.blocks(Some(i));
                 self.out += "</li>";
@@ -376,8 +551,14 @@ impl Writer<'_> {
                     .unwrap_or_default();
                 match self.formula(tex, true, b.content) {
                     Some(d) => match number {
-                        Some(n) => {
+                        Some(n) if self.target != Target::Web => {
                             let _ = write!(self.out, "<p class=\"numbered\"{id}><x-tab>{d}<x-tab>({n})</p>");
+                        }
+                        Some(n) => {
+                            let _ = write!(
+                                self.out,
+                                "<p class=\"drawing\"{id}>{d} <span class=\"no\">({n})</span></p>"
+                            );
                         }
                         None => {
                             let _ = write!(self.out, "<p class=\"drawing\"{id}>{d}</p>");
@@ -388,24 +569,7 @@ impl Writer<'_> {
                     }
                 }
             }
-            Block::Table { columns } => {
-                let head = |i: &usize| matches!(doc.tree().blocks[*i].kind, Block::Row { header: true });
-                self.out += "<table>";
-                let rows: Vec<usize> = doc.tree().children(Some(i)).collect();
-                for r in rows.iter().filter(|r| head(r)) {
-                    // A heading without words is only there because the syntax wants one.
-                    let cells = doc.tree().children(Some(*r));
-                    if cells.into_iter().any(|c| !doc.tree().blocks[c].inlines.is_empty()) {
-                        self.out += "<thead>";
-                        self.row(*r, columns, "th");
-                        self.out += "</thead>";
-                    }
-                }
-                for r in rows.iter().filter(|r| !head(r)) {
-                    self.row(*r, columns, "td");
-                }
-                self.out += "</table>";
-            }
+            Block::Table { .. } => self.table(i),
             Block::Rule => self.out += "<hr>",
             Block::Html => {
                 let text: String = b.inlines.iter().map(|n| n.text.as_str()).collect();
@@ -423,7 +587,7 @@ impl Writer<'_> {
                     if own {
                         self.line(&doc.tree().blocks[k].inlines);
                     } else {
-                        self.blocks(Some(k));
+                        self.inside(self.options.size as f64 * 1.8, |me| me.blocks(Some(k)));
                     }
                     let _ = write!(self.out, "</{tag}>");
                 }
@@ -488,43 +652,33 @@ impl Writer<'_> {
             | Block::Description => {}
         }
     }
-    fn row(&mut self, r: usize, columns: &[MdAlign], tag: &str) {
-        let tree = self.doc.tree();
-        self.out += "<tr>";
-        for c in tree.children(Some(r)) {
-            let b = &tree.blocks[c];
-            let Block::Cell { column } = b.kind else { continue };
-            let words = parse::words(&b.inlines);
-            let align = match columns.get(column as usize) {
-                Some(MdAlign::Left) => " style=\"text-align:left\"",
-                Some(MdAlign::Centre) => " style=\"text-align:center\"",
-                Some(MdAlign::Right) => " style=\"text-align:right\"",
-                _ if tag == "th" => " style=\"text-align:start\"",
-                _ => "",
-            };
-            let dir = if rtl(&words) { " dir=\"rtl\"" } else { "" };
-            let _ = write!(self.out, "<{tag}{dir}{align}>");
-            self.line(&b.inlines);
-            let _ = write!(self.out, "</{tag}>");
-        }
-        self.out += "</tr>";
+    /// Writes what stands further in than its surroundings.
+    fn inside(&mut self, by: f64, f: impl FnOnce(&mut Self)) {
+        self.inset += by;
+        f(self);
+        self.inset -= by;
     }
     fn contents(&mut self) {
         let all = self.doc.headings();
         // The only heading of the first level is the title.
         let single = all.iter().filter(|h| h.1 == 1).count() == 1;
         let least = if single { 2 } else { 1 };
+        let depth = self.options.design.depth.clamp(1, 6);
         let list: Vec<_> = all
             .iter()
-            .filter(|h| h.1 >= least && h.1 < least + 3)
+            .filter(|h| h.1 >= least && h.1 < least + depth)
             .take(5000)
             .collect();
         self.out += "<div class=\"toc\">";
         for (_, level, anchor, words) in list {
             let a = esc(anchor);
+            let number = match self.target {
+                Target::Pages | Target::Word => format!("<x-tab><x-ref to=\"{a}\" was=\"\">"),
+                Target::Web => String::new(),
+            };
             let _ = write!(
                 self.out,
-                "<p{} style=\"padding-left:{}pt\"><a href=\"#{a}\">{}</a><x-tab><x-ref to=\"{a}\" was=\"\"></p>",
+                "<p{} style=\"padding-left:{}pt\"><a href=\"#{a}\">{}</a>{number}</p>",
                 if rtl(words) { " dir=\"rtl\"" } else { "" },
                 (level - least) as usize * 14,
                 esc(words)
@@ -536,29 +690,48 @@ impl Writer<'_> {
         let code = code.strip_suffix('\n').unwrap_or(code);
         let lines: Vec<String> = code.split('\n').map(untabbed).collect();
         let wide = lines.len().to_string().len();
-        self.out += "<pre>";
+        let web = self.target == Target::Web;
+        self.out += if web { "<pre><code>" } else { "<pre>" };
         for (i, l) in code::paint(language, &lines).iter().enumerate() {
-            if i > 0 {
-                self.out.push('\n');
+            if web {
+                self.out += if i > 0 { "\n" } else { "" };
+            } else {
+                // Lines that are too long go on two letters further in than they began. A letter of the font for
+                // code takes six tenths of its size.
+                let blank = lines[i].len() - lines[i].trim_start_matches(' ').len();
+                let deep = blank.min(40) + 2 + if numbered { wide + 2 } else { 0 };
+                let deep = deep as f64 * 0.6;
+                let _ = write!(
+                    self.out,
+                    "<p class=\"l\" style=\"padding-left:{deep:.1}em;text-indent:-{deep:.1}em\">"
+                );
+                if lines[i].is_empty() && !numbered && self.target == Target::Pages {
+                    // An empty line has its height too.
+                    self.out.push('\u{200B}');
+                }
             }
             if numbered {
                 let _ = write!(self.out, "<span class=\"no\">{:>wide$}  </span>", i + 1);
             }
             for (hue, words) in l {
-                let colour = match hue {
-                    code::Hue::Plain => {
-                        self.out += &esc(words);
-                        continue;
+                let theme = self.options.design.code;
+                match look::hue(theme, *hue) {
+                    None => self.out += &esc(words),
+                    Some(c) => {
+                        let bold = if look::heavy(theme, *hue) {
+                            ";font-weight:bold"
+                        } else {
+                            ""
+                        };
+                        let _ = write!(self.out, "<span style=\"color:{c}{bold}\">{}</span>", esc(words));
                     }
-                    code::Hue::Comment => "#59636e",
-                    code::Hue::Word => "#8b2f8f",
-                    code::Hue::Text => "#0a5c2f",
-                    code::Hue::Number => "#0550ae",
-                };
-                let _ = write!(self.out, "<span style=\"color:{colour}\">{}</span>", esc(words));
+                }
+            }
+            if !web {
+                self.out += "</p>";
             }
         }
-        self.out += "</pre>";
+        self.out += if web { "</code></pre>" } else { "</pre>" };
     }
     /// A drawing, or its source with a label that says so.
     fn fence(&mut self, i: usize, family: MdFamily, language: &str, info: &str) {
@@ -619,6 +792,11 @@ impl Writer<'_> {
         let b = &self.doc.tree().blocks[i];
         let wish = |k: &str| b.attributes.get(k).unwrap_or("");
         let [w, h] = self.room;
+        // A screen has no edge below, and a reader can make a drawing larger there.
+        let (w, h, way) = match self.target {
+            Target::Pages | Target::Word => (w - self.inset, h, wish("fit")),
+            Target::Web => (1e6, 1e6, ""),
+        };
         let table = if wish("data") == "table" {
             d.table.clone()
         } else {
@@ -632,7 +810,7 @@ impl Writer<'_> {
         let fit = |dw: f64, dh: f64| (w * share / dw).min((h - 60.0) / dh).min(1.0);
         let id = b.attributes.id.as_deref().map(|i| format!(" id=\"{}\"", esc(i)));
         let mut parts = vec![];
-        match wish("fit") {
+        match way {
             "turn" => {
                 if small(fit(d.h, d.w)) {
                     self.say(
@@ -747,7 +925,10 @@ impl Writer<'_> {
             display,
             [31, 35, 40],
         ) {
-            Ok(d) => Some(self.place(d)),
+            Ok(mut d) => {
+                d.alt = tex.trim().to_owned();
+                Some(self.place(d))
+            }
             Err(t) => {
                 let source = &self.doc.text()[at.at()];
                 let start = at.start as usize + source.find(tex).unwrap_or(0);
@@ -769,6 +950,9 @@ impl Writer<'_> {
     }
     /// Keeps a drawing for later and writes where it goes. Too large ones are made smaller.
     fn place(&mut self, mut d: Drawing) -> String {
+        if self.target == Target::Web {
+            return self.web_drawing(d);
+        }
         let [w, h] = self.room;
         let k = (w / d.w.max(0.1)).min((h - 40.0) / d.h.max(0.1)).min(1.0);
         d = if k < 1.0 {
@@ -796,7 +980,13 @@ impl Writer<'_> {
         };
         let alt = parse::words(&list[i + 1..list[i].next as usize]);
         let address = &self.doc.tree().assets[asset as usize].address;
-        let own = address.starts_with("data:image/").then(|| address.clone());
+        // Pictures inside the text may be vector ones, which are not written into another document unread.
+        let own = address
+            .strip_prefix("data:image/")
+            .filter(|k| {
+                self.target == Target::Pages || ["png;", "jpeg;", "jpg;", "gif;"].iter().any(|n| k.starts_with(n))
+            })
+            .map(|_| address.clone());
         match own.or_else(|| self.beside.picture(address)) {
             Some(d) => {
                 let _ = write!(
@@ -814,7 +1004,7 @@ impl Writer<'_> {
             }
         }
     }
-    fn line(&mut self, list: &[MdInline]) {
+    pub fn line(&mut self, list: &[MdInline]) {
         let floor = self.cleaner.depth();
         self.parts(list, 0, list.len());
         self.out += &self.cleaner.close(floor);
@@ -836,9 +1026,9 @@ impl Writer<'_> {
                 let _ = write!(me.out, "</{tag}>");
             };
             match &n.kind {
-                Kind::Text => self.out += &esc(&n.text),
+                Kind::Text => self.out += &self.plain(&n.text),
                 Kind::Code => {
-                    let _ = write!(self.out, "<code>{}</code>", esc(&n.text));
+                    let _ = write!(self.out, "<code>{}</code>", self.plain(&n.text));
                 }
                 Kind::Emphasis => around(self, "em"),
                 Kind::Strong => around(self, "strong"),
@@ -882,6 +1072,15 @@ impl Writer<'_> {
             i = next;
         }
     }
+    /// Words, with places where long ones may be divided. Tables do that themselves, after measuring.
+    fn plain(&self, t: &str) -> String {
+        let t = esc(t);
+        if self.target == Target::Pages && !self.in_cell {
+            soft(&t, 20)
+        } else {
+            t
+        }
+    }
     /// Where a link leads, if that is a place a file may point to.
     fn address(&self, to: &str, form: MdLinkForm) -> Option<String> {
         let Some(a) = to.strip_prefix('#') else {
@@ -898,16 +1097,41 @@ impl Writer<'_> {
         let Some(at) = self.defined.get(&label.to_lowercase()).copied() else {
             return;
         };
+        let web = self.target == Target::Web;
+        if web {
+            let own = if again > 0 || self.in_note {
+                String::new()
+            } else {
+                format!(" id=\"note-back-{number}\"")
+            };
+            let _ = write!(self.out, "<sup><a{own} href=\"#note-{number}\">{number}</a></sup>");
+        }
         if again > 0 || self.in_note {
-            let _ = write!(self.out, "<sup>{number}</sup>");
+            if !web {
+                let _ = write!(self.out, "<sup>{number}</sup>");
+            }
             return;
         }
         let out = std::mem::take(&mut self.out);
+        let celled = std::mem::take(&mut self.in_cell);
         self.in_note = true;
         self.blocks(Some(at));
         self.in_note = false;
+        self.in_cell = celled;
         let mut body = std::mem::replace(&mut self.out, out);
-        let mark = format!("<sup>{number}</sup><x-s n=1>");
+        if web {
+            let back = format!(" <a href=\"#note-back-{number}\">↩</a>");
+            let end = body.rfind("</p>").unwrap_or(body.len());
+            body.insert_str(end, &back);
+            self.notes
+                .push(format!("<li id=\"note-{number}\" value=\"{number}\">{body}</li>"));
+            return;
+        }
+        // Word processors number their notes themselves.
+        let mark = match self.target {
+            Target::Word => String::new(),
+            _ => format!("<sup>{number}</sup><x-s n=1>"),
+        };
         match body.find("<p").and_then(|p| body[p..].find('>').map(|e| p + e + 1)) {
             Some(i) => body.insert_str(i, &mark),
             None => body.insert_str(0, &mark),
@@ -973,19 +1197,42 @@ fn draw(s: &mut Story, all: Vec<Drawing>) {
     if all.is_empty() {
         return;
     }
-    let all: Vec<Rc<Inline>> = all
-        .into_iter()
-        .map(|d| {
-            Rc::new(Inline {
+    let all: Vec<Rc<Inline>> = all.into_iter().map(standing).collect();
+    let lists = s.sections.iter_mut().map(|s| &mut s.blocks).chain(&mut s.notes);
+    lists.for_each(|l| fill(l, &all, 0));
+}
+fn standing(d: Drawing) -> Rc<Inline> {
+    Rc::new(Inline {
+        w: d.w,
+        h: d.h,
+        drop: d.drop,
+        ops: d.ops,
+    })
+}
+impl Writer<'_> {
+    /// Gives the drawings made so far their places, to measure what stands around them.
+    pub(super) fn fill(&self, blocks: &mut [Laid]) {
+        let bare = |d: &Drawing| {
+            standing(Drawing {
                 w: d.w,
                 h: d.h,
                 drop: d.drop,
-                ops: d.ops,
+                ..Default::default()
             })
-        })
-        .collect();
-    let lists = s.sections.iter_mut().map(|s| &mut s.blocks).chain(&mut s.notes);
-    lists.for_each(|l| fill(l, &all, 0));
+        };
+        let all: Vec<_> = self.drawings.iter().map(bare).collect();
+        fill(blocks, &all, 0);
+    }
+}
+/// The box of a task: letters on paper, and a real one on a web page.
+fn box_for(target: Target, sign: &str) -> String {
+    match (target, sign.starts_with("[x")) {
+        (Target::Word, true) => "☑ ".into(),
+        (Target::Word, false) => "☐ ".into(),
+        (Target::Pages, _) => format!("<span style=\"font-family:'Courier New'\">{sign}</span>"),
+        (Target::Web, true) => "<input type=\"checkbox\" disabled checked> ".into(),
+        (Target::Web, false) => "<input type=\"checkbox\" disabled> ".into(),
+    }
 }
 fn fill(blocks: &mut [Laid], all: &[Rc<Inline>], depth: usize) {
     for b in blocks {

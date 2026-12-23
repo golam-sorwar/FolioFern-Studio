@@ -112,11 +112,17 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
-    /// Make PDFs from Markdown files
+    /// Make PDFs and other documents from Markdown files
     Markdown {
-        /// Pictures and lists of sources the files refer to; nothing else is read
+        /// Pictures, lists of sources and a style file (.css) for the files; nothing else is read
         #[arg(long = "with", value_name = "FILE")]
         beside: Vec<PathBuf>,
+        /// pdf, docx, html, html-files, markdown, svg, png or jpeg
+        #[arg(long, default_value = "pdf")]
+        to: String,
+        /// readme, report, technical, academic or minimal; the other options change its settings
+        #[arg(long, default_value = "readme")]
+        template: String,
         /// a4, letter, legal, a3, a5 or width x height in millimetres
         #[arg(long, default_value = "a4")]
         paper: String,
@@ -126,11 +132,29 @@ enum Cmd {
         #[arg(long, default_value_t = 20.0)]
         margin: f32,
         /// Size of the text in points
-        #[arg(long, default_value_t = 11.0)]
-        size: f32,
+        #[arg(long)]
+        size: Option<f32>,
+        /// Name of a font on this computer
+        #[arg(long)]
+        font: Option<String>,
         /// Put a table of contents first
         #[arg(long)]
         contents: bool,
+        /// A first page with title, author and date from the front matter
+        #[arg(long)]
+        cover: bool,
+        /// Left, middle and right part divided by |, with {page}, {pages}, {title}, {author}, {date}, {section}
+        #[arg(long)]
+        header: Option<String>,
+        /// The same below the text
+        #[arg(long)]
+        footer: Option<String>,
+        /// Colours of code: colour, contrast, grey or plain
+        #[arg(long, value_name = "THEME")]
+        code: Option<String>,
+        /// What happens to tables that are too wide: auto, shrink, turn or divide
+        #[arg(long, value_name = "WAY")]
+        wide: Option<String>,
         /// Number the lines of code
         #[arg(long)]
         line_numbers: bool,
@@ -663,12 +687,39 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             paper,
             landscape,
             margin,
+            to,
+            template,
             size,
+            font,
             contents,
+            cover,
+            header,
+            footer,
+            code,
+            wide,
             line_numbers,
             plain,
             c,
         } => {
+            fn named<T: serde::de::DeserializeOwned>(what: &str, v: &str) -> Result<T> {
+                serde_json::from_value(v.into()).map_err(|_| FfError::invalid(format!("unknown {what}: {v}")))
+            }
+            let mut markdown = MarkdownOptions::template(named("template", &template)?);
+            markdown.extended = !plain;
+            markdown.contents |= contents;
+            markdown.line_numbers |= line_numbers;
+            markdown.size = size.unwrap_or(markdown.size);
+            let d = &mut markdown.design;
+            d.cover |= cover;
+            d.font = font.unwrap_or_default();
+            d.header = header.unwrap_or(std::mem::take(&mut d.header));
+            d.footer = footer.unwrap_or(std::mem::take(&mut d.footer));
+            if let Some(c) = code {
+                d.code = named("colours", &c)?;
+            }
+            if let Some(w) = wide {
+                d.wide = named("way for wide tables", &w)?;
+            }
             let mm = |v: f32| v * 72.0 / 25.4;
             let (w, h) = match paper.to_ascii_lowercase().as_str() {
                 "a4" => (595.28, 841.89),
@@ -682,20 +733,47 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                     .ok_or_else(|| FfError::invalid(format!("unknown paper size: {other}")))?,
             };
             let (width, height) = if landscape { (h, w) } else { (w, h) };
-            let op = Operation::MarkupToPdf {
-                width,
-                height,
-                margin: mm(margin),
-                files: (1..=files.len()).collect(),
-                markdown: MarkdownOptions {
-                    extended: !plain,
-                    contents,
-                    line_numbers,
-                    size,
-                },
+            let margin = mm(margin);
+            let own: Vec<usize> = (1..=files.len()).collect();
+            let picture = match to.as_str() {
+                "png" => Some(ImageFormat::Png),
+                "jpeg" | "jpg" => Some(ImageFormat::Jpeg),
+                _ => None,
+            };
+            let steps = if to == "pdf" || picture.is_some() {
+                let pdf = Operation::MarkupToPdf {
+                    width,
+                    height,
+                    margin,
+                    files: own,
+                    markdown,
+                };
+                let pages = picture.map(|format| Operation::RenderPages {
+                    pages: "all".into(),
+                    dpi: 200.0,
+                    format,
+                    quality: None,
+                });
+                [pdf].into_iter().chain(pages).collect()
+            } else {
+                let format: MdFormat = named("format", &to)?;
+                if !c.json {
+                    // Known before anything is made, so it is said before.
+                    for l in format.losses() {
+                        eprintln!("note: {l}");
+                    }
+                }
+                vec![Operation::PublishMarkdown {
+                    format,
+                    width,
+                    height,
+                    margin,
+                    files: own,
+                    markdown,
+                }]
             };
             beside = files;
-            (c, vec![vec![op]], false, "{stem}.{ext}".into())
+            (c, vec![steps], false, "{stem}.{ext}".into())
         }
         Cmd::Merge { c } => {
             let items = (0..c.files.len())
