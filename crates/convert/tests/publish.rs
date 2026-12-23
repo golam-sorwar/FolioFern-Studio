@@ -345,6 +345,25 @@ fn the_title_of_an_alert_stays_with_its_text() {
     }
 }
 
+fn page_of(src: &str) -> String {
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let page = web::to_html(&d, &MarkdownOptions::default(), &mut markup::Beside::default());
+    String::from_utf8(page.unwrap().0).unwrap()
+}
+#[test]
+fn lists_inside_countless_lists_keep_every_item() {
+    let list: String = (0..300).map(|i| format!("{}- qa{i:04}\n", "  ".repeat(i))).collect();
+    let m = whole("deep", &list, &[("qa", 300)]);
+    assert!(!m.says("md-too-deep").is_empty());
+    let quotes = format!("{} qa0000\n", ">".repeat(90));
+    whole("deep-quotes", &quotes, &[("qa", 1)]);
+    let page = page_of(&list);
+    let words = docx("deep", &list, &MarkdownOptions::default()).0;
+    for i in 0..300 {
+        let w = format!("qa{i:04}");
+        assert_eq!((page.matches(&w).count(), words.matches(&w).count()), (1, 1), "{w}");
+    }
+}
 #[test]
 fn a_style_file_changes_the_look_and_what_it_must_not_do_is_named() {
     let css = b"h1{color:#ff0000}\nbody{position:fixed}\n@import url(http://a.example/x.css);\n".to_vec();
