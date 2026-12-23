@@ -43,6 +43,16 @@ const helpers = (app) => {
       await view().getByText('Saved', { exact: true }).waitFor();
       return join(app.out, name);
     },
+    /**
+     * Waits until a message was shown. A message leaves after five seconds, and a check in the flow beside this one can
+     * stop this program for longer, so the page's own record is read instead of the screen.
+     */
+    told: async (text) => {
+      const from = app.notices.length;
+      for (const end = Date.now() + 30000; Date.now() < end; await page.waitForTimeout(100))
+        if (app.notices.slice(from).some((n) => n.includes(text))) return;
+      assert.fail(`never said: ${text}`);
+    },
   };
 };
 
@@ -1017,7 +1027,7 @@ const flows = {
   },
 
   /** Names and collisions are shown before a run, single files can differ, and results can go into one ZIP file. */
-  async foresee({ page, answer, shot, out, view, fx }) {
+  async foresee({ page, answer, shot, out, view, fx, told }) {
     writeFileSync(join(out, 'hills.jpg'), 'older');
     await page.getByRole('button', { name: 'Batch', exact: true }).click();
     await answer('hills.jpg', 'valley.png', 'mark.png');
@@ -1032,8 +1042,7 @@ const flows = {
     assert.match(await list.innerText(), /hills\.jpg\s+hills\.jpg\s+Exists\s+valley\.png\s+valley\.jpg\s+mark\.png\s+Left out/);
     assert.deepEqual(readdirSync(out), ['hills.jpg'], 'nothing ran');
     await shot('foresee');
-    // The message leaves after a few seconds, so listening starts before the click.
-    const ran = page.getByText('2 files completed').waitFor({ timeout: 30000 });
+    const ran = told('2 files completed');
     await Promise.all([ran, page.getByRole('button', { name: 'Run now' }).click()]);
     assert.equal(readdirSync(out).length, 3);
     assert.equal(readFileSync(join(out, 'hills.jpg'), 'utf8'), 'older', 'the older file is kept');
@@ -1041,7 +1050,7 @@ const flows = {
     await page.getByRole('button', { name: 'New batch' }).click();
     await view().getByRole('radio', { name: 'One ZIP file' }).click();
     await answer(join(out, 'all.zip'));
-    const packed = page.getByText('saved in all.zip').waitFor({ timeout: 30000 });
+    const packed = told('saved in all.zip');
     await Promise.all([packed, page.getByRole('button', { name: /^Run on 3 files/ }).click()]);
     assert.match(execFileSync('unzip', ['-Z1', join(out, 'all.zip')]).toString(), /hills\.jpg\nvalley\.jpg/);
 
