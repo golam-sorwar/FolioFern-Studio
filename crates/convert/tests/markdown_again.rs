@@ -79,7 +79,8 @@ fn a_part_reads_the_same_as_the_whole() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(120u64);
-    for seed in 1..=seeds {
+    // The last one ends a list with a definition right before other text, which few seeds do.
+    for seed in (1..=seeds).chain([1801]) {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         // Some documents have no front matter, some are long enough for places far from every edge.
         let text = match seed % 3 {

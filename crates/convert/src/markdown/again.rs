@@ -83,9 +83,14 @@ pub(super) fn part(t: &MdTree, before: &str, after: &str, edits: &[MdEdit], x: &
         .partition_point(|i| t.blocks[*i].range.end < first)
         .saturating_sub(MARGIN);
     // What follows a definition without an empty line between is read as the rest of its paragraph. Of two with
-    // one name only the first is listed, so the text between the blocks tells.
+    // one name only the first is listed, so the text between the blocks tells. A block with others inside can end
+    // in a definition itself, so there the end of what is inside counts.
     let hangs = |i: usize| {
-        let end = i.checked_sub(1).map_or(0, |k| t.blocks[tops[k]].range.end as usize);
+        let end = i.checked_sub(1).map_or(0, |k| {
+            let above = &t.blocks[tops[k]..tops[i]];
+            let inside = above[1..].iter().map(|b| b.range.end).max();
+            inside.unwrap_or(above[0].range.end) as usize
+        });
         let room = before.get(end..t.blocks[tops[i]].range.start as usize).unwrap_or("");
         let words = room.trim_end();
         !words.is_empty() && lines(&room[words.len()..]) < 2
