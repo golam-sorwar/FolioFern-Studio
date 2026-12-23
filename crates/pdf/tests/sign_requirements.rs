@@ -126,7 +126,7 @@ fn find_field(bytes: &[u8], name: &str) -> lopdf::ObjectId {
             o.as_dict()
                 .ok()
                 .and_then(|x| x.get(b"T").ok())
-                .and_then(|v| doc_text(v))
+                .and_then(doc_text)
                 .is_some_and(|t| t == name)
         })
         .map(|(i, _)| *i)
