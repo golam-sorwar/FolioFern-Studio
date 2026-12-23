@@ -2422,13 +2422,23 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     ]) {
       writeFileSync(join(home, name), words);
       await answer(join(home, name));
-      const began = Date.now();
+      // How long the page stood still, apart from the time the engine needs to read the file.
+      await page.evaluate(() => {
+        window.still = 0;
+        let last = performance.now();
+        clearInterval(window.beat);
+        window.beat = setInterval(() => {
+          window.still = Math.max(window.still, performance.now() - last);
+          last = performance.now();
+        }, 20);
+      });
       await page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
       await view().getByRole('button', { name: 'Open…' }).click();
-      await live.locator('p.lengthy').first().waitFor();
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))));
-      const took = Date.now() - began;
-      assert.ok(took < 6000, `${name} took ${took} ms`);
+      await live.locator('p.lengthy').first().waitFor({ timeout: 60000 });
+      await page.waitForTimeout(200);
+      const still = Math.round(await page.evaluate(() => window.still));
+      console.log(`     ${name}: the page stood still for ${still} ms`);
+      assert.ok(still < 3000, `${name} stops the page for ${still} ms`);
     }
     await live.getByText('Shown without its formatting, because it has too many parts.').waitFor();
   },
