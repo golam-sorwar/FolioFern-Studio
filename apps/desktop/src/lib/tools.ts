@@ -88,6 +88,8 @@ export type Tool = Common &
         /** Files that go with every input, such as the pictures of a saved web page. */
         beside?: { label: string; hint: string; kinds: Kind[] };
         caution?: string;
+        /** Settings can be kept as a recipe. This finds them in one again, or says that it is for something else. */
+        kept?: (steps: Operation[]) => Values | null;
         build: (v: Values, files: OpenedFile[], beside?: OpenedFile[]) => Plan;
       }
     | { view: 'document'; mode: Mode }
@@ -1540,6 +1542,77 @@ export const tools: Tool[] = [
     ],
   ),
   form({
+    id: 'markdown-to-pdf',
+    name: 'Markdown to PDF',
+    summary: 'README files, notes and reports with tables, pictures and code',
+    icon: 'doc',
+    group: 'Convert',
+    aliases: 'md markdown readme md to pdf mdown commonmark github notes documentation',
+    beside: {
+      label: 'Pictures the files refer to',
+      hint: 'Only files you choose here are used. Nothing is loaded from the internet.',
+      kinds: ['image'],
+    },
+    kinds: D,
+    many: true,
+    button: 'Convert to PDF',
+    kept: (steps) => {
+      const [o] = steps;
+      if (steps.length !== 1 || o?.op !== 'markup-to-pdf' || !o.markdown) return null;
+      const near = (a: number, z: number) => Math.abs(a - z) < 1,
+        fits = ([, [w, h]]: [string, [number, number]]) =>
+          (near(w, o.width) && near(h, o.height)) || (near(h, o.width) && near(w, o.height)),
+        m = o.markdown;
+      return {
+        paper: Object.entries(papers).find(fits)?.[0] ?? 'a4',
+        landscape: o.width > o.height + 1 ? 'landscape' : 'portrait',
+        margin: o.margin,
+        size: m.size ?? 11,
+        contents: m.contents ?? false,
+        numbers: m.lineNumbers ?? false,
+        extended: m.extended ?? true,
+      };
+    },
+    fields: [
+      paper(),
+      turned,
+      { key: 'margin', label: 'Margin', type: 'length', value: 56.7, min: 0 },
+      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 11, min: 6, max: 32, unit: 'pt' },
+      { key: 'contents', label: 'Start with a table of contents', type: 'toggle', value: false },
+      { key: 'numbers', label: 'Number the lines of code', type: 'toggle', value: false },
+      {
+        key: 'extended',
+        label: 'Read extended signs',
+        type: 'toggle',
+        value: true,
+        hint: 'Notes, formulas, alerts, highlights and front matter. Turn off for standard Markdown with tables',
+        advanced: true,
+      },
+    ],
+    build: (v, _, beside = []) => {
+      const [width, height] = sheet(v),
+        files = beside.map((_, i) => i + 1);
+      return {
+        steps: [
+          {
+            op: 'markup-to-pdf',
+            width,
+            height,
+            margin: n(v, 'margin'),
+            markdown: {
+              extended: b(v, 'extended'),
+              contents: b(v, 'contents'),
+              lineNumbers: b(v, 'numbers'),
+              size: n(v, 'size'),
+            },
+            ...(files.length ? { files } : {}),
+          },
+        ],
+        pattern: '{stem}.pdf',
+      };
+    },
+  }),
+  form({
     id: 'text-to-pdf',
     name: 'Web page or text to PDF',
     summary: 'HTML, Markdown and plain text files',
@@ -2149,7 +2222,8 @@ export function findTools(query: string): Tool[] {
       if (!p) return 0;
       total += p;
     }
-    return total;
+    // The order of words matters in names such as “md to pdf”.
+    return words.length > 1 && ` ${name}  ${t.aliases} `.includes(` ${words.join(' ')} `) ? total + 6 : total;
   };
   return tools
     .map((t): [Tool, number] => [t, score(t)])

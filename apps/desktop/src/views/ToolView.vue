@@ -6,6 +6,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import ClipPreview from '@/components/ClipPreview.vue';
 import FileList from '@/components/FileList.vue';
 import ResultPreview from '@/components/ResultPreview.vue';
+import SavedSettings from '@/components/SavedSettings.vue';
 import SplitPreview from '@/components/SplitPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
@@ -249,6 +250,7 @@ onUnmounted(() => {
             :field="f"
             :problem="tried ? wrong[f.key] : undefined"
         /></template>
+        <SavedSettings v-if="tool.kept" v-model="values" :tool="tool" :blocked="Object.keys(wrong).length > 0" />
         <button
           v-if="tool.fields.some((f) => f.advanced)"
           type="button"

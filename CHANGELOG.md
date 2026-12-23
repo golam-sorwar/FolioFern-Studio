@@ -8,6 +8,7 @@
 - Updated the [screenshots](docs/screenshots) to show the current interface in both themes and at 1024 × 640.
 - Bank statements become one Excel sheet with a row for every entry. Days without a year, two-digit years, CR and DR marks and wrapped descriptions are understood, and the printed balances are used to check every amount
 - History: the files you opened and saved, by day, to open again, show in their folder, remove or clear
+- **Markdown to PDF** is a tool of its own for .md, .markdown and .mdown files, with your pictures, notes, contents, settings under a name and a command for the command line
 - Word, Excel, PowerPoint, CSV, RTF, OpenDocument texts and spreadsheets, and web pages become PDFs without LibreOffice. Each result names what it left out, such as charts. Older .doc, .xls and .ppt files still need LibreOffice
 - Video and sound can be converted without installing FFmpeg. HEVC videos can only be copied or have their sound taken out
 - 60 recognition languages and the models that enlarge pictures come with the installers

@@ -85,6 +85,14 @@ Choose **PDF to Excel** and open the statement. All pages become one sheet calle
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
+## Markdown to PDF
+
+1. Search for “md” or “readme” and open **Markdown to PDF**. Add one or several files.
+2. Under **Pictures the files refer to**, choose the pictures. Nothing else on your computer is opened, and nothing is loaded from the internet. A picture that is missing is named in the result.
+3. Choose the paper, and whether to start with a table of contents. **Save these settings…** keeps them under a name, and Batch and folder rules can use them too.
+
+On the command line: `foliofern markdown README.md --with picture.png --contents -o out`
+
 ## Recognise text in scans
 
 60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, and choose **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.

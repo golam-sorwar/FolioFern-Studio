@@ -1516,6 +1516,49 @@ const flows = {
     );
   },
 
+  /** Several Markdown files become PDFs, with chosen pictures and settings that are kept under a name. */
+  async markdown({ page, answer, tool, choose, press, out, view, home, shot }) {
+    const one = join(home, 'README.MD'),
+      two = join(home, 'notes.mdown');
+    writeFileSync(
+      one,
+      '# Read me\r\n\r\n- [x] done\r\n\r\n![Mark](docs/mark.png)\r\n\r\n```mermaid\r\nflowchart TD\r\n  A --> B\r\n```\r\n\r\n## Use\r\n\r\n| a | b |\r\n|---|--:|\r\n| 1 | 2 |\r\n',
+    );
+    writeFileSync(two, '# Notes\n\nHello **world**\n');
+    const before = readFileSync(one);
+    await tool('Markdown to PDF');
+    await choose(one, two);
+    await view().getByText('notes.mdown').first().waitFor();
+    await answer('mark.png');
+    await press('Choose files…');
+    await view().getByRole('button', { name: 'Remove mark.png' }).waitFor();
+    await view().getByLabel('Start with a table of contents').click();
+    await press('Save these settings…');
+    await page.getByLabel('Name', { exact: true }).fill('Reports');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await view().getByLabel('Start with a table of contents').click();
+    await view().getByLabel('Saved settings').selectOption('');
+    await view().getByLabel('Saved settings').selectOption('Reports');
+    assert.equal(await view().getByRole('switch', { name: 'Start with a table of contents' }).isChecked(), true);
+    await shot('markdown');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('markdown-small');
+    await press('Convert to PDF');
+    await view()
+      .getByText(/Drawings are not drawn yet.*line 7: Flowchart/)
+      .waitFor({ timeout: 60000 });
+    await answer(out);
+    await press('Save 2 files…');
+    await view().getByText('2 files saved').waitFor();
+    assert.ok(readdirSync(out).includes('notes.pdf'));
+    const pdf = join(out, 'README.pdf');
+    const words = execFileSync('pdftotext', ['-layout', pdf, '-']).toString();
+    assert.match(words, /Use\s*\.+\s*1[\s\S]*Read me|Read me[\s\S]*Use/);
+    assert.match(words, /A --> B/);
+    assert.deepEqual(readFileSync(one), before, 'the Markdown file stays as it was');
+  },
+
   /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */
   async device({ page, shot, tool, press, saveAs, view }) {
     await tool('Scan from a device');

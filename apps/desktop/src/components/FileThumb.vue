@@ -16,7 +16,7 @@ const kind = (): IconName =>
         ? 'table'
         : /\.(pptx?|odp)$/i.test(props.name)
           ? 'slides'
-          : /\.(docx?|odt|rtf|txt|md|html?)$/i.test(props.name)
+          : /\.(docx?|odt|rtf|txt|md|markdown|mdown|html?)$/i.test(props.name)
             ? 'doc'
             : /\.pdf$/i.test(props.name)
               ? 'page'
