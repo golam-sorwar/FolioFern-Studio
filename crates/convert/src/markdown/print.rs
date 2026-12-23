@@ -263,15 +263,15 @@ pub fn to_pdf(
         }
     }
     let pages = Press::story(&mut ink, &story)?;
-    let spills = pages::spills(&pages, paper.margin);
+    let spills = pages::spills(&pages, paper.margin, ink.tags.as_ref());
     let (mut d, mut told) = ink.finish(pages)?;
     describe(&facts, &mut d)?;
     told.extend(warnings);
     if !spills.is_empty() {
-        let list = spills
-            .iter()
-            .take(MESSAGES)
-            .map(|(p, what)| format!("page {p}: {what}"));
+        let list = spills.iter().take(MESSAGES).map(|(p, what, line)| match line {
+            Some(l) => format!("page {p}: {what} (line {l})"),
+            None => format!("page {p}: {what}"),
+        });
         let more = spills.len().saturating_sub(MESSAGES);
         let more = if more > 0 {
             format!("; {more} more")
@@ -457,6 +457,24 @@ impl Writer<'_> {
         self.out += &self.cleaner.close(floor);
     }
     fn block(&mut self, i: usize, floor: usize) {
+        let from = self.out.len();
+        self.block_in(i, floor);
+        if self.target != Target::Pages {
+            return;
+        }
+        // Its first tag says where it stands in the source.
+        let new = self.out.get(from..).unwrap_or_default().as_bytes();
+        let opens = |w: &[u8]| w[0] == b'<' && w[1].is_ascii_alphabetic();
+        if let Some(at) = new.windows(2).position(opens) {
+            let end = new[at + 1..]
+                .iter()
+                .position(|b| !b.is_ascii_alphanumeric() && *b != b'-');
+            let line = self.lines.position(self.doc.tree().blocks[i].range.start as usize).0;
+            self.out
+                .insert_str(from + at + 1 + end.unwrap_or(0), &format!(" x-at={line}"));
+        }
+    }
+    fn block_in(&mut self, i: usize, floor: usize) {
         let doc = self.doc;
         let b = &doc.tree().blocks[i];
         if b.kind != Block::Html {

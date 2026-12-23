@@ -16,7 +16,7 @@ import type { Printable } from '@/lib/editor';
 import { explain, note } from '@/lib/format';
 import type { Desk } from '@/lib/markdown/desk';
 import { mistakes } from '@/lib/markdown/drawings';
-import { pagesOf, sourceOf, wrongIn } from '@/lib/markdown/pages';
+import { pagesOf, sourceOf, spilled, wrongIn } from '@/lib/markdown/pages';
 import { fields, follow } from '@/lib/markdown/publish';
 import { notify, report } from '@/lib/store';
 import { forget } from '@/lib/tiles';
@@ -154,9 +154,13 @@ onUnmounted(() => {
   removeEventListener('focus', returned);
   close(shown.value);
 });
-const said = computed(() => [...new Set(made.output.value?.facts.warnings.map(note) ?? [])]);
+const warnings = computed(() => made.output.value?.facts.warnings ?? []),
+  places = computed(() => spilled(warnings.value)),
+  said = computed(() => [...new Set(warnings.value.filter((w) => w.code !== 'md-overflow' || !places.value.length).map(note))]);
+const turnTo = (page: number) =>
+  root.value?.querySelectorAll('.sheet')[page - 1]?.scrollIntoView({ block: 'start', behavior: 'instant' });
 const failed = computed(() => (made.error.value ? explain(made.error.value) : null));
-const faults = computed(() => mistakes(made.output.value?.facts.warnings ?? [])),
+const faults = computed(() => mistakes(warnings.value)),
   asking = ref(false);
 /** A drawing with a mistake is printed as its source, which nobody should find out afterwards. */
 function save() {
@@ -226,6 +230,15 @@ defineExpose({ save });
     </div>
     <p v-if="failed" class="note bad" role="alert">{{ failed.title }}. {{ failed.next }}</p>
     <p v-else-if="said.length" class="note">{{ said.join('. ') }}.</p>
+    <div v-if="!failed && places.length" class="note over" role="group" aria-label="Over the margin">
+      <span>Over the margin:</span>
+      <span v-for="(p, i) in places" :key="i"
+        >{{ p.what }} on <button type="button" class="link" @click="turnTo(p.page)">page {{ p.page }}</button
+        ><template v-if="p.line"
+          >, <button type="button" class="link" @click="mend(p.line)">line {{ p.line }}</button></template
+        ></span
+      >
+    </div>
     <div class="middle">
       <div ref="root" class="sheets scroll" tabindex="0" aria-label="Pages">
         <template v-if="shown">
@@ -326,6 +339,13 @@ defineExpose({ save });
 .note {
   flex: none;
   border-radius: 0;
+}
+.over {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  max-height: 84px;
+  overflow: auto;
 }
 .middle {
   flex: 1;

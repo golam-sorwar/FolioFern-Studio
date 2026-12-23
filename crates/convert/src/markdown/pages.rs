@@ -6,6 +6,7 @@ use crate::{
         flow::{Block, Section},
         html,
         ink::{Ink, Op, Page, Seg},
+        tags::{self, Tags},
     },
     text::{esc, rtl},
 };
@@ -169,55 +170,92 @@ pub(super) fn strip(
 }
 
 /// Looks for text and pictures that leave the paper or run into its margin. Gives the page, counted from 1,
-/// and what is there.
-pub(super) fn spills(pages: &[Page], margin: [f64; 4]) -> Vec<(usize, &'static str)> {
+/// what is there, and its line in the source.
+pub(super) fn spills(
+    pages: &[Page],
+    margin: [f64; 4],
+    tags: Option<&Tags>,
+) -> Vec<(usize, &'static str, Option<usize>)> {
     let mut out = vec![];
     for (i, p) in pages.iter().enumerate() {
-        // Borders and letters that lean stand out a little without harm.
-        let area = [margin[3] - 9.0, 0.0, p.w - margin[1] + 9.0, p.h];
-        let mut found = None;
-        look(&p.ops, Matrix::ID, None, area, 0, &mut found);
-        if let Some(what) = found {
-            out.push((i + 1, what));
+        let mut s = Search {
+            // Borders and letters that lean stand out a little without harm.
+            area: [margin[3] - 9.0, 0.0, p.w - margin[1] + 9.0, p.h],
+            found: vec![],
+            read: vec![],
+        };
+        s.look(&p.ops, Matrix::ID, None, tags::NONE, 0);
+        let mut lines = vec![];
+        for (what, y, tag) in s.found {
+            // A line or a background belongs to the text beside it.
+            let near = || s.read.iter().min_by(|a, b| (a.0 - y).abs().total_cmp(&(b.0 - y).abs()));
+            let tag = if tag == tags::NONE {
+                near().map_or(tag, |r| r.1)
+            } else {
+                tag
+            };
+            let line = tags.and_then(|t| t.line_of(tag));
+            if !lines.contains(&line) {
+                lines.push(line);
+                out.push((i + 1, what, line));
+            }
         }
     }
     out
 }
-fn look(ops: &[Op], m: Matrix, clip: Option<[f64; 4]>, area: [f64; 4], depth: usize, found: &mut Option<&'static str>) {
-    if depth > 60 || found.is_some() {
-        return;
-    }
-    let out = |b: [f64; 4]| {
-        let b = m.bounds(b);
-        // What a clip hides on purpose, such as the rest of a tile, is on another page.
-        let b = clip.map_or(b, |c| [b[0].max(c[0]), b[1].max(c[1]), b[2].min(c[2]), b[3].min(c[3])]);
-        b[0] < b[2] && b[1] < b[3] && (b[0] < area[0] || b[1] < area[1] || b[2] > area[2] || b[3] > area[3])
-    };
-    for o in ops {
-        match o {
-            Op::Text { x, y, run } => {
-                let wide: f64 = run.marks.iter().map(|m| m.step as f64).sum::<f64>() / 1000.0 * run.size * run.stretch;
-                if out([*x, y - run.size * 0.7, x + wide, *y]) {
-                    *found = Some("text");
+/// Looks for what reaches out of an area.
+struct Search {
+    area: [f64; 4],
+    /// What it is, its height and its element.
+    found: Vec<(&'static str, f64, usize)>,
+    /// Heights of what is read, with its element.
+    read: Vec<(f64, usize)>,
+}
+impl Search {
+    fn look(&mut self, ops: &[Op], m: Matrix, clip: Option<[f64; 4]>, tag: usize, depth: usize) {
+        if depth > 60 || self.found.len() > 200 {
+            return;
+        }
+        let area = self.area;
+        let out = |b: [f64; 4]| {
+            let b = m.bounds(b);
+            // What a clip hides on purpose, such as the rest of a tile, is on another page.
+            let b = clip.map_or(b, |c| [b[0].max(c[0]), b[1].max(c[1]), b[2].min(c[2]), b[3].min(c[3])]);
+            let over = b[0] < area[0] || b[1] < area[1] || b[2] > area[2] || b[3] > area[3];
+            (b[0] < b[2] && b[1] < b[3] && over).then_some((b[1] + b[3]) / 2.0)
+        };
+        for o in ops {
+            match o {
+                Op::Text { x, y, run } => {
+                    let own = if run.tag == tags::NONE { tag } else { run.tag };
+                    if own != tags::NONE {
+                        self.read.push((m.apply(*x, *y).1, own));
+                    }
+                    let wide: f64 =
+                        run.marks.iter().map(|m| m.step as f64).sum::<f64>() / 1000.0 * run.size * run.stretch;
+                    let b = out([*x, y - run.size * 0.7, x + wide, *y]);
+                    self.found.extend(b.map(|y| ("text", y, own)));
                 }
-            }
-            Op::Picture { area: [x, y, w, h], .. } if out([*x, *y, x + w, y + h]) => *found = Some("a picture"),
-            Op::Path { path, .. } => {
-                if out(around(path)) {
-                    *found = Some("a drawing or line");
+                Op::Picture { area: [x, y, w, h], .. } => {
+                    let b = out([*x, *y, x + w, y + h]);
+                    self.found.extend(b.map(|y| ("a picture", y, tag)));
                 }
+                Op::Path { path, .. } => {
+                    self.found
+                        .extend(out(around(path)).map(|y| ("a drawing or line", y, tag)));
+                }
+                Op::Group { m: own, clip: c, ops } => {
+                    let next = own.then(m);
+                    let c = c.as_ref().map(|c| next.bounds(around(c)));
+                    let c = match (c, clip) {
+                        (Some(a), Some(b)) => Some([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]),
+                        (a, b) => a.or(b),
+                    };
+                    self.look(ops, next, c, tag, depth + 1);
+                }
+                Op::Tag { tag, ops } => self.look(ops, m, clip, *tag, depth + 1),
+                _ => {}
             }
-            Op::Group { m: own, clip: c, ops } => {
-                let next = own.then(m);
-                let c = c.as_ref().map(|c| next.bounds(around(c)));
-                let c = match (c, clip) {
-                    (Some(a), Some(b)) => Some([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]),
-                    (a, b) => a.or(b),
-                };
-                look(ops, next, c, area, depth + 1, found);
-            }
-            Op::Tag { ops, .. } => look(ops, m, clip, area, depth + 1, found),
-            _ => {}
         }
     }
 }

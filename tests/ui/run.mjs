@@ -2734,6 +2734,32 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.waitForTimeout(300);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
     await shot('md-pages-small');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // What reaches over a margin leads to its page and to its line.
+    const over = join(home, 'notes', 'over.md');
+    writeFileSync(over, `# Wide\n\n${'words\n\n'.repeat(60)}<div style="margin-left:-60px">\n\nsticks out\n\n</div>\n`);
+    await studio();
+    await answer(over);
+    await view().getByRole('button', { name: 'Open…' }).click();
+    await page.getByRole('tab', { name: 'over.md' }).waitFor();
+    await view().getByRole('radio', { name: 'Print preview', exact: true }).click();
+    const list = view().getByRole('group', { name: 'Over the margin' });
+    await list.waitFor({ timeout: 60000 });
+    await list.getByRole('button', { name: 'page 3' }).click();
+    const third = view().locator('.sheets .sheet').nth(2);
+    await until(
+      async () =>
+        Math.abs((await third.boundingBox()).y - (await view().locator('.sheets').boundingBox()).y) < 60 ||
+        (await view()
+          .locator('.sheets')
+          .evaluate((e) => e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 2)),
+      'the page is shown',
+    );
+    await page.waitForTimeout(900);
+    await shot('md-over');
+    await list.getByRole('button', { name: 'line 125' }).click();
+    await until(async () => (await line()) === 125, 'and the line');
   },
 
   /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */

@@ -752,6 +752,9 @@ impl<'a> Reader<'a> {
         let Some(t) = self.ink.tags.as_mut().filter(|_| up != tags::NONE) else {
             return up;
         };
+        if let Some(l) = d.number(n, "x-at") {
+            t.line = l;
+        }
         let tag = d.tag(n);
         let lang = d.attr(n, "lang");
         let role = match d.attr(n, "x-role") {

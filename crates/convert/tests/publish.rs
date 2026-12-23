@@ -772,3 +772,14 @@ fn a_note_in_a_table_of_a_word_document_reaches_the_pdf() {
     let (_, all, _, _) = docx("cell-note", src, &MarkdownOptions::default());
     assert!(all.contains("NOTE here."), "{all}");
 }
+#[test]
+fn a_place_over_the_margin_is_named_with_its_page_and_its_line() {
+    let src = format!(
+        "# One\n\n{}<div style=\"margin-left:-60px\">\n\nsticks out\n\n</div>\n\nfine\n\n<table style=\"width:700px\"><tr><td>wide</td></tr></table>\n",
+        "words\n\n".repeat(60)
+    );
+    let m = plain("over", &src);
+    let line = |w: &str| src.lines().position(|l| l.contains(w)).unwrap() + 1;
+    let want = format!("page {}: text (line {})", m.page("sticks out"), line("sticks out"));
+    assert!(m.says("md-overflow").contains(&want), "{want} in {:?}", m.told);
+}

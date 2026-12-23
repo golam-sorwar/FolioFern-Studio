@@ -48,6 +48,8 @@ struct Part {
     /// Page and number of each piece on it.
     marks: Vec<(usize, usize)>,
     links: Vec<(usize, ObjectId)>,
+    /// Its line in the source, counted from 1, when that is known.
+    line: usize,
 }
 #[derive(Debug)]
 pub struct Tags {
@@ -56,6 +58,8 @@ pub struct Tags {
     loose: Option<usize>,
     /// The element that text is read into.
     pub now: usize,
+    /// The line of the source that is being read.
+    pub line: usize,
     /// Elements for the footnotes, by their number.
     pub notes: HashMap<usize, usize>,
 }
@@ -69,6 +73,7 @@ impl Default for Tags {
             parts: vec![part(""), part("Document")],
             loose: None,
             now: ROOT,
+            line: 0,
             notes: HashMap::new(),
         }
     }
@@ -77,11 +82,16 @@ impl Tags {
     pub fn role(&self, n: usize) -> &'static str {
         self.parts[n].role
     }
+    /// The line of the source that an element comes from.
+    pub fn line_of(&self, n: usize) -> Option<usize> {
+        self.parts.get(n).map(|p| p.line).filter(|l| *l > 0)
+    }
     fn add(&mut self, parent: usize, role: &'static str) -> usize {
         let n = self.parts.len();
         self.parts.push(Part {
             role,
             parent,
+            line: self.line,
             ..Default::default()
         });
         self.parts[parent].kids.push(n);

@@ -12,6 +12,7 @@
 - Markdown pages have templates for reports, technical documentation, README files, academic papers and plain pages, with cover, numbered contents, header, footer, own margins, turned sections and a safe part of your own style file. Wide tables turn their page, are divided with their first column repeated, or get smaller letters, and are never cut
 - Markdown becomes Word documents, web pages, bundles with all files, pictures of pages and SVG drawings, in Markdown Studio, Convert, Batch and on the command line. What a format can't keep is said first
 - Notes of a Markdown document stand at the foot of the page that mentions them, also when a table, a quote or a box does, or after the text when you choose so. Notes mentioned in tables of Word files, which were missing in the PDF, are there too
+- What reaches over a margin in the print preview is named with its page and its line, and a click leads to either
 - PDFs from Markdown hold their headings, lists, tables, links, notes and descriptions of pictures and drawings for screen readers, in the order of the document
 - What the print preview shows is the finished file: the same bytes are saved and printed, and nothing is saved when something changed in between
 - Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
