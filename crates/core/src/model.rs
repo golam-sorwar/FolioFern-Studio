@@ -450,6 +450,10 @@ pub struct JobRequest {
     #[serde(default)]
     #[ts(as = "Option<_>")]
     pub combine: bool,
+    /// Names for the results without their ending, one for each input, in place of the names of the files.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub names: Vec<String>,
     /// Files that need other steps than the rest, or are left out.
     #[serde(default)]
     #[ts(as = "Option<_>")]

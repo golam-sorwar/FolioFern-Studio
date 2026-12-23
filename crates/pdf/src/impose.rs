@@ -225,6 +225,7 @@ pub fn print(doc: &mut Doc, s: &PrintSetup) -> Result<()> {
         let fit = (room.0 / page.0).min(room.1 / page.1);
         match s.scale {
             PrintScale::Fit => fit,
+            PrintScale::Fill => (room.0 / page.0).max(room.1 / page.1),
             // Rounding in page sizes should not make a page a hair smaller.
             PrintScale::Shrink => {
                 if fit > 0.999 {

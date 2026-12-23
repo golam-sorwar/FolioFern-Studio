@@ -34,6 +34,7 @@ const defaults: Settings = {
   sidebarCollapsed: false,
   ocrLanguages: ['eng'],
   sizes: [],
+  prints: [],
   ocrFavourites: [],
   ocrRecent: [],
   ocrProfile: 'any',

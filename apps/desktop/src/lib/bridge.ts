@@ -20,6 +20,7 @@ import type { LanguageGuess } from '@/bindings/LanguageGuess';
 import type { Languages } from '@/bindings/Languages';
 import type { PdfDetails } from '@/bindings/PdfDetails';
 import type { Printer } from '@/bindings/Printer';
+import type { PrinterDetails } from '@/bindings/PrinterDetails';
 import type { SplitPart } from '@/bindings/SplitPart';
 import type { NewField } from '@/bindings/NewField';
 import type { OcrPage } from '@/bindings/OcrPage';
@@ -64,8 +65,8 @@ interface Results {
   draft: TextDraft | null;
   search: SearchHit[];
   findPage: Point[] | null;
-  fonts: string[];
   findThings: Point[][];
+  fonts: string[];
   addFont: string[] | null;
   addedFonts: string[];
   removeFont: null;
@@ -75,6 +76,7 @@ interface Results {
   splitPlan: SplitPart[];
   printers: Printer[];
   printFile: null;
+  printerDetails: PrinterDetails;
   check: DocumentCheck;
   hidden: HiddenItem[];
   sensitive: SensitiveHit[];

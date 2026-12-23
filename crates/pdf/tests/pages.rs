@@ -748,6 +748,23 @@ fn printing_keeps_letters_and_lays_out_sheets() {
     let w = view(&mut d).text(0).unwrap().words();
     let c = w.iter().find(|w| w.text == "Chapter").unwrap().area;
     assert!((c.x - (60.0 + (842.0 - 595.0) / 2.0)).abs() < 3.0, "{c:?}");
+    // Filling a square paper keeps the width and cuts top and bottom off; fitting shows the whole page, smaller.
+    let k = 595.0 / 842.0;
+    for (scale, want) in [
+        (PrintScale::Fill, 60.0),
+        (PrintScale::Fit, (595.0 - 595.0 * k) / 2.0 + 60.0 * k),
+    ] {
+        let square = PrintSetup {
+            paper: Some([595.0, 595.0]),
+            scale,
+            ..base.clone()
+        };
+        let mut d = run(1, square).unwrap();
+        assert_eq!((d.page_ids().len(), size(&d)), (1, (595.0, 595.0)));
+        let w = view(&mut d).text(0).unwrap().words();
+        let a = w.iter().find(|w| w.text == "The").unwrap().area;
+        assert!((a.x - want).abs() < 2.0, "{scale:?}: {a:?}, not {want}");
+    }
     for bad in [
         PrintSetup {
             pages: "9".into(),

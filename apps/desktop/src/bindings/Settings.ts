@@ -4,6 +4,7 @@ import type { LengthUnit } from "./LengthUnit";
 import type { Motion } from "./Motion";
 import type { OcrProfile } from "./OcrProfile";
 import type { Resource } from "./Resource";
+import type { SavedPrint } from "./SavedPrint";
 import type { SavedSize } from "./SavedSize";
 import type { Theme } from "./Theme";
 
@@ -31,4 +32,8 @@ ocrLanguages: Array<string>,
 /**
  * Picture sizes kept under a name.
  */
-sizes: Array<SavedSize>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, };
+sizes: Array<SavedSize>, 
+/**
+ * Ways of printing kept under a name.
+ */
+prints: Array<SavedPrint>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, };

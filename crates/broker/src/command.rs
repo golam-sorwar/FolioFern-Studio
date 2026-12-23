@@ -1,5 +1,5 @@
 //! The complete interface surface. Every request is one of these typed values.
-use crate::{SavedRecipe, Settings, WatchRule};
+use crate::{print::PrintOptions, SavedRecipe, Settings, WatchRule};
 use ff_core::{
     ready::{Needs, Source},
     recipe::{Conflict, Recipe},
@@ -173,6 +173,13 @@ pub enum Command {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         sides: Sides,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        options: PrintOptions,
+    },
+    /// What the system knows about one printer.
+    PrinterDetails {
+        printer: String,
     },
     /// Observations and signatures of a file or open session.
     Check {
@@ -396,7 +403,7 @@ pub enum Command {
     ReleaseMemory,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum Sides {
