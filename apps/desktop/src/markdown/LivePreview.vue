@@ -209,8 +209,9 @@ function marked(k: number): { at: number; y: number }[] {
   return out;
 }
 const span = (i: number) => d.parts[i]![4] - d.parts[i]![3];
-/** The place in the tree at the top of the view. */
-function top(): { at: number; end: boolean } {
+/** The place in the tree at the top of the view, unless nothing is drawn. */
+function top(): { at: number; end: boolean } | null {
+  if (!drawn.length) return null;
   const r = root.value!,
     y = r.getBoundingClientRect().top + 24;
   const end = r.scrollTop + r.clientHeight >= r.scrollHeight - 2 && r.scrollTop > 0;
@@ -345,7 +346,8 @@ function again() {
   note();
   drawn.forEach((x) => x.el.remove());
   drawn = [];
-  later();
+  // At once, or the view would shrink and lose its place.
+  redraw();
 }
 watch([d.allowed, d.folder, () => props.size], again);
 const dark = new MutationObserver(again);

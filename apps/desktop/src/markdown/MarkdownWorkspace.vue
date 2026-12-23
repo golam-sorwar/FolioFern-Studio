@@ -96,7 +96,7 @@ function note() {
   if (shows.value.source && (leader === 'source' || mode.value === 'source')) {
     const t = editor.value?.top();
     if (t) place = l.start(t.line) + t.part * l.text[t.line]!.length;
-  } else if (shows.value.live) place = d.ahead(Math.round(preview.value?.top().at ?? 0));
+  } else if (shows.value.live) place = d.ahead(Math.round(preview.value?.top()?.at ?? 0));
 }
 async function show(m: Mode) {
   if (m === mode.value) return;

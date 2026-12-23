@@ -1752,6 +1752,19 @@ const flows = {
     await view().getByText('Saved', { exact: true }).waitFor();
     for (let i = 0; i < 20 && !/Hello/.test(await text.inputValue()); i++) await page.keyboard.press('Control+y');
 
+    // Letters put together by an input method come as one step, and nothing disturbs them before that.
+    const ime = await page.context().newCDPSession(page),
+      calm = await text.inputValue();
+    await text.focus();
+    await page.keyboard.press('Control+End');
+    for (const w of ['k', 'か', 'かn', 'かん', '漢'])
+      await ime.send('Input.imeSetComposition', { text: w, selectionStart: w.length, selectionEnd: w.length });
+    await ime.send('Input.insertText', { text: '漢字' });
+    await until(async () => (await text.inputValue()) === `${calm}漢字`, 'the finished word is there once');
+    await live.getByText(/漢字$/).waitFor();
+    await page.keyboard.press('Control+z');
+    await until(async () => (await text.inputValue()) === calm, 'one step takes it back');
+
     // Outline, both-way scrolling and a click in the preview.
     await view().getByRole('list', { name: 'Outline' }).getByRole('button', { name: 'Part 60', exact: true }).click();
     const near = (where, words) =>
@@ -2102,6 +2115,8 @@ const flows = {
       await allow.click();
     }
     await live.getByText(/wasn’t found/).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await view().locator('.source').evaluate((e) => e.scrollTop), 0, 'the source stays where it was');
     await shot('md-missing');
     await answer(join(home, 'notes', 'pictures', 'hills.jpg'));
     await live.getByRole('button', { name: 'Relink…' }).click();
