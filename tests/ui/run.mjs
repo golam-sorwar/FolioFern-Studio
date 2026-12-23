@@ -4,11 +4,12 @@
  * Every flow also fails on a script error, a blocked style, or a request that leaves this computer.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launch, root } from './app.mjs';
 
 const shots = process.env.FF_SHOTS;
@@ -44,8 +45,8 @@ const helpers = (app) => {
       return join(app.out, name);
     },
     /**
-     * Waits until a message was shown. A message leaves after five seconds, and a check in the flow beside this one can
-     * stop this program for longer, so the page's own record is read instead of the screen.
+     * Waits until a message was shown. A message leaves after five seconds, so the page's own record is read instead
+     * of the screen.
      */
     told: async (text) => {
       const from = app.notices.length;
@@ -3358,7 +3359,6 @@ echo 'ColorModel/Output Mode: Gray *RGB'`,
 }
 
 if (shots) mkdirSync(shots, { recursive: true });
-const wanted = process.argv.slice(2);
 let failed = 0;
 const one = async ([name, flow], port) => {
   const started = Date.now();
@@ -3386,15 +3386,31 @@ const one = async ([name, flow], port) => {
     await app.close();
   }
 };
-const list = Object.entries(flows).filter(([n]) => !wanted.length || wanted.includes(n));
-// Two at a time keeps timing realistic on small machines.
-let next = 0;
-await Promise.all(
-  [0, 1].map(async () => {
-    while (next < list.length) {
-      const i = next++;
-      await one(list[i], (Number(process.env.FF_PORT) || 4820) + i);
-    }
-  }),
-);
+/** Runs a flow in a program of its own. A check that stops one flow must not make the other miss a message. */
+const apart = (name, port) =>
+  new Promise((done) => {
+    const env = { ...process.env, FF_ALONE: '1', FF_PORT: String(port) };
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), name], { env, stdio: 'inherit' });
+    child.on('error', (e) => done(console.log(`FAIL ${name}: ${e.message}`) ?? 1));
+    child.on('exit', (code) => done(code === 0 ? 0 : 1));
+  });
+const wanted = process.argv.slice(2);
+const unknown = wanted.filter((n) => !(n in flows));
+assert.deepEqual(unknown, [], 'there are no such flows');
+const list = Object.keys(flows).filter((n) => !wanted.length || wanted.includes(n));
+const first = Number(process.env.FF_PORT) || 4820;
+if (process.env.FF_ALONE) {
+  await one([list[0], flows[list[0]]], first);
+} else {
+  // Two at a time keeps timing realistic on small machines.
+  let next = 0;
+  await Promise.all(
+    [0, 1].map(async () => {
+      while (next < list.length) {
+        const i = next++;
+        failed += await apart(list[i], first + i);
+      }
+    }),
+  );
+}
 process.exitCode = failed ? 1 : 0;
