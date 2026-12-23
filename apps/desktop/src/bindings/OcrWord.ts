@@ -12,4 +12,8 @@ confidence: number, line: number, block: number,
 /**
  * A gap follows. Languages written without spaces have none inside a line.
  */
-space: boolean, };
+space: boolean, 
+/**
+ * Clockwise degrees that bring this word upright, where it stands differently from its page.
+ */
+turn?: number, };

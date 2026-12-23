@@ -27,7 +27,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one, with cards, receipts, photos, books and piles. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, cards_are_cut_out_and_printed_in_their_real_size_on_one_page, UI flows scan, device, profiles, jam |
 | 07 | Compress PDF | §8 | Done | Lossless, quality presets and target size | compression_and_grey |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
-| 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
+| 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place, a_full_scan_with_a_typed_footer_gives_every_word_exactly_once, shaded_small_and_turned_print_on_one_page_is_read |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
 | 11 | Word to PDF | C02 | Partial | Built in, with charts and SmartArt; equations and some drawings are named as left out | office_round_trip_and_reconstruction, bars_of_a_chart_in_a_text_are_as_high_as_their_numbers |
 | 12 | PowerPoint to PDF | C02 | Partial | Built in, with charts; some effects are named as left out, with their slide | office_round_trip…, what_a_chart_loses_is_named_with_its_place |
