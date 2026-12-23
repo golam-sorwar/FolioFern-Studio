@@ -37,6 +37,8 @@ const defaults: Settings = {
   ocrFavourites: [],
   ocrRecent: [],
   ocrProfile: 'any',
+  clipEmail: { bytes: 20_000_000, height: 480 },
+  clipMessaging: { bytes: 16_000_000, height: 720 },
 };
 export const settings = reactive<Settings>({ ...defaults });
 export const capabilities = ref<Capabilities | null>(null);
@@ -380,6 +382,13 @@ export function firstValues(fields: Field[]): Values {
   const v = first(fields);
   if ('languages' in v && settings.ocrLanguages.length) v.languages = [...settings.ocrLanguages];
   if ('profile' in v) v.profile = settings.ocrProfile;
+  if ('mailLimit' in v)
+    Object.assign(v, {
+      mailLimit: settings.clipEmail.bytes,
+      mailHeight: settings.clipEmail.height,
+      chatLimit: settings.clipMessaging.bytes,
+      chatHeight: settings.clipMessaging.height,
+    });
   return v;
 }
 /** Remembers what was chosen for recognition, installed or not. */
@@ -389,6 +398,14 @@ export async function rememberLanguages(v: Values): Promise<void> {
   const profile = typeof v.profile === 'string' ? (v.profile as Settings['ocrProfile']) : settings.ocrProfile;
   if (now.join() === settings.ocrLanguages.join() && profile === settings.ocrProfile) return;
   await saveSettings({ ocrLanguages: now, ocrRecent: remembered(now, settings.ocrRecent), ocrProfile: profile });
+}
+
+/** Remembers the limits for email and messages when they were used. */
+export async function rememberClips(v: Values): Promise<void> {
+  if (v.preset === 'email')
+    await saveSettings({ clipEmail: { bytes: v.mailLimit as number | null, height: Number(v.mailHeight) } });
+  if (v.preset === 'messaging')
+    await saveSettings({ clipMessaging: { bytes: v.chatLimit as number | null, height: Number(v.chatHeight) } });
 }
 
 /** Steps prepared elsewhere for the batch view to pick up. */

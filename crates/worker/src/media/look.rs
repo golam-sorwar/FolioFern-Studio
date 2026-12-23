@@ -2,7 +2,7 @@
 pub use super::source::probe;
 use super::{
     cut, engine, local_input, mend, overhead, picture_encoder, readable,
-    settings::{container, parse, title},
+    settings::{container, parse, title, Settings},
     source::Source,
     streams::{self, Deal, Kind},
 };
@@ -31,8 +31,18 @@ pub fn answer(input: &Input, ask: &MediaAsk) -> Result<Value> {
 
 /// Every track with what will happen to it, and whether that is possible at all.
 fn plan(source: &Source, format: &str, settings: &Value) -> Result<Value> {
-    let s = parse(settings)?;
+    let mut s = parse(settings)?;
     let target = container(format)?;
+    if s.task == "repair" {
+        // Copying is tried first, and what it can't save is converted.
+        let copy = Settings {
+            codec: "copy".into(),
+            ..s.clone()
+        };
+        if super::check(source, &copy, &target, &streams::choices(source, &copy, &target)).is_ok() {
+            s = copy;
+        }
+    }
     let list = streams::choices(source, &s, &target);
     let kept = cut::Kept::new(&s, source.duration);
     let seconds = kept.as_ref().map_or(0., |k| k.seconds()) / s.speed.unwrap_or(1.);
@@ -45,6 +55,15 @@ fn plan(source: &Source, format: &str, settings: &Value) -> Result<Value> {
         });
     let codec = streams::picture_codec(source, &s, &target);
     let film = !target.video.is_empty();
+    let encoder = if film && !s.copies() {
+        picture_encoder(&s, codec, &target)
+    } else {
+        None
+    };
+    // Lists of codecs promise more than a computer has, so the engine is asked.
+    let problem = problem.or_else(|| {
+        (film && !s.copies() && encoder.is_none()).then(|| format!("this computer can’t write {} video", title(codec)))
+    });
     let sounds = list
         .iter()
         .filter(|c| c.track.kind == Kind::Audio && c.deal != Deal::Lose)
@@ -56,7 +75,7 @@ fn plan(source: &Source, format: &str, settings: &Value) -> Result<Value> {
         "chapters": if s.strip_metadata || matches!(target.mux, "gif" | "avi" | "flv" | "mpegts" | "mpeg") { 0 } else { source.chapters.len() },
         "hdr": source.hdr,
         "variable": source.variable,
-        "encoder": if film && !s.copies() { picture_encoder(&s, codec, &target) } else { None },
+        "encoder": encoder,
         "overhead": s.max_bytes.map(|m| overhead(target.mux, m, seconds, source.fps, sounds as u64)),
         "hevc": { "read": readable("hevc"), "write": picture_encoder(&s, "hevc", &target).is_some() },
         "name": title(source.codec()),

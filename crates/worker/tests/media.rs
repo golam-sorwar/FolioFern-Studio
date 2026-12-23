@@ -913,6 +913,14 @@ fn tracks_are_treated_as_announced() {
     let told = plan("webm", json!({"preset": "original"}));
     assert!(told["problem"].as_str().unwrap().contains("H.264"), "{told}");
     assert!(b.go(&[&source], "webm", json!({"preset": "original"})).is_err());
+    // What the engine can do with HEVC is said beforehand, and is true.
+    let told = plan("mp4", json!({"codec": "hevc"}));
+    let written = b.go(&[&source], "mp4", json!({"codec": "hevc"})).is_ok();
+    assert_eq!(
+        (told["problem"].is_null(), told["hevc"]["write"] == true),
+        (written, written),
+        "{told}"
+    );
 }
 
 #[test]

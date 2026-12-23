@@ -1320,7 +1320,17 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
                 };
                 s.height = Some(s.height.unwrap_or(height).min(height));
             }
-            rate = Some(kbps);
+            // Room that a short clip doesn't need stays empty instead of filling the file to its limit.
+            let sized = frame(&s, source.width as f64, source.height as f64);
+            let fps = s.fps.unwrap_or(source.fps * speed);
+            let fine = rate_for(
+                s.quality.unwrap_or(23).saturating_sub(5),
+                sized.0 * sized.1,
+                fps,
+                false,
+                0.,
+            );
+            rate = Some(kbps.min(fine));
         } else {
             audio_rate = total;
         }

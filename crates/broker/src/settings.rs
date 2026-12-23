@@ -81,6 +81,8 @@ pub struct Settings {
     pub ocr_favourites: Vec<String>,
     pub ocr_recent: Vec<String>,
     pub ocr_profile: OcrProfile,
+    pub clip_email: ClipLimit,
+    pub clip_messaging: ClipLimit,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -111,9 +113,33 @@ impl Default for Settings {
             ocr_favourites: vec![],
             ocr_recent: vec![],
             ocr_profile: OcrProfile::Any,
+            clip_email: ClipLimit {
+                bytes: Some(20_000_000),
+                height: 480,
+            },
+            clip_messaging: ClipLimit {
+                bytes: Some(16_000_000),
+                height: 720,
+            },
         }
     }
 }
+/// What a video for one purpose may measure, as last chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClipLimit {
+    /// No limit when missing.
+    #[ts(type = "number | null")]
+    pub bytes: Option<u64>,
+    pub height: u32,
+}
+impl ClipLimit {
+    fn fits(&self) -> bool {
+        (2..=16_384).contains(&self.height) && self.bytes.is_none_or(|b| (1000..=1 << 50).contains(&b))
+    }
+}
+
 impl Settings {
     pub fn check(&self) -> Result<()> {
         let ok = self.author.len() <= 80
@@ -122,6 +148,8 @@ impl Settings {
             && self.shortcuts.len() <= 100
             && self.sizes.len() <= 100
             && self.sizes.iter().all(SavedSize::fits)
+            && self.clip_email.fits()
+            && self.clip_messaging.fits()
             && self.language.len() <= 12
             && [&self.ocr_languages, &self.ocr_favourites, &self.ocr_recent]
                 .iter()

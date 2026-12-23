@@ -53,7 +53,7 @@ impl Shell for Bridge {
     }
 }
 /// The desktop window's policy, with this server in place of the native bridge.
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
 struct Answer(u16, &'static str, Vec<u8>);
 fn js(v: Value, code: u16) -> Answer {
     Answer(code, "application/json", v.to_string().into_bytes())

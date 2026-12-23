@@ -76,6 +76,7 @@ interface Results {
   printFile: null;
   check: DocumentCheck;
   hidden: HiddenItem[];
+  lookAtMedia: unknown;
   sensitive: SensitiveHit[];
   suggestFields: NewField[];
   previewData: DataPreview;
