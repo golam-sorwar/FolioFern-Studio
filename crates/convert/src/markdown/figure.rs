@@ -7,8 +7,9 @@ use crate::{
     builtin::ink::{Fill, Ink, Op, Page, Rgb, Seg},
     text::esc,
 };
-use ff_core::{FfError, MdDrawing, MdDrawingNote, MdDrawingSpot, Result};
+use ff_core::{FfError, MdDrawing, MdDrawingNote, MdDrawingSpot, MdFamily, Result};
 use ff_pdf::{geom::Matrix, Pdfium};
+use serde_json::Value;
 use std::{
     collections::{hash_map::DefaultHasher, HashMap},
     fmt::Write,
@@ -19,6 +20,8 @@ use std::{
 /// The largest picture, in pixels, and its longest side.
 const MOST_PIXELS: f64 = 60e6;
 const LONGEST_SIDE: f64 = 20_000.0;
+/// No drawing uses more files than this.
+const MOST_FILES: usize = 50;
 
 /// A fence and the room it is drawn for.
 #[derive(Debug, Clone, Copy)]
@@ -52,6 +55,39 @@ pub struct Shown {
     pub table: Vec<Vec<String>>,
     /// Places from the top left corner, and the words they show when somebody points at them.
     pub spots: Vec<([f64; 4], String)>,
+}
+
+/// Whether this version draws the language.
+pub fn known(language: &str) -> bool {
+    super::registry::family(language).is_some_and(|f| Registry::standard().find(f, language).is_some())
+}
+/// Names of the files a chart or map wants, as its source writes them.
+pub fn files(language: &str, source: &str) -> Vec<String> {
+    fn walk(v: &Value, map: bool, out: &mut Vec<String>) {
+        match v {
+            Value::Array(a) => a.iter().for_each(|v| walk(v, map, out)),
+            Value::Object(o) => {
+                for (k, v) in o {
+                    match v {
+                        Value::String(s) if k == "url" || map && matches!(k.as_str(), "data" | "base") => {
+                            if out.len() < MOST_FILES && !out.contains(s) {
+                                out.push(s.clone());
+                            }
+                        }
+                        v => walk(v, map, out),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    if let Some(f @ (MdFamily::Chart | MdFamily::Map)) = super::registry::family(language) {
+        if let Ok(v) = serde_json::from_str(source) {
+            walk(&v, f == MdFamily::Map, &mut out);
+        }
+    }
+    out
 }
 
 /// Draws a fence. Mistakes carry their line and column inside the source, counted from 0.

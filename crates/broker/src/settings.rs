@@ -110,6 +110,7 @@ pub struct Settings {
     pub ocr_profile: OcrProfile,
     pub clip_email: ClipLimit,
     pub clip_messaging: ClipLimit,
+    pub markdown: MarkdownView,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -149,7 +150,46 @@ impl Default for Settings {
                 bytes: Some(16_000_000),
                 height: 720,
             },
+            markdown: MarkdownView::default(),
         }
+    }
+}
+/// How Markdown documents are shown, as last chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct MarkdownView {
+    /// `read`, `source`, `split` or `print`.
+    pub mode: String,
+    /// Height of the letters in pixels.
+    pub size: f32,
+    /// Lines per height of the letters.
+    pub leading: f32,
+    /// Longest line in letters. Zero uses the whole width.
+    pub width: u32,
+    pub side: bool,
+    pub typewriter: bool,
+    pub focus: bool,
+}
+impl Default for MarkdownView {
+    fn default() -> Self {
+        Self {
+            mode: "split".into(),
+            size: 15.0,
+            leading: 1.6,
+            width: 80,
+            side: true,
+            typewriter: false,
+            focus: false,
+        }
+    }
+}
+impl MarkdownView {
+    fn fits(&self) -> bool {
+        ["read", "source", "split", "print"].contains(&self.mode.as_str())
+            && (8.0..=40.0).contains(&self.size)
+            && (1.0..=3.0).contains(&self.leading)
+            && self.width <= 400
     }
 }
 /// What a video for one purpose may measure, as last chosen.
@@ -178,6 +218,7 @@ impl Settings {
             && self.sizes.iter().all(SavedSize::fits)
             && self.clip_email.fits()
             && self.clip_messaging.fits()
+            && self.markdown.fits()
             && self.prints.len() <= 100
             && self.prints.iter().all(SavedPrint::fits)
             && self.language.len() <= 12

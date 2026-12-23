@@ -724,7 +724,7 @@ pub enum MdAsk {
     Agree(bool),
     /// Writes the present state to a file.
     Save(std::path::PathBuf),
-    /// Writes the present state with other addresses, for printing alone.
+    /// Writes the present state with other addresses, for printing alone. Tells which files its drawings name.
     Print {
         to: std::path::PathBuf,
         list: Vec<(String, String)>,
@@ -741,9 +741,23 @@ pub enum MdAsk {
         address: String,
         max: u32,
     },
+    /// Draws one fence, for the page or into a file. Without `files` it may ask for them first.
+    Drawing {
+        fence: crate::MdFence,
+        files: Option<Vec<(String, std::path::PathBuf)>>,
+        /// Fences that are still there; what is known of others is forgotten.
+        keep: Option<Vec<u32>>,
+        to: Option<(std::path::PathBuf, crate::MdDrawingKind)>,
+    },
+    Templates,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum MdTold {
+    /// Names of files as sources of drawings write them.
+    Files(Vec<String>),
+    /// Nothing when this version doesn't draw the language.
+    Drawing(Option<Box<crate::MdDrawing>>),
+    Templates(Vec<crate::MdDrawingTemplate>),
     /// The document is not open here, because this worker is new.
     Unknown,
     Done,

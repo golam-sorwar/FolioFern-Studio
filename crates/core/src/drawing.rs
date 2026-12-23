@@ -38,6 +38,29 @@ pub struct MdDrawing {
     pub stale: bool,
     pub trouble: Option<MdDrawingNote>,
 }
+/// A fence to draw alone, with the room it gets on a page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MdFence {
+    /// The same for as long as somebody writes in this fence.
+    pub block: u32,
+    pub language: String,
+    pub info: String,
+    pub source: String,
+    /// In points, like the size of ordinary text.
+    pub width: f64,
+    pub height: f64,
+    pub size: f64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MdDrawingKind {
+    Svg,
+    Png,
+    Pdf,
+}
 /// A working example that can be put into a document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

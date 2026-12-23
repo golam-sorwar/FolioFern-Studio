@@ -49,6 +49,9 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 - **Signatures** in an edited copy are removed and reported, because editing breaks them. Signing is always the last step.
 - **Finding a sheet of paper** refuses to guess. It needs a convex, filled, bright shape with an abrupt edge, otherwise the picture is left alone.
 
+- **Markdown Studio** keeps the text in the page and in the worker, and sends only changes (`crates/broker/src/markdown.rs`, `apps/desktop/src/lib/markdown/desk.ts`). Undo in the page is immediate. The worker reads again only the parts around a change (`crates/convert/src/markdown/again.rs`), which a test compares with a full reading over random changes. The broker keeps the steps, so that a crash of the worker or the application loses nothing.
+- **The source editor** is a native text field with transparent letters over the same letters in colour. Input methods, spelling and screen readers work as in any text field, which an editor drawn by ourselves would have to rebuild.
+
 ## Known risks
 
 - The RSA implementation is not constant-time in every step. Someone would need to measure precisely on the same computer during the moment of signing. Moving to system keychains would remove the risk.

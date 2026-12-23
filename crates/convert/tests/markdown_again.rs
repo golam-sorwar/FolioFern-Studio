@@ -2,7 +2,7 @@
 use ff_convert::markdown::Document;
 use ff_core::*;
 
-const WHOLE: &str = include_str!("made/mixed.md");
+const WHOLE: &str = include_str!("made/mixed.markdown");
 /// Text that changes what stands around it, or refers to something far away.
 const PIECES: [&str; 46] = [
     "a",

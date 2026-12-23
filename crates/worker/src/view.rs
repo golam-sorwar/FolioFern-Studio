@@ -2,7 +2,10 @@
 use crate::pipeline::{self, Context};
 use ff_convert::{
     components,
-    markdown::desk::{self, Desk},
+    markdown::{
+        desk::{self, Desk},
+        figure, templates,
+    },
     models, ocr,
 };
 use ff_core::protocol::{Answer, Ask, Edit, Input};
@@ -59,6 +62,8 @@ enum Open {
 pub struct Viewer {
     docs: HashMap<String, Open>,
     desks: HashMap<String, Desk>,
+    /// Drawings of documents. They live in another worker than the documents, which so stay quick to write in.
+    shelves: HashMap<String, figure::Shelf>,
 }
 
 fn pixels(i: DynamicImage, full: (u32, u32), warnings: Vec<Warning>) -> (Answer, Vec<u8>) {
@@ -485,6 +490,58 @@ impl Viewer {
         })
     }
 
+    fn drawing(
+        &mut self,
+        id: String,
+        fence: MdFence,
+        files: Option<Vec<(String, std::path::PathBuf)>>,
+        keep: Option<Vec<u32>>,
+        to: Option<(std::path::PathBuf, MdDrawingKind)>,
+    ) -> Result<MdTold> {
+        if !figure::known(&fence.language) {
+            return Ok(MdTold::Drawing(None));
+        }
+        let files = match files {
+            Some(f) => f,
+            None => match figure::files(&fence.language, &fence.source) {
+                names if names.is_empty() => vec![],
+                names => return Ok(MdTold::Files(names)),
+            },
+        };
+        let mut read = vec![];
+        for (name, path) in files {
+            // Larger ones are refused by every drawing, so they are not read.
+            if std::fs::metadata(&path)?.len() <= 64 << 20 {
+                read.push((name, std::fs::read(path)?));
+            }
+        }
+        let ask = figure::Ask {
+            language: &fence.language,
+            info: &fence.info,
+            source: &fence.source,
+            width: fence.width,
+            height: fence.height,
+            size: fence.size,
+            files: &read,
+        };
+        if let Some((to, kind)) = to {
+            let kind = match kind {
+                MdDrawingKind::Svg => figure::Kind::Svg,
+                MdDrawingKind::Png => figure::Kind::Png(300.0),
+                MdDrawingKind::Pdf => figure::Kind::Pdf,
+            };
+            let made = figure::export(&ask, kind).map_err(|t| {
+                FfError::invalid(format!("line {}, column {}: {}", t.line + 1, t.column + 1, t.message))
+            })?;
+            std::fs::write(to, made)?;
+            return Ok(MdTold::Done);
+        }
+        let shelf = self.shelves.entry(id).or_default();
+        if let Some(k) = keep {
+            shelf.keep(&k);
+        }
+        Ok(MdTold::Drawing(Some(Box::new(shelf.show(fence.block, &ask).into()))))
+    }
     fn markdown(&mut self, id: String, ask: MdAsk) -> Result<(Answer, Vec<u8>)> {
         let told = |t| Ok((Answer::Markdown(t), vec![]));
         let answer = |a| told(MdTold::Answer(Box::new(a), vec![]));
@@ -495,6 +552,7 @@ impl Viewer {
                 return told(MdTold::Done);
             }
             MdAsk::Close => {
+                self.shelves.remove(&id);
                 self.desks.remove(&id);
                 return told(MdTold::Done);
             }
@@ -508,6 +566,8 @@ impl Viewer {
                 let full = (i.width(), drop.round() as u32);
                 return Ok(pixels(DynamicImage::ImageRgba8(i), full, vec![]));
             }
+            MdAsk::Drawing { fence, files, keep, to } => return told(self.drawing(id, fence, files, keep, to)?),
+            MdAsk::Templates => return told(MdTold::Templates(templates::all())),
             MdAsk::Embedded { address, max } => return small(desk::embedded(&address)?, max),
             _ => {}
         }
@@ -525,7 +585,7 @@ impl Viewer {
             }
             MdAsk::Print { to, list } => {
                 std::fs::write(to, d.with_addresses(list)?)?;
-                told(MdTold::Done)
+                told(MdTold::Files(d.drawing_files()))
             }
             MdAsk::Compare { theirs, base } => {
                 let c = d.compare(&std::fs::read(theirs)?, &std::fs::read(base)?)?;

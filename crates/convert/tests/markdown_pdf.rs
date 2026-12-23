@@ -134,6 +134,18 @@ fn contents_numbers_notes_and_names_reach_the_pages() {
 }
 
 #[test]
+fn a_picture_and_its_words_stand_where_the_document_says() {
+    let left = |side: &str| {
+        let src = format!("![Words](my%20mark.png){{#fig:a width=20% align={side}}}\n");
+        let (b, ..) = make(&format!("side-{side}"), src.as_bytes(), &MarkdownOptions::default());
+        let t = Pdfium::get().unwrap().open(b, None).unwrap().text(0).unwrap();
+        t.chars[0].1.x
+    };
+    let (l, c, r) = (left("left"), left("center"), left("right"));
+    assert!(l + 50.0 < c && c + 50.0 < r, "{l} {c} {r}");
+}
+
+#[test]
 fn a_long_table_repeats_its_heading_and_keeps_every_cell() {
     let mut src = String::from("| No | Name | Address |\n|--:|:--|---|\n");
     for i in 0..200 {

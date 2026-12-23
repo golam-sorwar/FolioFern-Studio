@@ -1,5 +1,5 @@
 //! Diagrams, charts and maps. With QH_KEEP set, what is made is left in that folder to be looked at.
-use ff_convert::markdown::figure::{export, Ask, Kind, Shelf};
+use ff_convert::markdown::figure::{self, export, Ask, Kind, Shelf};
 use ff_pdf::Pdfium;
 
 fn ask<'a>(language: &'a str, source: &'a str) -> Ask<'a> {
@@ -1230,4 +1230,16 @@ fn every_example_of_the_documentation_is_drawn() {
         }
     }
     assert!(count >= 25, "{count}");
+}
+
+#[test]
+fn a_source_tells_which_files_it_wants() {
+    let chart = r#"{"data":{"url":"a.csv"},"layer":[{"data":{"url":"b/c d.json"}},{"data":{"url":"a.csv"}}]}"#;
+    assert_eq!(figure::files("vega-lite", chart), ["a.csv", "b/c d.json"]);
+    let map = r#"{"base":{"data":"land.json"},"data":"parts.geojson","rows":{"url":"n.csv"},"label":"x"}"#;
+    let mut all = figure::files("map", map);
+    all.sort();
+    assert_eq!(all, ["land.json", "n.csv", "parts.geojson"]);
+    assert!(figure::files("mermaid", chart).is_empty() && figure::files("chart", "{").is_empty());
+    assert!(figure::known("Mermaid") && !figure::known("d2") && !figure::known("text"));
 }

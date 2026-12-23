@@ -1,0 +1,302 @@
+/* How a Markdown document looks on screen. Everything is measured from the size of its text. */
+.live .part {
+  display: flow-root;
+  padding-bottom: 0.85em;
+  overflow-wrap: anywhere;
+}
+.live :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--display);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.012em;
+  margin: 0.5em 0 0;
+  text-wrap: balance;
+}
+.live h1 {
+  font-size: 2em;
+}
+.live h2 {
+  font-size: 1.5em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--line);
+}
+.live h3 {
+  font-size: 1.22em;
+}
+.live h4 {
+  font-size: 1.05em;
+}
+.live :is(h5, h6) {
+  font-size: 0.95em;
+  color: var(--muted);
+}
+.live :is(ul, ol) {
+  padding-left: 1.7em;
+}
+.live ul {
+  list-style: disc;
+}
+.live ul ul {
+  list-style: circle;
+}
+.live ol {
+  list-style: decimal;
+}
+.live li + li {
+  margin-top: 0.22em;
+}
+.live li.task {
+  list-style: none;
+}
+.live li.task > input {
+  float: left;
+  margin: 0.32em 0 0 -1.5em;
+  accent-color: var(--action);
+  opacity: 1;
+}
+.live :is(p, ul, ol, blockquote, figure, .wide, dl, .alert) + :is(p, ul, ol, blockquote, figure, .wide, dl, .alert) {
+  margin-top: 0.75em;
+}
+.live li > p.tight + :is(ul, ol) {
+  margin-top: 0.22em;
+}
+.live a {
+  color: var(--action);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+.live mark {
+  background: color-mix(in srgb, var(--qh-amber) 34%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 0.12em;
+}
+.live :is(sup, sub) {
+  line-height: 0;
+  font-size: 0.75em;
+}
+.live .note-sign {
+  text-decoration: none;
+  font-weight: 600;
+}
+.live :is(code, pre, kbd, samp, tt) {
+  font-family: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', 'Liberation Mono', monospace;
+  font-size: 0.88em;
+}
+.live code {
+  background: var(--sunken);
+  border-radius: 5px;
+  padding: 0.12em 0.35em;
+}
+.live kbd {
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 0.05em 0.35em;
+}
+.live figure.code {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--canvas);
+  overflow: hidden;
+}
+.live figure.code figcaption {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8em;
+  text-align: left;
+}
+.live figure.source {
+  border-style: dashed;
+}
+.live pre {
+  margin: 0;
+  padding: 0.8em 1em;
+  overflow: auto;
+  line-height: 1.5;
+  tab-size: 4;
+  scrollbar-width: thin;
+}
+.live pre code {
+  background: none;
+  padding: 0;
+  font-size: 1em;
+  overflow-wrap: normal;
+}
+.live .c-note {
+  color: var(--faint);
+  font-style: italic;
+}
+.live .c-word {
+  color: var(--md-link);
+}
+.live .c-text {
+  color: var(--md-code);
+}
+.live .c-number {
+  color: var(--md-meta);
+}
+.live blockquote {
+  margin: 0;
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 3px solid var(--line-strong);
+  color: var(--muted);
+}
+.live .alert {
+  --tone: var(--md-link);
+  padding: 0.7em 1em;
+  border-radius: var(--r);
+  border-left: 4px solid var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, transparent);
+}
+.live .alert.warn {
+  --tone: var(--warn);
+}
+.live .alert.bad {
+  --tone: var(--danger);
+}
+.live .alert.good {
+  --tone: var(--action);
+}
+.live .alert.high {
+  --tone: var(--md-meta);
+}
+.live .alert > :is(.title, summary) {
+  font-weight: 650;
+  color: var(--tone);
+}
+.live .alert > .title + * {
+  margin-top: 0.3em;
+}
+.live .wide {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.live table {
+  border-collapse: collapse;
+  font-size: 0.95em;
+  font-variant-numeric: tabular-nums;
+}
+/* Stretches of one long table are tables of their own, so their columns must not depend on the words inside. */
+.live table.long {
+  table-layout: fixed;
+  width: 100%;
+}
+.live .part:has(table.long) {
+  padding-bottom: 0;
+}
+.live :is(th, td) {
+  padding: 0.38em 0.75em;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.live th {
+  background: var(--sunken);
+  font-weight: 600;
+}
+.live .to-centre {
+  text-align: center;
+}
+.live .to-right {
+  text-align: right;
+}
+.live hr {
+  border: 0;
+  border-top: 1px solid var(--line-strong);
+  margin: 0.8em 0;
+}
+.live dt {
+  font-weight: 600;
+}
+.live dd {
+  margin: 0.15em 0 0.5em 1.5em;
+}
+.live figure.shown {
+  text-align: center;
+}
+.live figcaption,
+.live .caption {
+  color: var(--muted);
+  font-size: 0.9em;
+  text-align: center;
+}
+.live figure.shown figcaption {
+  text-align: inherit;
+  margin-top: 0.45em;
+}
+.live .picture {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+.live .picture canvas {
+  max-width: 100%;
+  height: auto;
+}
+.live .picture.none {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r);
+  color: var(--muted);
+  font-size: 0.88em;
+  text-align: left;
+}
+.live .picture .link {
+  cursor: pointer;
+}
+.live .formula {
+  display: inline-block;
+}
+.live .formula canvas {
+  display: inline-block;
+}
+.live .formula.display {
+  display: block;
+  text-align: center;
+  overflow-x: auto;
+}
+.live .formula.wrong code {
+  color: var(--danger);
+  text-decoration: underline wavy;
+  text-underline-offset: 0.25em;
+}
+.live .numbered-formula {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.live .footnote {
+  position: relative;
+  padding-left: 2em;
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.live .footnote .number {
+  position: absolute;
+  left: 0;
+  font-weight: 600;
+}
+.live .meta {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.live .meta pre {
+  background: var(--sunken);
+  border-radius: var(--r);
+  margin-top: 6px;
+}
+.live .break {
+  text-align: center;
+  color: var(--faint);
+  font-size: 0.8em;
+  border-top: 1px dashed var(--line-strong);
+  padding-top: 4px;
+}

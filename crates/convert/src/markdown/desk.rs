@@ -199,6 +199,20 @@ impl Desk {
         all.iter_mut().for_each(|a| a.range = self.range(a.range));
         all
     }
+    /// Files that charts and maps of the document name.
+    pub fn drawing_files(&self) -> Vec<String> {
+        let mut out = vec![];
+        for (i, b) in self.doc.tree().blocks.iter().enumerate() {
+            if let Block::Extension { language, .. } = &b.kind {
+                for f in super::figure::files(language, &self.doc.code(i)) {
+                    if !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+        out
+    }
     /// The text with other addresses. Nothing changes here.
     pub fn with_addresses(&self, list: Vec<(String, String)>) -> Result<String> {
         let c = self.doc.command(MdRange::default(), &MdCommand::Addresses { list })?;

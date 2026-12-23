@@ -3,6 +3,8 @@ import type { Capabilities } from '@/bindings/Capabilities';
 import type { FfError } from '@/bindings/FfError';
 import type { HistoryItem } from '@/bindings/HistoryItem';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
+import type { MarkdownChange } from '@/bindings/MarkdownChange';
+import type { MarkdownOpened } from '@/bindings/MarkdownOpened';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
@@ -11,6 +13,7 @@ import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, shallowRef, watchEffect } from 'vue';
 import { asError, call, listen, windowDo, windowStays } from './bridge';
 import { explain, note } from './format';
+import type { IconName } from './icons';
 import { remembered } from './languages';
 import { moving, refreshTransfers, transfers } from './transfers';
 import { start as first, toolById, type Field, type Values } from './tools';
@@ -41,6 +44,7 @@ const defaults: Settings = {
   ocrProfile: 'any',
   clipEmail: { bytes: 20_000_000, height: 480 },
   clipMessaging: { bytes: 16_000_000, height: 720 },
+  markdown: { mode: 'split', size: 15, leading: 1.6, width: 80, side: true, typewriter: false, focus: false },
 };
 export const settings = reactive<Settings>({ ...defaults });
 export const capabilities = ref<Capabilities | null>(null);
@@ -103,14 +107,21 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
     return;
   }
   const same = tabs.find(
-    (x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length && !Object.keys(values).length,
+    (x) =>
+      x.kind === 'tool' &&
+      x.tool === tool &&
+      !x.files.length &&
+      !files.length &&
+      !Object.keys(values).length &&
+      // Its start page may have become a document since.
+      (tool !== 'markdown-studio' || x.title === t.name),
   );
   if (same) {
     activeId.value = same.id;
     return;
   }
   const id = `tool-${++next}`;
-  tabs.push({ id, kind: 'tool', title: t.name, tool, files, values });
+  tabs.push({ id, kind: 'tool', title: tool === 'markdown-studio' ? (files[0]?.name ?? t.name) : t.name, tool, files, values });
   activeId.value = id;
 }
 
@@ -124,6 +135,28 @@ export function openCommand(text: string, option: number, files: OpenedFile[]): 
 /** Tabs holding work outside the native document: unapplied form entries, unsaved results. */
 export const unsaved = shallowReactive(new Map<string, () => boolean>());
 export const hasUnsaved = (t: Tab): boolean => (t.kind === 'document' && t.session.dirty) || !!unsaved.get(t.id)?.();
+
+/** Markdown documents that are already open and wait for their tab, by its name. */
+export const written = new Map<string, MarkdownOpened>();
+/** Opens a tab for a Markdown document that came from a crash or from another tab. */
+export function openMarkdown(o: MarkdownOpened): void {
+  const id = `tool-${++next}`;
+  written.set(id, o);
+  tabs.push({ id, kind: 'tool', title: o.name, tool: 'markdown-studio', files: [] });
+  activeId.value = id;
+}
+/** What other programs did to the files of open Markdown documents. */
+export const outside = shallowReactive(new Map<string, MarkdownChange>());
+/** Saves the work of a tab before it closes. Tells whether it did. */
+export const savers = shallowReactive(new Map<string, () => Promise<boolean>>());
+export interface Action {
+  label: string;
+  words?: string;
+  icon: IconName;
+  run: () => void;
+}
+/** What the tab in front can do, for the box that finds tools. */
+export const actions = shallowReactive(new Map<string, Action[]>());
 
 /** The file whose password is being asked for. */
 export const locked = ref<{ file: OpenedFile; error: FfError; done: (f: OpenedFile | null) => void } | null>(null);
@@ -188,8 +221,10 @@ export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
   // Office and text files have no editor here; the useful next step is a PDF.
   if (video.length) openTool('convert-video', video);
   if (audio.length) openTool('convert-audio', audio);
-  const markdown = documents.every((f) => f.info?.type === 'document' && f.info.format === 'md');
-  if (documents.length) openTool(markdown ? 'markdown-to-pdf' : 'office-to-pdf', documents);
+  const markdown = (f: OpenedFile) => f.info?.type === 'document' && f.info.format === 'md',
+    office = documents.filter((f) => !markdown(f));
+  for (const f of documents.filter(markdown)) openTool('markdown-studio', [f]);
+  if (office.length) openTool('office-to-pdf', office);
 }
 export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {
   adopt(f, await call('open', { handle: f.handle }), mode);
@@ -207,7 +242,8 @@ export async function recover(u: Unsaved): Promise<void> {
   try {
     const r = await call('recover', { id: u.id });
     leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
-    adopt(r.file, r.session);
+    if ('markdown' in r) openMarkdown(r.markdown);
+    else adopt(r.file, r.session);
   } catch (e) {
     report(e);
   }
@@ -241,6 +277,8 @@ export function closeTab(id: string, sure = false): void {
   // The tab goes first, so a second click can't reach its neighbour while the engine closes the file.
   tabs.splice(i, 1);
   unsaved.delete(id);
+  savers.delete(id);
+  actions.delete(id);
   if (t.kind === 'document') void call('close', { session: t.session.session }).catch(report);
   if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
 }
@@ -260,7 +298,7 @@ export async function refreshHistory(): Promise<void> {
 /** Shows a file of the history: here when there is an editor for it, otherwise in the computer's own program. */
 export async function reopen(h: HistoryItem): Promise<void> {
   if (!h.file) return;
-  if (/\.(pdf|jpe?g|png|webp|avif|hei[cf]|tiff?|bmp|gif|ico)$/i.test(h.name)) await openFiles([h.file]);
+  if (/\.(pdf|jpe?g|png|webp|avif|hei[cf]|tiff?|bmp|gif|ico|md|markdown|mdown|mkd)$/i.test(h.name)) await openFiles([h.file]);
   else await call('openFile', { handle: h.file.handle }).catch(report);
 }
 
@@ -363,6 +401,7 @@ export async function start(): Promise<void> {
       if (dropped.value) dropped.value(e.data);
       else void openFiles(e.data);
     } else if (e.type === 'scanned') scanned.value?.(e.data.file, e.data.blank);
+    else if (e.type === 'markdown') outside.set(e.data.session, e.data.change);
     else if (e.type === 'transfer') transfers.set(e.data.id, e.data);
     else Object.assign(settings, e.data);
   }, leave);
