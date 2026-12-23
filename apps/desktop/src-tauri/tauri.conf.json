@@ -1,9 +1,9 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "QuireHut",
-  "mainBinaryName": "foliofern-studio",
+  "mainBinaryName": "QuireHut",
   "version": "../package.json",
-  "identifier": "studio.foliofern.desktop",
+  "identifier": "studio.quirehut.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -106,26 +106,12 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerHooks": "installer.nsh",
         "headerImage": "artwork/header.bmp",
         "sidebarImage": "artwork/sidebar.bmp",
         "installerIcon": "icons/icon.ico"
       },
       "webviewInstallMode": {
         "type": "offlineInstaller"
-      }
-    },
-    "linux": {
-      "deb": {
-        "provides": [
-          "folio-fern-studio"
-        ],
-        "conflicts": [
-          "folio-fern-studio"
-        ],
-        "replaces": [
-          "folio-fern-studio"
-        ]
       }
     },
     "longDescription": "Edit PDFs, resize pictures and convert files offline. Search scanned pages, combine documents or process a folder of images without uploading your files."

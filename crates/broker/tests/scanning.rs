@@ -59,7 +59,7 @@ impl Desk {
         unsafe { std::env::set_var("SANE_CONFIG_DIR", dir.path().join("settings")) };
         let (tx, rx) = mpsc::channel();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let worker = root.join("../../target/debug/folio-worker");
+        let worker = root.join("../../target/debug/quirehut-worker");
         assert!(worker.is_file(), "build ff-worker first");
         let b = Broker::new(
             std::sync::Arc::new(Quiet(Mutex::new(tx), dir.path().join("saved.pdf"))),

@@ -5,6 +5,7 @@ import type { AnnotKind } from '@/bindings/AnnotKind';
 import type { Area } from '@/bindings/Area';
 import type { FfError } from '@/bindings/FfError';
 import type { FieldKind } from '@/bindings/FieldKind';
+import type { LengthUnit } from '@/bindings/LengthUnit';
 import type { MissingFont } from '@/bindings/MissingFont';
 import type { NextPage } from '@/bindings/NextPage';
 import type { ObjectRef } from '@/bindings/ObjectRef';
@@ -21,7 +22,7 @@ import type { TextBlock } from '@/bindings/TextBlock';
 import type { TextFit } from '@/bindings/TextFit';
 import type { Word } from '@/bindings/Word';
 import { asError, call } from './bridge';
-import { explain, note, stem } from './format';
+import { explain, fromPt, note, stem } from './format';
 import { follow, known, matches, things as thingsOf, union, type Known } from './objects';
 import type { Look } from './richtext';
 import { notify, report, settings, type Tab } from './store';
@@ -146,8 +147,313 @@ export function moved(count: number, pages: Set<number>, before: number): number
   return [...rest.slice(0, at), ...all.filter((i) => pages.has(i)), ...rest.slice(at)];
 }
 
+/** One spoken sentence and its place in a block of text. */
+export interface Sentence {
+  text: string;
+  from: number;
+  to: number;
+}
+const SPOKEN = 280,
+  short = new Set(['mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc', 'no', 'fig', 'eq', 'vol', 'ch', 'pp']);
+/** Sentences of a block, keeping where each begins and ends so its place can be shown. */
+export function splitSentences(text: string): Sentence[] {
+  const out: Sentence[] = [];
+  const add = (from: number, to: number) => {
+    let a = from,
+      b = Math.min(text.length, to);
+    while (a < b && /\s/.test(text[a]!)) a++;
+    while (b > a && /\s/.test(text[b - 1]!)) b--;
+    while (b - a > SPOKEN) {
+      let cut = a + SPOKEN;
+      while (cut > a && !/\s/.test(text[cut]!)) cut--;
+      if (cut === a) cut = Math.min(b, a + SPOKEN);
+      let end = cut;
+      while (end > a && /\s/.test(text[end - 1]!)) end--;
+      if (end > a) out.push({ text: text.slice(a, end), from: a, to: end });
+      a = cut;
+      while (a < b && /\s/.test(text[a]!)) a++;
+    }
+    if (b > a) out.push({ text: text.slice(a, b), from: a, to: b });
+  };
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === '\n') {
+      add(start, i);
+      start = i + 1;
+      continue;
+    }
+    if (!'.!?…'.includes(ch)) continue;
+    if (ch === '.') {
+      const word = /([a-z][a-z.]*)$/i.exec(text.slice(0, i))?.[1]?.toLowerCase().replace(/\.+$/, '');
+      if (word && (short.has(word) || /^[a-z]$/.test(word))) continue;
+    }
+    let j = i + 1;
+    while (j < text.length && '.!?…'.includes(text[j]!)) j++;
+    while (j < text.length && '"\'”’)]'.includes(text[j]!)) j++;
+    if (j < text.length && !/\s/.test(text[j]!)) continue;
+    add(start, j);
+    i = j - 1;
+    start = j;
+  }
+  add(start, text.length);
+  return out;
+}
+/** The part of a paragraph's box where a sentence sits, from its place among the lines. */
+export function sentenceArea(block: Pick<TextBlock, 'area' | 'lines' | 'text'>, from: number, to: number): Area {
+  const len = Math.max(1, block.text.length),
+    lines = Math.max(1, block.lines),
+    a = Math.max(0, Math.min(from, to)),
+    b = Math.max(a + 1, Math.min(len, Math.max(from, to))),
+    first = Math.min(lines - 1, Math.floor((a / len) * lines)),
+    last = Math.min(lines - 1, Math.max(first, Math.floor(((b - 1) / len) * lines))),
+    line = block.area.h / lines;
+  return { x: block.area.x, y: block.area.y + first * line, w: block.area.w, h: (last - first + 1) * line };
+}
+const rowSort = <T extends { area: Area }>(blocks: T[]): T[] => {
+  const byY = [...blocks].sort((a, b) => a.area.y - b.area.y || a.area.x - b.area.x),
+    rows: T[][] = [];
+  for (const b of byY) {
+    const row = rows.at(-1),
+      same =
+        row &&
+        row.some((x) => {
+          const top = Math.max(x.area.y, b.area.y),
+            bottom = Math.min(x.area.y + x.area.h, b.area.y + b.area.h);
+          return bottom - top > Math.min(x.area.h, b.area.h) * 0.5;
+        });
+    if (same) row.push(b);
+    else rows.push([b]);
+  }
+  return rows.flatMap((r) => r.sort((a, b) => a.area.x - b.area.x));
+};
+/** Paragraphs of a page in the order a person reads them: columns left to right, then top to bottom. */
+export function readingOrderBlocks<T extends { area: Area }>(blocks: T[]): T[] {
+  if (blocks.length < 2) return [...blocks];
+  const edges = [...new Set(blocks.flatMap((b) => [b.area.x, b.area.x + b.area.w]))].sort((a, b) => a - b);
+  for (let i = 1; i < edges.length; i++) {
+    const cut = (edges[i - 1]! + edges[i]!) / 2,
+      left = blocks.filter((b) => b.area.x + b.area.w <= cut),
+      right = blocks.filter((b) => b.area.x >= cut),
+      span = blocks.filter((b) => !left.includes(b) && !right.includes(b));
+    if (!left.length || !right.length) continue;
+    const leftEdge = Math.max(...left.map((b) => b.area.x + b.area.w)),
+      rightEdge = Math.min(...right.map((b) => b.area.x));
+    if (rightEdge - leftEdge < 6) continue;
+    const top = Math.max(Math.min(...left.map((b) => b.area.y)), Math.min(...right.map((b) => b.area.y))),
+      bottom = Math.min(Math.max(...left.map((b) => b.area.y + b.area.h)), Math.max(...right.map((b) => b.area.y + b.area.h)));
+    if (bottom - top <= 0) continue;
+    // A block crossing the gutter must sit fully above or below both columns to keep the columns whole.
+    const before = span.filter((b) => b.area.y + b.area.h <= top + 2),
+      after = span.filter((b) => b.area.y >= bottom - 2);
+    if (before.length + after.length !== span.length) continue;
+    return [
+      ...readingOrderBlocks(before),
+      ...readingOrderBlocks(left),
+      ...readingOrderBlocks(right),
+      ...readingOrderBlocks(after),
+    ];
+  }
+  return rowSort(blocks);
+}
+/** Search matches grouped under the page they belong to, with their place in the full list. */
+export function groupSearchHits(hits: SearchHit[]): { page: number; items: { index: number; hit: SearchHit }[] }[] {
+  const pages = new Map<number, { index: number; hit: SearchHit }[]>();
+  hits.forEach((hit, index) => {
+    const group = pages.get(hit.page) ?? [];
+    group.push({ index, hit });
+    pages.set(hit.page, group);
+  });
+  return [...pages.entries()].sort((a, b) => a[0] - b[0]).map(([page, items]) => ({ page, items }));
+}
+/** Words whose middle is inside a box, in line order. */
+export function wordsInArea(words: Word[], area: Area): Word[] {
+  return words
+    .filter((w) => {
+      const x = w.area.x + w.area.w / 2,
+        y = w.area.y + w.area.h / 2;
+      return x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h;
+    })
+    .sort((a, b) => a.line - b.line || a.area.x - b.area.x);
+}
+/** Plain text of the words in a copied area, with lines kept apart. */
+export function textInArea(words: Word[], area: Area): string {
+  const picked = wordsInArea(words, area);
+  return picked.reduce((s, w, i) => (i ? s + (w.line === picked[i - 1]!.line ? ' ' : '\n') : '') + w.text, '');
+}
+/** A quarter turn folded to 0, 90, 180 or 270 degrees. */
+export const normTurn = (degrees: number) => (((Math.round(degrees / 90) * 90) % 360) + 360) % 360;
+/** Size on screen after turning a page for reading. */
+export function turnSize(width: number, height: number, turn: number): { width: number; height: number } {
+  const t = normTurn(turn);
+  return t === 90 || t === 270 ? { width: height, height: width } : { width, height };
+}
+/** A point in the turned page as it is shown, in the page's own units. */
+export function toDisplayPoint(x: number, y: number, width: number, height: number, turn: number): Point {
+  const t = normTurn(turn);
+  if (t === 90) return { x: height - y, y: x };
+  if (t === 180) return { x: width - x, y: height - y };
+  if (t === 270) return { x: y, y: width - x };
+  return { x, y };
+}
+/** A point on the screen returned to the page's own units after turning it for reading. */
+export function fromDisplayPoint(x: number, y: number, width: number, height: number, turn: number): Point {
+  const t = normTurn(turn);
+  if (t === 90) return { x: y, y: height - x };
+  if (t === 180) return { x: width - x, y: height - y };
+  if (t === 270) return { x: width - y, y: x };
+  return { x, y };
+}
+/** Places visited while moving around a document, with one current place. */
+export interface Trail<T> {
+  list: T[];
+  at: number;
+}
+export function trailPush<T>(trail: Trail<T>, item: T, max = 100): Trail<T> {
+  const list = [...trail.list.slice(0, trail.at + 1), item];
+  if (list.length > max) list.splice(0, list.length - max);
+  return { list, at: list.length - 1 };
+}
+export function trailStep<T>(trail: Trail<T>, by: -1 | 1): { trail: Trail<T>; item: T } | null {
+  const at = trail.at + by,
+    item = trail.list[at];
+  return item === undefined ? null : { trail: { list: trail.list, at }, item };
+}
+
+export type ReadingOrder = 'auto' | 'top-bottom';
+/** Text blocks in the chosen reading order, with empty blocks left out. */
+export function reflowBlocks<T extends { area: Area; text?: string }>(blocks: T[], order: ReadingOrder = 'auto'): T[] {
+  const text = blocks.filter((b) => !!b.text?.trim());
+  return order === 'top-bottom' ? rowSort(text) : readingOrderBlocks(text);
+}
+export type ReflowRisk = 'empty' | 'forms' | 'table' | 'columns' | 'formula' | 'overlap';
+export interface ReflowBlock {
+  area: Area;
+  text: string;
+  lines?: number;
+  spans?: { font?: string; script?: string }[];
+}
+export interface ReflowPage {
+  kind?: PageContent['kind'];
+  blocks: ReflowBlock[];
+  fields?: { name?: string }[];
+}
+/** Why a page is not safe to reflow as flowing text; an empty list means it is clear. */
+export function reflowRisks(page: ReflowPage): ReflowRisk[] {
+  const blocks = page.blocks.filter((b) => b.text.trim()),
+    risks: ReflowRisk[] = [];
+  if (!blocks.length) risks.push('empty');
+  if ((page.fields?.length ?? 0) > 0) risks.push('forms');
+  for (let i = 0; i < blocks.length; i++)
+    for (let j = i + 1; j < blocks.length; j++) {
+      const a = blocks[i]!.area,
+        b = blocks[j]!.area,
+        w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x),
+        h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y),
+        small = Math.min(a.w * a.h, b.w * b.h);
+      if (w > 0 && h > 0 && small > 0 && (w * h) / small > 0.35) {
+        risks.push('overlap');
+        i = blocks.length;
+        break;
+      }
+    }
+  const edges = [...new Set(blocks.flatMap((b) => [b.area.x, b.area.x + b.area.w]))].sort((a, b) => a - b);
+  for (let i = 1; i < edges.length; i++) {
+    const cut = (edges[i - 1]! + edges[i]!) / 2,
+      left = blocks.filter((b) => b.area.x + b.area.w <= cut),
+      right = blocks.filter((b) => b.area.x >= cut),
+      span = blocks.filter((b) => !left.includes(b) && !right.includes(b));
+    if (!left.length || !right.length) continue;
+    const leftEdge = Math.max(...left.map((b) => b.area.x + b.area.w)),
+      rightEdge = Math.min(...right.map((b) => b.area.x));
+    if (rightEdge - leftEdge < 6) continue;
+    const top = Math.max(Math.min(...left.map((b) => b.area.y)), Math.min(...right.map((b) => b.area.y))),
+      bottom = Math.min(Math.max(...left.map((b) => b.area.y + b.area.h)), Math.max(...right.map((b) => b.area.y + b.area.h)));
+    if (bottom - top <= 0) continue;
+    if (span.some((b) => b.area.y + b.area.h > top + 2 && b.area.y < bottom - 2)) {
+      risks.push('columns');
+      break;
+    }
+  }
+  const cells = blocks.filter((b) => (b.lines ?? 1) <= 2 && b.text.length <= 80);
+  if (cells.length >= 4) {
+    const rows: ReflowBlock[][] = [];
+    for (const b of [...cells].sort((a, z) => a.area.y - z.area.y || a.area.x - z.area.x)) {
+      const row = rows.at(-1),
+        same =
+          row &&
+          row.some(
+            (x) =>
+              Math.min(x.area.y + x.area.h, b.area.y + b.area.h) - Math.max(x.area.y, b.area.y) >
+              Math.min(x.area.h, b.area.h) * 0.5,
+          );
+      if (same) row.push(b);
+      else rows.push([b]);
+    }
+    if (rows.filter((r) => r.length >= 2).length >= 2) risks.push('table');
+  }
+  const formula = blocks.some(
+    (b) =>
+      (b.spans ?? []).some((s) => /math|symbol|cmsy|cmmi|cmex|mt.?extra|stix.?math/i.test(s.font ?? '')) ||
+      (b.spans ?? []).filter((s) => s.script && s.script !== 'normal').length >= 3,
+  );
+  if (formula) risks.push('formula');
+  return risks;
+}
+export interface HandoffContext {
+  page: number;
+  chosen: number[];
+  selectedText?: string;
+}
+/** Page list carried into another tool: chosen pages first, otherwise the current page. */
+export function handoffPageList(ctx: HandoffContext): string {
+  const sorted = [...new Set(ctx.chosen.filter((n) => Number.isInteger(n) && n >= 0))].sort((a, b) => a - b);
+  return sorted.length ? ranges(new Set(sorted)) : String(Math.max(0, Math.floor(ctx.page)) + 1);
+}
+/** Values another tool can use from the current session: selected pages and current page position. */
+export function handoffValues(fields: { key: string; type: string }[], ctx: HandoffContext): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const f of fields) {
+    if (f.key === 'pages' && f.type === 'pages') out.pages = handoffPageList(ctx);
+    if (f.key === 'page' && f.type === 'number') out.page = Math.max(0, Math.floor(ctx.page)) + 1;
+    if (f.key === 'find' && f.type === 'text' && ctx.selectedText?.trim()) out.find = ctx.selectedText.trim();
+  }
+  return out;
+}
+/** Scroll position of the other pane, keeping both ends of the two pages in step. */
+export function linkedScrollTop(value: number, fromMax: number, toMax: number): number {
+  if (toMax <= 0) return 0;
+  if (fromMax <= 0) return Math.min(toMax, Math.max(0, value));
+  return Math.round(Math.min(1, Math.max(0, value / fromMax)) * toMax);
+}
+/** A distance in points written in the units chosen in settings. */
+export function measureLabel(a: Point, b: Point, unit: LengthUnit): string {
+  return `${fromPt(Math.hypot(b.x - a.x, b.y - a.y), unit)} ${unit}`;
+}
+export interface CalloutPlacement {
+  label: Area;
+  arrow: [Point, Point];
+}
+/** A callout box above its target, or below when there is no room, with an arrow to the target. */
+export function calloutPlacement(target: Area, pageWidth: number, pageHeight: number): CalloutPlacement {
+  const w = Math.min(170, Math.max(80, pageWidth - 8)),
+    h = 36,
+    above = target.y - h - 16 >= 0,
+    x = Math.min(Math.max(4, target.x), Math.max(4, pageWidth - w - 4)),
+    y = above ? target.y - h - 16 : Math.max(4, Math.min(pageHeight - h - 4, target.y + target.h + 16)),
+    label: Area = { x, y, w, h },
+    targetX = Math.min(pageWidth, Math.max(0, target.x + target.w / 2)),
+    targetTop = Math.max(0, target.y),
+    targetBottom = Math.min(pageHeight, target.y + target.h),
+    start = above ? { x: x + w / 2, y: y + h } : { x: x + w / 2, y },
+    end = above ? { x: targetX, y: targetTop } : { x: targetX, y: targetBottom };
+  return { label, arrow: [start, end] };
+}
+
 const pale = '#ffd84d',
   ink = '#1b4f8f';
+export type ReviewPlan =
+  { tool: 'stamp'; text: string; colour?: string } | { tool: 'callout'; text: string } | { tool: 'measure' };
 /** Fixed sizes the engine uses for comments. */
 export const NOTE_TEXT = 12,
   NOTE_LINE = 2;
@@ -210,12 +516,35 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     secrets = ref<string[]>([]),
     /** The next rectangle drawn on a page fills the window. */
     zooming = ref(false),
+    /** The part of the page being read aloud, highlighted on the page. */
+    speechMark = shallowRef<{ page: number; area: Area; text: string } | null>(null),
+    /** Quarter turns shown while reading; they never change the file. */
+    turns = reactive(new Map<number, number>()),
+    /** Whether the next box drawn on a page is copied as text or a picture. */
+    copying = ref(false),
+    copyRegion = shallowRef<{ page: number; area: Area } | null>(null),
+    /** Removes one drawing at a time where the ink layer allows it. */
+    eraser = ref(false),
+    /** The next mark drawn on a page is a review stamp, callout or measurement. */
+    review = ref<ReviewPlan | null>(null),
     /** Finishes text being typed on a page. */
     pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
     /** Finishes a move that is only shown so far. */
     moving = shallowRef<(() => Promise<boolean>) | null>(null),
     /** A text that should be opened for typing; the page it stands on takes it from here. */
     typeIn = shallowRef<{ page: number; block: TextBlock } | null>(null);
+  /** Whether the file on disk is still the one this document was opened from. */
+  const source = reactive({ changed: false, missing: false });
+  async function checkSource(): Promise<boolean> {
+    try {
+      const s = await call('sourceState', { session: id });
+      source.changed = s.changed;
+      source.missing = s.missing;
+    } catch {
+      // A closed session has nothing left to check.
+    }
+    return source.changed;
+  }
   /** Text found in a scanned page, while its paragraphs are chosen. */
   const scan = ref<Scan | null>(null);
   async function readScan(languages: string[]): Promise<void> {
@@ -505,8 +834,17 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
       c = s && contents.get(s.page);
     return s && c ? { page: s.page, text: textOf(c.words, s.from, s.to), areas: areasOf(c.words, s.from, s.to) } : null;
   });
-  watch(mode, () => {
+  watch(mode, (now) => {
     selection.value = picked.value = draft.value = things.value = cropping.value = failure.value = null;
+    if (now !== 'view') {
+      turns.clear();
+      copying.value = false;
+      copyRegion.value = null;
+    }
+    if (now !== 'annotate') {
+      eraser.value = false;
+      review.value = null;
+    }
   });
   watch(editTool, () => {
     painter.value = null;
@@ -514,6 +852,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   });
   watch([addTool, noteTool, formTool], () => {
     draft.value = null;
+    review.value = null;
   });
   // Yellow suits a highlight and is unreadable as text or thin lines.
   watch(noteTool, (now) => {
@@ -525,6 +864,28 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   const typed = () => !!pendingText.value && (!text.value || text.value.state.dirty),
     pending = computed(() => tab.session.dirty || Object.keys(entries).length > 0 || typed());
   const author = () => settings.author || 'Reviewer';
+  const turnOf = (page: number) => normTurn(turns.get(page) ?? 0);
+  const turnPage = (page: number, by: number) => {
+    const next = normTurn(turnOf(page) + by);
+    if (next) turns.set(page, next);
+    else turns.delete(page);
+  };
+  const turnAll = (by: number) => {
+    const count = info.value.pages.length;
+    if (!count) return;
+    const first = turnOf(0),
+      same = info.value.pages.every((_, i) => turnOf(i) === first);
+    if (same) {
+      const next = normTurn(first + by);
+      if (!next) turns.clear();
+      else for (let i = 0; i < count; i++) turns.set(i, next);
+    } else for (let i = 0; i < count; i++) turnPage(i, by);
+  };
+  const clearTurns = () => turns.clear();
+  const viewSize = (page: number) => {
+    const p = info.value.pages[page];
+    return p ? turnSize(p.width, p.height, turnOf(page)) : { width: 1, height: 1 };
+  };
   return {
     tab,
     id,
@@ -584,9 +945,25 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     moving,
     searching,
     secrets,
+    source,
+    checkSource,
     zooming,
+    speechMark,
+    turns,
+    copying,
+    copyRegion,
+    eraser,
+    review,
+    turnOf,
+    turnPage,
+    turnAll,
+    clearTurns,
+    viewSize,
     author,
     goTo: (p: number, y = 0) => {
+      void [p, y];
+    },
+    reveal: (p: number, y = 0) => {
       void [p, y];
     },
     zoomTo: (p: number, a: Area) => {

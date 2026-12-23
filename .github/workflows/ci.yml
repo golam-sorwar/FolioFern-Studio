@@ -13,6 +13,8 @@ concurrency:
 env:
   # New lints in a later compiler must not stop a build that worked yesterday.
   RUSTUP_TOOLCHAIN: 1.100.1
+  # Pin the browser test runner so upstream updates do not break checks or bust the Chromium cache.
+  PLAYWRIGHT_VERSION: "1.66.1"
   # Use identical code generation for the worker build and the tests that launch it.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -52,21 +54,32 @@ jobs:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev nasm
+        run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev nasm
       - if: runner.os == 'Windows'
-        run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+        run: |
+          retry() {
+            for i in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$i" -eq 3 ]; then return 1; fi
+              sleep 10
+            done
+          }
+          retry choco install -y nasm
+          echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - run: node scripts/setup.mjs
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: apps/desktop
       - run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
   test:
     # Linux reads HEIC with libheif. The other systems are tested as packaged, with the codec of the system.
+    # macOS uses Intel here because GitHub's standard Apple Silicon pool often times out waiting for a machine;
+    # release.yml still builds and tries both Apple Silicon and Intel installers.
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, heif: true, media: linux-x64 }
-          - { os: macos-15, heif: false, media: macos-apple-silicon }
+          - { os: macos-15-intel, heif: false, media: macos-intel }
           - { os: windows-2022, heif: false }
     runs-on: ${{ matrix.os }}
     env:
@@ -95,26 +108,42 @@ jobs:
       - name: Linux libraries and checkers
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265 libheif-plugin-libde265 libheif-plugin-aomdec nasm qpdf poppler-utils openssl \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev libheif-examples libheif-plugin-x265 libheif-plugin-libde265 libheif-plugin-aomdec nasm qpdf poppler-utils openssl \
             meson ninja-build ffmpeg tesseract-ocr tesseract-ocr-por tesseract-ocr-spa tesseract-ocr-ben tesseract-ocr-eng tesseract-ocr-osd \
             libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw fonts-liberation
       - name: macOS libraries and checkers
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install nasm meson pkgconf qpdf poppler openssl@3 tesseract tesseract-lang
-          brew install --cask libreoffice
+          retry() {
+            for i in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$i" -eq 3 ]; then return 1; fi
+              sleep 10
+            done
+          }
+          retry brew install nasm pkgconf qpdf poppler openssl@3 tesseract tesseract-lang
+          retry brew install --cask libreoffice
           echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
       - name: Windows checkers
         if: runner.os == 'Windows'
         run: |
-          choco install -y nasm qpdf poppler openssl tesseract
+          retry() {
+            for i in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$i" -eq 3 ]; then return 1; fi
+              sleep 10
+            done
+          }
+          retry choco install -y nasm qpdf poppler openssl tesseract
           # Git brings an old reader of the same name, which comes first here and turns Arabic around.
           rm -f /mingw64/bin/pdftotext.exe /ucrt64/bin/pdftotext.exe
           # Other tools of the machine bring one as well, so the folder of these packages goes first.
           echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
           # Each of these packages stops working for a while when its download is replaced.
-          choco install -y libreoffice-still || choco install -y libreoffice-fresh
+          retry choco install -y libreoffice-still || retry choco install -y libreoffice-fresh
           echo "C:\Program Files\Tesseract-OCR" >> "$GITHUB_PATH"
           echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - name: Python packages the tests use
@@ -129,6 +158,10 @@ jobs:
             echo "C:\Program Files\LibreOffice\program" >> "$GITHUB_PATH"
           fi
           "$bin/python3" -m pip install python-docx python-pptx openpyxl pillow numpy
+          if [ "$RUNNER_OS" = macOS ]; then
+            # Homebrew compiles Meson's Python for Intel, which takes longer than everything else here.
+            "$bin/python3" -m pip install meson==1.9.1 ninja==1.13.0
+          fi
           echo "$bin" >> "$GITHUB_PATH"
       - name: Check fixtures before compiling Rust
         run: |
@@ -161,10 +194,16 @@ jobs:
       - run: cargo build --locked --workspace --timings $FEATURES
       - run: cargo test --locked --workspace --no-fail-fast $FEATURES
         timeout-minutes: 45
+      - name: Browser for complete workflows, unless it was kept before
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: Complete workflows in a browser
         if: runner.os == 'Linux'
         run: |
-          npm install --global playwright
+          npm install --global "playwright@${PLAYWRIGHT_VERSION}"
           npx playwright install --with-deps chromium
           NODE_PATH="$(npm root --global)" node tests/ui/run.mjs
       - run: node scripts/notices.mjs --check

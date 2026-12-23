@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::{
+    collections::HashMap,
     io::Read,
     process::{Command, Stdio},
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use ts_rs::TS;
@@ -58,6 +60,42 @@ pub struct PrinterTray {
     pub id: String,
     pub name: String,
 }
+/// What became of a document this program sent to the printing system.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintReceipt {
+    /// The name the printing system gave the request; empty when it did not say.
+    pub job: String,
+    /// The printing system took the request.
+    pub accepted: bool,
+    /// The printer takes new documents now.
+    pub accepting: bool,
+    /// Queued, printing, completed, cancelled, aborted, held, failed or unknown.
+    pub state: String,
+}
+#[cfg_attr(not(unix), allow(dead_code))]
+impl PrintReceipt {
+    /// The printing system is done with the request, whatever the outcome.
+    pub fn is_final(&self) -> bool {
+        matches!(self.state.as_str(), "completed" | "cancelled" | "aborted" | "failed")
+    }
+    /// Sending the same document again needs a person's check first.
+    pub fn needs_confirmation(&self) -> bool {
+        !self.accepted
+            || matches!(
+                self.state.as_str(),
+                "cancelled" | "aborted" | "failed" | "held" | "unknown"
+            )
+    }
+}
+/// One queued request from the printing system, with its name and state line.
+#[cfg(unix)]
+fn job_line<'a>(text: &'a str, job: &str) -> Option<&'a str> {
+    text.lines().find(|l| l.split_whitespace().next() == Some(job))
+}
+fn is_false(v: &bool) -> bool {
+    !*v
+}
 /// What the system says about a printer. Empty lists mean that it doesn't say.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +113,16 @@ pub struct PrinterDetails {
     pub tray: String,
     pub two_sided: Option<bool>,
     pub colour: Option<bool>,
+    /// The last request sent to this printer, when this run has sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub last: Option<PrintReceipt>,
+    /// The last request needs a person's check before sending it again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(skip)]
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub needs_attention: bool,
 }
 /// Choices for one print. Everything left out is up to the printer.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -87,6 +135,14 @@ pub struct PrintOptions {
     pub grey: bool,
     #[ts(as = "Option<_>")]
     pub quality: PrintQuality,
+    /// Collates copies into whole documents when more than one is printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub collate: Option<bool>,
+    /// Cancels the last request sent to this printer instead of printing a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub cancel: Option<bool>,
 }
 
 /// The programs and printer descriptions of the system's printing service.
@@ -189,6 +245,26 @@ impl Printing {
             .and_then(|f| f.take(8 << 20).read_to_end(&mut text));
         String::from_utf8_lossy(&text).into_owned()
     }
+    fn key(&self, printer: &str) -> String {
+        format!("{}|{printer}", self.programs.display())
+    }
+    fn remembered(&self, printer: &str) -> Option<PrintReceipt> {
+        recent().lock().ok().and_then(|m| m.get(&self.key(printer)).cloned())
+    }
+    fn remember(&self, printer: &str, receipt: &PrintReceipt) {
+        if let Ok(mut map) = recent().lock() {
+            map.insert(self.key(printer), receipt.clone());
+        }
+    }
+    fn refresh(&self, printer: &str, mut receipt: PrintReceipt, pstate: PrinterState, accepts: bool) -> PrintReceipt {
+        receipt.accepting = accepts;
+        if !receipt.is_final() && !receipt.job.is_empty() {
+            let active = self.ask("lpstat", &["-W", "not-completed", "-o", printer]);
+            let completed = self.ask("lpstat", &["-W", "completed", "-o", printer]);
+            receipt.state = job_state(&active, &completed, &receipt.job, pstate);
+        }
+        receipt
+    }
     pub fn details(&self, printer: &str) -> Result<PrinterDetails> {
         self.known(printer)?;
         let mut d = choices(
@@ -197,14 +273,68 @@ impl Printing {
         );
         (d.state, d.notes) = state(&self.ask("lpstat", &["-l", "-p", printer]));
         d.accepts = !self.ask("lpstat", &["-a", printer]).contains("not accepting");
+        if self.remembered(printer).is_some() {
+            if let Ok(last) = self.refresh_last(printer) {
+                d.needs_attention = last.needs_confirmation();
+                d.last = Some(last);
+            }
+        }
         Ok(d)
+    }
+    /// Reads the printing system again for the last request sent to this printer.
+    pub fn refresh_last(&self, printer: &str) -> Result<PrintReceipt> {
+        self.known(printer)?;
+        let receipt = self
+            .remembered(printer)
+            .ok_or_else(|| FfError::invalid("nothing was sent to this printer yet"))?;
+        let (pstate, _) = state(&self.ask("lpstat", &["-l", "-p", printer]));
+        let accepts = !self.ask("lpstat", &["-a", printer]).contains("not accepting");
+        let updated = self.refresh(printer, receipt, pstate, accepts);
+        self.remember(printer, &updated);
+        Ok(updated)
+    }
+    /// Cancels the last request sent to this printer, when the printing system allows it.
+    pub fn cancel_last(&self, printer: &str) -> Result<PrintReceipt> {
+        self.known(printer)?;
+        let mut receipt = self
+            .remembered(printer)
+            .ok_or_else(|| FfError::invalid("nothing was sent to this printer yet"))?;
+        if !named(&receipt.job) {
+            return Err(FfError::invalid("the printing system did not name the last document"));
+        }
+        if receipt.is_final() {
+            return Err(FfError::invalid("the last document is no longer waiting"));
+        }
+        match self.run("cancel", &[receipt.job.as_ref()]) {
+            Some((true, _)) => {
+                receipt.state = "cancelled".into();
+                self.remember(printer, &receipt);
+                Ok(receipt)
+            }
+            _ => Err(FfError::invalid("the printing system did not cancel the document")),
+        }
     }
 
     pub fn send(&self, file: &Path, printer: &str, copies: u32, sides: Sides, o: &PrintOptions) -> Result<()> {
+        self.submit(file, printer, copies, sides, o).map(|_| ())
+    }
+
+    /// Sends a finished file and records what the printing system accepted and what became of it.
+    pub fn submit(
+        &self,
+        file: &Path,
+        printer: &str,
+        copies: u32,
+        sides: Sides,
+        o: &PrintOptions,
+    ) -> Result<PrintReceipt> {
         if !(1..=999).contains(&copies) {
             return Err(FfError::invalid("choose 1 to 999 copies"));
         }
         self.known(printer)?;
+        if o.cancel == Some(true) {
+            return self.cancel_last(printer);
+        }
         let mut set = vec![
             match sides {
                 Sides::One => "sides=one-sided",
@@ -222,6 +352,11 @@ impl Printing {
         }
         if o.grey {
             set.push("print-color-mode=monochrome".into());
+        }
+        if copies > 1 {
+            if let Some(collate) = o.collate {
+                set.push(format!("collate={collate}"));
+            }
         }
         if o.paper.is_some() || o.tray.is_some() {
             let d = self.details(printer)?;
@@ -246,10 +381,22 @@ impl Printing {
             args.extend::<[&std::ffi::OsStr; 2]>(["-o".as_ref(), s.as_ref()]);
         }
         args.extend::<[&std::ffi::OsStr; 3]>(["-s".as_ref(), "--".as_ref(), file.as_os_str()]);
-        match self.run("lp", &args) {
-            Some((true, _)) => Ok(()),
-            _ => Err(FfError::invalid("the printer did not take the document")),
-        }
+        let Some((true, said)) = self.run("lp", &args) else {
+            return Err(FfError::invalid("the printer did not take the document"));
+        };
+        let job = job_from_lp(&said);
+        let accepting = !self.ask("lpstat", &["-a", printer]).contains("not accepting");
+        let (printer_state, _) = state(&self.ask("lpstat", &["-l", "-p", printer]));
+        let active = self.ask("lpstat", &["-W", "not-completed", "-o", printer]);
+        let completed = self.ask("lpstat", &["-W", "completed", "-o", printer]);
+        let receipt = PrintReceipt {
+            state: job_state(&active, &completed, &job, printer_state),
+            job,
+            accepted: true,
+            accepting,
+        };
+        self.remember(printer, &receipt);
+        Ok(receipt)
     }
 }
 #[cfg(not(unix))]
@@ -263,6 +410,62 @@ impl Printing {
     }
     pub fn send(&self, _: &Path, _: &str, _: u32, _: Sides, _: &PrintOptions) -> Result<()> {
         Err(FfError::unsupported("printing without the system dialog"))
+    }
+    pub fn submit(&self, _: &Path, _: &str, _: u32, _: Sides, _: &PrintOptions) -> Result<PrintReceipt> {
+        Err(FfError::unsupported("printing without the system dialog"))
+    }
+    pub fn refresh_last(&self, _: &str) -> Result<PrintReceipt> {
+        Err(FfError::unsupported("printing without the system dialog"))
+    }
+    pub fn cancel_last(&self, _: &str) -> Result<PrintReceipt> {
+        Err(FfError::unsupported("printing without the system dialog"))
+    }
+}
+
+#[cfg(unix)]
+fn recent() -> &'static Mutex<HashMap<String, PrintReceipt>> {
+    static RECENT: OnceLock<Mutex<HashMap<String, PrintReceipt>>> = OnceLock::new();
+    RECENT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Reads the request name from `lp` such as `request id is Front_Desk-42 (1 file(s))`.
+#[cfg(unix)]
+fn job_from_lp(out: &str) -> String {
+    out.lines()
+        .find_map(|l| {
+            let rest = l.trim().strip_prefix("request id is ")?;
+            let job = rest.split_whitespace().next()?.trim_end_matches([';', ',']);
+            named(job).then(|| job.to_owned())
+        })
+        .unwrap_or_default()
+}
+
+/// Which of queued, printing, completed, cancelled, aborted, held or unknown fits a request.
+#[cfg(unix)]
+fn job_state(active: &str, completed: &str, job: &str, printer_state: PrinterState) -> String {
+    if job.is_empty() {
+        return "unknown".into();
+    }
+    if let Some(line) = job_line(active, job) {
+        let low = line.to_lowercase();
+        if low.contains(" held") || low.contains("paused") {
+            "held".into()
+        } else if printer_state == PrinterState::Printing {
+            "printing".into()
+        } else {
+            "queued".into()
+        }
+    } else if let Some(line) = job_line(completed, job) {
+        let low = line.to_lowercase();
+        if low.contains("cancel") {
+            "cancelled".into()
+        } else if low.contains("abort") {
+            "aborted".into()
+        } else {
+            "completed".into()
+        }
+    } else {
+        "unknown".into()
     }
 }
 
@@ -478,14 +681,23 @@ mod tests {
             format!(
                 "cd '{}'\ncase \"$1\" in\n-d) echo 'system default destination: Front_Desk';;\n\
                  -e) printf 'Cellar\\nFront_Desk\\n-evil\\ntwo words\\n';;\n\
-                 -l) cat state.txt;;\n-a) echo \"$2 accepting requests since today\";;\nesac\n",
+                 -l) cat state.txt;;\n\
+                 -a) echo \"$2 accepting requests since today\";;\n\
+                 -W) if [ -f active.txt ]; then case \"$2\" in not-completed) cat active.txt;; completed) cat completed.txt 2>/dev/null;; esac; else cat jobs.txt 2>/dev/null; fi;;\nesac\n",
                 d.path().display()
             ),
         );
         say("lpoptions", format!("cat '{}'\n", at("options.txt").display()));
         say(
             "lp",
-            format!("printf '%s\\n' \"$@\" > '{}'\n", at("sent.txt").display()),
+            format!(
+                "printf '%s\\n' \"$@\" > '{}'\necho 'request id is Front_Desk-7 (1 file(s))'\n",
+                at("sent.txt").display()
+            ),
+        );
+        say(
+            "cancel",
+            format!("printf '%s\\n' \"$@\" > '{}'\n", at("canceled.txt").display()),
         );
         std::fs::create_dir(at("ppd")).unwrap();
         std::fs::write(at("ppd/Front_Desk.ppd"), DESCRIPTION).unwrap();
@@ -551,6 +763,8 @@ mod tests {
             tray: Some("Tray2".into()),
             grey: true,
             quality: PrintQuality::Draft,
+            collate: Some(true),
+            cancel: None,
         };
         p.send(&f, "Front_Desk", 3, Sides::ShortEdge, &o).unwrap();
         let sent = std::fs::read_to_string(d.path().join("sent.txt")).unwrap();
@@ -561,6 +775,7 @@ mod tests {
             "InputSlot=Tray2",
             "print-color-mode=monochrome",
             "print-quality=3",
+            "collate=true",
         ] {
             assert!(sent.contains(&format!("-o\n{want}\n")), "{want} is missing: {sent}");
         }
@@ -584,5 +799,112 @@ mod tests {
             .send(&f, "Front_Desk", 0, Sides::One, &PrintOptions::default())
             .is_err());
         assert!(!d.path().join("sent.txt").exists(), "nothing went to a printer");
+    }
+    #[test]
+    fn a_sent_document_keeps_its_request_and_state() {
+        let (d, p) = stand_in("printer Front_Desk is idle.\n");
+        let f = d.path().join("doc.pdf");
+        std::fs::write(&f, b"%PDF-1.4").unwrap();
+        std::fs::write(d.path().join("jobs.txt"), "Front_Desk-7 alice 1024 today\n").unwrap();
+        let o = PrintOptions::default();
+        let receipt = p.submit(&f, "Front_Desk", 1, Sides::One, &o).unwrap();
+        assert_eq!(
+            (
+                receipt.job.as_str(),
+                receipt.accepted,
+                receipt.accepting,
+                receipt.state.as_str()
+            ),
+            ("Front_Desk-7", true, true, "queued")
+        );
+        let details = p.details("Front_Desk").unwrap();
+        assert_eq!(details.last.as_ref(), Some(&receipt));
+        assert!(!details.needs_attention);
+        assert_eq!(job_from_lp("request id is Front_Desk-9 (1 file(s))"), "Front_Desk-9");
+        assert_eq!(job_from_lp("something else"), "");
+        assert_eq!(
+            job_state("Front_Desk-9 alice\n", "", "Front_Desk-9", PrinterState::Printing),
+            "printing"
+        );
+        assert_eq!(
+            job_state("", "Front_Desk-9 alice\n", "Front_Desk-9", PrinterState::Ready),
+            "completed"
+        );
+        assert_eq!(job_state("", "", "Front_Desk-9", PrinterState::Ready), "unknown");
+        assert_eq!(job_state("", "", "", PrinterState::Ready), "unknown");
+    }
+    #[test]
+    fn a_sent_document_can_be_followed_and_cancelled() {
+        let (d, p) = stand_in("printer Front_Desk is idle.\n");
+        let f = d.path().join("doc.pdf");
+        std::fs::write(&f, b"%PDF-1.4").unwrap();
+        std::fs::write(d.path().join("active.txt"), "Front_Desk-7 alice 1024 today\n").unwrap();
+        let o = PrintOptions::default();
+        let sent = p.submit(&f, "Front_Desk", 1, Sides::One, &o).unwrap();
+        assert_eq!(
+            (sent.state.as_str(), sent.is_final(), sent.needs_confirmation()),
+            ("queued", false, false)
+        );
+        // The job finishes in the queue; asking again notices without sending anything new.
+        std::fs::write(d.path().join("active.txt"), "").unwrap();
+        std::fs::write(d.path().join("completed.txt"), "Front_Desk-7 alice 1024 today\n").unwrap();
+        let done = p.refresh_last("Front_Desk").unwrap();
+        assert_eq!((done.state.as_str(), done.is_final()), ("completed", true));
+        assert_eq!(p.details("Front_Desk").unwrap().last.unwrap().state, "completed");
+        assert!(p.cancel_last("Front_Desk").is_err(), "a finished job is not cancelled");
+        // A new job can be cancelled explicitly through the normal print path; the cancel
+        // program receives only its name, and the last receipt then asks for a check.
+        std::fs::write(d.path().join("active.txt"), "Front_Desk-7 alice 1024 today\n").unwrap();
+        std::fs::remove_file(d.path().join("completed.txt")).unwrap();
+        p.submit(&f, "Front_Desk", 1, Sides::One, &o).unwrap();
+        let cancel = PrintOptions {
+            cancel: Some(true),
+            ..Default::default()
+        };
+        p.send(&f, "Front_Desk", 1, Sides::One, &cancel).unwrap();
+        let cancelled = p.refresh_last("Front_Desk").unwrap();
+        assert_eq!(
+            (cancelled.state.as_str(), cancelled.needs_confirmation()),
+            ("cancelled", true)
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("canceled.txt")).unwrap(),
+            "Front_Desk-7\n"
+        );
+        assert!(p.details("Front_Desk").unwrap().needs_attention);
+        assert_eq!(p.refresh_last("Front_Desk").unwrap().state, "cancelled");
+        assert!(
+            p.cancel_last("Front_Desk").is_err(),
+            "a cancelled job is not cancelled again"
+        );
+        assert!(p.cancel_last("Gone").is_err());
+        let (_d2, fresh) = stand_in("printer Front_Desk is idle.\n");
+        assert!(fresh.refresh_last("Front_Desk").is_err());
+        assert!(fresh.cancel_last("Front_Desk").is_err());
+        // Held by the printer and final abort states are read from lpstat.
+        assert_eq!(
+            job_state("Front_Desk-9 alice held\n", "", "Front_Desk-9", PrinterState::Ready),
+            "held"
+        );
+        assert_eq!(
+            job_state(
+                "",
+                "Front_Desk-9 alice cancelled\n",
+                "Front_Desk-9",
+                PrinterState::Ready
+            ),
+            "cancelled"
+        );
+        assert_eq!(
+            job_state("", "Front_Desk-9 alice aborted\n", "Front_Desk-9", PrinterState::Ready),
+            "aborted"
+        );
+        let held = PrintReceipt {
+            job: "Front_Desk-9".into(),
+            accepted: true,
+            accepting: true,
+            state: "held".into(),
+        };
+        assert!(held.needs_confirmation());
     }
 }

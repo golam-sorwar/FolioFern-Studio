@@ -318,6 +318,24 @@ fn flowcharts_are_drawn_with_every_shape_group_and_style() {
     );
 }
 #[test]
+fn flowcharts_have_rounded_cards_and_soft_labels() {
+    let source = "flowchart TD\n  A[One] -->|yes| B[Two]\n";
+    let svg = String::from_utf8(export(&ask("mermaid", source), Kind::Svg).unwrap()).unwrap();
+    assert!(svg.contains("fill=\"#eef2ff\"") && svg.contains("stroke=\"#4f46e5\""));
+    assert!(svg.contains("fill=\"#0f172a\"") && svg.contains("fill-opacity=\"0.05\""));
+    assert!(svg.contains("fill=\"#f8fafc\"") && svg.contains("fill=\"#475569\""));
+    let grey = String::from_utf8(
+        export(
+            &ask("mermaid", "%%{init: {'theme':'neutral'}}%%\nflowchart TD\n  A --> B"),
+            Kind::Svg,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(!grey.contains("#eef2ff") && !grey.contains("fill-opacity"));
+}
+
+#[test]
 fn mistakes_in_flowcharts_are_placed_and_nothing_is_followed() {
     assert_eq!(fails("mermaid", "flowchart TD\n  A[open --> B").0, 1);
     assert_eq!(

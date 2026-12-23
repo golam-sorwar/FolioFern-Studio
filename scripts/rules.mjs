@@ -44,7 +44,7 @@ if (process.argv[2] === '--message') {
   checkMessage(last);
   for (const l of last.split('\n')) if (trace.test(l)) wrong.push(`The last commit names a tool: ${l}`);
 
-  for (const c of readdirSync(join(root, 'crates')))
+  for (const { name: c } of readdirSync(join(root, 'crates'), { withFileTypes: true }).filter((entry) => entry.isDirectory()))
     if (!agents.includes(`\`crates/${c}\``)) wrong.push(`AGENTS.md does not say what crates/${c} is for.`);
   for (const s of tracked.filter((f) => f.startsWith('scripts/'))) {
     const name = s.slice(8).replace(/\.\w+$/, '');

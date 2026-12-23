@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run from any directory. The CLI starts a sibling folio-worker for real jobs.
+// Run from any directory. The CLI starts a sibling quirehut-worker for real jobs.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

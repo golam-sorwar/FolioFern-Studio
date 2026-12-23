@@ -809,12 +809,30 @@ impl Broker {
             from: None,
         })
     }
+    /// Whether the original file of a session is still the one that was opened.
+    fn source_state(&self, s: &str) -> Result<Reply> {
+        let st = self.lock();
+        let own = st
+            .sessions
+            .get(s)
+            .map(|x| x.file.clone())
+            .ok_or_else(|| missing("document"))?;
+        let missing = !own.path.is_file();
+        let changed = missing || own.identity.check(&own.path).is_err();
+        to_json(json!({ "changed": changed, "missing": missing }))
+    }
     /// A job input is either an opened file or the present state of an open document.
     fn source(&self, i: &JobInput) -> Result<FileRef> {
         let edited = self.lock().sessions.get(&i.handle).map(|s| (s.at > 0, s.file.clone()));
         match edited {
-            Some((true, _)) => self.snapshot(&self.doc(&i.handle)?),
-            Some((false, f)) => Ok(f),
+            Some((edited, f)) => {
+                f.identity.check(&f.path)?;
+                if edited {
+                    self.snapshot(&self.doc(&i.handle)?)
+                } else {
+                    Ok(f)
+                }
+            }
             None => {
                 let f = self.file(&i.handle)?;
                 if !i.revision.is_empty() && revision(&f.identity) != i.revision {
@@ -1188,18 +1206,23 @@ impl Broker {
                 return Err(FfError::SignedDocument);
             }
         }
+        // A file changed by another program may still be kept as a working copy under a new name,
+        // but its original is never replaced silently.
+        let changed = own.identity.check(&own.path).is_err();
+        if same && changed {
+            return Err(FfError::InputChanged);
+        }
         let f = self.snapshot(&d)?;
         let (dir, name) = (
             to.parent().unwrap_or(Path::new(".")).to_path_buf(),
             to.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         );
-        let r = publish(
-            &f.path,
-            &dir,
-            &name,
-            Conflict::Replace,
-            &[(own.path.clone(), own.identity.clone())],
-        );
+        let guards: Vec<_> = if same || !changed {
+            vec![(own.path.clone(), own.identity.clone())]
+        } else {
+            vec![]
+        };
+        let r = publish(&f.path, &dir, &name, Conflict::Replace, &guards);
         let _ = fs::remove_file(&f.path);
         r?;
         let mut a = a;
@@ -1861,6 +1884,7 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
+            Command::SourceState { session } => self.source_state(&session),
             Command::SaveSession {
                 session,
                 grant,

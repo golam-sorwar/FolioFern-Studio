@@ -1,7 +1,17 @@
 <script setup lang="ts">
 /** Recognition languages in order of importance. A choice stays even when its model is missing. */
 import { computed, onMounted, ref, useId } from 'vue';
-import { copiesOf, isReady, languageName, languages, model as entry, refreshLanguages, search, shelf } from '@/lib/languages';
+import {
+  copiesOf,
+  isReady,
+  languageName,
+  languages,
+  offered,
+  offeredModel,
+  refreshLanguages,
+  search,
+  shelf,
+} from '@/lib/languages';
 import { report, settings } from '@/lib/store';
 import AppIcon from './AppIcon.vue';
 import LanguageManager from './LanguageManager.vue';
@@ -11,9 +21,7 @@ const list = defineModel<string[]>({ required: true });
 const query = ref(''),
   managing = ref(false),
   id = useId();
-const choosable = computed(() =>
-  (languages.value?.models ?? []).filter((m) => m.kind !== 'helper' && !list.value.includes(m.id)),
-);
+const choosable = computed(() => (languages.value?.models ?? []).filter((m) => offered(m) && !list.value.includes(m.id)));
 const found = computed(() => {
   if (!query.value.trim()) return [];
   const hits = search(choosable.value, query.value);
@@ -23,7 +31,7 @@ const found = computed(() => {
 const near = computed(() => {
   const ready = (languages.value?.installed ?? []).map((i) => i.id);
   return [...new Set([...settings.ocrFavourites, ...settings.ocrRecent, ...ready])]
-    .filter((l) => isReady(l) && !list.value.includes(l) && entry(l)?.kind !== 'helper')
+    .filter((l) => isReady(l) && !list.value.includes(l) && offeredModel(l))
     .slice(0, 5);
 });
 const missing = computed(() => (languages.value ? list.value.filter((l) => !isReady(l)) : []));

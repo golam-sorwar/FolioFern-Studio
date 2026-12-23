@@ -55,7 +55,7 @@ function crates() {
     for (const id of inside('ff-worker', 'ff-cli'))
       if (/^(reqwest|hyper|ureq|curl|isahc|minreq|attohttpc|mio|socket2|quinn|rustls|native-tls|tungstenite)$/.test(packages.get(id).name))
         throw new Error(`${packages.get(id).name} brings networking into the worker or the command line.`);
-    const seen = inside('ff-worker', 'ff-cli', 'foliofern-studio');
+    const seen = inside('ff-worker', 'ff-cli', 'quirehut-desktop');
     for (const id of seen) {
       const p = packages.get(id);
       if (p.source && !p.targets.some((t) => t.kind.includes('proc-macro')))
@@ -149,7 +149,7 @@ const others = [
     url: p.source,
     note:
       id === 'ffmpeg'
-        ? 'Included as the separate programs folio-ffmpeg and folio-ffprobe, built without changes, without GPL parts and without network code. They may be replaced by another build. The full texts ship as engines/ffmpeg/LICENSES.txt. The configure line and the address and digest of every source are in engines/ffmpeg/BUILD.txt, and the sources themselves are published beside the installers as QuireHut-media-source.tar. H.264, HEVC and AAC may be covered by patents in some countries.'
+        ? 'Included as the separate programs quirehut-ffmpeg and quirehut-ffprobe, built without changes, without GPL parts and without network code. They may be replaced by another build. The full texts ship as engines/ffmpeg/LICENSES.txt. The configure line and the address and digest of every source are in engines/ffmpeg/BUILD.txt, and the sources themselves are published beside the installers as QuireHut-media-source.tar. H.264, HEVC and AAC may be covered by patents in some countries.'
         : id === 'openh264'
           ? "Part of FFmpeg on Linux and Windows, compiled from source. Cisco pays the patent fees only for the programs it hands out itself, so that does not extend to this build. The full text ships in engines/ffmpeg/LICENSES.txt."
           : 'Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.',

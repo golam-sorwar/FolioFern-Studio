@@ -1,6 +1,6 @@
 # QuireHut progress
 
-Last updated 23 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md).
+Last updated 23 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md). The later scan, print, reader and signing brief is tracked there ID by ID with its evidence and open work.
 
 ## Where things stand
 

@@ -23,6 +23,13 @@ const copies = computed(() => {
   return m;
 });
 export const copiesOf = (id: string): InstalledModel[] => copies.value.get(id) ?? [];
+/** Models offered as reading languages: listed ones, and files added on this computer. */
+export const offered = (m: LanguageModel): boolean =>
+  m.kind !== 'helper' && (m.files.length > 0 || copiesOf(m.id).some((i) => i.ours));
+export const offeredModel = (id: string): boolean => {
+  const m = model(id);
+  return !!m && offered(m);
+};
 /** Whether recognition can use a language with the chosen kind of file. */
 export const isReady = (id: string, profile: OcrProfile = 'any'): boolean =>
   copiesOf(id).some((i) => !i.problem && (profile === 'any' || i.tier === profile));

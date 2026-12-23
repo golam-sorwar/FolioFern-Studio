@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { LanguageModel } from '@/bindings/LanguageModel';
 import type { OcrPage } from '@/bindings/OcrPage';
 import { explain, note } from '@/lib/format';
-import { choices, isReady, languages, readChoice, remembered, search, shelf, writeChoice } from '@/lib/languages';
+import { choices, isReady, languages, offered, readChoice, remembered, search, shelf, writeChoice } from '@/lib/languages';
 import { checked, nextUnsure, settle } from '@/lib/review';
 import { firstValues, settings } from '@/lib/store';
 import { problems, toolById } from '@/lib/tools';
@@ -52,6 +52,25 @@ describe('recognition languages', () => {
     const t = toolById('ocr');
     expect(t?.view === 'form' && firstValues(t.fields).languages).toEqual(['enm', 'eng']);
     expect(remembered(['a', 'b'], ['b', 'c'], 3)).toEqual(['a', 'b', 'c']);
+  });
+  it('leave system utility files out, but keep files people added themselves', () => {
+    languages.value = {
+      ...languages.value!,
+      models: [
+        ...list.map((m) =>
+          m.id === 'eng' ? { ...m, files: [{ tier: 'fast' as const, bytes: 1, sha256: '', neural: true, older: true }] } : m,
+        ),
+        { ...model('snum', 'snum', '', ''), files: [] },
+        { ...model('mine', 'My Model', '', ''), files: [] },
+      ],
+      installed: [
+        ...languages.value!.installed,
+        { id: 'snum', tier: 'own', bytes: 1, version: '', ours: false, neural: false, older: true, problem: '' },
+        { id: 'mine', tier: 'own', bytes: 1, version: '', ours: true, neural: true, older: false, problem: '' },
+      ],
+    };
+    const byId = (id: string) => languages.value!.models.find((m) => m.id === id)!;
+    expect([offered(byId('eng')), offered(byId('snum')), offered(byId('mine'))]).toEqual([true, false, true]);
   });
   it('are named when they are missing', () => {
     expect(explain({ code: 'packMissing', pack: 'ocr-ben (fast)' }).title).toBe(

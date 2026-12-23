@@ -1,51 +1,45 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import type { HistoryItem } from '@/bindings/HistoryItem';
 import AppIcon from '@/components/AppIcon.vue';
+import BrandMark from '@/components/BrandMark.vue';
 import FileThumb from '@/components/FileThumb.vue';
-import FernArt from '@/components/FernArt.vue';
-import ModalDialog from '@/components/ModalDialog.vue';
 import { call } from '@/lib/bridge';
 import { bytes, plural } from '@/lib/format';
 import { interrupted, refreshTransfers, unfinished } from '@/lib/transfers';
-import type { IconName } from '@/lib/icons';
 import {
+  capabilities,
   notify,
-  openFiles,
+  openCommand,
   forgetUnsaved,
   leftovers,
   openTool,
   openTransfer,
-  pickAndOpen,
   recover,
   history,
   refreshHistory,
   reopen,
   report,
-  saveSettings,
   settings,
   show,
   track,
 } from '@/lib/store';
-import { hint } from '@/lib/shortcuts';
-import { toolById, tools, type Tool } from '@/lib/tools';
-const favourites = computed(() => settings.favourites.map(toolById).filter((t): t is Tool => !!t));
-const editing = ref(false),
-  picked = ref<string[]>([]),
-  over = ref(false);
-async function paste() {
-  try {
-    const f = await call('pasteImage');
-    if (f.length) await openFiles(f);
-    else notify('There’s no picture to paste', 'Copy a picture first, then choose Paste.');
-  } catch (e) {
-    report(e);
-  }
+import { findAnything, type SearchRow } from '@/lib/search';
+import { homeTools } from '@/lib/tools';
+const query = ref('');
+const searching = computed(() => query.value.trim().length > 0);
+const found = computed(() => findAnything(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
+const home = computed(() => homeTools(settings.favourites));
+const toolsShown = computed(() => [...home.value.chosen, ...home.value.popular]);
+function openRow(r: SearchRow) {
+  if ('tool' in r) openTool(r.tool.id);
+  else openCommand(query.value, r.option, []);
+  query.value = '';
 }
-const starts: { label: string; icon: IconName; run: () => void }[] = [
-  { label: 'New PDF', icon: 'plus-page', run: () => openTool('new-pdf') },
-  { label: 'Import scans', icon: 'scan', run: () => openTool('images-to-pdf') },
-  { label: 'Paste picture', icon: 'paste', run: () => void paste() },
-];
+function openFirst() {
+  if (found.value.rows[0]) openRow(found.value.rows[0]);
+}
+const over = ref(false);
 async function forget(id: string, transfer: boolean) {
   await call(transfer ? 'forgetInterrupted' : 'forgetUnfinished', { id }).catch(report);
   await refreshTransfers().catch(report);
@@ -63,25 +57,18 @@ async function finish(id: string) {
     const job = await call('resume', { id });
     if (job) {
       await track(job);
-      notify('The rest is being worked on', 'See it under Jobs.');
+      notify('The rest is being worked on', 'See it in Batch, under What’s running.');
     }
     await refreshTransfers();
   } catch (e) {
     report(e);
   }
 }
-function edit() {
-  picked.value = [...settings.favourites];
-  editing.value = true;
-}
-function flip(id: string) {
-  picked.value = picked.value.includes(id) ? picked.value.filter((x) => x !== id) : [...picked.value, id];
-}
-async function done() {
-  editing.value = false;
-  await saveSettings({ favourites: picked.value });
-}
 const recent = computed(() => history.value.filter((h) => h.file).slice(0, 6));
+async function forgetRecent(h: HistoryItem) {
+  await call('forgetHistory', { id: h.id }).catch(report);
+  await refreshHistory();
+}
 onMounted(refreshHistory);
 </script>
 <template>
@@ -94,18 +81,38 @@ onMounted(refreshHistory);
       @dragleave.self="over = false"
       @drop.prevent="over = false"
     >
+      <div class="backdrop" aria-hidden="true">
+        <span class="sheet one"></span>
+        <span class="sheet two"></span>
+        <span class="sheet three"></span>
+        <svg class="contours" viewBox="0 0 900 280" preserveAspectRatio="none">
+          <g fill="none" stroke="currentColor" stroke-width="1">
+            <path d="M-40 250C100 180 190 250 310 150S510 90 700 160" opacity=".22" />
+            <path d="M-40 282C110 210 210 278 340 180S550 120 780 190" opacity=".15" />
+            <path d="M-40 314C120 240 230 306 370 210S590 150 900 220" opacity=".1" />
+          </g>
+        </svg>
+      </div>
       <div class="say">
         <h1>{{ over ? 'Drop to open' : 'What would you like to work on?' }}</h1>
         <p>Drop PDFs, pictures or documents anywhere here. Everything stays on this computer.</p>
-        <div class="row wrap">
-          <button type="button" class="btn primary big" :title="hint('open')" @click="pickAndOpen">
-            <AppIcon name="open" />Open files</button
-          ><button v-for="s in starts" :key="s.label" type="button" class="btn big" @click="s.run">
-            <AppIcon :name="s.icon" />{{ s.label }}
-          </button>
+        <div class="search" role="search">
+          <AppIcon name="search" :size="20" />
+          <input
+            v-model="query"
+            type="search"
+            placeholder="Search tools or type what to do"
+            aria-label="Search tools or type what to do, for example compress PDF or PDF to Word"
+            aria-controls="home-results"
+            autocomplete="off"
+            @keydown.enter.prevent="openFirst"
+            @keydown.esc.prevent="query = ''"
+          />
         </div>
       </div>
-      <FernArt class="art" />
+      <div class="art" aria-hidden="true">
+        <BrandMark :size="156" class="mark" />
+      </div>
     </section>
     <section v-if="leftovers.length" aria-labelledby="kept" class="kept">
       <h2 id="kept">Changes that weren’t saved</h2>
@@ -163,53 +170,74 @@ onMounted(refreshHistory);
         </li>
       </ul>
     </section>
-    <section aria-labelledby="fav">
+    <section v-if="searching" id="home-results" aria-labelledby="found">
       <header class="row">
-        <h2 id="fav" class="grow">Favourites</h2>
-        <button type="button" class="link" @click="edit">Change</button
-        ><button type="button" class="link" @click="show('tools')">All tools</button>
+        <h2 id="found" class="grow">Search results</h2>
+        <button type="button" class="link" @click="show('tools')">All tools</button
+        ><button type="button" class="link" @click="query = ''">Clear</button>
       </header>
-      <ul class="favs">
-        <li v-for="t in favourites" :key="t.id">
-          <button type="button" class="card" @click="openTool(t.id)">
-            <span class="ic"><AppIcon :name="t.icon" :size="22" /></span
+      <ul v-if="found.rows.length" class="favs">
+        <li v-for="r in found.rows" :key="r.key">
+          <button type="button" class="card" @click="openRow(r)">
+            <span class="ic"><AppIcon :name="'tool' in r ? r.tool.icon : 'play'" :size="22" /></span
             ><span class="grow"
-              ><strong>{{ t.name }}</strong
-              ><span>{{ t.summary }}</span></span
+              ><strong>{{ 'tool' in r ? r.tool.name : r.command.title }}</strong
+              ><span>{{ 'tool' in r ? r.tool.summary : `${r.command.steps.join(', then ')}. ${r.command.output}.` }}</span></span
             >
           </button>
         </li>
       </ul>
-      <p v-if="!favourites.length" class="muted">No favourites yet. Choose Change to pick some.</p>
+      <p v-if="found.missed" class="muted" role="status">
+        “{{ found.missed }}” isn’t something this box understands. Name the pages, size, format or language, for example “compress
+        below 2 MB”.
+      </p>
+      <p v-else-if="!found.rows.length" class="muted" role="status">
+        No tool matches “{{ query.trim() }}”. Try a simpler word, such as “shrink”, “join” or “scan”.
+      </p>
     </section>
-    <section v-if="settings.keepRecents" aria-labelledby="rec">
-      <header class="row">
-        <h2 id="rec" class="grow">Recent files</h2>
-        <button v-if="history.length" type="button" class="link" @click="show('history')">Full history</button>
-      </header>
-      <ul v-if="recent.length" class="recent">
-        <li v-for="h in recent" :key="h.id">
-          <button type="button" @click="reopen(h)">
-            <FileThumb :handle="h.file!.handle" :name="h.name" :size="40" /><span class="grow clip">{{ h.name }}</span
-            ><span class="muted num">{{ bytes(h.file!.bytes) }}</span>
-          </button>
-        </li>
-      </ul>
-      <p v-else class="muted">Files you open and save will appear here.</p>
-    </section>
-    <ModalDialog v-if="editing" title="Choose favourites" @close="editing = false">
-      <p class="muted">Pick the tools you want on Home. {{ picked.length }} chosen.</p>
-      <div class="pick scroll">
-        <button v-for="t in tools" :key="t.id" type="button" :aria-pressed="picked.includes(t.id)" @click="flip(t.id)">
-          <AppIcon :name="t.icon" :size="18" /><span class="grow">{{ t.name }}</span
-          ><AppIcon v-if="picked.includes(t.id)" name="check" :size="18" />
-        </button>
-      </div>
-      <div class="actions">
-        <button type="button" class="btn" @click="editing = false">Cancel</button
-        ><button type="button" class="btn primary" @click="done">Save</button>
-      </div>
-    </ModalDialog>
+    <template v-else>
+      <section aria-labelledby="fav">
+        <header class="row">
+          <h2 id="fav" class="grow">Tools</h2>
+          <button type="button" class="link" @click="show('tools')">All tools</button>
+        </header>
+        <ul class="favs">
+          <li v-for="t in toolsShown" :key="t.id">
+            <button type="button" class="card" @click="openTool(t.id)">
+              <span class="ic"><AppIcon :name="t.icon" :size="22" /></span
+              ><span class="grow"
+                ><strong>{{ t.name }}</strong
+                ><span>{{ t.summary }}</span></span
+              >
+            </button>
+          </li>
+        </ul>
+      </section>
+      <section v-if="settings.keepRecents" aria-labelledby="rec">
+        <header class="row">
+          <h2 id="rec" class="grow">Recent files</h2>
+          <button v-if="history.length" type="button" class="link" @click="show('history')">Full history</button>
+        </header>
+        <ul v-if="recent.length" class="recent">
+          <li v-for="h in recent" :key="h.id">
+            <button type="button" class="recent-open" @click="reopen(h)">
+              <FileThumb :handle="h.file!.handle" :name="h.name" :size="40" /><span class="grow clip">{{ h.name }}</span
+              ><span class="muted num">{{ bytes(h.file!.bytes) }}</span>
+            </button>
+            <button
+              type="button"
+              class="icon-btn recent-remove"
+              title="Remove from recent files"
+              :aria-label="`Remove ${h.name} from recent files`"
+              @click="forgetRecent(h)"
+            >
+              <AppIcon name="close" :size="15" />
+            </button>
+          </li>
+        </ul>
+        <p v-else class="muted">Files you open and save will appear here.</p>
+      </section>
+    </template>
   </div>
 </template>
 <style scoped>
@@ -217,12 +245,12 @@ onMounted(refreshHistory);
   height: 100%;
   display: grid;
   grid-auto-rows: max-content;
-  gap: 30px;
+  gap: clamp(22px, 2.4vw, 30px);
   align-content: start;
-  padding: 28px clamp(20px, 3.5vw, 48px) 40px;
+  padding: 28px clamp(16px, 3vw, 40px) 40px;
 }
 .home > section {
-  max-width: 1120px;
+  max-width: 1320px;
   width: 100%;
   margin: 0 auto;
 }
@@ -241,12 +269,16 @@ onMounted(refreshHistory);
 .hero {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  min-height: 268px;
-  padding: 34px 38px;
+  column-gap: clamp(20px, 4vw, 56px);
+  min-height: 0;
+  padding: clamp(24px, 3vw, 38px) clamp(22px, 3.5vw, 44px);
   border-radius: 18px;
   overflow: hidden;
-  background: #0f4a36;
+  background:
+    radial-gradient(circle at 82% 24%, rgb(78 217 138 / 0.16), transparent 32%),
+    linear-gradient(135deg, #0d5c36 0%, #0e4b35 55%, #0a3d2c 100%);
   color: #f2fbf6;
   transition: box-shadow var(--slow);
   isolation: isolate;
@@ -254,10 +286,68 @@ onMounted(refreshHistory);
 .hero.over {
   box-shadow: 0 0 0 3px var(--focus);
 }
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(62% 145% at -4% 112%, rgb(78 217 138 / 0.24), transparent 62%),
+    radial-gradient(42% 95% at 20% -35%, rgb(240 154 0 / 0.1), transparent 68%),
+    repeating-linear-gradient(118deg, rgb(255 255 255 / 0.025) 0 1px, transparent 1px 30px);
+}
+.sheet {
+  position: absolute;
+  border-radius: 20px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.075), rgb(255 255 255 / 0.008));
+  box-shadow: 0 18px 38px rgb(0 0 0 / 0.1);
+}
+.sheet.one {
+  width: 170px;
+  height: 214px;
+  left: -68px;
+  bottom: -142px;
+  rotate: -17deg;
+}
+.sheet.two {
+  width: 142px;
+  height: 186px;
+  left: 42px;
+  bottom: -148px;
+  rotate: 8deg;
+  border-color: rgb(255 255 255 / 0.13);
+}
+.sheet.three {
+  width: 104px;
+  height: 138px;
+  left: 136px;
+  bottom: -118px;
+  rotate: 22deg;
+  border-color: rgb(240 154 0 / 0.22);
+  background: linear-gradient(145deg, rgb(240 154 0 / 0.09), rgb(255 255 255 / 0.01));
+}
+.contours {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: #b9f3d8;
+  opacity: 0.55;
+  mask-image: linear-gradient(90deg, #000 0%, rgb(0 0 0 / 0.55) 48%, transparent 76%);
+}
 .say {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: 10px;
-  max-width: 640px;
+  max-width: 760px;
 }
 .hero h1 {
   font-size: 32px;
@@ -267,35 +357,77 @@ onMounted(refreshHistory);
   font-size: 15px;
   max-width: 42ch;
 }
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(560px, 100%);
+  margin-top: 4px;
+}
+.search > svg {
+  position: absolute;
+  left: 14px;
+  color: #2e6a55;
+  pointer-events: none;
+}
+.search input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px 0 44px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: #f4fbf7;
+  color: #102a20;
+  font-size: 15px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.16);
+}
+.search input::placeholder {
+  color: #607a6f;
+}
+.search input:focus {
+  outline: none;
+  border-color: #fff;
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.35);
+}
 .wrap {
   flex-wrap: wrap;
   margin-top: 12px;
 }
-.hero .btn {
-  border-color: transparent;
-  background: rgb(255 255 255 / 0.12);
-  color: #f2fbf6;
-  box-shadow: none;
-}
-.hero .btn:hover {
-  background: rgb(255 255 255 / 0.2);
-}
-.hero .btn.primary {
-  background: #f2fbf6;
-  color: #0c3b2b;
-}
-.hero .btn.primary:hover {
-  background: #fff;
-}
-.hero :focus-visible {
-  outline-color: #fff;
-}
 .art {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: clamp(128px, 14vw, 172px);
+  aspect-ratio: 1;
+  flex: none;
+}
+.art::before,
+.art::after {
+  content: '';
   position: absolute;
-  right: -64px;
-  bottom: 0;
-  height: 100%;
   z-index: -1;
+}
+.art::before {
+  inset: -10%;
+  border-radius: 30%;
+  border: 1px solid rgb(242 251 246 / 0.14);
+  background: rgb(78 217 138 / 0.12);
+  rotate: 9deg;
+}
+.art::after {
+  width: 38%;
+  aspect-ratio: 1;
+  right: -8%;
+  top: -6%;
+  border-radius: 50%;
+  background: rgb(240 154 0 / 0.32);
+}
+.mark {
+  width: 100%;
+  height: auto;
+  border-radius: 22%;
+  filter: drop-shadow(0 14px 28px rgb(0 0 0 / 0.24));
 }
 header.row {
   margin-bottom: 12px;
@@ -303,7 +435,7 @@ header.row {
 }
 .favs {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 10px;
 }
 .card {
@@ -348,62 +480,66 @@ header.row {
 }
 .recent {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 2px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 8px;
 }
-.recent button {
+.recent li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  transition:
+    border-color var(--fast),
+    box-shadow var(--fast);
+}
+.recent li:hover {
+  border-color: color-mix(in srgb, var(--action) 30%, var(--line));
+  box-shadow: var(--shadow-1);
+}
+.recent-open {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
-  width: 100%;
   padding: 7px 8px;
-  border-radius: var(--r);
+  border-radius: 10px;
   text-align: left;
 }
-.recent button:hover {
-  background: var(--panel);
+.recent-open:hover {
+  background: var(--canvas);
 }
-.pick {
-  display: grid;
-  gap: 2px;
-  max-height: 330px;
-  margin: 0 -8px;
-}
-.pick button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: var(--r);
-  text-align: left;
-}
-.pick button:hover {
-  background: var(--sunken);
-}
-.pick [aria-pressed='true'] {
-  background: var(--tint);
-  color: var(--tint-ink);
-  font-weight: 550;
+.recent-remove {
+  width: 30px;
+  height: 30px;
 }
 @media (max-width: 1100px) {
   .home {
     gap: 24px;
   }
   .hero {
-    min-height: 220px;
-    padding: 26px 28px;
+    column-gap: 24px;
+    padding: 24px 26px;
   }
   .hero h1 {
     font-size: 27px;
   }
-  /* Keeps the drawing clear of the buttons. */
   .art {
-    right: -90px;
+    width: 116px;
+  }
+}
+@media (max-width: 1000px) {
+  .home {
+    padding: 22px 18px 32px;
   }
 }
 @media (max-width: 860px) {
   .hero {
+    grid-template-columns: 1fr;
     min-height: 0;
   }
   .art {

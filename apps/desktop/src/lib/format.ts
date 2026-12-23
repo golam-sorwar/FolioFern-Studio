@@ -130,7 +130,10 @@ export function explain(e: FfError): { title: string; next: string } {
         }.`,
       };
     case 'inputChanged':
-      return { title: 'The file changed after you added it', next: 'Remove it and add it again to use the new version.' };
+      return {
+        title: 'The file changed on disk',
+        next: 'Open the file again to use its new version, or save your changes as a working copy under another name.',
+      };
     case 'destinationExists':
       return { title: 'A file with this name already exists', next: 'Keep both, or choose another name.' };
     case 'packMissing':
@@ -146,7 +149,7 @@ export function explain(e: FfError): { title: string; next: string } {
         };
       return {
         title: `${packName(e.pack)} isn’t installed`,
-        next: `See Settings, then ${/^ocr-/.test(e.pack) ? 'Text recognition' : 'Components'}, for how to add it.`,
+        next: `See Settings, then ${/^ocr-/.test(e.pack) ? 'Text recognition' : 'Extras'}, for how to add it.`,
       };
     case 'verificationFailed':
       return { title: 'The result didn’t pass its check', next: `Nothing was saved: ${e.detail}.` };
@@ -224,6 +227,10 @@ const notes: Record<string, string> = {
   'signature-removed': 'This copy is no longer signed',
   'picture-remains': 'The old picture is no longer shown but is still stored in the file',
   'field-font-changed': 'Field text was drawn in a standard font',
+  'field-glyphs-missing': 'Some letters have no shape in the field’s font, so a fallback shape was drawn',
+  'formula-cycle': 'A field calculation refers to itself, so it was not calculated',
+  'formula-missing': 'A calculation names a field that is not in this form',
+  'formula-conflict': 'A choice field has a starting value that is not one of its choices',
   'page-not-found': 'No sheet of paper was recognised, so the picture wasn’t straightened',
   'protection-removed': 'This copy opens without a password',
   'labels-removed': 'Custom page labels were removed',

@@ -239,8 +239,8 @@ function build(at) {
   rmSync(fresh, { recursive: true, force: true });
   mkdirSync(fresh, { recursive: true });
   for (const n of ['ffmpeg', 'ffprobe']) {
-    copyFileSync(join(src(`${n}-out`), n + exe), join(fresh, `folio-${n}${exe}`));
-    chmodSync(join(fresh, `folio-${n}${exe}`), 0o755);
+    copyFileSync(join(src(`${n}-out`), n + exe), join(fresh, `quirehut-${n}${exe}`));
+    chmodSync(join(fresh, `quirehut-${n}${exe}`), 0o755);
   }
   const line = '='.repeat(78);
   const texts = used.flatMap((n) =>
@@ -259,7 +259,7 @@ function about(lines) {
   );
   return `The video and sound engine of this application (${system})
 
-folio-ffmpeg and folio-ffprobe are the programs ffmpeg and ffprobe of the FFmpeg project, under
+quirehut-ffmpeg and quirehut-ffprobe are the programs ffmpeg and ffprobe of the FFmpeg project, under
 the GNU Lesser General Public License, version 2.1 or later. The application starts them as
 separate programs. They are built without changes to the source, and contain no part that is
 under the GPL and none that can use a network. All licences are in LICENSES.txt.

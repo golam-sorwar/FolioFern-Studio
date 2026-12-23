@@ -1,7 +1,7 @@
 //! Comments, comparing, finding the way, page boxes, printing and reading structure.
 //! Results are read back with Poppler and qpdf as well.
 use ff_core::*;
-use ff_pdf::{annot, compare, draw, facts, impose, outline, pages, render, split, Doc, Pdfium};
+use ff_pdf::{annot, compare, draw, facts, forms, impose, outline, pages, render, split, Doc, Pdfium};
 use lopdf::{Dictionary, Object};
 use std::process::Command;
 
@@ -53,6 +53,42 @@ fn tool(program: &str, args: &[&str], d: &mut Doc) -> String {
 fn words(d: &mut Doc, page: usize) -> String {
     let n = (page + 1).to_string();
     tool("pdftotext", &["-layout", "-f", &n, "-l", &n], d)
+}
+
+#[test]
+fn print_can_hide_form_values() {
+    let mut d = sample(1);
+    let a = area(60.0, 200.0, 220.0, 30.0);
+    forms::add_field(&mut d, 0, &a, FieldKind::Text, "Name", &[], false, "").unwrap();
+    forms::fill(
+        &mut d,
+        &[FieldValue {
+            name: "Name".into(),
+            value: "Ada Lovelace".into(),
+        }],
+    )
+    .unwrap();
+    let src = d.save().unwrap();
+    let mut shown = Doc::open(&src, None).unwrap();
+    impose::print(&mut shown, &PrintSetup::default()).unwrap();
+    let text = |d: &mut Doc| {
+        view(d)
+            .text(0)
+            .unwrap()
+            .words()
+            .into_iter()
+            .map(|w| w.text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert!(text(&mut shown).contains("Ada Lovelace"));
+    let mut hidden = Doc::open(&src, None).unwrap();
+    let setup = PrintSetup {
+        forms: false,
+        ..Default::default()
+    };
+    impose::print(&mut hidden, &setup).unwrap();
+    assert!(!text(&mut hidden).contains("Ada Lovelace"));
 }
 
 #[test]

@@ -48,11 +48,12 @@ const helpers = (app) => {
      * Waits until a message was shown. A message leaves after five seconds, so the page's own record is read instead
      * of the screen.
      */
-    told: async (text) => {
+    told: async (match, wait = 30000) => {
       const from = app.notices.length;
-      for (const end = Date.now() + 30000; Date.now() < end; await page.waitForTimeout(100))
-        if (app.notices.slice(from).some((n) => n.includes(text))) return;
-      assert.fail(`never said: ${text}`);
+      const matches = (n) => (match instanceof RegExp ? match.test(n) : n.includes(match));
+      for (const end = Date.now() + wait; Date.now() < end; await page.waitForTimeout(100))
+        if (app.notices.slice(from).some(matches)) return;
+      assert.fail(`never said: ${match}`);
     },
   };
 };
@@ -349,7 +350,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   async document({ page, answer, shot, out }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.waitForTimeout(900);
     await shot('read');
@@ -373,7 +374,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.getByRole('button', { name: 'Save a copy' }).click();
     for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
     const raw = readFileSync(join(out, 'edited.pdf'), 'latin1');
-    assert.ok(!raw.includes('01 555 0100') && !/quirehut|foliofern|sorwar/i.test(raw), 'the copy contains text it must not');
+    assert.ok(!raw.includes('01 555 0100') && !/quirehut|sorwar/i.test(raw), 'the copy contains text it must not');
   },
 
   async edit({ page, answer, shot, out }) {
@@ -381,7 +382,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const radio = (name) => page.getByRole('radio', { name, exact: true }).click();
     const panel = page.locator('.inspector');
     await answer('survey.pdf');
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
     // The tiles of the first page as one text, whatever order they were drawn in.
     const pixels = `[...document.querySelector('.pages canvas').parentElement.querySelectorAll('canvas')]
@@ -468,7 +469,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   /** A paragraph that outgrows its page says so, and goes on where somebody wants it to. */
   async onward({ page, answer, shot, out }) {
     await answer('survey.pdf');
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
     await page.locator('.inspector').getByRole('radio', { name: 'Type', exact: true }).click();
@@ -520,7 +521,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   async recovery({ page, answer, shot, crash }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
     const compare = page.getByRole('button', { name: 'Compare with the original' });
     assert.ok(await compare.isDisabled(), 'nothing to compare yet');
@@ -608,7 +609,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
   async columns({ page, answer, shot, out }) {
     await answer(join(root, 'crates/pdf/tests/made/columns.pdf'));
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
     const text = (start) => page.getByRole('button', { name: new RegExp(`^Text: ${start}`) });
@@ -636,12 +637,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.ok(words.includes('surveyors returned. The valley survey covered') && words.includes('read at the office.'), words);
   },
 
-  async objects({ page, answer, shot, out }) {
+  async objects({ page, answer, shot, out, told }) {
     const panel = page.locator('.inspector');
     // Nothing stands anywhere while a page is being read again.
     const place = async (l) => (await l.boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN };
     await answer('survey.pdf');
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
     const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
@@ -745,8 +746,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.ok(n > 1, 'several matches');
     await panel.getByRole('checkbox', { name: /^Replace match 1 / }).uncheck();
     await shot('replace');
-    await panel.getByRole('button', { name: `Replace ${n - 1}`, exact: true }).click();
-    await page.getByText(new RegExp(`${n - 1} match(es)? replaced`)).waitFor();
+    await Promise.all([
+      told(new RegExp(`${n - 1} match(es)? replaced`)),
+      panel.getByRole('button', { name: `Replace ${n - 1}`, exact: true }).click(),
+    ]);
     await answer(join(out, 'objects.pdf'));
     await page.getByRole('button', { name: 'Save a copy' }).click();
     await until(() => existsSync(join(out, 'objects.pdf')), 'saved');
@@ -754,7 +757,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.equal(text.match(/Moss/g)?.length, n - 1);
     assert.equal(text.match(/survey/gi)?.length, 1);
   },
-  async trust({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
+  async trust({ page, tool, choose, answer, view, press, saveAs, shot, out, home, told }) {
     const ssl = (...args) => execFileSync('openssl', args, { cwd: home, stdio: 'ignore' });
     ssl(
       'req',
@@ -793,8 +796,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await press('Split');
     await view().getByText('Ready to save').waitFor();
     await answer(join(out, 'pages.zip'));
-    await press('Save as one ZIP file…');
-    await page.getByText('ZIP file saved').waitFor();
+    await Promise.all([told('ZIP file saved'), press('Save as one ZIP file…')]);
     assert.deepEqual(readdirSync(out).sort(), ['pages.zip', 'signed.pdf']);
   },
 
@@ -862,7 +864,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await saveAs('scans.pdf');
     await answer(join(out, 'scans.pdf'));
     await page.getByRole('button', { name: 'Home', exact: true }).click();
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await view().getByText('of 4', { exact: true }).waitFor({ timeout: 30000 });
     await view().getByRole('button', { name: 'Two pages' }).click();
     await page.waitForTimeout(500);
@@ -879,7 +881,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** Answers leave as a spreadsheet and come back as one finished form per row. */
-  async forms({ tool, choose, answer, view, press, saveAs, shot, page, out, home }) {
+  async forms({ tool, choose, answer, view, press, saveAs, shot, page, out, home, told }) {
     await tool('Form data to a file');
     await choose('form.pdf');
     await press('Save data');
@@ -903,8 +905,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByText('Ready to save').waitFor();
     await shot('forms');
     await answer(join(out, 'all.zip'));
-    await press('Save as one ZIP file…');
-    await page.getByText('ZIP file saved').waitFor();
+    await Promise.all([told('ZIP file saved'), press('Save as one ZIP file…')]);
     assert.ok(readFileSync(join(out, 'all.zip')).includes('form-filled-Ana Ñandú.pdf'));
     // Reloading would lose everything that is not saved.
     await page.evaluate(() => (window.kept = true));
@@ -1107,9 +1108,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const id = await ask({ do: 'startTransfer', request: { from: a.grant, to: b.grant } });
     await until(async () => (await ask({ do: 'transfers' })).find((t) => t.id === id).done > 2, 'some files are copied', 400);
     await ask({ do: 'pauseTransfer', id, on: true });
-    await page.getByRole('button', { name: /^Background jobs/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'Background jobs' });
-    await dialog
+    await page.getByRole('button', { name: /^Batch/ }).click();
+    const running = page.getByRole('region', { name: 'What’s running' });
+    await running
       .getByText(/^Paused/)
       .first()
       .waitFor();
@@ -1124,8 +1125,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
   /** Order, pause and cancel in the list of jobs, and where temporary files go. */
   async jobs({ page, answer, shot, home, out, fx, post }) {
-    const ask = async (command) => post('/call', command),
-      dialog = page.getByRole('dialog', { name: 'Background jobs' });
+    const ask = async (command) => post('/call', command);
     const batch = async (name) => {
       const d = join(home, name);
       mkdirSync(d);
@@ -1141,14 +1141,14 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer(out);
     await page.getByRole('button', { name: 'Run on 4 files' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await page.getByRole('button', { name: /^Background jobs/ }).click();
-    await dialog.getByText(/(haven’t|hasn’t) started/).waitFor();
-    await dialog.getByRole('button', { name: 'Files' }).click();
-    await dialog.getByRole('button', { name: 'Run first 3.jpg next' }).click();
+    await page.getByRole('radio', { name: /^What’s running/ }).click();
+    const running = page.getByRole('region', { name: 'What’s running' });
+    await running.getByText(/(haven’t|hasn’t) started/).waitFor();
+    await running.getByRole('button', { name: 'Files' }).click();
+    await running.getByRole('button', { name: 'Run first 3.jpg next' }).click();
     await shot('jobs');
-    await dialog.getByRole('button', { name: 'Resume' }).click();
-    await dialog.getByText('4 of 4 finished').waitFor({ timeout: 30000 });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await running.getByRole('button', { name: 'Resume' }).click();
+    await running.getByText('4 of 4 finished').waitFor({ timeout: 30000 });
     assert.equal(readdirSync(out).length, 4);
 
     await page.getByRole('button', { name: 'Settings' }).click();
@@ -1168,7 +1168,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** The sidebar credit opens one fixed page, once for each deliberate activation, and stays out of results. */
-  async credit({ page, log, tool, choose, press, saveAs, shot, post }) {
+  async credit({ page, log, tool, choose, press, saveAs, shot, post, told }) {
     const visits = async () => (await log()).filter((l) => l.startsWith('visit ')),
       link = page.getByRole('link', { name: '© Golam Sorwar', exact: true });
     const contrast = () =>
@@ -1262,13 +1262,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     );
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await link.click();
-    await page.getByRole('button', { name: 'Copy link' }).click();
-    await page.getByText('Link copied').waitFor();
+    await Promise.all([told('Link copied'), page.getByRole('button', { name: 'Copy link' }).click()]);
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'https://golamsorwar.com/');
   },
 
   /** Written requirements are planned, met and checked on the saved file, and a failure is never shown as success. */
-  async prepare({ page, tool, choose, press, view, saveAs, shot, out, post }) {
+  async prepare({ page, tool, choose, press, view, saveAs, shot, out, post, told }) {
     await tool('Prepare for upload');
     await choose('portrait.jpg');
     const field = (name) => view().getByLabel(name, { exact: true });
@@ -1296,8 +1295,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByText('Cropped').waitFor();
     await press('Save as a preset');
     await page.getByLabel('Name', { exact: true }).fill('Badge photo');
-    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByText('Preset saved').waitFor();
+    await Promise.all([
+      told('Preset saved'),
+      page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click(),
+    ]);
     await page.waitForTimeout(300);
     await shot('prepare');
     await press('Prepare');
@@ -1544,7 +1545,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** A missing language keeps its place, files are tried before they are kept, and nothing else stands in. */
-  async languages({ page, answer, shot, out, post, tool, choose, press, view }) {
+  async languages({ page, answer, shot, out, post, tool, choose, press, view, told }) {
     const model = '/usr/share/tesseract-ocr/5/tessdata/por.traineddata';
     assert.ok(existsSync(model), 'this flow needs the Portuguese model of the system');
     await post('/call', {
@@ -1588,15 +1589,15 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await dialog.getByRole('button', { name: 'Done' }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('tab', { name: 'Text recognition' }).click();
+    await page.getByRole('button', { name: 'Add or remove a language' }).click();
     await page.getByRole('radio', { name: 'All', exact: true }).click();
     await page.getByRole('button', { name: 'Yiddish is a favourite' }).waitFor();
-    await page.getByRole('button', { name: 'Check all' }).click();
-    await page.getByText('Every language works').waitFor({ timeout: 60000 });
+    await Promise.all([told('Every language works', 60000), page.getByRole('button', { name: 'Check all' }).click()]);
     await shot('settings-languages');
   },
 
   /** A missing model leads to the place where it is added, and is used after that. FF_COMPONENT_TESTS names a bundle. */
-  async models({ page, answer, shot, out, tool, choose, press, saveAs, view }) {
+  async models({ page, answer, shot, out, tool, choose, press, saveAs, view, told }) {
     const real = process.env.FF_COMPONENT_TESTS;
     writeFileSync(
       join(out, 'notice.md'),
@@ -1613,7 +1614,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByText('This needs a picture model that isn’t installed.').waitFor();
     await shot('restore-missing');
     await press('Add models from this computer');
-    await page.getByRole('tab', { name: 'Components', selected: true }).waitFor();
+    await page.getByRole('tab', { name: 'Extras', selected: true }).waitFor();
 
     await tool('Translate');
     await choose(join(out, 'notice.md'));
@@ -1623,15 +1624,15 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByText('The translation model en to de isn’t installed').waitFor();
     await press('Back to settings');
     await press('Add models from this computer');
-    const dialog = page.getByRole('dialog', { name: 'Local models' });
+    const dialog = page.getByRole('dialog', { name: 'Translation and pictures' });
     writeFileSync(join(out, 'model.bin'), 'this is no model');
     await answer(join(out, 'model.bin'));
-    await dialog.getByRole('button', { name: 'Add model files…' }).click();
+    await dialog.getByRole('button', { name: 'Add files…' }).click();
     await dialog.getByText('model.bin wasn’t added').waitFor();
     await shot('models-dialog');
     if (!real) return;
     await answer(real);
-    await dialog.getByRole('button', { name: 'Add a model folder…' }).click();
+    await dialog.getByRole('button', { name: 'Add a folder…' }).click();
     await dialog.getByRole('button', { name: 'Remove English to German' }).waitFor({ timeout: 60000 });
     await dialog.getByRole('button', { name: 'Done' }).click();
     await shot('translate-ready');
@@ -1640,11 +1641,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.match(html, /31\. März 2027/);
     await shot('translate-done');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('tab', { name: 'Components' }).click();
-    await page.getByRole('searchbox', { name: 'Search models' }).scrollIntoViewIfNeeded();
+    await page.getByRole('tab', { name: 'Extras' }).click();
+    await page.getByRole('searchbox', { name: 'Search by name' }).scrollIntoViewIfNeeded();
     await shot('settings-models');
-    await page.getByRole('button', { name: 'Check models' }).click();
-    await page.getByText('Every model works').waitFor({ timeout: 60000 });
+    await Promise.all([told('Everything works', 60000), page.getByRole('button', { name: 'Check all' }).click()]);
   },
 
   /** Uncertain words are shown with their picture, and what was typed is what the PDF says. */
@@ -1701,11 +1701,11 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** Comments with answers and a decision, bookmarks, jumping, and pages carried to another PDF. */
-  async reviewing({ page, answer, shot, out }) {
+  async reviewing({ page, answer, shot, out, told }) {
     const panel = page.locator('.host:visible .inspector'),
       mode = (name) => page.locator('.host:visible .strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
 
     const jump = page.getByRole('textbox', { name: 'Go to page' });
@@ -1767,8 +1767,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.locator('.host:visible .grid').getByRole('button', { name: 'Page 1', exact: true }).click();
     await panel.getByText('Copy to another document').click();
     await shot('page-tools');
-    await panel.getByRole('button', { name: 'Copy 1 page to the end' }).click();
-    await page.getByText('1 page copied').waitFor();
+    await Promise.all([told('1 page copied'), panel.getByRole('button', { name: 'Copy 1 page to the end' }).click()]);
     await page.locator('.tabs').getByRole('tab', { name: 'form.pdf' }).click();
     await page.locator('.host:visible').getByText('of 2', { exact: true }).waitFor();
   },
@@ -1803,7 +1802,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   /** Sheets for printing keep their letters. */
   async printing({ page, answer, shot, out }) {
     await answer('survey.pdf');
-    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.keyboard.press('Control+p');
     const box = page.getByRole('dialog', { name: 'Print' });
@@ -2195,8 +2194,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByRole('button', { name: 'Open…' }).click();
     const text = view().getByRole('textbox', { name: 'Markdown source' });
     await text.waitFor();
+    const changed = told('changed by another program');
     writeFileSync(file, '# Notes\n\none\n\nTWO\n\nthree\n');
-    await told('changed by another program');
+    await changed;
     await until(async () => /TWO/.test(await text.inputValue()), 'loaded again');
     await text.focus();
     await page.keyboard.press('Control+End');
@@ -2664,9 +2664,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view()
       .getByRole('button', { name: /^meeting\.md/ })
       .waitFor();
-    await answer(join(home, 'notes'));
-    await view().getByRole('button', { name: 'Choose a folder…' }).click();
-    await view().getByRole('button', { name: 'first.md' }).click();
+    await answer(join(home, 'notes', 'first.md'));
+    await view().getByRole('button', { name: 'Open…' }).click();
     await live.getByRole('heading', { name: 'First' }).waitFor();
     // The folder was chosen for its documents. Pictures in it are asked for on their own.
     const allow = live.getByRole('button', { name: 'Allow…' });
@@ -2796,8 +2795,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       .waitFor({ timeout: 60000 });
     await panel.getByRole('button', { name: 'Save these settings…' }).click();
     await page.getByLabel('Name', { exact: true }).fill('Farm');
-    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
-    await told('Settings saved');
+    await Promise.all([
+      told('Settings saved'),
+      page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click(),
+    ]);
     await until(() => pdf.isEnabled(), 'laid out again', 600);
     await view().locator('.sheets canvas').first().waitFor();
     await shot('md-pages');
@@ -2852,8 +2853,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await other.getByText('5 files for a folder').waitFor({ timeout: 60000 });
     mkdirSync(join(home, 'sheets'));
     await answer(join(home, 'sheets'));
-    await keep.click();
-    await told('5 files saved');
+    await Promise.all([told('5 files saved'), keep.click()]);
     assert.equal(readdirSync(join(home, 'sheets')).filter((f) => f.endsWith('.png')).length, 5);
     assert.equal(digest(report), before2, 'the document stays as it was');
     await page.setViewportSize({ width: 900, height: 600 });
@@ -3308,12 +3308,17 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const reached = new Set();
     for (let i = 0; i < 40; i++) {
       await page.keyboard.press('Tab');
-      reached.add(await page.evaluate(() => document.activeElement?.textContent?.trim()));
+      reached.add(
+        await page.evaluate(
+          () =>
+            document.activeElement?.getAttribute('aria-label')?.trim() || document.activeElement?.textContent?.trim(),
+        ),
+      );
       if (i === 8) await shot('focus');
     }
     assert.ok(
-      [...reached].some((t) => t?.includes('Open files')),
-      'Open files can’t be reached with Tab',
+      [...reached].some((t) => t?.includes('Search tools')),
+      'The search box can’t be reached with Tab',
     );
   },
 };

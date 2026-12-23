@@ -5,17 +5,34 @@ import AppIcon from '@/components/AppIcon.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import TileSurface from '@/components/TileSurface.vue';
 import BookmarkPanel from '@/editor/BookmarkPanel.vue';
+import LinkedCompare from '@/editor/LinkedCompare.vue';
+import MagnifierLens from '@/editor/MagnifierLens.vue';
 import PageView from '@/editor/PageView.vue';
+import ReflowView from '@/editor/ReflowView.vue';
 import PagesGrid from '@/editor/PagesGrid.vue';
 import PdfInspector from '@/editor/PdfInspector.vue';
 import PresentView from '@/editor/PresentView.vue';
 import PrintDialog from '@/editor/PrintDialog.vue';
+import ReaderPanel from '@/editor/ReaderPanel.vue';
+import { draw } from '@/lib/bridge';
 import { editors } from '@/lib/carry';
-import { createEditor, duplicate, editorKey } from '@/lib/editor';
+import { copyText } from '@/lib/clipboard';
+import {
+  createEditor,
+  duplicate,
+  editorKey,
+  groupSearchHits,
+  textInArea,
+  toDisplayPoint,
+  trailPush,
+  trailStep,
+  type Trail,
+} from '@/lib/editor';
 import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { hint, typing, useShortcuts, useVisible } from '@/lib/shortcuts';
-import { notify, unsaved, type Tab } from '@/lib/store';
+import { notify, openFiles, openTool, unsaved, type Tab } from '@/lib/store';
+import { paint } from '@/lib/tiles';
 import type { Mode } from '@/lib/tools';
 const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
 const modes: { id: Mode; label: string; icon: IconName }[] = [
@@ -40,6 +57,7 @@ const GAP = 18,
   fitted = ref<'width' | 'page' | null>('width'),
   view = reactive({ top: 0, h: 800, w: 900 });
 const pages = computed(() => ed.info.value.pages),
+  viewPages = computed(() => pages.value.map((p, i) => ({ ...p, ...ed.viewSize(i) }))),
   facing = ref(false),
   presenting = ref(false);
 /** Pages side by side: one, or a facing pair with the cover on its own. */
@@ -51,15 +69,15 @@ const rows = computed(() => {
   return out;
 });
 const widest = computed(() =>
-  Math.max(1, ...rows.value.map((r) => r.reduce((w, i) => w + pages.value[i]!.width, 0) + (r.length - 1) * 6)),
+  Math.max(1, ...rows.value.map((r) => r.reduce((w, i) => w + viewPages.value[i]!.width, 0) + (r.length - 1) * 6)),
 );
 /** Place of every page, so only the pages near the window need to exist. */
 const places = computed(() => {
   let y = GAP;
   return rows.value.flatMap((r) => {
     const top = y;
-    y += Math.max(...r.map((i) => pages.value[i]!.height)) * zoom.value + GAP;
-    const [a, b] = r.map((i) => pages.value[i]!.width);
+    y += Math.max(...r.map((i) => viewPages.value[i]!.height)) * zoom.value + GAP;
+    const [a, b] = r.map((i) => viewPages.value[i]!.width);
     return b === undefined
       ? [{ top, shift: 0 }]
       : [
@@ -70,7 +88,7 @@ const places = computed(() => {
 });
 const tops = computed(() => places.value.map((p) => p.top));
 const total = computed(
-  () => (tops.value.at(-1) ?? 0) + Math.max(0, ...pages.value.slice(-2).map((p) => p.height)) * zoom.value + GAP + 40,
+  () => (tops.value.at(-1) ?? 0) + Math.max(0, ...viewPages.value.slice(-2).map((p) => p.height)) * zoom.value + GAP + 40,
 );
 /** The left page of a row. */
 const head = (i: number) => (i > 0 && tops.value[i] === tops.value[i - 1] ? i - 1 : i);
@@ -104,11 +122,52 @@ function scrolled() {
   view.top = r.scrollTop;
   ed.current.value = head(find(r.scrollTop + r.clientHeight * 0.35));
 }
-function goTo(i: number, y = 0) {
+type Visit = { page: number; y: number };
+const trail = ref<Trail<Visit>>({ list: [{ page: 0, y: 0 }], at: 0 }),
+  canBack = computed(() => trail.value.at > 0),
+  canForward = computed(() => trail.value.at < trail.value.list.length - 1);
+/** Where the person is now, as a page and a distance down it. */
+function here(): Visit {
+  const r = root.value,
+    page = ed.current.value,
+    y = r ? Math.max(0, (r.scrollTop - ((tops.value[page] ?? 0) - 12)) / zoom.value) : 0;
+  return { page, y };
+}
+function jumpTo(i: number, y = 0) {
   if (ed.mode.value === 'pages') ed.mode.value = 'view';
   void nextTick(() => root.value?.scrollTo({ top: (tops.value[i] ?? 0) - 12 + y * zoom.value }));
 }
+function goTo(i: number, y = 0) {
+  if (!pages.value[i]) return;
+  const now = here(),
+    offset = Math.max(0, y);
+  if (now.page === i && Math.abs(now.y - offset) < 2) {
+    jumpTo(i, offset);
+    return;
+  }
+  const list = trail.value.list.slice(0, trail.value.at + 1);
+  list[trail.value.at] = now;
+  trail.value = trailPush({ list, at: trail.value.at }, { page: i, y: offset });
+  jumpTo(i, offset);
+}
 ed.goTo = goTo;
+ed.reveal = jumpTo;
+function stepTrail(by: -1 | 1) {
+  const list = trail.value.list.slice();
+  list[trail.value.at] = here();
+  const step = trailStep({ list, at: trail.value.at }, by);
+  if (!step) return;
+  trail.value = step.trail;
+  jumpTo(step.item.page, step.item.y);
+}
+watch(
+  () => pages.value.length,
+  (n) => {
+    const count = Math.max(0, n - 1),
+      page = Math.min(ed.current.value, count);
+    trail.value = { list: [{ page, y: 0 }], at: 0 };
+  },
+);
 function setZoom(z: number) {
   const r = root.value,
     next = Math.min(8, Math.max(0.1, z));
@@ -123,16 +182,18 @@ function setZoom(z: number) {
 /** Fills the window with a part of a page. */
 ed.zoomTo = (page: number, a: Area) => {
   const r = root.value,
-    p = pages.value[page];
-  if (!r || !p) return;
+    p = viewPages.value[page],
+    natural = pages.value[page];
+  if (!r || !p || !natural) return;
   fitted.value = null;
   zoom.value = Math.min(8, Math.max(0.1, Math.min((view.w - 24) / a.w, (view.h - 24) / a.h)));
+  const middle = toDisplayPoint(a.x + a.w / 2, a.y + a.h / 2, natural.width, natural.height, ed.turnOf(page));
   void nextTick(() => {
     const wide = Math.max(view.w, widest.value * zoom.value + 40),
       left = wide / 2 + (places.value[page]?.shift ?? 0) - (p.width / 2) * zoom.value;
     r.scrollTo({
-      top: tops.value[page]! + (a.y + a.h / 2) * zoom.value - view.h / 2,
-      left: left + (a.x + a.w / 2) * zoom.value - view.w / 2,
+      top: tops.value[page]! + middle.y * zoom.value - view.h / 2,
+      left: left + middle.x * zoom.value - view.w / 2,
     });
   });
 };
@@ -157,7 +218,7 @@ function leap() {
 }
 function fit(how: 'width' | 'page') {
   fitted.value = how;
-  const p = pages.value[ed.current.value];
+  const p = viewPages.value[ed.current.value];
   if (!p) return;
   const w = (view.w - 56) / widest.value;
   setZoom(
@@ -171,11 +232,182 @@ function manual(z: number) {
   setZoom(z);
 }
 function wheel(e: WheelEvent) {
+  if (auto.value) stopAuto();
   if (!e.ctrlKey && !e.metaKey) return;
   e.preventDefault();
   manual(zoom.value * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0025)));
 }
-let size: ResizeObserver | null = null;
+const reader = ref(false),
+  panelMounted = ref(false),
+  panel = ref<{ stop: () => void; playing: () => boolean } | null>(null),
+  quiet = ref(false),
+  magnifier = ref(false),
+  auto = ref(false),
+  autoSpeed = ref(40),
+  reflow = ref(false),
+  reflowFrom = ref({ page: 0, y: 0 }),
+  compareId = ref<string | null>(null);
+let autoFrame = 0,
+  lastAuto = 0;
+function stopAuto() {
+  auto.value = false;
+  cancelAnimationFrame(autoFrame);
+  autoFrame = 0;
+  lastAuto = 0;
+}
+function autoTick(now: number) {
+  if (!auto.value) return;
+  const r = root.value;
+  if (!r) {
+    stopAuto();
+    return;
+  }
+  if (lastAuto) r.scrollTop += (autoSpeed.value * (now - lastAuto)) / 1000;
+  lastAuto = now;
+  if (r.scrollTop + r.clientHeight >= r.scrollHeight - 1) {
+    stopAuto();
+    return;
+  }
+  autoFrame = requestAnimationFrame(autoTick);
+}
+watch(auto, (on) => {
+  cancelAnimationFrame(autoFrame);
+  autoFrame = 0;
+  lastAuto = 0;
+  if (!on) return;
+  const r = root.value;
+  if (!r || r.scrollHeight <= r.clientHeight + 1) {
+    auto.value = false;
+    notify('Nothing more to scroll', 'Everything fits in the window already.');
+    return;
+  }
+  autoFrame = requestAnimationFrame(autoTick);
+});
+watch(reader, (on) => {
+  if (on) panelMounted.value = true;
+});
+watch(ed.mode, (m) => {
+  if (m !== 'view') {
+    stopAuto();
+    magnifier.value = false;
+    quiet.value = false;
+    reflow.value = false;
+    compareId.value = null;
+  }
+});
+function toggleReflow() {
+  if (reflow.value) {
+    const target = reflowFrom.value;
+    reflow.value = false;
+    void nextTick(() => jumpTo(target.page, target.y));
+    return;
+  }
+  if (ed.mode.value !== 'view') ed.mode.value = 'view';
+  stopAuto();
+  ed.copying.value = false;
+  magnifier.value = false;
+  compareId.value = null;
+  reflowFrom.value = ed.mode.value === 'view' ? here() : { page: ed.current.value, y: 0 };
+  reflow.value = true;
+}
+function leaveReflow(page: number, y: number) {
+  reflow.value = false;
+  void nextTick(() => jumpTo(page, y));
+}
+function openCompare(id: string) {
+  stopAuto();
+  reflow.value = false;
+  ed.copying.value = false;
+  magnifier.value = false;
+  compareId.value = id;
+}
+const reviewHint = computed(() => {
+  const mark = ed.review.value;
+  if (!mark) return '';
+  if (mark.tool === 'stamp') return `Stamp: ${mark.text}. Drag on the page to place it.`;
+  if (mark.tool === 'callout') return 'Callout. Drag over the part to point to.';
+  return 'Measure. Drag between two points.';
+});
+const imageOnly = computed(() => {
+  const c = ed.contents.get(ed.current.value);
+  return !!c && c.kind !== 'empty' && c.kind !== 'text' && !c.blocks.some((b) => b.text.trim());
+});
+async function recognise() {
+  if (!(await ed.settle())) return;
+  openTool('ocr', [
+    {
+      handle: ed.id,
+      revision: props.tab.file.revision,
+      name: props.tab.file.name,
+      bytes: props.tab.session.bytes,
+      info: props.tab.session.info,
+      error: null,
+    },
+  ]);
+}
+watch(ed.copyRegion, async (region) => {
+  if (!region) return;
+  ed.copyRegion.value = null;
+  ed.copying.value = false;
+  const { page, area } = region,
+    content = ed.contents.get(page) ?? (await ed.load(page)),
+    text = content ? textInArea(content.words, area) : '';
+  if (text.trim()) {
+    const ok = await copyText(text);
+    notify(
+      ok ? 'Copied text from the page' : 'The text couldn’t be copied',
+      ok ? `${plural(text.trim().split(/\s+/).length, 'word')} from page ${page + 1}` : 'Select the words and copy them instead.',
+      ok ? 'info' : 'error',
+    );
+    return;
+  }
+  try {
+    const p = pages.value[page];
+    if (!p) throw new Error();
+    const x = Math.max(0, Math.min(p.width, area.x)),
+      y = Math.max(0, Math.min(p.height, area.y)),
+      w = Math.max(1, Math.min(p.width - x, area.w)),
+      h = Math.max(1, Math.min(p.height - y, area.h)),
+      scale = Math.min(3, Math.max(0.5, 2000 / Math.max(w, h))),
+      shot = await draw('tile', {
+        session: ed.id,
+        page,
+        scale,
+        x: Math.floor(x * scale),
+        y: Math.floor(y * scale),
+        w: Math.max(1, Math.round(w * scale)),
+        h: Math.max(1, Math.round(h * scale)),
+        draft: false,
+        before: false,
+      }),
+      canvas = paint(shot),
+      blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'));
+    if (!blob || typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) throw new Error();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    notify('Copied area as a picture', `Page ${page + 1}`);
+  } catch {
+    notify(
+      'This area couldn’t be copied',
+      'This window can’t copy pictures, or the page couldn’t be drawn. Select words instead, or take a screenshot.',
+      'error',
+    );
+  }
+});
+let size: ResizeObserver | null = null,
+  sourceTimer = 0;
+function checkSource() {
+  if (visible.value) void ed.checkSource();
+}
+function reopenSource() {
+  void openFiles([props.tab.file]);
+  notify('Opened the file on disk again', 'Your changes stay in this tab until you close it.');
+}
+watch(
+  () => ed.source.changed,
+  (changed) => {
+    if (changed) replacing.value = false;
+  },
+);
 onMounted(() => {
   size = new ResizeObserver(() => {
     const r = root.value;
@@ -186,18 +418,25 @@ onMounted(() => {
   });
   if (root.value) size.observe(root.value);
   document.addEventListener('copy', copy);
+  window.addEventListener('focus', checkSource);
+  sourceTimer = window.setInterval(checkSource, 4000);
+  checkSource();
 });
 onBeforeUnmount(() => {
   ed.open.value = false;
   editors.delete(props.tab.id);
 });
 onUnmounted(() => {
+  stopAuto();
+  ed.speechMark.value = null;
+  clearInterval(sourceTimer);
+  window.removeEventListener('focus', checkSource);
   size?.disconnect();
   document.removeEventListener('copy', copy);
 });
 function copy(e: ClipboardEvent) {
   const s = ed.selected.value;
-  if (!visible.value || !s?.text || typing(e.target)) return;
+  if (reflow.value || compareId.value || !visible.value || !s?.text || typing(e.target)) return;
   e.clipboardData?.setData('text/plain', s.text);
   e.preventDefault();
 }
@@ -215,6 +454,8 @@ const searching = ref(false),
   query = ref(''),
   matchCase = ref(false),
   whole = ref(false),
+  listHits = ref(false),
+  groupedHits = computed(() => groupSearchHits(ed.hits.value)),
   box = useTemplateRef<HTMLInputElement>('box');
 let wait = 0;
 function lookup() {
@@ -245,12 +486,17 @@ function next(by: number) {
   ed.hit.value = (ed.hit.value + by + n) % n;
   showHit();
 }
+function chooseHit(i: number) {
+  ed.hit.value = i;
+  showHit();
+}
 function openSearch() {
   searching.value = true;
   void nextTick(() => box.value?.select());
 }
 function closeSearch() {
   searching.value = false;
+  listHits.value = false;
   query.value = '';
   void ed.search('', false, false);
   root.value?.focus();
@@ -278,9 +524,19 @@ async function save() {
 }
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
+    if (panel.value?.playing()) panel.value.stop();
+    if (auto.value) stopAuto();
+    if (reflow.value) toggleReflow();
+    if (compareId.value) compareId.value = null;
+    if (reader.value) reader.value = false;
+    if (ed.copying.value) ed.copying.value = false;
+    if (ed.eraser.value) ed.eraser.value = false;
+    if (ed.review.value) ed.review.value = null;
+    if (quiet.value) quiet.value = false;
     ed.zooming.value = false;
     ed.draft.value = ed.selection.value = ed.picked.value = ed.things.value = null;
   }
+  if (reflow.value || compareId.value) return;
   if (ed.things.value && !typing(e.target) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
     e.preventDefault();
     void duplicate(ed);
@@ -294,6 +550,11 @@ function keys(e: KeyboardEvent) {
   if (e.key === 'PageUp' && !typing(e.target)) {
     e.preventDefault();
     goTo(row(-1));
+  }
+  if ((e.altKey && e.key === 'ArrowLeft') || (e.altKey && e.key === 'ArrowRight')) {
+    if (typing(e.target)) return;
+    e.preventDefault();
+    stepTrail(e.key === 'ArrowLeft' ? -1 : 1);
   }
 }
 function remove() {
@@ -322,7 +583,7 @@ useShortcuts({
 });
 </script>
 <template>
-  <div class="editor" :class="{ norail: !railOpen || ed.mode.value === 'pages' }" @keydown="keys">
+  <div class="editor" :class="{ norail: !railOpen || ed.mode.value === 'pages', quiet }" @keydown="keys">
     <div class="strip" role="toolbar" aria-label="PDF tools">
       <button
         type="button"
@@ -351,6 +612,16 @@ useShortcuts({
       <span class="grow" />
       <button type="button" class="icon-btn" aria-label="Find" :title="hint('find')" @click="openSearch">
         <AppIcon name="search" />
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        :aria-pressed="reader"
+        aria-label="Read aloud and reading tools"
+        title="Read aloud and reading tools"
+        @click="reader = !reader"
+      >
+        <AppIcon name="audio" />
       </button>
       <button
         type="button"
@@ -455,14 +726,17 @@ useShortcuts({
     </nav>
     <div class="centre">
       <PagesGrid v-if="ed.mode.value === 'pages'" />
+      <ReflowView v-if="reflow" :start-page="reflowFrom.page" :start-y="reflowFrom.y" @leave="leaveReflow" />
+      <LinkedCompare v-if="compareId" :other-id="compareId" @close="compareId = null" />
       <div
-        v-show="ed.mode.value !== 'pages'"
+        v-show="ed.mode.value !== 'pages' && !reflow && !compareId"
         ref="root"
         class="pages scroll"
         tabindex="0"
         aria-label="Document"
         @scroll.passive="scrolled"
         @wheel="wheel"
+        @pointerdown="auto && stopAuto()"
       >
         <div class="all" :style="{ height: `${total}px`, minWidth: `${widest * zoom + 40}px` }">
           <div
@@ -475,33 +749,87 @@ useShortcuts({
           </div>
         </div>
       </div>
-      <form v-if="searching" class="finder" role="search" @submit.prevent="next(1)" @keydown.esc.stop="closeSearch">
-        <input
-          ref="box"
-          v-model="query"
-          class="input"
-          aria-label="Find in document"
-          placeholder="Find in document"
-          @keydown.enter.shift.prevent="next(-1)"
-        /><span class="muted num" role="status">{{
-          query
-            ? ed.searching.value && !ed.hits.value.length
-              ? 'Searching…'
-              : ed.hits.value.length
-                ? `${ed.hit.value + 1} of ${ed.hits.value.length}`
-                : 'No matches'
-            : ''
-        }}</span
-        ><button type="button" class="chip" :aria-pressed="matchCase" title="Match case" @click="matchCase = !matchCase">
-          Aa</button
-        ><button type="button" class="chip" :aria-pressed="whole" title="Whole words" @click="whole = !whole">Word</button
-        ><button type="button" class="icon-btn" aria-label="Previous match" @click="next(-1)">
-          <AppIcon name="up" :size="16" /></button
-        ><button type="submit" class="icon-btn" aria-label="Next match"><AppIcon name="down" :size="16" /></button
-        ><button type="button" class="icon-btn" aria-label="Close search" @click="closeSearch">
-          <AppIcon name="close" :size="16" />
+      <div v-if="searching && !reflow && !compareId" class="finder-wrap">
+        <form class="finder" role="search" @submit.prevent="next(1)" @keydown.esc.stop="closeSearch">
+          <input
+            ref="box"
+            v-model="query"
+            class="input"
+            aria-label="Find in document"
+            placeholder="Find in document"
+            @keydown.enter.shift.prevent="next(-1)"
+          /><span class="muted num" role="status">{{
+            query
+              ? ed.searching.value && !ed.hits.value.length
+                ? 'Searching…'
+                : ed.hits.value.length
+                  ? `${ed.hit.value + 1} of ${ed.hits.value.length}`
+                  : 'No matches'
+              : ''
+          }}</span
+          ><button type="button" class="chip" :aria-pressed="matchCase" title="Match case" @click="matchCase = !matchCase">
+            Aa</button
+          ><button type="button" class="chip" :aria-pressed="whole" title="Whole words" @click="whole = !whole">Word</button
+          ><button
+            type="button"
+            class="chip"
+            :aria-pressed="listHits"
+            :disabled="!ed.hits.value.length"
+            title="Show all matches by page"
+            @click="listHits = !listHits"
+          >
+            Pages</button
+          ><button type="button" class="icon-btn" aria-label="Previous match" @click="next(-1)">
+            <AppIcon name="up" :size="16" /></button
+          ><button type="submit" class="icon-btn" aria-label="Next match"><AppIcon name="down" :size="16" /></button
+          ><button type="button" class="icon-btn" aria-label="Close search" @click="closeSearch">
+            <AppIcon name="close" :size="16" />
+          </button>
+        </form>
+        <div v-if="listHits && groupedHits.length" class="results scroll" aria-label="Search results by page">
+          <section v-for="g in groupedHits" :key="g.page">
+            <h4>Page {{ label(g.page) }}</h4>
+            <button
+              v-for="item in g.items"
+              :key="item.index"
+              type="button"
+              :class="{ on: item.index === ed.hit.value }"
+              :aria-current="item.index === ed.hit.value || undefined"
+              @click="chooseHit(item.index)"
+            >
+              <span class="muted num">{{ item.index + 1 }}</span>
+              <span class="clip">{{ item.hit.context }}</span>
+            </button>
+          </section>
+        </div>
+      </div>
+      <div v-if="imageOnly && ed.mode.value === 'view' && !quiet && !reflow && !compareId" class="ocr-hint note">
+        <AppIcon name="scan-text" :size="18" />
+        <span
+          >This page has no readable text. <button type="button" class="link" @click="recognise">Recognise text</button> to
+          search, copy or hear it.</span
+        >
+      </div>
+      <div v-if="ed.source.changed && !quiet" class="source-change" role="alert">
+        <AppIcon name="warning" :size="18" />
+        <p class="grow">
+          {{
+            ed.source.missing
+              ? 'The file was moved or deleted on disk. Your changes are still here.'
+              : 'The file on disk changed after you opened it. Your changes are still here and the original won’t be replaced.'
+          }}
+        </p>
+        <button
+          type="button"
+          class="btn"
+          :disabled="!props.tab.session.undo || !props.tab.session.samePages"
+          @click="ed.comparing.value = ed.comparing.value === null ? 0.5 : null"
+        >
+          Compare
         </button>
-      </form>
+        <button type="button" class="btn" @click="save()">Save a working copy</button>
+        <button type="button" class="btn primary" @click="reopenSource">Open the file again</button>
+      </div>
       <div v-if="ed.busy.value" class="busy">
         <div class="progress unknown"><i /></div>
       </div>
@@ -521,9 +849,28 @@ useShortcuts({
             @blur="jump = null" /></label
         ><span>{{ labelled ? `(${ed.current.value + 1} of ${pages.length})` : `of ${pages.length}` }}</span>
       </form>
+      <div class="trail" role="group" aria-label="View history">
+        <button type="button" aria-label="Go back" title="Go back (Alt+Left)" :disabled="!canBack" @click="stepTrail(-1)">
+          <AppIcon name="left" :size="14" /></button
+        ><button
+          type="button"
+          aria-label="Go forward"
+          title="Go forward (Alt+Right)"
+          :disabled="!canForward"
+          @click="stepTrail(1)"
+        >
+          <AppIcon name="chevron" :size="14" />
+        </button>
+      </div>
       <span v-if="ed.zooming.value" role="status">Drag over the part to enlarge</span
+      ><span v-if="ed.copying.value" role="status">Drag over the part to copy</span
+      ><span v-if="ed.eraser.value" role="status">Click a drawing to remove it</span
+      ><span v-if="ed.review.value" role="status">{{ reviewHint }}</span
       ><span v-if="ed.selected.value">{{ plural(ed.selected.value.text.split(/\s+/).length, 'word') }} selected</span
-      ><span class="grow" /><span role="status">{{ gate ? 'Unsaved changes' : 'No changes' }}</span>
+      ><button v-if="ed.speechMark.value" type="button" class="link" @click="panel?.stop()">Stop reading aloud</button
+      ><span v-if="auto" role="status">Auto-scrolling</span><span class="grow" /><span role="status">{{
+        gate ? 'Unsaved changes' : 'No changes'
+      }}</span>
       <div class="zoom">
         <button type="button" aria-label="Zoom out" @click="manual(zoom / 1.2)"><AppIcon name="minus" :size="14" /></button
         ><button type="button" title="Actual size" @click="manual(PX)">{{ Math.round((zoom / PX) * 100) }}%</button
@@ -538,10 +885,34 @@ useShortcuts({
           Area</button
         ><button type="button" :aria-pressed="fitted === 'width'" @click="fit('width')">Width</button
         ><button type="button" :aria-pressed="fitted === 'page'" @click="fit('page')">Page</button
-        ><button type="button" :aria-pressed="facing" title="Two pages side by side" @click="pair">Two pages</button
+        ><button type="button" :aria-pressed="facing" title="Two pages side by side, cover alone" @click="pair">Two pages</button
+        ><button type="button" :aria-pressed="quiet" title="Hide panels for reading" @click="quiet = !quiet">
+          {{ quiet ? 'Leave focus' : 'Focus' }}</button
         ><button type="button" :title="hint('present')" @click="present">Full screen</button>
       </div>
     </div>
+    <ReaderPanel
+      v-if="panelMounted"
+      v-show="reader"
+      ref="panel"
+      :quiet="quiet"
+      :image-only="imageOnly"
+      :copying="ed.copying.value"
+      :magnifier="magnifier"
+      :auto-scroll="auto"
+      :auto-speed="autoSpeed"
+      :reflow="reflow"
+      @close="reader = false"
+      @focus="quiet = !quiet"
+      @recognise="recognise"
+      @reflow="toggleReflow"
+      @compare="openCompare"
+      @update:copying="ed.copying.value = $event"
+      @update:magnifier="magnifier = $event"
+      @update:auto-scroll="auto = $event"
+      @update:auto-speed="autoSpeed = $event"
+    />
+    <MagnifierLens v-if="magnifier && ed.mode.value === 'view'" :root="root" />
     <PresentView
       v-if="presenting"
       :session="ed.id"
@@ -586,12 +957,29 @@ useShortcuts({
 </template>
 <style scoped>
 .editor {
+  position: relative;
   height: 100%;
   display: grid;
   grid-template: 48px minmax(0, 1fr) 30px / 176px minmax(0, 1fr) 296px;
 }
 .norail {
   grid-template-columns: minmax(0, 1fr) 296px;
+}
+.quiet {
+  grid-template: minmax(0, 1fr) 30px / minmax(0, 1fr);
+}
+.quiet .strip,
+.quiet .rail,
+.quiet :deep(.inspector) {
+  display: none;
+}
+.quiet .centre {
+  grid-column: 1;
+  grid-row: 1;
+}
+.quiet .status {
+  grid-column: 1;
+  grid-row: 2;
 }
 .strip {
   grid-column: 1 / -1;
@@ -720,11 +1108,17 @@ useShortcuts({
   display: grid;
   justify-content: center;
 }
-.finder {
+.finder-wrap {
   position: absolute;
   right: 18px;
   top: 12px;
   z-index: 5;
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+  max-width: calc(100% - 24px);
+}
+.finder {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -733,7 +1127,7 @@ useShortcuts({
   background: var(--raised);
   box-shadow: var(--shadow-2);
   border: 1px solid var(--line);
-  max-width: calc(100% - 24px);
+  max-width: 100%;
 }
 .finder .input {
   width: 210px;
@@ -755,6 +1149,82 @@ useShortcuts({
   background: var(--tint);
   color: var(--tint-ink);
 }
+.chip:disabled {
+  opacity: 0.45;
+}
+.results {
+  width: min(340px, 100%);
+  max-height: 320px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: var(--shadow-2);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+.results section {
+  display: grid;
+  gap: 1px;
+}
+.results h4 {
+  padding: 5px 7px 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.results button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: 12.5px;
+}
+.results button:hover {
+  background: var(--sunken);
+}
+.results button.on {
+  background: var(--tint);
+  color: var(--tint-ink);
+}
+.source-change {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line));
+  border-radius: 12px;
+  background: var(--warn-tint);
+  color: var(--warn);
+  box-shadow: var(--shadow-2);
+  font-size: 13px;
+}
+.source-change > svg {
+  flex: none;
+}
+.source-change p {
+  min-width: 180px;
+}
+.ocr-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 4;
+  max-width: 380px;
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  font-size: 13px;
+}
 .busy {
   position: absolute;
   left: 0;
@@ -770,13 +1240,32 @@ useShortcuts({
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
   padding: 0 8px 0 14px;
   background: var(--panel);
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 12.5px;
   white-space: nowrap;
+  overflow: hidden;
+}
+.trail {
+  display: flex;
+  align-items: center;
+}
+.trail button {
+  height: 24px;
+  width: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+.trail button:hover:not(:disabled) {
+  background: var(--sunken);
+  color: var(--ink);
+}
+.trail button:disabled {
+  opacity: 0.4;
 }
 .jump {
   display: flex;
@@ -823,6 +1312,9 @@ useShortcuts({
   }
   .norail {
     grid-template-columns: minmax(0, 1fr) 264px;
+  }
+  .quiet {
+    grid-template-columns: minmax(0, 1fr);
   }
   .save .btn span {
     display: none;

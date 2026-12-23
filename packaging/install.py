@@ -11,8 +11,8 @@ from gi.repository import GLib, Gtk
 
 SOURCE = Path(__file__).resolve().parent
 DATA = Path(GLib.get_user_data_dir())
-APP = DATA / "foliofern-studio" / "FolioFern-Studio.AppImage"
-ENTRY = DATA / "applications" / "studio.foliofern.AppImage.desktop"
+APP = DATA / "QuireHut" / "QuireHut.AppImage"
+ENTRY = DATA / "applications" / "studio.quirehut.AppImage.desktop"
 
 
 def install():

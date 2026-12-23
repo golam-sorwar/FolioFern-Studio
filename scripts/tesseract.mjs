@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pins = JSON.parse(readFileSync(join(root, 'packaging/engines.json'), 'utf8'));
 const windows = process.platform === 'win32';
 const out = join(root, 'vendor/tesseract');
-const engine = join(out, `folio-tesseract${windows ? '.exe' : ''}`);
+const engine = join(out, `quirehut-tesseract${windows ? '.exe' : ''}`);
 const run = (f, a, o = {}) => execFileSync(f, a, { stdio: 'inherit', ...o });
 
 /** Unpacks a source archive after comparing it with its recorded digest. */

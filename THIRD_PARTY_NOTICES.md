@@ -617,7 +617,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 ## Notes
 
 - dav1d: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
-- FFmpeg: Included as the separate programs folio-ffmpeg and folio-ffprobe, built without changes, without GPL parts and without network code. They may be replaced by another build. The full texts ship as engines/ffmpeg/LICENSES.txt. The configure line and the address and digest of every source are in engines/ffmpeg/BUILD.txt, and the sources themselves are published beside the installers as QuireHut-media-source.tar. H.264, HEVC and AAC may be covered by patents in some countries.
+- FFmpeg: Included as the separate programs quirehut-ffmpeg and quirehut-ffprobe, built without changes, without GPL parts and without network code. They may be replaced by another build. The full texts ship as engines/ffmpeg/LICENSES.txt. The configure line and the address and digest of every source are in engines/ffmpeg/BUILD.txt, and the sources themselves are published beside the installers as QuireHut-media-source.tar. H.264, HEVC and AAC may be covered by patents in some countries.
 - LAME: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
 - Leptonica: Part of Tesseract. The full text ships as engines/LICENSE-leptonica.
 - Liberation Fonts: Embedded in documents when text is added.

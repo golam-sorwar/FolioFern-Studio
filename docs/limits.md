@@ -34,7 +34,7 @@ There are no quotas. Nothing is counted, sold or unlocked, and every copy can do
 | One input file: 2 GB | safety measure | `crates/worker/src/pipeline.rs` `const FILE_LIMIT: u64 = 2 << 30` | A PDF or picture is held in memory while it changes. Split the file first |
 | Memory of one task on Linux: 6 GB of addresses | safety measure | `crates/worker/src/sandbox.rs` `const ADDRESS_SPACE: u64 = 6 << 30` | A damaged file ends its own task, not the application |
 | Memory of one task on Windows: 4 GB | safety measure | `crates/jobs/src/process.rs` `const MEMORY: usize = 4 << 30` | The same |
-| Tasks at the same time: 1, 2 or up to 6 | concurrency | `crates/jobs/src/profile.rs` `(c.cores / 2).clamp(2, 6)` | Settings, then Processing speed. Any number of files can wait |
+| Tasks at the same time: 1, 2 or up to 6 | concurrency | `crates/jobs/src/profile.rs` `(c.cores / 2).clamp(2, 6)` | Settings, then Speed. Any number of files can wait |
 | A request of an open document: 30 minutes | safety measure | `crates/jobs/src/viewer.rs` `const LONG: u64 = 30 * 60_000` | Ends a stuck reader. Tasks in the queue have no time limit |
 | Drawing a page: 2 minutes | safety measure | `crates/jobs/src/viewer.rs` `const HANG: u64 = 120_000` | The same |
 | A message between processes: 64 MB of text, 1 GB of pixels | safety measure | `crates/core/src/protocol.rs` `j > 64 << 20 \|\| d > LIMIT` | A broken worker can't fill the memory |

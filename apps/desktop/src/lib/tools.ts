@@ -1575,7 +1575,7 @@ export const tools: Tool[] = [
     view: 'page',
     name: 'Markdown Studio',
     summary: 'Write and read Markdown documents with tables, lists and a live preview',
-    icon: 'pen',
+    icon: 'markdown',
     group: 'Convert',
     aliases: 'md markdown editor write readme notes source preview outline mdown',
     kinds: D,
@@ -2224,6 +2224,15 @@ export function findTools(query: string): Tool[] {
     .filter((x) => x[1] > 0)
     .sort((a, z) => z[1] - a[1])
     .map((x) => x[0]);
+}
+
+/** Tools most people need on Home, beside their own favourites. */
+const everyday = ['edit-pdf', 'compress-pdf', 'merge', 'split', 'organise', 'pdf-to-word', 'pdf-to-excel', 'compare'];
+export function homeTools(ids: string[]): { chosen: Tool[]; popular: Tool[] } {
+  const chosen = ids.map(toolById).filter((t): t is Tool => !!t);
+  const shown = new Set(chosen.map((t) => t.id));
+  const popular = everyday.map(toolById).filter((t): t is Tool => !!t && !shown.has(t.id));
+  return { chosen, popular };
 }
 
 /** Tools that suit an open file, from what is known about it. Its facts come before what everybody needs. */

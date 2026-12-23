@@ -132,22 +132,51 @@ pub fn add(doc: &mut Doc, f: &NewField) -> Result<()> {
             }
         }
         FieldKind::Checkbox => {
-            let tick = format!(
-                "{} 0 G {:.2} w {:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} l S",
-                frame(w, h),
-                (w * 0.1).max(1.0),
-                w * 0.2,
-                h * 0.5,
-                w * 0.42,
-                h * 0.25,
-                w * 0.8,
-                h * 0.78
-            );
-            let (on, off) = (look(doc, tick, w, h), look(doc, frame(w, h), w, h));
+            let on_name = f
+                .options
+                .first()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("off"))
+                .unwrap_or("Yes");
+            let tick = match on_name.to_ascii_lowercase().as_str() {
+                "cross" | "x" => format!(
+                    "{} 0 G {:.2} w {:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} m {:.2} {:.2} l S",
+                    frame(w, h),
+                    (w * 0.1).max(1.0),
+                    w * 0.22,
+                    h * 0.22,
+                    w * 0.78,
+                    h * 0.78,
+                    w * 0.78,
+                    h * 0.22,
+                    w * 0.22,
+                    h * 0.78
+                ),
+                n if n.contains("circle") || n == "ring" => format!(
+                    "{} 0 G 1 w {} S",
+                    frame(w, h),
+                    ring(w / 2.0, h / 2.0, w.min(h) / 2.0 - 0.75)
+                ),
+                n if n.contains("dot") => {
+                    format!("{} 0 g {} f", frame(w, h), ring(w / 2.0, h / 2.0, w.min(h) / 2.0 - 1.5))
+                }
+                _ => format!(
+                    "{} 0 G {:.2} w {:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} l S",
+                    frame(w, h),
+                    (w * 0.1).max(1.0),
+                    w * 0.2,
+                    h * 0.5,
+                    w * 0.42,
+                    h * 0.25,
+                    w * 0.8,
+                    h * 0.78
+                ),
+            };
+            let (on_look, off_look) = (look(doc, tick, w, h), look(doc, frame(w, h), w, h));
             d.set("FT", name("Btn"));
             d.set("AS", name("Off"));
             d.set("V", name("Off"));
-            d.set("AP", states("Yes", on, off));
+            d.set("AP", states(on_name, on_look, off_look));
         }
         FieldKind::Radio => {
             choices()?;
@@ -433,6 +462,120 @@ pub fn delete(doc: &mut Doc, field: &str) -> Result<()> {
     }
     forms::drop_orphans(doc)
 }
+/// Moves a field's widgets, or a whole radio group, to a new place and page.
+pub fn move_field(doc: &mut Doc, field: &str, page: usize, a: &Area) -> Result<()> {
+    if !a.x.is_finite()
+        || !a.y.is_finite()
+        || !a.w.is_finite()
+        || !a.h.is_finite()
+        || a.w < 1.0
+        || a.h < 1.0
+        || a.x < 0.0
+        || a.y < 0.0
+    {
+        return Err(FfError::invalid("place the field inside the page"));
+    }
+    let target = doc.page(page)?;
+    let target_geo = doc.geo(target)?;
+    let (pw, ph) = target_geo.size();
+    if a.x as f64 + a.w as f64 > pw + 1.0 || a.y as f64 + a.h as f64 > ph + 1.0 {
+        return Err(FfError::invalid("place the field inside the page"));
+    }
+    let all = load(doc);
+    let matched: Vec<&Field> = all.iter().filter(|f| f.name == field).collect();
+    if matched.is_empty() {
+        return Err(FfError::invalid(format!("there is no field named “{field}”")));
+    }
+    let redraw_kind = matched
+        .first()
+        .is_some_and(|f| matches!(f.ty.as_slice(), b"Tx" | b"Ch"));
+    let mut seen = HashSet::new();
+    let widgets: Vec<ObjectId> = matched
+        .iter()
+        .flat_map(|f| f.widgets.iter().copied())
+        .filter(|w| seen.insert(*w))
+        .collect();
+    let mut places: HashMap<ObjectId, (usize, Area)> = HashMap::new();
+    for (p, pid) in doc.page_ids().into_iter().enumerate() {
+        let Ok(d) = doc.dict(pid) else { continue };
+        let Some(arr) = doc.key(d, "Annots").and_then(|a| a.as_array().ok()) else {
+            continue;
+        };
+        let geo = doc.geo(pid)?;
+        for o in arr {
+            let Some(id) = o.as_reference().ok() else { continue };
+            if !widgets.contains(&id) || places.contains_key(&id) {
+                continue;
+            }
+            let Some(r) = doc.dict(id).ok().and_then(|d| doc.rect_of(d, "Rect")) else {
+                continue;
+            };
+            places.insert(id, (p, geo.user_to_area(r)));
+        }
+    }
+    if places.is_empty() {
+        return Err(FfError::damaged("the field has no place on a page"));
+    }
+    let min_x = places.values().map(|(_, x)| x.x).fold(f32::INFINITY, f32::min);
+    let min_y = places.values().map(|(_, x)| x.y).fold(f32::INFINITY, f32::min);
+    let max_x = places.values().map(|(_, x)| x.right()).fold(f32::MIN, f32::max);
+    let max_y = places.values().map(|(_, x)| x.bottom()).fold(f32::MIN, f32::max);
+    let (uw, uh) = ((max_x - min_x).max(1.0), (max_y - min_y).max(1.0));
+    for (id, (old_page, old)) in places {
+        let place = Area {
+            x: a.x + (old.x - min_x) / uw * a.w,
+            y: a.y + (old.y - min_y) / uh * a.h,
+            w: (old.w / uw * a.w).max(1.0),
+            h: (old.h / uh * a.h).max(1.0),
+        };
+        let r = target_geo.area_to_user(&place);
+        {
+            let wd = doc.dict_mut(id)?;
+            wd.set("Rect", rect(r));
+            if old_page != page {
+                wd.set("P", target);
+            }
+            let mut mk = wd
+                .get(b"MK")
+                .ok()
+                .and_then(|o| o.as_dict().ok())
+                .cloned()
+                .unwrap_or_default();
+            if target_geo.rotation != 0 {
+                mk.set("R", target_geo.rotation as i64);
+            } else {
+                mk.remove(b"R");
+            }
+            if !mk.is_empty() {
+                wd.set("MK", Object::Dictionary(mk));
+            }
+        }
+        if old_page != page {
+            let old_pid = doc.page(old_page)?;
+            let left: Vec<Object> = doc
+                .key(doc.dict(old_pid)?, "Annots")
+                .and_then(|a| a.as_array().ok())
+                .into_iter()
+                .flatten()
+                .filter(|o| o.as_reference().ok() != Some(id))
+                .cloned()
+                .collect();
+            doc.dict_mut(old_pid)?.set("Annots", Object::Array(left));
+            let there = doc
+                .key(doc.dict(target)?, "Annots")
+                .and_then(|a| a.as_array().ok())
+                .is_some_and(|a| a.iter().any(|o| o.as_reference().ok() == Some(id)));
+            if !there {
+                crate::annot::attach(doc, target, id)?;
+            }
+        }
+    }
+    if redraw_kind {
+        forms::redraw(doc, field)?;
+    }
+    Ok(())
+}
+
 /// Puts the fields of every page in this order. The Tab key and screen readers follow it.
 pub fn arrange(doc: &mut Doc, names: &[String]) -> Result<()> {
     let all = load(doc);

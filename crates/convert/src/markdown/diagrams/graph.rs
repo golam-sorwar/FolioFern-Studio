@@ -6,7 +6,7 @@ use crate::{
         lines::Align,
     },
     markdown::board::{
-        circle, dashed, on, open, pen, plain, polygon, rounded, trouble, Board, Made, Point, Words, WHITE,
+        between, circle, dashed, on, open, pen, plain, polygon, rounded, trouble, Board, Made, Point, Words, WHITE,
     },
 };
 
@@ -205,7 +205,7 @@ impl Graph {
         let mut labels = vec![];
         for e in &self.edges {
             let t = b.letters().sized(0.92);
-            let ink = e.look.text.unwrap_or(t.colour);
+            let ink = e.look.text.unwrap_or(b.theme.line);
             let t = t.colour(ink);
             let set = |b: &mut Board, s: &str, most| -> Made<Option<Words>> {
                 if s.trim().is_empty() || e.trace == Trace::Hidden {
@@ -318,7 +318,7 @@ impl Graph {
                 continue;
             }
             let hue = e.look.edge.unwrap_or(b.theme.line);
-            let width = e.look.width.unwrap_or(if e.trace == Trace::Thick { 2.4 } else { 1.0 }) * k;
+            let width = e.look.width.unwrap_or(if e.trace == Trace::Thick { 2.6 } else { 1.2 }) * k;
             let mut line = pen(hue, width.clamp(0.3, 12.0));
             if e.look.dashed.unwrap_or(e.trace == Trace::Dashed) {
                 line.dash = vec![3.2 * k, 2.6 * k];
@@ -389,12 +389,12 @@ impl Graph {
                         let (dx, dy) = (z.0 - a.0, z.1 - a.1);
                         if dx.abs() > dy.abs() {
                             let s = dx.signum();
-                            out.push(Seg::L(lx - s * (w / 2.0 + 3.0), a.1));
-                            out.push(Seg::M(lx + s * (w / 2.0 + 3.0), a.1));
+                            out.push(Seg::L(lx - s * (w / 2.0 + 4.5 * k), a.1));
+                            out.push(Seg::M(lx + s * (w / 2.0 + 4.5 * k), a.1));
                         } else {
                             let s = dy.signum();
-                            out.push(Seg::L(a.0, ly - s * (h / 2.0 + 1.5)));
-                            out.push(Seg::M(a.0, ly + s * (h / 2.0 + 1.5)));
+                            out.push(Seg::L(a.0, ly - s * (h / 2.0 + 2.4 * k)));
+                            out.push(Seg::M(a.0, ly + s * (h / 2.0 + 2.4 * k)));
                         }
                     }
                 }
@@ -427,6 +427,24 @@ impl Graph {
             }
         }
         for (w, (x, y)) in words {
+            // A pill behind each label keeps lines and letters apart.
+            let (pad_x, pad_y) = (3.5 * k, 1.8 * k);
+            let edge = Stroke {
+                colour: between(b.theme.group, b.theme.group_edge, 0.45),
+                width: 0.6 * k,
+                ..pen(WHITE, 0.6 * k)
+            };
+            b.rect(
+                [
+                    x - w.w / 2.0 - pad_x,
+                    y + top - w.h / 2.0 - pad_y,
+                    w.w + 2.0 * pad_x,
+                    w.h + 2.0 * pad_y,
+                ],
+                4.0 * k,
+                Some(b.theme.group),
+                (!b.theme.grey).then_some(edge),
+            );
             b.centre(w, x, y + top);
         }
         Ok(())
@@ -468,6 +486,11 @@ pub fn stand(b: &mut Board, n: &Node, own: &Body, (x, y): Point, k: f64) {
         _ => n.look.fill.unwrap_or(b.theme.fill),
     };
     let line = stroke(&n.look, b.theme.edge, 1.0 * k);
+    if !b.theme.grey && !matches!(n.shape, Shape::Bare | Shape::Actor | Shape::Knob) {
+        for (drop, alpha) in [(2.6 * k, 0.035), (1.3 * k, 0.05)] {
+            b.shadow(edge(n.shape, [x, y + drop, own.w, own.h], k), alpha);
+        }
+    }
     outline(b, n.shape, [x, y, own.w, own.h], fill, line.clone(), k);
     for r in &own.rules {
         b.rule((x, y + r), (x + own.w, y + r), line.clone());
@@ -670,7 +693,8 @@ fn middle(s: Shape, [x, y, w, h]: [f64; 4], words: &Words, k: f64) -> Point {
 fn edge(s: Shape, [x, y, w, h]: [f64; 4], k: f64) -> Vec<Seg> {
     let (r, b) = (x + w, y + h);
     match s {
-        Shape::Round => rounded(x, y, w, h, 6.0 * k),
+        Shape::Box => rounded(x, y, w, h, 6.0 * k),
+        Shape::Round => rounded(x, y, w, h, 8.0 * k),
         Shape::Pill => rounded(x, y, w, h, h / 2.0),
         Shape::Circle | Shape::Rings | Shape::Start | Shape::End | Shape::Dot => {
             circle(x + w / 2.0, y + h / 2.0, w / 2.0)

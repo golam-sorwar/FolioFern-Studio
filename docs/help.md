@@ -4,7 +4,9 @@ Everything happens on this computer. Results are new files unless you choose Rep
 
 ## Start
 
-Drop a file on the window, or choose **Open files**. To find any tool, press **Ctrl+K** (**⌘K** on a Mac) and type what you want to do, such as "smaller" or "sign".
+On a Mac, look for **QuireHut** in the Dock.
+
+Drop a file on the window, or press **Ctrl+O** (**⌘O** on a Mac). On **Home**, type in the search box to find a tool or say what to do, such as "smaller" or "PDF to Word". Your favourites and everyday tools such as **Edit PDF**, **Compress PDF**, **Split** and **Compare documents** are one click away. The same search opens anywhere with **Ctrl+K** (**⌘K** on a Mac).
 
 ![QuireHut home and tool shortcuts](screenshots/home-light.png)
 
@@ -42,7 +44,7 @@ Under **Background**, **Remove the background** finds the subject with a model o
 
 ## Convert video or extract audio
 
-Open **Video Tools → Convert and compress video** or **Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Nothing else needs to be installed. To save the soundtrack, select a video in the audio tool.
+Open **All tools → Video Tools → Convert and compress video** or **All tools → Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Nothing else needs to be installed. To save the soundtrack, select a video in the audio tool.
 
 - **See what happens first.** Below the settings, every track is listed as copied, converted or left out. **Try 5 seconds** makes a short sample and estimates the size.
 - **Cut.** Drag **Start** and **End**, or type a time such as `1:05.5`. **Remove this range** takes the marked range out, and you can mark the next one.
@@ -64,9 +66,9 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 
 **Original** copies without loss, so it is quick, but parts then begin at the nearest key frame. The other choices cut exactly.
 
-## Manage background jobs
+## See work that is running
 
-**Jobs** in the sidebar lists what works and what waits, with speed and remaining time once they can be told.
+**Batch** in the sidebar is one place for both. **Set up** runs the same steps on many files. **What’s running** lists what works and what waits, with speed and remaining time once they can be told. A number on Batch means something is still going. **Ctrl+J** (**⌘J** on a Mac) opens What’s running.
 
 - **Pause** holds everything. On Linux and macOS, a file in progress goes on where it stopped; on Windows it is finished first. After closing the app, an unfinished file starts again.
 - The arrows change the order of tasks. **Files** shows what waits in a task, and **Next** puts one file first.
@@ -74,7 +76,7 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 - To close the window without stopping, choose **Keep working in the background**. The symbol beside the clock brings the window back, and pauses, resumes or stops all work. Some Linux desktops don't show such symbols; the choice is missing there.
 - If the app ended unexpectedly, **Home** offers to finish the rest of batches and transfers. Work with passwords isn't noted, on purpose.
 
-**Settings**, **General**, **Processing speed** decides how much runs at once. **Settings**, **Privacy** has the folder for temporary files.
+**Settings**, **General**, **Speed** decides how much runs at once. **Settings**, **Privacy** has the folder for temporary files.
 
 ## Copy a card, stick or folder safely
 
@@ -84,7 +86,7 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 
 Originals stay unless you choose **Move instead of copy**. Then each one is removed after its copy was compared and the original was read once more. An original with tags or other details that can't be copied stays, and the list says so. If the drive is unplugged or full, connect it or make space, and choose **Go on**. Eject a drive before you unplug it.
 
-From the command line: `foliofern copy /media/card --to ~/Pictures --report copied.csv`
+From the command line: `quirehut-cli copy /media/card --to ~/Pictures --report copied.csv`
 
 ## Make a photo an exact size
 
@@ -188,26 +190,27 @@ Diagrams, charts and maps in fences such as ```` ```mermaid ```` are drawn. [Dia
 
 **Make** offers the same other formats as Markdown Studio.
 
-On the command line: `foliofern markdown README.md --with picture.png --contents -o out`, or for a Word document `foliofern markdown README.md --to docx --template report -o out`
+On the command line: `quirehut-cli markdown README.md --with picture.png --contents -o out`, or for a Word document `quirehut-cli markdown README.md --to docx --template report -o out`
 
 ## Scan from a device
 
-Choose **Scan from a device** and what you scan. On Linux this needs the SANE scanner software. Scanners on a network aren’t searched.
+Choose **Scan from a device** and what you scan. On Linux this needs the SANE scanner software. Scanners on a network aren’t searched. Use **Test connection** to ask the scanner for its options without feeding a sheet, and **Refresh** to look again without losing your choices.
 
 - **Parts of the glass:** choose **Quick preview…**, draw around each part and choose **Scan**. **Photos on the glass** finds separate photos by itself.
 - **ID card:** scan the front, turn the card over and scan the other side. Both go on one A4 or Letter page in their real size.
 - **Receipts:** each becomes a PDF of its own. **Suggest names from the text** uses the date and the shop. Check the names before you save.
-- **Book:** the next scan starts after the time you set. Two pages at a time are cut in the middle.
+- **Book:** the next scan starts after the time you set. Two pages at a time are cut in the middle; drag the split line in the preview if needed.
 - **Both sides with a one-sided feeder:** scan the fronts, turn the pile as described and choose **Scan the backs**. After a jam, clear it and choose **Scan more**; the pages stay in one pile.
+- **Choose the output separately:** pick PDF, searchable PDF, PDF/A, JPG, PNG, WebP, OCR text/Word or tables, and save another format later from the same pages. Flag a page that needs another look and scan only that page again.
 - **Clean up** turns pages upright, straightens them and removes dark edges and punch holes. The scans are kept: open a page to compare it or go back.
 
 ## Print
 
-Choose a **Preset**, such as a draft, a booklet or a poster, or save your own settings as one. For a printer that prints one side, choose **Turn the pile by hand** under **Two-sided** and follow the steps. Try two sheets first.
+Choose a **Preset**, such as a draft, a booklet or a poster, or save your own settings as one. For a printer that prints one side, choose **Turn the pile by hand** under **Two-sided**, try two sheets with the calibration guide, and follow the reload steps. Page shortcuts include the current, selected, odd and even pages. Turn **Form values** off to hide filled answers from the printout. **Print several files** queues documents in order with a total, proof copy and explicit retry. The preview warns when pages would be cut off and the sheet count is the true physical count.
 
 ## Recognise text in scans
 
-60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, and choose **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
+60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, choose **Add or remove a language**, then **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
 
 To correct uncertain words, use **Check recognised text**. Enter confirms a word, and Shift+Enter goes back.
 
@@ -217,12 +220,16 @@ To correct uncertain words, use **Check recognised text**. Enter confirms a word
 2. Add one row per copy and save it as **CSV UTF-8**.
 3. Open **Fill many copies of a form**, choose the form and the CSV, and pick the column that names each file.
 
+When filling a form in the document, the panel lists required fields, values that may not fit, script fields, signing restrictions and XFA limits before you apply or save. Password fields are masked and left out of copies and data exports. Applying keeps an editable copy by default; making entries permanent shows what will be lost and asks first.
+
 ## Passwords and signatures
 
 - **Protect PDF** encrypts the file. A forgotten password cannot be recovered.
 - Limits on printing or copying depend on the reader respecting them.
-- A **drawn signature** is a picture. **Sign with a certificate** proves who signed and that nothing changed. Editing afterwards breaks it, so sign last.
-- **Check document** reports whether a file changed after signing. It works offline, so it cannot say whether a certificate was withdrawn.
+- A **visual mark** (drawn, typed or a picture) is only a picture of a signature or initials. **Sign with a certificate** proves who signed and that nothing changed. Editing afterwards breaks it, so sign last.
+- **Check document** reports whether a file changed after signing. It reads revocation evidence already in the file and never looks online; missing evidence stays unknown.
+- If another program changes the file while you edit it, a warning offers **Compare**, **Save a working copy** and **Open the file again**. The changed original is never overwritten silently.
+- In **Read**, the reading tools offer read aloud with voices installed on this computer, focus mode, temporary page turns, auto-scroll, a magnifier, copy area, private reading places and search across open PDFs.
 
 ## Many files
 

@@ -14,7 +14,7 @@ main() {
   [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] && kind=apple-silicon
   local file="QuireHut-macos-$kind.dmg"
   [ -w "$to" ] || { to="$HOME/Applications"; mkdir -p "$to"; }
-  if pgrep -xq foliofern-studio; then
+  if pgrep -xq QuireHut; then
     echo "QuireHut is open. Save your work, close it and run this again." >&2
     exit 1
   fi
@@ -39,12 +39,7 @@ main() {
   codesign --verify --deep --strict "$to/.QuireHut.new"
   rm -rf "$to/QuireHut.app"
   mv "$to/.QuireHut.new" "$to/QuireHut.app"
-  # Up to version 0.2.0 the application had another name.
-  local old="$to/FolioFern Studio.app"
-  if [ "$(defaults read "$old/Contents/Info" CFBundleIdentifier 2>/dev/null || true)" = studio.foliofern.desktop ]; then
-    rm -rf "$old"
-  fi
-  echo "QuireHut is in $to. Your settings and history were kept."
+  echo "QuireHut is in $to. Your previous settings and history were left in place."
   [ -n "${QUIREHUT_QUIET:-}" ] || open "$to/QuireHut.app"
 }
 # Everything stands in a function, so a download that breaks off runs nothing.

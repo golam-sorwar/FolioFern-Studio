@@ -22,7 +22,8 @@ import {
   output,
   turned,
 } from '@/lib/studio';
-import { findTools, problems, start, suited, toolById, tools } from '@/lib/tools';
+import { findAnything } from '@/lib/search';
+import { findTools, homeTools, problems, start, suited, toolById, tools } from '@/lib/tools';
 import { covered, difference, fromHtml, hit, places, splice, typedPiece, vertical, wordAround } from '@/lib/typing';
 
 describe('time that is left', () => {
@@ -270,6 +271,21 @@ describe('catalogue', () => {
     // A whole name comes before longer names that begin with it.
     for (const t of tools) expect(findTools(t.name)[0]?.name).toBe(t.name);
   });
+  it('keeps everyday tools on Home without repeating favourites', () => {
+    const { chosen, popular } = homeTools(['edit-pdf', 'merge', 'compress-pdf', 'resize-image', 'compress-image', 'convert']);
+    expect(chosen.map((t) => t.id)).toEqual(['edit-pdf', 'merge', 'compress-pdf', 'resize-image', 'compress-image', 'convert']);
+    const ids = [...chosen, ...popular].map((t) => t.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ['split', 'organise', 'pdf-to-word', 'pdf-to-excel', 'compare']) expect(ids, id).toContain(id);
+  });
+  it('finds tools and typed requests from Home, with a named tool first', () => {
+    expect(findAnything('compress').rows[0]).toMatchObject({ tool: { id: 'compress-pdf' } });
+    expect(findAnything('PDF to Word').rows[0]).toMatchObject({ tool: { id: 'pdf-to-word' } });
+    expect(findAnything('compare').rows[0]).toMatchObject({ tool: { id: 'compare' } });
+    const request = findAnything('compress below 2 MB');
+    expect(request.rows[0]).toMatchObject({ command: { steps: ['Compress below 2 MB'] } });
+    expect(findAnything('zzzz').rows).toEqual([]);
+  });
   it('has a place of its own for Markdown, and finds its settings again in a recipe', () => {
     for (const q of ['md', 'markdown', 'readme', 'md to pdf', 'Markdown to PDF'])
       expect(findTools(q)[0]?.id, q).toBe('markdown-to-pdf');
@@ -355,7 +371,7 @@ describe('catalogue', () => {
         if (!Object.keys(p).length && !t.min) {
           const plan = t.build(v, []);
           expect(plan.steps.length, t.id).toBeGreaterThan(0);
-          expect(plan.pattern).not.toMatch(/folio/i);
+          expect(plan.pattern).not.toMatch(/quirehut/i);
           for (const s of plan.steps) expect(say(s).length).toBeGreaterThan(3);
         }
       }

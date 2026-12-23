@@ -213,7 +213,10 @@ pub fn print(doc: &mut Doc, s: &PrintSetup) -> Result<()> {
         crate::compress::grayscale(doc)?;
     }
     // Comments that are not wanted stay behind, because only what is painted into a page moves to the sheet.
-    annot::flatten(doc, s.comments, true)?;
+    annot::flatten(doc, s.comments, s.forms)?;
+    if !s.forms {
+        annot::hide_forms(doc)?;
+    }
     let f = doc
         .page_ids()
         .into_iter()

@@ -1,11 +1,16 @@
 [package]
-name = "foliofern-studio"
+name = "quirehut-desktop"
+default-run = "QuireHut"
 description = "Free PDF and image tools that work offline"
 authors = ["Golam Sorwar"]
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[[bin]]
+name = "QuireHut"
+path = "src/main.rs"
 
 [dependencies]
 ff-broker = { path = "../../../crates/broker" }

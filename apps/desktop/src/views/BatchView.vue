@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Many files, one set of steps: a table with live state, saved recipes and folder rules. */
+/** Many files, one set of steps, and the work that is already running. */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import type { Conflict } from '@/bindings/Conflict';
 import type { Exception } from '@/bindings/Exception';
@@ -17,6 +17,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import BesideFiles from '@/components/BesideFiles.vue';
 import FileList from '@/components/FileList.vue';
 import FileThumb from '@/components/FileThumb.vue';
+import JobsPanel from '@/components/JobsPanel.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import NumberInput from '@/components/NumberInput.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
@@ -29,6 +30,7 @@ import { describe } from '@/lib/describe';
 import { bytes, change, explain, plural } from '@/lib/format';
 import { useSome } from '@/lib/some';
 import {
+  batchPane,
   dropJob,
   ended,
   finished,
@@ -41,9 +43,14 @@ import {
   report,
   settings,
   track,
+  working,
 } from '@/lib/store';
 import { problems, start, toolById, tools, type Tool } from '@/lib/tools';
 
+const panes = computed(() => [
+  { value: 'setup' as const, label: 'Set up' },
+  { value: 'running' as const, label: working.value ? `What’s running (${working.value})` : 'What’s running' },
+]);
 const files = ref<OpenedFile[]>([]),
   task = ref('images'),
   preset = ref<{ name: string; steps: Operation[]; pattern: string } | null>(null);
@@ -428,15 +435,23 @@ watch(
 );
 </script>
 <template>
-  <div class="batch split">
-    <div class="work">
+  <div class="batch" :class="{ split: batchPane === 'setup' }">
+    <div class="work" :class="{ running: batchPane === 'running' }">
       <header class="row">
         <div class="grow">
           <h1>Batch</h1>
-          <p class="muted">Run the same steps on many files. One problem file never stops the rest.</p>
+          <p class="muted">
+            {{
+              batchPane === 'setup'
+                ? 'The same steps, on many files. One problem file never stops the rest.'
+                : 'Work that is going on now. You can leave this page. It keeps going.'
+            }}
+          </p>
         </div>
+        <SegmentedControl v-model="batchPane" label="Batch" :options="panes" />
       </header>
-      <FileList v-if="!job" v-model="files" :kinds="kinds" many folder title="Add files or a whole folder"
+      <JobsPanel v-if="batchPane === 'running'" />
+      <FileList v-else-if="!job" v-model="files" :kinds="kinds" many folder title="Add files or a whole folder"
         ><template v-if="differing" #row="{ file }"
           ><select
             class="select own"
@@ -538,7 +553,7 @@ watch(
         </ul>
       </section>
     </div>
-    <aside class="panel">
+    <aside v-if="batchPane === 'setup'" class="panel">
       <div class="settings scroll stack">
         <fieldset :disabled="!!job && !over" class="stack">
           <label class="field"
@@ -846,6 +861,9 @@ watch(
 .batch {
   height: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.batch.split {
   grid-template-columns: minmax(0, 1fr) 320px;
 }
 .work {
@@ -853,7 +871,23 @@ watch(
   flex-direction: column;
   gap: 18px;
   min-height: 0;
-  padding: 28px 32px;
+  padding: 28px clamp(16px, 3vw, 40px);
+}
+.work > * {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+}
+.work.running {
+  overflow: hidden;
+}
+.work.running > :deep(.running) {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+header :deep(.seg) {
+  flex: none;
 }
 .panel {
   display: flex;
@@ -1032,11 +1066,11 @@ summary::-webkit-details-marker {
   white-space: nowrap;
 }
 @media (max-width: 1100px) {
-  .batch {
+  .batch.split {
     grid-template-columns: minmax(0, 1fr) 288px;
   }
   .work {
-    padding: 20px;
+    padding: 20px clamp(16px, 2.5vw, 24px);
   }
 }
 </style>
