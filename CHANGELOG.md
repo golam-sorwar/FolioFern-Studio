@@ -1,6 +1,8 @@
 # Changelog
 
-## Next version
+## 0.4.0 · Markdown Studio
+
+**Markdown**
 
 - **Markdown Studio** is a new place in the sidebar to read and write Markdown files: the source with colours, a live preview beside it, and the pages as they are printed. Nothing in a document is run or loaded from the internet, and a file you don't change stays the same to the byte
 - Tables can be sorted, extended, moved and aligned with commands, pasted from a spreadsheet after a look at the result, and repaired side by side. Lists continue, indent and number themselves, and an item takes everything in it along
@@ -18,33 +20,31 @@
 - Selected text of a Markdown document can be saved as a PNG or JPEG picture
 - PDFs from Markdown hold their headings, lists, tables, links, notes and descriptions of pictures and drawings for screen readers, in the order of the document
 - What the print preview shows is the finished file: the same bytes are saved and printed, and nothing is saved when something changed in between
-- Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
-- Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
-- Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first
-- Scans can be cleaned: turned upright, levelled, without dark edges and punch holes, with the first scan kept to compare. Profiles for ID cards in real size, receipts, photos and books, and guided backs for a scanner that reads one side
-- A scan that breaks off after some pages says so. Before, it counted as complete
-- Printing shows the printer's paper, trays, margins and state on Linux and macOS, keeps your own presets, fills a sheet without a white edge and guides printing the backs by hand
+
+**PDFs, Office files and recognition**
+
 - Compress PDF shows what makes a file large, counts shared parts once, and says why a part keeps its size and which setting would change that
 - Common size limits are one click away: 500 KB and 1, 2, 8, 10 and 25 MB, each as “at most” or “under”
 - When a limit is out of reach, you see the smallest result tested and ways to go on
 - Rebuilding pages as images first lists what this document would lose. The text can be recognised again in the new pages
 - Black-and-white scans are packed as fax pictures. Pictures in print colours, 16 bits, Lab and indexed inks, and soft masks, get smaller too
 - While you type, you are told when a paragraph runs over other content or has no room at the end of its page. The last lines can go on the next page, above a paragraph you choose or as the beginning of it, and both pages show the result before you apply it
-- Copy files safely: a folder, stick or card is copied and every copy is read back and compared before it counts. Moving is a separate choice and removes an original only after that. A drive that is unplugged or full stops the transfer, which goes on later, and a list of the files can be saved as CSV, JSON or Markdown. `foliofern copy` does the same
-- Jobs show speed and remaining time once they can be told, can be put in another order, and are paused in the middle of a file on Linux and macOS
-- Batches and transfers that a crash interrupted are offered on Home, to finish the rest. On Windows they are offered too when a leftover process still keeps a file of the ended application open, and so are unsaved documents
-- Automatic, Eco, Balanced and Performance decide how much works at once. Automatic looks at the battery and free memory
-- Temporary files can go to a folder you choose, and too little space is said before the work begins
-- Find a tool suggests what suits the open file before you type. Ctrl or ⌘ and J opens the jobs
-- Work can go on without the window. The symbol beside the clock shows it, pauses, resumes and stops
 - Cells, quotes and code taller than a page go on over the next pages in every document that becomes a PDF. Before, the words that had no room on the page were missing
 - Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
 - Undoing right after moving something with the arrow keys takes back that move, not the step before it
-- Typing the whole name of a tool finds that tool first
 - Recognition reads print on grey boxes and marked lines, and notes that run up or down the edge of an upright page
 - Numbers above a trillion in OpenDocument workbooks no longer print as 0. A print area that a formula works out is named instead of printing one cell
 - Row lines of a table can be moved, added and removed like column lines, and you decide whether a part goes on with the table before it. A bank statement keeps its checked balances after such changes
 - Charts in Word, Excel and PowerPoint files are drawn, also those of sheets that hold only a chart. What a result lost is named with its slide or sheet and read before saving
+
+**Scanning and printing**
+
+- Scans can be cleaned: turned upright, levelled, without dark edges and punch holes, with the first scan kept to compare. Profiles for ID cards in real size, receipts, photos and books, and guided backs for a scanner that reads one side
+- A scan that breaks off after some pages says so. Before, it counted as complete
+- Printing shows the printer's paper, trays, margins and state on Linux and macOS, keeps your own presets, fills a sheet without a white edge and guides printing the backs by hand
+
+**Pictures**
+
 - Animated AVIF pictures open with every frame, its time and its soft edges
 - HDR pictures from AVIF, HEIC and PNG stay HDR in PNG and AVIF. In other formats they are brought down to an ordinary screen instead of looking grey, and this is said
 - AVIF is written with 10 bits, wide colours and the camera details you keep. TIFF keeps its colour profile
@@ -55,6 +55,23 @@
 - Subjects before a green or blue wall are cut out by its colour, with its light taken off. This works on animations and needs no model
 - New backgrounds: a gradient, or the old background out of focus without a glow around the subject. Hair no longer brings a bright rim along
 - Copy a finished picture, or its file, to the clipboard
+
+**Video and sound**
+
+- Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
+- Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
+- Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first
+
+**Files and jobs**
+
+- Copy files safely: a folder, stick or card is copied and every copy is read back and compared before it counts. Moving is a separate choice and removes an original only after that. A drive that is unplugged or full stops the transfer, which goes on later, and a list of the files can be saved as CSV, JSON or Markdown. `foliofern copy` does the same
+- Jobs show speed and remaining time once they can be told, can be put in another order, and are paused in the middle of a file on Linux and macOS
+- Batches and transfers that a crash interrupted are offered on Home, to finish the rest. On Windows they are offered too when a leftover process still keeps a file of the ended application open, and so are unsaved documents
+- Automatic, Eco, Balanced and Performance decide how much works at once. Automatic looks at the battery and free memory
+- Temporary files can go to a folder you choose, and too little space is said before the work begins
+- Find a tool suggests what suits the open file before you type. Ctrl or ⌘ and J opens the jobs
+- Work can go on without the window. The symbol beside the clock shows it, pauses, resumes and stops
+- Typing the whole name of a tool finds that tool first
 
 ## 0.3.0 · QuireHut
 

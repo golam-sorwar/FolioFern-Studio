@@ -1,17 +1,17 @@
 Free PDF, picture and video tools that work entirely on your computer. No account, no uploads, no tracking.
 
-**FolioFern Studio is now QuireHut.** Install it over the old version: your settings, history and recipes stay.
+Install it over the old version, also over FolioFern Studio: your settings, history and recipes stay.
 
 ## Download
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-windows-x64-setup.exe) | Open the file |
-| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
-| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
-| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/QuireHut-windows-x64-setup.exe) | Open the file |
+| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
+| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
+| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon.
 
@@ -28,14 +28,16 @@ The installers are not signed, so your computer asks you to confirm once.
 
 - **Mac, with the disk image:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. Move the old *FolioFern Studio* to the Bin yourself.
 
-Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0/SHA256SUMS.txt).
+Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/SHA256SUMS.txt).
 
-## New in 0.3.0
+## New in 0.4.0
 
-- **Nothing more to install:** Word, Excel and PowerPoint to PDF, video and sound, 60 recognition languages, enlarging pictures and the archive check are all included
-- **Bank statements to Excel:** one sheet with a row for every entry. Where a balance is printed, it is used to check every amount
-- **History:** see the files you opened and saved, open them again, or clear the list
-- **A new name and look**
+- **Markdown Studio:** write Markdown with a live preview, tables, diagrams, charts, maps and formulas. Save it as PDF, Word, web page or pictures, with templates, a cover and numbered contents
+- **Compress PDF** shows what makes a file large and reaches common size limits with one click
+- **Scanning and printing:** profiles for ID cards, receipts and books, cleaned pages, and your own print presets
+- **Video and sound:** divide, join, repair, watermarks, subtitles and stills
+- **Copy files safely:** every copy from a card or drive is read back and compared
+- **Work that a crash interrupted** is offered again
 
 [Every change](https://github.com/golam-sorwar/QuireHut/blob/main/CHANGELOG.md)
 
@@ -43,6 +45,7 @@ Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut
 
 - **Edit PDFs:** rewrite paragraphs in their own fonts, and move, resize, restyle or delete text, pictures and shapes
 - **Work with PDFs:** comment, fill forms, redact, merge, split, compress, protect, sign and compare
+- **Markdown:** write, check and publish documents with diagrams and formulas
 - **Pictures:** resize, compress to an exact size, crop, adjust, remove backgrounds and convert
 - **Documents:** Office, web and Markdown files to PDF, and PDF to Office formats
 - **Video and sound:** convert, trim, crop, compress, or save the sound of a video
