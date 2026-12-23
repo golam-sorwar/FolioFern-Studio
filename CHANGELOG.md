@@ -10,6 +10,9 @@
 - History: the files you opened and saved, by day, to open again, show in their folder, remove or clear
 - Word, Excel, PowerPoint, CSV, RTF, OpenDocument texts and spreadsheets, and web pages become PDFs without LibreOffice. Each result names what it left out, such as charts. Older .doc, .xls and .ppt files still need LibreOffice
 - Video and sound can be converted without installing FFmpeg. HEVC videos can only be copied or have their sound taken out
+- Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
+- Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
+- Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first
 - 60 recognition languages and the models that enlarge pictures come with the installers
 - Archive copies are checked against the main PDF/A rules without another program
 
