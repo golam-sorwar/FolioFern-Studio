@@ -138,6 +138,7 @@ Write short sentences in plain English. Mark partial things as partial. Never wr
 1. Set the same version in `Cargo.toml` and `apps/desktop/package.json`. Update `CHANGELOG.md` and the links in `docs/release-notes.md`.
 2. Run the **release** workflow by hand. It builds, installs and tries every installer without publishing.
 3. When the owner wants a release, run it again with **draft** turned on. It puts the installers, checksums and release page in a draft. **Only the owner decides to publish**: on GitHub, or by asking for a run with **publish** turned on for that version. That run publishes with the script `publish`, and only when all tests passed on the same commit and the draft holds the files of that run. Never turn it on without being asked for that version. Never push a version tag.
+   Push nothing to `main` until the draft is there. GitHub refuses a draft for a commit that `main` has left when workflow files changed. If it happened, push a branch `work/release-<version>` at that commit and run the last job again.
 4. Never replace the files of a published version. Fix the problem and publish a new one.
 5. Installer names stay the same in every version, because the download links in the README depend on them.
 
