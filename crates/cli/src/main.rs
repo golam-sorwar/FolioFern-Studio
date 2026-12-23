@@ -692,6 +692,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                     contents,
                     line_numbers,
                     size,
+                    design: Default::default(),
                 },
             };
             beside = files;

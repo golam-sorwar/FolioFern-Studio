@@ -11,6 +11,15 @@ use ff_pdf::{
     pages, Doc,
 };
 
+/// Reads a Markdown file with the signs the options allow.
+pub fn read_markdown(src: &[u8], options: &MarkdownOptions) -> Result<Document> {
+    let signs = if options.extended {
+        MdExtensions::default()
+    } else {
+        MdExtensions::none()
+    };
+    Document::open(src, signs)
+}
 /// A Markdown file with the files that go with it.
 pub fn markdown_to_pdf(
     src: &[u8],
@@ -18,13 +27,8 @@ pub fn markdown_to_pdf(
     options: &MarkdownOptions,
     beside: &mut Beside,
 ) -> Result<(Vec<u8>, Vec<Warning>)> {
-    let signs = if options.extended {
-        MdExtensions::default()
-    } else {
-        MdExtensions::none()
-    };
     print::to_pdf(
-        &Document::open(src, signs)?,
+        &read_markdown(src, options)?,
         paper,
         options,
         beside,

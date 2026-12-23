@@ -10,6 +10,7 @@ pub mod model;
 pub mod ops;
 pub mod pages;
 pub mod protocol;
+pub mod publish;
 pub mod ready;
 pub mod recipe;
 pub mod size;
@@ -25,6 +26,7 @@ pub use languages::{AddedModel, InstalledModel, LanguageModel, Languages, ModelF
 pub use markdown::*;
 pub use model::*;
 pub use ops::*;
+pub use publish::*;
 pub use size::*;
 pub use transfer::*;
 
