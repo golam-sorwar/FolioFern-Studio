@@ -17,6 +17,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
+# Compiled libraries are kept for main only and used by every branch. GitHub keeps 10 GB, and copies for each
+# branch pushed out those of the installers.
 jobs:
   # Rules, formatting and warnings, so simple mistakes show without waiting for the tests.
   lint:
@@ -48,6 +50,7 @@ jobs:
         with:
           cache-on-failure: true
           cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libheif-dev nasm
       - if: runner.os == 'Windows'
@@ -88,6 +91,7 @@ jobs:
         with:
           cache-on-failure: true
           cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux libraries and checkers
         if: runner.os == 'Linux'
         run: |
