@@ -255,6 +255,20 @@ describe('tables from the clipboard', () => {
     expect(paste.guess('Dear Ann, how are you')).toBeNull();
     expect(paste.guess('one\ttwo')).toBe('\t');
     expect(paste.guess('a;b\n1,5;2,5')).toBe(';');
+    for (const words of [
+      'Dear Ann,\nthank you, see you soon',
+      'First, we go.\nThen, we rest.',
+      'Well, we went home early that day, which was good\nSo, she said that all was fine, which it was',
+      'let a = 1;\nlet b = 2;',
+      'call(a, b)\ncall(c, d)',
+      'for (a; b; c) {\nfor (d; e; f) {',
+      'if (a || b)\nif (c || d)',
+      '\tconst a = 1\n\tconst b = 2',
+    ])
+      expect(paste.guess(words), words).toBeNull();
+    expect(paste.guess('name,town\nAnn,Oslo\nBo,Rome')).toBe(',');
+    expect(paste.guess('id,name,town\n1,Ann,Oslo')).toBe(',');
+    expect(paste.guess('a\tb\n1\t2')).toBe('\t');
     expect(paste.markdown('|a|b|\n|-|-|\n|1|2|')).toEqual([
       ['a', 'b'],
       ['1', '2'],

@@ -53,6 +53,35 @@ export function markdown(text: string): string[][] | null {
   if (lines.length < 2 || !/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[1]!) || !lines[1]!.includes('|')) return null;
   return lines.filter((_, i) => i !== 1).map((l) => cells(l).map((c) => c.text));
 }
+const pairs: [string, string][] = [
+  ['(', ')'],
+  ['[', ']'],
+  ['{', '}'],
+];
+/** Whether rows with equally many values look like a table and not like sentences or code. */
+function steady(rows: string[][], d: Divider): boolean {
+  const n = rows[0]!.length,
+    share = (f: (r: string[]) => boolean) => rows.filter(f).length / rows.length,
+    closed = share((r) => !r[n - 1]!.trim()) === 1,
+    opened = share((r) => !r[0]!.trim()) === 1;
+  // Lines of code start with tabs, and one tab in a line of code is only its room.
+  if (d === '\t') return !(opened && (n === 2 || share((r) => r.slice(0, -1).every((c) => !c.trim())) === 1));
+  // Words in a sentence have commas too, so one line is only a table when tabs divide it.
+  if (rows.length < 2 || (closed && !(d === '|' && opened))) return false;
+  // Two lines with one comma each are far more often sentences or code.
+  if (d === ',' && n === 2 && rows.length < 3) return false;
+  // A bracket that is open where a value ends: the sign stood inside of a call or a list.
+  const cut = (r: string[]) => r.some((c) => pairs.some(([a, z]) => c.split(a).length !== c.split(z).length));
+  const code = (r: string[]) =>
+    cut(r) || /[;{]\s*$/.test(r[n - 1]!) || /[=:]=|=>|&&|\|\||^\s*(const|let|var|return|import)\s/.test(r.join(d));
+  if (share(code) >= 0.5) return false;
+  if (d !== ',') return true;
+  const counts = rows.flat().map((c) => c.trim().split(/\s+/).length),
+    words = counts.reduce((a, b) => a + b, 0) / counts.length;
+  // A comma with a space behind it divides parts of a sentence.
+  const spaced = share((r) => r.slice(1).every((c) => /^\s/.test(c))) >= 0.5;
+  return words <= (spaced ? 2 : 8);
+}
 /** The sign that divides a text best, or nothing when it does not look like a table. */
 export function guess(text: string): Divider | null {
   if (text.length > 8 << 20) return null;
@@ -64,8 +93,7 @@ export function guess(text: string): Divider | null {
     if (open && text.length <= 200_000) continue;
     const n = full[0]?.length ?? 0;
     if (n < 2 || !full.every((r) => r.length === n)) continue;
-    // Words in a sentence have commas too, so one line is only a table when tabs divide it.
-    if (d !== '\t' && full.length < 2) continue;
+    if (!steady(full, d)) continue;
     const score = n + (d === '\t' ? 1000 : 0);
     if (score > most) [best, most] = [d, score];
   }
