@@ -1,12 +1,10 @@
 # QuireHut progress
 
-Last updated 22 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md).
+Last updated 23 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md).
 
 ## Where things stand
 
-The [0.2.0 installers](https://github.com/golam-sorwar/QuireHut/releases/tag/v0.2.0) predate the QuireHut branding. The installation checks below apply to those packages. See [unreleased changes](../CHANGELOG.md#unreleased--quirehut) for the current branch.
-
-Compared with 0.1.0, version 0.2.0 adds paragraph editing in place, 128 recognition languages, forms and redaction review, table and slide conversion, scanning on Linux, translation, exact size limits and upload preparation. The [changelog](../CHANGELOG.md) has the list.
+[Version 0.3.0](https://github.com/golam-sorwar/QuireHut/releases/tag/v0.3.0) is the first one named QuireHut. The table describes it. What was added since then is in the [changelog](../CHANGELOG.md#next-version).
 
 | Area | State on Linux |
 | --- | --- |
@@ -19,15 +17,17 @@ Compared with 0.1.0, version 0.2.0 adds paragraph editing in place, 128 recognit
 | Translation and questions | Done with models you add; no written answers |
 | Windows and macOS | Installed, used and opened by automatic checks; not used by hand |
 
-What was tried with the published 0.2.0 installers, on 22 December 2026:
+What the workflow tried with the 0.3.0 installers before they were published, on 23 December 2026:
 
-| System | Installed, inspected and compressed a PDF, converted a picture, read text in a picture | Opened a PDF and stayed open | Used by hand |
-| --- | --- | --- | --- |
-| Ubuntu 24.04 (.deb) | Yes | Yes | No |
-| Linux AppImage | Not tried | Yes | No |
-| Windows Server 2022 | Yes | Yes | No |
-| macOS 15, Apple silicon | Yes | Yes | No |
-| macOS 15, Intel | Yes | Yes | No |
+| System | Replaced 0.2.0 and kept its settings and history | PDF, picture, video and sound tools, and reading text in a picture | Opened a PDF and stayed open | Used by hand |
+| --- | --- | --- | --- | --- |
+| Ubuntu 24.04 (.deb) | Yes | Yes | Yes, after about half a minute | No |
+| Linux AppImage | Not tried | Not tried | Yes, after about half a minute | No |
+| Windows Server 2022 | Yes | Yes | Yes | No |
+| macOS 15, Apple silicon | Yes | Yes | Yes | No |
+| macOS 15, Intel | Yes | Yes | Yes | No |
+
+Why opening took so long on that Linux machine is not known yet.
 
 The [current screenshots](screenshots) use the built Vue interface, the local Rust test harness and synthetic files. [Capture instructions](../CONTRIBUTING.md#refresh-the-screenshots).
 
@@ -45,7 +45,7 @@ The [current screenshots](screenshots) use the built Vue interface, the local Ru
 | Speed and memory | `node scripts/measure.mjs` |
 | Licences | `node scripts/notices.mjs --check` |
 
-Result on Linux, 22 December 2026: no warnings, 510 engine tests, 94 interface tests and all 31 complete workflows passed. Speed and memory are in [performance.md](performance.md); Home uses 211 MiB, 11 MiB above the target.
+Result on Linux for the next version, 23 December 2026: no warnings; 733 engine tests, the interface tests and all complete workflows passed. Speed and memory are in [performance.md](performance.md); Home uses 211 MiB, 11 MiB above the target.
 
 ## Review
 

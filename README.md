@@ -7,8 +7,8 @@
 **Edit PDFs, pictures and documents on your own computer.**<br>
 Free and open source. No account, no uploads, no watermarks, no tracking.
 
-[![Version](https://img.shields.io/github/v/release/golam-sorwar/FolioFern-Studio?color=0D5C36&label=version)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest)
-[![Tests](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/FolioFern-Studio/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/release/golam-sorwar/QuireHut?color=0D5C36&label=version)](https://github.com/golam-sorwar/QuireHut/releases/latest)
+[![Tests](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
@@ -32,53 +32,52 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 ## Download
 
 > [!NOTE]
-> QuireHut was called **FolioFern Studio** until recently. The current version, 0.2.0, still installs under that name. The next version carries the new name and look, as in the pictures here.
+> QuireHut was called **FolioFern Studio** until version 0.2.0. Install it over the old version: your settings, history and recipes stay.
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows** 10 or 11, 64-bit | [**Installer** (.exe, 319 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-windows-x64-setup.exe) | Open the file and follow the steps |
-| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg, 42 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg, 47 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb, 49 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
-| **Other recent Linux**, 64-bit | [**AppImage** (118 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows** 10 or 11, 64-bit | [**Installer** (.exe, 421 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) | Open the file and follow the steps |
+| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg, 143 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg, 150 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb, 154 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
+| **Other recent Linux**, 64-bit | [**AppImage** (224 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
 
-Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon. On Linux there is also a [graphical setup](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64-setup.tar.gz): extract it and run `python3 FolioFern-Setup/install.py`.
+Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon. On Linux there is also a [graphical setup](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64-setup.tar.gz): extract it and run `python3 QuireHut-Setup/install.py`.
 
 <a id="opening-it-on-a-mac"></a>
 
 ### The first start
 
-The installers are not signed yet, because certificates cost money every year. So your computer asks you to confirm once:
+**On a Mac, the easy way** is one line in *Terminal*. It downloads QuireHut, compares it with the published checksum, installs it and opens it. The same line updates it later. You can [read the script](packaging/install-mac.sh) first.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/golam-sorwar/QuireHut/main/packaging/install-mac.sh | bash
+```
+
+With the downloads above, your computer asks you to confirm once, because the installers are not signed yet:
 
 | System | What you see | What to do |
 | --- | --- | --- |
 | Windows | *Windows protected your PC* | Choose **More info**, then **Run anyway** |
-| Mac | *"FolioFern Studio" Not Opened* | Choose **Done**, not *Move to Trash*. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The button stays for about an hour |
+| Mac | *"QuireHut" Not Opened* | Choose **Done**, not *Move to Trash*. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The button stays for about an hour |
 
-You can check your download first: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml). Read more about [signing](docs/signing.md).
+You can check your download first: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/latest/download/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml). Read more about [signing](docs/signing.md).
 
-### Optional extras
+### Nothing else to install
 
-Most tools work straight after installing. These need something more in version 0.2.0:
-
-| For | You need |
-| --- | --- |
-| Word, Excel and PowerPoint to PDF | [LibreOffice](https://www.libreoffice.org/download/), found automatically |
-| Video and sound | [FFmpeg](https://ffmpeg.org/download.html), with FFprobe |
-| Reading scans in other languages than English | [Language files](docs/help.md#recognise-text-in-scans) |
-| Translating | [Translation models](docs/models.md) |
+Word, Excel and PowerPoint files, video and sound, 60 languages for reading scans and the archive check all work straight away. Only [translation models](docs/models.md) and [rarer languages](docs/help.md#recognise-text-in-scans) are added from files, because all of them together would take several gigabytes.
 
 <details>
 <summary><b>Update, remove, or solve a problem</b></summary>
 
-**Update:** download the new version and install it over the old one. The application never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
+**Update:** download the new version and install it over the old one. Settings, history, recipes and unsaved work stay. The application never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
 
-**Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove folio-fern-studio`.
+**Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove quire-hut`.
 
 | What you see | What to do |
 | --- | --- |
 | The Mac application doesn't start | Check that you have the file for your processor, and macOS 12 or later |
-| The *Open Anyway* button is missing | Try to open the application again, then look again. If it stays away, run `xattr -dr com.apple.quarantine "/Applications/FolioFern Studio.app"` in *Terminal*. This removes the mark macOS puts on downloads, for this application only |
+| The *Open Anyway* button is missing | Try to open the application again, then look again. If it stays away, run `xattr -dr com.apple.quarantine "/Applications/QuireHut.app"` in *Terminal*. This removes the mark macOS puts on downloads, for this application only |
 | `apt` reports missing packages | The package needs Ubuntu 24.04, Debian 13 or later. Try the AppImage |
 | The AppImage does nothing | Install FUSE (`sudo apt install libfuse2t64`), or start it with `--appimage-extract-and-run` |
 | Something else | [Report it](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your system and its version |
@@ -94,9 +93,10 @@ Most tools work straight after installing. These need something more in version 
 | **Protect** | Redact so that the content is really gone, set passwords, remove hidden details before sharing |
 | **Organise** | Merge, split, extract, rotate, crop and reorder pages. Booklets, posters and several pages on a sheet |
 | **Read scans** | Turn scanned pages into text you can search, copy and edit |
-| **Convert** | PDF to Word, Excel, PowerPoint, CSV, Markdown, web page and PDF/A. Office files, web pages, Markdown and pictures to PDF |
+| **Convert** | Bank statements and other tables to Excel. PDF to Word, PowerPoint, CSV, Markdown, web page and PDF/A. Office files, web pages, Markdown and pictures to PDF |
 | **Pictures** | Resize to exact sizes, compress below an exact number of bytes, crop, adjust, enlarge, remove backgrounds. JPG, PNG, WebP, AVIF, TIFF, SVG and more |
 | **Prepare for upload** | Meet the size, format and dimensions a website asks for, checked on the saved file |
+| **Video and sound** | Convert, trim, crop, compress, or save the sound of a video |
 | **Many files** | Batches, saved recipes, folders that are watched, and a [command line](#command-line) |
 
 [Every format](docs/formats.md) · [What it can't do yet](docs/limitations.md)
@@ -133,10 +133,10 @@ foliofern help
 
 After installing the `.deb`, `foliofern` is ready to use. On other systems it stands beside the application:
 
-| System | Version 0.2.0 | Built from this page |
-| --- | --- | --- |
-| Windows | `%LOCALAPPDATA%\FolioFern Studio\foliofern.exe` | `%LOCALAPPDATA%\QuireHut\foliofern.exe` |
-| Mac | `/Applications/FolioFern Studio.app/Contents/MacOS/foliofern` | `/Applications/QuireHut.app/Contents/MacOS/foliofern` |
+| System | Path |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\QuireHut\foliofern.exe` |
+| Mac | `/Applications/QuireHut.app/Contents/MacOS/foliofern` |
 
 Results can be printed as JSON. Passwords are asked for, never taken as arguments.
 
