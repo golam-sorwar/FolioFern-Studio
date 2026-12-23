@@ -25,7 +25,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 04 | Extract pages | P04 | Done | – | page_operations…, removed_pages_leave_no_pictures_behind |
 | 05 | Organise PDF | P04 | Done | Drag, keyboard, rotate, duplicate, insert | UI flow document |
 | 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, UI flows scan, device |
-| 07 | Compress PDF | §8 | Done | Lossless, quality presets and target size | compression_and_grey |
+| 07 | Compress PDF | §8 | Done | Lossless, quality presets, target size, a list of what is large and why, unused letters, difficult pictures | compression_and_grey, crates/pdf/tests/hard.rs, UI flow squeeze |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
@@ -68,7 +68,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 47 | PDF to text | C02 | Done | – | every_pdf_tool_runs |
 | 48 | PDF to HTML | C02 | Partial | Readable page, not a copy of the layout | every_pdf_tool_runs |
 | 49 | PDF to WebP | C02 | Done | – | every_pdf_tool_runs |
-| 50 | PDF to a target size | §8 | Done | Strict limit or an honest failure | compression_and_grey |
+| 50 | PDF to a target size | §8 | Done | Strict limit, or the smallest result tested with ways to go on | compression_and_grey, crates/pdf/tests/hard.rs, UI flow squeeze |
 | 51 | Image viewer | I01 | Done | Zoom, pan, facts, pixel grid, colour picker | UI flows images, studio |
 | 52 | Lossless compression | §8 | Done | Decoded pixels compared | lossless_keeps_every_pixel |
 | 53 | Smart compression | §8 | Done | – | already_small_file_is_returned_unchanged |

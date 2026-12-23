@@ -159,6 +159,11 @@ pub enum Command {
         handle: String,
         rule: SplitBy,
     },
+    /// Where the bytes of a PDF are, and what these settings would change.
+    Weigh {
+        handle: String,
+        with: SizeAsk,
+    },
     /// Printers that take a finished PDF as it is. None where only the system dialog can print.
     Printers,
     /// Sends a finished PDF to a printer without turning it into pictures.

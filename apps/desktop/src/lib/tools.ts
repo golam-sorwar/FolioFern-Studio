@@ -52,7 +52,7 @@ export type Field = Base &
     | { type: 'colour'; value: string }
     | { type: 'anchor'; value: Anchor }
     | { type: 'choice' | 'select'; value: string; options: [string, string, string?][] }
-    | { type: 'limit'; value: null }
+    | { type: 'limit'; value: null; common?: boolean }
     | { type: 'languages'; value: string[]; optional?: boolean }
     | { type: 'page-languages'; value: string[] }
     | { type: 'translation'; value: string[] }
@@ -1181,13 +1181,14 @@ export const tools: Tool[] = [
           ['target', 'Custom target size'],
           ['reconstruct', 'Rebuild as page images'],
         ],
-        hint: 'Text and drawings always stay sharp',
+        hint: 'Text and drawings stay sharp, except in rebuilt pages',
       },
       {
         key: 'limit',
         label: 'Size limit',
         type: 'limit',
         value: null,
+        common: true,
         hint: 'Choose the clearest tested result within this size. Optional except in custom target mode.',
       },
       {
@@ -1197,6 +1198,21 @@ export const tools: Tool[] = [
         value: false,
         when: (v) => v.preset === 'reconstruct',
         hint: 'Searchable text, links, forms and bookmarks will be lost. Small print may blur. Keep the original.',
+      },
+      {
+        key: 'recognise',
+        label: 'Recognise text in the new pages',
+        type: 'toggle',
+        value: false,
+        when: (v) => v.preset === 'reconstruct',
+        hint: 'Makes them searchable again. Recognised words can have mistakes.',
+      },
+      {
+        key: 'languages',
+        label: 'Languages in the document',
+        type: 'languages',
+        value: ['eng'],
+        when: (v) => v.preset === 'reconstruct' && v.recognise === true,
       },
       {
         key: 'dpi',
@@ -1237,6 +1253,9 @@ export const tools: Tool[] = [
                 quality: some(v, 'quality') ?? (v.preset === 'extreme' ? 32 : undefined),
               }),
         },
+        ...(v.preset === 'reconstruct' && b(v, 'recognise')
+          ? [{ op: 'ocr', languages: v.languages as string[], mode: 'missing' } as const]
+          : []),
       ],
       pattern: '{stem}-compressed.pdf',
     }),

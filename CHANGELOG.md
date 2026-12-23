@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Compress PDF shows what makes a file large, counts shared parts once, and says why a part keeps its size and which setting would change that
+- Common size limits are one click away: 500 KB and 1, 2, 8, 10 and 25 MB, each as “at most” or “under”
+- When a limit is out of reach, you see the smallest result tested and ways to go on
+- Rebuilding pages as images first lists what this document would lose. The text can be recognised again in the new pages
+- Black-and-white scans are packed as fax pictures. Pictures in print colours, 16 bits, Lab and indexed inks, and soft masks, get smaller too
+- Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
+
 ## 0.3.0 · QuireHut
 
 - Renamed FolioFern Studio to QuireHut across the desktop interface and installer artwork. The settings identifier and `foliofern` command stay the same.

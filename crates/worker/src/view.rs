@@ -759,6 +759,11 @@ impl Viewer {
                 };
                 just(Answer::Details(Box::new(p.details(what)?)))
             }
+            Ask::Weigh { input, with } => just(Answer::Weighed(Box::new(ff_pdf::weigh::weigh(
+                &pipeline::read(&input)?,
+                input.key(),
+                &with,
+            )?))),
             Ask::Check { input, trusted } => {
                 let trusted = trusted.map(|d| ff_pdf::trust::folder(&d)).unwrap_or_default();
                 let b = pipeline::read(&input)?;

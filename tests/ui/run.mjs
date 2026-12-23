@@ -1107,6 +1107,66 @@ const flows = {
     assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
   },
 
+  /** What makes a PDF large, a limit out of reach with ways to go on, and rebuilt pages whose loss was shown first. */
+  async squeeze({ page, tool, choose, press, view, shot, saveAs, fx }) {
+    const before = digest(join(fx, 'scans.pdf'));
+    await tool('Compress PDF');
+    await choose('scans.pdf');
+    const sizes = view().getByRole('region', { name: 'What makes it large' });
+    await sizes.getByRole('heading', { name: 'Largest parts' }).waitFor({ timeout: 60000 });
+    assert.match(await sizes.innerText(), /Scanned text.*at 200 DPI/s);
+    await shot('squeeze');
+    // A common size keeps “under” once it was chosen.
+    await press('1 MB');
+    await view().getByLabel('Size limit, at most or under').selectOption('under');
+    await press('500 KB');
+    await view().getByText('499,999 bytes or fewer').waitFor();
+    await view().getByLabel('Size limit', { exact: true }).fill('20');
+    await view().getByLabel('Size limit, unit').selectOption('KB');
+    await press('Compress');
+    await view()
+      .getByText(/^The smallest acceptable result is/)
+      .waitFor({ timeout: 120000 });
+    await view().getByRole('heading', { name: 'What you can do' }).waitFor();
+    await shot('squeeze-missed');
+    const smallest = await view()
+      .getByRole('button', { name: /^Allow \d/ })
+      .innerText();
+    // The closest size that was tested can be taken as it is.
+    await view()
+      .getByRole('button', { name: /^Allow \d/ })
+      .click();
+    await view().getByText('Ready to save').waitFor({ timeout: 120000 });
+    await press('See what is still large');
+    const rest = view().getByRole('region', { name: 'What is still large' });
+    await rest.getByRole('heading', { name: 'Largest parts' }).waitFor({ timeout: 60000 });
+    assert.match(await rest.innerText(), /small print/);
+    await shot('squeeze-result');
+    const small = await saveAs('scans-small.pdf');
+    const unit = /([\d.,]+) (KB|MB)/.exec(smallest);
+    assert.ok(readFileSync(small).length <= (Number(unit[1]) + 1) * (unit[2] === 'KB' ? 1000 : 1000000), smallest);
+    execFileSync('qpdf', ['--check', small]);
+    assert.equal(digest(join(fx, 'scans.pdf')), before, 'the original changed');
+
+    // Rebuilding shows what is lost, asks, and can make the pages searchable again.
+    await page.getByRole('button', { name: 'Close Compress PDF' }).click();
+    await tool('Compress PDF');
+    await choose('survey.pdf');
+    await view().getByLabel('Compression').selectOption('reconstruct');
+    await view().getByRole('heading', { name: 'What rebuilding removes' }).waitFor();
+    await view()
+      .getByText(/pages? with text to search and copy/)
+      .waitFor({ timeout: 60000 });
+    await press('Compress');
+    await view().getByText('Approve the loss of interactive content to proceed').waitFor();
+    await view().getByRole('switch', { name: 'I agree to turn pages into images' }).click();
+    await view().getByRole('switch', { name: 'Recognise text in the new pages' }).click();
+    await shot('squeeze-rebuild');
+    await press('Compress');
+    const rebuilt = await saveAs('survey-rebuilt.pdf');
+    assert.match(execFileSync('pdftotext', [rebuilt, '-']).toString(), /valley survey covered twelve sites/i);
+  },
+
   /** A missing language keeps its place, files are tried before they are kept, and nothing else stands in. */
   async languages({ page, answer, shot, out, post, tool, choose, press, view }) {
     const model = '/usr/share/tesseract-ocr/5/tessdata/por.traineddata';
