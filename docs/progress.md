@@ -27,7 +27,7 @@ What the workflow tried with the 0.3.0 installers before they were published, on
 | macOS 15, Apple silicon | Yes | Yes | Yes | No |
 | macOS 15, Intel | Yes | Yes | Yes | No |
 
-Why opening took so long on that Linux machine is not known yet.
+The half minute is not spent on the PDF. At the start GTK and the window library ask the portal service of the desktop, and give up after 25 and 5 seconds when it never answers, as on that machine without a desktop. The same package opens the same PDF in 1.5 seconds where no such service hangs, and in 31 seconds with one made to hang.
 
 The [current screenshots](screenshots) use the built Vue interface, the local Rust test harness and synthetic files. [Capture instructions](../CONTRIBUTING.md#refresh-the-screenshots).
 
