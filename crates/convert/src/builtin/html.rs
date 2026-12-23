@@ -1452,11 +1452,19 @@ impl<'a> Reader<'a> {
                 look.rise += look.size * 0.33;
                 look.size *= 0.6;
                 let count = d.number(n, "n").unwrap_or(0);
-                let own = self.ink.element(up.node, "Reference");
+                let own = if label.is_empty() {
+                    up.node
+                } else {
+                    self.ink.element(up.node, "Reference")
+                };
                 if let Some(t) = &mut self.ink.tags {
                     t.note(count, own);
                 }
-                look.tag = self.ink.said(own, &label);
+                look.tag = if label.is_empty() {
+                    tags::NONE
+                } else {
+                    self.ink.said(own, &label)
+                };
                 self.line.push(Piece::Note(count, label, Rc::new(look)));
                 self.space = false;
                 return Ok(());

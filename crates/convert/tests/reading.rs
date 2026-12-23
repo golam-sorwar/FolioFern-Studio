@@ -232,6 +232,11 @@ fn writing_from_the_right_is_read_as_it_was_written() {
 }
 #[test]
 fn notes_are_read_behind_the_text_that_mentions_them() {
+    let two = tree(&make("notes2", "One[^a].\n\n[^a]: See[^b].\n[^b]: Two.\n"));
+    has(
+        &two,
+        ".P One 1 .\n..Reference 1\n.Note 1 See 2 .\n..P 1 See 2 .\n.Note 2 Two.\n..P 2 Two.",
+    );
     let t = tree(&make("notes", "One[^a] word.\n\nNext.\n\n[^a]: What is *meant*.\n"));
     has(
         &t,

@@ -169,6 +169,7 @@ Choose **Markdown Studio** in the sidebar, then a new document, a template or **
 The fourth button shows the finished PDF itself. **Save as PDF…** saves exactly these pages, and **Print…** sends them to the printer dialog that every PDF uses. If the text, a picture, a font or a setting changed in between, nothing is saved and the pages are made again.
 
 - **Template** sets a look for a README, a report, technical documentation, an academic paper or a plain page. **Page settings** changes each part: margins, cover, contents, header and footer, font, code colours, and what happens to wide tables. **Save these settings…** keeps them under a name, also for Convert and Batch.
+- Notes stand at the foot of the page that mentions them. **Page settings** can put them after the text instead.
 - In header and footer, `|` divides left, middle and right. `{page}`, `{pages}`, `{title}`, `{author}`, `{date}` and `{section}` are filled in. Title, author and date come from the front matter.
 - `<!-- pagebreak -->` starts a page. `{.landscape}` after a heading turns the pages of its section, and `<!-- landscape -->` and `<!-- portrait -->` turn them from that place on.
 - **Other formats…** saves a Word document, a web page, the document with its files, pictures of the pages, or the drawings. What the format can't keep is listed before you save.

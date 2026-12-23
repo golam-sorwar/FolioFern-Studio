@@ -48,4 +48,8 @@ backgrounds?: boolean, code?: MdCodeTheme, wide?: MdWide,
 /**
  * Letters of a table are never made smaller than this, in points.
  */
-smallest?: number, };
+smallest?: number, 
+/**
+ * Notes follow the text. Otherwise each stands at the foot of the page that mentions it.
+ */
+notesLast?: boolean, };

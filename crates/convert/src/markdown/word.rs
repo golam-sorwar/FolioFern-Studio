@@ -207,6 +207,8 @@ struct Word<'a> {
     /// Levels the contents list, for the field that can renew them.
     levels: (u8, u8),
     narrow: usize,
+    /// "footnote" or "endnote", as they are called in the file.
+    notes: &'static str,
 }
 /// A drawing with its files among the media.
 struct Drawn {
@@ -342,7 +344,8 @@ impl Word<'_> {
             "x-s" => return self.words("\u{A0}", look),
             "x-note" => {
                 let id = self.attr(n, "n").parse::<usize>().map_or(1, |i| i + 1);
-                let r = format!("<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"{id}\"/></w:r>");
+                let foot = self.notes;
+                let r = format!("<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:{foot}Reference w:id=\"{id}\"/></w:r>");
                 self.runs += &r;
                 (self.last, self.spaced) = (None, false);
                 return;
@@ -1335,6 +1338,11 @@ pub fn to_docx(
         },
         levels: (least, (least + d.depth.clamp(1, 6) - 1).min(9)),
         narrow: 0,
+        notes: if options.design.notes_last {
+            "endnote"
+        } else {
+            "footnote"
+        },
     };
     let mut body = String::new();
     let mut strips: Vec<(String, String)> = vec![];
@@ -1394,7 +1402,8 @@ pub fn to_docx(
         }
     }
     let room = sheet.room(None)[0];
-    let mut feet = format!("{HEAD}<w:footnotes {W} xmlns:r=\"{REL}\" xmlns:wp=\"{DRAW}/wordprocessingDrawing\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>");
+    let foot = w.notes;
+    let mut feet = format!("{HEAD}<w:{foot}s {W} xmlns:r=\"{REL}\" xmlns:wp=\"{DRAW}/wordprocessingDrawing\"><w:{foot} w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:{foot}><w:{foot} w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{foot}>");
     for (i, n) in notes.iter().enumerate() {
         w.dom = n;
         (w.fresh, w.code) = (false, 0);
@@ -1409,11 +1418,11 @@ pub fn to_docx(
         }
         let own = std::mem::take(&mut w.out);
         // The number stands first in the first paragraph.
-        let number = "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r>";
+        let number = format!("<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:{foot}Ref/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r>");
         let own = own.replacen("</w:pPr>", &format!("</w:pPr>{number}"), 1);
-        let _ = write!(feet, "<w:footnote w:id=\"{}\">{own}</w:footnote>", i + 1);
+        let _ = write!(feet, "<w:{foot} w:id=\"{}\">{own}</w:{foot}>", i + 1);
     }
-    feet += "</w:footnotes>";
+    let _ = write!(feet, "</w:{foot}s>");
     if w.narrow > 0 {
         told.push(Warning::new(
             "docx-table-narrow",
@@ -1440,10 +1449,13 @@ fn pack(
         ("styles", "wordprocessingml.styles"),
         ("numbering", "wordprocessingml.numbering"),
         ("settings", "wordprocessingml.settings"),
-        ("footnotes", "wordprocessingml.footnotes"),
     ] {
         over.push((format!("/word/{p}.xml"), t));
     }
+    let foot = w.notes;
+    let (noted, noted_kind) = (format!("{foot}s.xml"), format!("{foot}s"));
+    let kind = format!("wordprocessingml.{foot}s");
+    over.push((format!("/word/{noted}"), &kind));
     let named: Vec<(String, String)> = strips
         .iter()
         .enumerate()
@@ -1475,7 +1487,7 @@ fn pack(
         ("a1", "styles", "styles.xml"),
         ("a2", "numbering", "numbering.xml"),
         ("a3", "settings", "settings.xml"),
-        ("a4", "footnotes", "footnotes.xml"),
+        ("a4", &noted_kind, &noted),
     ];
     own.extend(
         strips
@@ -1500,7 +1512,7 @@ fn pack(
         }
     }
     about += "</cp:coreProperties>";
-    let settings = format!("{HEAD}<w:settings {W}><w:footnotePr><w:footnote w:id=\"-1\"/><w:footnote w:id=\"0\"/></w:footnotePr><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat></w:settings>");
+    let settings = format!("{HEAD}<w:settings {W}><w:{foot}Pr><w:{foot} w:id=\"-1\"/><w:{foot} w:id=\"0\"/></w:{foot}Pr><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat></w:settings>");
     let text = format!("{HEAD}<w:document {W} xmlns:r=\"{REL}\" xmlns:wp=\"{DRAW}/wordprocessingDrawing\"><w:body>{body}</w:body></w:document>");
     let mut parts = vec![
         ("[Content_Types].xml".to_owned(), kinds.into_bytes()),
@@ -1510,9 +1522,9 @@ fn pack(
         ("word/styles.xml".into(), styles(options, facts).into_bytes()),
         ("word/numbering.xml".into(), numbering(&w.lists).into_bytes()),
         ("word/settings.xml".into(), settings.into_bytes()),
-        ("word/footnotes.xml".into(), feet.to_owned().into_bytes()),
+        (format!("word/{noted}"), feet.to_owned().into_bytes()),
         ("word/_rels/document.xml.rels".into(), rels(&own).into_bytes()),
-        ("word/_rels/footnotes.xml.rels".into(), rels(&shared).into_bytes()),
+        (format!("word/_rels/{noted}.rels"), rels(&shared).into_bytes()),
     ];
     for ((_, s), (_, n)) in strips.into_iter().zip(&named) {
         parts.push((format!("word/{n}"), s.into_bytes()));

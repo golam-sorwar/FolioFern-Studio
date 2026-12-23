@@ -114,6 +114,10 @@ pub(super) struct Writer<'a> {
     anchors: HashSet<String>,
     said: BTreeMap<&'static str, Vec<String>>,
     in_note: bool,
+    /// Notes that only another note mentions. They follow it.
+    inner: Vec<(usize, u32)>,
+    /// Notes whose text was written or will be.
+    noted: HashSet<u32>,
     sources: cite::Library,
     /// The list of sources was printed where the document wants it.
     listed: bool,
@@ -168,6 +172,8 @@ impl<'a> Job<'a> {
             anchors: self.doc.headings().into_iter().map(|h| h.2.to_owned()).collect(),
             said: BTreeMap::new(),
             in_note: false,
+            inner: vec![],
+            noted: HashSet::new(),
             sources: cite::Library::read(&beside.files),
             listed: false,
             beside,
@@ -245,6 +251,17 @@ pub fn to_pdf(
             .push(html::section(&n, &small, paper.section(None), &mut ink)?.blocks);
     }
     draw(&mut story, all);
+    if options.design.notes_last {
+        // The line between the text and its notes is there for the eye alone.
+        let tags = ink.tags.take();
+        let line = html::section("<body><hr></body>", &small, paper.section(None), &mut ink)?;
+        ink.tags = tags;
+        let notes: Vec<Vec<Laid>> = std::mem::take(&mut story.notes);
+        if let Some(s) = story.sections.last_mut().filter(|_| !notes.is_empty()) {
+            s.blocks.extend(line.blocks);
+            s.blocks.extend(notes.into_iter().flatten());
+        }
+    }
     let pages = Press::story(&mut ink, &story)?;
     let spills = pages::spills(&pages, paper.margin);
     let (mut d, mut told) = ink.finish(pages)?;
@@ -1083,7 +1100,7 @@ impl Writer<'_> {
                     let beside = &mut *self.beside;
                     self.out += &self.cleaner.put(&n.text, 0, &mut |a| beside.picture(a));
                 }
-                Kind::Note { label, number, again } => self.note(label, *number, *again),
+                Kind::Note { label, number, .. } => self.note(label, *number),
                 Kind::Citation { items, narrative } => match self.sources.citation(items, *narrative) {
                     Some(c) => self.out += &c,
                     None => self.out += &esc(&n.text),
@@ -1119,25 +1136,37 @@ impl Writer<'_> {
             format!("#{a}")
         })
     }
-    fn note(&mut self, label: &str, number: u32, again: u32) {
+    fn note(&mut self, label: &str, number: u32) {
         let Some(at) = self.defined.get(&label.to_lowercase()).copied() else {
             return;
         };
-        let web = self.target == Target::Web;
-        if web {
-            let own = if again > 0 || self.in_note {
-                String::new()
-            } else {
+        let first = self.noted.insert(number);
+        if self.target == Target::Web {
+            let own = if first {
                 format!(" id=\"note-back-{number}\"")
+            } else {
+                String::new()
             };
             let _ = write!(self.out, "<sup><a{own} href=\"#note-{number}\">{number}</a></sup>");
+        } else if !first || self.in_note {
+            let _ = write!(self.out, "<sup>{number}</sup>");
         }
-        if again > 0 || self.in_note {
-            if !web {
-                let _ = write!(self.out, "<sup>{number}</sup>");
-            }
+        if !first {
             return;
         }
+        if self.in_note {
+            self.inner.push((at, number));
+            return;
+        }
+        self.note_text(at, number, true);
+        while !self.inner.is_empty() {
+            let (at, number) = self.inner.remove(0);
+            self.note_text(at, number, false);
+        }
+    }
+    /// Writes the text of a note. A note that only another one mentions has no number here.
+    fn note_text(&mut self, at: usize, number: u32, here: bool) {
+        let web = self.target == Target::Web;
         let out = std::mem::take(&mut self.out);
         let celled = std::mem::take(&mut self.in_cell);
         self.in_note = true;
@@ -1162,7 +1191,12 @@ impl Writer<'_> {
             Some(i) => body.insert_str(i, &mark),
             None => body.insert_str(0, &mark),
         }
-        let _ = write!(self.out, "<x-note n={} label=\"{number}\">", self.notes.len());
+        let label = if here { number.to_string() } else { String::new() };
+        if !here && self.target == Target::Word {
+            // There the number can't be left out.
+            self.out += "<sup>, </sup>";
+        }
+        let _ = write!(self.out, "<x-note n={} label=\"{label}\">", self.notes.len());
         self.notes.push(body);
     }
 }

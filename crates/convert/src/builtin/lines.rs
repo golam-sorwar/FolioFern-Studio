@@ -316,6 +316,21 @@ impl Ink {
     fn words(&mut self, text: &str, look: &Rc<Look>, note: Option<usize>, out: &mut Vec<Atom>) -> Result<()> {
         let size = look.size;
         let (up, down) = self.heights(look);
+        if note.is_some() && matches!(text, "" | "\u{200D}") {
+            // A note without a number still needs a place on a line.
+            out.push(Atom {
+                kind: Kind::Word,
+                w: 0.0,
+                up,
+                down,
+                look: look.clone(),
+                text: None,
+                brk: false,
+                note,
+                rtl: false,
+            });
+            return Ok(());
+        }
         let mut parts: Vec<(String, f64)> = vec![];
         match look.caps {
             Caps::None => parts.push((text.to_owned(), size)),

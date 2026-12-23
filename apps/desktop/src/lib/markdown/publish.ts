@@ -191,6 +191,14 @@ export const fields: Field[] = [
     advanced: true,
   },
   {
+    key: 'notesLast',
+    label: 'Notes after the text instead of at the foot of their page',
+    type: 'toggle',
+    value: false,
+    when: sheets,
+    advanced: true,
+  },
+  {
     key: 'code',
     label: 'Colours of code',
     type: 'select',
@@ -290,6 +298,7 @@ function design(v: Values): MdDesign {
   if (v.code !== usual.code) d.code = v.code as MdDesign['code'];
   if (v.wide !== plain.wide) d.wide = v.wide as MdDesign['wide'];
   if (Number(v.smallest) !== plain.smallest) d.smallest = Number(v.smallest);
+  if (v.notesLast) d.notesLast = true;
   return d;
 }
 export function plan(v: Values, files = 0): Plan {
@@ -362,6 +371,7 @@ export function kept(steps: Operation[]): Values | null {
     leading: d.leading || null,
     wide: d.wide ?? 'auto',
     smallest: d.smallest ?? 7,
+    notesLast: d.notesLast ?? false,
     extended: o.markdown.extended ?? true,
   };
 }

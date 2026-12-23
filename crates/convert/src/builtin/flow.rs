@@ -5,7 +5,10 @@ use super::{
 };
 use ff_core::{FfError, Result};
 use ff_pdf::geom::Matrix;
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 /// Tables in tables in tables; real documents stay below six.
 const NESTED: usize = 12;
@@ -190,6 +193,8 @@ struct Chunk {
     ops: Vec<Op>,
     /// No page ends below it, because it belongs to what follows.
     tied: bool,
+    /// Footnotes that are mentioned in it and have no place yet.
+    notes: Vec<usize>,
 }
 impl Chunk {
     /// The same once more, for the eye alone.
@@ -197,6 +202,7 @@ impl Chunk {
         let ops = self.ops.clone();
         Self {
             ops: vec![Op::Tag { tag: 0, ops }],
+            notes: vec![],
             ..*self
         }
     }
@@ -323,12 +329,23 @@ struct Body {
     notes: Vec<Chunk>,
     noted: f64,
     waiting: Vec<Chunk>,
+    /// Footnotes that have their place.
+    placed: HashSet<usize>,
     /// A page whose columns end higher, and where.
     cap: Option<(usize, f64)>,
     divided: bool,
 }
 
 impl Body {
+    /// Height of more footnotes, with the line above them when they are the first ones.
+    fn ruled(&self, notes: f64) -> f64 {
+        notes
+            + if self.notes.is_empty() && notes > 0.0 {
+                RULE
+            } else {
+                0.0
+            }
+    }
     /// Where the columns of the current page end.
     fn end(&self) -> f64 {
         self.cap.filter(|c| c.0 == self.pages.len()).map_or(self.floor, |c| c.1)
@@ -496,9 +513,9 @@ impl<'a> Press<'a> {
                 if let Some(b) = body.as_deref_mut() {
                     let led = matches!(i.checked_sub(1).map(|k| &blocks[k]), Some(Block::Para(q)) if q.keep_next);
                     if p.keep_next && !p.new_page && !led && !area.fresh {
-                        let need = self.together(&blocks[i..], area.w)?;
+                        let (need, notes) = self.together(&blocks[i..], area.w)?;
                         let full = b.floor - b.top;
-                        if area.y + area.after + p.before + need > area.bottom + 0.1 && need < full {
+                        if area.y + area.after + p.before + need + b.ruled(notes) > area.bottom + 0.1 && need < full {
                             self.next(area, b, true)?;
                         }
                     }
@@ -508,18 +525,20 @@ impl<'a> Press<'a> {
             Block::Table(t) => self.table(t, area, body),
         }
     }
-    /// Height of paragraphs that stay with the next one, with the beginning of what follows.
-    fn together(&mut self, blocks: &[Block], width: f64) -> Result<f64> {
-        let mut need = 0.0;
+    /// Height of paragraphs that stay with the next one, with the beginning of what follows, and of the notes
+    /// these mention.
+    fn together(&mut self, blocks: &[Block], width: f64) -> Result<(f64, f64)> {
+        let (mut need, mut notes) = (0.0, 0.0);
         for (k, b) in blocks.iter().take(40).enumerate() {
             match b {
                 Block::Para(p) => {
-                    let (all, two) = self.measure(p, width)?;
+                    let (all, two, noted) = self.measure(p, width)?;
+                    notes += noted;
                     if k > 0 {
                         need += p.before;
                     }
                     if !p.keep_next {
-                        return Ok(need + if p.keep_lines { all } else { two });
+                        return Ok((need + if p.keep_lines { all } else { two }, notes));
                     }
                     need += all + p.after;
                 }
@@ -528,39 +547,54 @@ impl<'a> Press<'a> {
                     let laid = self.cells(&t.rows[..t.rows.len().min(2)], t, &w)?;
                     let h = laid.iter().map(|r| r.1).next().unwrap_or(0.0);
                     if t.flows.is_none() {
-                        return Ok(need + h);
+                        return Ok((need + h, notes));
                     }
-                    // The headings of the table with its first row, or as much of that as may stand alone.
-                    let mut h = 0.0;
-                    for (r, (cells, all)) in t.rows.iter().zip(&laid) {
-                        if r.header {
-                            h += all;
-                            continue;
-                        }
-                        let start = |(c, l): (&Cell, &Laid)| lines(&l.chunks, 2) + c.pad[0] + c.pad[2];
-                        let few = r.cells.iter().zip(cells).map(start).fold(0.0, f64::max);
-                        h += if r.whole { *all } else { few.min(*all) };
-                        break;
-                    }
-                    return Ok(need + h + t.before);
+                    let (h, noted) = self.beginning(t, &laid, width)?;
+                    return Ok((need + h + t.before, notes + noted));
                 }
             }
         }
-        Ok(need)
+        Ok((need, notes))
     }
-    /// Height of a paragraph, and of its first two lines.
-    fn measure(&mut self, p: &Para, width: f64) -> Result<(f64, f64)> {
+    /// The headings of a table with its first row, or as much of that as may stand alone, and the notes of it.
+    fn beginning(&mut self, t: &Table, laid: &[(Vec<Laid>, f64)], width: f64) -> Result<(f64, f64)> {
+        let (mut h, mut noted) = (0.0, 0.0);
+        for (r, (cells, all)) in t.rows.iter().zip(laid) {
+            let few = 2 + 100_000 * (r.header || r.whole) as usize;
+            let notes: Vec<usize> = cells
+                .iter()
+                .flat_map(|l| l.chunks.iter().take(few))
+                .flat_map(|c| c.notes.iter().copied())
+                .collect();
+            noted += self.tall_notes(&notes, width)?;
+            if r.header {
+                h += all;
+                continue;
+            }
+            let edge = |c: &Cell| c.edges[0].map_or(0.0, |e| e.width) + t.spacing;
+            let start = |(c, l): (&Cell, &Laid)| lines(&l.chunks, 2) + c.pad[0] + c.pad[2] + edge(c);
+            let few = r.cells.iter().zip(cells).map(start).fold(0.0, f64::max);
+            h += if r.whole { *all } else { few.min(*all) };
+            break;
+        }
+        Ok((h, noted))
+    }
+    /// Height of a paragraph, of its first two lines, and of the notes these mention.
+    fn measure(&mut self, p: &Para, width: f64) -> Result<(f64, f64, f64)> {
         let env = std::mem::take(&mut self.env);
         let atoms = self.ink.atoms(p, &env);
         self.env = env;
         let mut atoms = atoms?;
-        let (mut at, mut h, mut two, mut n) = (0, 0.0, 0.0, 0);
+        let (mut at, mut h, mut two, mut n, mut noted) = (0, 0.0, 0.0, 0, 0.0);
         loop {
             let from = p.left + if at == 0 { p.first } else { 0.0 };
             let l = self
                 .ink
                 .line(p, &mut atoms, at, [from, (width - p.right).max(from + 1.0)], width)?;
             h += l.h;
+            if n < 2 {
+                noted += self.tall_notes(&l.notes, width)?;
+            }
             n += 1;
             if n <= 2 {
                 two = h;
@@ -568,23 +602,46 @@ impl<'a> Press<'a> {
             at = l.next;
             if l.end == End::Para || at >= atoms.len() || h > 3000.0 {
                 // A last line never stands alone.
-                return Ok((h, if n == 3 && p.widow { h } else { two }));
+                return Ok((h, if n == 3 && p.widow { h } else { two }, noted));
             }
         }
     }
-    fn note(&mut self, i: usize, width: f64) -> Result<(Vec<Chunk>, f64)> {
+    /// Height of these footnotes together.
+    fn tall_notes(&mut self, notes: &[usize], width: f64) -> Result<f64> {
+        let mut h = 0.0;
+        for n in notes {
+            let key = self.note(*n, width)?;
+            h += self.laid[&key].1;
+        }
+        Ok(h)
+    }
+    /// The room these footnotes need at the foot of this page. None when others are waiting for the next one.
+    fn held<'n>(&mut self, notes: impl Iterator<Item = &'n usize>, width: f64, b: &Body) -> Result<f64> {
+        if !b.waiting.is_empty() {
+            return Ok(0.0);
+        }
+        let mut new: Vec<usize> = vec![];
+        for n in notes {
+            if !b.placed.contains(n) && !new.contains(n) {
+                new.push(*n);
+            }
+        }
+        let h = self.tall_notes(&new, width)?;
+        Ok(b.ruled(h))
+    }
+    /// Lays out a footnote once for each width, and says where it is kept.
+    fn note(&mut self, i: usize, width: f64) -> Result<(usize, i64)> {
         let key = (i, (width * 10.0) as i64);
-        if let Some(n) = self.laid.get(&key) {
-            return Ok(n.clone());
+        if self.laid.contains_key(&key) {
+            return Ok(key);
         }
         let mut a = Area::new(0.0, 0.0, width, f64::INFINITY);
         let notes = self.notes;
         if let Some(n) = notes.get(i) {
             self.blocks(n, &mut a, None)?;
         }
-        let r = (a.chunks, a.y);
-        self.laid.insert(key, r.clone());
-        Ok(r)
+        self.laid.insert(key, (a.chunks, a.y));
+        Ok(key)
     }
 
     fn para(&mut self, p: &Para, joined: [bool; 2], area: &mut Area, mut body: Option<&mut Body>) -> Result<()> {
@@ -661,16 +718,9 @@ impl<'a> Press<'a> {
                         ly = y2;
                     }
                 }
-                if body.is_some() {
-                    for n in &l.notes {
-                        if !notes.contains(n) {
-                            notes.push(*n);
-                            held += self.note(*n, area.w)?.1;
-                            if body.as_deref().is_some_and(|b| b.notes.is_empty()) && notes.len() == 1 {
-                                held += RULE;
-                            }
-                        }
-                    }
+                if let Some(b) = body.as_deref().filter(|_| !l.notes.is_empty()) {
+                    notes.extend(&l.notes);
+                    held = self.held(notes.iter(), area.w, b)?;
                 }
                 let low = if atoms.len() == l.next { edge(bottom) } else { 0.0 };
                 let fits = ly + l.h + low + held <= area.bottom + 0.05;
@@ -751,6 +801,7 @@ impl<'a> Press<'a> {
             boxed(&mut deco, [area.x + l, t, area.x + r, b], &edges);
             let mut turned = false;
             for (k, (ly, line)) in lines.into_iter().take(take).enumerate() {
+                let mut line = line;
                 let mut ops = if k == 0 { std::mem::take(&mut deco) } else { vec![] };
                 if k == 0 && from == 0 {
                     if let Some(level) = p.level.filter(|_| self.depth <= 1) {
@@ -766,9 +817,8 @@ impl<'a> Press<'a> {
                     ops.push(hook(x, y, size * 0.55, c));
                 }
                 if let Some(b) = body.as_deref_mut() {
-                    for n in &line.notes {
-                        self.footnote(*n, area, b)?;
-                    }
+                    let notes = std::mem::take(&mut line.notes);
+                    self.footnotes(notes, finish, area, b)?;
                 }
                 ops.push(Op::moved(area.x, ly, line.ops));
                 area.chunks.push(Chunk {
@@ -776,6 +826,7 @@ impl<'a> Press<'a> {
                     h: line.h,
                     ops,
                     tied: p.keep_next && self.collapse,
+                    notes: line.notes,
                 });
                 from = line.next;
                 y = ly + line.h;
@@ -891,21 +942,35 @@ impl<'a> Press<'a> {
             area.front.push(o);
         }
     }
-    fn footnote(&mut self, i: usize, area: &mut Area, b: &mut Body) -> Result<()> {
-        let (chunks, h) = self.note(i, area.w)?;
-        if b.notes.is_empty() {
-            b.noted = RULE;
+    /// Puts footnotes at the foot of the page, below text that reaches down to `low`.
+    fn footnotes(&mut self, notes: Vec<usize>, low: f64, area: &mut Area, b: &mut Body) -> Result<()> {
+        if notes.is_empty() {
+            return Ok(());
         }
-        let from = b.noted;
-        b.notes.extend(chunks.into_iter().map(|c| c.lifted(from)));
-        b.noted += h;
-        // What does not fit continues on the next page.
-        let most = (b.floor - area.y).max((b.floor - b.top) * 0.3);
-        if b.noted > most {
-            let keep = b.notes.iter().take_while(|c| c.y + c.h <= most).count().max(1);
-            let rest = b.notes.split_off(keep);
-            b.waiting.extend(rest);
-            b.noted = b.notes.last().map_or(RULE, |c| c.y + c.h);
+        for i in notes {
+            if !b.placed.insert(i) {
+                continue;
+            }
+            let key = self.note(i, area.w)?;
+            let (chunks, h) = self.laid[&key].clone();
+            if chunks.is_empty() {
+                continue;
+            }
+            if let Some(last) = b.waiting.last() {
+                let from = last.y + last.h;
+                b.waiting.extend(chunks.into_iter().map(|c| c.lifted(from)));
+                continue;
+            }
+            let from = b.noted.max(RULE);
+            b.notes.extend(chunks.into_iter().map(|c| c.lifted(from)));
+            b.noted = from + h;
+            // What does not fit continues on the next page.
+            let most = b.floor - low + 0.05;
+            if b.noted > most {
+                let keep = b.notes.iter().take_while(|c| c.y + c.h <= most).count();
+                b.waiting = b.notes.split_off(keep);
+                b.noted = b.notes.last().map_or(0.0, |c| c.y + c.h);
+            }
         }
         area.bottom = b.end().min(b.floor - b.noted);
         Ok(())
@@ -961,6 +1026,9 @@ impl<'a> Press<'a> {
             *area = Area::new(x, b.top, w, b.end());
             area.soft = soft;
             self.carry(area, b);
+            if b.noted > 0.0 && area.bottom - area.y <= LEAST {
+                return self.next(area, b, soft);
+            }
             return Ok(());
         }
         self.next_page(area, b)?;
@@ -988,6 +1056,15 @@ impl<'a> Press<'a> {
         area.bottom = b.end().min(b.floor - b.noted);
     }
     fn next_page(&mut self, area: &mut Area, b: &mut Body) -> Result<()> {
+        loop {
+            self.turn(area, b)?;
+            // Text starts where the notes of the pages before leave room for it.
+            if b.noted == 0.0 || area.bottom - area.y > LEAST {
+                return Ok(());
+            }
+        }
+    }
+    fn turn(&mut self, area: &mut Area, b: &mut Body) -> Result<()> {
         self.close(area, b);
         if b.pages.len() >= PAGES {
             return Err(FfError::invalid("the document has more than 20,000 pages"));
@@ -1181,6 +1258,7 @@ impl<'a> Press<'a> {
                                 h: 0.0,
                                 ops,
                                 tied: false,
+                                notes: vec![],
                             },
                         );
                     }
@@ -1210,6 +1288,7 @@ impl<'a> Press<'a> {
                             h: long,
                             ops: vec![Op::Group { m, clip: None, ops }],
                             tied: false,
+                            notes: vec![],
                         }],
                         front: vec![],
                         h: long,
@@ -1270,6 +1349,16 @@ impl<'a> Press<'a> {
         let heads = t.rows.iter().take_while(|r| r.header).count();
         let heads = if heads == t.rows.len() { 0 } else { heads };
         let tall: f64 = laid[..heads].iter().map(|r| r.1).sum();
+        if let Some(b) = body
+            .as_deref_mut()
+            .filter(|_| heads > 0 && t.flows.is_some() && !area.fresh)
+        {
+            // Headings never stand alone at the foot of a page.
+            let (need, notes) = self.beginning(t, &laid, area.w)?;
+            if area.y + need + b.ruled(notes) > area.bottom + 0.1 && need < b.floor - b.top {
+                self.next(area, b, true)?;
+            }
+        }
         let mut sheet = Sheet {
             t,
             edge: &edge,
@@ -1301,7 +1390,18 @@ impl<'a> Press<'a> {
             let mut fresh = Some(fresh);
             loop {
                 let room = area.bottom - area.y;
-                let fits = h <= room + 0.05 || body.is_none();
+                let mut held = 0.0;
+                if let Some(b) = body.as_deref() {
+                    let list = fresh.as_ref().unwrap_or(&open).iter().chain(&open);
+                    let ends = |o: &&Open| o.row + t.rows[o.row].cells[o.cell].rows <= i + 1 || i + 1 == t.rows.len();
+                    let notes = list.filter(ends).flat_map(|o| &o.chunks).flat_map(|c| &c.notes);
+                    held = self.held(notes, area.w, b)?;
+                }
+                // At the top of a page nothing is gained by waiting: long notes go on over the next pages.
+                let top = body
+                    .as_deref()
+                    .is_some_and(|b| area.fresh || area.y <= b.top + tall + 1.0);
+                let fits = h + held <= room + 0.05 || top && h <= room + 0.05 || body.is_none();
                 if !fits {
                     let b = match body.as_deref_mut() {
                         Some(b) => b,
@@ -1313,13 +1413,14 @@ impl<'a> Press<'a> {
                     // On a new page there is nothing to gain by waiting.
                     let waits = t.flows.is_some() && area.y > b.top + tall + 1.0;
                     let least = 1 + waits as usize;
+                    let full_room = room;
+                    let room = self.clear(&sheet, list, [area.y, room], area.w, b)?;
+                    let room = if top && room < 12.0 { full_room } else { room };
                     let splits = list.iter().all(|o| {
                         let c = &t.rows[o.row].cells[o.cell];
                         lines(&o.chunks, least) - o.past + c.pad[0] + c.pad[2] <= room
                     }) && list.iter().any(|o| !o.chunks.is_empty());
                     let may = !row.whole && !row.exact && i >= heads && splits;
-                    // No page has more room than this one.
-                    let top = area.fresh || area.y <= b.top + tall + 1.0;
                     if (may && room > 12.0 && (h > full || room > 24.0)) || h > full && top && splits {
                         start(&mut fresh, &mut open, area.y);
                         let mut rest = 0.0f64;
@@ -1332,11 +1433,13 @@ impl<'a> Press<'a> {
                         }
                         let min = if row.height > 0.0 { row.height - room } else { 0.0 };
                         h = rest.max(min).max(1.0);
-                        area.y = area.bottom;
+                        let low = area.y + room;
+                        self.mentioned(low, area, b)?;
+                        area.y = area.bottom.min(low);
                         area.fresh = false;
                         self.next(area, b, true)?;
                         one_page &= i == 0 && fresh.is_some();
-                    } else if area.fresh || h > full && area.y <= b.top + tall + 1.0 {
+                    } else if area.fresh || h > full && top {
                         // Taller than any page and not divisible: it is cut by the page.
                         if h > full && !row.exact {
                             self.ink.miss("table rows taller than a page");
@@ -1349,6 +1452,7 @@ impl<'a> Press<'a> {
                         for o in &mut open {
                             sheet.segment(o, area, area.y, false);
                         }
+                        self.mentioned(area.y, area, b)?;
                         self.next(area, b, true)?;
                         one_page &= i == 0 && fresh.is_some();
                     }
@@ -1398,6 +1502,9 @@ impl<'a> Press<'a> {
             for mut o in ended {
                 sheet.segment(&mut o, area, area.y, true);
             }
+            if let Some(b) = body.as_deref_mut() {
+                self.mentioned(area.y, area, b)?;
+            }
             open = stay;
         }
         if one_page && t.frame.iter().any(Option::is_some) && t.spacing > 0.0 {
@@ -1411,11 +1518,50 @@ impl<'a> Press<'a> {
                     h: 0.0,
                     ops,
                     tied: false,
+                    notes: vec![],
                 });
             }
         }
         area.after = t.after;
         Ok(())
+    }
+    /// Places the notes of what was put on the page last.
+    fn mentioned(&mut self, low: f64, area: &mut Area, b: &mut Body) -> Result<()> {
+        let mut notes = vec![];
+        for c in &mut area.chunks {
+            notes.append(&mut c.notes);
+        }
+        self.footnotes(notes, low, area, b)
+    }
+    /// How much of the room below `top` a row can take, so that the notes of what is in it stand below it.
+    fn clear(&mut self, s: &Sheet, list: &[Open], [top, room]: [f64; 2], width: f64, b: &Body) -> Result<f64> {
+        if list.iter().flat_map(|o| &o.chunks).all(|c| c.notes.is_empty()) {
+            return Ok(room);
+        }
+        // Where contents could end, from the top down. Each cell began at its own height.
+        let mut ends = vec![room];
+        let inner = |o: &Open| {
+            let c = &s.t.rows[o.row].cells[o.cell];
+            let from = if o.top > 0.0 { o.top - top } else { 0.0 };
+            from + s.t.spacing + c.pad[0] + c.pad[2] + c.edges[0].map_or(0.0, |e| e.width)
+        };
+        for o in list {
+            let from = inner(o);
+            ends.extend(o.chunks.iter().map(|c| from + c.y - o.past + c.h).filter(|e| *e < room));
+        }
+        ends.sort_by(f64::total_cmp);
+        let (mut lo, mut hi) = (0, ends.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let kept = list.iter().flat_map(|o| &o.chunks[..s.keep(o, ends[mid] - inner(o))]);
+            let held = self.held(kept.flat_map(|c| &c.notes), width, b)?;
+            if ends[mid] + held <= room + 0.05 {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        Ok(lo.checked_sub(1).map_or(0.0, |k| ends[k]))
     }
     /// Writes a tall row of a table inside another in several pieces, so that a page can end between them.
     fn sliced(&self, sheet: &Sheet, open: &mut Vec<Open>, area: &mut Area, h: f64) {
@@ -1505,6 +1651,7 @@ impl<'a> Press<'a> {
             notes: vec![],
             noted: 0.0,
             waiting: vec![],
+            placed: HashSet::new(),
             cap: None,
             divided: false,
         };
@@ -1612,7 +1759,7 @@ impl<'a> Press<'a> {
             self.close(&mut area, &mut b);
         }
         while !b.waiting.is_empty() && b.pages.len() < PAGES {
-            self.next_page(&mut area, &mut b)?;
+            self.turn(&mut area, &mut b)?;
             self.close(&mut area, &mut b);
         }
         Ok(b.pages)
@@ -1729,6 +1876,8 @@ fn triangle(x: f64, y: f64, tall: f64, colour: Rgb) -> Op {
 }
 /// Room for the line above footnotes.
 const RULE: f64 = 10.0;
+/// Text goes to the next page when notes leave less room than this.
+const LEAST: f64 = 24.0;
 
 fn start(fresh: &mut Option<Vec<Open>>, open: &mut Vec<Open>, y: f64) {
     for mut o in fresh.take().into_iter().flatten() {
@@ -2037,7 +2186,11 @@ impl Sheet<'_> {
         let solid = matches!(c.back, Some(Fill::Flat(_, a)) if a >= 0.995);
         let over = if solid && !ends[1] { 0.4 } else { 0.0 };
         let mut ops: Vec<Op> = self.ground(c, [top, low + over]).into_iter().collect();
-        let words = o.chunks.drain(..keep).flat_map(|k| k.ops).collect();
+        let (mut words, mut notes) = (vec![], vec![]);
+        for k in o.chunks.drain(..keep) {
+            words.extend(k.ops);
+            notes.extend(k.notes);
+        }
         ops.push(Op::moved(self.sides(c)[0] + c.pad[3], start, words));
         ops.extend(self.lines(o, [top, low], ends, ends[1]));
         area.chunks.push(Chunk {
@@ -2045,7 +2198,21 @@ impl Sheet<'_> {
             h: until - from,
             ops,
             tied: false,
+            notes,
         });
+    }
+    /// How many pieces of a cell stand on this page when its contents have this height.
+    fn keep(&self, o: &Open, inner: f64) -> usize {
+        let fits = |k: &&Chunk| k.y - o.past + k.h <= inner + 0.05;
+        let mut keep = o.chunks.iter().take_while(fits).count();
+        // The last line goes with the one before it, and a title with its text.
+        if self.t.flows.is_some() && keep > 2 && keep + 1 == o.chunks.len() {
+            keep -= 1;
+        }
+        while keep > 1 && keep < o.chunks.len() && o.chunks[keep - 1].tied {
+            keep -= 1;
+        }
+        keep
     }
     /// Draws a cell down to a height. What does not fit stays for the next page, and its height is returned.
     fn segment(&self, o: &mut Open, area: &mut Area, until: f64, last: bool) -> f64 {
@@ -2057,24 +2224,21 @@ impl Sheet<'_> {
         let mut ops: Vec<Op> = self.ground(c, [top, low]).into_iter().collect();
         let line = c.edges[0].map_or(0.0, |e| e.width);
         let inner = low - top - c.pad[0] - c.pad[2] - line;
-        let mut words = vec![];
+        let (mut words, mut notes) = (vec![], vec![]);
         let mut rest = 0.0;
         let past = o.past;
         if last {
-            words.extend(std::mem::take(&mut o.chunks).into_iter().flat_map(|c| c.ops));
+            for c in std::mem::take(&mut o.chunks) {
+                words.extend(c.ops);
+                notes.extend(c.notes);
+            }
             words.append(&mut o.front);
         } else {
-            let fits = |k: &&Chunk| k.y - past + k.h <= inner + 0.05;
-            let mut keep = o.chunks.iter().take_while(fits).count();
-            // The last line goes with the one before it, and a title with its text.
-            if t.flows.is_some() && keep > 2 && keep + 1 == o.chunks.len() {
-                keep -= 1;
+            let more = o.chunks.split_off(self.keep(o, inner));
+            for c in std::mem::replace(&mut o.chunks, more) {
+                words.extend(c.ops);
+                notes.extend(c.notes);
             }
-            while keep > 1 && keep < o.chunks.len() && o.chunks[keep - 1].tied {
-                keep -= 1;
-            }
-            let more = o.chunks.split_off(keep);
-            words.extend(std::mem::replace(&mut o.chunks, more).into_iter().flat_map(|c| c.ops));
             if let Some(first) = o.chunks.first().map(|c| c.y) {
                 rest = (o.h + past - first).max(0.0);
                 o.past = first;
@@ -2116,6 +2280,7 @@ impl Sheet<'_> {
             h: until - o.top,
             ops,
             tied: false,
+            notes,
         });
         rest
     }
