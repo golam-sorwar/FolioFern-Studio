@@ -1546,7 +1546,7 @@ function jumpTo(s: Span) {
 .work {
   height: 100%;
   display: grid;
-  grid-template: 48px minmax(0, 1fr) 30px / minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) 30px / minmax(0, 1fr);
   background: var(--panel);
 }
 .work.side {
@@ -1562,8 +1562,11 @@ function jumpTo(s: Span) {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
+  /* Large letters need a second row; no tool may lie outside of the window. */
+  flex-wrap: wrap;
   gap: 2px;
-  padding: 0 12px 0 8px;
+  min-height: 48px;
+  padding: 4px 12px 4px 8px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   position: relative;
@@ -1747,6 +1750,22 @@ function jumpTo(s: Span) {
 @media (max-width: 1180px) {
   .wide-only {
     display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .strip {
+    gap: 0;
+  }
+  .strip .icon-btn {
+    width: 30px;
+  }
+  .views {
+    width: 136px;
+    margin: 0 2px;
+  }
+  .heads {
+    width: 84px;
+    margin: 0 2px;
   }
 }
 </style>

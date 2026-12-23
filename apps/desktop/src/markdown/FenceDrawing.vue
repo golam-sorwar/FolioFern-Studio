@@ -8,7 +8,12 @@ import AppIcon from '@/components/AppIcon.vue';
 import DrawingView from '@/components/DrawingView.vue';
 import { LETTERS } from '@/lib/markdown/drawings';
 import { settings } from '@/lib/store';
-const props = defineProps<{ made: MarkdownDrawing; caption: string; share: number }>();
+const props = defineProps<{
+  made: MarkdownDrawing;
+  caption: string;
+  share: number;
+  where: (note: MdDrawingNote) => [number, number];
+}>();
 defineEmits<{ show: [MdDrawingNote]; copy: []; save: [MdDrawingKind]; allow: []; choose: [string] }>();
 /** Letters in the drawing are as large as those around it. */
 const zoom = computed(() => (settings.markdown.size * 0.75) / LETTERS),
@@ -38,7 +43,7 @@ const kinds: { kind: MdDrawingKind; label: string }[] = [
         <AppIcon name="save" :size="14" />{{ k.label }}
       </button>
     </div>
-    <DrawingView :drawing="drawing" :zoom="zoom * share" @show="$emit('show', $event)" />
+    <DrawingView :drawing="drawing" :zoom="zoom * share" :where="where" @show="$emit('show', $event)" />
     <p v-if="caption && drawing.svg" class="words">{{ caption }}</p>
     <p v-for="[name, why] in made.lacks" :key="name" class="lack">
       <template v-if="why === 'ask'"

@@ -598,6 +598,12 @@ function key(e: KeyboardEvent) {
     const c = d.moods.of(l.line(s.start)) ? plainEnter(s) : (table.row(l, s.start, s.end) ?? lists.enter(l, s.start, s.end));
     if (c) {
       e.preventDefault();
+      go(c);
+    }
+  } else if (p === 'Shift+Enter') {
+    const c = d.moods.of(l.line(s.start)) ? null : table.lineBreak(l, s.start, s.end);
+    if (c) {
+      e.preventDefault();
       make(c);
     }
   } else if (p === 'Tab' || p === 'Shift+Tab') {
@@ -606,11 +612,8 @@ function key(e: KeyboardEvent) {
     const by = p === 'Tab' ? 1 : -1,
       code = !!d.moods.of(l.line(s.start));
     const cell = code ? null : table.step(l, by > 0 ? s.end : s.start, by);
-    if (cell && 'edits' in cell) make(cell);
-    else if (cell) {
-      backward = false;
-      d.selection.value = cell;
-    } else {
+    if (cell) go(cell);
+    else {
       const c = (code ? null : lists.shift(l, s.start, s.end, by)) ?? lists.indent(l, s.start, s.end, by);
       const inList = !code && lists.item(l.text[l.line(s.start)]!);
       // An item that can't go further in stays where it is.
@@ -619,6 +622,13 @@ function key(e: KeyboardEvent) {
     e.preventDefault();
   }
   leave = p === 'Escape';
+}
+/** Makes a change, or only selects another cell. */
+function go(c: MdChange | Span) {
+  if ('edits' in c) return make(c);
+  backward = false;
+  d.selection.value = c;
+  reveal();
 }
 let leave = false;
 /** In code a new line starts below the one before it. */

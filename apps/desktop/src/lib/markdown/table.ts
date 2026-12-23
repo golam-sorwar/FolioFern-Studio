@@ -181,16 +181,38 @@ export function step(l: Lines, offset: number, by: 1 | -1): MdChange | { start: 
   if (!cell) return write(l, t, t, r, c);
   return { start: s + cell.start, end: s + cell.end };
 }
-/** Enter at the end of a row: one more row, or the end of the table when the row is empty. */
-export function row(l: Lines, start: number, end: number): MdChange | null {
+/** Enter: the row below, a new one behind the last, and the end of the table from an empty last row. */
+export function row(l: Lines, start: number, end: number): MdChange | { start: number; end: number } | null {
+  const [line, at] = l.place(start),
+    t = line === l.line(end) && l.text[line]!.includes('|') ? around(l, line) : null;
+  // Before the heading there is still room for words above the table.
+  if (!t || (line === t.from && at <= t.lead.length && start === end)) return null;
+  const from = l.start(line),
+    text = l.text[line]!,
+    br = l.ends[t.from] || '\n';
+  if (line === t.to && line > t.from + 1 && cells(text).every((c) => !c.text)) {
+    // Words right below a table would become a row of it.
+    const lead = /^(?:[ \t]*>[ ]?)*/.exec(t.lead)![0],
+      before = lead.trimEnd() + br + lead;
+    return put(from, from + text.length, before);
+  }
+  const column = at >= text.trimEnd().length ? 0 : where(l, t, start).column,
+    below = Math.max(line, t.from + 1) + 1;
+  if (below <= t.to) {
+    const cell = cells(l.text[below]!)[column],
+      s = l.start(below);
+    return cell
+      ? { start: s + cell.start, end: s + cell.end }
+      : { start: s + l.text[below]!.length, end: s + l.text[below]!.length };
+  }
+  const last = l.start(t.to) + l.text[t.to]!.length;
+  return put(last, last, `${br}${t.lead}|${'  |'.repeat(t.sides.length)}`, last + br.length + t.lead.length + 2 + 3 * column);
+}
+/** Shift and Enter: a new line inside of the cell. */
+export function lineBreak(l: Lines, start: number, end: number): MdChange | null {
   const line = l.line(start),
-    t = start === end && l.text[line]!.includes('|') ? around(l, line) : null;
-  if (!t || start !== l.start(line) + l.text[line]!.length || line < t.from + 1) return null;
-  const own = cells(l.text[line]!);
-  if (line > t.from + 1 && own.every((c) => !c.text)) return put(l.start(line), start, t.lead);
-  const br = l.ends[t.from] || '\n';
-  const text = `${br}${t.lead}|${'  |'.repeat(t.sides.length)}`;
-  return put(start, end, text, start + br.length + t.lead.length + 2);
+    t = line === l.line(end) && l.text[line]!.includes('|') ? around(l, line) : null;
+  return t && line !== t.from + 1 ? put(start, end, '<br>') : null;
 }
 
 export type Act =

@@ -4,7 +4,15 @@ import { computed, ref } from 'vue';
 import type { MdDrawing } from '@/bindings/MdDrawing';
 import type { MdDrawingNote } from '@/bindings/MdDrawingNote';
 import AppIcon from './AppIcon.vue';
-const props = withDefaults(defineProps<{ drawing: MdDrawing; zoom?: number }>(), { zoom: 1 }),
+const props = withDefaults(
+    defineProps<{
+      drawing: MdDrawing;
+      zoom?: number;
+      /** Line and column in the document, counted from 0. Without it they are those of the source of the drawing. */
+      where?: (note: MdDrawingNote) => [number, number];
+    }>(),
+    { zoom: 1, where: undefined },
+  ),
   /** Somebody wants to see the place of a mistake. Line and column count from 0 inside the source. */
   emit = defineEmits<{ show: [note: MdDrawingNote] }>();
 const numbers = ref(false),
@@ -12,7 +20,10 @@ const numbers = ref(false),
   address = computed(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(props.drawing.svg)}`),
   size = computed(() => ({ width: `${(props.drawing.w * props.zoom * 4) / 3}px` })),
   part = (v: number, of: number) => `${(v / of) * 100}%`;
-const place = (n: MdDrawingNote) => `Line ${n.line + 1} of the source, column ${n.column + 1}`;
+const place = (n: MdDrawingNote) => {
+  const [line, column] = props.where?.(n) ?? [n.line, n.column];
+  return `Line ${line + 1}${props.where ? '' : ' of the source'}, column ${column + 1}`;
+};
 </script>
 <template>
   <figure class="drawing">
