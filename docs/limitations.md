@@ -51,6 +51,8 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 | Tables from a PDF | Parts with a different number of columns are not joined, and that is said. Doubtful cells and totals are named, never corrected. Bank statements were tried with seven made-up layouts, not with every bank's; headings in other languages than the common European ones and Bengali are not recognised |
 | Scanners | Tried with a simulated scanner only. Scanners in the network are not searched for. A missing side is noticed by counting, not by reading page numbers. An open book is cut in the middle, and its curve stays. A white card or receipt on a white lid is not found by itself and has to be marked |
 | Cleaning scans | Pages turn upright only when their letters are clear. Lines are levelled up to about 8 degrees. Punch holes disappear when at least two dark ones lie in a row |
+| Pictures | A result can't be dragged out of the window, because this needs another component; Copy file does the same through the clipboard. HEIC is read, not written. The extra brightness of phone photos for HDR screens, and the movement of a Live Photo, are left out, which is said. AVIF animations are read, not written. An HDR picture is previewed as an ordinary one. Tried with made-up pictures, not with files of a real phone |
+| Cutting out a subject | Glass, smoke and hair in front of a busy background are guesses. The colour of a wall is told apart only from other colours: green clothes before a green wall become transparent, and need the brush |
 | Photoshop files | The finished picture is read, not single layers |
 | Signatures | Trust, revocation lists and time stamps are judged from files you add, never through the internet. Without them the answer is “unknown”. OCSP answers aren't read |
 | Translation | Small models, added by you. Numbers, references and lost text are checked, wrong words are not. Not fit for contracts or medicine without a person who reads both languages. The page layout is not rebuilt |
@@ -64,7 +66,8 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 ## Not verified
 
 - **Network block on Windows:** Linux and macOS refuse connections to the process that opens documents. Windows has no such block yet; building one needs a Windows computer to test it. That process contains no code for networking, and every build checks this.
-- **macOS and Windows:** the published 0.2.0 packages passed automated installation, conversion and PDF opening checks. The rebranded packages need separate verification. Nobody has used the application there by hand.
+- **macOS and Windows:** the 0.3.0 packages passed automatic checks of installing, updating, converting and opening a PDF. Nobody has used the application there by hand.
+- **Linux with a broken desktop portal:** when `xdg-desktop-portal` is installed but never answers, the window appears after about 30 seconds. GTK waits for it before QuireHut has any say.
 - **Installers** are not signed or notarised, so both systems ask for confirmation at the first start.
 - **Screen readers:** names, roles and keyboard order are tested automatically. VoiceOver and NVDA have not been used.
 - **Printing** on a real printer.

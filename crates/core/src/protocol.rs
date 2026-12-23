@@ -170,6 +170,15 @@ pub enum Ask {
         #[serde(default)]
         options: crate::CompareOptions,
     },
+    /// Measures what a saved picture lost.
+    ComparePictures {
+        left: Input,
+        right: Input,
+    },
+    /// The first frame of a picture for the clipboard, upright and in ordinary colours.
+    Copied {
+        input: Input,
+    },
     /// Facts that are only read when somebody asks.
     Details {
         id: String,
@@ -305,6 +314,7 @@ pub enum Answer {
     Outlines(Vec<Vec<crate::Point>>),
     Names(Vec<String>),
     Differences(Vec<PageDifference>),
+    PictureDifference(crate::PictureDifference),
     Details(Box<crate::PdfDetails>),
     Parts(Vec<crate::SplitPart>),
     Weighed(Box<crate::SizeReport>),

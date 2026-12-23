@@ -160,6 +160,10 @@ pub fn decode(bytes: &[u8], at_least: Option<u32>) -> Result<Picture> {
         Source::Psd => crate::psd::decode(bytes, &mut pic)?,
         Source::Raster(f) => raster(bytes, f, &mut pic)?,
     }
+    // Some profiles only carry the numbers that stand for HDR.
+    if let Some(h) = pic.icc.as_deref().and_then(metadata::hdr_of) {
+        (pic.hdr, pic.icc) = (Some(h), None);
+    }
     Ok(pic)
 }
 
@@ -193,6 +197,13 @@ fn tiff_orientation(b: &[u8]) -> u8 {
 fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
     if f == F::Jpeg {
         complete_jpeg(bytes)?;
+        let head = &bytes[..bytes.len().min(256 << 10)];
+        if [&b"hdrgm:Version"[..], b"HDRGainMap"]
+            .iter()
+            .any(|n| head.windows(n.len()).any(|w| w == *n))
+        {
+            pic.warn("gain-map-dropped", "");
+        }
     }
     if f == F::Tiff && camera_raw(bytes) {
         return Err(FfError::unsupported("camera raw"));
@@ -270,6 +281,16 @@ fn raster(bytes: &[u8], f: F, pic: &mut Picture) -> Result<()> {
         .into_decoder()
         .map_err(bad)?;
     pic.icc = d.icc_profile().ok().flatten();
+    if let Some(&[primaries, transfer, 0, _]) = metadata::png_chunk(bytes, b"cICP") {
+        // This chunk comes before a profile in the same file.
+        let (p, t) = (primaries as u16, transfer as u16);
+        pic.hdr = crate::hdr::of(p, t);
+        if pic.hdr.is_some() {
+            pic.icc = None;
+        } else {
+            pic.icc = metadata::named_profile(p, t).or(pic.icc.take());
+        }
+    }
     let img = DynamicImage::from_decoder(d).map_err(bad)?;
     pic.frames.push(Frame {
         image: unify(img),
@@ -360,6 +381,7 @@ pub fn inspect(bytes: &[u8], name: &str) -> Result<ImageInfo> {
             i.metadata.push("EXIF".into());
         }
         i.ppi = p.ppi;
+        i.frames = p.frames.len() as u32;
         icc = p.icc;
     }
     i.taken = metadata::taken_from(bytes);

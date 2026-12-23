@@ -102,7 +102,7 @@ fn png_chunks(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
         Some(r)
     })
 }
-fn png_chunk<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn png_chunk<'a>(b: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     png_chunks(b).find(|c| c.0 == kind).map(|c| c.1)
 }
 
@@ -318,9 +318,46 @@ pub fn named_profile(primaries: u16, transfer: u16) -> Option<Vec<u8>> {
     p.encode().ok()
 }
 
+/// HDR colours that a profile names by number.
+pub fn hdr_of(icc: &[u8]) -> Option<crate::hdr::Hdr> {
+    let p = moxcms::ColorProfile::new_from_slice(icc).ok()?.cicp?;
+    crate::hdr::of(p.color_primaries as u16, p.transfer_characteristics as u16)
+}
+/// Whether a profile only says what is assumed without one.
+pub fn is_srgb(icc: &[u8]) -> bool {
+    profile_name(icc).to_ascii_lowercase().contains("srgb")
+}
+
+/// The code points of a profile that describes one of the two wide colour spaces with a number of their own.
+pub fn numbered(icc: &[u8]) -> Option<(u16, u16)> {
+    use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
+    let own = ColorProfile::new_from_slice(icc)
+        .ok()
+        .filter(|p| p.color_space == DataColorSpace::Rgb)?;
+    let steps = [0u8, 64, 128, 192, 255];
+    let grid: Vec<u8> = (0..125)
+        .flat_map(|n| [steps[n / 25], steps[n / 5 % 5], steps[n % 5]])
+        .collect();
+    [
+        (ColorProfile::new_display_p3(), (12, 13)),
+        (ColorProfile::new_bt2020(), (9, 14)),
+    ]
+    .into_iter()
+    .find_map(|(p, code)| {
+        // The same colours in, the same numbers out: then both say the same.
+        let t = own
+            .create_transform_8bit(Layout::Rgb, &p, Layout::Rgb, TransformOptions::default())
+            .ok()?;
+        let mut out = vec![0; grid.len()];
+        t.transform(&grid, &mut out).ok()?;
+        grid.iter().zip(&out).all(|(a, b)| a.abs_diff(*b) <= 2).then_some(code)
+    })
+}
+
 /// Colour-manages to sRGB and drops the profile.
 pub fn to_srgb(pic: &mut Picture) -> Result<()> {
     use moxcms::{ColorProfile, Layout, TransformOptions};
+    crate::hdr::to_screen(pic)?;
     let Some(icc) = pic.icc.take() else { return Ok(()) };
     let src = match ColorProfile::new_from_slice(&icc) {
         Ok(p) if p.color_space == moxcms::DataColorSpace::Rgb => p,
@@ -333,7 +370,7 @@ pub fn to_srgb(pic: &mut Picture) -> Result<()> {
             return Ok(());
         }
     };
-    if profile_name(&icc).to_ascii_lowercase().contains("srgb") {
+    if is_srgb(&icc) {
         return Ok(());
     }
     let dst = ColorProfile::new_srgb();
@@ -409,6 +446,7 @@ pub struct Embed {
     pub icc: Option<Vec<u8>>,
     pub exif: Option<Vec<u8>>,
     pub ppi: Option<f32>,
+    pub hdr: Option<crate::hdr::Hdr>,
 }
 pub fn plan(pic: &Picture) -> Embed {
     let exif = match pic.policy {
@@ -421,6 +459,7 @@ pub fn plan(pic: &Picture) -> Embed {
         icc: pic.icc.clone(),
         exif,
         ppi: pic.ppi,
+        hdr: pic.hdr,
     }
 }
 const EMPTY_TIFF: &[u8] = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x01\0\0\0\0\0\0";
@@ -454,7 +493,7 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
             p.chunks_mut().retain(|c| {
                 let k = c.kind();
                 let text = [*b"tEXt", *b"iTXt", *b"zTXt"].contains(&k);
-                ![*b"eXIf", *b"tIME", *b"iCCP", *b"pHYs"].contains(&k) && (keep_text || !text)
+                ![*b"eXIf", *b"tIME", *b"iCCP", *b"pHYs", *b"cICP"].contains(&k) && (keep_text || !text)
             });
             if let Some(ppi) = m.ppi {
                 let d = ((ppi / 0.0254).round() as u32).to_be_bytes();
@@ -464,6 +503,11 @@ pub fn embed(bytes: Vec<u8>, f: ImageFormat, m: &Embed, keep_text: bool) -> Resu
             }
             p.set_icc_profile(m.icc.clone().map(Bytes::from));
             p.set_exif(m.exif.clone().map(Bytes::from));
+            if let Some(h) = m.hdr {
+                let body = vec![h.primaries as u8, h.transfer as u8, 0, 1];
+                p.chunks_mut()
+                    .insert(1, img_parts::png::PngChunk::new(*b"cICP", body.into()));
+            }
             Ok(p.encoder().bytes().to_vec())
         }
         ImageFormat::Webp => {

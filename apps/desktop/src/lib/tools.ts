@@ -1912,11 +1912,21 @@ export const tools: Tool[] = [
     summary: 'Keep the subject, clear the rest',
     icon: 'cutout',
     group: 'Images',
-    aliases: 'cut out transparent subject passport white backdrop replace',
+    aliases: 'cut out transparent subject passport white backdrop replace green screen blue wall chroma key',
     kinds: I,
     many: true,
     button: 'Remove background',
     fields: [
+      {
+        key: 'by',
+        label: 'What is behind the subject',
+        type: 'choice',
+        value: 'any',
+        options: [
+          ['any', 'Anything'],
+          ['wall', 'A green or blue wall'],
+        ],
+      },
       {
         key: 'fill',
         label: 'New background',
@@ -1931,7 +1941,12 @@ export const tools: Tool[] = [
     ],
     build: (v) => ({
       steps: [
-        { op: 'remove-background', background: v.fill === 'colour' ? s(v, 'colour') : undefined },
+        {
+          op: 'remove-background',
+          background: v.fill === 'colour' ? s(v, 'colour') : undefined,
+          edge: { clean: true },
+          wall: v.by === 'wall' ? {} : undefined,
+        },
         { op: 'encode', format: 'png' },
       ],
       pattern: '{stem}-cutout.png',

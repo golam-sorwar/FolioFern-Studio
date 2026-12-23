@@ -441,6 +441,9 @@ pub struct MaskEdge {
     /// Lets the edge follow fine detail of the picture, such as hair.
     #[ts(as = "Option<_>")]
     pub fine: bool,
+    /// Takes the old background out of soft edges, so that hair brings no bright rim along.
+    #[ts(as = "Option<_>")]
+    pub clean: bool,
 }
 impl Default for MaskEdge {
     fn default() -> Self {
@@ -448,8 +451,44 @@ impl Default for MaskEdge {
             soft: 50.0,
             grow: 0.0,
             fine: false,
+            clean: false,
         }
     }
+}
+
+/// An evenly lit wall of a strong colour behind the subject, which is told by its colour alone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[ts(export, optional_fields)]
+pub struct Screen {
+    /// Colour of the wall. Without one it is taken from the rim of the picture.
+    pub colour: Option<String>,
+    /// 0..100, how far a colour may be from that of the wall and still count as wall.
+    #[ts(as = "Option<_>")]
+    pub reach: f32,
+    /// 0..100, how much light of the wall is taken off the subject.
+    #[ts(as = "Option<_>")]
+    pub spill: f32,
+}
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            colour: None,
+            reach: 35.0,
+            spill: 100.0,
+        }
+    }
+}
+
+/// Something drawn behind a separated subject.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub enum Backdrop {
+    /// Two colours that run into each other. 0 degrees goes from left to right, 90 from top to bottom.
+    Gradient { from: String, to: String, angle: f32 },
+    /// The old background out of focus, 1..100.
+    Blur { amount: f32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -710,6 +749,14 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         edge: MaskEdge,
+        /// Goes behind the subject instead of a colour.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        backdrop: Option<Backdrop>,
+        /// Tells the subject from a wall of one colour instead of using the model. Works on animations too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        wall: Option<Screen>,
     },
     /// Lays another picture over this one, or behind it. Position and width are fractions of this picture.
     PictureOverlay {

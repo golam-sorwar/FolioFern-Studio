@@ -231,6 +231,7 @@ const lines = [
 ];
 for (const { t, by } of [...texts.values()].sort((a, b) => a.by[0].localeCompare(b.by[0], 'en')))
   lines.push(`### ${by.join(', ')}`, '', '~~~text', t, '~~~', '');
+const [, version] = readFileSync(join(root, 'Cargo.toml'), 'utf8').match(/^version = "(.+)"$/m);
 const files = {
   'THIRD_PARTY_NOTICES.md': lines.join('\n'),
   'sbom.cdx.json':
@@ -239,7 +240,7 @@ const files = {
         bomFormat: 'CycloneDX',
         specVersion: '1.6',
         version: 1,
-        metadata: { component: { type: 'application', name: 'QuireHut', version: '0.2.0' } },
+        metadata: { component: { type: 'application', name: 'QuireHut', version } },
         components: all.map((p) => ({
           type: p.kind === 'generic' ? 'file' : 'library',
           name: p.name,

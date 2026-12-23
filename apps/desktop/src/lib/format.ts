@@ -2,6 +2,7 @@ import type { CleanPart } from '@/bindings/CleanPart';
 import type { FfError } from '@/bindings/FfError';
 import type { JobItem } from '@/bindings/JobItem';
 import type { LengthUnit } from '@/bindings/LengthUnit';
+import type { PictureDifference } from '@/bindings/PictureDifference';
 import type { Warning } from '@/bindings/Warning';
 import { languageName } from './languages';
 import { parts } from './sharing';
@@ -49,6 +50,29 @@ export function timeLeft(seconds: number): string {
 export const stem = (n: string) => n.replace(/(.)\.[^.]{1,8}$/, '$1');
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** What a saved picture lost, in sentences, from numbers measured in both files. */
+export function differs(d: PictureDifference): string[] {
+  if (d.identical) return ['Every pixel is identical'];
+  const out: string[] = [],
+    part = d.changed * 100,
+    share = part > 0 && part < 0.1 ? 'Less than 0.1%' : part < 100 && part > 99.9 ? 'More than 99.9%' : `${digits(part, 1)}%`;
+  out.push(
+    d.changed
+      ? `${share} of the pixels differ, by ${digits(d.mean, 2)} of 255 on average and ${digits(d.most, 0)} at most`
+      : 'No pixel differs by a visible step',
+  );
+  if (d.edgeMean !== null && d.edgeMost !== null)
+    out.push(
+      d.edgeMost
+        ? `Transparency of soft edges differs by ${digits(d.edgeMean, 1)} of 255 on average and ${digits(d.edgeMost, 0)} at most`
+        : 'Transparency is identical',
+    );
+  const [a, b] = d.frames;
+  if (a !== b) out.push(`${plural(a, 'frame')} became ${b}`);
+  else if (a > 1) out.push(`${a} frames, ${d.timing ? `times off by up to ${d.timing} ms` : 'times unchanged'}`);
+  return out;
+}
 
 /** What went wrong and what to do next, for every error the application can report. */
 export function explain(e: FfError): { title: string; next: string } {
@@ -179,7 +203,18 @@ const otherPack = (p: string) =>
 
 const notes: Record<string, string> = {
   'alpha-flattened': 'Transparent areas were filled with the background colour',
-  'depth-reduced': '16-bit colour was reduced to 8-bit',
+  'depth-reduced': 'Fine colour steps were reduced to 8 bits',
+  'depth-ten': 'Fine colour steps were reduced to 10 bits',
+  'colours-converted': 'Colours outside the ordinary range of screens were moved into it, because this format can’t store them',
+  'hdr-tone-mapped': 'HDR brightness was brought down to an ordinary screen, because this format can’t store it',
+  'colours-unknown': 'What the colours of this photo stand for couldn’t be read, so they can look different',
+  'gain-map-dropped': 'The extra brightness this photo has for HDR screens isn’t kept',
+  'still-only': 'The file also holds moving pictures. Only its still picture was used',
+  'palette-reduced': 'GIF holds 256 colours in a picture, so fine shades were lost',
+  'edges-hardened': 'GIF has no half-transparent pixels, so soft edges became hard',
+  'timing-rounded': 'GIF counts time in hundredths of a second, so frame times were rounded',
+  'density-dropped': 'The print resolution isn’t stored in this format',
+  'icon-size': 'An icon holds at most 256 pixels on a side',
   'cmyk-converted': 'Print colours were converted for screens',
   'first-frame-only': 'Only the first frame was kept',
   'first-page-only': 'Only the first page was used',
@@ -227,7 +262,6 @@ const notes: Record<string, string> = {
   'tracks-left-out': 'Some tracks were left out because this format can’t hold them',
   'cut-at-key-frames': 'Each part begins at the nearest place that allows copying. Choose another quality for exact times',
   'first-audio-track': 'Only the first sound track was used',
-  'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
 const phases: Record<string, string> = {
   reading: 'Reading',

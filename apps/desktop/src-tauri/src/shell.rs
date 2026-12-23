@@ -18,6 +18,17 @@ impl Desktop {
 fn path(p: FilePath) -> Option<PathBuf> {
     p.into_path().ok()
 }
+fn copy(put: impl FnOnce(&mut arboard::Clipboard) -> Result<(), arboard::Error>) -> std::io::Result<()> {
+    let mut c = arboard::Clipboard::new().map_err(std::io::Error::other)?;
+    put(&mut c).map_err(std::io::Error::other)?;
+    // On Linux other programs ask this one for what was copied, for as long as the clipboard is held.
+    #[cfg(target_os = "linux")]
+    {
+        static HELD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+    }
+    Ok(())
+}
 impl Shell for Desktop {
     fn pick_files(&self, many: bool, extensions: &[&str]) -> Vec<PathBuf> {
         let mut d = self.dialog();
@@ -63,7 +74,50 @@ impl Shell for Desktop {
             i.bytes.into_owned(),
         ))
     }
+    fn copy_picture(&self, width: u32, height: u32, pixels: Vec<u8>) -> std::io::Result<()> {
+        copy(|c| {
+            c.set_image(arboard::ImageData {
+                width: width as usize,
+                height: height as usize,
+                bytes: pixels.into(),
+            })
+        })
+    }
+    fn copy_file(&self, path: &Path) -> std::io::Result<()> {
+        copy(|c| c.set().file_list(&[path]))
+    }
     fn emit(&self, event: Event) {
         let _ = self.0.emit("app", event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a screen with a clipboard, so it does nothing where there is none.
+    #[test]
+    fn what_was_copied_can_be_pasted_after_the_command_ended() {
+        let px = vec![255, 0, 0, 255, 0, 128, 255, 255];
+        let picture = arboard::ImageData {
+            width: 2,
+            height: 1,
+            bytes: px.clone().into(),
+        };
+        // Held to the end, because a bare X server forgets everything when its last program leaves.
+        let Ok(_open) = arboard::Clipboard::new() else {
+            return;
+        };
+        copy(|c| c.set_image(picture)).unwrap();
+        let got = arboard::Clipboard::new().unwrap().get_image().unwrap();
+        assert_eq!((got.width, got.height, got.bytes.to_vec()), (2, 1, px));
+        let file = std::env::temp_dir().join("A result, copied.png");
+        std::fs::write(&file, b"x").unwrap();
+        copy(|c| c.set().file_list(&[&file])).unwrap();
+        let got = arboard::Clipboard::new().unwrap().get().file_list().unwrap();
+        // Windows writes one place in several ways.
+        let got: Vec<_> = got.iter().map(|p| p.canonicalize().unwrap()).collect();
+        assert_eq!(got, [file.canonicalize().unwrap()]);
+        std::fs::remove_file(file).unwrap();
     }
 }

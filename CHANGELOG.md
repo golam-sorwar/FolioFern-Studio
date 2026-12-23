@@ -34,6 +34,16 @@
 - Numbers above a trillion in OpenDocument workbooks no longer print as 0. A print area that a formula works out is named instead of printing one cell
 - Row lines of a table can be moved, added and removed like column lines, and you decide whether a part goes on with the table before it. A bank statement keeps its checked balances after such changes
 - Charts in Word, Excel and PowerPoint files are drawn, also those of sheets that hold only a chart. What a result lost is named with its slide or sheet and read before saving
+- Animated AVIF pictures open with every frame, its time and its soft edges
+- HDR pictures from AVIF, HEIC and PNG stay HDR in PNG and AVIF. In other formats they are brought down to an ordinary screen instead of looking grey, and this is said
+- AVIF is written with 10 bits, wide colours and the camera details you keep. TIFF keeps its colour profile
+- Before saving you read what a format can't hold: fine colour steps, wide colours, soft edges, more than 256 colours, exact frame times or the print resolution
+- Compare a picture with its finished file behind a divider, side by side at 100, 200 and 400 %, or as their difference. The pixels, soft edges and frame times of both files are measured and shown in numbers
+- A size of your own can hold the format, size limit and photo details a website asks for. An ID photo of 600 × 600 pixels under 200 KB is one choice
+- A size limit is used up to quality 100, and a JPG keeps every colour when that looks closer to the picture
+- Subjects before a green or blue wall are cut out by its colour, with its light taken off. This works on animations and needs no model
+- New backgrounds: a gradient, or the old background out of focus without a glow around the subject. Hair no longer brings a bright rim along
+- Copy a finished picture, or its file, to the clipboard
 
 ## 0.3.0 · QuireHut
 

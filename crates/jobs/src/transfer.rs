@@ -455,11 +455,10 @@ impl Transfers {
         } else {
             TransferState::Stopping
         };
-        let over = r.state.finished();
-        drop(s);
-        if over {
+        if r.state.finished() {
             self.0.end_note(id);
         }
+        drop(s);
         self.0.wake.notify_all();
         self.0.tell(id);
         Ok(())
@@ -823,10 +822,11 @@ impl Inner {
             r.state = TransferState::Cancelled;
         }
         let over = matches!(r.state, TransferState::Completed | TransferState::Cancelled);
-        drop(s);
         if over {
+            // Before anybody can see the end, so finished work is never offered as interrupted.
             self.end_note(id);
         }
+        drop(s);
         self.tell(id);
     }
 

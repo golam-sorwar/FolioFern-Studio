@@ -15,4 +15,8 @@ grow?: number,
 /**
  * Lets the edge follow fine detail of the picture, such as hair.
  */
-fine?: boolean, };
+fine?: boolean, 
+/**
+ * Takes the old background out of soft edges, so that hair brings no bright rim along.
+ */
+clean?: boolean, };

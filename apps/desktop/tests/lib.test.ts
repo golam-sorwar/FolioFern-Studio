@@ -3,7 +3,7 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import { asError, unpack } from '@/lib/bridge';
 import { describe as say } from '@/lib/describe';
 import { areasOf, moved, ranges, textOf, wordAt } from '@/lib/editor';
-import { byteLimit, bytes, change, explain, note, pace, stem, timeLeft, toPt } from '@/lib/format';
+import { byteLimit, bytes, change, differs, explain, note, pace, stem, timeLeft, toPt } from '@/lib/format';
 import { aligned, follow, inside, magnets, matches, snap, spread, union } from '@/lib/objects';
 import { pageList } from '@/lib/print';
 import { changes, joined, restyle, split } from '@/lib/richtext';
@@ -107,6 +107,57 @@ describe('picture editor', () => {
     const all = Array.from({ length: 101 }, (_, i) => f(i / 100));
     expect(all.every((v, i) => v >= 0 && v <= 1 && (!i || v >= all[i - 1]!))).toBe(true);
     expect(bent([])(0.3)).toBe(0.3);
+  });
+});
+
+describe('a separated subject', () => {
+  const step = (c: Partial<ReturnType<typeof separate>>) => {
+    const s = fresh('png', true);
+    s.cutout = { ...separate(), ...c };
+    return JSON.parse(JSON.stringify(operations(s)[1])) as Record<string, unknown>;
+  };
+  it('puts exactly one kind of background behind itself', () => {
+    expect(step({})).not.toHaveProperty('backdrop');
+    expect(step({ fill: 'colour', colour: '#112233' })).toMatchObject({ background: '#112233' });
+    const g = step({ fill: 'gradient', colour: '#000000', second: '#ffffff', angle: 45 });
+    expect(g).toMatchObject({ backdrop: { kind: 'gradient', from: '#000000', to: '#ffffff', angle: 45 } });
+    expect(g).not.toHaveProperty('background');
+    expect(step({ fill: 'blur', blur: 60 })).toMatchObject({ backdrop: { kind: 'blur', amount: 60 } });
+  });
+  it('is told from a wall by its colour only when that was chosen', () => {
+    expect(step({})).not.toHaveProperty('wall');
+    expect(step(separate(true)).wall).toEqual({ reach: 35, spill: 100 });
+    expect(step({ wall: { colour: '#00b140', reach: 20, spill: 50 } }).wall).toEqual({ colour: '#00b140', reach: 20, spill: 50 });
+  });
+});
+
+describe('a measured difference', () => {
+  const d = {
+    identical: false,
+    changed: 0.1234,
+    mean: 1.456,
+    most: 37.6,
+    edgeMean: null,
+    edgeMost: null,
+    frames: [1, 1] as [number, number],
+    timing: 0,
+  };
+  it('names colours, soft edges, frames and times apart', () => {
+    expect(differs(d)).toEqual(['12.3% of the pixels differ, by 1.46 of 255 on average and 38 at most']);
+    expect(differs({ ...d, edgeMean: 0, edgeMost: 0, frames: [3, 3] }).slice(1)).toEqual([
+      'Transparency is identical',
+      '3 frames, times unchanged',
+    ]);
+    expect(differs({ ...d, edgeMean: 60.2, edgeMost: 128, frames: [3, 3], timing: 5 }).slice(1)).toEqual([
+      'Transparency of soft edges differs by 60.2 of 255 on average and 128 at most',
+      '3 frames, times off by up to 5 ms',
+    ]);
+    expect(differs({ ...d, frames: [3, 1] })[1]).toBe('3 frames became 1');
+  });
+  it('says identical only when it is', () => {
+    expect(differs({ ...d, identical: true })).toEqual(['Every pixel is identical']);
+    expect(differs({ ...d, changed: 0 })[0]).toBe('No pixel differs by a visible step');
+    expect(differs({ ...d, changed: 0.00001 })[0]).toMatch(/^Less than 0.1%/);
   });
 });
 

@@ -7,13 +7,23 @@
 | JPG | Yes | Yes | CMYK is converted and reported. Rotation is applied once |
 | PNG | Yes | Yes | 16-bit and animated PNG are kept |
 | WebP | Yes | Yes | True lossless, and animation |
-| AVIF | Yes | Yes | Still pictures |
-| HEIC | On Linux; on macOS and Windows with the codec of the system | No | Main picture only. Not tried yet in the macOS and Windows packages |
+| AVIF | Yes | Yes | Animations are read with their times; stills are written, with up to 10 bits, HDR, Display P3 and BT.2020 colours |
+| HEIC | On Linux; on macOS and Windows with the codec of the system | No | Main picture only, without a Live Photo's movement or the extra brightness for HDR screens, which is said. Not tried yet in the macOS and Windows packages |
 | TIFF | Yes | Yes | Every page goes into a PDF. Picture tools use the first page and say so |
-| GIF | Yes | Yes | Animation is kept |
+| GIF | Yes | Yes | Animation is kept. Fewer colours, hard edges and rounded frame times are named before saving |
 | BMP, ICO | Yes | Yes | ICO is written in several sizes |
 | SVG | Yes | No | Drawn at the size you need. Scripts and linked files are ignored |
 | RAW, PSD | No | No | |
+
+**What a picture keeps.** Before a result is saved, everything its format can't hold is named.
+
+| | JPG | PNG | WebP | AVIF | TIFF | GIF, BMP, ICO |
+| --- | --- | --- | --- | --- | --- | --- |
+| More than 8 bits | No | 16 | No | 10 | 16 | No |
+| Colour profile | Yes | Yes | Yes | Display P3 and BT.2020, others become sRGB | Yes | Becomes sRGB |
+| HDR | Becomes ordinary | Stills | Becomes ordinary | Yes | Becomes ordinary | Becomes ordinary |
+| Transparency | Filled | Yes | Yes | Yes | Yes | GIF: on or off. BMP: filled. ICO: yes |
+| Animation | First frame | Yes | Yes | First frame | First frame | GIF only |
 
 ## Documents
 

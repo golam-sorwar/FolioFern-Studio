@@ -9,7 +9,7 @@ const GUIDE: u32 = 1024;
 const SIDE: u32 = 320;
 
 /// Average over a square window, by running sums.
-fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+pub(crate) fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let pass = |v: &[f32], w: usize, h: usize| {
         // Rows are averaged and written as columns, so two passes cover both directions.
         let mut out = vec![0.0; v.len()];
@@ -179,6 +179,22 @@ pub fn settle(img: &DynamicImage, guess: &GrayImage, edge: &MaskEdge, strokes: &
     Ok(m)
 }
 
+/// The same for a mask that was measured at every pixel. In the middle, the settings leave it as it is.
+pub fn adjust(m: &mut GrayImage, edge: &MaskEdge, strokes: &[MaskStroke]) -> Result<()> {
+    if !(0.0..=100.0).contains(&edge.soft) || !(-100.0..=100.0).contains(&edge.grow) {
+        return Err(FfError::invalid("the edge settings are outside their range"));
+    }
+    let (centre, half) = (0.5 - edge.grow / 100.0 * 0.42, (edge.soft / 100.0).max(0.02));
+    m.iter_mut().for_each(|v| {
+        let t = ((*v as f32 / 255.0 - centre + half) / (2.0 * half)).clamp(0.0, 1.0);
+        // Nothing stays nothing and all stays all, whatever the edge does.
+        if !matches!(*v, 0 | 255) {
+            *v = (255.0 * t).round() as u8;
+        }
+    });
+    paint(m, strokes)
+}
+
 /// Brush strokes have the last word, in the order they were made.
 fn paint(m: &mut GrayImage, strokes: &[MaskStroke]) -> Result<()> {
     let (w, h) = m.dimensions();
@@ -224,27 +240,50 @@ fn paint(m: &mut GrayImage, strokes: &[MaskStroke]) -> Result<()> {
 
 /// Removes what the mask leaves out, or replaces it with a colour.
 pub fn cut(pic: &mut Picture, mask: &GrayImage, fill: Option<[u8; 4]>) -> Result<()> {
-    if pic.size() != mask.dimensions() {
+    pic.map(|i| lay(i, mask, fill, None))
+}
+
+/// One frame over nothing, a colour, or a picture of the same size. The depth of the frame is kept.
+pub fn lay(
+    img: &DynamicImage,
+    mask: &GrayImage,
+    fill: Option<[u8; 4]>,
+    behind: Option<&DynamicImage>,
+) -> Result<DynamicImage> {
+    let size = (img.width(), img.height());
+    if size != mask.dimensions() || behind.is_some_and(|b| (b.width(), b.height()) != size) {
         return Err(FfError::invalid("the mask belongs to another picture"));
     }
-    pic.map(|i| {
-        let mut img = i.to_rgba8();
-        for (px, k) in img.pixels_mut().zip(mask.pixels()) {
-            let a = px[3] as f32 * k[0] as f32 / 255.0;
-            let Some(c) = fill else {
-                px[3] = a.round() as u8;
-                continue;
-            };
-            // The picture lies over a background that may itself let something through.
-            let b = c[3] as f32 * (1.0 - a / 255.0);
-            if a + b > 0.0 {
-                for i in 0..3 {
-                    px[i] = ((px[i] as f32 * a + c[i] as f32 * b) / (a + b)).round() as u8;
+    let behind = behind.map(DynamicImage::to_rgba16);
+    let under = |x, y| match &behind {
+        Some(b) => Some(b.get_pixel(x, y).0.map(|v| v as f32 / 257.0)),
+        None => fill.map(|c| c.map(f32::from)),
+    };
+    macro_rules! go {
+        ($i:expr, $t:ty, $kind:path) => {{
+            let one = <$t>::MAX as f32 / 255.0;
+            let mut img = $i;
+            for (x, y, px) in img.enumerate_pixels_mut() {
+                let a = px[3] as f32 / one * mask.get_pixel(x, y)[0] as f32 / 255.0;
+                let Some(c) = under(x, y) else {
+                    px[3] = (a * one).round() as $t;
+                    continue;
+                };
+                // The picture lies over a background that may itself let something through.
+                let b = c[3] * (1.0 - a / 255.0);
+                if a + b > 0.0 {
+                    for i in 0..3 {
+                        px[i] = ((px[i] as f32 * a + c[i] * one * b) / (a + b)).round() as $t;
+                    }
                 }
+                px[3] = ((a + b) * one).round() as $t;
             }
-            px[3] = (a + b).round() as u8;
-        }
-        Ok(DynamicImage::ImageRgba8(img))
+            $kind(img)
+        }};
+    }
+    Ok(match img {
+        DynamicImage::ImageRgba16(i) => go!(i.clone(), u16, DynamicImage::ImageRgba16),
+        i => go!(i.to_rgba8(), u8, DynamicImage::ImageRgba8),
     })
 }
 

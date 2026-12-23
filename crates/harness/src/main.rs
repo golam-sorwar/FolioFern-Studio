@@ -50,6 +50,15 @@ impl Shell for Bridge {
         let (w, h) = (*self.clip.lock().unwrap())?;
         Some((w, h, [40, 120, 200, 255].repeat((w * h) as usize)))
     }
+    fn copy_picture(&self, w: u32, h: u32, px: Vec<u8>) -> std::io::Result<()> {
+        let line = format!("picture {w} {h} {:?}", &px[..4]);
+        self.log.lock().unwrap().push(line);
+        Ok(())
+    }
+    fn copy_file(&self, p: &Path) -> std::io::Result<()> {
+        self.log.lock().unwrap().push(format!("file {}", p.display()));
+        Ok(())
+    }
     fn emit(&self, e: Event) {
         self.events.lock().unwrap().push(serde_json::to_value(e).unwrap());
         self.wake.notify_all();

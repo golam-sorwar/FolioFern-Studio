@@ -20,6 +20,7 @@ webp = { version = "0.3", default-features = false }
 libwebp-sys = "0.9"
 moxcms = "0.9"
 ravif = { version = "0.13", default-features = false, features = ["threading"] }
+avif-serialize = "0.8"
 rgb = "0.8"
 kamadak-exif = "0.6"
 img-parts = "0.4"

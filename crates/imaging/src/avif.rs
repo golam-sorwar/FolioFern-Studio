@@ -1,6 +1,6 @@
 //! AVIF pictures, decoded with the same code on every system.
 use crate::{
-    bmff::{Container, Property},
+    bmff::{Container, Property, Track},
     decode::check_budget,
     Frame, Picture,
 };
@@ -52,11 +52,10 @@ impl Drop for Held {
     }
 }
 
-fn planes(data: &[u8], limit: u32) -> Result<Planes> {
+fn opened(limit: u32) -> Result<Decoder> {
     let ok = |r: re_rav1d::Dav1dResult| if r.0 == 0 { Ok(()) } else { Err(broken()) };
-    // SAFETY: the calls follow the order the decoder documents. `data` outlives the call that copies it, the
-    // context and picture are released by the guards above, a logger of zeros is the documented way to have none, and every plane is read within the size, stride and
-    // depth the decoder reports for it.
+    // SAFETY: the calls follow the order the decoder documents, a logger of zeros is the documented way to have
+    // none, and the context is released by its guard.
     unsafe {
         let mut s = std::mem::MaybeUninit::<Dav1dSettings>::uninit();
         dav1d_default_settings(NonNull::from(&mut s).cast());
@@ -70,6 +69,16 @@ fn planes(data: &[u8], limit: u32) -> Result<Planes> {
         s.logger = std::mem::zeroed();
         let mut d = Decoder(None);
         ok(dav1d_open(Some(NonNull::from(&mut d.0)), Some(NonNull::from(&mut s))))?;
+        Ok(d)
+    }
+}
+
+/// The next picture. Those of an animation are given to the same decoder one after the other.
+fn planes(d: &mut Decoder, data: &[u8]) -> Result<Planes> {
+    // SAFETY: the calls follow the order the decoder documents. `data` outlives the call that copies it, the
+    // picture is released by its guard, and every plane is read within the size, stride and depth the decoder
+    // reports for it.
+    unsafe {
         let mut input = Dav1dData::default();
         let room = dav1d_data_create(Some(NonNull::from(&mut input)), data.len());
         if room.is_null() {
@@ -252,12 +261,17 @@ fn whole(c: &Container, id: u32) -> Result<(DynamicImage, Option<[u16; 2]>)> {
     }
     let (w, h) = c.size(id).ok_or_else(broken)?;
     check_budget(w, h, 8, 3)?;
-    let mut p = planes(&c.data(id)?, w.saturating_mul(h))?;
+    let mut p = planes(&mut opened(w.saturating_mul(h))?, &c.data(id)?)?;
     if (p.w, p.h) != (w as usize, h as usize) {
         return Err(broken());
     }
-    // What the container says about colour comes before what the picture data says.
-    for x in c.properties(id) {
+    let img = coloured(&mut p, c.properties(id))?;
+    Ok((img, Some([p.primaries, p.transfer])))
+}
+
+/// Pixels of a decoded picture. What the container says about colour comes before what the picture data says.
+fn coloured<'a>(p: &mut Planes, properties: impl Iterator<Item = &'a Property>) -> Result<DynamicImage> {
+    for x in properties {
         if let Property::Colour {
             primaries,
             transfer,
@@ -280,47 +294,95 @@ fn whole(c: &Container, id: u32) -> Result<(DynamicImage, Option<[u16; 2]>)> {
                     v.push(<$t>::MAX);
                 }
             }
-            $kind(ImageBuffer::from_raw(w, h, v).ok_or_else(broken)?)
+            $kind(ImageBuffer::from_raw(p.w as u32, p.h as u32, v).ok_or_else(broken)?)
         }};
     }
-    let img = if p.bits == 8 {
+    Ok(if p.bits == 8 {
         fill!(u8, DynamicImage::ImageRgba8)
     } else {
         fill!(u16, DynamicImage::ImageRgba16)
-    };
-    Ok((img, Some([p.primaries, p.transfer])))
+    })
+}
+
+/// Puts a picture of the transparency into the pixels it belongs to.
+fn see_through(img: &mut DynamicImage, mask: &DynamicImage, over: bool) -> Result<()> {
+    if (mask.width(), mask.height()) != (img.width(), img.height()) {
+        return Err(broken());
+    }
+    macro_rules! apply {
+        ($i:expr, $m:expr, $t:ty) => {
+            for (p, m) in $i.pixels_mut().zip($m.pixels()) {
+                p[3] = m[0];
+                if over && m[0] != 0 {
+                    for c in 0..3 {
+                        p[c] = ((p[c] as u64 * <$t>::MAX as u64) / m[0] as u64).min(<$t>::MAX as u64) as $t;
+                    }
+                }
+            }
+        };
+    }
+    match img {
+        DynamicImage::ImageRgba8(i) => apply!(i, mask.to_rgba8(), u8),
+        DynamicImage::ImageRgba16(i) => apply!(i, mask.to_rgba16(), u16),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Every picture of an animation with its time.
+fn animation(t: &Track, alpha: Option<&Track>, pic: &mut Picture) -> Result<[u16; 2]> {
+    if &t.kind != b"av01" || alpha.is_some_and(|a| a.parts.len() != t.parts.len() || &a.kind != b"av01") {
+        return Err(FfError::unsupported("this kind of AVIF animation"));
+    }
+    let (w, h) = t.size;
+    let limit = w.saturating_mul(h);
+    let mut main = opened(limit)?;
+    let mut mask = alpha.map(|a| opened(limit).map(|d| (d, a))).transpose()?;
+    let mut colour = [2, 2];
+    for (n, part) in t.parts.iter().enumerate() {
+        let each = pic
+            .frames
+            .first()
+            .map_or(8, |f| f.image.color().bytes_per_pixel() as u64);
+        check_budget(w, h, each, n as u64 + 2)?;
+        let mut p = planes(&mut main, part)?;
+        if (p.w, p.h) != (w as usize, h as usize) {
+            return Err(broken());
+        }
+        let mut image = coloured(&mut p, t.properties.iter())?;
+        colour = [p.primaries, p.transfer];
+        if let Some((d, a)) = &mut mask {
+            let mut m = planes(d, a.parts[n])?;
+            see_through(&mut image, &coloured(&mut m, a.properties.iter())?, t.premultiplied)?;
+        }
+        pic.frames.push(Frame {
+            image,
+            delay_ms: t.delays_ms[n],
+        });
+    }
+    pic.plays = t.plays();
+    Ok(colour)
 }
 
 pub fn decode(bytes: &[u8], pic: &mut Picture) -> Result<()> {
     let c = Container::read(bytes)?;
     let id = c.primary;
-    let (mut img, colour) = whole(&c, id)?;
-    if let Some(a) = c.alpha(id) {
-        let (mask, _) = whole(&c, a)?;
-        if (mask.width(), mask.height()) != (img.width(), img.height()) {
-            return Err(broken());
+    let moving = crate::bmff::animation(bytes)?.filter(|(t, _)| t.parts.len() > 1);
+    let (colour, still) = if let Some((t, alpha)) = &moving {
+        (Some(animation(t, alpha.as_ref(), pic)?), None)
+    } else {
+        let (mut img, found) = whole(&c, id)?;
+        if let Some(a) = c.alpha(id) {
+            see_through(&mut img, &whole(&c, a)?.0, c.premultiplied(id))?;
         }
-        let over = c.premultiplied(id);
-        macro_rules! apply {
-            ($i:expr, $m:expr, $t:ty) => {
-                for (p, m) in $i.pixels_mut().zip($m.pixels()) {
-                    p[3] = m[0];
-                    if over && m[0] != 0 {
-                        for c in 0..3 {
-                            p[c] = ((p[c] as u64 * <$t>::MAX as u64) / m[0] as u64).min(<$t>::MAX as u64) as $t;
-                        }
-                    }
-                }
-            };
-        }
-        match &mut img {
-            DynamicImage::ImageRgba8(i) => apply!(i, mask.to_rgba8(), u8),
-            DynamicImage::ImageRgba16(i) => apply!(i, mask.to_rgba16(), u16),
-            _ => {}
-        }
-    }
-    let colour = c
-        .properties(id)
+        (found, Some(img))
+    };
+    let properties = || match &moving {
+        Some((t, _)) => t.properties.iter().collect::<Vec<_>>(),
+        None => c.properties(id).collect(),
+    };
+    let colour = properties()
+        .into_iter()
         .find_map(|p| match p {
             Property::Colour {
                 primaries, transfer, ..
@@ -328,26 +390,131 @@ pub fn decode(bytes: &[u8], pic: &mut Picture) -> Result<()> {
             _ => None,
         })
         .or(colour);
-    pic.icc = c.properties(id).find_map(|p| match p {
+    pic.icc = properties().into_iter().find_map(|p| match p {
         Property::Profile(p) => Some(p.clone()),
         _ => None,
     });
     if let Some([primaries, transfer]) = colour {
-        if matches!(transfer, 16 | 18) {
-            pic.warn("hdr-not-tone-mapped", "HDR brightness is not tone mapped");
+        pic.hdr = crate::hdr::of(primaries, transfer);
+        if pic.hdr.is_some() {
+            pic.icc = None;
         } else if pic.icc.is_none() {
             pic.icc = crate::metadata::named_profile(primaries, transfer);
         }
     }
     pic.exif = c.exif();
     pic.ppi = pic.exif.as_deref().and_then(crate::metadata::exif_ppi);
-    if c.pictures() > 1 {
+    if c.gain_map() {
+        pic.warn("gain-map-dropped", "");
+    }
+    if c.pictures() > 1 && still.is_some() {
         pic.warn("primary-image-only", format!("{} pictures in the file", c.pictures()));
     }
-    pic.frames.push(Frame {
-        // The turn belongs to the container, so nothing is left to do for the orientation in the details.
-        image: c.arrange(id, img),
-        delay_ms: 0,
-    });
+    if let Some(img) = still {
+        pic.frames.push(Frame {
+            // The turn belongs to the container, so nothing is left to do for the orientation in the details.
+            image: c.arrange(id, img),
+            delay_ms: 0,
+        });
+    }
     Ok(())
+}
+
+/// Red, green and blue as the three planes of the file, in whole steps of 10 bits.
+fn ten([r, g, b]: [f32; 3], kr: f32, kb: f32) -> [u16; 3] {
+    let y = kr * r + (1.0 - kr - kb) * g + kb * b;
+    let at = |v: f32| (v * 1023.0).round().clamp(0.0, 1023.0) as u16;
+    let side = |v: f32| (v * 1023.0 + 512.0).round().clamp(0.0, 1023.0) as u16;
+    [
+        at(y),
+        side((b - y) / (2.0 - 2.0 * kb)),
+        side((r - y) / (2.0 - 2.0 * kr)),
+    ]
+}
+
+/// Writes a still picture. Every picture is stored with 10 bits; `colour` names what its numbers mean.
+pub fn encode(img: &DynamicImage, quality: u8, colour: Option<(u16, u16)>, exif: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    use avif_serialize::constants as code;
+    use rgb::FromSlice;
+    let fail = |e: &dyn std::fmt::Display| FfError::damaged(format!("encoder: {e}"));
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let e = ravif::Encoder::new()
+        .with_quality(quality as f32)
+        .with_alpha_quality(100.0)
+        .with_speed(6);
+    let wide = matches!(colour, Some((9, _)));
+    let made = match img {
+        DynamicImage::ImageRgba16(i) => {
+            let (kr, kb) = if wide { (0.2627, 0.0593) } else { (0.299, 0.114) };
+            let planes = i
+                .pixels()
+                .map(|p| ten([p[0], p[1], p[2]].map(|v| v as f32 / u16::MAX as f32), kr, kb));
+            let alpha = i.pixels().any(|p| p[3] != u16::MAX).then(|| {
+                i.pixels()
+                    .map(|p| ((p[3] as u32 * 1023 + u16::MAX as u32 / 2) / u16::MAX as u32) as u16)
+            });
+            let m = if wide {
+                ravif::MatrixCoefficients::BT2020NCL
+            } else {
+                ravif::MatrixCoefficients::BT601
+            };
+            e.encode_raw_planes_10_bit(w, h, planes, alpha, ravif::PixelRange::Full, m)
+        }
+        i => {
+            let px = i.to_rgba8();
+            e.encode_rgba(ravif::Img::new(px.as_raw().as_rgba(), w, h))
+        }
+    }
+    .map_err(|e| fail(&e))?
+    .avif_file;
+    if colour.is_none() && exif.is_none() {
+        return Ok(made);
+    }
+    // The encoder calls everything sRGB, so the same picture data gets a container that tells the truth.
+    let c = Container::read(&made)?;
+    let mut data = c.data(c.primary)?;
+    let alpha = c.alpha(c.primary).map(|a| c.data(a)).transpose()?;
+    let mut out = avif_serialize::Aviffy::new();
+    if let Some((primaries, transfer)) = colour {
+        let deep = matches!(img, DynamicImage::ImageRgba16(_));
+        let matrix = if wide && deep { 9 } else { 6 };
+        rename(&mut data, matrix, primaries as u8, transfer as u8);
+        out.set_color_primaries(match primaries {
+            9 => code::ColorPrimaries::Bt2020,
+            12 => code::ColorPrimaries::DisplayP3,
+            1 => code::ColorPrimaries::Bt709,
+            _ => return Err(FfError::unsupported("these colours in AVIF")),
+        })
+        .set_transfer_characteristics(match transfer {
+            13 => code::TransferCharacteristics::Srgb,
+            14 => code::TransferCharacteristics::Bt2020_10,
+            16 => code::TransferCharacteristics::Smpte2084,
+            18 => code::TransferCharacteristics::Hlg,
+            _ => return Err(FfError::unsupported("these colours in AVIF")),
+        });
+        if matrix == 9 {
+            out.set_matrix_coefficients(code::MatrixCoefficients::Bt2020Ncl);
+        }
+    }
+    if let Some(e) = exif {
+        out.set_exif(e);
+    }
+    Ok(out.to_vec(&data, alpha.as_deref(), w as u32, h as u32, 10))
+}
+
+/// Picture data names its colours too, next to each other and at any bit: primaries, transfer, matrix. Readers that
+/// look there instead of into the container have to find the same.
+fn rename(data: &mut [u8], matrix: u8, primaries: u8, transfer: u8) {
+    let bits =
+        |d: &[u8], at: usize| (0..25).fold(0u32, |v, i| v << 1 | (d[(at + i) / 8] >> (7 - (at + i) % 8) & 1) as u32);
+    let word = |p: u8, t: u8| 1 << 24 | (p as u32) << 16 | (t as u32) << 8 | matrix as u32;
+    let end = (data.len() * 8).min(400).saturating_sub(25);
+    let Some(at) = (0..end).find(|at| bits(data, *at) == word(1, 13)) else {
+        return;
+    };
+    for i in 0..25 {
+        let (byte, bit) = ((at + i) / 8, 7 - (at + i) % 8);
+        let v = (word(primaries, transfer) >> (24 - i) & 1) as u8;
+        data[byte] = data[byte] & !(1 << bit) | v << bit;
+    }
 }
