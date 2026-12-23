@@ -43,6 +43,7 @@ fn edit(d: &mut Doc, page: usize, b: &TextBlock, text: &str) -> Result<TextDraft
         substitute: false,
         push: false,
         fit: TextFit::Wrap,
+        next: None,
     };
     reflow::edit_text(d, &q)
 }

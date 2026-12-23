@@ -16,6 +16,10 @@ For a size limit, press one of the common sizes or type your own, and choose **A
 
 **Rebuild as page images** turns every page into a picture. It lists what your document would lose and starts only after you agree. **Recognise text in the new pages** makes them searchable again.
 
+## Let a paragraph go on the next page
+
+Under **Edit original → Type**, a note above the paragraph says when lines have no room at the end of the page. Choose **Continue on page…**, then the place: above a paragraph, or joined with the one that carries on the sentence. Both pages show the result before you press Apply. Nothing goes to the next page unless you choose it.
+
 ## Compress a picture
 
 Choose **Compress image** and open a picture. Compare the preview with the original before saving a copy. For a strict limit, “under 200 KB” allows at most 199,999 bytes. If keeping the selected quality prevents a match, review the dimensions and quality before changing them.

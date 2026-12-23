@@ -7,6 +7,7 @@
 - When a limit is out of reach, you see the smallest result tested and ways to go on
 - Rebuilding pages as images first lists what this document would lose. The text can be recognised again in the new pages
 - Black-and-white scans are packed as fax pictures. Pictures in print colours, 16 bits, Lab and indexed inks, and soft masks, get smaller too
+- While you type, you are told when a paragraph runs over other content or has no room at the end of its page. The last lines can go on the next page, above a paragraph you choose or as the beginning of it, and both pages show the result before you apply it
 - Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
 
 ## 0.3.0 · QuireHut

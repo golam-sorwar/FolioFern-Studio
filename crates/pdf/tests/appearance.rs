@@ -31,6 +31,7 @@ fn request<'a>(b: &'a TextBlock, text: &'a str) -> reflow::Request<'a> {
         substitute: false,
         push: false,
         fit: TextFit::Wrap,
+        next: None,
     }
 }
 fn blocks(d: &Doc) -> Vec<TextBlock> {

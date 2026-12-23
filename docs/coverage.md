@@ -53,7 +53,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 32 | Translate PDF | C03 | Partial | 111 directions with models you add. Text, Markdown, or both languages side by side; the page layout is not rebuilt | nothing_is_dropped_from_a_document, UI flow models |
 | 33 | PDF to Markdown | C02 | Done | Headings, lists and tables where recoverable | office_round_trip… |
 | 34 | PDF viewer | P01 | Done | Tiles, search, facing pages, full screen, bookmarks, zoom to area, jump | UI flows document, scan, assembling |
-| 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text; not across pages | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, edit flow |
+| 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text. The last paragraph of a page can go on the next one, not further | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, crates/pdf/tests/onward.rs, UI flows edit and onward |
 | 36 | Replace image in PDF | E03 | Done | And move, resize, turn, stack, copy, delete | a_deleted_picture…, things_move_resize_stack_and_copy |
 | 37 | Find and replace | E02 | Done | Case, whole word, pages, counts of skipped matches | find_and_replace_counts, replacing_reaches_across_lines |
 | 38 | Highlight | E04 | Done | Highlight, underline, squiggle, strike | review_marks |
@@ -190,7 +190,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | P12 | Metadata and accessibility | Partial | Correcting tags and alternatives, issue list export |
 | P13 | Preflight | Partial | Inks and overprint |
 | E01 | Inspect before editing | Done | – |
-| E02 | Change original text | Partial | Flow across pages |
+| E02 | Change original text | Partial | Flow over more than two pages |
 | E03 | Objects and new content | Partial | Groups that outlast closing the document |
 | E04 | Review | Done | – |
 | S01 | Forms | Partial | Changing existing radio groups, XFA |

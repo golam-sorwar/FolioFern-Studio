@@ -316,6 +316,57 @@ const flows = {
     );
   },
 
+  /** A paragraph that outgrows its page says so, and goes on where somebody wants it to. */
+  async onward({ page, answer, shot, out }) {
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.locator('.inspector').getByRole('radio', { name: 'Type', exact: true }).click();
+    const wheel = async (sel) => {
+      for (let i = 0; i < 20 && !(await page.getByRole('button', { name: sel }).isVisible()); i++) {
+        await page.mouse.move(640, 500);
+        await page.mouse.wheel(0, 300);
+        await page.waitForTimeout(150);
+      }
+    };
+    await wheel(/^Edit paragraph: The same two people/);
+    await page.getByRole('button', { name: /^Edit paragraph: The same two people/ }).click();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.press('Control+End');
+    const more = Array.from(
+      { length: 50 },
+      (_, i) => ` Visit ${i + 1} found the gauge full and the path beside the old quarry dry.`,
+    );
+    await page.keyboard.insertText(more.join(''));
+    const bar = page.getByRole('toolbar', { name: 'Text formatting' });
+    await bar.getByText(/no room at the end of this page/).waitFor();
+    await shot('onward-asks');
+    await bar.getByRole('button', { name: 'Continue on page 3' }).click();
+    await bar.getByText(/^\d+ lines? on page 3$/).waitFor();
+    assert.match(await bar.getByLabel('Place on the next page').innerText(), /Above “Appendix 1”/);
+    await shot('onward-place');
+    // The next page shows the lines before anything is applied.
+    await page.mouse.move(640, 500);
+    await page.mouse.wheel(0, 420);
+    await page.waitForTimeout(900);
+    await shot('onward-preview');
+    await page.keyboard.press('Control+Enter');
+    await typing.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: /^Edit paragraph: .*Visit 50 found/ }).waitFor();
+    await answer(join(out, 'onward.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(join(out, 'onward.pdf')), 'the copy is saved');
+    const read = (n) =>
+      execFileSync('pdftotext', ['-f', n, '-l', n, join(out, 'onward.pdf'), '-'])
+        .toString()
+        .replace(/\s+/g, ' ');
+    const both = read('2').trim() + ' ' + read('3');
+    assert.ok(both.includes(more.join('').trim()), both);
+    assert.match(read('3'), /Visit 50 found .* dry\. Appendix 1/);
+    assert.match(read('4'), /^Appendix 2/);
+  },
+
   /** Changes laid over the original, and still there after the application was killed. */
   async recovery({ page, answer, shot, crash }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();

@@ -57,6 +57,7 @@ fn write(d: &mut Doc, b: &TextBlock, text: &str, a: &Ask) -> Result<()> {
             substitute: a.substitute,
             push: a.push,
             fit: a.fit,
+            next: None,
         },
     )
     .map(|_| ())
@@ -737,6 +738,7 @@ fn linked_columns_share_their_text() {
                 substitute: false,
                 push: false,
                 fit: ff_core::TextFit::Wrap,
+                next: None,
             },
         )
         .unwrap()

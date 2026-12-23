@@ -178,6 +178,19 @@ pub struct TextDraft {
     pub warnings: Vec<Warning>,
     /// Set while a replacement font waits for approval.
     pub missing: Vec<MissingFont>,
+    /// Lines at the end that have no room above the lower edge of the text on this page.
+    pub over: usize,
+    pub carried: Option<Carried>,
+}
+/// What went to the following page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Carried {
+    pub page: usize,
+    pub lines: usize,
+    /// The part of that page that may look different.
+    pub changed: Area,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

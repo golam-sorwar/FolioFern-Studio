@@ -49,6 +49,7 @@ interface State {
   align: TextControl['state']['align'];
   leading: number;
   fit: TextControl['state']['fit'];
+  next: TextControl['state']['next'];
   area: Area | null;
 }
 const list = shallowRef(split(block.text, spans)),
@@ -70,6 +71,9 @@ const state = reactive<TextControl['state']>({
   dirty: false,
   missing: [],
   problem: '',
+  meets: '',
+  over: 0,
+  next: null,
   undo: false,
   redo: false,
   selected: 0,
@@ -88,6 +92,7 @@ const now = (): State => ({
   align: state.align,
   leading: state.leading,
   fit: state.fit,
+  next: state.next,
   area: area.value,
 });
 /** Remembers the state before a change; letters typed in one go become one step. */
@@ -101,7 +106,7 @@ function keep(what: string) {
 }
 function restore(s: State) {
   list.value = s.list;
-  Object.assign(state, { align: s.align, leading: s.leading, fit: s.fit });
+  Object.assign(state, { align: s.align, leading: s.leading, fit: s.fit, next: s.next });
   area.value = s.area;
   kind = '';
   next.value = null;
@@ -201,6 +206,7 @@ function what(plain = false): Operation {
     allowSubstitute: !plain && waiting.value.length === 0,
     push: plain || ed.style.push,
     fit: state.fit,
+    next: state.next ?? undefined,
   };
 }
 const edited = () => JSON.stringify({ ...what(true) }) !== original;
@@ -249,7 +255,10 @@ async function draw() {
         state.problem = '';
         state.missing = d.missing;
         drawn.value = d;
+        state.over = d.over;
+        state.meets = d.warnings.find((w) => w.code === 'text-overflow')?.detail ?? '';
         const n = state.dirty ? ++count + base : 0;
+        ed.onward.value = n && d.carried ? { page: d.carried.page, n, area: d.carried.changed } : null;
         emit('drawn', n ? { n, area: d.changed } : null);
         if (n) await settled(n);
       } catch (e) {
@@ -259,6 +268,7 @@ async function draw() {
           ed.failure.value = x;
           return;
         }
+        ed.onward.value = null;
         state.problem =
           x.code === 'unsupportedFont'
             ? `No font here has ${/“.*”/.exec(x.detail)?.[0] ?? 'these characters'}. You can add a font file under Font.`
@@ -272,6 +282,8 @@ async function draw() {
 /** Numbers never repeat, so a picture of an earlier paragraph is not taken for this one. */
 const base = Math.floor(performance.now()) * 1000;
 
+/** Set while the change is being made, so that closing the page does not make it a second time. */
+let applying = false;
 async function apply(): Promise<boolean> {
   if (!edited()) {
     emit('close');
@@ -283,7 +295,9 @@ async function apply(): Promise<boolean> {
     document.querySelector<HTMLElement>('.textbar .ask button')?.focus();
     return false;
   }
+  applying = true;
   const ok = await ed.edit(what());
+  applying = ok;
   if (ok) emit('close');
   else field.value?.focus({ preventScroll: true });
   return ok;
@@ -313,7 +327,15 @@ function approve(font: string, use?: string) {
   look();
   changed();
 }
+function onward(to: TextControl['state']['next']) {
+  keep('onward');
+  state.next = to;
+  field.value?.focus({ preventScroll: true });
+  changed();
+}
 const control: TextControl = {
+  page: props.page,
+  onward,
   block,
   state,
   set,
@@ -527,10 +549,11 @@ onBeforeUnmount(() => {
   document.removeEventListener('selectionchange', follow);
   if (ed.text.value === control) ed.text.value = null;
   emit('drawn', null);
+  ed.onward.value = null;
   if (ed.pendingText.value === apply) {
     ed.pendingText.value = null;
     // Scrolling far away removes the page, not what was typed on it.
-    if (ed.open.value && edited() && !waiting.value.length) void ed.edit(what());
+    if (ed.open.value && !applying && edited() && !waiting.value.length) void ed.edit(what());
   }
   alive = false;
   if (ed.open.value) void call('draft', { session: ed.id }).catch(() => null);
