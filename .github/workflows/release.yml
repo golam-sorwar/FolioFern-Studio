@@ -1,15 +1,18 @@
-# Builds installers for every system, installs each one and tries it. A version tag also publishes them.
+# Builds installers for every system, installs each one and tries it. On request it also puts them in a draft release.
 name: release
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Put the installers in a draft release
+        type: boolean
+        default: false
 permissions:
   contents: read
-# A newer trial build replaces an older one. The build of a published version is never stopped.
+# A newer trial build replaces an older one. A build for a draft is never stopped.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ !inputs.draft }}
 env:
   RUSTUP_TOOLCHAIN: 1.100.1
 jobs:
@@ -66,9 +69,6 @@ jobs:
         with: { version: 12 }
       - uses: actions/setup-node@v7
         with: { node-version: 26 }
-      - name: The tag matches the version of the application
-        if: startsWith(github.ref, 'refs/tags/')
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./apps/desktop/package.json').version")"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libheif-dev nasm meson ninja-build pkgconf xvfb python3-gi gir1.2-gtk-3.0
       - if: runner.os == 'macOS'
@@ -137,8 +137,9 @@ jobs:
           name: installer-${{ matrix.name }}
           path: installers/
           if-no-files-found: error
-  publish:
-    if: startsWith(github.ref, 'refs/tags/')
+  # The owner looks at the draft and publishes it on GitHub, which also creates the version tag.
+  draft:
+    if: inputs.draft
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -148,14 +149,19 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { pattern: installer-*, path: all, merge-multiple: true }
       - run: cd all && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - name: Publish, or fill a release that was made by hand
+      - name: Make the draft, or replace an earlier one
         run: |
-          title="QuireHut ${GITHUB_REF_NAME#v}"
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" all/* --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file docs/release-notes.md
+          tag="v$(jq -r .version apps/desktop/package.json)"
+          title="QuireHut ${tag#v}"
+          state=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
+          if [ "$state" = false ]; then
+            echo "::error::$tag is already published, and its files are never replaced."
+            exit 1
+          elif [ "$state" = true ]; then
+            gh release upload "$tag" all/* --clobber
+            gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$title" --notes-file docs/release-notes.md all/*
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md all/*
           fi
         env:
           GH_TOKEN: ${{ github.token }}

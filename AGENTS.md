@@ -116,7 +116,7 @@ Report what you ran and what happened. If something failed or was not run, say s
 - Commit as the person you work for, with their own Git name and e-mail address. Do not set the author to a tool, and never publish an e-mail address they keep private.
 - Never commit personal files, keys, certificates, passwords or build results.
 - Do not rewrite or force-push shared history unless the owner asks for it.
-- A push cancels checks that are still running on the same branch. Collect commits and push once, because a cancelled run saves nothing for the next one. A new trial build of the installers replaces the old one, but the build of a tag always finishes. `[skip ci]` is only for documents, and **never on a commit that gets a version tag**, because the installers would not be built.
+- A push cancels checks that are still running on the same branch. Collect commits and push once, because a cancelled run saves nothing for the next one. A new trial build of the installers replaces the old one, but a build for a draft always finishes. `[skip ci]` is only for documents.
 
 Use a branch and a pull request unless the owner asked for a direct push. Fill in the pull request template.
 
@@ -137,7 +137,7 @@ Write short sentences in plain English. Mark partial things as partial. Never wr
 
 1. Set the same version in `Cargo.toml` and `apps/desktop/package.json`. Update `CHANGELOG.md` and the links in `docs/release-notes.md`.
 2. Run the **release** workflow by hand. It builds, installs and tries every installer without publishing.
-3. **Only the owner decides to publish.** Then a tag such as `v0.2.0` publishes the installers with checksums.
+3. When the owner wants a release, run it again with **draft** turned on. It puts the installers, checksums and release page in a draft. **Only the owner publishes it**, on GitHub, which also creates the tag. Never push a version tag.
 4. Never replace the files of a published version. Fix the problem and publish a new one.
 5. Installer names stay the same in every version, because the download links in the README depend on them.
 
