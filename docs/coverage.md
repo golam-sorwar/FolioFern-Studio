@@ -36,7 +36,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
 | 16 | PDF to Word | C02 | Partial | Lists, tables, links, or every line where it was printed. Spacing differs | word_files_hold_real_lists_merged_cells_and_links |
 | 17 | PDF to PowerPoint | C02 | Partial | Text, shapes and pictures apart. Opened in LibreOffice only | slides_keep_pictures_shapes_and_text_apart |
-| 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns moved, cells to check named | a_statement_with_the_date_once_a_day_becomes_one_table, tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
+| 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns and rows moved, parts joined or separated, cells to check named | a_statement_with_the_date_once_a_day_becomes_one_table, tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
 | 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, checked built in, and by veraPDF in development | archive_copies_are_complete, sign_check_and_archive |
 | 20 | Rotate PDF | P04 | Done | – | page_operations… |
 | 21 | Page numbers | P08 | Done | Arabic, Roman, Bates, start value | imposition_and_stamps |
@@ -143,7 +143,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | E1.1 | Sheets, ranges, headings, notes, hidden slides and missing fonts of Office files | Done | Untested | print_settings_of_a_workbook_are_followed, notes_and_hidden_slides_are_printed_on_request | – |
 | E1.2 | PDF to Word, as flowing text or as printed | Partial | Untested | word_files_hold_real_lists_merged_cells_and_links | Not opened in Microsoft Word. Text as printed doesn't reflow |
 | E1.3 | PDF to PowerPoint with text, shapes and pictures apart | Partial | Untested | slides_keep_pictures_shapes_and_text_apart | Not opened in Microsoft PowerPoint |
-| E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, UI flow tables | Row lines can't be moved |
+| E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, a_statement_over_new_year_reaches_excel_with_every_entry_and_balance, a_changed_statement_stays_a_statement, UI flow tables | – |
 | E1.5 | Web pages and Markdown with structure; saved pages with chosen files | Done | Untested | web_pages_and_markdown_keep_structure_and_escape_text, only_chosen_files_go_into_a_saved_page, UI flow webpage | Addresses are not fetched, on purpose |
 | E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, a_jam_or_a_pulled_cable_says_so_and_the_scanner_works_again, pages_before_a_jam_are_kept_and_no_early_end_is_silent, UI flows device, profiles, jam | No real scanner was tried; Windows has no scanning |
 | E1.7 | Scans put in order: upright, level, without dark edges and punch holes, with the scan kept | Done | Untested | a_page_scanned_askew_becomes_level, a_row_of_punch_holes_disappears, dark_edges_turn_to_paper_and_dark_content_stays, separate_photos_are_found_where_they_lie | Tried on generated pages only. Holes that look white are not found |

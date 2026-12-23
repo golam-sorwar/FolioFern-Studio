@@ -1497,6 +1497,33 @@ const flows = {
     await until(async () => (await view().locator('.preview tr').nth(1).locator('td').count()) === 4, 'the cells are joined');
     await press('Add a column line');
     await until(async () => (await lines.count()) === 4, 'a column line is added');
+    // Rows work in the same way.
+    await view().getByRole('radio', { name: 'Rows' }).click();
+    const rows = view().getByRole('slider', { name: /^Row line/ }),
+      count = () => view().locator('.preview tr').count(),
+      between = await rows.count();
+    assert.ok(between > 20, `${between} row lines`);
+    await until(async () => (await count()) === 62, 'the preview is up to date');
+    await shot('tables-rows');
+    await rows.nth(3).focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.keyboard.press('Delete');
+    await until(async () => (await rows.count()) === between - 1, 'the row line is removed');
+    await until(async () => (await count()) === 61, 'two rows are one');
+    await press('Add a row line');
+    await until(async () => (await rows.count()) === between, 'a row line is added');
+    // Whether a part goes on with the table before it is up to the person.
+    await view().getByRole('button', { name: 'Next page' }).click();
+    const on = view().getByRole('switch', { name: /^Goes on with the table before it/ });
+    await on.waitFor();
+    assert.equal(await on.getAttribute('aria-checked'), 'true');
+    await shot('tables-join');
+    await on.click();
+    await until(async () => (await count()) < 60, 'the second page is a table of its own');
+    await on.click();
+    await until(async () => (await count()) === 62, 'the pages are one table again');
+    await view().getByRole('button', { name: 'Previous page' }).click();
+    await view().getByRole('radio', { name: 'Columns' }).click();
     await press('Remove this area');
     await until(async () => (await lines.count()) === 0, 'the area is removed');
     // Drawing a frame over the table on the first page reads that part again.

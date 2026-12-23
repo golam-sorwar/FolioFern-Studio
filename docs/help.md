@@ -105,6 +105,8 @@ Choose **PDF to Excel** and open the statement. All pages become one sheet calle
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
+If a row or column is divided in the wrong place, use **Choose tables in a PDF**. Switch between **Columns** and **Rows**, then drag a line, double-click it to remove it, or double-click a free place to add one. On the keyboard, the arrow keys move a line and Delete removes it. **Goes on with the table before it** joins or separates the parts on two pages.
+
 ## Scan from a device
 
 Choose **Scan from a device** and what you scan. On Linux this needs the SANE scanner software. Scanners on a network aren’t searched.

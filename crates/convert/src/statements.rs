@@ -3,7 +3,7 @@
 use crate::{
     layout::{lines, PageLayout},
     scene::{centre, Seg},
-    tables::Line,
+    tables::{within, Line},
     values::{self, Booked, Day, Reader},
 };
 use ff_core::{Area, CellKind, DateOrder, FoundTable, TableArea, TableCell, TableOptions};
@@ -277,8 +277,9 @@ fn joined(v: &[Seg]) -> String {
     v.join(" ")
 }
 
-/// Puts the pieces of a line under the headings. Text that runs on under the next heading stays whole.
-fn place(l: &Line, cols: &[Column], xs: &[f32]) -> Entry {
+/// Puts the pieces of a line under the headings. Text that runs on under the next heading stays whole,
+/// except at limits that somebody set.
+fn place(l: &Line, cols: &[Column], xs: &[f32], set: &[bool]) -> Entry {
     let mut cells: Vec<Vec<Seg>> = vec![vec![]; cols.len()];
     for s in l {
         let mut groups: Vec<(usize, Vec<(String, Area)>)> = vec![];
@@ -298,7 +299,7 @@ fn place(l: &Line, cols: &[Column], xs: &[f32]) -> Entry {
                 _ => values::booked(&text).is_some() || values::mark(&text),
             };
             let area = words.iter().fold(words[0].1, |a, w| union(&a, &w.1));
-            match open.filter(|_| !own) {
+            match open.filter(|o| !own && !set.iter().take(k).skip(*o).any(|s| *s)) {
                 Some(o) => {
                     if let Some(p) = cells[o].last_mut() {
                         p.text = format!("{} {text}", p.text);
@@ -331,22 +332,59 @@ struct Part {
     head: Option<Area>,
     xs: Vec<f32>,
     rows: Vec<Entry>,
+    /// Limits between its rows, as they were before a first row joined the page before.
+    ys: Vec<f32>,
     area: Area,
+    /// Somebody said whether it goes on with the list before.
+    follows: Option<bool>,
     /// The first row goes on with an entry of the page before, the last one goes on overleaf.
     begun: bool,
     open: bool,
 }
 
-/// The entries below a heading, or below the top of a page that goes on with the list.
-fn entries(p: &PageLayout, page: usize, cols: Vec<Column>, head: Option<Area>, body: &[Line]) -> Option<Part> {
-    let figure = |l: &Line| {
+/// The lines with an amount, which show where the columns are.
+fn telling(body: &[Line]) -> Vec<&Line> {
+    let figure = |l: &&Line| {
         l.iter().any(|s| {
             values::booked(s.text.trim()).is_some() || s.words.last().is_some_and(|w| values::booked(&w.0).is_some())
         })
     };
-    let telling: Vec<&Line> = body.iter().filter(|l| figure(l)).collect();
-    let xs = limits(&cols, &telling);
-    let mut rows: Vec<Entry> = body.iter().map(|l| place(l, &cols, &xs)).collect();
+    body.iter().filter(figure).collect()
+}
+/// Limits between boxes that stand below each other.
+fn between(v: impl Iterator<Item = Area>) -> Vec<f32> {
+    let v: Vec<Area> = v.collect();
+    v.windows(2).map(|w| (w[0].bottom() + w[1].y) / 2.0).collect()
+}
+/// A second column of dates is known by what stands in it.
+fn more_dates(cols: &mut [Column], rows: &[Entry]) {
+    for (c, col) in cols.iter_mut().enumerate().filter(|c| c.1.role == Role::Text) {
+        let v: Vec<bool> = rows
+            .iter()
+            .map(|e| e.text(c))
+            .filter(|t| !t.is_empty())
+            .map(|t| values::day(&t).is_some())
+            .collect();
+        if v.len() > 1 && v.iter().filter(|d| **d).count() * 4 >= v.len() * 3 {
+            col.role = Role::Date;
+        }
+    }
+}
+
+/// Limits that somebody set, and which of them differ from those that were found.
+type Limits = (Vec<f32>, Vec<bool>);
+
+/// The entries below a heading, or below the top of a page that goes on with the list.
+fn entries(
+    p: &PageLayout,
+    page: usize,
+    cols: Vec<Column>,
+    head: Option<Area>,
+    body: &[Line],
+    own: Option<Limits>,
+) -> Option<Part> {
+    let (xs, set) = own.unwrap_or_else(|| (limits(&cols, &telling(body)), vec![]));
+    let mut rows: Vec<Entry> = body.iter().map(|l| place(l, &cols, &xs, &set)).collect();
     let dated = |e: &Entry| (0..cols.len()).any(|c| cols[c].role == Role::Date && values::day(&e.text(c)).is_some());
     // Where amounts have decimals, a bare number such as that of the page is none.
     let texts: Vec<String> = rows
@@ -480,29 +518,17 @@ fn entries(p: &PageLayout, page: usize, cols: Vec<Column>, head: Option<Area>, b
     }
     let begun = out.first().is_some_and(|e| !dated(e) && (late || !money(e)));
     let open = late && out.last().is_some_and(|e| !money(e));
-    // A second column of dates is known by what stands in it.
     let mut cols = cols;
-    for c in (0..cols.len())
-        .filter(|c| cols[*c].role == Role::Text)
-        .collect::<Vec<_>>()
-    {
-        let v: Vec<bool> = out
-            .iter()
-            .map(|e| e.text(c))
-            .filter(|t| !t.is_empty())
-            .map(|t| values::day(&t).is_some())
-            .collect();
-        if v.len() > 1 && v.iter().filter(|d| **d).count() * 4 >= v.len() * 3 {
-            cols[c].role = Role::Date;
-        }
-    }
+    more_dates(&mut cols, &out);
     Some(Part {
         page,
         cols,
         head,
         xs,
+        ys: between(head.into_iter().chain(out.iter().map(|r| r.area))),
         rows: out,
         area,
+        follows: None,
         begun,
         open,
     })
@@ -562,13 +588,7 @@ fn unnamed(all: &[Line]) -> Option<Vec<Column>> {
 fn find(pages: &[PageLayout], join: bool) -> Vec<Vec<Part>> {
     let mut out: Vec<Vec<Part>> = vec![];
     for (n, p) in pages.iter().enumerate() {
-        let segs: Vec<Seg> = p
-            .segs
-            .iter()
-            .filter(|s| s.turn == 0 && s.thing.is_none() && !s.words.is_empty() && !s.text.trim().is_empty())
-            .cloned()
-            .collect();
-        let all = lines(segs);
+        let all = lines(p.segs.iter().filter(|s| readable(s)).cloned().collect());
         let mut heads: Vec<(usize, usize, Vec<Column>)> = vec![];
         let mut i = 0;
         while i < all.len() {
@@ -584,7 +604,7 @@ fn find(pages: &[PageLayout], join: bool) -> Vec<Vec<Part>> {
         for (k, (_, from, cols)) in heads.iter().enumerate() {
             let to = heads.get(k + 1).map_or(all.len(), |h| h.0);
             let head = cols.iter().map(|c| c.area).reduce(|a, b| union(&a, &b));
-            made.extend(entries(p, n, cols.clone(), head, &all[*from..to]));
+            made.extend(entries(p, n, cols.clone(), head, &all[*from..to], None));
         }
         if made.is_empty() {
             let before = out
@@ -593,39 +613,172 @@ fn find(pages: &[PageLayout], join: bool) -> Vec<Vec<Part>> {
                 .filter(|l| l.page + 1 == n)
                 .map(|l| l.cols.clone());
             let cols = before.or_else(|| unnamed(&all));
-            made.extend(cols.and_then(|c| entries(p, n, c, None, &all)));
+            made.extend(cols.and_then(|c| entries(p, n, c, None, &all, None)));
         }
-        for mut part in made {
-            let same = |t: &Vec<Part>| {
-                t.last().is_some_and(|l| {
-                    l.page + 1 == n
-                        && l.cols.len() == part.cols.len()
+        for part in made {
+            join_up(&mut out, part, join);
+        }
+    }
+    out
+}
+fn readable(s: &Seg) -> bool {
+    s.turn == 0 && s.thing.is_none() && !s.words.is_empty() && !s.text.trim().is_empty()
+}
+/// Adds a list, or joins it with the one before.
+fn join_up(out: &mut Vec<Vec<Part>>, mut part: Part, join: bool) {
+    let same = |t: &Vec<Part>| {
+        t.last().is_some_and(|l| {
+            l.cols.len() == part.cols.len()
+                && part.follows.unwrap_or_else(|| {
+                    l.page + 1 == part.page
                         && l.cols
                             .iter()
                             .zip(&part.cols)
                             .all(|(a, b)| a.role.money() == b.role.money() && a.head == b.head)
                 })
-            };
-            match out.last_mut().filter(|t| join && same(t)) {
-                Some(t) => {
-                    let bare = part.rows[0]
-                        .cells
-                        .iter()
-                        .zip(&part.cols)
-                        .all(|(c, h)| h.role == Role::Text || c.is_empty());
-                    if let Some(l) = t.last_mut().filter(|l| part.begun && (l.open || bare)) {
-                        let first = part.rows.remove(0);
-                        if let Some(e) = l.rows.last_mut() {
-                            e.cells.iter_mut().zip(first.cells).for_each(|(a, b)| a.extend(b));
-                        }
-                    }
-                    t.push(part)
-                }
-                None => out.push(vec![part]),
-            }
+        })
+    };
+    let Some(t) = out.last_mut().filter(|t| join && same(t)) else {
+        out.push(vec![part]);
+        return;
+    };
+    let bare = part.rows[0]
+        .cells
+        .iter()
+        .zip(&part.cols)
+        .all(|(c, h)| h.role == Role::Text || c.is_empty());
+    if let Some(l) = t.last_mut().filter(|l| part.begun && (l.open || bare)) {
+        let first = part.rows.remove(0);
+        if let Some(e) = l.rows.last_mut() {
+            e.cells.iter_mut().zip(first.cells).for_each(|(a, b)| a.extend(b));
         }
     }
-    out
+    t.push(part);
+}
+
+/// The columns between limits that somebody set, named by the words above them.
+fn renamed(head: &[Line], xs: &[f32], area: &Area) -> Option<Vec<Column>> {
+    let edges: Vec<f32> = [area.x]
+        .into_iter()
+        .chain(xs.iter().copied())
+        .chain([area.right()])
+        .collect();
+    let mut cols: Vec<Column> = edges
+        .windows(2)
+        .map(|w| Column {
+            role: Role::Text,
+            head: String::new(),
+            area: Area {
+                x: w[0],
+                y: area.y,
+                w: w[1] - w[0],
+                h: 1.0,
+            },
+        })
+        .collect();
+    for (t, a) in head.iter().flatten().flat_map(|s| &s.words) {
+        let c = &mut cols[xs.partition_point(|x| *x <= centre(a).0)];
+        if !c.head.is_empty() {
+            c.head.push(' ');
+        }
+        c.head += t.trim();
+    }
+    cols.iter_mut().for_each(|c| c.role = role(&c.head));
+    let some = |f: &dyn Fn(Role) -> bool| cols.iter().any(|c| f(c.role));
+    (some(&|r| r == Role::Date) && some(&|r| r.money())).then_some(cols)
+}
+/// The list in an area that somebody marked or changed. Its column and row lines are followed.
+fn given(p: &PageLayout, t: &TableArea, before: Option<&Part>) -> Option<Part> {
+    let all = lines(within(&p.segs, &t.area).into_iter().filter(readable).collect());
+    let named = (0..all.len().min(3)).find_map(|i| heading(&all, i).map(|(c, n)| (i, i + n, c)));
+    let (head, from, found) = match named {
+        Some((i, to, c)) => (&all[i..to], to, c),
+        None => {
+            let c = before.filter(|b| t.follows.unwrap_or(b.page + 1 == t.page));
+            (&all[..0], 0, c.map(|b| b.cols.clone()).or_else(|| unnamed(&all))?)
+        }
+    };
+    let body = &all[from..];
+    let box_of = |v: &[Line]| v.iter().filter_map(|l| bounds(l)).reduce(|a, b| union(&a, &b));
+    let mut xs: Vec<f32> = t.columns.iter().copied().filter(|x| x.is_finite()).collect();
+    xs.sort_by(f32::total_cmp);
+    let (cols, own) = if xs.is_empty() {
+        (found, None)
+    } else {
+        let auto = limits(&found, &telling(body));
+        let near = before.map(|b| &b.xs[..]).unwrap_or(&[]);
+        let set = xs
+            .iter()
+            .map(|x| !auto.iter().chain(near).any(|a| (a - x).abs() < 1.5))
+            .collect();
+        let mid = |c: &Column| c.area.x + c.area.w / 2.0;
+        let fits = found.len() == xs.len() + 1
+            && found
+                .iter()
+                .enumerate()
+                .all(|(i, c)| xs.partition_point(|x| *x <= mid(c)) == i);
+        let cols = if fits { found } else { renamed(head, &xs, &t.area)? };
+        (cols, Some((xs, set)))
+    };
+    let headed = box_of(head);
+    let mut part = if t.rows.is_empty() {
+        entries(p, t.page, cols, headed, body, own)?
+    } else {
+        let (xs, set) = own.unwrap_or_else(|| (limits(&cols, &telling(body)), vec![]));
+        let mut ys: Vec<f32> = t.rows.iter().copied().filter(|y| y.is_finite()).collect();
+        ys.sort_by(f32::total_cmp);
+        let mut rows: Vec<Entry> = vec![];
+        let mut last = usize::MAX;
+        for l in body {
+            let e = place(l, &cols, &xs, &set);
+            let k = ys.partition_point(|y| *y <= centre(&e.area).1);
+            match rows.last_mut().filter(|_| k == last) {
+                Some(r) => r.add(e),
+                None => rows.push(e),
+            }
+            last = k;
+        }
+        let has = |e: &Entry, f: &dyn Fn(Role, &str) -> bool| (0..cols.len()).any(|c| f(cols[c].role, &e.text(c)));
+        let dated = |e: &Entry| has(e, &|r, t| r == Role::Date && values::day(t).is_some());
+        let money = |e: &Entry| has(e, &|r, t| r.money() && values::booked(t).is_some());
+        if !rows.iter().any(dated) || !rows.iter().any(money) {
+            return None;
+        }
+        let (begun, open) = (!dated(rows.first()?), !money(rows.last()?));
+        let mut cols = cols;
+        more_dates(&mut cols, &rows);
+        Part {
+            page: t.page,
+            cols,
+            head: headed,
+            xs,
+            ys: vec![],
+            rows,
+            area: t.area,
+            follows: None,
+            begun,
+            open,
+        }
+    };
+    if !t.rows.is_empty() {
+        part.ys.clone_from(&t.rows);
+    }
+    part.area = t.area;
+    part.follows = t.follows;
+    Some(part)
+}
+/// Statements in marked areas, and the numbers of the areas they stand in.
+pub fn marked(pages: &[PageLayout], o: &TableOptions) -> (Vec<FoundTable>, Vec<usize>) {
+    let (mut found, mut taken): (Vec<Vec<Part>>, _) = (vec![], vec![]);
+    for (i, t) in o.areas.iter().enumerate() {
+        let Some(p) = pages.get(t.page) else { continue };
+        let before = found.last().and_then(|f| f.last());
+        if let Some(part) = given(p, t, before) {
+            taken.push(i);
+            join_up(&mut found, part, o.join);
+        }
+    }
+    (finish(found, pages, o), taken)
 }
 
 /// Which of two readings of dates such as 03/04 is meant: a day above 12 or the order of the entries tells.
@@ -721,12 +874,12 @@ fn table(parts: Vec<Part>, pages: &[PageLayout], near: &[i64], o: &TableOptions,
     let mut areas = vec![];
     let mut texts: Vec<Vec<String>> = vec![];
     for p in &parts {
-        let boxes: Vec<Area> = p.head.into_iter().chain(p.rows.iter().map(|r| r.area)).collect();
         areas.push(TableArea {
             page: p.page,
             area: p.area,
             columns: p.xs.clone(),
-            rows: boxes.windows(2).map(|w| (w[0].bottom() + w[1].y) / 2.0).collect(),
+            rows: p.ys.clone(),
+            follows: Some(!areas.is_empty()),
         });
         texts.extend(p.rows.iter().map(|r| (0..nc).map(|c| r.text(c)).collect()));
     }
@@ -799,7 +952,12 @@ fn table(parts: Vec<Part>, pages: &[PageLayout], near: &[i64], o: &TableOptions,
             ));
         }
         for (y, b) in b.into_iter().enumerate() {
-            let Some(b) = b else { continue };
+            let Some(b) = b else {
+                if texts[y][c].contains(|c: char| c.is_ascii_digit()) {
+                    made[y][c].doubt = "This is not a single amount".into();
+                }
+                continue;
+            };
             let turned = b.mark < 0 && col.role != Role::Out || card && b.mark > 0;
             match reader.read(&b.core) {
                 values::Value::Is { kind, number, format } if kind != CellKind::Date && kind != CellKind::Percent => {
@@ -897,11 +1055,21 @@ fn balances(
     };
     let (a, b) = (run(true), run(false));
     let (good, bad) = if a.0 >= b.0 { a } else { b };
-    if good < 3 || bad.len() * 4 > good {
+    if bad.is_empty() {
+        match good {
+            0 => {}
+            1 => notes.push("The only balance that can be checked follows from the amounts".into()),
+            n => notes.push(format!("All {n} printed balances follow from the amounts")),
+        }
         return;
     }
-    if bad.is_empty() {
-        notes.push(format!("All {good} printed balances follow from the amounts"));
+    if bad.len() * 2 > good {
+        // So many can't be printed wrong; the amounts are more likely in the wrong columns.
+        notes.push(format!(
+            "{} of {} printed balances do not follow from the amounts, so check that every amount stands in the right column",
+            bad.len(),
+            bad.len() + good
+        ));
         return;
     }
     for y in &bad {
@@ -916,7 +1084,9 @@ fn balances(
 
 /// The lists of a document, and where they stand.
 pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
-    let found = find(pages, o.join);
+    finish(find(pages, o.join), pages, o)
+}
+fn finish(found: Vec<Vec<Part>>, pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
     let days: Vec<Day> = found
         .iter()
         .flatten()
