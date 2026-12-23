@@ -25,15 +25,15 @@ Decision trees, organisation charts and networks have no grammar of their own. T
 
 | | Preview | PDF of the document | SVG file | PNG file | HTML | DOCX |
 | --- | --- | --- | --- | --- | --- | --- |
-| Diagrams | Engine only | Yes | Yes | Yes | No | No |
-| Charts | Engine only | Yes | Yes | Yes | No | No |
-| Maps | Engine only | Yes | Yes | Yes | No | No |
-| Exact numbers as a table | Engine only | Yes, with `data=table` | No | No | No | No |
-| Words when you point at a part | Engine only | No | Yes | No | No | No |
-| Description for people who cannot see it | Engine only | No | Yes | No | No | No |
+| Diagrams | Yes | Yes | Yes | Yes | No | No |
+| Charts | Yes | Yes | Yes | Yes | No | No |
+| Maps | Yes | Yes | Yes | Yes | No | No |
+| Exact numbers as a table | Yes | Yes, with `data=table` | No | No | No | No |
+| Words when you point at a part | Yes | No | Yes | No | No | No |
+| Description for people who cannot see it | Yes | No | Yes | No | No | No |
 | Words that can be selected and searched | No | Yes | No, they are outlines | No | No | No |
 
-“Engine only” means that the engine makes it and the page of Markdown Studio does not show it yet. SVG and PNG files of one drawing are made by the engine as well and have no button yet. Markdown cannot be saved as HTML or DOCX with drawings.
+In Markdown Studio, point at a drawing or go to it with Tab to copy its source or save it as SVG, PNG or PDF. PNG files have 300 dots per inch. Markdown cannot be saved as HTML or DOCX with drawings.
 
 ## Wishes behind the language
 
