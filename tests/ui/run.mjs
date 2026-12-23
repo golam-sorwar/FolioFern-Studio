@@ -513,12 +513,27 @@ const flows = {
     await title.click();
     await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
     const before = [await place(pic), await place(title)];
-    for (let i = 0; i < 6; i++) await page.locator('.held').press('Shift+ArrowDown');
+    // Quickly after each other, because a pause makes two steps of it.
+    await page.locator('.held').evaluate(async (e) => {
+      const key = { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true };
+      for (let i = 0; i < 6; i++) {
+        e.dispatchEvent(new KeyboardEvent('keydown', key));
+        await new Promise((r) => setTimeout(r));
+      }
+    });
     await until(async () => (await place(pic)).y > before[0].y + 20, 'the group moves');
     const moved = [await place(pic), await place(title)];
     assert.ok(Math.abs(moved[0].y - before[0].y - (moved[1].y - before[1].y)) < 1.5, 'both by the same distance');
     await page.getByRole('button', { name: 'Undo' }).click();
     await until(async () => Math.abs((await place(pic)).y - before[0].y) < 1, 'undone');
+    // Undoing at once takes back the move itself, not the step before it.
+    await title.click();
+    await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
+    await page.locator('.held').press('Shift+ArrowDown');
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(1200);
+    assert.ok(Math.abs((await place(pic)).y - before[0].y) < 1, 'the move came back after it was undone');
+    assert.ok(Math.abs((await place(pic)).x - before[0].x) < 1, 'an earlier step was undone instead');
     await title.click();
     await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
     await panel.getByRole('button', { name: 'Ungroup' }).click();
@@ -1860,9 +1875,37 @@ const flows = {
     const picture = (s, more = '') => ['-f', 'lavfi', '-i', `testsrc2=s=640x360:r=25:d=${s}${more}`];
     const tone = (s, hz) => ['-f', 'lavfi', '-i', `sine=${hz}:d=${s}`];
     writeFileSync(file('words.srt'), '1\n00:00:01,000 --> 00:00:06,000\nA line to read\n');
-    system('ffmpeg', [...picture(12), ...tone(12, 300), ...tone(12, 700), '-map', '0', '-map', '1', '-map', '2',
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata:s:a:1', 'language=deu', file('trip.mkv')]);
-    system('ffmpeg', [...picture(4, ',hue=h=90'), ...tone(4, 500), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file('more.mp4')]);
+    system('ffmpeg', [
+      ...picture(12),
+      ...tone(12, 300),
+      ...tone(12, 700),
+      '-map',
+      '0',
+      '-map',
+      '1',
+      '-map',
+      '2',
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-metadata:s:a:1',
+      'language=deu',
+      file('trip.mkv'),
+    ]);
+    system('ffmpeg', [
+      ...picture(4, ',hue=h=90'),
+      ...tone(4, 500),
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      file('more.mp4'),
+    ]);
     system('ffmpeg', [...tone(3, 900), file('song.wav')]);
     const facts = (f) => JSON.parse(system('ffprobe', ['-of', 'json', '-show_streams', '-show_format', '-show_chapters', f]));
     const kinds = (f, kind) => facts(f).streams.filter((s) => s.codec_type === kind);
@@ -1894,7 +1937,9 @@ const flows = {
     await view().getByText('0:08.02', { exact: true }).waitFor();
     await view().getByRole('combobox', { name: 'Save as' }).selectOption('webm');
     await press('Try 5 seconds');
-    await view().getByText(/About \d/).waitFor({ timeout: 60000 });
+    await view()
+      .getByText(/About \d/)
+      .waitFor({ timeout: 60000 });
     await page.waitForTimeout(400);
     await shot('clips-convert');
     await page.setViewportSize({ width: 1024, height: 640 });
@@ -1925,7 +1970,9 @@ const flows = {
     await press('Split');
     await view().getByText('Ready to save').waitFor({ timeout: 60000 });
     await answer(out);
-    await view().getByRole('button', { name: /^Save (all|\d+)/ }).click();
+    await view()
+      .getByRole('button', { name: /^Save (all|\d+)/ })
+      .click();
     await view().getByText('3 files saved').waitFor();
     const parts = readdirSync(out).filter((n) => /^trip-0\d\.mp4$/.test(n));
     assert.equal(parts.length, 3, parts.join());
@@ -1949,7 +1996,9 @@ const flows = {
     await choose(file('more.mp4'));
     await pick('Subtitle file', file('words.srt'));
     await press('Try 5 seconds');
-    await view().getByText(/About \d/).waitFor({ timeout: 60000 });
+    await view()
+      .getByText(/About \d/)
+      .waitFor({ timeout: 60000 });
     await shot('clips-subtitles');
     await press('Apply');
     assert.equal(kinds(await saveAs('words.mp4'), 'subtitle').length, 0);

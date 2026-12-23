@@ -2153,7 +2153,8 @@ export function findTools(query: string): Tool[] {
   const score = (t: Tool): number => {
     const name = t.name.toLowerCase(),
       rest = `${t.summary} ${t.aliases}`.toLowerCase();
-    let total = 0;
+    // Whoever types a whole name means that tool.
+    let total = name === words.join(' ') ? 10 : 0;
     for (const w of words) {
       const p = name.startsWith(w)
         ? 6

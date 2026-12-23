@@ -174,6 +174,8 @@ describe('catalogue', () => {
       ).toContain(id);
     expect(findTools('HEIC').length).toBeGreaterThan(0);
     expect(findTools('zzzz')).toEqual([]);
+    // A whole name comes before longer names that begin with it.
+    for (const t of tools) expect(findTools(t.name)[0]?.name).toBe(t.name);
   });
   it('sends own quality settings for a PDF only when they were chosen', () => {
     const t = tools.find((x) => x.id === 'compress-pdf')!;

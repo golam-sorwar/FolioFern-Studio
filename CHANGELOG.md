@@ -15,6 +15,8 @@
 - Black-and-white scans are packed as fax pictures. Pictures in print colours, 16 bits, Lab and indexed inks, and soft masks, get smaller too
 - While you type, you are told when a paragraph runs over other content or has no room at the end of its page. The last lines can go on the next page, above a paragraph you choose or as the beginning of it, and both pages show the result before you apply it
 - Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
+- Undoing right after moving something with the arrow keys takes back that move, not the step before it
+- Typing the whole name of a tool finds that tool first
 
 ## 0.3.0 · QuireHut
 
