@@ -120,6 +120,21 @@ impl App {
         self.pick(&self.path(n));
         self.call(json!({"do":"pickSave","name":"x.md"})).unwrap()["grant"].clone()
     }
+    /// Runs a job over what is printed, until it ends.
+    fn finish(&self, p: &Value, steps: Value) -> Value {
+        let r = json!({"schema":1,"inputs":[p["input"]],"extras":p["extras"],"steps":steps});
+        let job = self.call(json!({"do":"start","request":r})).unwrap();
+        loop {
+            let j = self.call(json!({"do":"snapshot","job":job})).unwrap();
+            if serde_json::from_value::<JobState>(j["state"].clone())
+                .unwrap()
+                .finished()
+            {
+                return j;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
     fn change(&self) -> MarkdownChange {
         loop {
             if let Event::Markdown { change, .. } = self.events.recv_timeout(Duration::from_secs(20)).unwrap() {
@@ -333,21 +348,69 @@ fn pictures_are_shown_only_from_allowed_places() {
     let p = a.ask("print", json!({"session":s})).unwrap();
     assert_eq!(p["extras"].as_array().unwrap().len(), 2);
     let steps = json!([{"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0,"files":[1,2]}]);
-    let r = json!({"schema":1,"inputs":[p["input"]],"extras":p["extras"],"steps":steps});
-    let job = a.call(json!({"do":"start","request":r})).unwrap();
-    let done = loop {
-        let j = a.call(json!({"do":"snapshot","job":job})).unwrap();
-        if serde_json::from_value::<JobState>(j["state"].clone())
-            .unwrap()
-            .finished()
-        {
-            break j;
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    };
+    let done = a.finish(&p, steps);
     assert_eq!(done["state"], json!(JobState::Completed), "{done}");
 }
 
+#[test]
+fn drawings_use_only_allowed_files_and_a_wrong_one_is_never_written() {
+    let a = app();
+    fs::create_dir_all(a.path("doc/data")).unwrap();
+    fs::write(a.path("doc/data/sales.csv"), "month,sum\nMay,3\nJune,5\n").unwrap();
+    let chart = r#"{"data":{"url":"data/sales.csv"},"mark":"bar","encoding":{"x":{"field":"month","type":"nominal"},"y":{"field":"sum","type":"quantitative"}}}"#;
+    let text = format!("```vega-lite\n{chart}\n```\n");
+    let s = id(&a.open("doc/a.md", text.as_bytes()).unwrap());
+    let fence = |language: &str, source: &str| json!({"block":1,"language":language,"info":"","source":source,"width":480.0,"height":700.0,"size":11.0});
+    let draw = |f: Value| a.ask("drawing", json!({"session":s,"fence":f,"keep":[1]})).unwrap();
+    let r = draw(fence("vega-lite", chart));
+    assert_eq!(r["lacks"], json!([["data/sales.csv", "ask"]]));
+    assert!(r["drawing"]["trouble"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("not chosen"));
+    a.pick(&a.path("doc"));
+    a.ask("allowFolder", json!({"session":s})).unwrap();
+    let r = draw(fence("vega-lite", chart));
+    assert_eq!((&r["lacks"], &r["drawing"]["trouble"]), (&json!([]), &Value::Null));
+    assert_eq!(r["drawing"]["table"][2][0], "June");
+
+    // The last drawing without a mistake stays, marked as old, and only for as long as its fence is there.
+    let r = draw(fence("vega-lite", "{"));
+    assert_eq!(r["drawing"]["stale"], true);
+    a.ask("drawing", json!({"session":s,"fence":fence("d2", "a -> b"),"keep":[]}))
+        .unwrap();
+    let gone = a.ask(
+        "drawing",
+        json!({"session":s,"fence":fence("mermaid", "pie\n\"A\" : 1"),"keep":[]}),
+    );
+    assert_eq!(gone.unwrap()["drawing"]["stale"], false);
+    assert_eq!(draw(fence("d2", "a -> b"))["drawing"], Value::Null);
+
+    let save = |source: &str, kind: &str, to: &str| {
+        let ask = json!({"session":s,"fence":fence("vega-lite", source),"kind":kind,"grant":a.grant(to)});
+        a.ask("saveDrawing", ask)
+    };
+    fs::write(a.path("old.svg"), "before").unwrap();
+    assert!(save("{", "svg", "old.svg").is_err());
+    assert_eq!(
+        fs::read(a.path("old.svg")).unwrap(),
+        b"before",
+        "a mistake writes nothing"
+    );
+    for (kind, start) in [("svg", &b"<svg"[..]), ("png", b"\x89PNG"), ("pdf", b"%PDF")] {
+        let to = format!("one.{kind}");
+        assert_eq!(save(chart, kind, &to).unwrap(), json!(to));
+        assert!(fs::read(a.path(&to)).unwrap().starts_with(start), "{kind}");
+    }
+    assert!(!a.ask("templates", json!({})).unwrap().as_array().unwrap().is_empty());
+
+    // The same file goes along when the document is printed.
+    let p = a.ask("print", json!({"session":s})).unwrap();
+    let steps = json!([{"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":56.0,"files":[1]}]);
+    let done = a.finish(&p, steps);
+    assert_eq!(done["state"], json!(JobState::Completed), "{done}");
+    assert!(!done.to_string().contains("md-drawing"), "{done}");
+}
 #[test]
 fn a_linked_document_opens_only_from_an_allowed_place() {
     let a = app();

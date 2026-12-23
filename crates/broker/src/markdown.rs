@@ -28,6 +28,8 @@ use ts_rs::TS;
 /// Text in the list of steps. Beyond this the present text becomes the new beginning.
 const LOG: usize = 24 << 20;
 const PAPERS: usize = 200;
+/// Longest source of one drawing. Larger data belongs into a file beside the document.
+const DRAWN: usize = 2 << 20;
 const EVERY: Duration = Duration::from_secs(2);
 /// Files that a folder list shows, and folders that are looked through for them.
 const LISTED: usize = 5000;
@@ -115,6 +117,23 @@ pub enum MarkdownAsk {
     Formula {
         formula: MdFormula,
     },
+    /// Draws a fence. Files it names are used when their place was allowed.
+    Drawing {
+        session: String,
+        fence: MdFence,
+        /// Fences that are still in the document, once that is known.
+        #[serde(default)]
+        keep: Option<Vec<u32>>,
+    },
+    /// Writes one drawing to an exact file grant. Nothing is written when its source has a mistake.
+    SaveDrawing {
+        session: String,
+        fence: MdFence,
+        kind: MdDrawingKind,
+        grant: String,
+    },
+    /// Working examples of drawings.
+    Templates,
     /// Asks for a file and gives its address as the document would write it.
     Choose {
         session: String,
@@ -190,6 +209,14 @@ pub enum MarkdownChange {
     Gone,
     /// It has another name in the same folder now.
     Renamed,
+}
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct MarkdownDrawing {
+    /// Nothing when this version doesn't draw the language.
+    pub drawing: Option<MdDrawing>,
+    /// Files its source names that could not be used, and why.
+    pub lacks: Vec<(String, MarkdownFile)>,
 }
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
@@ -359,8 +386,14 @@ impl Broker {
         Ok(p)
     }
 
-    /// Asks the worker, which gets the document first when it is a new one.
     fn told(&self, id: &str, p: &Paper, ask: MdAsk) -> Result<(Option<MdAnswer>, Vec<MdStep>)> {
+        Ok(match self.tell(id, p, ask)? {
+            MdTold::Answer(a, steps) => (Some(*a), steps),
+            _ => (None, vec![]),
+        })
+    }
+    /// Asks the worker, which gets the document first when it is a new one.
+    fn tell(&self, id: &str, p: &Paper, ask: MdAsk) -> Result<MdTold> {
         let go = |request| {
             let ask = Ask::Markdown { id: id.into(), request };
             match self.writer.ask(None, ask)?.0 {
@@ -377,8 +410,7 @@ impl Broker {
                         agreed: p.agreed,
                     })?;
                 }
-                MdTold::Done => return Ok((None, vec![])),
-                MdTold::Answer(a, steps) => return Ok((Some(*a), steps)),
+                t => return Ok(t),
             }
         }
         Err(FfError::WorkerCrashed)
@@ -447,10 +479,50 @@ impl Broker {
         for f in [&p.base, &p.last] {
             let _ = fs::remove_file(f);
         }
-        if self.writer.running() {
-            let request = MdAsk::Close;
-            let _ = self.writer.ask(None, Ask::Markdown { id: id.into(), request });
+        for w in [&self.writer, &self.thumbs] {
+            if w.running() {
+                let request = MdAsk::Close;
+                let _ = w.ask(None, Ask::Markdown { id: id.into(), request });
+            }
         }
+    }
+    /// Asks for one drawing. The files it wants are only known once its source was read.
+    fn draw(
+        &self,
+        id: &str,
+        fence: MdFence,
+        keep: Option<Vec<u32>>,
+        to: Option<(PathBuf, MdDrawingKind)>,
+    ) -> Result<(MdTold, Vec<(String, MarkdownFile)>)> {
+        if fence.source.len() > DRAWN || fence.info.len() > 10_000 || fence.language.len() > 100 {
+            return Err(FfError::invalid("this source is too long to be drawn"));
+        }
+        let p = self.paper(id)?;
+        let go = |files| {
+            let request = MdAsk::Drawing {
+                fence: fence.clone(),
+                files,
+                keep: keep.clone(),
+                to: to.clone(),
+            };
+            match self.thumbs.ask(None, Ask::Markdown { id: id.into(), request })?.0 {
+                Answer::Markdown(t) => Ok(t),
+                _ => Err(FfError::WorkerCrashed),
+            }
+        };
+        let names = match go(None)? {
+            MdTold::Files(names) => names,
+            t => return Ok((t, vec![])),
+        };
+        let (mut files, mut lacks) = (vec![], vec![]);
+        for n in names {
+            match Self::allowed_file(&lock(&p), &n) {
+                Ok(f) if f.is_file() => files.push((n, f)),
+                Ok(_) => lacks.push((n, MarkdownFile::Missing)),
+                Err(why) => lacks.push((n, why)),
+            }
+        }
+        Ok((go(Some(files))?, lacks))
     }
     fn load(&self, p: &mut Paper, path: PathBuf) -> Result<()> {
         // A link would be replaced by a file when saving.
@@ -629,7 +701,15 @@ impl Broker {
         }
         let to = self.scratch.join(ff_jobs::id());
         let ask = MdAsk::Print { to: to.clone(), list };
-        self.told(id, p, ask)?;
+        let MdTold::Files(wanted) = self.tell(id, p, ask)? else {
+            return Err(FfError::WorkerCrashed);
+        };
+        // Drawings find a file by the name in their source.
+        for n in wanted.into_iter().take(1000) {
+            if let Some(f) = Self::allowed_file(p, &n).ok().filter(|f| f.is_file()) {
+                extras.push(self.register(f, n, false)?);
+            }
+        }
         let name = format!("{}.md", names::stem(&p.name));
         Ok(MarkdownPrint {
             input: self.register(to, name, true)?,
@@ -842,6 +922,42 @@ impl Broker {
                     ..Default::default()
                 };
                 self.pixels(self.thumbs.ask(None, Ask::Thumb { input, max })?)
+            }
+            MarkdownAsk::Drawing { session, fence, keep } => match self.draw(&session, fence, keep, None)? {
+                (MdTold::Drawing(d), lacks) => to_json(MarkdownDrawing {
+                    drawing: d.map(|d| *d),
+                    lacks,
+                }),
+                _ => Err(FfError::WorkerCrashed),
+            },
+            MarkdownAsk::SaveDrawing {
+                session,
+                fence,
+                kind,
+                grant,
+            } => {
+                let Allowed::File(to) = self.allowed(&grant)? else {
+                    return Err(FfError::invalid("choose a file name"));
+                };
+                let from = self.scratch.join(ff_jobs::id());
+                let made = self.draw(&session, fence, None, Some((from.clone(), kind)));
+                let r = made.and_then(|(t, _)| match t {
+                    MdTold::Done => Self::put(&from, &to, &[]),
+                    _ => Err(FfError::unsupported("this kind of drawing")),
+                });
+                let _ = fs::remove_file(&from);
+                r?;
+                to_json(named(Some(&to)))
+            }
+            MarkdownAsk::Templates => {
+                let ask = Ask::Markdown {
+                    id: String::new(),
+                    request: MdAsk::Templates,
+                };
+                match self.thumbs.ask(None, ask)?.0 {
+                    Answer::Markdown(MdTold::Templates(t)) => to_json(t),
+                    _ => Err(FfError::WorkerCrashed),
+                }
             }
             MarkdownAsk::Choose { session, picture } => {
                 let p = self.paper(&session)?;
