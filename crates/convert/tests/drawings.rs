@@ -117,6 +117,69 @@ fn check(name: &str, a: &Ask, words: &[&str]) -> String {
     );
     plain
 }
+/// The font of a label is Latin. Letters of a taller font must not touch those of the next line.
+#[test]
+fn lines_of_tall_scripts_stay_apart() {
+    for (name, text) in [
+        (
+            "hindi",
+            "यह एक लंबा शीर्षक है जो दो या तीन पंक्तियों में टूट जाता है और फिर भी पढ़ा जा सकता है",
+        ),
+        ("thai", "ป้ายชื่อนี้ยาวมาก<br/>จึงต้องขึ้นบรรทัดใหม่<br/>ที่นี่ปู่ผู้ใหญ่"),
+        ("burmese", "ဤခေါင်းစဉ်သည်<br/>အလွန်ရှည်သည်<br/>ကြိုးစားပါ"),
+        (
+            "japanese",
+            "漢字のラベルはとても長いので折り返されます、たぶん二行か三行になる",
+        ),
+    ] {
+        if !has_font(&text.replace("<br/>", "")) {
+            continue;
+        }
+        let source = format!("flowchart TB\n  a[\"{text}\"]\n");
+        let a = ask("mermaid", &source);
+        keep(&format!("tall-{name}.png"), &export(&a, Kind::Png(144.0)).unwrap());
+        let v = Pdfium::get()
+            .unwrap()
+            .open(export(&a, Kind::Pdf).unwrap(), None)
+            .unwrap();
+        // A raised sign makes a word's box taller, so the lowest boxes are as tall as the font.
+        let all: Vec<_> = v.text(0).unwrap().words().iter().map(|w| w.area).collect();
+        let tall = all.iter().map(|a| a.h).fold(f32::MAX, f32::min);
+        let mut tops: Vec<_> = all.iter().filter(|a| a.h < tall + 0.1).map(|a| a.y).collect();
+        tops.sort_by(f32::total_cmp);
+        tops.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+        assert!(tops.len() > 1, "{name}: {all:?}");
+        for t in tops.windows(2) {
+            assert!(
+                t[1] - t[0] > tall - 0.5,
+                "{name}: lines {tops:?} of letters {tall} tall"
+            );
+        }
+    }
+}
+/// One glyph begins many syllables. Each of them is found and copied as it was written.
+#[test]
+fn syllables_that_share_a_letter_read_as_written() {
+    for text in [
+        "ป้ายชื่อนี้ยาวมาก ที่นี่ปู่ผู้ใหญ่ น้ำ นา",
+        "हिन्दी हम हो पढ़ा पानी",
+        "ကြိုးစားပါ ကား ကို",
+        "বাংলা কি কা কে লেখা",
+    ] {
+        if !text.split_whitespace().all(has_font) {
+            continue;
+        }
+        let source = format!("flowchart TB\n  a[\"{text}\"]\n");
+        let v = Pdfium::get()
+            .unwrap()
+            .open(export(&ask("mermaid", &source), Kind::Pdf).unwrap(), None)
+            .unwrap();
+        let read = v.text(0).unwrap().plain();
+        // Where words are apart is a guess of the reader. Letters are not.
+        let letters = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        assert_eq!(letters(&read), letters(text));
+    }
+}
 /// Broken sources give a place inside of themselves, and random ones end without a crash.
 fn stir(language: &str, samples: &[&str], rounds: usize) {
     let mut s = 0x2545_F491_4F6C_DD1Du64;

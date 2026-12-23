@@ -6,7 +6,7 @@ use crate::{
         css,
         flow::{Block, Press},
         ink::{Fill, Ink, Look, Op, Rgb, Rule, Seg, Stroke},
-        lines::{Align, Para, Piece},
+        lines::{Align, Para, Piece, Spacing},
     },
     text::rtl,
 };
@@ -347,7 +347,9 @@ impl<'a> Board<'a> {
         };
         let end = look(&Span::default());
         let mut blocks = vec![];
-        for l in spans(&short) {
+        let lines = spans(&short);
+        let (tall, more) = self.lines(&lines, look);
+        for l in &lines {
             let whole: String = l.iter().map(|s| s.text.as_str()).collect();
             let pieces = l
                 .iter()
@@ -362,6 +364,11 @@ impl<'a> Board<'a> {
             blocks.push(Block::Para(Rc::new(Para {
                 pieces,
                 align,
+                line: if more > 0.0 {
+                    Spacing::AtLeast(tall)
+                } else {
+                    Spacing::Times(1.0)
+                },
                 rtl: rtl(&whole),
                 end: end.clone(),
                 ..Default::default()
@@ -372,7 +379,39 @@ impl<'a> Board<'a> {
         let most = most.max(t.size);
         let w = (natural + 0.2).min(most.max(least.min(most * 1.4))).max(0.1);
         let (ops, h) = press.boxed(&blocks, w).map_err(refused)?;
+        if more > 0.0 {
+            // The room belongs between lines. Above the first one it would push the words off their middle.
+            return Ok(Words {
+                ops: vec![Op::moved(0.0, -more, ops)],
+                w,
+                h: h - more,
+            });
+        }
         Ok(Words { ops, w, h })
+    }
+    /// How far lines must be apart for the tallest font in use, and how much of that the label's own font lacks.
+    fn lines(&mut self, lines: &[Vec<Span>], look: impl Fn(&Span) -> Rc<Look>) -> (f64, f64) {
+        let (mut own, mut all) = ([0f64; 2], [0f64; 2]);
+        for s in lines.iter().flatten() {
+            let l = look(s);
+            let [a, d, g] = self.ink.primary(&l.family, l.bold, l.italic).measures;
+            let mut wider = |m: [f64; 2]| all = [all[0].max(m[0]), all[1].max(m[1])];
+            wider([a + g, d]);
+            own = [own[0].max(a + g), own[1].max(d)];
+            for (p, t) in self.ink.faces(&s.text, &l) {
+                // Signs such as a tick are no taller than Latin letters, whatever their font says.
+                if t.chars().any(char::is_alphabetic) {
+                    let [a, d, _] = self.ink.measured(p.face);
+                    wider([a, d]);
+                }
+            }
+        }
+        // Some fonts ask for far more than their letters need.
+        let (own, all) = (own[0] + own[1], (all[0] + all[1]).min(2.0));
+        (
+            all * look(&Span::default()).size,
+            (all - own).max(0.0) * look(&Span::default()).size,
+        )
     }
     fn grow(&mut self, [l, t, r, b]: [f64; 4]) {
         let e = &mut self.reach;

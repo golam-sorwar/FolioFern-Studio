@@ -390,6 +390,10 @@ impl Ink {
         self.known.insert((family.clone(), bold, italic), p);
         p
     }
+    /// Height above and below the baseline and the gap between lines of a face, for letters of size one.
+    pub fn measured(&self, face: usize) -> [f64; 3] {
+        self.fonts.measures(face)
+    }
     /// Letters that no font here has, as far as they were met.
     pub fn absent(&self) -> &[char] {
         &self.absent
