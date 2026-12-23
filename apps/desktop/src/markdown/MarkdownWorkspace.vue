@@ -890,17 +890,31 @@ useShortcuts({
   'md-back': () => travel(-1),
   'md-forward': () => travel(1),
 });
-async function moveSection(i: number, by: 1 | -1) {
-  const start = d.headings.value[i]?.start ?? 0;
-  // What was just typed can have moved the headings.
-  const now = d.ahead(start);
-  await d.flush();
-  const at = d.headings.value.findIndex((h) => h.start === now);
-  const c = at < 0 ? null : sections.move(l, d.headings.value, at, by);
-  if (!c) return;
-  editor.value?.make(c);
-  await d.flush();
-  void outline.value?.follow(d.headings.value.findIndex((h) => h.start === c.selection.start));
+let shifted: Promise<number> = Promise.resolve(-1),
+  shifting = 0;
+/** Moves one after the other. A key pressed again before the outline was renewed means the same section. */
+function moveSection(i: number, by: 1 | -1) {
+  const again = shifting++ > 0;
+  shifted = shifted.then(async (last) => {
+    try {
+      // What was just typed can have moved the headings.
+      const start = d.ahead(d.headings.value[i]?.start ?? 0);
+      await d.flush();
+      const at = again ? last : d.headings.value.findIndex((h) => h.start === start),
+        c = at < 0 ? null : sections.move(l, d.headings.value, at, by);
+      if (!c) return at;
+      editor.value?.make(c);
+      await d.flush();
+      const now = d.headings.value.findIndex((h) => h.start === c.selection.start);
+      void outline.value?.follow(now);
+      return now;
+    } catch (e) {
+      report(e);
+      return -1;
+    } finally {
+      shifting--;
+    }
+  });
 }
 function esc(e: KeyboardEvent) {
   if (e.defaultPrevented) return;

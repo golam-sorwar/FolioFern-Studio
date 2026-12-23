@@ -2126,11 +2126,15 @@ const flows = {
     // Sections move with what is in them, by keyboard too.
     const outline = view().getByRole('list', { name: 'Outline' });
     await outline.getByRole('button', { name: 'A', exact: true }).focus();
+    const calm = await value();
     await page.keyboard.press('Alt+ArrowDown');
     await until(async () => /## B\n\nb\n\n## A\n\na\n\n### Inner\n\ni/.test(await value()), 'the section moved');
-    await until(() => outline.locator('.name:focus').evaluate((e) => e.textContent.trim() === 'A').catch(() => false), 'the focus went along');
+    // At once, before the outline can have been renewed: the same section goes back.
     await page.keyboard.press('Alt+ArrowUp');
-    await until(async () => /## A[^]*## B/.test(await value()), 'and moved back');
+    await until(async () => (await value()) === calm, 'and moved back');
+    for (const k of ['Alt+ArrowDown', 'Alt+ArrowUp', 'Alt+ArrowDown', 'Alt+ArrowUp']) await page.keyboard.press(k);
+    await page.waitForTimeout(500);
+    assert.equal(await value(), calm, 'quick keys move the same section');
 
     await until(async () => (await outline.locator('.name').allTextContents()).at(-1).trim() === 'B', 'the outline follows');
 
