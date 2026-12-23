@@ -193,7 +193,7 @@ fn ocsp_responses_need_a_valid_signature_and_time() {
     let good = std::fs::read(t.path().join("good.der")).unwrap();
     let now = SystemTime::now();
     assert_eq!(
-        trust::ocsp(&user[0], &root[0], &root, &[good.clone()], now),
+        trust::ocsp(&user[0], &root[0], &root, std::slice::from_ref(&good), now),
         Revocation::NotListed
     );
     // A response from after the moment checked cannot speak for it.
@@ -202,7 +202,7 @@ fn ocsp_responses_need_a_valid_signature_and_time() {
             &user[0],
             &root[0],
             &root,
-            &[good.clone()],
+            std::slice::from_ref(&good),
             now + Duration::from_secs(3 * 86400)
         ),
         Revocation::Outdated
@@ -210,7 +210,7 @@ fn ocsp_responses_need_a_valid_signature_and_time() {
     // Another certificate is not covered by this response.
     let other = trust::read(&std::fs::read(t.path().join("responder.pem")).unwrap()).unwrap();
     assert_eq!(
-        trust::ocsp(&other[0], &root[0], &root, &[good.clone()], now),
+        trust::ocsp(&other[0], &root[0], &root, std::slice::from_ref(&good), now),
         Revocation::Unknown
     );
     // A changed byte in the signature makes the response unusable, so the answer stays unknown.
@@ -229,7 +229,7 @@ fn ocsp_responses_need_a_valid_signature_and_time() {
     response(t.path(), "revoked.txt", "revoked.der", false, false);
     let revoked = std::fs::read(t.path().join("revoked.der")).unwrap();
     assert_eq!(
-        trust::ocsp(&user[0], &root[0], &root, &[revoked.clone()], now),
+        trust::ocsp(&user[0], &root[0], &root, std::slice::from_ref(&revoked), now),
         Revocation::Revoked
     );
     assert_eq!(
@@ -318,7 +318,7 @@ fn embedded_and_supplied_ocsp_evidence_is_used_offline() {
     );
 
     // A supplied response is checked and answers for the signing time.
-    let supplied = &sign::verify_with_ocsp(&signed, &root, &[der.clone()])[0];
+    let supplied = &sign::verify_with_ocsp(&signed, &root, std::slice::from_ref(&der))[0];
     assert_eq!(supplied.revoked, Revocation::NotListed);
 
     // The same response stored in the document's DSS works too.

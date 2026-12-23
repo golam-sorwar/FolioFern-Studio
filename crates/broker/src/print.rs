@@ -411,15 +411,6 @@ impl Printing {
     pub fn send(&self, _: &Path, _: &str, _: u32, _: Sides, _: &PrintOptions) -> Result<()> {
         Err(FfError::unsupported("printing without the system dialog"))
     }
-    pub fn submit(&self, _: &Path, _: &str, _: u32, _: Sides, _: &PrintOptions) -> Result<PrintReceipt> {
-        Err(FfError::unsupported("printing without the system dialog"))
-    }
-    pub fn refresh_last(&self, _: &str) -> Result<PrintReceipt> {
-        Err(FfError::unsupported("printing without the system dialog"))
-    }
-    pub fn cancel_last(&self, _: &str) -> Result<PrintReceipt> {
-        Err(FfError::unsupported("printing without the system dialog"))
-    }
 }
 
 #[cfg(unix)]

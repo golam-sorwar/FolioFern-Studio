@@ -333,6 +333,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await saveAs('ledger.xlsx');
     await visit();
     await past.getByRole('region', { name: 'Today' }).waitFor();
+    // The list known from before shows first and is then read again.
+    await until(async () => (await past.locator('li').count()) === 2, 'both files are listed');
     assert.deepEqual(await past.locator('li strong').allTextContents(), ['ledger.xlsx', 'survey.pdf']);
     await shot('history');
     await past.getByRole('radio', { name: 'Opened' }).click();
@@ -455,7 +457,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       return b && b.height > b.width;
     });
     await page.getByRole('button', { name: 'Undo' }).click();
-    await page.waitForFunction(() => [...document.querySelectorAll('.spot.text')].every((e) => e.offsetWidth > e.offsetHeight));
+    await page.waitForFunction(() => {
+      const e = document.querySelector('.spot.text[aria-label^="Text: Summary"]');
+      return e && e.offsetWidth > e.offsetHeight;
+    });
     await answer(join(out, 'edited.pdf'));
     await page.getByRole('button', { name: 'Save a copy' }).click();
     for (let i = 0; i < 40 && !existsSync(join(out, 'edited.pdf')); i++) await page.waitForTimeout(100);
