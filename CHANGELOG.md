@@ -8,6 +8,7 @@
 - Unsaved Markdown documents come back after a crash, with their undo steps. When another program changes a file, you compare both and can keep both
 - **Markdown to PDF** is a tool of its own for .md, .markdown and .mdown files, with your pictures, notes, contents, formulas, sources, coloured code, settings under a name and a command for the command line
 - Diagrams, charts and maps in Markdown are drawn on your computer: Mermaid, DOT and a part of PlantUML, charts from your numbers, and maps from your own shapes. A mistake is named with its line and column. Markdown Studio shows them while you write, has examples to start from, and saves one drawing as SVG, PNG or PDF
+- Letters that no font on the computer has are no longer copied and found in the PDF as other letters, and a drawing names them
 - Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
 - Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
 - Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first

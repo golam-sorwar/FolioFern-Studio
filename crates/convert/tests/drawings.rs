@@ -1,6 +1,9 @@
 //! Diagrams, charts and maps. With QH_KEEP set, what is made is left in that folder to be looked at.
 use ff_convert::markdown::figure::{self, export, Ask, Kind, Shelf};
-use ff_pdf::Pdfium;
+use ff_pdf::{
+    font::{self, Style},
+    Pdfium,
+};
 
 fn ask<'a>(language: &'a str, source: &'a str) -> Ask<'a> {
     Ask {
@@ -12,6 +15,10 @@ fn ask<'a>(language: &'a str, source: &'a str) -> Ask<'a> {
         size: 11.0,
         files: &[],
     }
+}
+/// Whether this computer has a font for a text. What is drawn without one has to say so.
+fn has_font(text: &str) -> bool {
+    text.is_ascii() || !font::covering(text, Style::default()).is_empty()
 }
 fn keep(name: &str, bytes: &[u8]) {
     if let Some(d) = std::env::var_os("QH_KEEP") {
@@ -63,8 +70,18 @@ fn check(name: &str, a: &Ask, words: &[&str]) -> String {
     );
     let text = v.text(0).unwrap();
     let plain = text.plain().split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown = Shelf::default().show(1, a).shown.unwrap();
     for x in words {
-        assert!(plain.contains(x), "{name}: “{x}” is missing in {plain}");
+        if has_font(x) {
+            assert!(plain.contains(x), "{name}: “{x}” is missing in {plain}");
+        } else {
+            let said = |c: char| shown.notes.iter().any(|n| n.message.contains(c));
+            assert!(
+                x.chars().all(said) && !plain.contains(x),
+                "{name}: nothing tells that “{x}” is missing"
+            );
+            assert!(plain.contains('\u{FFFD}'), "{name}: {plain}");
+        }
     }
     let all = text.words();
     for (i, a) in all.iter().enumerate() {
@@ -226,7 +243,7 @@ fn flowcharts_are_drawn_with_every_shape_group_and_style() {
         &ask("flowchart", far),
         &["One bold word", "second line", "In the cloud", "Paper"],
     );
-    assert!(t.contains("漢字"), "{t}");
+    assert!(t.contains("漢字") || !has_font("漢字"), "{t}");
     // The same without its first line, with settings, in grey.
     check(
         "flow-grey",

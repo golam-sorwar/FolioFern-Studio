@@ -106,16 +106,25 @@ fn draw(ask: &Ask, ink: &mut Ink) -> std::result::Result<Drawing, Trouble> {
         info: ask.info,
         source: ask.source,
     };
-    r.draw(
+    let mut d = r.draw(
         &fence,
         &mut Surface {
-            ink,
+            ink: &mut *ink,
             width: ask.width.clamp(72.0, 14_400.0),
             height: ask.height.clamp(72.0, 14_400.0),
             size: ask.size.clamp(4.0, 72.0),
             files: ask.files,
         },
-    )
+    )?;
+    if !ink.absent().is_empty() {
+        let s: String = ink.absent().iter().take(40).collect();
+        d.notes.push(Trouble {
+            line: 0,
+            column: 0,
+            message: format!("no font on this computer has these characters: {s}"),
+        });
+    }
+    Ok(d)
 }
 fn failed(e: FfError) -> Trouble {
     Trouble {

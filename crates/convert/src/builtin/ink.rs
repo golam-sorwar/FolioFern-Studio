@@ -367,6 +367,10 @@ impl Ink {
         self.known.insert((family.clone(), bold, italic), p);
         p
     }
+    /// Letters that no font here has, as far as they were met.
+    pub fn absent(&self) -> &[char] {
+        &self.absent
+    }
     /// A face for letters the chosen font does not have.
     fn substitute(&mut self, c: char, rest: &str, look: &Look) -> Option<usize> {
         let mut st = Style::like(&look.family);

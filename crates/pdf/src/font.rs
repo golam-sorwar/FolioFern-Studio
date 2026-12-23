@@ -201,17 +201,23 @@ impl Fonts {
                 } else {
                     String::new()
                 };
+                // One empty box stands for every letter a font lacks, so it can't be told which one it was.
+                let known = if *glyph == 0 && !t.is_empty() {
+                    "\u{FFFD}".to_owned()
+                } else {
+                    t.clone()
+                };
                 let adv = f.glyph_hor_advance(ttf_parser::GlyphId(*glyph as u16)).unwrap_or(0) as f64 * k;
                 let cid = u.map.remap(*glyph as u16);
                 if u.widths.iter().all(|w| w.0 != cid) {
                     u.widths.push((cid, adv));
                 }
                 match u.unicode.iter().find(|x| x.0 == cid) {
-                    None => u.unicode.push((cid, t.clone())),
+                    None => u.unicode.push((cid, known)),
                     Some(x) if x.1.is_empty() && !t.is_empty() => {
                         let c = x.0;
                         u.unicode.retain(|y| y.0 != c);
-                        u.unicode.push((c, t.clone()));
+                        u.unicode.push((c, known));
                     }
                     _ => {}
                 }
