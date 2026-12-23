@@ -139,6 +139,7 @@ export class Figures {
             made,
             caption: wish('caption'),
             share: percent ? Math.min(1, Math.max(0.05, Number(percent[1]) / 100)) : 1,
+            where: this.lines(f),
             onShow: (x: MdDrawingNote) => this.act.show(placeOf(f.block, x) - f.part[3] + this.startOf(f)),
             onCopy: () => void this.copy(f),
             onSave: (kind: MdDrawingKind) => void this.save(f, n, kind),
@@ -149,6 +150,17 @@ export class Figures {
       host,
     );
     this.sized();
+  }
+  /** Gives lines of the document as it is now. Reading the version draws them again when lines are added above. */
+  private lines(f: Fenced): (n: MdDrawingNote) => [number, number] {
+    const { desk } = this;
+    let of = '',
+      start = 0;
+    return (n) => {
+      const now = `${desk.version.value} ${desk.drawn.value}`;
+      if (now !== of) [of, start] = [now, this.startOf(f)];
+      return desk.lines.place(desk.ahead(placeOf(f.block, n) - f.part[3] + start));
+    };
   }
   /** Where the part of a fence begins now. */
   startOf(f: Fenced): number {
