@@ -32,6 +32,14 @@ pub trait Shell: Send + Sync {
     fn open_website(&self) -> std::io::Result<()>;
     /// RGBA pixels of a picture on the clipboard.
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)>;
+    /// Puts RGBA pixels on the clipboard.
+    fn copy_picture(&self, _width: u32, _height: u32, _pixels: Vec<u8>) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    /// Puts a file on the clipboard, as copying it in a folder does.
+    fn copy_file(&self, _path: &Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     fn emit(&self, event: Event);
 }
 

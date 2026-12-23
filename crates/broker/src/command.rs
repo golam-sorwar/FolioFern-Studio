@@ -149,6 +149,11 @@ pub enum Command {
         #[ts(as = "Option<_>")]
         options: CompareOptions,
     },
+    /// What a saved picture lost against another of the same size, measured in the pixels of both.
+    ComparePictures {
+        left: String,
+        right: String,
+    },
     /// Comments, fonts, layers and other facts about an open document.
     Details {
         session: String,
@@ -359,6 +364,11 @@ pub enum Command {
     },
     RevealOutput {
         handle: String,
+    },
+    /// Puts a result on the clipboard, saved or not: as a picture, or as the file itself.
+    CopyOutput {
+        handle: String,
+        file: bool,
     },
     /// Opens the author's website in the default browser. There is deliberately no address to pass.
     OpenWebsite,

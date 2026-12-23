@@ -321,16 +321,12 @@ impl ImageDoc {
                     ff_imaging::overlay::picture(&mut p, &top, &s)?;
                     continue;
                 }
-                Operation::RemoveBackground {
-                    background,
-                    strokes,
-                    edge,
-                } => {
-                    if self.guess.is_none() && !moved {
+                Operation::RemoveBackground { wall, .. } => {
+                    if self.guess.is_none() && !moved && wall.is_none() {
                         self.guess = Some(crate::cutout::guess(p.image())?);
                     }
                     let known = self.guess.as_ref().filter(|_| !moved);
-                    crate::cutout::remove(&mut p, background.as_deref(), strokes, edge, known)?;
+                    crate::cutout::remove(&mut p, &s, known)?;
                     continue;
                 }
                 Operation::Crop { x, y, width, height } => {
@@ -757,6 +753,22 @@ impl Viewer {
                     plain(&right)?,
                     &options,
                 )?))
+            }
+            Ask::ComparePictures { left, right } => {
+                let open = |i: &Input| decode::decode(&pipeline::read(i)?, None);
+                just(Answer::PictureDifference(ff_imaging::compare::pictures(
+                    open(&left)?,
+                    open(&right)?,
+                )?))
+            }
+            Ask::Copied { input } => {
+                let mut p = decode::decode(&pipeline::read(&input)?, None)?;
+                p.frames.truncate(1);
+                geometry::orient(&mut p)?;
+                ff_imaging::metadata::to_srgb(&mut p)?;
+                let i = DynamicImage::ImageRgba8(p.image().to_rgba8());
+                let size = (i.width(), i.height());
+                Ok(pixels(i, size, vec![]))
             }
             Ask::SplitPlan { input, rule } => {
                 let mut d = pipeline::open_pdf(&input)?;

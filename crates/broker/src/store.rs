@@ -1554,6 +1554,17 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
+            Command::ComparePictures { left, right } => {
+                let r = self.briefly(left, |left| {
+                    self.briefly(right, |right| {
+                        self.thumbs.ask(None, Ask::ComparePictures { left, right })
+                    })
+                })?;
+                match r.0 {
+                    Answer::PictureDifference(d) => to_json(d),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
             Command::Check { handle } => to_json(self.check(handle)?),
             Command::CancelCheck { handle } => {
                 let mut c = self.checking.lock().unwrap_or_else(|e| e.into_inner());
@@ -1759,6 +1770,39 @@ impl Broker {
                     .filter(|o| o.saved && o.path.is_file())
                     .ok_or_else(|| missing("file"))?;
                 self.shell.reveal(&o.path)?;
+                done()
+            }
+            Command::CopyOutput { handle, file } => {
+                let o = self
+                    .queue
+                    .output(&handle)
+                    .filter(|o| o.path.is_file())
+                    .ok_or_else(|| missing("result"))?;
+                if !file {
+                    let input = Input {
+                        path: o.path,
+                        name: o.name,
+                        password: Secret::default(),
+                    };
+                    let (Answer::Pixels { width, height, .. }, px) = self.thumbs.ask(None, Ask::Copied { input })?
+                    else {
+                        return Err(FfError::WorkerCrashed);
+                    };
+                    self.shell.copy_picture(width, height, px)?;
+                    return done();
+                }
+                let mut path = o.path;
+                if !o.saved {
+                    // A draft has a name of its own and goes with its job, so what is copied is a file apart.
+                    let dir = self.scratch.join(id());
+                    fs::create_dir(&dir)?;
+                    let own = dir.join(ff_export::sanitise(&o.name));
+                    if fs::hard_link(&path, &own).is_err() {
+                        fs::copy(&path, &own)?;
+                    }
+                    path = own;
+                }
+                self.shell.copy_file(&path)?;
                 done()
             }
             Command::OpenWebsite => {

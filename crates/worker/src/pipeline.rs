@@ -390,12 +390,8 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 ff_imaging::overlay::picture(&mut p, &top, op)?;
                 Ok(Value::Image(p, b))
             }
-            Operation::RemoveBackground {
-                background,
-                strokes,
-                edge,
-            } => {
-                crate::cutout::remove(&mut p, background.as_deref(), strokes, edge, None)?;
+            Operation::RemoveBackground { .. } => {
+                crate::cutout::remove(&mut p, op, None)?;
                 Ok(Value::Image(p, b))
             }
             Operation::TidyPage {

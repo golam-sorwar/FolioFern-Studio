@@ -59,6 +59,7 @@ fn limit(a: &Ask) -> u64 {
         | Ask::Goto { .. }
         | Ask::Save { .. }
         | Ask::Compare { .. }
+        | Ask::ComparePictures { .. }
         | Ask::Taken { .. }
         | Ask::Details { .. }
         | Ask::SplitPlan { .. }

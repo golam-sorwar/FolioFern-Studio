@@ -464,6 +464,8 @@ impl Needs {
                 background: self.background.clone(),
                 strokes: vec![],
                 edge: MaskEdge::default(),
+                backdrop: None,
+                wall: None,
             });
         }
         if let (Some([a, b]), None) = (self.ratio, self.width.zip(self.height)) {

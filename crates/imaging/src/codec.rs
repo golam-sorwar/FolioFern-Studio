@@ -8,6 +8,9 @@ fn rgba8(img: &DynamicImage) -> Cow<'_, image::RgbaImage> {
     img.as_rgba8().map_or_else(|| Cow::Owned(img.to_rgba8()), Cow::Borrowed)
 }
 
+/// From this quality on, a JPG keeps the colour of every pixel.
+pub const FULL_CHROMA: u8 = 95;
+
 pub struct Settings {
     pub quality: u8,
     pub lossless: bool,
@@ -211,7 +214,7 @@ fn jpeg(img: &RgbImage, s: &Settings) -> Result<Vec<u8>> {
             // MozJPEG defaults to progressive even when no mode was set.
             c.set_optimize_scans(false);
         }
-        if s.full_chroma || s.quality >= 95 {
+        if s.full_chroma || s.quality >= FULL_CHROMA {
             c.set_chroma_sampling_pixel_sizes((1, 1), (1, 1));
         } else {
             c.set_chroma_sampling_pixel_sizes((2, 2), (2, 2));

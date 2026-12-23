@@ -1,6 +1,7 @@
 //! Pixel processing: decoding, geometry, colour, encoding and the size solver.
 pub mod adjust;
 mod avif;
+pub mod backdrop;
 mod bmff;
 pub mod codec;
 pub mod compare;

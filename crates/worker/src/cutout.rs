@@ -1,6 +1,6 @@
 //! Subject separation with a small local network (U²-Net, portable variant).
-use ff_core::{FfError, MaskEdge, MaskStroke, Result};
-use ff_imaging::Picture;
+use ff_core::{FfError, Operation, Result};
+use ff_imaging::{backdrop, geometry, mask, Picture};
 use image::{imageops::FilterType, DynamicImage, GrayImage};
 use tract_onnx::prelude::*;
 
@@ -45,28 +45,57 @@ pub fn guess(img: &DynamicImage) -> Result<GrayImage> {
 }
 
 /// `known` is a guess made before for the same picture, which takes most of the time.
-pub fn remove(
-    p: &mut Picture,
-    background: Option<&str>,
-    strokes: &[MaskStroke],
-    edge: &MaskEdge,
-    known: Option<&GrayImage>,
-) -> Result<()> {
-    if p.frames.len() != 1 {
-        return Err(FfError::invalid("choose a picture without animation"));
-    }
-    ff_imaging::geometry::orient(p)?;
-    let fill = background.map(ff_imaging::geometry::colour).transpose()?;
-    let made;
-    let g = match known {
-        Some(g) => g,
-        None => {
-            made = guess(p.image())?;
-            &made
-        }
+pub fn remove(p: &mut Picture, op: &Operation, known: Option<&GrayImage>) -> Result<()> {
+    let Operation::RemoveBackground {
+        background,
+        strokes,
+        edge,
+        backdrop,
+        wall,
+    } = op
+    else {
+        return Err(FfError::invalid("this step separates no subject"));
     };
-    let m = ff_imaging::mask::settle(p.image(), g, edge, strokes)?;
-    ff_imaging::mask::cut(p, &m, fill)?;
+    if p.frames.len() != 1 && wall.is_none() {
+        return Err(FfError::invalid(
+            "choose a picture without animation, or one with a wall of one colour behind the subject",
+        ));
+    }
+    geometry::orient(p)?;
+    let fill = background.as_deref().map(geometry::colour).transpose()?;
+    // One colour for all frames, or the edge would flicker.
+    let screen = wall
+        .as_ref()
+        .map(|w| {
+            let c = match &w.colour {
+                Some(c) => geometry::colour(c).map(|[r, g, b, _]| [r, g, b])?,
+                None => backdrop::wall(p.image())?,
+            };
+            Ok::<_, FfError>((c, w))
+        })
+        .transpose()?;
+    p.map(|img| {
+        let made;
+        let m = match (screen, known) {
+            (Some((c, w)), _) => {
+                let mut m = backdrop::key(img, c, w)?;
+                mask::adjust(&mut m, edge, strokes)?;
+                m
+            }
+            (_, Some(g)) => mask::settle(img, g, edge, strokes)?,
+            _ => {
+                made = guess(img)?;
+                mask::settle(img, &made, edge, strokes)?
+            }
+        };
+        let behind = backdrop.as_ref().map(|b| backdrop::draw(img, &m, b)).transpose()?;
+        let light = screen.map(|(c, w)| (c, w.spill));
+        if edge.clean || light.is_some() {
+            mask::lay(&backdrop::purify(img, &m, light)?, &m, fill, behind.as_ref())
+        } else {
+            mask::lay(img, &m, fill, behind.as_ref())
+        }
+    })?;
     p.warn("check-edges", "look closely at hair, glass and fine edges");
     Ok(())
 }

@@ -341,6 +341,7 @@ impl<'a> Container<'a> {
         })
     }
     /// Whether the file also holds pictures that follow each other.
+    #[cfg(any(feature = "heif", target_os = "macos", windows))]
     pub fn moves(&self) -> bool {
         let mut top = Bytes(self.file);
         while let Ok(Some((k, _))) = top.next() {

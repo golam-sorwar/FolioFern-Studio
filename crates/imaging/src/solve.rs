@@ -170,7 +170,7 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             return finish(pic, bytes, f, None, *max_bytes, false);
         }
     }
-    let run = |p: &Picture, quality: u8| -> Result<Vec<u8>> {
+    let make = |p: &Picture, quality: u8, full_chroma: bool| -> Result<Vec<u8>> {
         if cancelled() {
             return Err(FfError::Cancelled);
         }
@@ -178,11 +178,12 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             quality,
             lossless: set.lossless,
             progressive: set.progressive,
-            full_chroma: set.full_chroma,
+            full_chroma,
             background: set.background,
         };
         metadata::embed(codec::encode(p, f, &s)?, f, &m, false)
     };
+    let run = |p: &Picture, quality: u8| make(p, quality, set.full_chroma);
 
     let Some(max) = *max_bytes else {
         let bytes = run(&pic, set.quality)?;
@@ -204,7 +205,7 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
         );
     };
     let lossy = f.has_quality() && !*lossless;
-    let top = if lossy { quality.unwrap_or(95).max(floor) } else { 100 };
+    let top = if lossy { quality.unwrap_or(100).max(floor) } else { 100 };
     let (full_w, full_h) = pic.size();
     let mut scaled = None;
     let mut smallest = (u64::MAX, full_w, full_h, 100);
@@ -220,8 +221,27 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
         if least < smallest.0 {
             smallest = (least, cur.size().0, cur.size().1, at);
         }
-        if let Some((q, b)) = best {
+        if let Some((mut q, mut b)) = best {
             let mut cur = scaled.unwrap_or(pic);
+            // Lower quality with every colour can look closer to the picture than higher quality with half of them,
+            // for example with coloured writing. Both are measured where that takes little time.
+            let (w, h) = cur.size();
+            if f == ImageFormat::Jpeg
+                && lossy
+                && !set.full_chroma
+                && q < codec::FULL_CHROMA
+                && w as u64 * h as u64 <= 4_000_000
+                && !cur.has_alpha()
+            {
+                let full = |p: &Picture, quality: u8| make(p, quality, true);
+                if let (Some((q2, b2)), _) = search(&cur, floor, q, max, &full)? {
+                    let loss =
+                        |b: &[u8]| Ok::<_, FfError>(compare::pictures(cur.clone(), decode::decode(b, None)?)?.mean);
+                    if loss(&b2)? < loss(&b)? * 0.9 {
+                        (q, b) = (q2, b2);
+                    }
+                }
+            }
             if *lossless {
                 verify_exact(&cur, &b)?;
             }
