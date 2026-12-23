@@ -174,6 +174,11 @@ pub enum Command {
     Check {
         handle: String,
     },
+    /// What a request would do to a video or sound file, small pictures of it, or how loud it is where.
+    LookAtMedia {
+        handle: String,
+        ask: MediaAsk,
+    },
     /// What a file or a result holds besides what its pages show.
     Hidden {
         handle: String,

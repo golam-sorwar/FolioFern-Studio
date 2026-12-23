@@ -23,5 +23,5 @@ pub use ops::*;
 /// Formats worth probing with the optional local media engines.
 pub const MEDIA_EXTENSIONS: &[&str] = &[
     "mp4", "mov", "mkv", "avi", "webm", "m4v", "mpeg", "mpg", "ts", "flv", "mp3", "wav", "flac", "aac", "m4a", "ogg",
-    "opus", "m2ts", "mka", "ogv", "wma", "wmv",
+    "opus", "m2ts", "mts", "mka", "ogv", "wma", "wmv", "aif", "aiff", "3gp", "oga", "ac3",
 ];

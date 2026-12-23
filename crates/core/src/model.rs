@@ -351,7 +351,7 @@ pub enum Inspection {
     },
     Media {
         #[ts(
-            type = "{duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number}"
+            type = "{duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number,variable:boolean,alpha:boolean,chapters:number,readable:boolean}"
         )]
         details: serde_json::Value,
     },
