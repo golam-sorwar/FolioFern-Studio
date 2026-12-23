@@ -17,6 +17,7 @@ use crate::{
         html,
         ink::{Ink, Op},
         lines::{Inline, Number, Piece},
+        tags::{self, Tags},
     },
     markup::Beside,
     text::{esc, rtl},
@@ -53,8 +54,8 @@ const ALERTS: [(&str, &str); 7] = [
 /// What only paper needs: where text may be divided, and stops for numbers of pages.
 pub(super) fn paper_style(d: &MdDesign, room: f64) -> String {
     let mut s = format!(
-        "pre{{-flows:#8c959f}} .l{{margin:0;-hook:#8c959f}} table{{-flows:#8c959f}} thead tr{{break-inside:avoid}}
-figure{{break-inside:avoid}} .caption,.part,.kept{{break-after:avoid}}
+        "pre{{-flows:#8c959f}} .l,.alert .l{{margin:0;-hook:#8c959f}} table{{-flows:#8c959f}} thead tr{{break-inside:avoid}}
+figure{{break-inside:avoid}} .caption,.part,.kept,.alert .name{{break-after:avoid}}
 .numbered{{-tabs:{mid:.2}pt|center,{room:.2}pt|right;margin-bottom:.8em}}
 .toc p{{margin-bottom:.2em;-tabs:{room:.2}pt|right|.}}\n",
         mid = room / 2.0,
@@ -101,6 +102,8 @@ pub(super) struct Writer<'a> {
     pub out: String,
     cleaner: Cleaner,
     pub drawings: Vec<Drawing>,
+    /// Drawings in a web page so far, which gives each its own names.
+    pub figures: usize,
     /// Text of the notes, in the order they are used.
     pub notes: Vec<String>,
     /// Blocks that define notes, by their label.
@@ -111,6 +114,10 @@ pub(super) struct Writer<'a> {
     anchors: HashSet<String>,
     said: BTreeMap<&'static str, Vec<String>>,
     in_note: bool,
+    /// Notes that only another note mentions. They follow it.
+    inner: Vec<(usize, u32)>,
+    /// Notes whose text was written or will be.
+    noted: HashSet<u32>,
     sources: cite::Library,
     /// The list of sources was printed where the document wants it.
     listed: bool,
@@ -158,12 +165,15 @@ impl<'a> Job<'a> {
             out: String::new(),
             cleaner: Cleaner::default(),
             drawings: vec![],
+            figures: 0,
             notes: vec![],
             defined: HashMap::new(),
             targets: HashMap::new(),
             anchors: self.doc.headings().into_iter().map(|h| h.2.to_owned()).collect(),
             said: BTreeMap::new(),
             in_note: false,
+            inner: vec![],
+            noted: HashSet::new(),
             sources: cite::Library::read(&beside.files),
             listed: false,
             beside,
@@ -177,6 +187,31 @@ impl<'a> Job<'a> {
 
 /// Lays a document out. Files a person chose come from `beside`; nothing else is opened.
 pub fn to_pdf(
+    doc: &Document,
+    paper: Paper,
+    options: &MarkdownOptions,
+    beside: &mut Beside,
+    registry: &Registry,
+) -> Result<(Vec<u8>, Vec<Warning>)> {
+    if let Some(part) = options.part {
+        let own = MarkdownOptions {
+            contents: false,
+            design: ff_core::MdDesign {
+                cover: false,
+                margins: None,
+                header: String::new(),
+                footer: String::new(),
+                new_page: 0,
+                notes_last: true,
+                ..options.design.clone()
+            },
+            ..options.clone()
+        };
+        return laid_out(&doc.part(part)?, paper, &own, beside, registry);
+    }
+    laid_out(doc, paper, options, beside, registry)
+}
+fn laid_out(
     doc: &Document,
     paper: Paper,
     options: &MarkdownOptions,
@@ -206,6 +241,8 @@ pub fn to_pdf(
     if sheets.iter().all(|s| s.2) {
         return Err(FfError::invalid("the document is empty"));
     }
+    // From here on the document itself says what each part is.
+    ink.tags = Some(Tags::default());
     let mut story = Story {
         collapse: true,
         ..Default::default()
@@ -219,30 +256,50 @@ pub fn to_pdf(
             s.valign = 0.35;
         } else {
             let strip = |t: &str, ink: &mut Ink| pages::strip(t, &facts, &css, options, &paper.section(lies), ink);
+            // Running lines are not part of the text.
+            let tags = ink.tags.take();
             s.headers[0] = strip(&options.design.header, &mut ink)?;
             s.footers[0] = strip(&options.design.footer, &mut ink)?;
+            ink.tags = tags;
             s.first = options.design.plain_first && !cover && story.sections.is_empty();
         }
         story.sections.push(s);
     }
     let small = css_for(None) + &format!("body{{font-size:{:.2}pt}} p{{margin-bottom:.3em}}", size * 0.82);
-    for n in &notes {
+    for (i, n) in notes.iter().enumerate() {
+        if let Some(t) = &mut ink.tags {
+            t.now = t.notes.get(&i).copied().unwrap_or(tags::NONE);
+        }
         let n = format!("<body>{n}</body>");
         story
             .notes
             .push(html::section(&n, &small, paper.section(None), &mut ink)?.blocks);
     }
     draw(&mut story, all);
-    let pages = Press::story(&mut ink, &story)?;
-    let spills = pages::spills(&pages, paper.margin);
+    if options.design.notes_last {
+        // The line between the text and its notes is there for the eye alone.
+        let tags = ink.tags.take();
+        let line = html::section("<body><hr></body>", &small, paper.section(None), &mut ink)?;
+        ink.tags = tags;
+        let notes: Vec<Vec<Laid>> = std::mem::take(&mut story.notes);
+        if let Some(s) = story.sections.last_mut().filter(|_| !notes.is_empty()) {
+            s.blocks.extend(line.blocks);
+            s.blocks.extend(notes.into_iter().flatten());
+        }
+    }
+    let mut pages = Press::story(&mut ink, &story)?;
+    let spills = pages::spills(&pages, paper.margin, ink.tags.as_ref());
+    if options.part.is_some() {
+        pages::crop(&mut pages, paper.margin);
+    }
     let (mut d, mut told) = ink.finish(pages)?;
     describe(&facts, &mut d)?;
     told.extend(warnings);
     if !spills.is_empty() {
-        let list = spills
-            .iter()
-            .take(MESSAGES)
-            .map(|(p, what)| format!("page {p}: {what}"));
+        let list = spills.iter().take(MESSAGES).map(|(p, what, line)| match line {
+            Some(l) => format!("page {p}: {what} (line {l})"),
+            None => format!("page {p}: {what}"),
+        });
         let more = spills.len().saturating_sub(MESSAGES);
         let more = if more > 0 {
             format!("; {more} more")
@@ -260,6 +317,10 @@ fn describe(f: &Facts, d: &mut ff_pdf::Doc) -> Result<()> {
         if !v.trim().is_empty() {
             d.info_mut()?.set(k, lopdf::text_string(v));
         }
+    }
+    if !f.title.trim().is_empty() {
+        let show = lopdf::Dictionary::from_iter([("DisplayDocTitle", true.into())]);
+        d.catalog_mut()?.set("ViewerPreferences", show);
     }
     if !f.language.is_empty() {
         let language = lopdf::Object::string_literal(f.language.as_str());
@@ -421,6 +482,24 @@ impl Writer<'_> {
         self.out += &self.cleaner.close(floor);
     }
     fn block(&mut self, i: usize, floor: usize) {
+        let from = self.out.len();
+        self.block_in(i, floor);
+        if self.target != Target::Pages {
+            return;
+        }
+        // Its first tag says where it stands in the source.
+        let new = self.out.get(from..).unwrap_or_default().as_bytes();
+        let opens = |w: &[u8]| w[0] == b'<' && w[1].is_ascii_alphabetic();
+        if let Some(at) = new.windows(2).position(opens) {
+            let end = new[at + 1..]
+                .iter()
+                .position(|b| !b.is_ascii_alphanumeric() && *b != b'-');
+            let line = self.lines.position(self.doc.tree().blocks[i].range.start as usize).0;
+            self.out
+                .insert_str(from + at + 1 + end.unwrap_or(0), &format!(" x-at={line}"));
+        }
+    }
+    fn block_in(&mut self, i: usize, floor: usize) {
         let doc = self.doc;
         let b = &doc.tree().blocks[i];
         if b.kind != Block::Html {
@@ -630,7 +709,11 @@ impl Writer<'_> {
                 self.out += "</figure>";
             }
             Block::Caption { number } => {
-                let _ = write!(self.out, "<p class=\"caption\"{id}{}>", dir(&parse::words(&b.inlines)));
+                let _ = write!(
+                    self.out,
+                    "<p class=\"caption\" x-role=\"Caption\"{id}{}>",
+                    dir(&parse::words(&b.inlines))
+                );
                 if let Some(n) = number {
                     let _ = write!(self.out, "Table {n}: ");
                 }
@@ -666,7 +749,7 @@ impl Writer<'_> {
             .filter(|h| h.1 >= least && h.1 < least + depth)
             .take(5000)
             .collect();
-        self.out += "<div class=\"toc\">";
+        self.out += "<div class=\"toc\" x-role=\"TOC\">";
         for (_, level, anchor, words) in list {
             let a = esc(anchor);
             let number = match self.target {
@@ -675,7 +758,7 @@ impl Writer<'_> {
             };
             let _ = write!(
                 self.out,
-                "<p{} style=\"padding-left:{}pt\"><a href=\"#{a}\">{}</a>{number}</p>",
+                "<p{} style=\"padding-left:{}pt\" x-role=\"TOCI\"><a href=\"#{a}\">{}</a>{number}</p>",
                 if rtl(words) { " dir=\"rtl\"" } else { "" },
                 (level - least) as usize * 14,
                 esc(words)
@@ -708,7 +791,7 @@ impl Writer<'_> {
                 }
             }
             if numbered {
-                let _ = write!(self.out, "<span class=\"no\">{:>wide$}  </span>", i + 1);
+                let _ = write!(self.out, "<span class=\"no\" x-role=\"\">{:>wide$}  </span>", i + 1);
             }
             for (hue, words) in l {
                 let theme = self.options.design.code;
@@ -820,6 +903,7 @@ impl Writer<'_> {
                     Drawing {
                         w: d.h,
                         h: d.w,
+                        alt: d.alt,
                         ops: vec![Op::Group {
                             m: Matrix([0.0, -1.0, 1.0, 0.0, 0.0, d.w]),
                             clip: None,
@@ -853,8 +937,8 @@ impl Writer<'_> {
                 }];
                 (d.w, d.h) = (d.w * k, d.h * k);
             }
-            let d = self.place(d);
-            let _ = write!(self.out, "<p class=\"drawing\">{d}</p>");
+            let d = self.place(d, "Figure");
+            let _ = write!(self.out, "<p class=\"drawing\" x-role=\"-\">{d}</p>");
             if !words.is_empty() {
                 let _ = write!(self.out, "<figcaption>{}</figcaption>", esc(&words));
             }
@@ -924,7 +1008,7 @@ impl Writer<'_> {
         ) {
             Ok(mut d) => {
                 d.alt = tex.trim().to_owned();
-                Some(self.place(d))
+                Some(self.place(d, "Formula"))
             }
             Err(t) => {
                 let source = &self.doc.text()[at.at()];
@@ -946,7 +1030,7 @@ impl Writer<'_> {
         }
     }
     /// Keeps a drawing for later and writes where it goes. Too large ones are made smaller.
-    fn place(&mut self, mut d: Drawing) -> String {
+    fn place(&mut self, mut d: Drawing, role: &str) -> String {
         if self.target == Target::Web {
             return self.web_drawing(d);
         }
@@ -967,9 +1051,14 @@ impl Writer<'_> {
         } else {
             d
         };
-        self.drawings.push(d);
         // The slot of a page number holds its place in the line; no name in a document has a space.
-        format!("<x-ref to=\"draw {}\" was=\"\">", self.drawings.len() - 1)
+        let n = self.drawings.len();
+        let slot = format!(
+            "<x-ref to=\"draw {n}\" was=\"\" x-role=\"{role}\" alt=\"{}\">",
+            esc(&d.alt)
+        );
+        self.drawings.push(d);
+        slot
     }
     fn picture(&mut self, list: &[MdInline], i: usize, sizes: &str) {
         let Kind::Image { asset, .. } = list[i].kind else {
@@ -1054,7 +1143,7 @@ impl Writer<'_> {
                     let beside = &mut *self.beside;
                     self.out += &self.cleaner.put(&n.text, 0, &mut |a| beside.picture(a));
                 }
-                Kind::Note { label, number, again } => self.note(label, *number, *again),
+                Kind::Note { label, number, .. } => self.note(label, *number),
                 Kind::Citation { items, narrative } => match self.sources.citation(items, *narrative) {
                     Some(c) => self.out += &c,
                     None => self.out += &esc(&n.text),
@@ -1090,25 +1179,37 @@ impl Writer<'_> {
             format!("#{a}")
         })
     }
-    fn note(&mut self, label: &str, number: u32, again: u32) {
+    fn note(&mut self, label: &str, number: u32) {
         let Some(at) = self.defined.get(&label.to_lowercase()).copied() else {
             return;
         };
-        let web = self.target == Target::Web;
-        if web {
-            let own = if again > 0 || self.in_note {
-                String::new()
-            } else {
+        let first = self.noted.insert(number);
+        if self.target == Target::Web {
+            let own = if first {
                 format!(" id=\"note-back-{number}\"")
+            } else {
+                String::new()
             };
             let _ = write!(self.out, "<sup><a{own} href=\"#note-{number}\">{number}</a></sup>");
+        } else if !first || self.in_note {
+            let _ = write!(self.out, "<sup>{number}</sup>");
         }
-        if again > 0 || self.in_note {
-            if !web {
-                let _ = write!(self.out, "<sup>{number}</sup>");
-            }
+        if !first {
             return;
         }
+        if self.in_note {
+            self.inner.push((at, number));
+            return;
+        }
+        self.note_text(at, number, true);
+        while !self.inner.is_empty() {
+            let (at, number) = self.inner.remove(0);
+            self.note_text(at, number, false);
+        }
+    }
+    /// Writes the text of a note. A note that only another one mentions has no number here.
+    fn note_text(&mut self, at: usize, number: u32, here: bool) {
+        let web = self.target == Target::Web;
         let out = std::mem::take(&mut self.out);
         let celled = std::mem::take(&mut self.in_cell);
         self.in_note = true;
@@ -1133,7 +1234,12 @@ impl Writer<'_> {
             Some(i) => body.insert_str(i, &mark),
             None => body.insert_str(0, &mark),
         }
-        let _ = write!(self.out, "<x-note n={} label=\"{number}\">", self.notes.len());
+        let label = if here { number.to_string() } else { String::new() };
+        if !here && self.target == Target::Word {
+            // There the number can't be left out.
+            self.out += "<sup>, </sup>";
+        }
+        let _ = write!(self.out, "<x-note n={} label=\"{label}\">", self.notes.len());
         self.notes.push(body);
     }
 }
@@ -1182,6 +1288,11 @@ fn tiles(d: Drawing, w: f64, h: f64) -> Vec<(Drawing, String)> {
                 w: tw,
                 h: th,
                 ops: vec![group(Matrix::ID, Some(clip), vec![inner])],
+                alt: if words.is_empty() {
+                    d.alt.clone()
+                } else {
+                    format!("{} ({words})", d.alt)
+                },
                 ..Default::default()
             };
             out.push((tile, words));
@@ -1236,13 +1347,22 @@ fn fill(blocks: &mut [Laid], all: &[Rc<Inline>], depth: usize) {
         match b {
             Laid::Para(p) => {
                 let slot = |x: &Piece| match x {
-                    Piece::Number(Number::PageOf(n, _), _) => n.strip_prefix("#draw ")?.parse::<usize>().ok(),
+                    Piece::Number(Number::PageOf(n, _), l) => {
+                        Some((n.strip_prefix("#draw ")?.parse::<usize>().ok()?, l.tag))
+                    }
                     _ => None,
                 };
                 if p.pieces.iter().any(|x| slot(x).is_some()) {
                     for x in &mut Rc::make_mut(p).pieces {
-                        if let Some(d) = slot(x).and_then(|i| all.get(i)) {
-                            *x = Piece::Object(d.clone());
+                        let Some((i, tag)) = slot(x) else { continue };
+                        if let Some(d) = all.get(i) {
+                            let mut d = d.clone();
+                            if tag != tags::NONE {
+                                let d = Rc::make_mut(&mut d);
+                                let ops = std::mem::take(&mut d.ops);
+                                d.ops = vec![Op::Tag { tag, ops }];
+                            }
+                            *x = Piece::Object(d);
                         }
                     }
                 }

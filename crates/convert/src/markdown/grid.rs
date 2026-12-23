@@ -289,13 +289,14 @@ impl Writer<'_> {
             rtl: c.rtl,
         };
         let every: Vec<(usize, f64)> = (0..n).map(|i| (i, 0.0)).collect();
-        write_table(&some, &every, 1.0, false, &mut page);
+        write_table(&some, &every, 1.0, false, "", &mut page);
         let paper = Section {
             w: 14_000.0,
             h: 14_000.0,
             margin: [0.0; 4],
             ..Default::default()
         };
+        // Measuring is no reading, and the structure starts after it.
         let mut s = html::section(&page, &self.css, paper, self.ink)?;
         self.fill(&mut s.blocks);
         let table = s.blocks.iter().find_map(|b| match b {
@@ -358,7 +359,7 @@ impl Writer<'_> {
             let c = self.cells(i, columns);
             let every: Vec<(usize, f64)> = (0..columns.len()).map(|i| (i, 0.0)).collect();
             self.out += "<div class=\"wide\">";
-            write_table(&c, &every, 1.0, false, &mut self.out);
+            write_table(&c, &every, 1.0, false, "", &mut self.out);
             self.out += "</div>";
             return;
         }
@@ -372,7 +373,7 @@ impl Writer<'_> {
             let at = self.doc.tree().blocks[i].range;
             self.say("docx-table-narrow", at, &format!("{count} columns"));
             let every: Vec<(usize, f64)> = (0..count).map(|i| (i, 0.0)).collect();
-            write_table(&c, &every, f.scale, false, &mut self.out);
+            write_table(&c, &every, f.scale, false, "", &mut self.out);
             return;
         }
         let size = self.options.size as f64 * f.scale;
@@ -391,11 +392,19 @@ impl Writer<'_> {
             self.say("md-tables-fitted", at, &told.join(", "));
         }
         for p in &f.parts {
+            let mut own = String::new();
             if f.parts.len() > 1 {
-                let _ = write!(self.out, "<p class=\"part\">Columns {} of {count}</p>", listed(p));
+                let _ = write!(
+                    self.out,
+                    "<p class=\"part\" x-role=\"\">Columns {} of {count}</p>",
+                    listed(p)
+                );
+                // The parts are read as the one table they are.
+                let columns: Vec<String> = p.iter().map(|c| c.0.to_string()).collect();
+                own = format!(" x-whole=\"{i}\" x-columns=\"{}\"", columns.join(","));
             }
             let breaks = self.target == Target::Pages;
-            write_table(&c, p, f.scale, breaks, &mut self.out);
+            write_table(&c, p, f.scale, breaks, &own, &mut self.out);
         }
     }
 }
@@ -434,10 +443,10 @@ fn listed(p: &[(usize, f64)]) -> String {
     };
     out.iter().map(one).collect::<Vec<_>>().join(", ")
 }
-fn write_table(c: &Cells, columns: &[(usize, f64)], scale: f64, breaks: bool, out: &mut String) {
+fn write_table(c: &Cells, columns: &[(usize, f64)], scale: f64, breaks: bool, own: &str, out: &mut String) {
     let dir = if c.rtl { " dir=\"rtl\"" } else { "" };
     let small = scale < 0.995;
-    let _ = write!(out, "<table{dir}");
+    let _ = write!(out, "<table{dir}{own}");
     if small {
         let _ = write!(out, " style=\"font-size:{:.3}em\"", scale);
     }

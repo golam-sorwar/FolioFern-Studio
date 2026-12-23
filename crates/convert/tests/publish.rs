@@ -255,6 +255,128 @@ fn a_long_table_repeats_its_heading_and_a_tall_row_goes_on() {
     assert!(m.pages.len() > 1);
     assert!((0..900).all(|i| all.contains(&format!("w{i}"))) && all.contains("last"));
 }
+/// Words that can be counted: `ab0000 ab0001 …`
+fn counted(mark: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{mark}{i:04}")).collect::<Vec<_>>().join(" ")
+}
+/// Every counted word is in the PDF exactly once and in order.
+#[track_caller]
+fn whole(name: &str, src: &str, marks: &[(&str, usize)]) -> Made {
+    let m = plain(name, src);
+    let all = m.pages.join(" ");
+    for (mark, n) in marks {
+        let digits = |t: &str| t.get(..4).and_then(|d| d.parse::<usize>().ok());
+        let found: Vec<usize> = all
+            .match_indices(mark)
+            .filter_map(|(i, _)| digits(&all[i + mark.len()..]))
+            .collect();
+        let lost = (0..*n).find(|i| found.get(*i) != Some(i));
+        assert!(
+            found.len() == *n && lost.is_none(),
+            "{name}: {} of {n} {mark}, wrong from {lost:?}",
+            found.len()
+        );
+    }
+    m
+}
+#[test]
+fn nothing_taller_than_a_page_loses_its_words() {
+    // At the top of a page, in the middle and near its end.
+    let long = counted("qa", 1400);
+    let lines = long
+        .split(' ')
+        .collect::<Vec<_>>()
+        .chunks(6)
+        .map(|c| c.join(" "))
+        .collect::<Vec<_>>();
+    let quoted = |t: &str, mark: &str| t.lines().map(|l| format!("{mark}{l}\n")).collect::<String>();
+    let code = format!("```\n{}\n```\n", lines.join("\n"));
+    let items = lines.iter().map(|l| format!("- {l}\n")).collect::<String>();
+    let paras = lines.join("\n\n");
+    let table = format!("| a | b |\n|---|---|\n| {long} | short |\n");
+    let kinds = [
+        ("cell", table.clone()),
+        ("line", format!("```\n{long}\n```\n")),
+        ("code", code.clone()),
+        ("quote", quoted(&paras, "> ")),
+        ("list", items.clone()),
+        ("callout", format!("> [!NOTE]\n{}", quoted(&paras, "> "))),
+        ("code-in-quote", quoted(&code, "> ")),
+        (
+            "code-in-callouts",
+            format!("> [!TIP]\n> > [!NOTE]\n{}", quoted(&code, "> > ")),
+        ),
+        ("list-in-quote", quoted(&items, "> > > ")),
+        ("table-in-quote", quoted(&table, "> ")),
+        ("code-in-list", format!("- first\n\n{}", quoted(&code, "  "))),
+    ];
+    for (name, k) in kinds {
+        for (place, lead) in [("top", 0), ("middle", 300), ("end", 560)] {
+            let src = format!("{}\n\n{k}\n\nafterwards\n", counted("zz", lead));
+            let m = whole(&format!("tall-{name}-{place}"), &src, &[("qa", 1400), ("zz", lead)]);
+            assert!(m.pages.last().unwrap().contains("afterwards"), "{name} {place}");
+            assert!(m.told.is_empty(), "{name} {place}: {:?}", m.told);
+        }
+    }
+}
+#[test]
+fn a_word_without_an_end_takes_no_longer_than_its_letters() {
+    let time = |n: usize| {
+        let t = std::time::Instant::now();
+        let m = plain("endless", &format!("```\n{}\n```\n", "word1,".repeat(n)));
+        assert_eq!(m.pages.join("").matches("w").count(), n);
+        t.elapsed().as_secs_f64()
+    };
+    time(100);
+    let (short, long) = (time(4_000), time(24_000));
+    // Six times the letters; the square of it would be 36 times the work.
+    assert!(long < short * 14.0 + 0.5, "{short:.2} s and {long:.2} s");
+}
+#[test]
+fn the_title_of_an_alert_stays_with_its_text() {
+    for lead in 20..40 {
+        let src = format!(
+            "{}> [!NOTE]\n> Body of the note.\n>\n> More of it.\n",
+            "One line.\n\n".repeat(lead)
+        );
+        let m = plain("alert", &src);
+        let on = m.pages.iter().find(|p| p.contains("Note")).unwrap();
+        assert!(on.contains("Body of the note."), "after {lead} lines");
+    }
+}
+
+fn page_of(src: &str) -> String {
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let page = web::to_html(&d, &MarkdownOptions::default(), &mut markup::Beside::default());
+    String::from_utf8(page.unwrap().0).unwrap()
+}
+#[test]
+fn lists_inside_countless_lists_keep_every_item() {
+    let list: String = (0..300).map(|i| format!("{}- qa{i:04}\n", "  ".repeat(i))).collect();
+    let m = whole("deep", &list, &[("qa", 300)]);
+    assert!(!m.says("md-too-deep").is_empty());
+    let quotes = format!("{} qa0000\n", ">".repeat(90));
+    whole("deep-quotes", &quotes, &[("qa", 1)]);
+    let page = page_of(&list);
+    let words = docx("deep", &list, &MarkdownOptions::default()).0;
+    for i in 0..300 {
+        let w = format!("qa{i:04}");
+        assert_eq!((page.matches(&w).count(), words.matches(&w).count()), (1, 1), "{w}");
+    }
+}
+#[test]
+fn equal_formulas_in_a_web_page_have_names_of_their_own() {
+    let src = "$x^2$ and $x^2$ and $x^2$\n";
+    let page = page_of(src);
+    let ids: Vec<&str> = page
+        .split(" id=\"")
+        .skip(1)
+        .filter_map(|p| p.split('"').next())
+        .collect();
+    let single: std::collections::HashSet<_> = ids.iter().collect();
+    assert!(ids.len() >= 6 && single.len() == ids.len(), "{ids:?}");
+}
+
 #[test]
 fn a_style_file_changes_the_look_and_what_it_must_not_do_is_named() {
     let css = b"h1{color:#ff0000}\nbody{position:fixed}\n@import url(http://a.example/x.css);\n".to_vec();
@@ -641,4 +763,169 @@ fn merged_cells_stay_and_absurd_ones_do_not() {
     let cell = "<td colspan=\"100000\" rowspan=\"100000\">c</td>";
     let made = html(&format!("<table><tr>{}</tr></table>\n", cell.repeat(900)));
     assert!(!made.contains("colspan") && made.matches("<td>c</td>").count() == 900);
+}
+/// Where a line of text stands: its page, and its height as a part of the page from the top.
+fn stands(pages: &[Vec<(f64, String)>], words: &str) -> Vec<(usize, f64)> {
+    let on = |(p, l): (usize, &Vec<(f64, String)>)| -> Vec<(usize, f64)> {
+        l.iter().filter(|l| l.1.contains(words)).map(|l| (p, l.0)).collect()
+    };
+    pages.iter().enumerate().flat_map(on).collect()
+}
+/// The lines of every page with their height from the top.
+fn lines_of(b: &[u8]) -> Vec<Vec<(f64, String)>> {
+    let d = Doc::open(b, None).unwrap();
+    let one = |p| {
+        let mut rows: Vec<(f64, String)> = vec![];
+        for s in ff_pdf::walk::walk(&d, p).unwrap().shows {
+            let y = 1.0 - s.matrix.apply(0.0, 0.0).1 / 841.89;
+            let t: String = s.glyphs.iter().map(|g| g.text.as_str()).collect();
+            match rows.last_mut().filter(|r| (r.0 - y).abs() < 0.002) {
+                Some(r) => r.1 += &t,
+                None => rows.push((y, t)),
+            }
+        }
+        // Raised numbers stand on heights of their own.
+        rows.retain(|r| !r.1.trim().bytes().all(|b| b.is_ascii_digit()));
+        rows
+    };
+    d.page_ids().into_iter().map(one).collect()
+}
+#[test]
+fn notes_stand_at_the_foot_of_the_page_that_mentions_them_wherever_that_is() {
+    let kinds = [
+        ("text", "MARK[^n]"),
+        ("cell", "| a | b |\n|---|---|\n| one | MARK[^n] |"),
+        ("heading of a table", "| a | MARK[^n] |\n|---|---|\n| one | two |"),
+        ("quote", "> first\n>\n> MARK[^n]"),
+        ("alert", "> [!NOTE]\n> MARK[^n]"),
+        ("list in a quote", "> - one\n> - MARK[^n]"),
+        ("cell in a quote", "> | a |\n> |---|\n> | MARK[^n] |"),
+    ];
+    for (kind, src) in kinds {
+        for before in [0, 12, 20, 24, 25, 26, 27, 28, 29, 30, 34] {
+            let src = format!(
+                "{}{src}\n\n{}[^n]: NOTE here.\n",
+                "before\n\n".repeat(before),
+                "after\n\n".repeat(40)
+            );
+            let pages = lines_of(&plain("notes", &src).bytes);
+            let (mark, note) = (stands(&pages, "MARK"), stands(&pages, "NOTE"));
+            assert_eq!((mark.len(), note.len()), (1, 1), "{kind} after {before}: {pages:?}");
+            assert_eq!(mark[0].0, note[0].0, "{kind} after {before}");
+            assert!(note[0].1 > 0.9, "{kind} after {before}: {note:?}");
+            let low = pages[note[0].0].iter().filter(|l| !l.1.contains("NOTE")).map(|l| l.0);
+            assert!(low.fold(0.0, f64::max) < note[0].1 - 0.01, "{kind} after {before}");
+        }
+    }
+}
+#[test]
+fn long_notes_go_on_over_pages_without_losing_words_or_covering_text() {
+    let long = |from: usize, n: usize| (from..from + n).map(|i| format!("n{i}")).collect::<Vec<_>>().join(" ");
+    for before in [0, 10, 28] {
+        for cell in [false, true] {
+            let text = if cell {
+                "| a |\n|---|\n| one[^a] two[^b] |"
+            } else {
+                "one[^a] two[^b]"
+            };
+            let src = format!(
+                "{}{text}\n\n{}[^a]: {}\n[^b]: {}\n",
+                "before\n\n".repeat(before),
+                "after\n\n".repeat(60),
+                long(0, 1500),
+                long(1500, 300)
+            );
+            let pages = lines_of(&plain("notes", &src).bytes);
+            let words = |l: &Vec<(f64, String)>| l.iter().map(|l| l.1.clone()).collect::<Vec<_>>().join(" ");
+            let all = pages.iter().map(words).collect::<Vec<_>>().join(" ");
+            let found: Vec<&str> = all
+                .split_whitespace()
+                .filter(|w| w.strip_prefix('n').is_some_and(|n| n.parse::<u32>().is_ok()))
+                .collect();
+            assert_eq!(found.join(" "), long(0, 1800), "after {before}, cell {cell}");
+            assert_eq!(all.matches("after").count(), 60);
+            for p in &pages {
+                // Text and notes never share a height.
+                let note = |l: &&(f64, String)| l.1.contains(" n") || l.1.starts_with('n');
+                let top = p.iter().filter(note).map(|l| l.0).fold(1.0, f64::min);
+                let low = p.iter().filter(|l| !note(l)).map(|l| l.0).fold(0.0, f64::max);
+                assert!(low < top, "after {before}, cell {cell}: {low} {top}");
+                // The heading of a table never waits alone for its first row.
+                assert!(!cell || words(p).contains("one") || !p.iter().any(|l| l.1.trim() == "a"));
+            }
+        }
+    }
+}
+#[test]
+fn notes_can_follow_the_text_and_none_is_lost_inside_another() {
+    let src = format!(
+        "One[^a].\n\n{}\n[^a]: First, see[^b].\n[^b]: Second NOTE.\n",
+        "words\n\n".repeat(50)
+    );
+    let mut o = MarkdownOptions::default();
+    let foot = lines_of(&make("notes", &src, &o, vec![]).bytes);
+    assert_eq!((stands(&foot, "First")[0].0, stands(&foot, "Second NOTE")[0].0), (0, 0));
+    o.design.notes_last = true;
+    let last = lines_of(&make("notes", &src, &o, vec![]).bytes);
+    let at = stands(&last, "First");
+    assert_eq!(at.len(), 1);
+    assert_eq!(at[0].0, last.len() - 1);
+    assert!(stands(&last, "words").iter().all(|w| *w < at[0]) && at[0] < stands(&last, "Second NOTE")[0]);
+    // The project's own reader of Office files puts the notes where the file wants them.
+    let (xml, all, _, _) = docx("notes", &src, &o);
+    assert!(xml.contains("endnoteReference") && !xml.contains("footnoteReference"));
+    assert!(all.contains("First, see") && all.contains("Second NOTE"), "{all}");
+}
+#[test]
+fn a_note_in_a_table_of_a_word_document_reaches_the_pdf() {
+    let src = "| a |\n|---|\n| one[^n] |\n\n[^n]: NOTE here.\n";
+    let (_, all, _, _) = docx("cell-note", src, &MarkdownOptions::default());
+    assert!(all.contains("NOTE here."), "{all}");
+}
+#[test]
+fn a_place_over_the_margin_is_named_with_its_page_and_its_line() {
+    let src = format!(
+        "# One\n\n{}<div style=\"margin-left:-60px\">\n\nsticks out\n\n</div>\n\nfine\n\n<table style=\"width:700px\"><tr><td>wide</td></tr></table>\n",
+        "words\n\n".repeat(60)
+    );
+    let m = plain("over", &src);
+    let line = |w: &str| src.lines().position(|l| l.contains(w)).unwrap() + 1;
+    let want = format!("page {}: text (line {})", m.page("sticks out"), line("sticks out"));
+    assert!(m.says("md-overflow").contains(&want), "{want} in {:?}", m.told);
+}
+fn part(name: &str, src: &str, from: &str, to: &str) -> Made {
+    let a = src.find(from).unwrap();
+    let z = a + src[a..].find(to).unwrap() + to.len();
+    let units = |n: usize| src[..n].encode_utf16().count() as u32;
+    let o = MarkdownOptions {
+        part: Some([units(a), units(z)]),
+        contents: true,
+        ..MarkdownOptions::template(MdTemplate::Report)
+    };
+    make(name, src, &o, vec![])
+}
+#[test]
+fn a_selection_is_printed_alone_on_a_page_that_ends_with_it() {
+    let src = "---\ntitle: 𝄞 Top\n---\n\n# One\n\nBefore it. **Marked words** and a [link][l].[^n]\n\n- first\n    - inner\n    - second\n- last\n\n```rust\nfn a() {}\nfn b() {}\n```\n\nAfter.\n\n[l]: https://a.example/\n[^n]: Its note.\n";
+    let words = |m: &Made| m.pages.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let m = part("part-words", src, "words", "[l].[^n]");
+    assert_eq!(words(&m), "Marked words and a link. 1 1 Its note.");
+    // Whole lines, without the indentation that would make them code.
+    assert_eq!(words(&part("part-list", src, "nner", "sec")), "• inner • second");
+    // Code isn't cut.
+    assert_eq!(words(&part("part-code", src, "b()", "b()")), "fn a() {} fn b() {}");
+    let m = part("part-one", src, "Before", "it");
+    let (w, h) = m.sizes[0];
+    assert!(words(&m) == "Before it" && w < 200.0 && h < 150.0, "{:?}", m.sizes);
+    let o = MarkdownOptions {
+        part: Some([3, 3]),
+        ..Default::default()
+    };
+    assert!(markup::markdown_to_pdf(src.as_bytes(), A4, &o, &mut markup::Beside::default()).is_err());
+    // Places outside of the text are its end.
+    let o = MarkdownOptions {
+        part: Some([u32::MAX, 0]),
+        ..Default::default()
+    };
+    assert!(make("part-all", src, &o, vec![]).pages[0].contains("After."));
 }

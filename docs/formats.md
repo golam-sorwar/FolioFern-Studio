@@ -52,7 +52,7 @@
 | Links in the document and to web addresses | Yes | Yes | PDF only, with bookmarks for headings | Yes | Yes |
 | Tables | Yes, with commands | Yes | Fitted, turned or divided, headings repeated | Editable, headings repeated. Many columns are named | Yes |
 | Code | Colours | Colours | Colours, line numbers, signs where a line or block goes on | Colours, without those signs | Colours |
-| Notes | Yes | Yes | At the end | Real footnotes | At the end |
+| Notes | Yes | Yes | At the foot of their page, or after the text when chosen | Real footnotes, or endnotes when chosen | At the end |
 | Formulas | Source | Yes | Lines and letters | Picture | Vector picture |
 | Drawings | Source | Yes | Vectors | Vectors, with a picture for older programs | Vectors |
 | Pictures with title | Yes | Yes | Yes | Yes | Yes, inside the page or beside it |
@@ -61,7 +61,7 @@
 | Template, font, size, code colours | – | – | Yes | Yes | Yes |
 | Your style file (.css) | – | – | A safe part; the rest is named | No | A safe part; the rest is named |
 
-A web page holds no scripts and loads nothing. In a PDF, words can be searched and copied, but there are no tags for screen readers.
+A web page holds no scripts and loads nothing. A PDF says what each part is, for screen readers: headings, lists, tables with their headings, code, links, notes, and pictures with their descriptions, in the order of the document. A drawing brings a description of its own, and a formula its source.
 
 ## Video and sound
 

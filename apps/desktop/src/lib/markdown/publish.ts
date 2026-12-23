@@ -191,6 +191,14 @@ export const fields: Field[] = [
     advanced: true,
   },
   {
+    key: 'notesLast',
+    label: 'Notes after the text instead of at the foot of their page',
+    type: 'toggle',
+    value: false,
+    when: sheets,
+    advanced: true,
+  },
+  {
     key: 'code',
     label: 'Colours of code',
     type: 'select',
@@ -290,9 +298,11 @@ function design(v: Values): MdDesign {
   if (v.code !== usual.code) d.code = v.code as MdDesign['code'];
   if (v.wide !== plain.wide) d.wide = v.wide as MdDesign['wide'];
   if (Number(v.smallest) !== plain.smallest) d.smallest = Number(v.smallest);
+  if (v.notesLast) d.notesLast = true;
   return d;
 }
-export function plan(v: Values, files = 0): Plan {
+/** `part` is a selection, printed alone on a sheet that ends with it. */
+export function plan(v: Values, files = 0, part?: [number, number]): Plan {
   const [w, h] = own(v) ? [Number(v.width), Number(v.height)] : (papers[String(v.paper)] ?? papers.a4!),
     turned = !own(v) && v.landscape === 'landscape',
     to = String(v.to),
@@ -300,8 +310,9 @@ export function plan(v: Values, files = 0): Plan {
   const page = {
     width: turned ? h : w,
     height: turned ? w : h,
-    margin: Number(v.margin),
+    margin: part ? 12 : Number(v.margin),
     markdown: {
+      ...(part ? { part } : {}),
       extended: v.extended === true,
       contents: v.contents === true,
       lineNumbers: v.numbers === true,
@@ -362,6 +373,7 @@ export function kept(steps: Operation[]): Values | null {
     leading: d.leading || null,
     wide: d.wide ?? 'auto',
     smallest: d.smallest ?? 7,
+    notesLast: d.notesLast ?? false,
     extended: o.markdown.extended ?? true,
   };
 }

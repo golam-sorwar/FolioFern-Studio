@@ -34,7 +34,8 @@ summary{cursor:pointer;font-weight:bold} thead{display:table-header-group}
 impl Writer<'_> {
     /// A drawing inside of the page, as lines that need no font.
     pub(super) fn web_drawing(&mut self, d: Drawing) -> String {
-        match figure::svg(&d, self.ink) {
+        self.figures += 1;
+        match figure::svg_named(&d, self.ink, format!("g{}-", self.figures)) {
             Ok(s) => {
                 let s = s.trim_end();
                 if d.drop > 0.0 {

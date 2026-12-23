@@ -35,6 +35,7 @@ mod maps;
 mod maths;
 mod pages;
 pub mod parse;
+mod part;
 pub mod print;
 pub mod registry;
 mod safe;

@@ -7,6 +7,7 @@ import { search } from '@/lib/markdown/find';
 import * as links from '@/lib/markdown/links';
 import * as lists from '@/lib/markdown/lists';
 import { Moods, paint } from '@/lib/markdown/paint';
+import { spilled } from '@/lib/markdown/pages';
 import * as paste from '@/lib/markdown/paste';
 import { build, copied, places } from '@/lib/markdown/preview';
 import * as repair from '@/lib/markdown/repair';
@@ -657,6 +658,13 @@ describe('drawings', () => {
     expect(placeOf(block, { line: 1, column: 2, message: '' })).toBe(21);
     expect(placeOf(block, { line: 1, column: 99, message: '' })).toBe(27);
     expect(placeOf(block, { line: 7, column: 0, message: '' })).toBe(50);
+  });
+  it('finds the page and the line of what reaches over a margin', () => {
+    const detail = 'page 2: text (line 14); page 3: a drawing or line; 4 more';
+    expect(spilled([{ code: 'md-overflow', detail }])).toEqual([
+      { page: 2, what: 'Text', line: 14 },
+      { page: 3, what: 'A drawing or line', line: null },
+    ]);
   });
   it('lists every mistake that would be printed as its source', () => {
     const w = (code: string, detail: string) => ({ code, detail });

@@ -634,3 +634,35 @@ fn what_was_shown_is_saved_and_nothing_that_is_out_of_date() {
         .ask("stage", json!({"session":s,"steps":[{"op":"pdf-to-text"}]}))
         .is_err());
 }
+
+#[test]
+fn a_selection_becomes_a_picture_and_an_old_one_is_not_saved() {
+    let a = app();
+    let text = "# 𝄞 Title\r\n\r\nOne ![m](mark.png) here.\r\n\r\nTwo.\r\n";
+    fs::create_dir(a.path("doc")).unwrap();
+    image::RgbImage::from_pixel(30, 30, image::Rgb([200, 0, 0]))
+        .save(a.path("doc/mark.png"))
+        .unwrap();
+    let s = id(&a.open("doc/a.md", text.as_bytes()).unwrap());
+    a.pick(&a.path("doc"));
+    a.ask("allowFolder", json!({"session":s})).unwrap();
+    let units = |w: &str| text[..text.find(w).unwrap()].encode_utf16().count();
+    // The second paragraph alone. The address of the picture is another one in the file that is printed.
+    let part = json!([units("One"), units("here.") + 5]);
+    let steps = json!([
+        {"op":"markup-to-pdf","width":595.0,"height":842.0,"margin":12.0,"markdown":{"part":part}},
+        {"op":"render-pages","pages":"all","dpi":72.0,"format":"png"}
+    ]);
+    let (job, out) = a.stage(&s, steps);
+    assert_eq!(out.as_array().unwrap().len(), 1, "{out}");
+    let ask = json!({"session":s,"job":job,"grant":a.grant("part.png"),"conflict":"number"});
+    assert_eq!(a.ask("saveStage", ask).unwrap()["stale"], false);
+    let made = image::open(a.path("part.png")).unwrap().to_rgb8();
+    assert!(made.width() < 200 && made.height() < 80, "{:?}", made.dimensions());
+    assert!(
+        made.pixels().any(|p| p.0[0] > 180 && p.0[1] < 30),
+        "the picture is in it"
+    );
+    a.write(&s, [0, 0], "x", false);
+    assert_eq!(a.ask("isStaged", json!({"session":s,"job":job})).unwrap(), false);
+}

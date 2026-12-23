@@ -5,8 +5,10 @@ use super::{
     flow::{numbered, At, Block, Cell, Float, From, Row, Section, Story, Table, Wrap},
     ink::{dark, Caps, Fill, Ink, Look, Op, Rgb, Rule, Target},
     lines::{Align, Edge, Inline, Number, Para, Piece, Spacing, Stop, Tab},
+    tags,
 };
 use ff_core::{FfError, Result};
+use ff_pdf::doc::name;
 use std::{collections::HashMap, rc::Rc};
 
 /// What every browser does without being told.
@@ -431,6 +433,8 @@ enum Show {
 #[derive(Clone)]
 struct Style {
     look: Look,
+    /// The element of the reading structure that what is inside belongs to.
+    node: usize,
     align: Align,
     /// Blocks inside are placed like the text.
     place: Align,
@@ -487,6 +491,7 @@ impl Style {
                 size: REM,
                 ..Default::default()
             },
+            node: tags::NONE,
             align: Align::Start,
             place: Align::Start,
             indent: 0.0,
@@ -533,6 +538,7 @@ impl Style {
     fn inside(&self) -> Self {
         Self {
             look: self.look.clone(),
+            node: self.node,
             mark: self.mark.clone(),
             names: self.names.clone(),
             ground: self.ground,
@@ -587,6 +593,16 @@ struct Reader<'a> {
     space: bool,
     /// The marked size of paper of the page itself.
     tall: f64,
+    /// Tables whose columns stand in several tables below each other, by their number.
+    wholes: HashMap<usize, Whole>,
+}
+/// What the parts of a divided table share in the reading structure.
+#[derive(Default)]
+struct Whole {
+    node: usize,
+    rows: Vec<usize>,
+    /// Columns that were read.
+    columns: Vec<usize>,
 }
 
 /// `paper` is width, height and margin. Without it the page says what it wants, or gets A4.
@@ -727,7 +743,73 @@ impl<'a> Reader<'a> {
             new_page: false,
             line: vec![],
             space: true,
+            wholes: HashMap::new(),
         }
+    }
+    /// The element of the reading structure that a part of the page is, inside another.
+    fn element(&mut self, n: usize, up: usize, mark: &str) -> usize {
+        let d = self.dom;
+        let Some(t) = self.ink.tags.as_mut().filter(|_| up != tags::NONE) else {
+            return up;
+        };
+        if let Some(l) = d.number(n, "x-at") {
+            t.line = l;
+        }
+        let tag = d.tag(n);
+        let lang = d.attr(n, "lang");
+        let role = match d.attr(n, "x-role") {
+            // Only a line on the page.
+            Some("-") => return up,
+            Some(r) => tags::named(r),
+            None => match tags::role(tag) {
+                // A line of code.
+                Some("P") if t.role(up) == "Code" => "Span",
+                Some("Code") if t.role(up) == "Code" => return up,
+                Some("Link") if d.attr(n, "href").is_none() => return up,
+                // Rows and cells are found by their table.
+                Some("THead" | "TBody" | "TFoot" | "TR" | "TH" | "TD") => return up,
+                Some(r) => r,
+                None if tag == "li" => "LI",
+                None if tag == "dt" => {
+                    let i = t.open(up, "LI");
+                    return t.open(i, "Lbl");
+                }
+                None if tag == "dd" => {
+                    let i = t.last(up, "LI").unwrap_or_else(|| t.open(up, "LI"));
+                    return t.open(i, "LBody");
+                }
+                None if lang.is_some() && is_block(tag) => "Div",
+                None if lang.is_some() => "Span",
+                None => return up,
+            },
+        };
+        let up = if tag == "pre" { t.open(up, "P") } else { up };
+        let own = t.open(up, role);
+        if role == "L" {
+            let kind = match mark {
+                "none" => "None",
+                "disc" => "Disc",
+                "circle" => "Circle",
+                "square" => "Square",
+                "lower-alpha" | "lower-latin" => "LowerAlpha",
+                "upper-alpha" | "upper-latin" => "UpperAlpha",
+                "lower-roman" => "LowerRoman",
+                "upper-roman" => "UpperRoman",
+                _ => "Decimal",
+            };
+            t.more(own, "List", "ListNumbering", name(kind));
+        }
+        if let Some(l) = lang {
+            t.lang(own, l);
+        }
+        own
+    }
+    /// How words inside an element look, with their place in the reading structure.
+    fn look(&mut self, st: &Style, words: &str) -> Rc<Look> {
+        Rc::new(Look {
+            tag: self.ink.said(st.node, words),
+            ..st.look.clone()
+        })
     }
     /// The whole page, and the colour behind it.
     fn all(mut self, room: f64) -> Result<(Vec<Block>, Option<Rgb>)> {
@@ -742,6 +824,7 @@ impl<'a> Reader<'a> {
         let mut back = None;
         // The colour behind the page belongs to the page itself, whose margins are those of the paper.
         let mut base = Style::first();
+        base.node = self.ink.tags.as_ref().map_or(tags::NONE, |t| t.now);
         let mut from = 0;
         for tag in ["html", "body"] {
             if let Some(n) = dom.0[from].kids.iter().copied().find(|k| dom.tag(*k) == tag) {
@@ -1281,6 +1364,11 @@ impl<'a> Reader<'a> {
         }
         match tag {
             "br" => {
+                if up.node != tags::NONE {
+                    // Nobody sees it, but words of two lines are not one.
+                    let look = self.look(up, " ");
+                    self.line.push(Piece::Text(" ".into(), look));
+                }
                 self.line.push(Piece::Break(Rc::new(up.look.clone())));
                 self.space = true;
                 return Ok(());
@@ -1326,7 +1414,8 @@ impl<'a> Reader<'a> {
             }
             "x-s" => {
                 let n = d.number(n, "n").unwrap_or(1).min(1000);
-                self.line.push(Piece::Text(" ".repeat(n), Rc::new(up.look.clone())));
+                let look = self.look(up, " ");
+                self.line.push(Piece::Text(" ".repeat(n), look));
                 self.space = false;
                 return Ok(());
             }
@@ -1336,7 +1425,8 @@ impl<'a> Reader<'a> {
                     "x-pages" => Number::Pages,
                     _ => Number::Section,
                 };
-                self.line.push(Piece::Number(what, Rc::new(up.look.clone())));
+                let look = self.look(up, "");
+                self.line.push(Piece::Number(what, look));
                 self.space = false;
                 return Ok(());
             }
@@ -1345,7 +1435,17 @@ impl<'a> Reader<'a> {
                     format!("#{}", d.attr(n, "to").unwrap_or("")),
                     d.attr(n, "was").unwrap_or("").to_owned(),
                 );
-                self.line.push(Piece::Number(what, Rc::new(up.look.clone())));
+                // What it says of itself is for a drawing that takes its place.
+                let look = if d.attr(n, "x-role").is_some() {
+                    let tag = self.element(n, up.node, "");
+                    if let Some(t) = &mut self.ink.tags {
+                        t.alt(tag, d.attr(n, "alt").unwrap_or(""));
+                    }
+                    Rc::new(Look { tag, ..up.look.clone() })
+                } else {
+                    self.look(up, "")
+                };
+                self.line.push(Piece::Number(what, look));
                 self.space = false;
                 return Ok(());
             }
@@ -1355,6 +1455,19 @@ impl<'a> Reader<'a> {
                 look.rise += look.size * 0.33;
                 look.size *= 0.6;
                 let count = d.number(n, "n").unwrap_or(0);
+                let own = if label.is_empty() {
+                    up.node
+                } else {
+                    self.ink.element(up.node, "Reference")
+                };
+                if let Some(t) = &mut self.ink.tags {
+                    t.note(count, own);
+                }
+                look.tag = if label.is_empty() {
+                    tags::NONE
+                } else {
+                    self.ink.said(own, &label)
+                };
                 self.line.push(Piece::Note(count, label, Rc::new(look)));
                 self.space = false;
                 return Ok(());
@@ -1371,6 +1484,7 @@ impl<'a> Reader<'a> {
             _ => {}
         }
         if st.show == Show::Inline {
+            st.node = self.element(n, up.node, "");
             let block = |k: &usize| !d.0[*k].tag.is_empty() && is_block(d.tag(*k));
             if st.float.is_none() || !d.0[n].kids.iter().any(block) {
                 if let Some(b) = st.back.take() {
@@ -1391,16 +1505,20 @@ impl<'a> Reader<'a> {
             }
         }
         self.flush(around, at, out);
+        st.node = up.node;
         self.block(n, st, around, at, out)?;
         self.space = true;
         Ok(())
     }
     fn words(&mut self, t: &str, st: &Style) {
         let mut s = String::with_capacity(t.len());
-        let look = Rc::new(st.look.clone());
         if st.pre {
+            let look = self.look(st, t);
             for (i, l) in t.replace("\r\n", "\n").split('\n').enumerate() {
                 if i > 0 {
+                    if st.node != tags::NONE {
+                        self.line.push(Piece::Text(" ".into(), look.clone()));
+                    }
                     self.line.push(Piece::Break(look.clone()));
                 }
                 let mut col = 0;
@@ -1436,6 +1554,7 @@ impl<'a> Reader<'a> {
             self.space = false;
         }
         if !s.is_empty() {
+            let look = self.look(st, &s);
             self.line.push(Piece::Text(s, look));
         }
     }
@@ -1443,6 +1562,9 @@ impl<'a> Reader<'a> {
     fn flush(&mut self, st: &Style, at: Spot, out: &mut Vec<Block>) {
         let mut line = std::mem::take(&mut self.line);
         self.space = true;
+        if let Some(t) = &mut self.ink.tags {
+            t.end();
+        }
         // Room and a line break at the end are not shown.
         if !st.pre {
             while let Some(Piece::Text(t, _)) = line.last_mut() {
@@ -1559,10 +1681,16 @@ impl<'a> Reader<'a> {
             crop: [0.0; 4],
             alpha: 1.0,
         }];
+        let tag = self.ink.element(st.node, "Figure");
+        if let Some(t) = &mut self.ink.tags {
+            t.alt(tag, d.attr(n, "alt").unwrap_or(""));
+            ops = vec![Op::Tag { tag, ops }];
+        }
         if let Some(to) = &st.look.link {
             ops.push(Op::Link {
                 area: [0.0, 0.0, w, h],
                 to: (**to).clone(),
+                tag,
             });
         }
         if let Some(right) = st.float.filter(|_| w < room * 0.75) {
@@ -1591,9 +1719,14 @@ impl<'a> Reader<'a> {
         self.space = false;
     }
 
-    fn block(&mut self, n: usize, st: Style, up: &Style, at: Spot, out: &mut Vec<Block>) -> Result<()> {
+    fn block(&mut self, n: usize, mut st: Style, up: &Style, at: Spot, out: &mut Vec<Block>) -> Result<()> {
         let d = self.dom;
         let tag = d.tag(n);
+        let known = d.number(n, "x-whole").and_then(|w| self.wholes.get(&w));
+        st.node = match known {
+            Some(w) => w.node,
+            None => self.element(n, st.node, &st.mark),
+        };
         let space = |l: Len| l.of(at.room).unwrap_or(0.0);
         let [mt, mut mr, mb, mut ml] = st.margin.map(space);
         let [pt, pr, pb, pl] = st.pad.map(|p| space(p).max(0.0));
@@ -1657,8 +1790,14 @@ impl<'a> Reader<'a> {
             out.push(Block::Para(Rc::new(p)));
             return Ok(());
         }
+        let mut node = st.node;
         if st.show == Show::Item {
             self.sign = self.item(n, &st).map(|s| (s.0, s.1, false));
+            if let Some((sign, look, _)) = &mut self.sign {
+                let own = self.ink.element(st.node, "Lbl");
+                look.tag = self.ink.said(own, sign);
+            }
+            node = self.ink.element(node, "LBody");
         } else if let Some(m) = d.attr(n, "mark").filter(|_| tag == "x-p") {
             self.sign = Some((m.to_owned(), plain(&st.look), true));
         }
@@ -1681,6 +1820,7 @@ impl<'a> Reader<'a> {
         let broken_before = boxed && std::mem::take(&mut self.new_page) && at.boxes == 0;
         let mut own = st.clone();
         own.back = st.back.or(up.back);
+        own.node = node;
         match st.show {
             Show::Beside | Show::Grid if !st.down => self.beside(n, &own, inside, &mut inner)?,
             _ => {
@@ -1924,14 +2064,24 @@ impl<'a> Reader<'a> {
         let mut rows: Vec<(usize, Style, u8)> = vec![];
         let mut cols: Vec<Len> = vec![];
         let mut feet = vec![];
+        let joint = d.number(n, "x-whole");
+        let old = joint.and_then(|w| self.wholes.remove(&w));
+        let mut kept = Whole {
+            node: st.node,
+            ..Default::default()
+        };
         for k in d.0[n].kids.clone() {
             let tag = d.tag(k);
             if tag.is_empty() {
                 continue;
             }
-            let s = self.style(k, st);
+            let mut s = self.style(k, st);
             if s.show == Show::None {
                 continue;
+            }
+            let own = tags::role(tag).filter(|r| old.is_none() && matches!(*r, "THead" | "TBody" | "TFoot" | "TR"));
+            if let Some(r) = own {
+                s.node = self.ink.element(st.node, r);
             }
             match tag {
                 "caption" => {
@@ -1959,6 +2109,9 @@ impl<'a> Reader<'a> {
                             let mut r = (r, self.style(r, &s), kind);
                             r.1.back = r.1.back.or(s.back);
                             if r.1.show != Show::None {
+                                if old.is_none() {
+                                    r.1.node = self.ink.element(s.node, "TR");
+                                }
                                 if tag == "tfoot" {
                                     feet.push(r)
                                 } else {
@@ -1971,6 +2124,16 @@ impl<'a> Reader<'a> {
             }
         }
         rows.append(&mut feet);
+        for (i, r) in rows.iter_mut().enumerate() {
+            if let Some(o) = &old {
+                r.1.node = o.rows.get(i).copied().unwrap_or(tags::NONE);
+            }
+            kept.rows.push(r.1.node);
+        }
+        // Which columns of the whole table these are. Those that were read already are not read again.
+        let list = d.attr(n, "x-columns").unwrap_or("").split(',');
+        let real: Vec<usize> = list.filter_map(|c| c.parse().ok()).collect();
+        let read = old.map(|o| o.columns).unwrap_or_default();
         if at.boxes >= BOXES + 4 {
             self.ink.miss("tables inside too many other tables");
             return Ok(out);
@@ -2085,6 +2248,11 @@ impl<'a> Reader<'a> {
                 };
                 let mut own = s.clone();
                 own.back = s.back.or(r.back).or(st.back);
+                own.node = if real.get(*col).is_some_and(|c| read.contains(c)) {
+                    tags::NONE
+                } else {
+                    self.cell(*c, r.node, [*span, *down])
+                };
                 let mut blocks = vec![];
                 self.kids(&d.0[*c].kids, &own, spot, &mut blocks)?;
                 self.flush(&own, spot, &mut blocks);
@@ -2129,7 +2297,27 @@ impl<'a> Reader<'a> {
         }
         t.grid = grid;
         out.push(Block::Table(Rc::new(t)));
+        if let Some(w) = joint {
+            kept.columns = read.into_iter().chain(real).collect();
+            self.wholes.insert(w, kept);
+        }
         Ok(out)
+    }
+    /// The element for a cell of a table that reaches over so many columns and rows.
+    fn cell(&mut self, n: usize, row: usize, [columns, rows]: [usize; 2]) -> usize {
+        let head = self.dom.tag(n) == "th";
+        let own = self.ink.element(row, if head { "TH" } else { "TD" });
+        let Some(t) = &mut self.ink.tags else { return own };
+        if head {
+            let down = matches!(self.dom.attr(n, "scope"), Some("row" | "rowgroup"));
+            t.more(own, "Table", "Scope", name(if down { "Row" } else { "Column" }));
+        }
+        for (key, n) in [("ColSpan", columns), ("RowSpan", rows)] {
+            if n > 1 {
+                t.more(own, "Table", key, (n as i64).into());
+            }
+        }
+        own
     }
 }
 fn is_block(tag: &str) -> bool {

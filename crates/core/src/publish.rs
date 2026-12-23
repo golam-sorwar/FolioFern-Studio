@@ -103,6 +103,9 @@ pub struct MdDesign {
     /// Letters of a table are never made smaller than this, in points.
     #[ts(as = "Option<_>")]
     pub smallest: f32,
+    /// Notes follow the text. Otherwise each stands at the foot of the page that mentions it.
+    #[ts(as = "Option<_>")]
+    pub notes_last: bool,
 }
 impl Default for MdDesign {
     fn default() -> Self {
@@ -122,6 +125,7 @@ impl Default for MdDesign {
             code: MdCodeTheme::Colour,
             wide: MdWide::Auto,
             smallest: 7.0,
+            notes_last: false,
         }
     }
 }

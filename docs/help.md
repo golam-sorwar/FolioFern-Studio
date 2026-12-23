@@ -169,9 +169,12 @@ Choose **Markdown Studio** in the sidebar, then a new document, a template or **
 The fourth button shows the finished PDF itself. **Save as PDF…** saves exactly these pages, and **Print…** sends them to the printer dialog that every PDF uses. If the text, a picture, a font or a setting changed in between, nothing is saved and the pages are made again.
 
 - **Template** sets a look for a README, a report, technical documentation, an academic paper or a plain page. **Page settings** changes each part: margins, cover, contents, header and footer, font, code colours, and what happens to wide tables. **Save these settings…** keeps them under a name, also for Convert and Batch.
+- What reaches over a margin is listed above the pages. Click its page to see it, or its line to change it in the source.
+- Notes stand at the foot of the page that mentions them. **Page settings** can put them after the text instead.
 - In header and footer, `|` divides left, middle and right. `{page}`, `{pages}`, `{title}`, `{author}`, `{date}` and `{section}` are filled in. Title, author and date come from the front matter.
 - `<!-- pagebreak -->` starts a page. `{.landscape}` after a heading turns the pages of its section, and `<!-- landscape -->` and `<!-- portrait -->` turn them from that place on.
 - **Other formats…** saves a Word document, a web page, the document with its files, pictures of the pages, or the drawings. What the format can't keep is listed before you save.
+- **Selected text as a picture:** select it in the source, then choose **Save the selection as a picture…** beside **Save**. The PNG or JPEG is as large as its contents. Code, tables, formulas and drawings are taken whole, and several lines with their whole lines.
 
 Saving to another folder asks whether addresses of pictures and links should be changed so that they still lead to the same files.
 
@@ -179,7 +182,7 @@ Saving to another folder asks whether addresses of pictures and links should be 
 
 1. Search for “md” or “readme” and open **Markdown to PDF**. Add one or several files.
 2. Under **Pictures and sources the files refer to**, choose the pictures, a .bib or .json file if the text cites sources, and the .csv, .json or .geojson files that charts and maps name. Nothing else on your computer is opened, and nothing is loaded from the internet. A picture that is missing is named in the result.
-3. Choose the paper, and whether to start with a table of contents. **Save these settings…** keeps them under a name, and Batch and folder rules can use them too.
+3. Choose the paper, and whether to start with a table of contents. **Save these settings…** keeps them under a name, and Batch and folder rules can use them too. Batch asks for these files as well, for all documents together. A recipe never names files, and a folder rule can't have any.
 
 Diagrams, charts and maps in fences such as ```` ```mermaid ```` are drawn. [Diagrams, charts and maps](diagrams.md) shows an example of each kind and what isn’t supported.
 

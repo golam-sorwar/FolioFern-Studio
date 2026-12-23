@@ -3,6 +3,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import AppIcon from '@/components/AppIcon.vue';
+import BesideFiles from '@/components/BesideFiles.vue';
 import ClipPreview from '@/components/ClipPreview.vue';
 import FileList from '@/components/FileList.vue';
 import ResultPreview from '@/components/ResultPreview.vue';
@@ -146,14 +147,6 @@ const inside = computed(() =>
     return t ? [{ name: f.name, text: t }] : [];
   }),
 );
-async function pickBeside() {
-  try {
-    const more = await call('pickFiles', { many: true, kinds: props.tool.beside!.kinds });
-    beside.value.push(...more.filter((f) => f.handle && !beside.value.some((o) => o.name === f.name)));
-  } catch (e) {
-    report(e);
-  }
-}
 const outputs = computed(() => {
   const s = job.value ? jobs.get(job.value) : undefined;
   return s && ended(s.state) ? s.items.flatMap((i) => i.outputs) : [];
@@ -318,24 +311,7 @@ onUnmounted(() => {
             <AppIcon name="open" :size="18" /><span class="clip">{{ extra?.name ?? 'Choose…' }}</span></button
           ><span class="hint">{{ second.hint }}</span>
         </div>
-        <div v-if="tool.beside" class="field">
-          <span class="label">{{ tool.beside.label }}</span><button type="button" class="btn wide" @click="pickBeside">
-            <AppIcon name="plus" :size="18" />Choose files…
-          </button>
-          <ul v-if="beside.length" class="beside">
-            <li v-for="(f, i) in beside" :key="f.handle">
-              <span class="clip">{{ f.name }}</span><button
-                type="button"
-                class="icon-btn"
-                :aria-label="`Remove ${f.name}`"
-                @click="beside.splice(i, 1)"
-              >
-                <AppIcon name="close" :size="16" />
-              </button>
-            </li>
-          </ul>
-          <span class="hint">{{ tool.beside.hint }}</span>
-        </div>
+        <BesideFiles v-if="tool.beside" v-model="beside" :about="tool.beside" />
         <p v-for="x in inside" :key="x.name" class="hint">
           <template v-if="usable.length > 1">{{ x.name }}. </template>{{ x.text }}
         </p>
@@ -437,12 +413,6 @@ header {
 }
 .form {
   gap: 18px;
-}
-.beside li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 .start {
   justify-self: start;

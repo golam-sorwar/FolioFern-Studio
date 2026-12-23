@@ -338,6 +338,7 @@ impl Svg<'_> {
                     self.ops(ops, depth + 1)?;
                     self.out += if clip.is_some() { "</g></g>" } else { "</g>" };
                 }
+                Op::Tag { ops, .. } => self.ops(ops, depth + 1)?,
                 Op::Picture { .. } => return Err(FfError::unsupported("pictures in drawings")),
                 // Drawings lead nowhere.
                 Op::Link { .. } | Op::Place { .. } | Op::Heading { .. } => {}
@@ -350,14 +351,18 @@ impl Svg<'_> {
 pub fn svg(d: &Drawing, ink: &Ink) -> Result<String> {
     let mut h = DefaultHasher::new();
     (format!("{:?}", d.ops), d.w.to_bits()).hash(&mut h);
+    // Several drawings in one page must not share names.
+    svg_named(d, ink, format!("g{:x}-", h.finish() & 0xFF_FFFF))
+}
+/// The same with its own start for the names inside of it. Equal drawings in one page need different ones.
+pub fn svg_named(d: &Drawing, ink: &Ink, mark: String) -> Result<String> {
     let mut s = Svg {
         ink,
         out: String::new(),
         letters: HashMap::new(),
         shapes: String::new(),
         clips: 0,
-        // Several drawings in one page must not share names.
-        mark: format!("g{:x}-", h.finish() & 0xFF_FFFF),
+        mark,
     };
     s.ops(&d.ops, 0)?;
     for ([x, y, w, h], words) in &d.spots {

@@ -1,4 +1,5 @@
 //! What a page is made of, and how it becomes a PDF. Places are measured from the top left, in points.
+use super::tags::{Tags, NONE};
 use ff_core::{FfError, OutlineItem, Result, Warning};
 use ff_pdf::{
     doc::{add_named, name, rect},
@@ -90,6 +91,8 @@ pub struct Run {
     pub colour: Rgb,
     pub alpha: f64,
     pub marks: Vec<Mark>,
+    /// Its place in the reading structure.
+    pub tag: usize,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shot {
@@ -124,6 +127,12 @@ pub enum Op {
     Link {
         area: [f64; 4],
         to: Target,
+        tag: usize,
+    },
+    /// What belongs to one part of the reading structure, whatever is in it. Without a part it is decoration.
+    Tag {
+        tag: usize,
+        ops: Vec<Op>,
     },
     Place {
         name: String,
@@ -193,6 +202,8 @@ pub struct Look {
     pub kern: bool,
     pub rtl: bool,
     pub link: Option<Rc<Target>>,
+    /// Its place in the reading structure; none for decoration.
+    pub tag: usize,
 }
 impl Default for Look {
     fn default() -> Self {
@@ -214,6 +225,7 @@ impl Default for Look {
             kern: false,
             rtl: false,
             link: None,
+            tag: NONE,
         }
     }
 }
@@ -286,6 +298,8 @@ pub struct Ink {
     /// The slide or sheet that is being read, so that a loss can be found.
     pub place: String,
     notes: Vec<Warning>,
+    /// The reading structure, for formats that have one to give.
+    pub tags: Option<Tags>,
 }
 
 impl Default for Ink {
@@ -307,7 +321,16 @@ impl Ink {
             left: BTreeMap::new(),
             place: String::new(),
             notes: vec![],
+            tags: None,
         }
+    }
+    /// The part of the structure that words inside an element belong to.
+    pub fn said(&mut self, inside: usize, words: &str) -> usize {
+        self.tags.as_mut().map_or(NONE, |t| t.text(inside, words))
+    }
+    /// A new element of the structure inside another.
+    pub fn element(&mut self, inside: usize, role: &'static str) -> usize {
+        self.tags.as_mut().map_or(NONE, |t| t.open(inside, role))
     }
     /// Remembers something that is missing in the result. The name is a plural in plain words.
     pub fn miss(&mut self, what: &'static str) {
@@ -517,8 +540,12 @@ impl Ink {
         if pages.len() > 20_000 {
             return Err(FfError::invalid("the document has more than 20,000 pages"));
         }
-        let mut w = Writer::default();
+        let mut w = Writer {
+            tags: self.tags.take(),
+            ..Default::default()
+        };
         let mut ids = vec![];
+        let mut pieces = vec![];
         for p in &pages {
             // Sizes PDF readers accept.
             let (pw, ph) = (p.w.clamp(3.0, 14_400.0), p.h.clamp(3.0, 14_400.0));
@@ -532,6 +559,8 @@ impl Ink {
                 0,
                 ids.len(),
             );
+            w.unmark();
+            pieces.push(w.pieces);
             let content = self
                 .doc
                 .add_stream(Dictionary::new(), std::mem::take(&mut w.out).into_bytes());
@@ -546,7 +575,7 @@ impl Ink {
         self.fonts.finish(&mut self.doc)?;
         self.doc.set_pages(&ids)?;
         let mut notes: HashMap<usize, Vec<Object>> = HashMap::new();
-        for (page, r, to) in std::mem::take(&mut w.links) {
+        for (page, r, to, tag) in std::mem::take(&mut w.links) {
             let mut d = Dictionary::from_iter([
                 ("Type", name("Annot")),
                 ("Subtype", name("Link")),
@@ -579,6 +608,9 @@ impl Ink {
                 }
             }
             let id = self.doc.d.add_object(d);
+            if let Some(t) = &mut w.tags {
+                t.link(tag, page, id);
+            }
             notes.entry(page).or_default().push(id.into());
         }
         let mut notes: Vec<_> = notes.into_iter().collect();
@@ -588,6 +620,10 @@ impl Ink {
         }
         if !w.headings.is_empty() {
             ff_pdf::outline::write(&mut self.doc, &nested(&w.headings))?;
+        }
+        if let Some(t) = w.tags {
+            let pages: Vec<_> = ids.into_iter().zip(pieces).collect();
+            t.write(&mut self.doc, &pages)?;
         }
         let mut v = std::mem::take(&mut self.doc.warnings);
         v.extend(self.notes);
@@ -666,9 +702,14 @@ struct Writer {
     states: Dictionary,
     images: Dictionary,
     shades: Dictionary,
-    links: Vec<(usize, [f64; 4], Target)>,
+    links: Vec<(usize, [f64; 4], Target, usize)>,
     places: HashMap<String, (usize, f64)>,
     headings: Vec<(usize, String, usize, f64)>,
+    tags: Option<Tags>,
+    /// The part of the structure that is being written, how many the page has, and one that holds all inside it.
+    marked: Option<usize>,
+    pieces: usize,
+    whole: Option<usize>,
 }
 fn colour(c: Rgb) -> String {
     let [r, g, b] = c.map(|v| v as f64 / 255.0);
@@ -681,6 +722,7 @@ fn colour(c: Rgb) -> String {
 impl Writer {
     fn begin(&mut self) {
         self.out.clear();
+        self.pieces = 0;
         for d in [&mut self.fonts, &mut self.states, &mut self.images, &mut self.shades] {
             *d = Dictionary::new();
         }
@@ -698,6 +740,28 @@ impl Writer {
             }
         }
         r
+    }
+    /// Closes the marked piece that is open.
+    fn unmark(&mut self) {
+        if self.marked.take().is_some() {
+            self.out += "EMC\n";
+        }
+    }
+    /// Says what comes next is, unless that was said already.
+    fn mark(&mut self, tag: usize, page: usize) {
+        let tag = self.whole.unwrap_or(tag);
+        if self.tags.is_none() || self.marked == Some(tag) {
+            return;
+        }
+        self.unmark();
+        if let Some(t) = self.tags.as_mut().filter(|_| tag != NONE) {
+            let role = t.mark(tag, page, self.pieces);
+            let _ = writeln!(self.out, "/{role} <</MCID {}>> BDC", self.pieces);
+            self.pieces += 1;
+        } else {
+            self.out += "/Artifact BMC\n";
+        }
+        self.marked = Some(tag);
     }
     fn alpha(&mut self, a: f64) {
         let n = format!("G{}", (a.clamp(0.0, 1.0) * 100.0).round() as i64);
@@ -735,8 +799,12 @@ impl Writer {
         }
         for o in ops {
             match o {
-                Op::Text { x, y, run } => self.text(ink, *x, *y, run, m, alpha),
+                Op::Text { x, y, run } => {
+                    self.mark(run.tag, page);
+                    self.text(ink, *x, *y, run, m, alpha)
+                }
                 Op::Path { path, fill, stroke } => {
+                    self.mark(NONE, page);
                     match fill {
                         Some(Fill::Flat(c, a)) if *a > 0.0 => {
                             let a = a * alpha;
@@ -796,6 +864,7 @@ impl Writer {
                     if sx <= 0.001 || sy <= 0.001 || *w <= 0.0 || *h <= 0.0 {
                         continue;
                     }
+                    self.mark(NONE, page);
                     let n = format!("I{}", shot.id.0);
                     self.images.set(n.as_str(), shot.id);
                     self.out += "q ";
@@ -813,19 +882,45 @@ impl Writer {
                 }
                 Op::Group { m: own, clip, ops } => {
                     let m = own.then(m);
+                    // A marked piece never ends in another state than it began in.
+                    let apart = clip.is_some() && self.whole.is_none();
+                    if apart {
+                        self.unmark();
+                    }
                     if let Some(c) = clip {
                         self.out += "q ";
                         self.path(c, m);
                         self.out += "W n\n";
                     }
                     self.ops(ink, ops, m, alpha, depth + 1, page);
+                    if apart {
+                        self.unmark();
+                    }
                     if clip.is_some() {
                         self.out += "Q\n";
                     }
                 }
-                Op::Link { area: [x, y, w, h], to } => {
+                Op::Tag { tag, ops } => {
+                    let outer = self.whole;
+                    self.whole = outer.or(Some(*tag));
+                    if outer.is_none() && !ops.is_empty() {
+                        self.unmark();
+                        self.mark(*tag, page);
+                    }
+                    self.ops(ink, ops, m, alpha, depth + 1, page);
+                    self.whole = outer;
+                    if outer.is_none() {
+                        self.unmark();
+                    }
+                }
+                Op::Link {
+                    area: [x, y, w, h],
+                    to,
+                    tag,
+                } => {
                     if self.links.len() < 200_000 {
-                        self.links.push((page, m.bounds([*x, *y, x + w, y + h]), to.clone()));
+                        self.links
+                            .push((page, m.bounds([*x, *y, x + w, y + h]), to.clone(), *tag));
                     }
                 }
                 Op::Place { name, y } => {

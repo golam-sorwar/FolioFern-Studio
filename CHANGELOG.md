@@ -12,6 +12,11 @@
 - Letters that no font on the computer has are no longer copied and found in the PDF as other letters, and a drawing names them
 - Markdown pages have templates for reports, technical documentation, README files, academic papers and plain pages, with cover, numbered contents, header, footer, own margins, turned sections and a safe part of your own style file. Wide tables turn their page, are divided with their first column repeated, or get smaller letters, and are never cut
 - Markdown becomes Word documents, web pages, bundles with all files, pictures of pages and SVG drawings, in Markdown Studio, Convert, Batch and on the command line. What a format can't keep is said first
+- Notes of a Markdown document stand at the foot of the page that mentions them, also when a table, a quote or a box does, or after the text when you choose so. Notes mentioned in tables of Word files, which were missing in the PDF, are there too
+- What reaches over a margin in the print preview is named with its page and its line, and a click leads to either
+- Batch takes the pictures, sources, data and style file that Markdown documents and saved web pages refer to
+- Selected text of a Markdown document can be saved as a PNG or JPEG picture
+- PDFs from Markdown hold their headings, lists, tables, links, notes and descriptions of pictures and drawings for screen readers, in the order of the document
 - What the print preview shows is the finished file: the same bytes are saved and printed, and nothing is saved when something changed in between
 - Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
 - Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
@@ -32,6 +37,7 @@
 - Temporary files can go to a folder you choose, and too little space is said before the work begins
 - Find a tool suggests what suits the open file before you type. Ctrl or ⌘ and J opens the jobs
 - Work can go on without the window. The symbol beside the clock shows it, pauses, resumes and stops
+- Cells, quotes and code taller than a page go on over the next pages in every document that becomes a PDF. Before, the words that had no room on the page were missing
 - Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
 - Undoing right after moving something with the arrow keys takes back that move, not the step before it
 - Typing the whole name of a tool finds that tool first

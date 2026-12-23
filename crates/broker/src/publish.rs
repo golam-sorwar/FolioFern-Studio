@@ -86,6 +86,13 @@ impl Stages {
     }
 }
 
+/// The places in the open document that a result is made of, when it isn't all of it.
+fn part_of(steps: &[Operation]) -> Option<[u32; 2]> {
+    match steps.first()? {
+        Operation::MarkupToPdf { markdown, .. } | Operation::PublishMarkdown { markdown, .. } => markdown.part,
+        _ => None,
+    }
+}
 fn read_into(h: &mut impl Hasher, path: &Path) -> Result<()> {
     let mut f = fs::File::open(path)?;
     let mut b = vec![0; 1 << 16];
@@ -138,7 +145,7 @@ impl Broker {
             .iter()
             .map(|i| self.file(&i.handle))
             .collect::<Result<Vec<_>>>()?;
-        let (text, files) = self.gathered(session, p)?;
+        let (text, files) = self.gathered(session, p, part_of(&steps))?;
         let made = (|| {
             match steps.first_mut() {
                 Some(Operation::MarkupToPdf { files: f, .. } | Operation::PublishMarkdown { files: f, .. }) => {
@@ -154,11 +161,18 @@ impl Broker {
             }
             let mine: Vec<String> = all.iter().chain([&input]).map(|i| i.handle.clone()).collect();
             all.extend(extras.iter().cloned());
+            let mut run = steps.clone();
+            if let Some(Operation::MarkupToPdf { markdown, .. } | Operation::PublishMarkdown { markdown, .. }) =
+                run.first_mut()
+            {
+                // The file holds that part alone by now, whose places were those of the whole document.
+                markdown.part = markdown.part.map(|_| [0, u32::MAX]);
+            }
             let job = self.start(JobRequest {
                 schema: 1,
                 inputs: vec![input],
                 extras: all,
-                steps: steps.clone(),
+                steps: run,
                 pattern: String::new(),
                 destination: None,
                 resource,
@@ -216,7 +230,7 @@ impl Broker {
         let Some((steps, extras, key)) = known else {
             return Ok(false);
         };
-        let (text, files) = self.gathered(session, p)?;
+        let (text, files) = self.gathered(session, p, part_of(&steps))?;
         let now = self.stage_key(&text, &files, &steps, &extras);
         let _ = fs::remove_file(&text);
         // A file that is gone is a change too.

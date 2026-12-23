@@ -550,6 +550,9 @@ pub struct MarkdownOptions {
     pub size: f32,
     #[ts(as = "Option<_>")]
     pub design: crate::MdDesign,
+    /// Only what is between these two places, counted in UTF-16 units, on pages that end where it ends. Cover,
+    /// contents, header and footer are left out.
+    pub part: Option<[u32; 2]>,
 }
 impl Default for MarkdownOptions {
     fn default() -> Self {
@@ -559,6 +562,7 @@ impl Default for MarkdownOptions {
             line_numbers: false,
             size: 11.0,
             design: Default::default(),
+            part: None,
         }
     }
 }
@@ -728,6 +732,9 @@ pub enum MdAsk {
     Print {
         to: std::path::PathBuf,
         list: Vec<(String, String)>,
+        /// Only what is between two places, counted in UTF-16 units.
+        #[serde(default)]
+        part: Option<[u32; 2]>,
     },
     /// Compares with a file. Both come from the text of the second.
     Compare {

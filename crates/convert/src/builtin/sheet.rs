@@ -594,6 +594,7 @@ impl Sheet {
             links.push(Op::Link {
                 area: [l, t, w, h],
                 to: (**to).clone(),
+                tag: 0,
             });
         }
         if !cell.words() {

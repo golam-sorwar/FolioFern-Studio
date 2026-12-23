@@ -28,7 +28,7 @@ const names: Record<string, string> = {
   'html-left-out': 'This HTML isn’t shown, because it could be harmful or isn’t known',
   'container-kept': 'This box isn’t known and is shown as it is written',
   'front-matter-odd': 'These properties can’t be read',
-  'nested-too-deep': 'Nested too deeply, so shown as it is written',
+  'nested-too-deep': 'Nested too deeply, so what is further in stands at the last level',
   'active-content-removed': 'Active content is never run and was left out',
 };
 export const say = (d: MdDiagnostic): Check => ({

@@ -14,6 +14,7 @@ import type { Recipe } from '@/bindings/Recipe';
 import type { SavedRecipe } from '@/bindings/SavedRecipe';
 import type { WatchRule } from '@/bindings/WatchRule';
 import AppIcon from '@/components/AppIcon.vue';
+import BesideFiles from '@/components/BesideFiles.vue';
 import FileList from '@/components/FileList.vue';
 import FileThumb from '@/components/FileThumb.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
@@ -41,7 +42,7 @@ import {
   settings,
   track,
 } from '@/lib/store';
-import { problems, start, tools, type Tool } from '@/lib/tools';
+import { problems, start, toolById, tools, type Tool } from '@/lib/tools';
 
 const files = ref<OpenedFile[]>([]),
   task = ref('images'),
@@ -79,12 +80,25 @@ const im = reactive({
   limit: 200_000 as number | null,
   clean: true,
 });
+/** Files that all documents may refer to, for the tools and recipes that use such files. */
+const beside = ref<OpenedFile[]>([]),
+  readsBeside = (s?: Operation[]) => s?.[0]?.op === 'markup-to-pdf' || s?.[0]?.op === 'publish-markdown',
+  about = computed(() => {
+    const t = task.value === 'preset' && readsBeside(preset.value?.steps) ? toolById('markdown-to-pdf') : tool.value;
+    return t?.view === 'form' ? t.beside : undefined;
+  });
+/** The steps with all files beside the documents, or, for a recipe, without any. */
+function supplied(steps: Operation[], keep = true): Operation[] {
+  if (!readsBeside(steps)) return steps;
+  const files = keep ? beside.value.map((_, i) => i + 1) : undefined;
+  return steps.map((o, i) => (i ? o : ({ ...o, files } as Operation)));
+}
 const plan = computed<{ steps: Operation[]; pattern: string } | null>(() => {
-  if (task.value === 'preset') return preset.value;
+  if (task.value === 'preset') return preset.value && { ...preset.value, steps: supplied(preset.value.steps) };
   if (tool.value) {
     if (Object.keys(problems(tool.value.fields, values.value)).length) return null;
     try {
-      return tool.value.build(values.value, files.value);
+      return tool.value.build(values.value, files.value, beside.value);
     } catch {
       return null;
     }
@@ -197,14 +211,14 @@ function request(p: { steps: Operation[]; pattern: string }, leave: Set<number>)
     if (leave.has(input) || o === 'skip') exceptions.push({ input });
     else if (o) {
       const steps = recipes.value.find((r) => r.name === o)?.recipe.steps;
-      if (steps) exceptions.push({ input, steps });
+      if (steps) exceptions.push({ input, steps: about.value ? supplied(steps) : steps });
     }
   });
   return {
     schema: 1,
     inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
     steps: JSON.parse(JSON.stringify(p.steps)) as Operation[],
-    extras: extras.value.map((f) => ({ handle: f.handle, revision: f.revision })),
+    extras: [...extras.value, ...(about.value ? beside.value : [])].map((f) => ({ handle: f.handle, revision: f.revision })),
     pattern: patternFor(p.pattern),
     exceptions: JSON.parse(JSON.stringify(exceptions)) as Exception[],
     destination: pack.value === 'folder' && target.value ? { grant: target.value.grant, conflict: conflict.value } : undefined,
@@ -345,7 +359,7 @@ async function saveRecipe() {
   const recipe: Recipe = {
     version: 1,
     input: kinds.value[0] ?? 'image',
-    steps: JSON.parse(JSON.stringify(p.steps)) as Operation[],
+    steps: JSON.parse(JSON.stringify(supplied(p.steps, false))) as Operation[],
     output: { name: p.pattern, conflict: conflict.value },
   };
   try {
@@ -618,6 +632,7 @@ watch(
           <ol v-else-if="preset" class="steps">
             <li v-for="(o, i) in preset.steps" :key="i">{{ describe(o) }}</li>
           </ol>
+          <BesideFiles v-if="about" v-model="beside" :about="about" />
           <div class="row"><button type="button" class="link" :disabled="!plan" @click="naming = ''">Save as recipe</button></div>
           <ToggleSwitch
             v-model="differing"

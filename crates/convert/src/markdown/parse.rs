@@ -136,8 +136,20 @@ impl<'a> Build<'a> {
     fn begin(&mut self, kind: Block, range: MdRange) -> usize {
         self.close_implied();
         let i = self.t.blocks.len();
-        if self.open.len() >= DEEPEST || i >= BLOCKS {
-            if self.open.len() == DEEPEST || i == BLOCKS {
+        // Lists and quotes further in are left out, and what they hold stands in the last one that is there.
+        let holder = matches!(
+            kind,
+            Block::List { .. }
+                | Block::Item { .. }
+                | Block::Quote
+                | Block::Definitions
+                | Block::Term
+                | Block::Description
+                | Block::Footnote { .. }
+        );
+        let deep = holder && self.open.len() >= DEEPEST;
+        if deep || i >= BLOCKS {
+            if deep && self.open.len() == DEEPEST || i == BLOCKS {
                 self.say("nested-too-deep", MdSeverity::Problem, "", range);
             }
             self.open.push(None);
@@ -408,12 +420,14 @@ impl<'a> Build<'a> {
     }
     fn needs_line(&mut self, range: MdRange) {
         let holds = self.open.last().is_some_and(|t| {
-            t.is_none_or(|t| {
-                !matches!(
-                    self.t.blocks[t].kind,
-                    Block::Item { .. } | Block::Description | Block::Footnote { .. } | Block::Quote
-                )
-            })
+            let Some(t) = *t else {
+                // Words of a list that was left out get a paragraph, as long as there may be more of them.
+                return self.t.blocks.len() >= BLOCKS;
+            };
+            !matches!(
+                self.t.blocks[t].kind,
+                Block::Item { .. } | Block::Description | Block::Footnote { .. } | Block::Quote
+            )
         });
         if !holds {
             self.begin(Block::Paragraph, range);

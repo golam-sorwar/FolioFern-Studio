@@ -308,7 +308,7 @@ const detailed: Record<string, string> = {
   'md-not-found': 'A link, reference or note leads nowhere',
   'md-cells-left-out': 'A table row has more cells than its heading, so the rest was left out',
   'md-kept-as-source': 'Shown as it was written',
-  'md-too-deep': 'Nested too deeply, so shown as it was written',
+  'md-too-deep': 'Nested too deeply, so what is further in stands at the last level',
   'md-drawing-failed': 'A drawing has a mistake, so its source is shown',
   'md-drawings-as-source': 'Drawings in a language this version doesn’t draw, so their source is shown',
   'md-drawing-part': 'Something in a drawing was left out or isn’t complete',

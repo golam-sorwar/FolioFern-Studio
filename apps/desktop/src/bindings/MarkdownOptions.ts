@@ -16,4 +16,9 @@ contents?: boolean, lineNumbers?: boolean,
 /**
  * Size of ordinary text in points.
  */
-size?: number, design?: MdDesign, };
+size?: number, design?: MdDesign, 
+/**
+ * Only what is between these two places, counted in UTF-16 units, on pages that end where it ends. Cover,
+ * contents, header and footer are left out.
+ */
+part?: [number, number], };

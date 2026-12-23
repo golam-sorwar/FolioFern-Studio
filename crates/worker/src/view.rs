@@ -579,9 +579,10 @@ impl Viewer {
                 std::fs::write(to, d.doc().source().save()?)?;
                 told(MdTold::Done)
             }
-            MdAsk::Print { to, list } => {
-                std::fs::write(to, d.with_addresses(list)?)?;
-                told(MdTold::Files(d.drawing_files()))
+            MdAsk::Print { to, list, part } => {
+                let (text, files) = d.printed(list, part)?;
+                std::fs::write(to, text)?;
+                told(MdTold::Files(files))
             }
             MdAsk::Compare { theirs, base } => {
                 let c = d.compare(&std::fs::read(theirs)?, &std::fs::read(base)?)?;
