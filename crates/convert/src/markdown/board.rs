@@ -160,7 +160,7 @@ fn spans(text: &str) -> Vec<Vec<Span>> {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         if c == '<' {
-            if let Some(e) = rest[..rest.len().min(12)].bytes().position(|b| b == b'>') {
+            if let Some(e) = rest.bytes().take(12).position(|b| b == b'>') {
                 let tag = rest[1..e].trim().to_ascii_lowercase();
                 let (off, name) = match tag.strip_prefix('/') {
                     Some(n) => (true, n),
@@ -553,6 +553,7 @@ mod tests {
         assert!(l[0][1].bold && l[0][1].text == "c");
         assert_eq!(plain("a <b>c</b><br/>x < y <span>"), "a c x < y <span>");
         assert_eq!(plain("ü<é"), "ü<é");
+        assert_eq!(plain("<aaaaaaaaaaب"), "<aaaaaaaaaaب");
         assert_eq!(plain(&raw("List<B>")), "List<B>");
     }
     #[test]

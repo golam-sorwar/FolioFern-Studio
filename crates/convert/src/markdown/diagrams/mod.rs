@@ -2,6 +2,7 @@
 //! that were measured first. `graph` and `layers` place boxes and lines for most of them.
 mod architecture;
 mod class;
+mod dot;
 mod er;
 mod flow;
 mod git;
@@ -73,6 +74,24 @@ impl FenceRenderer for Mermaid {
         b.notes.iter_mut().for_each(|n| *n = back(n.clone()));
         let alt = if s.told.is_empty() { alt } else { s.told.clone() };
         b.done(alt)
+    }
+}
+/// Graphs in the DOT language.
+pub struct Dot;
+impl FenceRenderer for Dot {
+    fn family(&self) -> MdFamily {
+        MdFamily::Diagram
+    }
+    fn reads(&self, language: &str) -> bool {
+        ["dot", "graphviz"].iter().any(|l| l.eq_ignore_ascii_case(language))
+    }
+    fn draw(&self, fence: &Fence, on: &mut Surface) -> Result<Drawing, Trouble> {
+        let mut b = Board::new(on, theme(fence, false));
+        let (g, notes) = dot::read(fence.source)?;
+        say(&mut b, notes);
+        g.draw(&mut b, 0.0)?;
+        let told = g.told("Graph");
+        b.done(told)
     }
 }
 fn say(b: &mut Board, notes: Vec<(usize, usize, String)>) {

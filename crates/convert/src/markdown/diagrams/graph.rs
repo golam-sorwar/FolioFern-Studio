@@ -48,8 +48,8 @@ pub enum Shape {
     Bare,
     Triangle,
     Dot,
-    /// A box with a small heading: interfaces and the like.
-    Card,
+    /// A small circle over its words: interfaces.
+    Knob,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Tip {
@@ -489,7 +489,14 @@ pub fn stand(b: &mut Board, n: &Node, own: &Body, (x, y): Point, k: f64) {
 fn stiff(s: Shape) -> bool {
     matches!(
         s,
-        Shape::Circle | Shape::Rings | Shape::Start | Shape::End | Shape::Dot | Shape::Actor | Shape::Bare
+        Shape::Circle
+            | Shape::Rings
+            | Shape::Start
+            | Shape::End
+            | Shape::Dot
+            | Shape::Actor
+            | Shape::Knob
+            | Shape::Bare
     )
 }
 pub fn some(n: usize, one: &str, many: &str) -> String {
@@ -525,7 +532,7 @@ fn bow(before: Point, a: Point, z: Point) -> Vec<Seg> {
 /// Sets what stands in a box and finds the size its shape needs.
 pub fn body(b: &mut Board, n: &Node, most: f64, k: f64) -> Made<Body> {
     let ground = match n.shape {
-        Shape::Bare | Shape::Actor => WHITE,
+        Shape::Bare | Shape::Actor | Shape::Knob => WHITE,
         Shape::Note => n.look.fill.unwrap_or(b.theme.note),
         _ => n.look.fill.unwrap_or(b.theme.fill),
     };
@@ -560,10 +567,13 @@ pub fn body(b: &mut Board, n: &Node, most: f64, k: f64) -> Made<Body> {
     };
     if !n.rows.is_empty() {
         t.bold = false;
-        let mut y = h + 9.0 * k;
+        let headed = out.words.is_some();
+        let mut y = if headed { h + 9.0 * k } else { 0.0 };
         let mut wide = w;
-        for part in &n.rows {
-            out.rules.push(y);
+        for (i, part) in n.rows.iter().enumerate() {
+            if headed || i > 0 {
+                out.rules.push(y);
+            }
             y += 4.0 * k;
             // Cells of a row are divided by tabs and stand below each other.
             let mut set = vec![];
@@ -598,7 +608,7 @@ pub fn body(b: &mut Board, n: &Node, most: f64, k: f64) -> Made<Body> {
     let least = |v: f64, m: f64| v.max(m * k);
     let (pw, ph) = (w + 18.0 * k, h + 13.0 * k);
     (out.w, out.h) = match n.shape {
-        Shape::Box | Shape::Round | Shape::Card => (least(pw, 34.0), least(ph, 24.0)),
+        Shape::Box | Shape::Round => (least(pw, 34.0), least(ph, 24.0)),
         Shape::Pill => (least(w + h * 0.6 + 14.0 * k, 40.0), least(ph, 24.0)),
         Shape::Doubled => (pw + 12.0 * k, least(ph, 24.0)),
         Shape::Cylinder => (least(pw, 40.0), ph + 14.0 * k),
@@ -627,6 +637,7 @@ pub fn body(b: &mut Board, n: &Node, most: f64, k: f64) -> Made<Body> {
         Shape::Folder => (pw, ph + 9.0 * k),
         Shape::Component => (pw + 16.0 * k, least(ph, 28.0)),
         Shape::Actor => (least(w, 26.0), h + 40.0 * k),
+        Shape::Knob => (least(w, 18.0), h + 18.0 * k),
         Shape::Document => (least(pw, 36.0), ph + 8.0 * k),
         Shape::Queue => (pw + 14.0 * k, least(ph, 24.0)),
         Shape::Start => (15.0 * k, 15.0 * k),
@@ -647,7 +658,7 @@ fn middle(s: Shape, [x, y, w, h]: [f64; 4], words: &Words, k: f64) -> Point {
         Shape::Block => (cx - 4.0 * k, cy + 4.0 * k),
         Shape::Folder => (cx, cy + 4.5 * k),
         Shape::Component => (cx - 5.0 * k, cy),
-        Shape::Actor => (cx, y + h - words.h / 2.0),
+        Shape::Actor | Shape::Knob => (cx, y + h - words.h / 2.0),
         Shape::Document => (cx, cy - 4.0 * k),
         Shape::Queue => (cx - 4.0 * k, cy),
         Shape::Triangle => (cx, y + h - 3.0 * k - words.h / 2.0),
@@ -768,6 +779,7 @@ pub fn outline(b: &mut Board, s: Shape, area @ [x, y, w, h]: [f64; 4], fill: Rgb
             b.path(edge(s, area, k), Some(WHITE), Some(line));
             return b.path(circle(m, y + h / 2.0, w * 0.29), Some(c), None);
         }
+        Shape::Knob => return b.path(circle(m, y + 8.0 * k, 7.0 * k), Some(fill), Some(line)),
         Shape::Actor => {
             let l = Stroke { round: true, ..line };
             b.path(circle(m, y + 6.0 * k, 5.0 * k), Some(fill), Some(l.clone()));
@@ -862,7 +874,7 @@ fn reach(s: Shape, (x, y): Point, (w, h): Point, end: Point, back: Point, k: f64
     };
     // Words of a figure and signs without an edge are reached at their box.
     let path = match s {
-        Shape::Actor | Shape::Bare => return end,
+        Shape::Actor | Shape::Knob | Shape::Bare => return end,
         _ => flat(&edge(s, [x, y, w, h], k)),
     };
     let start = (end.0 - u.0, end.1 - u.1);

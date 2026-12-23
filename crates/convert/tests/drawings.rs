@@ -777,3 +777,45 @@ fn mistakes_in_trees_plans_and_times_are_placed() {
     assert_eq!(fails("mermaid", "architecture-beta\n service a[A]\n a:R -- L:b").0, 2);
     stir("mermaid", &[MIND, GANTT, TIMELINE, JOURNEY, GIT, ARCHITECTURE], 420);
 }
+
+const DOT: &str = "/* a graph */\nstrict digraph \"G\" {\n  rankdir=LR; label=\"How it works\"\n  node [shape=box, style=\"rounded,filled\", fillcolor=lightyellow]\n  edge [color=\"#884400\"]\n  // first part\n  subgraph cluster_a { label=\"Inside\"; style=filled; color=lightgrey; a -> b -> c [label=\"go\\non\"] }\n  start [shape=Mdiamond label=\"Start\"]\n  start -> a; start -> x\n  c -> {end1 end2} [style=dashed, arrowhead=odiamond]\n  x [shape=record, style=\"\", label=\"<f0> left|{top|low}|<f2> right\"]\n  x:f2 -> end1 [dir=both, headlabel=\"1\", taillabel=\"n\"]\n  h [shape=plaintext label=<<table><tr><td><b>Bold</b></td><td>cell</td></tr></table>>]\n  { rank=same; end1; end2; h }\n  c -> a [constraint=true penwidth=2]\n  \"বাংলা নাম\" -> end2 [lhead=nothing URL=\"http://example.org\"]\n}\n";
+#[test]
+fn graphs_are_drawn_in_ranks() {
+    check(
+        "dot",
+        &ask("dot", DOT),
+        &[
+            "How it works",
+            "Inside",
+            "go",
+            "Start",
+            "left",
+            "top",
+            "low",
+            "right",
+            "Bold",
+            "cell",
+        ],
+    );
+    let n: Vec<_> = shown("graphviz", DOT).notes.iter().map(|n| n.message.clone()).collect();
+    assert!(n.contains(&"links of a diagram are not followed".to_owned()), "{n:?}");
+    check(
+        "dot-plain",
+        &ask("dot", "graph { a -- b -- c -- a; d }"),
+        &["a", "b", "c", "d"],
+    );
+    assert_eq!(
+        fails("dot", "digraph {\n a -- b\n}"),
+        (1, 3, "in a digraph lines are written as ->".into())
+    );
+    assert_eq!(
+        fails("dot", "digraph {\n a -> b [label=\"x\n}"),
+        (1, 15, "a quotation mark is missing".into())
+    );
+    assert_eq!(fails("dot", "digraph {\n a -> \n}").0, 2);
+    assert_eq!(fails("dot", "digraph { a").2, "“}” is missing");
+    assert!(fails("dot", &format!("digraph {{ {} }}", "{".repeat(5000)))
+        .2
+        .contains("40 times"));
+    stir("dot", &[DOT], 200);
+}

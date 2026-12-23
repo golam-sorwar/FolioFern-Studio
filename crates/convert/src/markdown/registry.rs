@@ -131,6 +131,7 @@ impl Registry {
     pub fn standard() -> Self {
         let mut r = Self::default();
         r.add(Box::new(super::diagrams::Mermaid));
+        r.add(Box::new(super::diagrams::Dot));
         r.add(Box::new(super::charts::Charts));
         r
     }
