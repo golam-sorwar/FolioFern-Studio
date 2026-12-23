@@ -85,6 +85,21 @@ Choose **PDF to Excel** and open the statement. All pages become one sheet calle
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
+## Scan from a device
+
+Choose **Scan from a device** and what you scan. On Linux this needs the SANE scanner software. Scanners on a network aren’t searched.
+
+- **Parts of the glass:** choose **Quick preview…**, draw around each part and choose **Scan**. **Photos on the glass** finds separate photos by itself.
+- **ID card:** scan the front, turn the card over and scan the other side. Both go on one A4 or Letter page in their real size.
+- **Receipts:** each becomes a PDF of its own. **Suggest names from the text** uses the date and the shop. Check the names before you save.
+- **Book:** the next scan starts after the time you set. Two pages at a time are cut in the middle.
+- **Both sides with a one-sided feeder:** scan the fronts, turn the pile as described and choose **Scan the backs**. After a jam, clear it and choose **Scan more**; the pages stay in one pile.
+- **Clean up** turns pages upright, straightens them and removes dark edges and punch holes. The scans are kept: open a page to compare it or go back.
+
+## Print
+
+Choose a **Preset**, such as a draft, a booklet or a poster, or save your own settings as one. For a printer that prints one side, choose **Turn the pile by hand** under **Two-sided** and follow the steps. Try two sheets first.
+
 ## Recognise text in scans
 
 60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, and choose **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
