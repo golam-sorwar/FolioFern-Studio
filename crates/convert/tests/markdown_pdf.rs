@@ -286,8 +286,8 @@ fn every_kind_of_drawing_reaches_the_pages() {
     ];
     let (b, t, w) = make_with("drawings", src.as_bytes(), &MarkdownOptions::default(), files);
     assert!(w.is_empty(), "{w:?}");
-    for i in 0..all.len() {
-        assert!(t.contains(&format!("Drawing {i} here")), "{}", all[i].name);
+    for (i, own) in all.iter().enumerate() {
+        assert!(t.contains(&format!("Drawing {i} here")), "{}", own.name);
     }
     // One word out of each group, and a number that stands only in a table.
     for x in [
