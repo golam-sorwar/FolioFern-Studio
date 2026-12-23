@@ -2264,6 +2264,17 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     assert.match(await value(), /4\. four\n\n/, 'an empty item ends the list');
+    await page.keyboard.type('Behind');
+    await live.locator('p', { hasText: /^Behind/ }).waitFor();
+    assert.equal(await live.locator('li', { hasText: 'Behind' }).count(), 0, 'words behind a list are no part of it');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
+    await to('| 007');
+    await page.keyboard.press('Shift+Enter');
+    await until(async () => (await value()).includes('007<br>'), 'a new line inside of the cell');
+    await page.keyboard.press('Control+z');
+    const rows = await value();
+    await page.keyboard.press('Enter');
+    assert.equal(await value(), rows, 'Enter goes down a row and breaks none');
     await to('[ ] task');
     await page.keyboard.press('Control+Enter');
     await until(async () => (await value()).includes('- [x] task'), 'ticked');

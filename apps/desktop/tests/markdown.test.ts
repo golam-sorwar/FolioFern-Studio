@@ -28,9 +28,10 @@ function after(l: Lines, c: MdChange | null | string): string {
     { start, end } = c.selection;
   return start === end ? `${t.slice(0, start)}¦${t.slice(start)}` : `${t.slice(0, start)}¦${t.slice(start, end)}¦${t.slice(end)}`;
 }
-const run = (f: (l: Lines, a: number, b: number) => MdChange | null | string, s: string) => {
-  const [l, a, b] = at(s);
-  return after(l, f(l, a, b));
+const run = (f: (l: Lines, a: number, b: number) => MdChange | { start: number; end: number } | null | string, s: string) => {
+  const [l, a, b] = at(s),
+    c = f(l, a, b);
+  return after(l, c && typeof c === 'object' && !('edits' in c) ? { edits: [], selection: c } : c);
 };
 let seed = 7;
 const roll = (n: number) => {
@@ -126,13 +127,37 @@ describe('colours of the source', () => {
 describe('lists while writing', () => {
   it('go on with Enter and end at an empty item', () => {
     expect(run(lists.enter, '- one¦')).toBe('- one\n- ¦');
-    expect(run(lists.enter, '- [x] one¦ two')).toBe('- [x] one\n- [ ] ¦ two');
-    expect(run(lists.enter, '- one\n- ¦')).toBe('- one\n¦');
+    expect(run(lists.enter, '- [x] one¦ two')).toBe('- [x] one\n- [ ] ¦two');
+    expect(run(lists.enter, '- one\n- ¦')).toBe('- one\n\n¦');
     expect(run(lists.enter, '- one\n  - ¦')).toBe('- one\n- ¦');
     expect(run(lists.enter, '> words¦')).toBe('> words\n> ¦');
     expect(run(lists.enter, '> - a¦')).toBe('> - a\n> - ¦');
     expect(run(lists.enter, 'words¦')).toBe('null');
     expect(run(lists.enter, '¦- one')).toBe('null');
+  });
+  it('leave an empty line behind a list, so that the next words are no longer part of it', () => {
+    expect(run(lists.enter, '- a\n- b\n- ¦')).toBe('- a\n- b\n\n¦');
+    expect(run(lists.enter, '1. a\n2. ¦')).toBe('1. a\n\n¦');
+    expect(run(lists.enter, '- [x] a\n- [ ] ¦')).toBe('- [x] a\n\n¦');
+    expect(run(lists.enter, '> - a\n> - ¦')).toBe('> - a\n>\n> ¦');
+    expect(run(lists.enter, '> a\n> ¦')).toBe('> a\n\n¦');
+    expect(run(lists.enter, '- a\n- ¦\n- b')).toBe('- a\n\n¦\n\n- b');
+    expect(run(lists.enter, '- a\n\n- ¦')).toBe('- a\n\n¦');
+    expect(run(lists.enter, '- a\r\n- ¦')).toBe('- a\r\n\r\n¦');
+  });
+  it('go one list outward from an empty item inside of another', () => {
+    expect(run(lists.enter, '1. a\n   - x\n   - ¦\n2. b')).toBe('1. a\n   - x\n2. ¦\n3. b');
+    expect(run(lists.enter, '- [ ] a\n  1. x\n  2. ¦')).toBe('- [ ] a\n  1. x\n- [ ] ¦');
+    expect(run(lists.enter, '> - a\n>   - ¦')).toBe('> - a\n> - ¦');
+  });
+  it('keep every number before a new item, and those behind it that still fit', () => {
+    expect(run(lists.enter, '5. a\n7. b\n9. c¦')).toBe('5. a\n7. b\n9. c\n10. ¦');
+    expect(run(lists.enter, '5. a\n7. b¦\n8. c\n12. d')).toBe('5. a\n7. b\n8. ¦\n9. c\n12. d');
+  });
+  it('take no room along when Enter divides words', () => {
+    expect(run(lists.enter, '- [ ] one¦  two')).toBe('- [ ] one\n- [ ] ¦two');
+    expect(run(lists.enter, '1. one¦ two')).toBe('1. one\n2. ¦two');
+    expect(run(lists.enter, '- one ¦cut¦ two')).toBe('- one \n- ¦two');
   });
   it('count on, and keep one number for all when they are written that way', () => {
     expect(run(lists.enter, '3. a¦\n4. b\n5. c')).toBe('3. a\n4. ¦\n5. b\n6. c');
@@ -227,7 +252,22 @@ describe('tables in the source', () => {
   it('end with Enter in an empty row', () => {
     const s = '| a | b |\n|---|---|\n| 1 | 2 |';
     expect(run(table.row, `${s}¦`)).toBe(`${s}\n| ¦ |  |`);
-    expect(run(table.row, `${s}\n|  |  |¦`)).toBe(`${s}\n¦`);
+    expect(run(table.row, `${s}\n|  |  |¦`)).toBe(`${s}\n\n¦`);
+  });
+  it('go down one row with Enter and never break a row', () => {
+    const s = '| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |',
+      l = new Lines(s);
+    const chosen = (at: number) => {
+      const c = table.row(l, at, at)!;
+      return 'edits' in c ? 'a change' : l.slice(c.start, c.end);
+    };
+    expect(chosen(s.indexOf('b'))).toBe('2');
+    expect(chosen(s.indexOf('1'))).toBe('3');
+    expect(chosen(s.indexOf('---|'))).toBe('1');
+    expect(run(table.row, s.replace('4', '4¦'))).toBe(`${s}\n|  | ¦ |`);
+    expect(run(table.row, '| wo¦rd | b |\n|---|---|')).toBe('| word | b |\n|---|---|\n| ¦ |  |');
+    expect(run(table.lineBreak, s.replace('1', '1¦'))).toBe(s.replace('1', '1<br>¦'));
+    expect(run(table.lineBreak, 'no table¦')).toBe('null');
   });
   it('take 5,000 rows without getting slow', () => {
     const l = new Lines('| n | v |\n|---|---|\n' + Array.from({ length: 5000 }, (_, i) => `| ${5000 - i} | x${i} |`).join('\n'));

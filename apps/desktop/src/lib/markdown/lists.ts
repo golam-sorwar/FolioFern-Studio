@@ -156,17 +156,66 @@ function whole(l: Lines, line: number): [number, number] {
 
 const nl = (l: Lines, line: number) => l.ends[line] || l.ends[Math.max(0, line - 1)] || '\n';
 
+/** Numbers behind an item, raised only as far as they would come before it or stand twice. */
+function pushed(l: Lines, line: number): MdEdit[] {
+  const out: MdEdit[] = [];
+  let last = item(l.text[line]!)?.number ?? null;
+  for (let i = beside(l, line, 1); i !== null && last !== null && out.length < MOST; i = beside(l, i, 1)) {
+    const it = item(l.text[i]!)!;
+    if (it.number === null || it.number > last) break;
+    last++;
+    const start = l.start(i) + it.lead.length;
+    out.push({ range: { start, end: start + it.sign.length }, text: `${last}${it.sign.slice(-1)}` });
+  }
+  return out;
+}
+/** Ends a list or quote. Without an empty line the next words would still belong to what stands above. */
+function leave(l: Lines, line: number, quote: string): MdChange {
+  const start = l.start(line),
+    br = nl(l, line),
+    bound = quote.trimEnd(),
+    full = (i: number) => !!bare(l.text[i] ?? '').trim();
+  const before = line > 0 && full(line - 1) ? bound + br : '',
+    after = full(line + 1) ? br + bound : '';
+  return put(start, start + l.text[line]!.length, before + quote + after, start + before.length + quote.length);
+}
+/** An empty item inside of another becomes the next one of the list around it. */
+function outward(l: Lines, line: number, it: Item): MdChange | null {
+  if (lastOf(l, line) > line) return null;
+  for (let i = line - 1; i >= 0 && line - i < MOST; i--) {
+    const p = item(l.text[i]!);
+    if (!p || p.indent >= it.indent) continue;
+    if (p.quote !== it.quote) return null;
+    const end = whole(l, line)[1],
+      after = beside(l, i, 1),
+      same = after !== null && p.number !== null && item(l.text[after]!)!.number === p.number,
+      sign = p.number === null || same ? p.sign : `${p.number + 1}${p.sign.slice(-1)}`,
+      start = l.start(line);
+    return drafted(l, i, Math.max(end, line), [start, start], (d, base) => {
+      const s = l.start(base),
+        text = p.lead + sign + p.gap + (p.task ? '[ ] ' : ''),
+        at = start - s + text.length;
+      d.make([{ range: { start: start - s, end: start - s + l.text[line]!.length }, text }], [at, at]);
+      if (!same) d.make(pushed(d.l, line - base));
+    });
+  }
+  return null;
+}
+
 /** Enter: goes on with the list or quote, and leaves it from an empty item. */
-export function enter(l: Lines, start: number, end: number): MdChange | null {
+export function enter(l: Lines, start: number, to: number): MdChange | null {
   const [line, column] = l.place(start),
     text = l.text[line]!,
     it = item(text),
     br = nl(l, line);
+  // Room at the place where words are divided would stand before the words of the new line.
+  const [last, till] = l.place(to),
+    end = to + /^[ \t]*/.exec(l.text[last]!.slice(till))![0].length;
   if (!it) {
     const quote = quoteOf(text),
       own = bare(text);
     if (quote && column >= quote.length) {
-      if (!own.trim() && start === end) return put(l.start(line), l.start(line) + text.length, '');
+      if (!own.trim() && start === to) return leave(l, line, '');
       return put(start, end, br + quote.replace(/ ?$/, ' ') + /^[ \t]*/.exec(own)![0]);
     }
     const room = /^[ \t]+/.exec(text)?.[0];
@@ -174,9 +223,8 @@ export function enter(l: Lines, start: number, end: number): MdChange | null {
   }
   const signs = it.lead.length + it.sign.length + (text.length > it.lead.length + it.sign.length ? it.gap.length : 0);
   if (column < signs) return null;
-  if (!it.words.trim() && start === end) {
-    if (it.indent) return shift(l, start, end, -1) ?? put(l.start(line), l.start(line) + text.length, it.quote);
-    return put(l.start(line), l.start(line) + text.length, it.quote);
+  if (!it.words.trim() && start === to) {
+    return (it.indent ? (outward(l, line, it) ?? shift(l, start, to, -1)) : null) ?? leave(l, line, it.quote);
   }
   const next = it.number === null ? it.sign : `${it.number + 1}${it.sign.slice(-1)}`;
   const own = it.lead + next + it.gap + (it.task ? '[ ] ' : '');
@@ -194,7 +242,7 @@ export function enter(l: Lines, start: number, end: number): MdChange | null {
       const s = l.start(base);
       const text2 = br + it.lead + (same ? it.sign : next) + it.gap + (it.task ? '[ ] ' : '');
       d.make([{ range: { start: start - s, end: end - s }, text: text2 }]);
-      if (!same) d.make(numbers(d.l, line - base));
+      if (!same) d.make(pushed(d.l, line - base + 1));
     }) ?? plain
   );
 }
