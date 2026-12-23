@@ -29,12 +29,13 @@ Pausing the queue holds pending items. An active encode can continue. Interrupte
 | Forms | Existing radio groups can be filled, not changed. No XFA. Scripts in a form never run; sums and checks are stored as data |
 | Redaction | Redacted pages become pictures. Words can be recognised again in the finished pictures, so nothing hidden returns |
 | Accessibility | A reading structure is made from the layout, so check it before relying on it |
-| Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures |
+| Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures. Trays, paper and state are what the system says about a printer. Margins are only known where its description may be read, and nothing is known on Windows. Printing to the very edge needs a printer that names such paper |
 | Office to PDF, built in | Lines can break in other places than in Office. Charts become an empty frame, equations plain text, and tracked changes are shown as accepted. Embedded objects, Windows drawings (EMF, WMF), shadows and some fills are left out. RTF and OpenDocument lose drawings, and RTF shows a table inside a table as text. Every result names what it lost |
 | Web pages to PDF | Free positions, background pictures and drawings are left out. Boxes beside each other are kept in simple cases |
 | PDF to Office | Spacing differs in the version for writing on. The version that looks the same keeps every line where it was, so its text doesn't reflow. Results were opened in LibreOffice, not in Microsoft Office |
 | Tables from a PDF | Columns can be moved, rows can't. Doubtful cells and totals are named, never corrected. Bank statements were tried with seven made-up layouts, not with every bank's; headings in other languages than the common European ones and Bengali are not recognised |
-| Scanners | Tried with a simulated scanner only. Scanners in the network are not searched for |
+| Scanners | Tried with a simulated scanner only. Scanners in the network are not searched for. A missing side is noticed by counting, not by reading page numbers. An open book is cut in the middle, and its curve stays. A white card or receipt on a white lid is not found by itself and has to be marked |
+| Cleaning scans | Pages turn upright only when their letters are clear. Lines are levelled up to about 8 degrees. Punch holes disappear when at least two dark ones lie in a row |
 | Photoshop files | The finished picture is read, not single layers |
 | Signatures | Trust, revocation lists and time stamps are judged from files you add, never through the internet. Without them the answer is “unknown”. OCSP answers aren't read |
 | Translation | Small models, added by you. Numbers, references and lost text are checked, wrong words are not. Not fit for contracts or medicine without a person who reads both languages. The page layout is not rebuilt |

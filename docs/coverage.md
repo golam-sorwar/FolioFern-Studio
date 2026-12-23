@@ -24,7 +24,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 03 | Remove pages | P04 | Done | – | page_operations_keep_geometry_links_and_counts |
 | 04 | Extract pages | P04 | Done | – | page_operations…, removed_pages_leave_no_pictures_behind |
 | 05 | Organise PDF | P04 | Done | Drag, keyboard, rotate, duplicate, insert | UI flow document |
-| 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, UI flows scan, device |
+| 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one, with cards, receipts, photos, books and piles. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, cards_are_cut_out_and_printed_in_their_real_size_on_one_page, UI flows scan, device, profiles, jam |
 | 07 | Compress PDF | §8 | Done | Lossless, quality presets and target size | compression_and_grey |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-57 entries: 37 done, 19 partial, 1 not built.
+58 entries: 38 done, 19 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -145,7 +145,8 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | E1.3 | PDF to PowerPoint with text, shapes and pictures apart | Partial | Untested | slides_keep_pictures_shapes_and_text_apart | Not opened in Microsoft PowerPoint |
 | E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, UI flow tables | Row lines can't be moved |
 | E1.5 | Web pages and Markdown with structure; saved pages with chosen files | Done | Untested | web_pages_and_markdown_keep_structure_and_escape_text, only_chosen_files_go_into_a_saved_page, UI flow webpage | Addresses are not fetched, on purpose |
-| E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, UI flow device | No real scanner was tried; Windows has no scanning |
+| E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, a_jam_or_a_pulled_cable_says_so_and_the_scanner_works_again, pages_before_a_jam_are_kept_and_no_early_end_is_silent, UI flows device, profiles, jam | No real scanner was tried; Windows has no scanning |
+| E1.7 | Scans put in order: upright, level, without dark edges and punch holes, with the scan kept | Done | Untested | a_page_scanned_askew_becomes_level, a_row_of_punch_holes_disappears, dark_edges_turn_to_paper_and_dark_content_stays, separate_photos_are_found_where_they_lie | Tried on generated pages only. Holes that look white are not found |
 | F1.1 | Every kind of field, suggested places, tab order, sums and checks; scripts never run | Partial | Untested | every_kind_of_field_shows_in_two_readers_before_and_after_flattening, sums_and_checks_work_as_data_and_scripts_never_run, places_to_fill_in_are_suggested_with_names, UI flow build | Existing radio groups can't be changed. Not opened in Acrobat |
 | F1.2 | Filling from Excel, CSV and others with columns, doubles and gaps named | Done | Untested | a_workbook_fills_one_form_per_row_and_problems_are_named, UI flow forms | – |
 | F1.3 | Allowed changes, trust, revocation lists and time stamps from files | Partial | Untested | certification_tells_allowed_changes_from_others, a_time_stamp_is_checked_on_its_own, UI flow trust | OCSP answers, system key stores |
@@ -157,7 +158,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | G1.4 | Split preview and near-blank pages that can be kept | Done | Untested | near_blank_pages_can_be_kept_out_of_a_split, UI flow assembling | – |
 | G1.5 | Print boxes, margins for binding, flipping, scaling | Done | Untested | page_boxes_are_set_and_forgotten | – |
 | G1.6 | Picture watermarks, numbers that continue across files | Done | Untested | picture_watermarks_are_stored_once, pages_comments_and_printing_through_the_whole_application | – |
-| G1.7 | Printing that keeps letters, with layouts and preview | Partial | Untested | printing_keeps_letters_and_lays_out_sheets, UI flow printing | Tried with a stand-in for the printing system, not a real printer. Windows prints pictures |
+| G1.7 | Printing that keeps letters, with layouts and preview | Partial | Untested | printing_keeps_letters_and_lays_out_sheets, a_printer_tells_its_paper_trays_margins_and_state, only_choices_of_the_printer_are_sent, UI flow printing | Tried with a stand-in for the printing system, not a real printer. Windows prints pictures |
 | G1.8 | Replies, decisions, filters and exchange of comments | Done | Untested | replies_and_decisions_follow_their_comment, comments_travel_to_another_copy_once, UI flow reviewing | – |
 | G1.9 | Comparing with alignment, tolerance and reports | Done | Untested | pages_without_words_are_matched_by_their_look, small_shifts_are_no_difference_but_numbers_and_dates_are, UI flow comparing | – |
 | G1.10 | Reading structure and its correction | Partial | Untested | a_reading_structure_is_made_and_corrected | Not judged with a screen reader |

@@ -16,6 +16,7 @@ pub mod scan;
 pub mod solve;
 #[cfg(any(target_os = "macos", windows))]
 mod system;
+pub mod tidy;
 
 use ff_core::{ColourPolicy, MetadataPolicy, Operation, OrientMode, OutputFacts, Result, Warning};
 use image::DynamicImage;
@@ -139,6 +140,19 @@ pub fn apply(pic: &mut Picture, op: &Operation) -> Result<()> {
         Operation::ShapeOverlay { .. } => overlay::shape(pic, op),
         Operation::StraightenPage { corners } => scan::straighten(pic, corners.as_deref()),
         Operation::CleanPage { look } => scan::clean(pic, *look),
+        Operation::TidyPage {
+            upright,
+            level,
+            edges,
+            holes,
+        } => {
+            if *upright {
+                return Err(ff_core::FfError::invalid(
+                    "this step needs more than the picture itself",
+                ));
+            }
+            tidy::tidy(pic, *level, *edges, *holes)
+        }
         Operation::Density { ppi } => {
             if !(1.0..=10_000.0).contains(ppi) {
                 return Err(ff_core::FfError::invalid("print resolution must be 1 to 10000 PPI"));

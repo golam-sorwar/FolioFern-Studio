@@ -722,8 +722,16 @@ impl Broker {
             return Err(FfError::invalid("there is nothing to do"));
         }
         let extras = r.extras.iter().map(|i| self.source(i)).collect::<Result<Vec<_>>>()?;
-        let item = |mut own: Vec<FileRef>| {
-            let name = own.first().map_or_else(|| "Untitled.pdf".into(), |f| f.name.clone());
+        // A name may hold dots, so the ending of the file follows it.
+        let named = |n: usize, f: &str| match r.names.get(n).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+            Some(own) => format!("{own}.{}", ff_export::names::ext(f)),
+            None => f.to_owned(),
+        };
+        if r.names.iter().any(|n| n.len() > 200) {
+            return Err(FfError::invalid("use a shorter name"));
+        }
+        let item = |n: usize, mut own: Vec<FileRef>| {
+            let name = own.first().map_or_else(|| "Untitled.pdf".into(), |f| named(n, &f.name));
             own.extend(extras.iter().cloned());
             Item {
                 name,
@@ -758,7 +766,7 @@ impl Broker {
         let numbered = |s: &Operation| matches!(s, Operation::Stamp { across: true, .. });
         let mut used = 0;
         let items: Vec<Item> = if r.combine || blank {
-            vec![item(own)]
+            vec![item(0, own)]
         } else if r
             .steps
             .iter()
@@ -772,7 +780,10 @@ impl Broker {
                     continue;
                 }
                 used += self.carry_on(&f, &mut steps, used)?;
-                items.push(Item { steps, ..item(vec![f]) });
+                items.push(Item {
+                    steps,
+                    ..item(n, vec![f])
+                });
             }
             items
         } else {
@@ -782,9 +793,9 @@ impl Broker {
                     Some(s) if s.is_empty() => None,
                     Some(s) => Some(Item {
                         steps: s.to_vec(),
-                        ..item(vec![f])
+                        ..item(n, vec![f])
                     }),
-                    None => Some(item(vec![f])),
+                    None => Some(item(n, vec![f])),
                 })
                 .collect()
         };
@@ -1386,6 +1397,15 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
+            Command::FindThings { handle } => {
+                match self
+                    .briefly(handle, |input| self.thumbs.ask(None, Ask::FindThings { input }))?
+                    .0
+                {
+                    Answer::Outlines(o) => to_json(o),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
             Command::Fonts => match self.thumbs.ask(None, Ask::Fonts)?.0 {
                 Answer::Names(n) => to_json(n),
                 _ => Err(FfError::WorkerCrashed),
@@ -1501,16 +1521,19 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
-            Command::Printers => to_json(crate::print::printers()),
+            Command::Printers => to_json(crate::print::Printing::system().printers()),
             Command::PrintFile {
                 handle,
                 printer,
                 copies,
                 sides,
+                options,
             } => {
-                self.briefly(handle, |i| crate::print::send(&i.path, &printer, copies, sides))?;
+                let system = crate::print::Printing::system();
+                self.briefly(handle, |i| system.send(&i.path, &printer, copies, sides, &options))?;
                 done()
             }
+            Command::PrinterDetails { printer } => to_json(crate::print::Printing::system().details(&printer)?),
             Command::Compare { left, right, options } => {
                 let r = self.briefly(left, |left| {
                     self.briefly(right, |right| {

@@ -154,6 +154,10 @@ pub enum Ask {
     FindPage {
         id: String,
     },
+    /// Outlines of the separate things on a scan, such as photos on the glass.
+    FindThings {
+        input: Input,
+    },
     /// Names of the fonts that text can be set in.
     Fonts,
     /// Names in a font file, if it can be used.
@@ -288,6 +292,7 @@ pub enum Answer {
     Media(serde_json::Value),
     Hits(Vec<SearchHit>),
     Corners(Option<Vec<crate::Point>>),
+    Outlines(Vec<Vec<crate::Point>>),
     Names(Vec<String>),
     Differences(Vec<PageDifference>),
     Details(Box<crate::PdfDetails>),

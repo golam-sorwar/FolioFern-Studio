@@ -23,6 +23,10 @@ destination?: Destination, resource?: Resource,
  */
 combine?: boolean, 
 /**
+ * Names for the results without their ending, one for each input, in place of the names of the files.
+ */
+names?: Array<string>, 
+/**
  * Files that need other steps than the rest, or are left out.
  */
 exceptions?: Array<Exception>, };

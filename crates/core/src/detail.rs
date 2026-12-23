@@ -39,9 +39,10 @@ choice!(PrintLayout {
     Booklet,
     Poster
 });
-// Shrink leaves pages that fit at their own size.
+// Shrink leaves pages that fit at their own size. Fill leaves no white edge and cuts off what is too much.
 choice!(PrintScale {
     Fit,
+    Fill,
     Shrink,
     Actual,
     Custom

@@ -5,6 +5,9 @@
 - Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
 - Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
 - Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first
+- Scans can be cleaned: turned upright, levelled, without dark edges and punch holes, with the first scan kept to compare. Profiles for ID cards in real size, receipts, photos and books, and guided backs for a scanner that reads one side
+- A scan that breaks off after some pages says so. Before, it counted as complete
+- Printing shows the printer's paper, trays, margins and state on Linux and macOS, keeps your own presets, fills a sheet without a white edge and guides printing the backs by hand
 
 ## 0.3.0 · QuireHut
 

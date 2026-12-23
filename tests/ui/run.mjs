@@ -56,8 +56,8 @@ const helpers = (app) => {
   };
 };
 
-async function until(test, what) {
-  for (let i = 0; i < 60; i++) {
+async function until(test, what, tries = 60) {
+  for (let i = 0; i < tries; i++) {
     if (await test()) return;
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -1382,6 +1382,39 @@ const flows = {
     const f = join(out, 'booklet.pdf');
     assert.match(execFileSync('pdffonts', [f]).toString(), /Helvetica/);
     assert.match(execFileSync('pdftotext', ['-f', '1', '-l', '1', f, '-']).toString(), /Valley Survey/);
+    // What a printer can do, a preset of one's own, and backs printed by hand, with programs in place of the real ones.
+    const sent = () => readFileSync(join(process.env.FF_PRINTING, 'sent.txt'), 'utf8');
+    await box.getByText('Ready · media low').waitFor();
+    await box.getByLabel('Preset', { exact: true }).selectOption('Two pages on a sheet');
+    await box.getByRole('combobox', { name: 'Paper', exact: true }).selectOption('a4');
+    await box.getByText('Side 1 of 3').waitFor({ timeout: 60000 });
+    await box.getByText('leaves up to').waitFor();
+    await box.getByRole('button', { name: 'Use it as the margin' }).click();
+    await box.getByText('leaves up to').waitFor({ state: 'detached' });
+    await box.getByLabel('Tray').selectOption({ label: 'Large tray' });
+    await box.getByRole('button', { name: 'Save these settings as a preset' }).click();
+    await box.getByLabel('Name of the preset').fill('Office two-up');
+    await box.getByRole('button', { name: 'Save', exact: true }).click();
+    await box.getByRole('button', { name: 'Delete the preset Office two-up' }).waitFor();
+    await box.getByLabel('Two-sided').selectOption('hand');
+    await box.getByText('Side 1 of 2').waitFor({ timeout: 60000 });
+    await page.waitForTimeout(500);
+    await shot('print-hand');
+    await box.getByRole('button', { name: 'Print the fronts' }).click();
+    await box.getByText('Leave it as it lies').waitFor();
+    assert.match(sent(), /-o\nsides=one-sided\n/);
+    assert.match(sent(), /-o\nPageSize=A4\n-o\nInputSlot=Tray2\n/);
+    const text = (n) => execFileSync('pdftotext', ['-f', n, '-l', n, join(process.env.FF_PRINTING, 'sent.pdf'), '-']).toString();
+    assert.match(text('1'), /Valley Survey/);
+    assert.match(text('2'), /Appendix 4/);
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(700);
+    await shot('print-hand-small');
+    await box.getByRole('button', { name: 'Print the backs' }).click();
+    await box.waitFor({ state: 'detached', timeout: 60000 });
+    // Three sides on two sheets: the empty back of the last one is drawn first.
+    assert.equal(text('1').trim(), '');
+    assert.doesNotMatch(text('2'), /Valley Survey|Appendix 4/);
   },
 
   /** Splitting shows its files first, a picture goes on every page of several PDFs, and the structure of a document. */
@@ -1558,6 +1591,153 @@ const flows = {
     await press('Create PDF');
     const f = await saveAs('Scan.pdf');
     assert.match(execFileSync('pdfinfo', [f]).toString(), new RegExp(`Pages:\\s+${n - 1}\\b`));
+  },
+
+  /** Profiles of scanning: a preview with marked parts, cleaning that can be taken back, an ID card, receipts, a book. */
+  async profiles({ page, shot, tool, press, saveAs, view }) {
+    if (!simulated) return console.log('     profiles: not run, because SANE is not installed');
+    await tool('Scan from a device');
+    const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem'),
+      look = page.getByRole('dialog'),
+      many = (n) => until(async () => (await pages.count()) === n, `${n} pages`);
+    await view().getByLabel('Resolution').selectOption('100');
+    await view().getByLabel('Paper size').selectOption('a5');
+
+    // Two parts of the glass, marked on a quick preview and moved with the keyboard.
+    await press('Quick preview…');
+    await look.getByRole('button', { name: 'Add a part' }).click();
+    await look.getByRole('button', { name: 'Add a part' }).click();
+    await look.getByRole('button', { name: 'Bottom right corner of part 2' }).focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.waitForTimeout(400);
+    await shot('scan-parts');
+    await look.getByRole('button', { name: 'Scan 2 parts' }).click();
+    await many(2);
+
+    // Cleaning works on copies. The scan returns, and so does a page that was removed.
+    await view().getByText('Clean up', { exact: true }).click();
+    await view().getByRole('combobox', { name: 'Paper', exact: true }).selectOption('grey');
+    await press('Clean up 2 pages');
+    await until(async () => (await view().getByText('Changed').count()) === 2, 'both pages are cleaned');
+    await press('Look at page 1');
+    await look.getByRole('button', { name: 'Right' }).click();
+    await look.getByRole('button', { name: 'Show the scan before' }).click();
+    await page.waitForTimeout(400);
+    await shot('scan-look');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(400);
+    const end = await look.getByRole('button', { name: 'Done' }).boundingBox();
+    assert.ok(end.y + end.height <= 640 && end.x + end.width <= 1024, 'the dialog fits');
+    await shot('scan-look-small');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await look.getByRole('button', { name: 'Use the original scan' }).click();
+    await look.getByRole('button', { name: 'Show the scan before' }).waitFor({ state: 'detached' });
+    await look.getByRole('button', { name: 'Bring back the whole scan' }).click();
+    await look.getByRole('button', { name: 'Done' }).click();
+    await many(1);
+    await press('Remove page 1');
+    await press('Bring back 1 removed page');
+    await many(1);
+    await press('Scan page 1 again');
+    await view().getByRole('button', { name: 'Scan page 1 again', exact: true }).last().click();
+    await view().getByRole('button', { name: 'Scan more' }).waitFor({ timeout: 20000 });
+    await press('Look at page 1');
+    await look.getByRole('button', { name: 'Bring back the earlier scan' }).click();
+    await look.getByRole('button', { name: 'Done' }).click();
+    await press('Remove page 1');
+
+    // Both sides of a card on one page.
+    await view().getByLabel('What you scan').selectOption({ label: 'ID card, both sides' });
+    await press('Scan the front');
+    await many(1);
+    await view().getByText('The edges of the card were not found').waitFor();
+    await press('Scan the other side');
+    await many(2);
+    await view().getByRole('combobox', { name: 'Page', exact: true }).selectOption('letter');
+    await press('Create PDF');
+    const card = execFileSync('pdfinfo', [await saveAs('card.pdf')]).toString();
+    assert.match(card, /Pages:\s+1\b/);
+    assert.match(card, /612 x 792/);
+    await press('Change settings');
+
+    // Receipts become files of their own, under names that can be changed first.
+    await view().getByLabel('What you scan').selectOption({ label: 'Receipts, a file for each' });
+    await view().getByLabel('Name of receipt 1').fill('Bakery 4.20');
+    assert.match(await view().getByLabel('Name of receipt 2').inputValue(), /^Receipt \d{4}-\d\d-\d\d 002$/);
+    await shot('scan-receipts');
+    // A name stays with its receipt when the order changes.
+    await press('Move page 1 forward');
+    assert.equal(await view().getByLabel('Name of receipt 2').inputValue(), 'Bakery 4.20');
+    await press('Create 2 PDFs');
+    await view().getByText('Bakery 4.20.pdf').waitFor({ timeout: 60000 });
+    await view()
+      .getByText(/^Receipt .* 002\.pdf$/)
+      .waitFor();
+    await press('Change settings');
+
+    // A book: scan after scan, two pages each, until somebody stops it.
+    await view().getByLabel('What you scan').selectOption({ label: 'Book, page after page' });
+    await view().getByLabel('Time to turn the page').fill('2');
+    await press('Start timed scan');
+    await view()
+      .getByText(/Next scan in/)
+      .waitFor({ timeout: 20000 });
+    await press('Scan now');
+    await until(async () => (await pages.count()) >= 6, 'two spreads');
+    await view()
+      .getByText(/Next scan in/)
+      .waitFor({ timeout: 20000 });
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(300);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('scan-book-small');
+    await press('Stop scanning');
+    await view().getByRole('button', { name: 'Start timed scan' }).waitFor();
+    assert.equal((await pages.count()) % 2, 0, 'every spread became two pages');
+  },
+
+  /** A pile whose fronts and backs jam: nothing is lost, and the pages end in order. */
+  async jam({ page, shot, tool, press, view }) {
+    if (!simulated) return console.log('     jam: not run, because SANE is not installed');
+    await tool('Scan from a device');
+    const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem');
+    await view().getByLabel('Resolution').selectOption('600');
+    await view().getByLabel('Paper size').selectOption('a5');
+    await view().getByLabel('Paper source').selectOption({ label: 'Feeder' });
+    // Stopping ends a pile early in the same way as a jam does.
+    await press('Scan');
+    await until(async () => (await pages.count()) >= 1, 'a first page', 300);
+    await press('Stop scanning');
+    await view().getByText('The scan was stopped').waitFor();
+    const some = await pages.count();
+    assert.ok(some < 10);
+    await view().getByLabel('Resolution').selectOption('75');
+    await press('Scan more');
+    await until(async () => (await pages.count()) === some + 10, 'the remaining sheets', 300);
+    await view()
+      .getByText(new RegExp(`Take the ${some + 10} sheets out`))
+      .waitFor();
+    await press('Scan the backs');
+    await view()
+      .getByText(new RegExp(`10 of ${some + 10} backs arrived`))
+      .waitFor({ timeout: 30000 });
+    assert.match(await view().locator('.backs').textContent(), new RegExp(`pages ${2 * (some + 10)}, ${2 * (some + 9)}, `));
+    await view().getByLabel('Sheets without a back').fill('1');
+    await shot('scan-backs');
+    await press('Sort the backs in now');
+    await view().getByText('This side is missing').first().waitFor();
+    // Said beforehand, one missing back is no surprise; more than one is.
+    assert.equal(await view().getByText('Check the order of the pages').count(), some > 1 ? 1 : 0);
+    assert.equal(await pages.count(), 2 * (some + 10));
+    assert.match(await pages.nth(1).textContent(), /This side is missing/);
+    assert.doesNotMatch(await pages.nth(3).textContent(), /This side is missing/);
+    await view()
+      .getByText(new RegExp(`${some} missing sides? will be left out`))
+      .waitFor();
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(500);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('scan-missing-small');
   },
 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
@@ -1747,6 +1927,33 @@ if (simulated) {
     'number_of_devices 1\nmode Color\ndepth 8\nresolution 75\ntest-picture "Solid white"\nsource "Flatbed"\n',
   );
   process.env.SANE_CONFIG_DIR = d;
+  process.on('exit', () => rmSync(d, { recursive: true, force: true }));
+}
+
+// Programs in place of the printing system. They answer as it does and keep what they were given.
+{
+  const d = mkdtempSync(join(tmpdir(), 'ff-print-')),
+    say = (name, body) => writeFileSync(join(d, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  say(
+    'lpstat',
+    `case "$1" in -d) echo 'system default destination: Test_Printer';; -e) echo Test_Printer;;
+-l) printf 'printer Test_Printer is idle.  enabled since today\\n\\tAlerts: media-low-warning\\n';;
+-a) echo 'Test_Printer accepting requests since today';; esac`,
+  );
+  say(
+    'lpoptions',
+    `echo 'PageSize/Media Size: *A4 A4.Borderless Letter'
+echo 'InputSlot/Media Source: *Auto Tray2'
+echo 'Duplex/2-Sided Printing: *None DuplexNoTumble DuplexTumble'
+echo 'ColorModel/Output Mode: Gray *RGB'`,
+  );
+  say('lp', `printf '%s\\n' "$@" > '${d}/sent.txt'\nfor f in "$@"; do :; done\ncp "$f" '${d}/sent.pdf'`);
+  mkdirSync(join(d, 'ppd'));
+  writeFileSync(
+    join(d, 'ppd/Test_Printer.ppd'),
+    '*ImageableArea A4/A4: "12 14 580 830"\n*InputSlot Tray2/Large tray: ""\n*PaperDimension A4/A4: "595 842"\n',
+  );
+  process.env.FF_PRINTING = d;
   process.on('exit', () => rmSync(d, { recursive: true, force: true }));
 }
 
