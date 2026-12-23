@@ -65,6 +65,7 @@ interface Results {
   search: SearchHit[];
   findPage: Point[] | null;
   fonts: string[];
+  findThings: Point[][];
   addFont: string[] | null;
   addedFonts: string[];
   removeFont: null;

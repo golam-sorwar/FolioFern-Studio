@@ -689,6 +689,13 @@ impl Viewer {
                 Some(Open::Image(d)) => just(Answer::Corners(ff_imaging::scan::find(d.full()?).map(|c| c.to_vec()))),
                 _ => Err(FfError::invalid("this is not an image")),
             },
+            Ask::FindThings { input } => {
+                let mut p = decode::decode(&pipeline::read(&input)?, None)?;
+                geometry::orient(&mut p)?;
+                just(Answer::Outlines(
+                    scan::things(p.image()).into_iter().map(|c| c.to_vec()).collect(),
+                ))
+            }
             Ask::Fonts => just(Answer::Names(ff_pdf::font::families())),
             Ask::FontFile { input } => just(Answer::Names(ff_pdf::font::check_file(&pipeline::read(&input)?)?)),
             Ask::Languages => just(Answer::Languages(models::languages(models::root().as_deref()))),

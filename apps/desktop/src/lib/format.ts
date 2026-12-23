@@ -235,6 +235,8 @@ export function note(w: Warning): string {
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
   if (w.code === 'replace-overlaps') return `${plural(Number(w.detail), 'match', 'matches')} now run into something beside them`;
   if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
+  if (w.code === 'holes-filled') return `${plural(Number(w.detail), 'punch hole')} painted over`;
+  if (w.code === 'direction-unknown') return 'It has too few clear letters to tell which way is up';
   if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
   if (w.code === 'comments-skipped') return `Comments not taken over: ${w.detail}`;

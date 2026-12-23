@@ -666,6 +666,25 @@ pub enum Operation {
     CleanPage {
         look: ScanLook,
     },
+    /// Puts a scanned page in order. Whatever is not certain stays as it is.
+    TidyPage {
+        /// Turns a page that lies sideways or upside down, by its letters.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        upright: bool,
+        /// Levels lines of text that run slightly uphill or downhill.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        level: bool,
+        /// Paints dark strips along the edges in the colour of the paper.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        edges: bool,
+        /// Paints a row of punch holes in the colour of the paper.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        holes: bool,
+    },
     Density {
         ppi: f32,
     },
@@ -1575,6 +1594,7 @@ impl Operation {
             | ShapeOverlay { .. }
             | StraightenPage { .. }
             | CleanPage { .. }
+            | TidyPage { .. }
             | Density { .. }
             | RemoveBackground { .. }
             | PictureOverlay { .. }

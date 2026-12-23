@@ -398,6 +398,26 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 crate::cutout::remove(&mut p, background.as_deref(), strokes, edge, None)?;
                 Ok(Value::Image(p, b))
             }
+            Operation::TidyPage {
+                upright: true,
+                level,
+                edges,
+                holes,
+            } => {
+                ff_imaging::apply(&mut p, &Operation::Orient { mode: OrientMode::Auto })?;
+                match ocr::direction(p.image()) {
+                    Some(t) => ff_imaging::geometry::rotate(&mut p, t as f32, None)?,
+                    None => p.warn("direction-unknown", "too few clear letters"),
+                }
+                let rest = Operation::TidyPage {
+                    upright: false,
+                    level: *level,
+                    edges: *edges,
+                    holes: *holes,
+                };
+                ff_imaging::apply(&mut p, &rest)?;
+                Ok(Value::Image(p, b))
+            }
             Operation::Restore { scale, gentle } => {
                 let progress = c.progress;
                 crate::restore::restore(&mut p, *scale, *gentle, &|n, t| {

@@ -119,6 +119,194 @@ pub fn find(img: &DynamicImage) -> Option<Corners> {
     }))
 }
 
+/// Finds separate things on a plain background, such as photos or cards on the glass. Each is a tilted rectangle,
+/// in reading order. Things that fade into the background are left for the person to mark.
+pub fn things(img: &DynamicImage) -> Vec<Corners> {
+    let k = (700.0 / img.width().max(img.height()) as f32).min(1.0);
+    let small = img
+        .thumbnail(
+            (img.width() as f32 * k).max(1.0) as u32,
+            (img.height() as f32 * k).max(1.0) as u32,
+        )
+        .to_rgb8();
+    let (w, h) = (small.width() as usize, small.height() as usize);
+    if w < 40 || h < 40 {
+        return vec![];
+    }
+    // The background is what surrounds everything.
+    let rim = (w.min(h) / 50).max(2);
+    let edge: Vec<[u8; 3]> = (0..w * h)
+        .filter(|i| {
+            let (x, y) = (i % w, i / w);
+            x < rim || y < rim || x + rim >= w || y + rim >= h
+        })
+        .map(|i| small.get_pixel((i % w) as u32, (i / w) as u32).0)
+        .collect();
+    let back: [u8; 3] = std::array::from_fn(|c| {
+        let mut v: Vec<u8> = edge.iter().map(|p| p[c]).collect();
+        *v.select_nth_unstable(edge.len() / 2).1
+    });
+    let far = |p: &[u8; 3]| (0..3).map(|c| p[c].abs_diff(back[c])).max().unwrap_or(0);
+    if edge.iter().filter(|p| far(p) <= 24).count() * 10 < edge.len() * 7 {
+        return vec![];
+    }
+    let hit: Vec<bool> = small.pixels().map(|p| far(&p.0) > 22).collect();
+    // Small gaps are closed, so that one photo is not taken for two.
+    let near = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        (y.saturating_sub(1)..=(y + 1).min(h - 1))
+            .any(|v| (x.saturating_sub(1)..=(x + 1).min(w - 1)).any(|u| hit[v * w + u]))
+    };
+    let on: Vec<bool> = (0..w * h).map(near).collect();
+    let mut seen = vec![false; w * h];
+    let mut found: Vec<(f32, Corners)> = vec![];
+    for start in 0..w * h {
+        if seen[start] || !on[start] {
+            continue;
+        }
+        let (mut todo, mut part) = (vec![start], vec![]);
+        seen[start] = true;
+        while let Some(i) = todo.pop() {
+            part.push(i);
+            let (x, y) = (i % w, i / w);
+            for (ok, j) in [
+                (x > 0, i.wrapping_sub(1)),
+                (x + 1 < w, i + 1),
+                (y > 0, i.wrapping_sub(w)),
+                (y + 1 < h, i + w),
+            ] {
+                if ok && !seen[j] && on[j] {
+                    seen[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+        if part.len() * 90 < w * h {
+            continue;
+        }
+        let outer = hull(
+            part.iter()
+                .map(|i| ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5))
+                .collect(),
+        );
+        let Some((q, covered)) = tightest(&outer) else { continue };
+        let size = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+        let (a, b) = (size(q[0], q[1]), size(q[1], q[2]));
+        // Loose lines of text and round or ragged shapes are no photo or card.
+        if a.min(b) < 12.0 || covered < 0.8 || (part.len() as f32) < a * b * 0.35 || a * b > (w * h) as f32 * 0.96 {
+            continue;
+        }
+        let c = q.iter().fold((0.0, 0.0), |s, p| (s.0 + p.0 / 4.0, s.1 + p.1 / 4.0));
+        // Back over the closed gap and the soft edge.
+        let (ka, kb) = (1.0 - 3.0 / a, 1.0 - 3.0 / b);
+        let (ux, uy) = ((q[1].0 - q[0].0) / a, (q[1].1 - q[0].1) / a);
+        let q = q.map(|p| {
+            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+            let (along, across) = ((dx * ux + dy * uy) * ka, (dy * ux - dx * uy) * kb);
+            Point {
+                x: ((c.0 + along * ux - across * uy) / w as f32).clamp(0.0, 1.0),
+                y: ((c.1 + along * uy + across * ux) / h as f32).clamp(0.0, 1.0),
+            }
+        });
+        found.push((a * b, q));
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let middle = |q: &Corners| Point {
+        x: q.iter().map(|p| p.x).sum::<f32>() / 4.0,
+        y: q.iter().map(|p| p.y).sum::<f32>() / 4.0,
+    };
+    let mut out: Vec<Corners> = vec![];
+    for (_, q) in found {
+        // A detail inside a photo belongs to it.
+        let m = middle(&q);
+        let inside = |o: &Corners| {
+            (0..4).all(|i| {
+                let (a, b) = (o[i], o[(i + 1) % 4]);
+                (b.x - a.x) * (m.y - a.y) - (b.y - a.y) * (m.x - a.x) >= 0.0
+            })
+        };
+        if !out.iter().any(inside) {
+            out.push(q);
+        }
+    }
+    // Rows from the top, each from the left.
+    out.sort_by(|a, b| middle(a).y.total_cmp(&middle(b).y));
+    let mut rows: Vec<Vec<Corners>> = vec![];
+    for q in out {
+        let tall = q[3].y.max(q[2].y) - q[0].y.min(q[1].y);
+        match rows.last_mut().filter(|r| middle(&q).y - middle(&r[0]).y < tall / 2.0) {
+            Some(r) => r.push(q),
+            None => rows.push(vec![q]),
+        }
+    }
+    for r in &mut rows {
+        r.sort_by(|a, b| middle(a).x.total_cmp(&middle(b).x));
+    }
+    rows.concat()
+}
+
+/// The points that a tight string around all of them would touch, clockwise on a picture.
+fn hull(mut p: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    p.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    p.dedup();
+    let side = |points: &mut dyn Iterator<Item = (f32, f32)>| {
+        let mut v: Vec<(f32, f32)> = vec![];
+        for c in points {
+            while let [.., a, b] = v[..] {
+                if (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0) > 0.0 {
+                    break;
+                }
+                v.pop();
+            }
+            v.push(c);
+        }
+        v.pop();
+        v
+    };
+    let mut v = side(&mut p.iter().copied());
+    v.extend(side(&mut p.iter().rev().copied()));
+    v
+}
+
+/// The smallest rectangle around a hull, from its top left corner, and the share of it that the hull fills.
+fn tightest(p: &[(f32, f32)]) -> Option<([(f32, f32); 4], f32)> {
+    if p.len() < 3 {
+        return None;
+    }
+    let mut best: Option<(f32, [(f32, f32); 4])> = None;
+    for i in 0..p.len() {
+        let (a, b) = (p[i], p[(i + 1) % p.len()]);
+        let l = (b.0 - a.0).hypot(b.1 - a.1);
+        if l < 1e-3 {
+            continue;
+        }
+        let (ux, uy) = ((b.0 - a.0) / l, (b.1 - a.1) / l);
+        let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+        for q in p {
+            let (s, t) = (q.0 * ux + q.1 * uy, q.1 * ux - q.0 * uy);
+            lo = (lo.0.min(s), lo.1.min(t));
+            hi = (hi.0.max(s), hi.1.max(t));
+        }
+        let size = (hi.0 - lo.0) * (hi.1 - lo.1);
+        if best.is_none_or(|b| size < b.0 * 0.999) {
+            let at = |s: f32, t: f32| (s * ux - t * uy, s * uy + t * ux);
+            best = Some((size, [at(lo.0, lo.1), at(hi.0, lo.1), at(hi.0, hi.1), at(lo.0, hi.1)]));
+        }
+    }
+    let (size, mut q) = best?;
+    let first = (0..4).min_by(|a, b| (q[*a].0 + q[*a].1).total_cmp(&(q[*b].0 + q[*b].1)))?;
+    q.rotate_left(first);
+    let own = (0..p.len())
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum::<f32>()
+        .abs()
+        / 2.0;
+    (size > 0.0).then_some((q, own / size))
+}
+
 /// The brightness that best separates two groups.
 fn two_groups(i: &GrayImage) -> u8 {
     let mut n = [0f64; 256];
@@ -386,6 +574,76 @@ mod tests {
                 "{look:?}"
             );
         }
+    }
+    #[test]
+    fn separate_photos_are_found_where_they_lie() {
+        // Two photos side by side, one of them tilted, and a small one below. A line of text is no photo.
+        let tilt = 6f32.to_radians();
+        let i = RgbaImage::from_fn(850, 1100, |x, y| {
+            let (fx, fy) = (x as f32, y as f32);
+            let (dx, dy) = (fx - 600.0, fy - 300.0);
+            let (u, v) = (dx * tilt.cos() + dy * tilt.sin(), dy * tilt.cos() - dx * tilt.sin());
+            let shade = ((x / 7 + y / 5) % 90) as u8;
+            if (80..330).contains(&x) && (120..480).contains(&y) {
+                Rgba([60 + shade, 90, 140, 255])
+            } else if u.abs() < 150.0 && v.abs() < 100.0 {
+                Rgba([150, 40 + shade, 60, 255])
+            } else if (100..260).contains(&x) && (700..820).contains(&y) {
+                Rgba([30, 110, 50 + shade, 255])
+            } else if (400..700).contains(&x) && (900..906).contains(&y) && x % 11 < 7 {
+                Rgba([20, 20, 20, 255])
+            } else {
+                Rgba([246, 246, 243, 255])
+            }
+        });
+        let found = things(&DynamicImage::ImageRgba8(i));
+        assert_eq!(found.len(), 3, "{found:?}");
+        let near = |q: &Corners, want: [(f32, f32); 4]| {
+            for (p, w) in q.iter().zip(want) {
+                let (x, y) = (p.x * 850.0, p.y * 1100.0);
+                assert!((x - w.0).abs() < 7.0 && (y - w.1).abs() < 7.0, "{x},{y} is not {w:?}");
+            }
+        };
+        near(
+            &found[0],
+            [(80.0, 120.0), (330.0, 120.0), (330.0, 480.0), (80.0, 480.0)],
+        );
+        let at = |u: f32, v: f32| {
+            (
+                600.0 + u * tilt.cos() - v * tilt.sin(),
+                300.0 + v * tilt.cos() + u * tilt.sin(),
+            )
+        };
+        near(
+            &found[1],
+            [
+                at(-150.0, -100.0),
+                at(150.0, -100.0),
+                at(150.0, 100.0),
+                at(-150.0, 100.0),
+            ],
+        );
+        near(
+            &found[2],
+            [(100.0, 700.0), (260.0, 700.0), (260.0, 820.0), (100.0, 820.0)],
+        );
+        assert!(found.iter().all(|q| check(q).is_ok()));
+    }
+    #[test]
+    fn a_page_of_text_and_a_busy_picture_hold_no_photos() {
+        let text = RgbaImage::from_fn(600, 800, |x, y| {
+            let ink = (60..540).contains(&x) && (60..740).contains(&y) && y % 24 < 9 && x % 9 < 5;
+            Rgba(if ink { [20, 20, 20, 255] } else { [250, 250, 250, 255] })
+        });
+        assert!(things(&DynamicImage::ImageRgba8(text)).is_empty());
+        let busy = RgbaImage::from_fn(600, 400, |x, y| Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255]));
+        assert!(things(&DynamicImage::ImageRgba8(busy)).is_empty());
+        assert!(things(&DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+            500,
+            500,
+            Rgba([255; 4])
+        )))
+        .is_empty());
     }
     #[test]
     fn never_guesses() {

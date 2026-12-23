@@ -1397,6 +1397,15 @@ impl Broker {
                 if !self.added_fonts().contains(&name) {
                     return Err(missing("font"));
                 }
+            Command::FindThings { handle } => {
+                match self
+                    .briefly(handle, |input| self.thumbs.ask(None, Ask::FindThings { input }))?
+                    .0
+                {
+                    Answer::Outlines(o) => to_json(o),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
                 fs::remove_file(self.fonts().join(&name))?;
                 self.reload_fonts();
                 done()

@@ -159,6 +159,10 @@ pub enum Command {
         handle: String,
         rule: SplitBy,
     },
+    /// Outlines of the separate things on a scan, clockwise from the top left, as fractions of the picture.
+    FindThings {
+        handle: String,
+    },
     /// Printers that take a finished PDF as it is. None where only the system dialog can print.
     Printers,
     /// Sends a finished PDF to a printer without turning it into pictures.
