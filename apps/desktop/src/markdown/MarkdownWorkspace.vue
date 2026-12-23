@@ -59,7 +59,8 @@ const props = defineProps<{ id: string; desk: Desk }>();
 const d = props.desk,
   l = d.lines;
 const editor = useTemplateRef('editor'),
-  preview = useTemplateRef('preview');
+  preview = useTemplateRef('preview'),
+  outline = useTemplateRef('outline');
 const visible = useVisible();
 
 // ---- how it looks ----
@@ -113,10 +114,11 @@ async function show(m: Mode) {
 }
 // ---- both sides scroll together ----
 const active = ref(-1);
-function sourceMoved() {
+function sourceMoved(writing = false) {
   const t = editor.value?.top();
   if (!t) return;
-  if (mode.value === 'source' || leader === 'source')
+  // While someone writes, the heading is the one at the cursor, not the one on top.
+  if (!writing && (mode.value === 'source' || leader === 'source'))
     active.value = sections.current(d.headings.value, l.start(t.line) + l.text[t.line]!.length + 1);
   if (mode.value !== 'split' || leader !== 'source') return;
   const length = l.text[t.line]!.length + 1;
@@ -137,7 +139,7 @@ watch(d.selection, (s) => {
 });
 /** Shows on the other side what is being written. */
 watch(d.drawn, () => {
-  if (mode.value === 'split' && leader === 'source') sourceMoved();
+  if (mode.value === 'split' && leader === 'source') sourceMoved(true);
 });
 
 // ---- going places ----
@@ -334,6 +336,10 @@ const make = (f: (a: number, b: number) => ReturnType<typeof lists.tick>) => () 
 };
 const quietly = async () => {
   quiet.value = !quiet.value;
+  // The button that was pressed is gone, and with it the focus that Escape needs.
+  await nextTick();
+  if (shows.value.source) editor.value?.focus();
+  else preview.value?.scroller?.focus();
   try {
     // All of the page, so that messages are seen as well.
     if (quiet.value) await document.documentElement.requestFullscreen();
@@ -341,10 +347,6 @@ const quietly = async () => {
   } catch {
     // Where the system doesn't allow it, only the bars go.
   }
-  // The button that was pressed is gone, and with it the focus that Escape needs.
-  await nextTick();
-  if (shows.value.source) editor.value?.focus();
-  else preview.value?.scroller?.focus();
 };
 const left = () => {
   if (!document.fullscreenElement) quiet.value = false;
@@ -895,7 +897,10 @@ async function moveSection(i: number, by: 1 | -1) {
   await d.flush();
   const at = d.headings.value.findIndex((h) => h.start === now);
   const c = at < 0 ? null : sections.move(l, d.headings.value, at, by);
-  if (c) editor.value?.make(c);
+  if (!c) return;
+  editor.value?.make(c);
+  await d.flush();
+  void outline.value?.follow(d.headings.value.findIndex((h) => h.start === c.selection.start));
 }
 function esc(e: KeyboardEvent) {
   if (e.defaultPrevented) return;
@@ -1175,6 +1180,7 @@ function jumpTo(s: Span) {
       </div>
       <div class="inside scroll">
         <OutlineList
+          ref="outline"
           v-if="panel === 'outline'"
           :headings="d.headings.value"
           :active="active"

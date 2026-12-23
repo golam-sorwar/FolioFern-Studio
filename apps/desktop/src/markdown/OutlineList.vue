@@ -9,7 +9,9 @@ const emit = defineEmits<{ go: [MdHeading]; move: [number, 1 | -1] }>();
 const list = useTemplateRef<HTMLElement>('list');
 /** Of a very long list only the part around the active heading is made. */
 const from = computed(() =>
-    props.headings.length > 600 ? Math.max(0, Math.min(props.active - 250, props.headings.length - 500)) : 0,
+    props.headings.length > 600
+      ? Math.max(0, Math.min(Math.floor(props.active / 100) * 100 - 200, props.headings.length - 500))
+      : 0,
   ),
   shown = computed(() => props.headings.slice(from.value, from.value + (props.headings.length > 600 ? 500 : 600)));
 const least = computed(() => Math.min(6, ...props.headings.map((h) => h.level)));
@@ -17,6 +19,13 @@ watch(
   () => props.active,
   () => void nextTick(() => list.value?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })),
 );
+/** Follows a section that was moved from here, so that the same key moves it on. */
+async function follow(i: number) {
+  if (!list.value?.contains(document.activeElement)) return;
+  await nextTick();
+  list.value.querySelectorAll<HTMLElement>('.name')[i - from.value]?.focus();
+}
+defineExpose({ follow });
 function key(e: KeyboardEvent) {
   const all = [...list.value!.querySelectorAll<HTMLElement>('.name')],
     i = all.indexOf(e.target as HTMLElement),
@@ -32,7 +41,7 @@ function key(e: KeyboardEvent) {
     <li v-if="from" class="hint">{{ from }} headings before</li>
     <li
       v-for="(h, k) in shown"
-      :key="`${h.id}-${k}`"
+      :key="k"
       :class="{ on: from + k === active }"
       :style="{ paddingLeft: `${(h.level - least) * 13}px` }"
     >

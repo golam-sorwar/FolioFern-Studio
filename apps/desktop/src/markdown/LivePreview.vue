@@ -73,7 +73,7 @@ function draw(a: number, z: number) {
       piece = d.pieces.get(key),
       own = old.get(key);
     // Until new contents arrive the old ones stay, so that nothing flickers.
-    if (own && (own.piece === piece || !piece)) now.push(own);
+    if (own && (own.piece === piece || !piece || resting)) now.push(own);
     else if (piece) now.push({ key, piece, el: build(piece, shows) });
     else {
       const el = document.createElement('div');
@@ -141,11 +141,36 @@ let steady = false,
   frame = 0;
 function later() {
   if (frame) return;
-  frame = requestAnimationFrame(() => {
-    frame = 0;
-    lineUp();
-    if (hold) goTo(hold.at, hold.end);
-  });
+  frame = requestAnimationFrame(redraw);
+}
+function redraw() {
+  frame = 0;
+  const from = performance.now();
+  lineUp();
+  if (!resting) cost = performance.now() - from;
+  if (hold) goTo(hold.at, hold.end);
+}
+/**
+ * A large table takes long to lay out. While someone writes in it, the last state stays until there is a pause,
+ * so that the letters themselves are never late.
+ */
+let resting = false,
+  cost = 0,
+  since = 0,
+  pause = 0;
+function rest() {
+  if (!resting && cost < 25) return;
+  if (!resting) since = performance.now();
+  resting = true;
+  clearTimeout(pause);
+  pause = window.setTimeout(
+    () => {
+      resting = false;
+      // At once: the next letter would start another pause before a later frame.
+      redraw();
+    },
+    Math.min(250, Math.max(0, since + 1500 - performance.now())),
+  );
 }
 function patched(p: MdPatch | null) {
   if (!p) {
@@ -163,6 +188,7 @@ function patched(p: MdPatch | null) {
     // Drawn parts are found again by their names; only where the row starts has to be right.
     if (p.from < from) from = Math.max(0, from + p.parts.length - p.gone);
   }
+  if (p) rest();
   if (p?.headings) host.value?.querySelectorAll<HTMLElement>('[data-contents]').forEach(list);
   later();
 }
@@ -311,6 +337,7 @@ onBeforeUnmount(() => {
   watcher?.disconnect();
   cancelAnimationFrame(frame);
   clearTimeout(quiet);
+  clearTimeout(pause);
 });
 /** Draws everything on screen anew, for another size of text or when pictures became known. */
 function again() {

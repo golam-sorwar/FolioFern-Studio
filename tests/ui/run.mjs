@@ -2064,7 +2064,7 @@ const flows = {
 
   /** A new document from a template, a folder of documents with links between them, pictures, sections and the look. */
   async papers({ page, answer, home, view, shot, fx, told }) {
-    const studio = () => page.getByRole('button', { name: 'Markdown Studio' }).click();
+    const studio = () => page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
     const text = view().getByRole('textbox', { name: 'Markdown source' }),
       live = view().getByRole('document'),
       value = () => text.inputValue(),
@@ -2113,8 +2113,8 @@ const flows = {
     await outline.getByRole('button', { name: 'A', exact: true }).focus();
     await page.keyboard.press('Alt+ArrowDown');
     await until(async () => /## B\n\nb\n\n## A\n\na\n\n### Inner\n\ni/.test(await value()), 'the section moved');
-    await text.focus();
-    await page.keyboard.press('Control+z');
+    await until(() => outline.locator('.name:focus').evaluate((e) => e.textContent.trim() === 'A').catch(() => false), 'the focus went along');
+    await page.keyboard.press('Alt+ArrowUp');
     await until(async () => /## A[^]*## B/.test(await value()), 'and moved back');
 
     await until(async () => (await outline.locator('.name').allTextContents()).at(-1).trim() === 'B', 'the outline follows');
@@ -2160,6 +2160,13 @@ const flows = {
     await shot('md-quiet');
     await page.keyboard.press('Escape');
     await view().getByRole('button', { name: 'Save', exact: true }).waitFor();
+
+    // Another document starts on a page of its own, which is there once.
+    await studio();
+    await view().getByRole('heading', { name: 'Markdown Studio' }).waitFor();
+    await studio();
+    assert.equal(await page.getByRole('tab', { name: 'Markdown Studio' }).count(), 1);
+    await page.getByRole('tab', { name: 'first.md' }).click();
 
     // A link leads to the document beside this one.
     await live.getByRole('link', { name: 'to the second' }).click();

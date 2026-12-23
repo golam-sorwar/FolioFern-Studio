@@ -106,7 +106,14 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
     return;
   }
   const same = tabs.find(
-    (x) => x.kind === 'tool' && x.tool === tool && !x.files.length && !files.length && !Object.keys(values).length,
+    (x) =>
+      x.kind === 'tool' &&
+      x.tool === tool &&
+      !x.files.length &&
+      !files.length &&
+      !Object.keys(values).length &&
+      // Its start page may have become a document since.
+      (tool !== 'markdown-studio' || x.title === t.name),
   );
   if (same) {
     activeId.value = same.id;
