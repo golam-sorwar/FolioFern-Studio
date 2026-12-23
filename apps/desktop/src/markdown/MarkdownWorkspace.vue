@@ -74,9 +74,9 @@ const mode = ref<Mode>(settings.markdown.mode as Mode),
 let writing = 0;
 function set(patch: Partial<MarkdownView>) {
   Object.assign(settings.markdown, patch);
-  // A slider sends many values; the last one is kept.
+  // A slider sends many values; the last one is kept. A view is chosen once and kept at once.
   clearTimeout(writing);
-  writing = window.setTimeout(() => void saveSettings({ markdown: { ...settings.markdown } }), 400);
+  writing = window.setTimeout(() => void saveSettings({ markdown: { ...settings.markdown } }), patch.mode ? 0 : 400);
 }
 const modes: { value: Mode; label: string; icon: 'book' | 'code' | 'compare' | 'print' }[] = [
   { value: 'read', label: 'Read', icon: 'book' },

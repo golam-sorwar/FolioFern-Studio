@@ -189,7 +189,8 @@ defineExpose({ save });
 }
 .bar {
   flex: none;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   padding: 6px 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
@@ -199,6 +200,9 @@ defineExpose({ save });
 }
 .bar > :deep(*) {
   white-space: nowrap;
+}
+.bar > * {
+  flex-shrink: 0;
 }
 .bar .size {
   width: 130px;

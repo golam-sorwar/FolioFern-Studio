@@ -1803,8 +1803,11 @@ const flows = {
       .waitFor({ timeout: 60000 });
     await view().locator('.sheet canvas').first().waitFor();
     await shot('md-print');
-    await mode('Source and preview');
     await page.setViewportSize({ width: 1024, height: 640 });
+    const field = view().getByLabel('Text size in points');
+    assert.ok((await field.evaluate((e) => e.clientWidth)) > 30, 'the size can be read in a small window');
+    await shot('md-print-small');
+    await mode('Source and preview');
     await page.waitForTimeout(300);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
     await shot('md-small');
