@@ -62,7 +62,7 @@ th{{background-color:#f6f8fa}} table p{{margin:0}} thead tr{{break-inside:avoid}
 dt{{font-weight:bold}} dd{{margin-left:1.8em;margin-bottom:.4em}} dd p{{margin-bottom:.3em}}
 hr{{border-top:1.2pt solid #d0d7de;margin-top:1.2em;margin-bottom:1.2em}} mark{{background-color:#fff3a3}}
 a[href]{{color:#0969da;text-decoration:none}}
-figure{{margin:0;margin-bottom:.9em;text-align:center;break-inside:avoid}} figcaption,.caption{{font-size:.9em;color:#59636e;text-align:center;margin-top:.3em}}
+figure{{margin:0;margin-bottom:.9em;text-align:center;break-inside:avoid}} figcaption,.caption{{font-size:.9em;color:#59636e;margin-top:.3em}} .caption{{text-align:center}}
 .caption{{margin-bottom:.4em;break-after:avoid}}
 .drawing{{text-align:center;margin-bottom:.8em}} .numbered{{-tabs:{mid:.2}pt|center,{room:.2}pt|right;margin-bottom:.8em}}
 .kept{{font-size:.85em;color:#9a6700;margin-bottom:.2em;break-after:avoid}} .no{{color:#8c959f}}
@@ -435,7 +435,12 @@ impl Writer<'_> {
                 else {
                     return;
                 };
-                let _ = write!(self.out, "<figure{id}>");
+                let side = b
+                    .attributes
+                    .get("align")
+                    .filter(|a| ["left", "center", "right"].contains(a));
+                let side = side.map_or(String::new(), |a| format!(" style=\"text-align:{a}\""));
+                let _ = write!(self.out, "<figure{id}{side}>");
                 let size = |k: &str| {
                     let v = b.attributes.get(k)?;
                     let n = v.trim_end_matches(['%', 'p', 'x', 't', 'c', 'm', 'i', 'n']);

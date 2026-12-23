@@ -2,7 +2,7 @@
 use ff_convert::markdown::desk::Desk;
 use ff_core::*;
 
-const MIXED: &str = include_str!("made/mixed.md");
+const MIXED: &str = include_str!("made/mixed.markdown");
 
 struct Dice(u64);
 impl Dice {
