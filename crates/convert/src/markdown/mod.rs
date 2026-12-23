@@ -3,10 +3,13 @@
 //! * `Document::open` keeps the bytes of a file (`source`) and reads them into a tree of blocks with places
 //!   in the source (`parse`, types in `ff_core::markdown`). `snapshot` gives the tree to the page in the
 //!   units of its strings.
+//! * `edit` turns a command into the smallest change of the source; `Document::apply` makes it, and
+//!   `History` takes several parts back as one.
 //! * `registry` is where owners of diagrams, charts, maps and formulas add what draws a fence.
 //! * `print` lays a document out as a PDF with the engine of web pages and Office files.
 //!
 //! The tree never replaces the source: whatever is not understood stays in the text and is reported.
+pub mod edit;
 mod front;
 mod inline;
 pub mod parse;
@@ -24,15 +27,19 @@ pub struct Document {
     extensions: MdExtensions,
     /// Places are bytes of `text()`.
     tree: MdTree,
+    /// The highest identifier given so far, so none is used twice.
+    last: u32,
 }
 impl Document {
     pub fn open(bytes: &[u8], extensions: MdExtensions) -> Result<Self> {
         let source = Source::open(bytes)?;
         let tree = parse::tree(source.text(), &extensions);
+        let last = tree.blocks.iter().map(|b| b.id).max().unwrap_or(0);
         Ok(Self {
             source,
             extensions,
             tree,
+            last,
         })
     }
     pub fn source(&self) -> &Source {
