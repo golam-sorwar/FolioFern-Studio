@@ -17,6 +17,22 @@ Measured on 4 × Intel(R) Xeon(R) Processor @ 2.10GHz, 16 GiB, linux x64.
 
 Repeat with `node scripts/measure.mjs`.
 
+## Queue, copies and starts
+
+Measured on 23 December 2026 on the same kind of machine, a virtual one with 4 cores that other builds used at the same time. Load is the average of one minute. These are development builds, whose own code is not optimised.
+
+| Measurement | Result | Load | Target |
+| --- | --- | --- | --- |
+| 5,000 small pictures resized and saved | None lost; 4,718 of them in 76 s | 3.4 to 8.7 | no target |
+| Pausing, reordering and cancelling that queue | 6 ms, 0.2 ms and 25 ms; 22, 7 and 58 ms at load 12.8 | 3.4 | 150 ms for cancelling |
+| 50 heavy AVIF exports of 1.4 MP with Balanced | 482 s, never more than 2 at once | 9.8 | bounded |
+| Cancelling an AVIF export, 10 times | Heard after 0.07 ms, 1.2 ms at most | 7.7 | 150 ms |
+| 30 openings and closings of the engine | 28 ms in the middle, no open files or folders left | 7.7 | no growth |
+| Window drawn, 30 starts after the first | 0.62 to 1.24 s, 0.97 s in the middle | 4 | within 2 s |
+| Idle processor use over 30 s, Home screen | below 0.1% of one core | 4 | below 1% |
+
+The first five are printed by `FF_FULL=1 cargo test -p ff-broker --test queue -- --test-threads=1 --nocapture`. The window was drawn on a virtual screen without a graphics card, and each start ended by a signal.
+
 ## Packaged application, Home screen
 
 | Measurement | Result | Target |

@@ -2093,6 +2093,7 @@ dependencies = [
  "arboard",
  "ff-broker",
  "ff-core",
+ "libc",
  "serde",
  "serde_json",
  "tauri",

@@ -28,7 +28,7 @@ When moving, an original with such details stays, and the list says why. This lo
 
 On Linux and macOS the folders a copy stands in are also written to the drive before an original goes. Windows is not asked for that. The copy is read back past the memory of the system on Linux and macOS where the drive allows it; on Windows the system may answer from memory. Real USB sticks and SD cards, FAT and exFAT, and unplugging one by hand were not tried: the tests use drives in memory that are removed while files are copied. An interrupted `foliofern copy` can't be continued, and can leave one hidden partial file.
 
-**Automatic** reads the battery on Linux and Windows. On a Mac it only looks at processor and memory. The symbol beside the clock was not tried on macOS or Windows.
+**Automatic** reads the battery on Linux and Windows. On a Mac it only looks at processor and memory. The symbol beside the clock was tried on Linux with a stand-in for the desktop's panel, not on macOS or Windows.
 
 ## Works with gaps
 
