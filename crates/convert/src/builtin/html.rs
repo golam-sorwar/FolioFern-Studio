@@ -2167,7 +2167,7 @@ fn sum(s: &str) -> u64 {
     s.hash(&mut h);
     h.finish()
 }
-pub(super) fn unbase64(s: &str) -> Vec<u8> {
+pub(crate) fn unbase64(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let (mut bits, mut have) = (0u32, 0);
     for b in s.bytes() {

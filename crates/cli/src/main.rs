@@ -112,6 +112,34 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+    /// Make PDFs from Markdown files
+    Markdown {
+        /// Pictures and lists of sources the files refer to; nothing else is read
+        #[arg(long = "with", value_name = "FILE")]
+        beside: Vec<PathBuf>,
+        /// a4, letter, legal, a3, a5 or width x height in millimetres
+        #[arg(long, default_value = "a4")]
+        paper: String,
+        #[arg(long)]
+        landscape: bool,
+        /// In millimetres
+        #[arg(long, default_value_t = 20.0)]
+        margin: f32,
+        /// Size of the text in points
+        #[arg(long, default_value_t = 11.0)]
+        size: f32,
+        /// Put a table of contents first
+        #[arg(long)]
+        contents: bool,
+        /// Number the lines of code
+        #[arg(long)]
+        line_numbers: bool,
+        /// Standard signs only: no notes, formulas, alerts, highlights or front matter
+        #[arg(long)]
+        plain: bool,
+        #[command(flatten)]
+        c: Common,
+    },
     /// Join PDFs and images into one PDF
     Merge {
         #[command(flatten)]
@@ -400,6 +428,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     if let Cmd::Resize { c, .. }
     | Cmd::Compress { c, .. }
     | Cmd::Convert { c, .. }
+    | Cmd::Markdown { c, .. }
     | Cmd::Merge { c }
     | Cmd::Protect { c }
     | Cmd::Sign { c, .. }
@@ -425,7 +454,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         progressive: true,
         full_chroma: false,
     };
-    let mut certificate = None;
+    let mut beside = vec![];
     let (c, steps, combine, pattern): (Common, Vec<Vec<Operation>>, bool, String) = match cmd {
         Cmd::Inspect { files, json } => return inspect(files, json),
         Cmd::Copy(a) => return copy::copy(a),
@@ -629,6 +658,45 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                 .collect();
             (c, per, false, "{stem}.{ext}".into())
         }
+        Cmd::Markdown {
+            beside: files,
+            paper,
+            landscape,
+            margin,
+            size,
+            contents,
+            line_numbers,
+            plain,
+            c,
+        } => {
+            let mm = |v: f32| v * 72.0 / 25.4;
+            let (w, h) = match paper.to_ascii_lowercase().as_str() {
+                "a4" => (595.28, 841.89),
+                "letter" => (612.0, 792.0),
+                "legal" => (612.0, 1008.0),
+                "a3" => (841.89, 1190.55),
+                "a5" => (419.53, 595.28),
+                other => other
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((mm(w.trim().parse().ok()?), mm(h.trim().parse().ok()?))))
+                    .ok_or_else(|| FfError::invalid(format!("unknown paper size: {other}")))?,
+            };
+            let (width, height) = if landscape { (h, w) } else { (w, h) };
+            let op = Operation::MarkupToPdf {
+                width,
+                height,
+                margin: mm(margin),
+                files: (1..=files.len()).collect(),
+                markdown: MarkdownOptions {
+                    extended: !plain,
+                    contents,
+                    line_numbers,
+                    size,
+                },
+            };
+            beside = files;
+            (c, vec![vec![op]], false, "{stem}.{ext}".into())
+        }
         Cmd::Merge { c } => {
             let items = (0..c.files.len())
                 .map(|input| AssembleItem {
@@ -673,7 +741,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             reason,
             c,
         } => {
-            certificate = Some(file);
+            beside.push(file);
             let password = if c.dry_run {
                 Secret::default()
             } else {
@@ -762,7 +830,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         ))
     };
     let own = c.files.iter().map(identify).collect::<Result<Vec<_>>>()?;
-    let certificate = certificate.as_ref().map(identify).transpose()?;
+    let beside = beside.iter().map(identify).collect::<Result<Vec<_>>>()?;
     if !c.dry_run {
         std::fs::create_dir_all(&c.out)?;
     }
@@ -794,7 +862,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         own.into_iter()
             .enumerate()
             .map(|(i, f)| {
-                let inputs = [Some(f), certificate.clone()].into_iter().flatten().collect();
+                let inputs = std::iter::once(f).chain(beside.iter().cloned()).collect();
                 make(inputs, steps.get(i).unwrap_or(&steps[0]))
             })
             .collect()

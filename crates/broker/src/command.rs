@@ -1,5 +1,5 @@
 //! The complete interface surface. Every request is one of these typed values.
-use crate::{print::PrintOptions, SavedRecipe, Settings, WatchRule};
+use crate::{print::PrintOptions, MarkdownAsk, MarkdownChange, SavedRecipe, Settings, WatchRule};
 use ff_core::{
     ready::{Needs, Source},
     recipe::{Conflict, Recipe},
@@ -493,6 +493,10 @@ pub enum Command {
     CacheBytes,
     ClearCache,
     ReleaseMemory,
+    /// Work on Markdown documents that are open for writing.
+    Markdown {
+        ask: MarkdownAsk,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -531,7 +535,15 @@ pub enum Event {
     Job(JobEvent),
     Opened(Vec<OpenedFile>),
     SettingsChanged(Settings),
-    Scanned { file: Box<OpenedFile>, blank: bool },
+    Scanned {
+        file: Box<OpenedFile>,
+        blank: bool,
+    },
+    /// Another program did something to the file of an open Markdown document.
+    Markdown {
+        session: String,
+        change: MarkdownChange,
+    },
     Transfer(TransferStatus),
 }
 

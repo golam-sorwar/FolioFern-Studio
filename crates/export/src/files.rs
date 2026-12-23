@@ -9,8 +9,9 @@ use std::{
 pub const IMAGES: [&str; 15] = [
     "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp", "gif", "ico", "svg", "jfif", "psd",
 ];
-pub const DOCUMENTS: [&str; 15] = [
-    "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp", "html", "htm", "md", "txt",
+pub const DOCUMENTS: [&str; 17] = [
+    "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp", "html", "htm", "md", "markdown",
+    "mdown", "txt",
 ];
 
 /// Orders `page2` before `page10`.
@@ -49,8 +50,10 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 
 /// Personal certificates, offered only by the signing tool.
 pub const CERTIFICATES: [&str; 2] = ["p12", "pfx"];
-/// Answers of forms and comments of reviewers.
-pub const DATA: [&str; 6] = ["xfdf", "json", "srt", "vtt", "ass", "ssa"];
+/// Answers of forms, comments of reviewers, subtitles, lists of sources, and numbers and shapes for drawings.
+pub const DATA: [&str; 12] = [
+    "xfdf", "json", "srt", "vtt", "ass", "ssa", "bib", "bibtex", "csv", "tsv", "geojson", "topojson",
+];
 
 pub fn supported(p: &Path) -> bool {
     let e = p

@@ -281,6 +281,11 @@ pub enum Ask {
         /// Languages to try first.
         prefer: Vec<String>,
     },
+    /// A Markdown document that is being written.
+    Markdown {
+        id: String,
+        request: crate::MdAsk,
+    },
     /// Writes the current state to a private file.
     Save {
         id: String,
@@ -326,6 +331,7 @@ pub enum Answer {
     Models(Vec<InstalledModel>),
     Recognised(OcrPage),
     Guess(LanguageGuess),
+    Markdown(crate::MdTold),
     /// RGBA pixels follow. `full` is the true result size for previews.
     Pixels {
         width: u32,

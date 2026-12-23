@@ -17,6 +17,7 @@ const CleanView = defineAsyncComponent(() => import('./CleanView.vue')),
   DataMerge = defineAsyncComponent(() => import('./DataMerge.vue')),
   FormBuilder = defineAsyncComponent(() => import('./FormBuilder.vue')),
   RedactMany = defineAsyncComponent(() => import('./RedactMany.vue'));
+const MarkdownStudio = defineAsyncComponent(() => import('./MarkdownStudio.vue'));
 const ReviewText = defineAsyncComponent(() => import('./ReviewText.vue'));
 const ImageStudio = defineAsyncComponent(() => import('./ImageStudio.vue')),
   PdfEditor = defineAsyncComponent(() => import('./PdfEditor.vue')),
@@ -60,12 +61,9 @@ const form = computed(() => {
         :id="tab.id"
         :files="tab.files" /><TablesView v-else-if="tab.tool === 'tables'" :id="tab.id" :files="tab.files" /><ScanView
         v-else-if="tab.tool === 'scan'"
-        :id="tab.id" /><TransferView v-else-if="tab.tool === 'copy-files'" :id="tab.id" /><ToolView
-        v-else-if="form"
-        :id="tab.id"
-        :tool="form"
-        :files="tab.files"
-        :values="tab.values ?? {}"
+        :id="tab.id" /><MarkdownStudio v-else-if="tab.tool === 'markdown-studio'" :id="tab.id" :files="tab.files" /><TransferView
+        v-else-if="tab.tool === 'copy-files'"
+        :id="tab.id" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files" :values="tab.values ?? {}"
     /></template>
   </div>
 </template>

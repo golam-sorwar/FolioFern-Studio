@@ -270,6 +270,30 @@ describe('catalogue', () => {
     // A whole name comes before longer names that begin with it.
     for (const t of tools) expect(findTools(t.name)[0]?.name).toBe(t.name);
   });
+  it('has a place of its own for Markdown, and finds its settings again in a recipe', () => {
+    for (const q of ['md', 'markdown', 'readme', 'md to pdf', 'Markdown to PDF'])
+      expect(findTools(q)[0]?.id, q).toBe('markdown-to-pdf');
+    expect(findTools('pdf to markdown')[0]?.id).toBe('pdf-to-markdown');
+    const t = toolById('markdown-to-pdf');
+    if (t?.view !== 'form') throw new Error('not a form');
+    expect(t.group).toBe('Convert');
+    const v = { ...start(t.fields), paper: 'a5', landscape: 'landscape', contents: true, size: 12.5, extended: false };
+    const plan = t.build(v, []);
+    expect(plan.steps).toEqual([
+      {
+        op: 'markup-to-pdf',
+        width: 595.28,
+        height: 419.53,
+        margin: 56.7,
+        markdown: { extended: false, contents: true, lineNumbers: false, size: 12.5 },
+      },
+    ]);
+    expect(t.kept!(plan.steps)).toEqual(v);
+    expect(t.kept!([{ op: 'markup-to-pdf', width: 1, height: 1, margin: 0 }])).toBeNull();
+    expect(t.kept!([])).toBeNull();
+    const picture = { name: 'a.png', handle: 'h' } as OpenedFile;
+    expect(t.build(v, [], [picture]).steps[0]).toMatchObject({ files: [1] });
+  });
   it('sends own quality settings for a PDF only when they were chosen', () => {
     const t = tools.find((x) => x.id === 'compress-pdf')!;
     if (t.view !== 'form') throw new Error('not a form');

@@ -690,3 +690,23 @@ fn lossless_webp_animation_preserves_sparse_transparent_changes() {
         assert!(a.image == b.image);
     }
 }
+
+#[test]
+fn a_text_with_a_comment_first_is_no_drawing() {
+    let svg = |b: &str| ff_imaging::decode::sniff(b.as_bytes()).is_some();
+    for yes in [
+        "<svg xmlns='x'/>",
+        "\u{FEFF}<!-- made by hand --> <!--two-->\n<svg/>",
+        "<?xml version='1.0'?><!-- a --><svg/>",
+        "<!DOCTYPE svg><svg/>",
+    ] {
+        assert!(svg(yes), "{yes}");
+    }
+    for no in [
+        "<!-- toc -->\n# Read me\n\n<svg/>",
+        "<!-- <svg/> -->\ntext",
+        "<!-- never closed <svg/>",
+    ] {
+        assert!(!svg(no), "{no}");
+    }
+}

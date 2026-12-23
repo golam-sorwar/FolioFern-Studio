@@ -16,6 +16,8 @@ struct Bridge {
     events: Mutex<Vec<Value>>,
     wake: Condvar,
     log: Mutex<Vec<String>>,
+    /// Width and height of the plain picture on the clipboard.
+    clip: Mutex<Option<(u32, u32)>>,
 }
 impl Bridge {
     fn next(&self) -> Vec<PathBuf> {
@@ -45,7 +47,8 @@ impl Shell for Bridge {
         Ok(())
     }
     fn clipboard_image(&self) -> Option<(u32, u32, Vec<u8>)> {
-        None
+        let (w, h) = (*self.clip.lock().unwrap())?;
+        Some((w, h, [40, 120, 200, 255].repeat((w * h) as usize)))
     }
     fn copy_picture(&self, w: u32, h: u32, px: Vec<u8>) -> std::io::Result<()> {
         let line = format!("picture {w} {h} {:?}", &px[..4]);
@@ -170,6 +173,10 @@ fn answer(b: &Broker, shell: &Bridge, dist: &Path, url: &str, body: &str) -> Ans
         }
         "/drop" => {
             b.opened(serde_json::from_str(body).unwrap());
+            js(Value::Null, 200)
+        }
+        "/clip" => {
+            *shell.clip.lock().unwrap() = serde_json::from_str(body).unwrap();
             js(Value::Null, 200)
         }
         "/log" => js(json!(*shell.log.lock().unwrap()), 200),

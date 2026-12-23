@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { noun, understand, type Command } from '@/lib/commands';
-import { active, capabilities, openCommand, openTool, palette, settings } from '@/lib/store';
+import { actions, active, capabilities, openCommand, openTool, palette, settings, type Action } from '@/lib/store';
 import { findTools, suited, type Tool } from '@/lib/tools';
 import AppIcon from './AppIcon.vue';
 import ModalDialog from './ModalDialog.vue';
 const query = ref(''),
   at = ref(0);
 const reading = computed(() => understand(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
-type Row = { key: string; command: Command; option: number } | { key: string; tool: Tool };
+type Row = { key: string; command: Command; option: number } | { key: string; tool: Tool } | { key: string; action: Action };
 /** A tool whose name is being typed comes first, then what the words ask for. */
 const found = computed<Row[]>(() => {
   // Before anything is typed, tools that suit the open file come first.
@@ -18,6 +18,14 @@ const found = computed<Row[]>(() => {
   const typed = query.value.trim().toLowerCase(),
     first = list[0];
   const named = !!first && 'tool' in first && first.tool.name.toLowerCase().startsWith(typed);
+  const own: Row[] = typed
+    ? (actions.get(active.value.id) ?? [])
+        .filter((a) => typed.split(/\s+/).every((w) => `${a.label} ${a.words ?? ''}`.toLowerCase().includes(w)))
+        .slice(0, 5)
+        .map((action, i) => ({ key: `do-${i}`, action }))
+    : [];
+  if (own.length)
+    return (named ? [...list.slice(0, 1), ...own, ...asked, ...list.slice(1)] : [...own, ...asked, ...list]).slice(0, 9);
   return (named ? [...list, ...asked] : [...asked, ...list]).slice(0, 9);
 });
 /** The document in front is what a request about it means, with its unsaved changes. */
@@ -40,7 +48,8 @@ watch(query, () => {
 function go(r?: Row) {
   if (!r) return;
   palette.value = false;
-  if ('tool' in r) openTool(r.tool.id);
+  if ('action' in r) r.action.run();
+  else if ('tool' in r) openTool(r.tool.id);
   else openCommand(query.value, r.option, filesFor(r.command));
 }
 </script>
@@ -74,6 +83,11 @@ function go(r?: Row) {
           ><AppIcon :name="r.tool.icon" /><span class="grow"
             ><strong>{{ r.tool.name }}</strong
             ><span class="muted clip">{{ r.tool.summary }}</span></span
+          ></template
+        ><template v-else-if="'action' in r"
+          ><AppIcon :name="r.action.icon" /><span class="grow"
+            ><strong>{{ r.action.label }}</strong
+            ><span class="muted clip">In {{ active.title }}</span></span
           ></template
         ><template v-else
           ><AppIcon name="play" /><span class="grow"

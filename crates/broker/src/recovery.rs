@@ -11,6 +11,7 @@ use ff_export::Identity;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -24,6 +25,19 @@ pub struct Kept {
     pub name: String,
     pub revision: String,
     pub edits: Vec<Edit>,
+    /// Seconds since 1970.
+    pub when: u64,
+}
+/// The first line of the notes on a Markdown document. The steps since its private copy follow, one a line.
+#[derive(Serialize, Deserialize)]
+pub struct Draft {
+    pub path: Option<PathBuf>,
+    pub name: String,
+    /// A mark of the file as it was read or written last.
+    pub known: Option<u64>,
+    pub agreed: Option<bool>,
+    pub folders: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
     /// Seconds since 1970.
     pub when: u64,
 }
@@ -43,6 +57,14 @@ pub struct Unsaved {
 pub struct Recovery {
     root: PathBuf,
     run: String,
+}
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+fn line(v: &impl Serialize) -> Result<Vec<u8>> {
+    let mut l = serde_json::to_vec(v).map_err(|_| FfError::invalid("unsaved document"))?;
+    l.push(b'\n');
+    Ok(l)
 }
 fn plain(n: &str) -> bool {
     !n.is_empty() && n.len() <= 64 && n.bytes().all(|c| c.is_ascii_alphanumeric())
@@ -65,14 +87,8 @@ impl Recovery {
         self.own().join(format!("{s}.json"))
     }
 
-    /// Keeps the edits up to the first one that may not be written down.
-    pub fn keep(&self, s: &str, input: &Input, revision: String, edits: &[Edit], scratch: &Path) -> Result<()> {
-        let secret = |e: &Edit| e.op.holds_secret() || e.extras.iter().any(|i| !i.password.0.is_empty());
-        let n = edits.iter().position(secret).unwrap_or(edits.len());
-        if n == 0 || !input.password.0.is_empty() {
-            self.drop(s);
-            return Ok(());
-        }
+    /// Makes the folder of this run, for its owner alone.
+    fn ready(&self) -> Result<()> {
         fs::create_dir_all(self.own())?;
         #[cfg(unix)]
         {
@@ -81,6 +97,77 @@ impl Recovery {
                 fs::set_permissions(d, fs::Permissions::from_mode(0o700))?;
             }
         }
+        Ok(())
+    }
+
+    /// Notes a Markdown document: a copy of the bytes the steps begin with, and the steps.
+    pub fn keep_draft(&self, s: &str, mut d: Draft, base: &Path, steps: &[MdStep]) -> Result<()> {
+        self.ready()?;
+        d.when = now();
+        fs::copy(base, self.own().join(format!("{s}-base")))?;
+        let mut out = line(&d)?;
+        for x in steps {
+            out.extend(line(x)?);
+        }
+        // Read only once it is whole.
+        let part = self.own().join(format!("{s}-part"));
+        fs::write(&part, out)?;
+        Ok(fs::rename(part, self.own().join(format!("{s}-log")))?)
+    }
+    /// Adds steps, so that a long document is not written again for every letter.
+    pub fn add_steps(&self, s: &str, steps: &[MdStep]) -> Result<()> {
+        let mut out = vec![];
+        for x in steps {
+            out.extend(line(x)?);
+        }
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(self.own().join(format!("{s}-log")))?;
+        Ok(f.write_all(&out)?)
+    }
+    pub fn has_draft(&self, id: &str) -> bool {
+        self.split(id)
+            .is_ok_and(|(dir, s)| dir.join(format!("{s}-log")).is_file())
+    }
+    /// The notes on a document, its copy, and the steps. A last line that was cut off is left out.
+    pub fn draft(&self, id: &str) -> Result<(Draft, PathBuf, Vec<MdStep>)> {
+        let gone = || FfError::invalid("the document is no longer available");
+        let (dir, s) = self.split(id)?;
+        let log = dir.join(format!("{s}-log"));
+        if fs::metadata(&log)?.len() > LIMIT {
+            return Err(gone());
+        }
+        let all = fs::read(log)?;
+        let mut lines = all.split(|b| *b == b'\n');
+        let d = lines
+            .next()
+            .and_then(|l| serde_json::from_slice(l).ok())
+            .ok_or_else(gone)?;
+        let steps = lines.map_while(|l| serde_json::from_slice(l).ok()).collect();
+        Ok((d, dir.join(format!("{s}-base")), steps))
+    }
+    fn draft_shown(file: &Path, id: String) -> Option<Unsaved> {
+        let mut f = BufReader::new(fs::File::open(file).ok()?);
+        let mut first = String::new();
+        (&mut f).take(1 << 20).read_line(&mut first).ok()?;
+        let d: Draft = serde_json::from_str(&first).ok()?;
+        Some(Unsaved {
+            id,
+            name: d.name,
+            changes: f.split(b'\n').count(),
+            when: d.when * 1000,
+        })
+    }
+
+    /// Keeps the edits up to the first one that may not be written down.
+    pub fn keep(&self, s: &str, input: &Input, revision: String, edits: &[Edit], scratch: &Path) -> Result<()> {
+        let secret = |e: &Edit| e.op.holds_secret() || e.extras.iter().any(|i| !i.password.0.is_empty());
+        let n = edits.iter().position(secret).unwrap_or(edits.len());
+        if n == 0 || !input.password.0.is_empty() {
+            self.drop(s);
+            return Ok(());
+        }
+        self.ready()?;
         // A picture that was pasted lives in the working folder, which a crash takes along.
         let safe = |i: &Input| -> Result<Input> {
             if !i.path.starts_with(scratch) {
@@ -112,7 +199,7 @@ impl Recovery {
                     })
                 })
                 .collect::<Result<_>>()?,
-            when: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            when: now(),
         };
         write(&self.file(s), &kept)
     }
@@ -140,6 +227,10 @@ impl Recovery {
             }
             for f in fs::read_dir(run.path()).into_iter().flatten().flatten() {
                 let file = f.file_name().to_string_lossy().into_owned();
+                if let Some(s) = file.strip_suffix("-log").filter(|s| plain(s)) {
+                    out.extend(Self::draft_shown(&f.path(), format!("{name}/{s}")));
+                    continue;
+                }
                 let Some(s) = file.strip_suffix(".json").filter(|s| plain(s)) else {
                     continue;
                 };

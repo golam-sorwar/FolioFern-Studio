@@ -508,7 +508,7 @@ fn data(e: Option<El>, book: &Book) -> Data {
     d
 }
 /// Number of a day, month or year that a day falls in.
-fn count(day: f64, unit: char) -> i64 {
+pub(crate) fn count(day: f64, unit: char) -> i64 {
     let day = day.clamp(-1e6, 1e7).floor() as i64;
     match unit {
         'm' | 'y' => {
@@ -523,7 +523,7 @@ fn count(day: f64, unit: char) -> i64 {
     }
 }
 /// Year and month of a day of a spreadsheet.
-fn month(day: i64) -> (i64, i64) {
+pub(crate) fn month(day: i64) -> (i64, i64) {
     let z = day - 25_569 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -534,7 +534,7 @@ fn month(day: i64) -> (i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m)
 }
 /// The first day of a counted day, month or year.
-fn first_day(n: i64, unit: char) -> f64 {
+pub(crate) fn first_day(n: i64, unit: char) -> f64 {
     let (y, m) = match unit {
         'm' => (n.div_euclid(12), n.rem_euclid(12) + 1),
         'y' => (n, 1),
@@ -549,7 +549,7 @@ fn first_day(n: i64, unit: char) -> f64 {
 }
 
 /// The next larger one of 1, 2 and 5 times a power of ten.
-fn round_step(v: f64) -> f64 {
+pub(crate) fn round_step(v: f64) -> f64 {
     let p = 10f64.powf(v.max(1e-300).log10().floor());
     let k = v / p;
     let k = if k <= 1.0 + 1e-9 {
@@ -2315,7 +2315,7 @@ fn units(e: El) -> (f64, Option<&'static str>) {
     }
 }
 /// Without the last digits that adding steps leaves behind.
-fn tidy(v: f64) -> f64 {
+pub(crate) fn tidy(v: f64) -> f64 {
     format!("{v:.12e}").parse().unwrap_or(v)
 }
 fn paint(colour: &str) -> Paint {
@@ -2390,7 +2390,7 @@ fn heights(g: &Group) -> Vec<Vec<Option<(f64, f64)>>> {
         })
         .collect()
 }
-fn line(p: &[Point]) -> Vec<Seg> {
+pub(crate) fn line(p: &[Point]) -> Vec<Seg> {
     let first = p.first().map(|p| Seg::M(p.0, p.1));
     first
         .into_iter()
@@ -2398,7 +2398,7 @@ fn line(p: &[Point]) -> Vec<Seg> {
         .collect()
 }
 /// A smooth line through all points.
-fn curve(p: &[Point]) -> Vec<Seg> {
+pub(crate) fn curve(p: &[Point]) -> Vec<Seg> {
     let mut out: Vec<Seg> = line(&p[..p.len().min(1)]);
     for i in 1..p.len() {
         let at = |k: isize| p[(i as isize + k).clamp(0, p.len() as isize - 1) as usize];

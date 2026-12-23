@@ -1,0 +1,1013 @@
+//! A document as pages. The tree is written as harmless HTML and laid out by the engine that prints web
+//! pages and Office files, so lists, tables, pictures and notes behave the same everywhere.
+use super::{
+    cite, code, maths, parse, registry,
+    registry::{Drawing, Fence, Registry, Surface},
+    safe::{self, Cleaner},
+    source::Offsets,
+    Document,
+};
+use crate::{
+    builtin::{
+        flow::{Block as Laid, Press, Story},
+        html,
+        ink::{Ink, Op},
+        lines::{Inline, Number, Piece},
+    },
+    markup::Beside,
+    text::{esc, rtl},
+};
+use ff_core::{
+    FfError, MarkdownOptions, MdAlign, MdBlockKind as Block, MdFamily, MdInline, MdInlineKind as Kind, MdLinkForm,
+    MdRange, Result, Warning,
+};
+use ff_pdf::geom::Matrix;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fmt::Write,
+    rc::Rc,
+};
+
+/// Width, height and margin of the paper.
+pub type Paper = [f64; 3];
+
+/// Notes and pictures with the same words are written once for every place in the source.
+const MESSAGES: usize = 12;
+/// Letters of drawings below this size, in points, are named as hard to read.
+const SMALLEST: f64 = 4.5;
+/// Colours of alerts by what they are called.
+const ALERTS: [(&str, &str); 7] = [
+    ("note info abstract summary todo", "#0969da"),
+    ("tip hint success check done", "#1a7f37"),
+    ("important question help faq example", "#8250df"),
+    ("warning attention", "#9a6700"),
+    ("caution danger error bug failure fail missing", "#cf222e"),
+    ("quote cite", "#59636e"),
+    ("", "#0969da"),
+];
+
+fn style(size: f64, room: f64) -> String {
+    format!(
+        "body{{font-family:Arial,sans-serif;font-size:{size}pt;line-height:1.42;color:#1f2328}}
+p,ul,ol,dl,pre,blockquote{{margin-top:0;margin-bottom:.75em}} li p{{margin-bottom:.35em}} li{{margin-bottom:.15em}}
+ul.tight p,ol.tight p{{margin:0}} li ul,li ol{{margin-top:.15em}} ul,ol{{padding-left:2em}} ul.tasks{{list-style-type:none;padding-left:1.2em}}
+h1,h2,h3,h4,h5,h6{{line-height:1.25;margin-top:1.1em;margin-bottom:.55em}}
+h1{{font-size:1.9em}} h2{{font-size:1.45em}} h3{{font-size:1.2em}} h4{{font-size:1.05em}} h5{{font-size:1em}} h6{{font-size:.92em;color:#59636e}}
+code{{font-family:'Courier New',monospace;font-size:.9em;background-color:#eff1f3}}
+pre{{font-family:'Courier New',monospace;font-size:.84em;line-height:1.35;background-color:#f6f8fa;border:.6pt solid #d0d7de;padding:7pt 9pt}}
+pre code{{background:none;font-size:1em}}
+blockquote{{margin-left:0;margin-right:0;border-left:2.6pt solid #d0d7de;padding-left:10pt;color:#59636e}}
+blockquote p,.alert p{{margin-bottom:.4em}}
+.alert{{border-left:2.6pt solid #0969da;padding:2pt 0 2pt 10pt;margin-bottom:.75em}} .alert .name{{font-weight:bold;margin-bottom:.25em}}
+table{{border-collapse:collapse;margin-bottom:.9em}} th,td{{border:.6pt solid #d0d7de;padding:3pt 7pt;vertical-align:top}}
+th{{background-color:#f6f8fa}} table p{{margin:0}} thead tr{{break-inside:avoid}}
+dt{{font-weight:bold}} dd{{margin-left:1.8em;margin-bottom:.4em}} dd p{{margin-bottom:.3em}}
+hr{{border-top:1.2pt solid #d0d7de;margin-top:1.2em;margin-bottom:1.2em}} mark{{background-color:#fff3a3}}
+a[href]{{color:#0969da;text-decoration:none}}
+figure{{margin:0;margin-bottom:.9em;text-align:center;break-inside:avoid}} figcaption,.caption{{font-size:.9em;color:#59636e;margin-top:.3em}} .caption{{text-align:center}}
+.caption{{margin-bottom:.4em;break-after:avoid}}
+.drawing{{text-align:center;margin-bottom:.8em}} .numbered{{-tabs:{mid:.2}pt|center,{room:.2}pt|right;margin-bottom:.8em}}
+.kept{{font-size:.85em;color:#9a6700;margin-bottom:.2em;break-after:avoid}} .no{{color:#8c959f}}
+.toc p{{margin-bottom:.2em;-tabs:{room:.2}pt|right|.}} .toc a[href]{{color:#1f2328}} .toc{{margin-bottom:1em}} .refs p{{margin-bottom:.4em}}\n",
+        mid = room / 2.0,
+    )
+}
+
+struct Writer<'a> {
+    doc: &'a Document,
+    options: &'a MarkdownOptions,
+    ink: &'a mut Ink,
+    beside: &'a mut Beside,
+    registry: &'a Registry,
+    lines: Offsets<'a>,
+    /// Width and height of the text on a page.
+    room: [f64; 2],
+    out: String,
+    cleaner: Cleaner,
+    drawings: Vec<Drawing>,
+    /// Text of the notes, in the order they are used.
+    notes: Vec<String>,
+    /// Blocks that define notes, by their label.
+    defined: HashMap<String, usize>,
+    /// Words for `@fig:name` and the like.
+    targets: HashMap<String, String>,
+    /// Names of the headings.
+    anchors: HashSet<String>,
+    said: BTreeMap<&'static str, Vec<String>>,
+    in_note: bool,
+    sources: cite::Library,
+    /// The list of sources was printed where the document wants it.
+    listed: bool,
+}
+
+/// Lays a document out. Files a person chose come from `beside`; nothing else is opened.
+pub fn to_pdf(
+    doc: &Document,
+    paper: Paper,
+    options: &MarkdownOptions,
+    beside: &mut Beside,
+    registry: &Registry,
+) -> Result<(Vec<u8>, Vec<Warning>)> {
+    let [w, h, m] = paper;
+    if !(w - 2.0 * m >= 72.0 && h - 2.0 * m >= 72.0) {
+        return Err(FfError::invalid("the margins leave no room for text"));
+    }
+    let mut ink = Ink::new();
+    let size = (options.size as f64).clamp(6.0, 32.0);
+    let room = [w - 2.0 * m, h - 2.0 * m];
+    let mut wr = Writer {
+        doc,
+        options,
+        ink: &mut ink,
+        registry,
+        lines: Offsets::new(doc.text()),
+        room,
+        out: String::new(),
+        cleaner: Cleaner::default(),
+        drawings: vec![],
+        notes: vec![],
+        defined: HashMap::new(),
+        targets: HashMap::new(),
+        anchors: doc.headings().into_iter().map(|h| h.2.to_owned()).collect(),
+        said: BTreeMap::new(),
+        in_note: false,
+        sources: cite::Library::read(&beside.files),
+        listed: false,
+        beside,
+    };
+    wr.whole();
+    let (body, notes, drawings) = (wr.out, wr.notes, wr.drawings);
+    let (said, removed) = (wr.said, wr.cleaner.removed);
+    if body.trim().is_empty() {
+        return Err(FfError::invalid("the document is empty"));
+    }
+    let css = style(size, room[0]);
+    let page = format!("<style>{css}</style><body>{body}</body>");
+    let mut story = html::read(&page, Some(paper), &mut ink)?;
+    for n in &notes {
+        // Notes have no style sheet of their own.
+        let n = format!(
+            "<div style=\"font-family:Arial;font-size:{:.2}pt\">{n}</div>",
+            size * 0.82
+        );
+        story.notes.push(html::blocks(&n, room[0], room[1], &mut ink)?);
+    }
+    draw(&mut story, drawings);
+    let pages = Press::story(&mut ink, &story)?;
+    let (mut d, mut warnings) = ink.finish(pages)?;
+    title(doc, &mut d)?;
+    for (code, list) in said {
+        let more = list.len().saturating_sub(MESSAGES);
+        let mut detail = list[..list.len() - more].join("; ");
+        if more > 0 {
+            let _ = write!(detail, "; {more} more");
+        }
+        warnings.push(Warning::new(code, detail));
+    }
+    let left: Vec<String> = beside.missing.iter().take(MESSAGES).cloned().collect();
+    if !left.is_empty() {
+        warnings.push(Warning::new("files-not-chosen", left.join(", ")));
+    }
+    if removed {
+        warnings.push(Warning::new(
+            "active-content-removed",
+            "scripts and linked files were not loaded",
+        ));
+    }
+    Ok((d.save()?, warnings))
+}
+/// Title and author come from the front matter or the first heading. Nothing else is added.
+fn title(doc: &Document, d: &mut ff_pdf::Doc) -> Result<()> {
+    let get = |k: &str| {
+        let m = doc.tree().meta.iter().find(|m| m.key.eq_ignore_ascii_case(k))?;
+        (!m.values.is_empty()).then(|| m.values.join(", "))
+    };
+    let title = get("title").or_else(|| doc.headings().into_iter().find(|h| h.1 == 1).map(|h| h.3));
+    let info = [("Title", title), ("Author", get("author").or_else(|| get("authors")))];
+    for (k, v) in info {
+        if let Some(v) = v.filter(|v| !v.trim().is_empty()) {
+            let v: String = v.chars().take(500).collect();
+            d.info_mut()?.set(k, lopdf::text_string(&v));
+        }
+    }
+    Ok(())
+}
+
+impl Writer<'_> {
+    fn whole(&mut self) {
+        let t = self.doc.tree();
+        for (i, b) in t.blocks.iter().enumerate() {
+            if let Block::Footnote { label, .. } = &b.kind {
+                self.defined.entry(label.to_lowercase()).or_insert(i);
+            }
+        }
+        self.targets = self.doc.names();
+        for d in &t.diagnostics {
+            let code = match d.code.as_str() {
+                "reference-missing" | "note-missing" | "link-target-missing" => "md-not-found",
+                "table-cells-extra" => "md-cells-left-out",
+                "container-kept" => "md-kept-as-source",
+                "nested-too-deep" => "md-too-deep",
+                _ => continue,
+            };
+            let detail = if d.detail.is_empty() {
+                &self.doc.text()[d.range.at()]
+            } else {
+                &d.detail
+            };
+            let detail = detail.lines().next().unwrap_or("").chars().take(80).collect::<String>();
+            self.said
+                .entry(code)
+                .or_default()
+                .push(format!("line {}: {detail}", d.line));
+        }
+        if self.doc.source().guessed() {
+            self.said.entry("md-encoding-guessed").or_default();
+        }
+        if self.options.contents && !t.blocks.iter().any(|b| b.kind == Block::Contents) {
+            self.contents();
+        }
+        self.cited();
+        self.blocks(None);
+        self.out += &self.cleaner.close(0);
+        self.references();
+    }
+    fn say(&mut self, code: &'static str, at: MdRange, words: &str) {
+        let line = self.lines.position(at.start as usize).0;
+        self.said.entry(code).or_default().push(format!("line {line}: {words}"));
+    }
+    fn blocks(&mut self, parent: Option<usize>) {
+        let floor = self.cleaner.depth();
+        let doc = self.doc;
+        for i in doc.tree().children(parent) {
+            self.block(i, floor);
+        }
+        self.out += &self.cleaner.close(floor);
+    }
+    fn block(&mut self, i: usize, floor: usize) {
+        let doc = self.doc;
+        let b = &doc.tree().blocks[i];
+        if b.kind != Block::Html {
+            self.out += &self.cleaner.before_markdown();
+        }
+        let id = b
+            .attributes
+            .id
+            .as_deref()
+            .map(|i| format!(" id=\"{}\"", esc(i)))
+            .unwrap_or_default();
+        let dir = |words: &str| if rtl(words) { " dir=\"rtl\"" } else { "" };
+        match &b.kind {
+            Block::Heading { level, anchor, .. } => {
+                let d = dir(&parse::words(&b.inlines));
+                let _ = write!(self.out, "<h{level} id=\"{}\"{d}>", esc(anchor));
+                self.line(&b.inlines);
+                let _ = write!(self.out, "</h{level}>");
+            }
+            Block::Paragraph => {
+                if b.inlines.is_empty() {
+                    return;
+                }
+                let _ = write!(self.out, "<p{id}{}>", dir(&parse::words(&b.inlines)));
+                self.line(&b.inlines);
+                self.out += "</p>";
+            }
+            Block::Quote => {
+                self.out += "<blockquote>";
+                self.blocks(Some(i));
+                self.out += "</blockquote>";
+            }
+            Block::Alert { name, title, .. } => {
+                let own = |list: &str| list.split(' ').any(|l| l == name);
+                let colour = ALERTS.iter().find(|a| own(a.0)).unwrap_or(&ALERTS[6]).1;
+                let title = if title.is_empty() {
+                    let mut c = name.chars();
+                    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+                } else {
+                    title.clone()
+                };
+                let _ = write!(
+                    self.out,
+                    "<div class=\"alert\" style=\"border-left-color:{colour}\"><p class=\"name\" style=\"color:{colour}\"{}>{}</p>",
+                    dir(&title),
+                    esc(&title)
+                );
+                self.blocks(Some(i));
+                self.out += "</div>";
+            }
+            Block::List {
+                ordered, start, tight, ..
+            } => {
+                let tree = doc.tree();
+                let items: Vec<usize> = tree.children(Some(i)).collect();
+                let tasks = !ordered
+                    && items
+                        .iter()
+                        .all(|k| matches!(tree.blocks[*k].kind, Block::Item { task: Some(_), .. }));
+                let tag = if *ordered { "ol" } else { "ul" };
+                let class = format!(
+                    "{}{}",
+                    if *tight { "tight " } else { "" },
+                    if tasks { "tasks" } else { "" }
+                );
+                let first = items.first().and_then(|k| {
+                    tree.blocks[*k + 1..tree.blocks[*k].next as usize]
+                        .iter()
+                        .find(|b| !b.inlines.is_empty())
+                });
+                let d = first.map_or("", |b| dir(&parse::words(&b.inlines)));
+                let start = if *ordered && *start != 1 {
+                    format!(" start=\"{start}\"")
+                } else {
+                    String::new()
+                };
+                let _ = write!(self.out, "<{tag} class=\"{class}\"{start}{d}>");
+                for k in items {
+                    self.block(k, floor);
+                }
+                let _ = write!(self.out, "</{tag}>");
+            }
+            Block::Item { task, .. } => {
+                self.out += "<li>";
+                let next = doc.tree().blocks.get(i + 1).filter(|_| b.next as usize > i + 1);
+                let sign = task.map(|t| if t { "[x] " } else { "[ ] " });
+                if let Some(s) = sign {
+                    if next.is_some_and(|n| n.kind == Block::Paragraph) {
+                        // The box stands in the line of its words.
+                        let floor = self.cleaner.depth();
+                        let n = &doc.tree().blocks[i + 1];
+                        let _ = write!(
+                            self.out,
+                            "<p{}><span style=\"font-family:'Courier New'\">{s}</span>",
+                            dir(&parse::words(&n.inlines))
+                        );
+                        self.line(&n.inlines);
+                        self.out += "</p>";
+                        for k in doc.tree().children(Some(i)).skip(1) {
+                            self.block(k, floor);
+                        }
+                        self.out += &self.cleaner.close(floor);
+                        self.out += "</li>";
+                        return;
+                    }
+                    self.out += s;
+                }
+                self.blocks(Some(i));
+                self.out += "</li>";
+            }
+            Block::Code {
+                language,
+                title,
+                numbered,
+                ..
+            } => {
+                if let Some(t) = title {
+                    let _ = write!(self.out, "<p class=\"kept\" style=\"color:#59636e\">{}</p>", esc(t));
+                }
+                let code = self.doc.code(i);
+                self.code(language, &code, *numbered || self.options.line_numbers);
+            }
+            Block::Extension { family, language, info } => self.fence(i, *family, language, info),
+            Block::Maths { number, anchor } => {
+                let tex = b.inlines.first().map_or("", |n| n.text.as_str());
+                let id = anchor
+                    .as_ref()
+                    .map(|a| format!(" id=\"{}\"", esc(a)))
+                    .unwrap_or_default();
+                match self.formula(tex, true, b.content) {
+                    Some(d) => match number {
+                        Some(n) => {
+                            let _ = write!(self.out, "<p class=\"numbered\"{id}><x-tab>{d}<x-tab>({n})</p>");
+                        }
+                        None => {
+                            let _ = write!(self.out, "<p class=\"drawing\"{id}>{d}</p>");
+                        }
+                    },
+                    None => {
+                        let _ = write!(self.out, "<pre{id}>{}</pre>", esc(tex.trim_matches(['\n', '\r'])));
+                    }
+                }
+            }
+            Block::Table { columns } => {
+                let head = |i: &usize| matches!(doc.tree().blocks[*i].kind, Block::Row { header: true });
+                self.out += "<table>";
+                let rows: Vec<usize> = doc.tree().children(Some(i)).collect();
+                for r in rows.iter().filter(|r| head(r)) {
+                    // A heading without words is only there because the syntax wants one.
+                    let cells = doc.tree().children(Some(*r));
+                    if cells.into_iter().any(|c| !doc.tree().blocks[c].inlines.is_empty()) {
+                        self.out += "<thead>";
+                        self.row(*r, columns, "th");
+                        self.out += "</thead>";
+                    }
+                }
+                for r in rows.iter().filter(|r| !head(r)) {
+                    self.row(*r, columns, "td");
+                }
+                self.out += "</table>";
+            }
+            Block::Rule => self.out += "<hr>",
+            Block::Html => {
+                let text: String = b.inlines.iter().map(|n| n.text.as_str()).collect();
+                let beside = &mut *self.beside;
+                self.out += &self.cleaner.put(&text, floor, &mut |a| beside.picture(a));
+            }
+            Block::Definitions => {
+                self.out += "<dl>";
+                for k in doc.tree().children(Some(i)) {
+                    let (tag, own) = match doc.tree().blocks[k].kind {
+                        Block::Term => ("dt", true),
+                        _ => ("dd", false),
+                    };
+                    let _ = write!(self.out, "<{tag}>");
+                    if own {
+                        self.line(&doc.tree().blocks[k].inlines);
+                    } else {
+                        self.blocks(Some(k));
+                    }
+                    let _ = write!(self.out, "</{tag}>");
+                }
+                self.out += "</dl>";
+            }
+            Block::Figure { number } => {
+                let Some(MdInline {
+                    kind: Kind::Image { title, .. },
+                    ..
+                }) = b.inlines.first()
+                else {
+                    return;
+                };
+                let side = b
+                    .attributes
+                    .get("align")
+                    .filter(|a| ["left", "center", "right"].contains(a));
+                let side = side.map_or(String::new(), |a| format!(" style=\"text-align:{a}\""));
+                let _ = write!(self.out, "<figure{id}{side}>");
+                let size = |k: &str| {
+                    let v = b.attributes.get(k)?;
+                    let n = v.trim_end_matches(['%', 'p', 'x', 't', 'c', 'm', 'i', 'n']);
+                    n.parse::<f64>()
+                        .is_ok_and(|n| n > 0.0 && n < 10_000.0)
+                        .then(|| format!("{k}:{v}"))
+                };
+                let sizes: Vec<String> = ["width", "height"].iter().filter_map(|k| size(k)).collect();
+                self.picture(&b.inlines, 0, &sizes.join(";"));
+                let words = if title.is_empty() && number.is_some() {
+                    parse::words(&b.inlines)
+                } else {
+                    title.clone()
+                };
+                let name = number.map(|n| format!("Figure {n}")).unwrap_or_default();
+                let both = [name, words]
+                    .into_iter()
+                    .filter(|w| !w.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(": ");
+                if !both.is_empty() {
+                    let _ = write!(self.out, "<figcaption{}>{}</figcaption>", dir(&both), esc(&both));
+                }
+                self.out += "</figure>";
+            }
+            Block::Caption { number } => {
+                let _ = write!(self.out, "<p class=\"caption\"{id}{}>", dir(&parse::words(&b.inlines)));
+                if let Some(n) = number {
+                    let _ = write!(self.out, "Table {n}: ");
+                }
+                self.line(&b.inlines);
+                self.out += "</p>";
+            }
+            Block::Contents => self.contents(),
+            Block::PageBreak => self.out += "<div style=\"break-after:page\"></div>",
+            Block::Sources => self.references(),
+            Block::Comment
+            | Block::FrontMatter { .. }
+            | Block::Footnote { .. }
+            | Block::Row { .. }
+            | Block::Cell { .. }
+            | Block::Term
+            | Block::Description => {}
+        }
+    }
+    fn row(&mut self, r: usize, columns: &[MdAlign], tag: &str) {
+        let tree = self.doc.tree();
+        self.out += "<tr>";
+        for c in tree.children(Some(r)) {
+            let b = &tree.blocks[c];
+            let Block::Cell { column } = b.kind else { continue };
+            let words = parse::words(&b.inlines);
+            let align = match columns.get(column as usize) {
+                Some(MdAlign::Left) => " style=\"text-align:left\"",
+                Some(MdAlign::Centre) => " style=\"text-align:center\"",
+                Some(MdAlign::Right) => " style=\"text-align:right\"",
+                _ if tag == "th" => " style=\"text-align:start\"",
+                _ => "",
+            };
+            let dir = if rtl(&words) { " dir=\"rtl\"" } else { "" };
+            let _ = write!(self.out, "<{tag}{dir}{align}>");
+            self.line(&b.inlines);
+            let _ = write!(self.out, "</{tag}>");
+        }
+        self.out += "</tr>";
+    }
+    fn contents(&mut self) {
+        let all = self.doc.headings();
+        // The only heading of the first level is the title.
+        let single = all.iter().filter(|h| h.1 == 1).count() == 1;
+        let least = if single { 2 } else { 1 };
+        let list: Vec<_> = all
+            .iter()
+            .filter(|h| h.1 >= least && h.1 < least + 3)
+            .take(5000)
+            .collect();
+        self.out += "<div class=\"toc\">";
+        for (_, level, anchor, words) in list {
+            let a = esc(anchor);
+            let _ = write!(
+                self.out,
+                "<p{} style=\"padding-left:{}pt\"><a href=\"#{a}\">{}</a><x-tab><x-ref to=\"{a}\" was=\"\"></p>",
+                if rtl(words) { " dir=\"rtl\"" } else { "" },
+                (level - least) as usize * 14,
+                esc(words)
+            );
+        }
+        self.out += "</div>";
+    }
+    fn code(&mut self, language: &str, code: &str, numbered: bool) {
+        let code = code.strip_suffix('\n').unwrap_or(code);
+        let lines: Vec<String> = code.split('\n').map(untabbed).collect();
+        let wide = lines.len().to_string().len();
+        self.out += "<pre>";
+        for (i, l) in code::paint(language, &lines).iter().enumerate() {
+            if i > 0 {
+                self.out.push('\n');
+            }
+            if numbered {
+                let _ = write!(self.out, "<span class=\"no\">{:>wide$}  </span>", i + 1);
+            }
+            for (hue, words) in l {
+                let colour = match hue {
+                    code::Hue::Plain => {
+                        self.out += &esc(words);
+                        continue;
+                    }
+                    code::Hue::Comment => "#59636e",
+                    code::Hue::Word => "#8b2f8f",
+                    code::Hue::Text => "#0a5c2f",
+                    code::Hue::Number => "#0550ae",
+                };
+                let _ = write!(self.out, "<span style=\"color:{colour}\">{}</span>", esc(words));
+            }
+        }
+        self.out += "</pre>";
+    }
+    /// A drawing, or its source with a label that says so.
+    fn fence(&mut self, i: usize, family: MdFamily, language: &str, info: &str) {
+        let source = self.doc.code(i);
+        let b = &self.doc.tree().blocks[i];
+        if family == MdFamily::Maths {
+            if let Some(d) = self.formula(&source, true, b.range) {
+                let _ = write!(self.out, "<p class=\"drawing\">{d}</p>");
+                return;
+            }
+        }
+        let name = registry::label(language, &source);
+        let fence = Fence {
+            family,
+            language,
+            info,
+            source: &source,
+        };
+        let registry = self.registry;
+        if let Some(r) = registry.find(family, language) {
+            let on = &mut Surface {
+                ink: self.ink,
+                width: self.room[0],
+                height: self.room[1],
+                size: self.options.size as f64,
+                files: &self.beside.files,
+            };
+            match r.draw(&fence, on) {
+                Ok(d) => return self.figure(i, name, d),
+                Err(t) => {
+                    let at = self.doc.code_place(i, t.line, t.column);
+                    let words = format!("{name}: {}", t.message);
+                    self.say("md-drawing-failed", MdRange::new(at, at), &words);
+                }
+            }
+        } else if family != MdFamily::Maths {
+            self.say("md-drawings-as-source", b.range, name);
+        }
+        let _ = write!(
+            self.out,
+            "<p class=\"kept\">{name} ({}), shown as its source</p>",
+            esc(language)
+        );
+        self.code("", &source, false);
+    }
+    /// A finished drawing with its caption, as large as the page and the wishes behind the language allow:
+    /// `fit=turn` turns it, `fit=tiles` divides it, `caption="…"` writes below it and `data=table` lists
+    /// its numbers.
+    fn figure(&mut self, i: usize, name: &str, d: Drawing) {
+        for n in &d.notes {
+            let at = self.doc.code_place(i, n.line, n.column);
+            self.say(
+                "md-drawing-part",
+                MdRange::new(at, at),
+                &format!("{name}: {}", n.message),
+            );
+        }
+        let b = &self.doc.tree().blocks[i];
+        let wish = |k: &str| b.attributes.get(k).unwrap_or("");
+        let [w, h] = self.room;
+        let table = if wish("data") == "table" {
+            d.table.clone()
+        } else {
+            vec![]
+        };
+        let share = wish("width")
+            .strip_suffix('%')
+            .and_then(|p| p.parse::<f64>().ok())
+            .map_or(1.0, |p| (p / 100.0).clamp(0.05, 1.0));
+        let small = |k: f64| k * self.options.size as f64 * 0.8 < SMALLEST;
+        let fit = |dw: f64, dh: f64| (w * share / dw).min((h - 60.0) / dh).min(1.0);
+        let id = b.attributes.id.as_deref().map(|i| format!(" id=\"{}\"", esc(i)));
+        let mut parts = vec![];
+        match wish("fit") {
+            "turn" => {
+                if small(fit(d.h, d.w)) {
+                    self.say(
+                        "md-drawing-small",
+                        b.range,
+                        &format!("{name}, even turned; try fit=tiles"),
+                    );
+                }
+                parts.push((
+                    Drawing {
+                        w: d.h,
+                        h: d.w,
+                        ops: vec![Op::Group {
+                            m: Matrix([0.0, -1.0, 1.0, 0.0, 0.0, d.w]),
+                            clip: None,
+                            ops: d.ops,
+                        }],
+                        ..Default::default()
+                    },
+                    String::new(),
+                ));
+            }
+            "tiles" => parts = tiles(d, w, h - 70.0),
+            _ => {
+                if small(fit(d.w, d.h)) {
+                    self.say(
+                        "md-drawing-small",
+                        b.range,
+                        &format!("{name}; try fit=turn or fit=tiles"),
+                    );
+                }
+                parts.push((d, String::new()));
+            }
+        }
+        let _ = write!(self.out, "<figure{}>", id.unwrap_or_default());
+        for (mut d, words) in parts {
+            let k = fit(d.w, d.h);
+            if k < 1.0 {
+                d.ops = vec![Op::Group {
+                    m: Matrix::scale(k, k),
+                    clip: None,
+                    ops: d.ops,
+                }];
+                (d.w, d.h) = (d.w * k, d.h * k);
+            }
+            let d = self.place(d);
+            let _ = write!(self.out, "<p class=\"drawing\">{d}</p>");
+            if !words.is_empty() {
+                let _ = write!(self.out, "<figcaption>{}</figcaption>", esc(&words));
+            }
+        }
+        let caption = wish("caption");
+        if !caption.is_empty() {
+            let dir = if rtl(caption) { " dir=\"rtl\"" } else { "" };
+            let _ = write!(self.out, "<figcaption{dir}>{}</figcaption>", esc(caption));
+        }
+        self.out += "</figure>";
+        if let Some((head, rows)) = table.split_first() {
+            let row = |r: &Vec<String>, tag: &str| {
+                let cells: String = r.iter().map(|c| format!("<{tag}>{}</{tag}>", esc(c))).collect();
+                format!("<tr>{cells}</tr>")
+            };
+            let _ = write!(self.out, "<table><thead>{}</thead>", row(head, "th"));
+            rows.iter().for_each(|r| self.out += &row(r, "td"));
+            self.out += "</table>";
+        }
+    }
+    /// Finds out what the document cites before the first page is written.
+    fn cited(&mut self) {
+        let t = self.doc.tree();
+        let style = t
+            .meta
+            .iter()
+            .find(|m| m.key == "citation-style")
+            .and_then(|m| m.values.first());
+        let numeric =
+            style.is_some_and(|s| matches!(s.to_lowercase().as_str(), "numeric" | "numbers" | "ieee" | "vancouver"));
+        if let Some(m) = t.meta.iter().find(|m| m.key == "csl") {
+            self.say("md-kept-as-source", m.range, "style files for sources are not read");
+        }
+        let mut keys = vec![];
+        for n in t.blocks.iter().flat_map(|b| &b.inlines) {
+            let Kind::Citation { items, .. } = &n.kind else {
+                continue;
+            };
+            for i in items {
+                if !self.sources.knows(&i.key) {
+                    self.say("md-not-found", n.range, &format!("@{}", i.key));
+                }
+                keys.push(i.key.clone());
+            }
+        }
+        self.sources.cite(keys.into_iter(), numeric);
+    }
+    fn references(&mut self) {
+        let list = self.sources.list();
+        if std::mem::replace(&mut self.listed, true) || list.is_empty() {
+            return;
+        }
+        // Written where the document has no place for it, the list needs a name.
+        let own = self.doc.tree().blocks.iter().any(|b| b.kind == Block::Sources);
+        if !own {
+            self.out += "<h2>References</h2>";
+        }
+        let _ = write!(self.out, "<div class=\"refs\">{}</div>", list.concat());
+    }
+    fn formula(&mut self, tex: &str, display: bool, at: MdRange) -> Option<String> {
+        match maths::draw(
+            self.ink,
+            tex,
+            self.options.size as f64 * if display { 1.08 } else { 1.0 },
+            display,
+            [31, 35, 40],
+        ) {
+            Ok(d) => Some(self.place(d)),
+            Err(t) => {
+                let source = &self.doc.text()[at.at()];
+                let start = at.start as usize + source.find(tex).unwrap_or(0);
+                let lines = Offsets::new(self.doc.text());
+                let (line, column) = lines.position(start);
+                let column = if t.line == 0 {
+                    column + t.column as u32
+                } else {
+                    t.column as u32 + 1
+                };
+                let line = line + t.line as u32;
+                self.said
+                    .entry("md-formulas-as-source")
+                    .or_default()
+                    .push(format!("line {line}, column {column}: {}", t.message));
+                None
+            }
+        }
+    }
+    /// Keeps a drawing for later and writes where it goes. Too large ones are made smaller.
+    fn place(&mut self, mut d: Drawing) -> String {
+        let [w, h] = self.room;
+        let k = (w / d.w.max(0.1)).min((h - 40.0) / d.h.max(0.1)).min(1.0);
+        d = if k < 1.0 {
+            Drawing {
+                w: d.w * k,
+                h: d.h * k,
+                drop: d.drop * k,
+                ops: vec![Op::Group {
+                    m: Matrix([k, 0.0, 0.0, k, 0.0, 0.0]),
+                    clip: None,
+                    ops: std::mem::take(&mut d.ops),
+                }],
+                ..d
+            }
+        } else {
+            d
+        };
+        self.drawings.push(d);
+        // The slot of a page number holds its place in the line; no name in a document has a space.
+        format!("<x-ref to=\"draw {}\" was=\"\">", self.drawings.len() - 1)
+    }
+    fn picture(&mut self, list: &[MdInline], i: usize, sizes: &str) {
+        let Kind::Image { asset, .. } = list[i].kind else {
+            return;
+        };
+        let alt = parse::words(&list[i + 1..list[i].next as usize]);
+        let address = &self.doc.tree().assets[asset as usize].address;
+        let own = address.starts_with("data:image/").then(|| address.clone());
+        match own.or_else(|| self.beside.picture(address)) {
+            Some(d) => {
+                let _ = write!(
+                    self.out,
+                    "<img src=\"{}\" alt=\"{}\" style=\"{}\">",
+                    esc(&d),
+                    esc(&alt),
+                    esc(sizes)
+                );
+            }
+            None => {
+                let name = &self.doc.tree().assets[asset as usize].name;
+                let words = if alt.is_empty() { name.clone() } else { alt };
+                let _ = write!(self.out, "<span style=\"color:#9a6700\">[{}]</span>", esc(&words));
+            }
+        }
+    }
+    fn line(&mut self, list: &[MdInline]) {
+        let floor = self.cleaner.depth();
+        self.parts(list, 0, list.len());
+        self.out += &self.cleaner.close(floor);
+    }
+    fn parts(&mut self, list: &[MdInline], from: usize, to: usize) {
+        let mut i = from;
+        while i < to {
+            let n = &list[i];
+            let next = (n.next as usize).clamp(i + 1, to);
+            // Words of a script are no text. Where its end is missing, nothing is hidden.
+            let ends = |n: &MdInline| n.kind == Kind::Html && n.text.starts_with("</");
+            if n.kind != Kind::Html && self.cleaner.silent() && list[next..to].iter().any(ends) {
+                i = next;
+                continue;
+            }
+            let around = |me: &mut Self, tag: &str| {
+                let _ = write!(me.out, "<{tag}>");
+                me.parts(list, i + 1, next);
+                let _ = write!(me.out, "</{tag}>");
+            };
+            match &n.kind {
+                Kind::Text => self.out += &esc(&n.text),
+                Kind::Code => {
+                    let _ = write!(self.out, "<code>{}</code>", esc(&n.text));
+                }
+                Kind::Emphasis => around(self, "em"),
+                Kind::Strong => around(self, "strong"),
+                Kind::Strike => around(self, "del"),
+                Kind::Highlight => around(self, "mark"),
+                Kind::Raised => around(self, "sup"),
+                Kind::Lowered => around(self, "sub"),
+                Kind::SoftBreak => self.out.push(' '),
+                Kind::HardBreak => self.out += "<br>",
+                Kind::Link { to, form, .. } => match self.address(to, *form) {
+                    Some(a) => {
+                        let _ = write!(self.out, "<a href=\"{}\">", esc(&a));
+                        self.parts(list, i + 1, next);
+                        self.out += "</a>";
+                    }
+                    None => self.parts(list, i + 1, next),
+                },
+                Kind::Image { .. } => self.picture(list, i, ""),
+                Kind::Maths { display } => match self.formula(&n.text, *display, n.range) {
+                    Some(d) => self.out += &d,
+                    None => {
+                        let _ = write!(self.out, "<code>{}</code>", esc(&self.doc.text()[n.range.at()]));
+                    }
+                },
+                Kind::Html => {
+                    let beside = &mut *self.beside;
+                    self.out += &self.cleaner.put(&n.text, 0, &mut |a| beside.picture(a));
+                }
+                Kind::Note { label, number, again } => self.note(label, *number, *again),
+                Kind::Citation { items, narrative } => match self.sources.citation(items, *narrative) {
+                    Some(c) => self.out += &c,
+                    None => self.out += &esc(&n.text),
+                },
+                Kind::Reference { to } => match self.targets.get(to) {
+                    Some(w) => {
+                        let _ = write!(self.out, "<a href=\"#{}\">{}</a>", esc(to), esc(w));
+                    }
+                    None => self.out += &esc(&n.text),
+                },
+            }
+            i = next;
+        }
+    }
+    /// Where a link leads, if that is a place a file may point to.
+    fn address(&self, to: &str, form: MdLinkForm) -> Option<String> {
+        let Some(a) = to.strip_prefix('#') else {
+            return safe::link(to);
+        };
+        let slug = form == MdLinkForm::Wiki && !self.anchors.contains(a);
+        Some(if slug {
+            format!("#{}", parse::slug(a))
+        } else {
+            format!("#{a}")
+        })
+    }
+    fn note(&mut self, label: &str, number: u32, again: u32) {
+        let Some(at) = self.defined.get(&label.to_lowercase()).copied() else {
+            return;
+        };
+        if again > 0 || self.in_note {
+            let _ = write!(self.out, "<sup>{number}</sup>");
+            return;
+        }
+        let out = std::mem::take(&mut self.out);
+        self.in_note = true;
+        self.blocks(Some(at));
+        self.in_note = false;
+        let mut body = std::mem::replace(&mut self.out, out);
+        let mark = format!("<sup>{number}</sup><x-s n=1>");
+        match body.find("<p").and_then(|p| body[p..].find('>').map(|e| p + e + 1)) {
+            Some(i) => body.insert_str(i, &mark),
+            None => body.insert_str(0, &mark),
+        }
+        let _ = write!(self.out, "<x-note n={} label=\"{number}\">", self.notes.len());
+        self.notes.push(body);
+    }
+}
+/// Tabs as the room they take.
+fn untabbed(l: &str) -> String {
+    let mut out = String::with_capacity(l.len());
+    let mut col = 0;
+    for c in l.trim_end_matches('\r').chars() {
+        let n = if c == '\t' { 4 - col % 4 } else { 1 };
+        (0..n).for_each(|_| out.push(if c == '\t' { ' ' } else { c }));
+        col += n;
+    }
+    out
+}
+
+/// Divides a drawing into pages that overlap a little, each with words that say which one it is.
+fn tiles(d: Drawing, w: f64, h: f64) -> Vec<(Drawing, String)> {
+    const OVER: f64 = 14.0;
+    let count = |long: f64, room: f64| {
+        if long <= room {
+            1
+        } else {
+            ((long - OVER) / (room - OVER)).ceil().max(1.0) as usize
+        }
+    };
+    // More pages than this help nobody; the drawing gets smaller instead.
+    let mut k = 1.0;
+    while count(d.w * k, w) * count(d.h * k, h) > 40 {
+        k *= 0.9;
+    }
+    let (columns, rows) = (count(d.w * k, w), count(d.h * k, h));
+    let mut out = vec![];
+    for r in 0..rows {
+        for c in 0..columns {
+            let (x, y) = (c as f64 * (w - OVER), r as f64 * (h - OVER));
+            let (tw, th) = ((d.w * k - x).min(w), (d.h * k - y).min(h));
+            let group = |m, clip, ops| Op::Group { m, clip, ops };
+            let inner = group(Matrix([k, 0.0, 0.0, k, -x, -y]), None, d.ops.clone());
+            let clip = crate::builtin::ink::oblong(0.0, 0.0, tw, th);
+            let words = if rows * columns > 1 {
+                format!("Row {} of {rows}, column {} of {columns}", r + 1, c + 1)
+            } else {
+                String::new()
+            };
+            let tile = Drawing {
+                w: tw,
+                h: th,
+                ops: vec![group(Matrix::ID, Some(clip), vec![inner])],
+                ..Default::default()
+            };
+            out.push((tile, words));
+        }
+    }
+    out
+}
+/// Puts the drawings where their places are kept.
+fn draw(s: &mut Story, all: Vec<Drawing>) {
+    if all.is_empty() {
+        return;
+    }
+    let all: Vec<Rc<Inline>> = all
+        .into_iter()
+        .map(|d| {
+            Rc::new(Inline {
+                w: d.w,
+                h: d.h,
+                drop: d.drop,
+                ops: d.ops,
+            })
+        })
+        .collect();
+    let lists = s.sections.iter_mut().map(|s| &mut s.blocks).chain(&mut s.notes);
+    lists.for_each(|l| fill(l, &all, 0));
+}
+fn fill(blocks: &mut [Laid], all: &[Rc<Inline>], depth: usize) {
+    for b in blocks {
+        match b {
+            Laid::Para(p) => {
+                let slot = |x: &Piece| match x {
+                    Piece::Number(Number::PageOf(n, _), _) => n.strip_prefix("#draw ")?.parse::<usize>().ok(),
+                    _ => None,
+                };
+                if p.pieces.iter().any(|x| slot(x).is_some()) {
+                    for x in &mut Rc::make_mut(p).pieces {
+                        if let Some(d) = slot(x).and_then(|i| all.get(i)) {
+                            *x = Piece::Object(d.clone());
+                        }
+                    }
+                }
+            }
+            Laid::Table(t) if depth < 100 => {
+                let cells = Rc::make_mut(t).rows.iter_mut().flat_map(|r| &mut r.cells);
+                cells.for_each(|c| fill(&mut c.blocks, all, depth + 1));
+            }
+            Laid::Table(_) => {}
+        }
+    }
+}

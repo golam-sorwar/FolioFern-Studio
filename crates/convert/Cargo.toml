@@ -18,3 +18,4 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 tempfile.workspace = true
 sha2 = "0.11"
 unicode-script = "0.5"
+unicode-segmentation = "1.14"

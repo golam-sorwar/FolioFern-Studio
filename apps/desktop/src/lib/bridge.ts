@@ -6,6 +6,8 @@ import type { Command } from '@/bindings/Command';
 import type { DataPreview } from '@/bindings/DataPreview';
 import type { DocumentCheck } from '@/bindings/DocumentCheck';
 import type { Expected } from '@/bindings/Expected';
+import type { MarkdownAsk } from '@/bindings/MarkdownAsk';
+import type { MarkdownOpened } from '@/bindings/MarkdownOpened';
 import type { NeedsPlan } from '@/bindings/NeedsPlan';
 import type { Verdict } from '@/bindings/Verdict';
 import type { Event as AppEvent } from '@/bindings/Event';
@@ -63,7 +65,7 @@ interface Results {
   open: Session;
   close: null;
   unsaved: Unsaved[];
-  recover: { file: OpenedFile; session: Session };
+  recover: { file: OpenedFile; session: Session } | { markdown: MarkdownOpened };
   forgetUnsaved: null;
   edit: Session;
   undo: Session;
@@ -169,6 +171,8 @@ interface Results {
   recognise: OcrPage;
   readScan: OcrPage;
   guessLanguage: LanguageGuess;
+  /** Depends on what is asked, see `lib/markdown/desk`. */
+  markdown: unknown;
 }
 type Args<K extends Command['do']> = Omit<Extract<Command, { do: K }>, 'do'>;
 type Drawn = 'thumb' | 'tile' | 'preview';
@@ -216,6 +220,10 @@ export async function call<K extends Exclude<Command['do'], Drawn>>(
 }
 export async function draw<K extends Drawn>(name: K, args: Args<K>): Promise<Pixels> {
   return unpack((await send({ do: name, ...args }, true)) as ArrayBuffer);
+}
+/** Pictures and formulas of a Markdown document. */
+export async function drawMarkdown(ask: MarkdownAsk): Promise<Pixels> {
+  return unpack((await send({ do: 'markdown', ask }, true)) as ArrayBuffer);
 }
 export function unpack(b: ArrayBuffer): Pixels {
   const v = new DataView(b),

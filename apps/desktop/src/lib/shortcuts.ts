@@ -20,6 +20,32 @@ export const commands = {
   delete: ['Delete selection', 'Delete'],
   jobs: ['Background jobs', 'Mod+J'],
   settings: ['Settings', 'Mod+,'],
+  'md-view': ['Markdown: next view', 'Mod+J'],
+  'md-side': ['Markdown: outline', 'Mod+Shift+L'],
+  'md-switch': ['Markdown: go to a document', 'Mod+Shift+O'],
+  'md-replace': ['Markdown: replace', 'Mod+H'],
+  'md-strong': ['Markdown: bold', 'Mod+B'],
+  'md-emphasis': ['Markdown: italic', 'Mod+I'],
+  'md-code': ['Markdown: code', 'Mod+E'],
+  'md-strike': ['Markdown: strike through', 'Mod+Shift+X'],
+  'md-highlight': ['Markdown: highlight', 'Mod+Shift+H'],
+  'md-link': ['Markdown: link', 'Mod+Shift+K'],
+  'md-bullets': ['Markdown: list', 'Alt+Shift+U'],
+  'md-numbers': ['Markdown: numbered list', 'Alt+Shift+O'],
+  'md-tasks': ['Markdown: tasks', 'Alt+Shift+T'],
+  'md-tick': ['Markdown: tick a task', 'Mod+Enter'],
+  'md-quote': ['Markdown: quote', 'Alt+Shift+Q'],
+  'md-up': ['Markdown: move up', 'Alt+ArrowUp'],
+  'md-down': ['Markdown: move down', 'Alt+ArrowDown'],
+  'md-copy': ['Markdown: copy line', 'Alt+Shift+ArrowDown'],
+  'md-drop': ['Markdown: delete line', 'Mod+Shift+Backspace'],
+  'md-next': ['Markdown: also select the next match', 'Mod+D'],
+  'md-above': ['Markdown: cursor above', 'Mod+Alt+ArrowUp'],
+  'md-below': ['Markdown: cursor below', 'Mod+Alt+ArrowDown'],
+  'md-fold': ['Markdown: fold', 'Mod+Shift+M'],
+  'md-back': ['Markdown: back', 'Alt+ArrowLeft'],
+  'md-forward': ['Markdown: forward', 'Alt+ArrowRight'],
+  'md-quiet': ['Markdown: only the text', 'F11'],
 } as const;
 export type CommandName = keyof typeof commands;
 const aliases: Partial<Record<CommandName, string[]>> = {
@@ -66,8 +92,8 @@ function onKey(e: KeyboardEvent): void {
   for (const name of Object.keys(commands) as CommandName[]) {
     const base = combo(name);
     if (p !== base && !(settings.shortcuts[name] === undefined && aliases[name]?.includes(p))) continue;
-    // Text boxes keep their own undo, deletion and plain keys.
-    if (text && (!p.startsWith('Mod+') || name === 'undo' || name === 'redo')) return;
+    // Text boxes keep their own undo, deletion and plain keys. Commands for writing are for text boxes.
+    if (text && !name.startsWith('md-') && (!p.startsWith('Mod+') || name === 'undo' || name === 'redo')) return;
     for (let i = stack.length - 1; i >= 0; i--) {
       const entry = stack[i],
         h = entry?.on.value ? entry.h[name] : undefined;

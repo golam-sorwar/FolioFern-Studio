@@ -301,6 +301,26 @@ fn languages_are_listed_and_missing_ones_are_named() {
 }
 
 #[test]
+fn markdown_files_become_pdfs_with_the_pictures_that_were_given() {
+    let t = folder();
+    let d = t.path();
+    std::fs::write(d.join("One.MD"), "# One\n\n![Chart](pictures/chart.png)\n").unwrap();
+    std::fs::write(d.join("two.mdown"), "# Two\n\n![Chart](secret.png)\n").unwrap();
+    let args = "markdown One.MD two.mdown --with chart.png --paper a5 --contents --size 12 -o out --json";
+    let o = run(d, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let j = json(&o);
+    assert_eq!(j["items"][0]["outputs"][0]["name"], "One.pdf");
+    assert_eq!(j["items"][1]["outputs"][0]["name"], "two.pdf");
+    let notes = |i: usize| j["items"][i]["outputs"][0]["facts"]["warnings"].to_string();
+    assert!(!notes(0).contains("files-not-chosen"), "{}", notes(0));
+    assert!(notes(1).contains("secret.png"), "{}", notes(1));
+    assert!(std::fs::read(d.join("out/One.pdf")).unwrap().starts_with(b"%PDF"));
+    let bad = run(d, &["markdown", "One.MD", "--paper", "round", "-o", "out"]);
+    assert_eq!(bad.status.code(), Some(2));
+}
+
+#[test]
 fn copying_compares_every_file_and_moves_only_when_asked() {
     let t = folder();
     let at = |p: &str| t.path().join(p);

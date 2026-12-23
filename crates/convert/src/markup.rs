@@ -1,155 +1,54 @@
-//! Text and Markdown laid out directly; HTML is cleaned and handed to the office engine.
-use crate::office::{attribute, unescape};
-use ff_core::{FfError, Result, Warning};
+//! Plain text laid out directly; Markdown goes to its own engine, and HTML is cleaned and laid out as a web page.
+use crate::{
+    markdown::{parse::file_name, print, registry::Registry, Document},
+    office::{attribute, unescape},
+};
+use ff_core::{FfError, MarkdownOptions, MdExtensions, Result, Warning};
 use ff_pdf::{
     draw::{self, Canvas},
     font::{Fonts, Style},
     geom::Matrix,
     pages, Doc,
 };
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-struct Line {
-    text: String,
-    style: Style,
-    size: f64,
-    indent: f64,
-    before: f64,
-    rule: bool,
-}
-
-fn parse(src: &str) -> Vec<Line> {
-    let mut out: Vec<Line> = vec![];
-    let (mut buf, mut style, mut size, mut before) = (String::new(), Style::default(), 11.0, 6.0);
-    let mut lists: Vec<Option<u64>> = vec![];
-    let mut quote = 0;
-    let mut first_cell = true;
-    let mut push = |b: &mut String, st: Style, size: f64, indent: f64, before: f64| {
-        for (i, l) in b.split('\n').enumerate() {
-            if !l.trim().is_empty() || st.mono {
-                out.push(Line {
-                    text: l.to_owned(),
-                    style: st,
-                    size,
-                    indent,
-                    before: if i == 0 { before } else { 0.0 },
-                    rule: false,
-                });
-            }
-        }
-        b.clear();
+/// A Markdown file with the files that go with it.
+pub fn markdown_to_pdf(
+    src: &[u8],
+    paper: [f64; 3],
+    options: &MarkdownOptions,
+    beside: &mut Beside,
+) -> Result<(Vec<u8>, Vec<Warning>)> {
+    let signs = if options.extended {
+        MdExtensions::default()
+    } else {
+        MdExtensions::none()
     };
-    let mut rules = vec![];
-    let mut n = 0;
-    for e in Parser::new_ext(
-        src,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
-    ) {
-        let indent = lists.len() as f64 * 18.0 + quote as f64 * 18.0;
-        match e {
-            Event::Start(Tag::Heading { level, .. }) => {
-                style.bold = true;
-                size = match level {
-                    HeadingLevel::H1 => 22.0,
-                    HeadingLevel::H2 => 17.0,
-                    HeadingLevel::H3 => 14.0,
-                    _ => 12.0,
-                };
-                before = 14.0;
-            }
-            Event::End(TagEnd::Heading(_)) => {
-                push(&mut buf, style, size, indent, before);
-                n += 1;
-                style.bold = false;
-                size = 11.0;
-                before = 6.0;
-            }
-            Event::Start(Tag::CodeBlock(_)) => {
-                style = Style {
-                    mono: true,
-                    ..Default::default()
-                };
-            }
-            Event::End(TagEnd::CodeBlock) => {
-                let t = buf.trim_end().to_owned();
-                buf = t;
-                push(&mut buf, style, 9.5, indent + 12.0, 6.0);
-                style = Style::default();
-            }
-            Event::Start(Tag::List(s)) => {
-                if !buf.trim().is_empty() {
-                    push(&mut buf, style, size, indent, 2.0);
-                }
-                lists.push(s);
-            }
-            Event::End(TagEnd::List(_)) => {
-                lists.pop();
-            }
-            Event::Start(Tag::Item) => match lists.last_mut() {
-                Some(Some(k)) => {
-                    buf += &format!("{k}. ");
-                    *k += 1;
-                }
-                _ => buf += "• ",
-            },
-            Event::End(TagEnd::Item) => {
-                if !buf.trim().is_empty() {
-                    push(&mut buf, style, size, indent, 2.0)
-                }
-            }
-            Event::Start(Tag::BlockQuote(_)) => quote += 1,
-            Event::End(TagEnd::BlockQuote(_)) => quote -= 1,
-            Event::End(TagEnd::Paragraph) => push(
-                &mut buf,
-                style,
-                size,
-                indent,
-                if lists.is_empty() { before } else { 2.0 },
-            ),
-            Event::Start(Tag::TableRow | Tag::TableHead) => first_cell = true,
-            Event::Start(Tag::TableCell) => {
-                if !first_cell {
-                    buf += "   |   ";
-                }
-                first_cell = false;
-            }
-            Event::End(TagEnd::TableRow | TagEnd::TableHead) => push(&mut buf, style, 10.5, indent, 3.0),
-            Event::Text(t) | Event::Code(t) => buf += &t,
-            Event::SoftBreak => buf.push(' '),
-            Event::HardBreak => buf.push('\n'),
-            Event::TaskListMarker(d) => buf += if d { "[x] " } else { "[ ] " },
-            Event::Rule => rules.push(n),
-            _ => {}
-        }
-    }
-    if !buf.trim().is_empty() {
-        push(&mut buf, style, size, 0.0, 6.0);
-    }
-    let _ = rules;
-    out
+    print::to_pdf(
+        &Document::open(src, signs)?,
+        paper,
+        options,
+        beside,
+        &Registry::standard(),
+    )
 }
 
 pub fn to_pdf(src: &str, markdown: bool, w: f64, h: f64, margin: f64) -> Result<(Vec<u8>, Vec<Warning>)> {
     if w - 2.0 * margin < 72.0 || h - 2.0 * margin < 72.0 {
         return Err(FfError::invalid("the margins leave no room for text"));
     }
-    let lines = if markdown {
-        parse(src)
-    } else {
-        src.replace("\r\n", "\n")
-            .replace('\t', "    ")
-            .split('\n')
-            .map(|l| Line {
-                text: l.to_owned(),
-                style: Style::default(),
-                size: 11.0,
-                indent: 0.0,
-                before: 0.0,
-                rule: false,
-            })
-            .collect()
-    };
-    if lines.iter().all(|l| l.text.trim().is_empty()) {
+    if markdown {
+        // Text the application wrote itself, with the names of people in it, uses standard signs only.
+        let d = Document::open(src.as_bytes(), MdExtensions::none())?;
+        return print::to_pdf(
+            &d,
+            [w, h, margin],
+            &MarkdownOptions::default(),
+            &mut Beside::default(),
+            &Registry::standard(),
+        );
+    }
+    let lines = src.replace("\r\n", "\n").replace('\t', "    ");
+    if lines.trim().is_empty() {
         return Err(FfError::invalid("the document is empty"));
     }
     let (mut d, mut f) = (Doc::blank(), Fonts::default());
@@ -160,27 +59,17 @@ pub fn to_pdf(src: &str, markdown: bool, w: f64, h: f64, margin: f64) -> Result<
         ids.push(p);
         Ok(())
     };
-    for l in lines {
-        if l.rule {
-            continue;
-        }
-        y -= l.before;
-        for t in draw::wrap(&mut f, &l.text, l.style, l.size, w - 2.0 * margin - l.indent)? {
-            if y - l.size * 1.35 < margin {
+    let (style, size) = (Style::default(), 11.0);
+    for l in lines.split('\n') {
+        for t in draw::wrap(&mut f, l, style, size, w - 2.0 * margin)? {
+            if y - size * 1.35 < margin {
                 flush(&mut d, &mut c, &mut ids)?;
                 y = h - margin;
             }
-            y -= l.size * 1.35;
+            y -= size * 1.35;
             if !t.trim().is_empty() {
-                c.line(
-                    &mut d,
-                    &mut f,
-                    &t,
-                    l.style,
-                    l.size,
-                    "0.1 0.1 0.1",
-                    Matrix::translate(margin + l.indent, y + l.size * 0.3),
-                )?;
+                let at = Matrix::translate(margin, y + size * 0.3);
+                c.line(&mut d, &mut f, &t, style, size, "0.1 0.1 0.1", at)?;
             }
         }
     }
@@ -202,22 +91,7 @@ pub struct Beside {
 impl Beside {
     /// Finds a file by the last part of its address. Folders and hosts are ignored, and nothing is loaded.
     fn find(&mut self, address: &str) -> Option<&(String, Vec<u8>)> {
-        let a = address.trim().split(['?', '#']).next().unwrap_or("");
-        let last = a.rsplit(['/', '\\']).next().unwrap_or("");
-        let mut name = vec![];
-        let mut b = last.bytes();
-        while let Some(c) = b.next() {
-            let two = (c == b'%').then(|| b.clone().take(2).collect::<Vec<u8>>());
-            let code = two.and_then(|t| u8::from_str_radix(std::str::from_utf8(&t).ok()?, 16).ok());
-            match code {
-                Some(v) => {
-                    b.nth(1);
-                    name.push(v);
-                }
-                None => name.push(c),
-            }
-        }
-        let name = String::from_utf8_lossy(&name).into_owned();
+        let name = file_name(address);
         let i = self.files.iter().position(|f| f.0.eq_ignore_ascii_case(&name));
         if i.is_some() {
             self.used += 1;
@@ -227,7 +101,7 @@ impl Beside {
         i.map(|i| &self.files[i])
     }
     /// A chosen picture as part of the page. Formats that could load something themselves are drawn first.
-    fn picture(&mut self, address: &str) -> Option<String> {
+    pub(crate) fn picture(&mut self, address: &str) -> Option<String> {
         let b = &self.find(address)?.1;
         let kind = match b.as_slice() {
             [0x89, b'P', b'N', b'G', ..] => "png",

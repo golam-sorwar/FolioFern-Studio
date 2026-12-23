@@ -28,6 +28,7 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 | HEIC | libheif, linked dynamically | Reading only. LGPL, and HEVC patents need a decision by the owner, so it is off in macOS and Windows packages |
 | Colour | moxcms | Pure Rust profile conversion |
 | SVG and text on pictures | resvg | No scripts, no external files |
+| Markdown | `crates/convert/src/markdown` reads a file into a tree with the place of every part in the source, using the parser that was there already, and prints the tree with the layout of web pages | One reading for every use. The source is never written from the tree, so what is not understood stays, and a command changes only the bytes it needs |
 | Office and web pages to PDF | Our own reader and layout in `crates/convert/src/builtin`, or LibreOffice, if installed | Nothing to install. LibreOffice keeps more of the layout; it runs with a fresh private profile and macros disabled |
 | Text recognition | A small build of Tesseract, compiled by `scripts/tesseract.mjs` | Comes with the languages listed in `packaging/engines.json`; more are files. The system's Tesseract is used when there is no bundled one |
 | Video and sound | FFmpeg as two separate programs, compiled by `scripts/ffmpeg.mjs` | LGPL parts only, no network code, and only the formats that are offered or commonly read. H.264 comes from the system on macOS and Windows and from OpenH264 on Linux. FFmpeg on the computer is used only when ours is missing |
@@ -47,6 +48,9 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 - **Editing and saving** a session exclude each other, so a change can never be lost or wrongly shown as saved.
 - **Signatures** in an edited copy are removed and reported, because editing breaks them. Signing is always the last step.
 - **Finding a sheet of paper** refuses to guess. It needs a convex, filled, bright shape with an abrupt edge, otherwise the picture is left alone.
+
+- **Markdown Studio** keeps the text in the page and in the worker, and sends only changes (`crates/broker/src/markdown.rs`, `apps/desktop/src/lib/markdown/desk.ts`). Undo in the page is immediate. The worker reads again only the parts around a change (`crates/convert/src/markdown/again.rs`), which a test compares with a full reading over random changes. The broker keeps the steps, so that a crash of the worker or the application loses nothing.
+- **The source editor** is a native text field with transparent letters over the same letters in colour. Input methods, spelling and screen readers work as in any text field, which an editor drawn by ourselves would have to rebuild.
 
 ## Known risks
 

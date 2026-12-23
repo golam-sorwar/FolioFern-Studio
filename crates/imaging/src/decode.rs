@@ -68,9 +68,13 @@ pub fn sniff(b: &[u8]) -> Option<Source> {
             .then_some(Source::Raster(f));
     }
     let head = String::from_utf8_lossy(&b[..b.len().min(1024)]);
-    let t = head.trim_start_matches('\u{feff}').trim_start();
-    (t.starts_with("<svg") || (t.starts_with("<?xml") || t.starts_with("<!--")) && head.contains("<svg"))
-        .then_some(Source::Svg)
+    let mut t = head.trim_start_matches('\u{feff}').trim_start();
+    // A text may begin with a comment too, and speak of drawings further on.
+    while let Some(rest) = t.strip_prefix("<!--") {
+        t = rest.split_once("-->")?.1.trim_start();
+    }
+    let xml = t.starts_with("<?xml") || t.starts_with("<!DOCTYPE svg");
+    (t.starts_with("<svg") || xml && t.contains("<svg")).then_some(Source::Svg)
 }
 
 pub fn check_budget(w: u32, h: u32, bytes_per_px: u64, copies: u64) -> Result<()> {

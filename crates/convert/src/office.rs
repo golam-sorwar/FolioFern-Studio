@@ -34,13 +34,17 @@ pub fn sniff(b: &[u8], name: &str) -> Option<&'static str> {
             _ => None,
         };
     }
+    let markdown = matches!(ext.as_str(), "md" | "markdown" | "mdown");
+    if markdown && (b.starts_with(&[0xFF, 0xFE]) || b.starts_with(&[0xFE, 0xFF]) || !b.contains(&0)) {
+        // It has rules of its own for text that is not in UTF-8.
+        return Some("md");
+    }
     let t = std::str::from_utf8(b).ok()?;
     if t.contains('\0') {
         return None;
     }
     match ext.as_str() {
         "html" | "htm" => Some("html"),
-        "md" | "markdown" => Some("md"),
         "txt" | "text" => Some("txt"),
         "csv" => Some("csv"),
         "css" => Some("css"),

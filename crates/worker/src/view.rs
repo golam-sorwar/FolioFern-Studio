@@ -1,6 +1,13 @@
 //! The long-lived worker behind the viewer: open documents, tiles, search and reversible edits.
 use crate::pipeline::{self, Context};
-use ff_convert::{components, models, ocr};
+use ff_convert::{
+    components,
+    markdown::{
+        desk::{self, Desk},
+        figure, templates,
+    },
+    models, ocr,
+};
 use ff_core::protocol::{Answer, Ask, Edit, Input};
 use ff_core::*;
 use ff_imaging::{decode, geometry, metadata, scan, Picture};
@@ -54,8 +61,37 @@ enum Open {
 #[derive(Default)]
 pub struct Viewer {
     docs: HashMap<String, Open>,
+    desks: HashMap<String, Desk>,
+    /// Drawings of documents. They live in another worker than the documents, which so stay quick to write in.
+    shelves: HashMap<String, figure::Shelf>,
 }
 
+fn pixels(i: DynamicImage, full: (u32, u32), warnings: Vec<Warning>) -> (Answer, Vec<u8>) {
+    let i = i.into_rgba8();
+    (
+        Answer::Pixels {
+            width: i.width(),
+            height: i.height(),
+            full,
+            warnings,
+        },
+        i.into_raw(),
+    )
+}
+/// A picture that is at most so large.
+fn small(b: Vec<u8>, max: u32) -> Result<(Answer, Vec<u8>)> {
+    let mut d = ImageDoc {
+        info: decode::inspect(&b, "")?,
+        source: b,
+        proxy: None,
+        page: 0,
+        guess: None,
+        tops: vec![],
+        full: None,
+    };
+    let (i, full, w) = d.preview(&[], max.clamp(16, 4096), &[])?;
+    Ok(pixels(i, full, w))
+}
 fn quiet(_: &str, _: u32, _: Option<u32>) {}
 
 pub fn inspect(i: &Input) -> Result<Inspection> {
@@ -450,24 +486,130 @@ impl Viewer {
         })
     }
 
+    fn drawing(
+        &mut self,
+        id: String,
+        fence: MdFence,
+        files: Option<Vec<(String, std::path::PathBuf)>>,
+        keep: Option<Vec<u32>>,
+        to: Option<(std::path::PathBuf, MdDrawingKind)>,
+    ) -> Result<MdTold> {
+        if !figure::known(&fence.language) {
+            return Ok(MdTold::Drawing(None));
+        }
+        let files = match files {
+            Some(f) => f,
+            None => match figure::files(&fence.language, &fence.source) {
+                names if names.is_empty() => vec![],
+                names => return Ok(MdTold::Files(names)),
+            },
+        };
+        let mut read = vec![];
+        for (name, path) in files {
+            // Larger ones are refused by every drawing, so they are not read.
+            if std::fs::metadata(&path)?.len() <= 64 << 20 {
+                read.push((name, std::fs::read(path)?));
+            }
+        }
+        let ask = figure::Ask {
+            language: &fence.language,
+            info: &fence.info,
+            source: &fence.source,
+            width: fence.width,
+            height: fence.height,
+            size: fence.size,
+            files: &read,
+        };
+        if let Some((to, kind)) = to {
+            let kind = match kind {
+                MdDrawingKind::Svg => figure::Kind::Svg,
+                MdDrawingKind::Png => figure::Kind::Png(300.0),
+                MdDrawingKind::Pdf => figure::Kind::Pdf,
+            };
+            let made = figure::export(&ask, kind).map_err(|t| {
+                FfError::invalid(format!("line {}, column {}: {}", t.line + 1, t.column + 1, t.message))
+            })?;
+            std::fs::write(to, made)?;
+            return Ok(MdTold::Done);
+        }
+        let shelf = self.shelves.entry(id).or_default();
+        if let Some(k) = keep {
+            shelf.keep(&k);
+        }
+        Ok(MdTold::Drawing(Some(Box::new(shelf.show(fence.block, &ask).into()))))
+    }
+    fn markdown(&mut self, id: String, ask: MdAsk) -> Result<(Answer, Vec<u8>)> {
+        let told = |t| Ok((Answer::Markdown(t), vec![]));
+        let answer = |a| told(MdTold::Answer(Box::new(a), vec![]));
+        match ask {
+            MdAsk::Open { path, steps, agreed } => {
+                let d = Desk::open(&std::fs::read(path)?, &steps, agreed)?;
+                self.desks.insert(id, d);
+                return told(MdTold::Done);
+            }
+            MdAsk::Close => {
+                self.shelves.remove(&id);
+                self.desks.remove(&id);
+                return told(MdTold::Done);
+            }
+            MdAsk::Formula(f) => {
+                let (pdf, drop) = desk::formula(&f)?;
+                let mut i = Pdfium::get()?.open(pdf, None)?.render(0, 72.0)?;
+                for p in i.pixels_mut() {
+                    let light = p.0[..3].iter().map(|c| *c as u32).sum::<u32>() / 3;
+                    p.0 = [f.colour[0], f.colour[1], f.colour[2], 255 - light as u8];
+                }
+                let full = (i.width(), drop.round() as u32);
+                return Ok(pixels(DynamicImage::ImageRgba8(i), full, vec![]));
+            }
+            MdAsk::Drawing { fence, files, keep, to } => return told(self.drawing(id, fence, files, keep, to)?),
+            MdAsk::Templates => return told(MdTold::Templates(templates::all())),
+            MdAsk::Embedded { address, max } => return small(desk::embedded(&address)?, max),
+            _ => {}
+        }
+        let Some(d) = self.desks.get_mut(&id) else {
+            return told(MdTold::Unknown);
+        };
+        match ask {
+            MdAsk::Agree(utf8) => {
+                d.agree(utf8);
+                answer(MdAnswer::Frame(Box::new(d.frame())))
+            }
+            MdAsk::Save(to) => {
+                std::fs::write(to, d.doc().source().save()?)?;
+                told(MdTold::Done)
+            }
+            MdAsk::Print { to, list } => {
+                std::fs::write(to, d.with_addresses(list)?)?;
+                told(MdTold::Files(d.drawing_files()))
+            }
+            MdAsk::Compare { theirs, base } => {
+                let c = d.compare(&std::fs::read(theirs)?, &std::fs::read(base)?)?;
+                answer(MdAnswer::Compared(Box::new(c)))
+            }
+            MdAsk::Wish(w) => match w {
+                MdWish::Frame => answer(MdAnswer::Frame(Box::new(d.frame()))),
+                MdWish::Text => answer(MdAnswer::Text(d.text().to_owned())),
+                MdWish::Look { from, count } => {
+                    answer(MdAnswer::Pieces(d.look(from as usize, count.min(500) as usize)))
+                }
+                MdWish::Steps { steps } => {
+                    let (patch, change, made) = d.steps(steps)?;
+                    told(MdTold::Answer(Box::new(MdAnswer::Patch(Box::new(patch), change)), made))
+                }
+                MdWish::Command { at, command } => answer(MdAnswer::Change(d.command(at, &command)?)),
+                MdWish::Assets => answer(MdAnswer::Assets(d.assets())),
+            },
+            _ => told(MdTold::Done),
+        }
+    }
+
     pub fn answer(&mut self, ask: Ask) -> (Answer, Vec<u8>) {
         self.go(ask).unwrap_or_else(|e| (Answer::Failed(e), vec![]))
     }
 
     fn go(&mut self, ask: Ask) -> Result<(Answer, Vec<u8>)> {
         let just = |a| Ok((a, vec![]));
-        let pixels = |i: DynamicImage, full, warnings| {
-            let i = i.into_rgba8();
-            (
-                Answer::Pixels {
-                    width: i.width(),
-                    height: i.height(),
-                    full,
-                    warnings,
-                },
-                i.into_raw(),
-            )
-        };
         match ask {
             Ask::Tables { input, options } => {
                 let b = pipeline::read(&input)?;
@@ -511,17 +653,7 @@ impl Viewer {
                     let i = v.render(0, 72.0 * max as f32 / w.max(h))?;
                     return Ok(pixels(DynamicImage::ImageRgba8(i), (w as u32, h as u32), vec![]));
                 }
-                let mut d = ImageDoc {
-                    info: decode::inspect(&b, "")?,
-                    source: b,
-                    proxy: None,
-                    page: 0,
-                    guess: None,
-                    tops: vec![],
-                    full: None,
-                };
-                let (i, full, w) = d.preview(&[], max, &[])?;
-                Ok(pixels(i, full, w))
+                small(b, max)
             }
             Ask::Open { id, input, edits, at } => {
                 let b = pipeline::read(&input)?;
@@ -550,6 +682,7 @@ impl Viewer {
                     })
                 }
             }
+            Ask::Markdown { id, request } => self.markdown(id, request),
             Ask::Close { id } => {
                 self.docs.remove(&id);
                 just(Answer::Done)

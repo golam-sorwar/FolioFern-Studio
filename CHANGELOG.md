@@ -2,6 +2,12 @@
 
 ## Next version
 
+- **Markdown Studio** is a new place in the sidebar to read and write Markdown files: the source with colours, a live preview beside it, and the pages as they are printed. Nothing in a document is run or loaded from the internet, and a file you don't change stays the same to the byte
+- Tables can be sorted, extended, moved and aligned with commands, pasted from a spreadsheet after a look at the result, and repaired side by side. Lists continue, indent and number themselves, and an item takes everything in it along
+- Find and replace with patterns shows every replacement first. There are several cursors, folding, an outline that moves sections, blocks with `/`, checks for links that lead nowhere, templates and a list of the documents in a folder
+- Unsaved Markdown documents come back after a crash, with their undo steps. When another program changes a file, you compare both and can keep both
+- **Markdown to PDF** is a tool of its own for .md, .markdown and .mdown files, with your pictures, notes, contents, formulas, sources, coloured code, settings under a name and a command for the command line
+- Diagrams, charts and maps in Markdown are drawn on your computer: Mermaid, DOT and a part of PlantUML, charts from your numbers, and maps from your own shapes. A mistake is named with its line and column. Markdown Studio shows them while you write, has examples to start from, and saves one drawing as SVG, PNG or PDF
 - Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
 - Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
 - Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first

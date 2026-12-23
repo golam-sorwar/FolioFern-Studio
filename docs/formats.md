@@ -32,7 +32,9 @@
 | Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, RTF, OpenDocument text and spreadsheets | PDF | Built in. If LibreOffice is on the computer, it is used instead because it keeps more of the layout |
 | Older .doc, .xls, .ppt, and OpenDocument presentations | PDF | Only where LibreOffice is on the computer |
 | HTML | PDF | Built in, or LibreOffice if present, after scripts and remote content are removed |
-| Markdown, plain text | PDF | Built in |
+| Markdown (.md, .markdown, .mdown) | PDF | Built in, with a tool of its own. Pictures, and sources in .bib or .json files, are used when you choose them |
+| Markdown | Markdown | Read and written in Markdown Studio. What isn't changed stays the same to the byte: encoding (UTF-8, UTF-16), line ends and all |
+| Plain text | PDF | Built in |
 | Pictures, including multi-page TIFF | PDF | Built in, with optional straightening, clean-up and text recognition |
 | PDF | JPG, PNG, WebP, TIFF, AVIF, BMP | Pages at a chosen resolution, or the pictures inside |
 | PDF | Word, PowerPoint | Editable text, tables and pictures. The layout is approximate |

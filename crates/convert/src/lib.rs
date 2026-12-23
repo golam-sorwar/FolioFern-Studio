@@ -5,6 +5,7 @@ pub mod digest;
 pub mod engines;
 pub mod formdata;
 pub mod layout;
+pub mod markdown;
 pub mod markup;
 pub mod merge;
 pub mod models;

@@ -467,6 +467,10 @@ impl Ink {
         self.shaped.insert(key, s.clone());
         Ok(s)
     }
+    /// Steps of the outline of a letter, in thousandths of its size.
+    pub fn outline(&self, face: usize, cid: u16) -> Vec<(char, [f64; 6])> {
+        self.fonts.outline(face, cid)
+    }
     /// Width of a text on one line.
     pub fn width(&mut self, text: &str, look: &Look) -> Result<f64> {
         let mut w = 0.0;
