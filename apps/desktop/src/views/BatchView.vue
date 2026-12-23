@@ -46,8 +46,16 @@ import { problems, start, tools, type Tool } from '@/lib/tools';
 const files = ref<OpenedFile[]>([]),
   task = ref('images'),
   preset = ref<{ name: string; steps: Operation[]; pattern: string } | null>(null);
-// Tools that take one file and need no private input can run on many.
-const excluded = new Set(['protect', 'unlock', 'find-replace', 'pdf-details']);
+// Tools that take one file and need no private input or second file can run on many.
+const excluded = new Set([
+  'protect',
+  'unlock',
+  'find-replace',
+  'pdf-details',
+  'video-sound',
+  'video-subtitles',
+  'video-background',
+]);
 const forms = tools.filter(
   (t): t is Extract<Tool, { view: 'form' }> =>
     t.view === 'form' && !!t.many && !t.min && !t.blank && !t.ordered && !excluded.has(t.id),
