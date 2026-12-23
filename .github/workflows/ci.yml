@@ -2,8 +2,8 @@
 name: ci
 on:
   push:
-    # Branches under work/ only keep copies of unfinished work. A pull request checks them.
-    branches: ['**', '!work/**']
+    # Other branches are checked by their pull request. Checking both would do all work twice.
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -20,7 +20,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
 # Compiled libraries are kept for main only and used by every branch. GitHub keeps 10 GB, and copies for each
-# branch pushed out those of the installers.
+# branch pushed out those of the installers. Only a run that passed keeps them: a stopped one would store old or
+# half-finished libraries under the new name, and a stored copy is never replaced.
 jobs:
   # Rules, formatting and warnings, so simple mistakes show without waiting for the tests.
   lint:
@@ -50,7 +51,6 @@ jobs:
       - run: cargo fmt --check
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-on-failure: true
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
@@ -72,14 +72,14 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
   test:
     # Linux reads HEIC with libheif. The other systems are tested as packaged, with the codec of the system.
-    # macOS uses Intel here because GitHub's standard Apple Silicon pool often times out waiting for a machine;
-    # release.yml still builds and tries both Apple Silicon and Intel installers.
+    # macOS is tested on Apple silicon, also when a machine is slow to come. Homebrew has no ready checkers for Intel
+    # any more, and compiling them takes over an hour. release.yml builds and tries the installers for both.
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, heif: true, media: linux-x64 }
-          - { os: macos-15-intel, heif: false, media: macos-intel }
+          - { os: macos-15, heif: false, media: macos-apple-silicon }
           - { os: windows-2022, heif: false }
     runs-on: ${{ matrix.os }}
     env:
@@ -102,7 +102,6 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-on-failure: true
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux libraries and checkers
