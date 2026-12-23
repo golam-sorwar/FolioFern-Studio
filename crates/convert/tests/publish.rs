@@ -365,6 +365,19 @@ fn lists_inside_countless_lists_keep_every_item() {
     }
 }
 #[test]
+fn equal_formulas_in_a_web_page_have_names_of_their_own() {
+    let src = "$x^2$ and $x^2$ and $x^2$\n";
+    let page = page_of(src);
+    let ids: Vec<&str> = page
+        .split(" id=\"")
+        .skip(1)
+        .filter_map(|p| p.split('"').next())
+        .collect();
+    let single: std::collections::HashSet<_> = ids.iter().collect();
+    assert!(ids.len() >= 6 && single.len() == ids.len(), "{ids:?}");
+}
+
+#[test]
 fn a_style_file_changes_the_look_and_what_it_must_not_do_is_named() {
     let css = b"h1{color:#ff0000}\nbody{position:fixed}\n@import url(http://a.example/x.css);\n".to_vec();
     let m = make(

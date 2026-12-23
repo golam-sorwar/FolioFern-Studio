@@ -101,6 +101,8 @@ pub(super) struct Writer<'a> {
     pub out: String,
     cleaner: Cleaner,
     pub drawings: Vec<Drawing>,
+    /// Drawings in a web page so far, which gives each its own names.
+    pub figures: usize,
     /// Text of the notes, in the order they are used.
     pub notes: Vec<String>,
     /// Blocks that define notes, by their label.
@@ -158,6 +160,7 @@ impl<'a> Job<'a> {
             out: String::new(),
             cleaner: Cleaner::default(),
             drawings: vec![],
+            figures: 0,
             notes: vec![],
             defined: HashMap::new(),
             targets: HashMap::new(),
