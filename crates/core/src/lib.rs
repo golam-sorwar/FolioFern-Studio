@@ -12,6 +12,7 @@ pub mod protocol;
 pub mod ready;
 pub mod recipe;
 pub mod size;
+pub mod transfer;
 pub mod units;
 
 pub use components::{Component, ComponentFile, ComponentKind, Components, InstalledComponent};
@@ -23,6 +24,7 @@ pub use markdown::*;
 pub use model::*;
 pub use ops::*;
 pub use size::*;
+pub use transfer::*;
 
 /// Formats worth probing with the optional local media engines.
 pub const MEDIA_EXTENSIONS: &[&str] = &[

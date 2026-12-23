@@ -8,6 +8,7 @@ vi.mock('@/lib/bridge', async (real) => ({
   ...(await real<typeof import('@/lib/bridge')>()),
   call: (name: string, args: never) => Promise.resolve(bridge.reply[name]?.(args) ?? null),
   windowDo: () => Promise.resolve(),
+  windowStays: () => Promise.resolve(true),
   listen: (f: (e: unknown) => void) => {
     bridge.emit = f;
     return Promise.resolve();

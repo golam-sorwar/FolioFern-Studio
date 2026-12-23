@@ -21,7 +21,7 @@ import {
   usual,
   waiting,
 } from '@/lib/scan';
-import { addColumn, moveColumn } from '@/lib/tables';
+import { addLine, moveLine, putLine } from '@/lib/tables';
 
 describe('scanned sheets', () => {
   it('puts the backs of a turned pile between their fronts', () => {
@@ -106,17 +106,24 @@ describe('scanned sheets', () => {
   });
 });
 
-describe('column lines', () => {
+describe('lines of a table', () => {
   const area = { page: 0, area: { x: 100, y: 0, w: 200, h: 50 }, columns: [150], rows: [] };
   it('splits the widest column', () => {
-    expect(addColumn(area)).toEqual([150, 225]);
-    expect(addColumn({ ...area, area: { ...area.area, w: 6 }, columns: [] })).toEqual([]);
+    expect(addLine(area, 'columns')).toEqual([150, 225]);
+    expect(addLine({ ...area, area: { ...area.area, w: 6 }, columns: [] }, 'columns')).toEqual([]);
   });
   it('never moves a line past its neighbours', () => {
     const a = { ...area, columns: [150, 200] };
-    expect(moveColumn(a, 0, 500)).toEqual([196, 200]);
-    expect(moveColumn(a, 1, 0)).toEqual([150, 154]);
-    expect(moveColumn(a, 0, -5)).toEqual([104, 200]);
+    expect(moveLine(a, 'columns', 0, 500)).toEqual([196, 200]);
+    expect(moveLine(a, 'columns', 1, 0)).toEqual([150, 154]);
+    expect(moveLine(a, 'columns', 0, -5)).toEqual([104, 200]);
+  });
+  it('changes rows in the same way', () => {
+    const a = { ...area, rows: [10, 20] };
+    expect(addLine(a, 'rows')).toEqual([10, 20, 35]);
+    expect(moveLine(a, 'rows', 1, 90)).toEqual([10, 46]);
+    expect(putLine(a, 'rows', 15)).toEqual([10, 15, 20]);
+    expect(putLine(a, 'rows', 21)).toEqual([10, 20]);
   });
 });
 

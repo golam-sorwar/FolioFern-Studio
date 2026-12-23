@@ -103,6 +103,104 @@ fn a_typed_page_number_does_not_hide_the_scan_below_it() {
     assert_eq!(look(&before), look(&b), "the page looks the same");
 }
 
+/// A web page of one sheet as a picture with 300 dots per inch.
+fn drawn(html: &str) -> image::GrayImage {
+    let (b, _) = markup::html_to_pdf(html.as_bytes(), Some([595.0, 842.0, 50.0]), Default::default()).unwrap();
+    let v = Pdfium::get().unwrap().open(b, None).unwrap();
+    image::DynamicImage::ImageRgba8(v.render(0, 300.0).unwrap()).to_luma8()
+}
+
+#[test]
+fn a_full_scan_with_a_typed_footer_gives_every_word_exactly_once() {
+    let first = ["Miriam", "Tomas", "Aiko", "Farid", "Greta", "Leon", "Nadia", "Oscar"];
+    let last = ["Okafor", "Lindqvist", "Tanaka", "Haddad", "Vogel", "Marchetti"];
+    // 44 lines of 12 words.
+    let lines: Vec<String> = (0..44usize)
+        .map(|i| {
+            format!(
+                "{} {} paid {}.{:02} euros for order {} on {} March 2026",
+                first[i % 8],
+                last[i % 6],
+                214 + 37 * i,
+                (i * 29 + 7) % 100,
+                48_213 + 101 * i,
+                i % 28 + 1
+            )
+        })
+        .collect();
+    let want: Vec<&str> = lines.iter().flat_map(|l| l.split(' ')).collect();
+    assert_eq!(want.len(), 528);
+    let body = lines.join("<br>");
+    let img = drawn(&format!(
+        "<body style='font-family:Liberation Serif;font-size:11pt;line-height:1.2'>{body}</body>"
+    ));
+    let mut d = scan(&img.into());
+    let foot = Area {
+        x: 240.0,
+        y: 805.0,
+        w: 150.0,
+        h: 20.0,
+    };
+    typed(&mut d, foot, "Riverside Archive");
+    let t = recognise(&mut d, &english(), OcrMode::Missing);
+    assert_eq!((t.embedded, t.duplicate, t.omitted.len()), (528, 2, 0), "{t:?}");
+    let b = d.save().unwrap();
+    for s in [Some(text(&b)), second(&b)].into_iter().flatten() {
+        let mut found: Vec<&str> = s.split_whitespace().collect();
+        let mut all = want.clone();
+        all.extend(["Riverside", "Archive"]);
+        found.sort_unstable();
+        all.sort_unstable();
+        assert_eq!(found, all);
+    }
+}
+
+#[test]
+fn shaded_small_and_turned_print_on_one_page_is_read() {
+    let mut img = drawn(
+        "<body style='font-family:Liberation Sans;font-size:10pt'>
+<p>The report about the river begins here and has an ordinary first line.</p>
+<div style='background:#999999;padding:9pt'><p>Shaded box names Miriam Okafor and the amount of 1284.50 euros for the order 48213 in March</p><p>Another shaded line gives the number 88210 of the same archive</p></div>
+<div style='background:#202020;color:#ffffff;padding:9pt'><p>Inverted banner asks for the contact office</p></div>
+<p>Words between the boxes stay where they are.</p>
+<p style='font-size:4.5pt'>Small print holds the reference QX 4471 and closes the page</p></body>",
+    );
+    // Notes run up the left edge and down the right edge.
+    for (t, turn, x) in [
+        ("Margin note about shelf 7731", 270, 60),
+        ("Second note about drawer 5529", 90, 2330),
+    ] {
+        let n = drawn(&format!(
+            "<body style='font-family:Liberation Sans;font-size:10pt'><p>{t}</p></body>"
+        ));
+        let n = image::imageops::crop_imm(&n, 200, 190, 800, 90).to_image();
+        let n = if turn == 90 {
+            image::imageops::rotate90(&n)
+        } else {
+            image::imageops::rotate270(&n)
+        };
+        image::imageops::replace(&mut img, &n, x, 1800);
+    }
+    let mut d = scan(&img.into());
+    recognise(&mut d, &english(), OcrMode::Missing);
+    let b = d.save().unwrap();
+    let s = text(&b);
+    for w in [
+        "ordinary", "Okafor", "1284.50", "48213", "88210", "Inverted", "contact", "between", "4471", "closes", "shelf",
+        "7731", "drawer", "5529",
+    ] {
+        assert_eq!(s.matches(w).count(), 1, "{w}: {s}");
+    }
+    let v = Pdfium::get().unwrap().open(b, None).unwrap();
+    let t = v.text(0).unwrap();
+    for (w, left) in [("shelf", true), ("drawer", false)] {
+        // The letters stand above each other at the edge where they are seen.
+        let a = &t.find(w, true, false)[0].0;
+        let down = a.iter().map(|a| a.bottom()).fold(0.0, f32::max) - a.iter().map(|a| a.y).fold(f32::MAX, f32::min);
+        assert!((a[0].x < 60.0) == left && down > 15.0, "{w}: {a:?}");
+    }
+}
+
 #[test]
 fn a_shadow_across_the_page_hides_no_words() {
     let mut img = picture(&[WORDS, WORDS, WORDS].join("\n\n")).to_luma8();
@@ -236,6 +334,7 @@ fn word(text: &str, x: f32, y: f32, w: f32) -> OcrWord {
         line: y as u32,
         block: 1,
         space: true,
+        turn: None,
     }
 }
 fn reviewed(words: Vec<OcrWord>) -> (Doc, Tally) {

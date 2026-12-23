@@ -185,6 +185,13 @@ async function retry() {
             {{ plural(outputs.length - rows.length, 'more file') }}
           </li>
         </ul>
+        <!-- What a result lost is read before it is saved. -->
+        <div v-if="warnings.length" class="note warn">
+          <AppIcon name="info" :size="18" />
+          <ul>
+            <li v-for="w in warnings" :key="w">{{ w }}</li>
+          </ul>
+        </div>
         <button
           v-if="drafts.length"
           type="button"
@@ -209,12 +216,6 @@ async function retry() {
           Open with default app
         </button>
       </template>
-      <div v-if="warnings.length" class="note warn">
-        <AppIcon name="info" :size="18" />
-        <ul>
-          <li v-for="w in warnings" :key="w">{{ w }}</li>
-        </ul>
-      </div>
       <div v-for="(f, i) in failures.slice(0, 4)" :key="i" class="note bad" role="alert">
         <AppIcon name="warning" :size="18" />
         <div>

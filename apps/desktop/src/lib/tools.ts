@@ -2204,6 +2204,16 @@ export const tools: Tool[] = [
     kinds: ['image', 'pdf', 'document'],
     many: true,
   },
+  {
+    id: 'copy-files',
+    view: 'page',
+    name: 'Copy files safely',
+    summary: 'Copy a folder, stick or card and compare every file',
+    icon: 'copy',
+    group: 'Automate',
+    aliases: 'transfer move backup usb sd card camera drive stick verify checksum hash digest folder import',
+    kinds: [],
+  },
 ];
 export const groups: Group[] = [
   'Edit PDF',
@@ -2226,7 +2236,8 @@ export function findTools(query: string): Tool[] {
   const score = (t: Tool): number => {
     const name = t.name.toLowerCase(),
       rest = `${t.summary} ${t.aliases}`.toLowerCase();
-    let total = 0;
+    // Whoever types a whole name means that tool.
+    let total = name === words.join(' ') ? 10 : 0;
     for (const w of words) {
       const p = name.startsWith(w)
         ? 6
@@ -2248,6 +2259,26 @@ export function findTools(query: string): Tool[] {
     .filter((x) => x[1] > 0)
     .sort((a, z) => z[1] - a[1])
     .map((x) => x[0]);
+}
+
+/** Tools that suit an open file, from what is known about it. Its facts come before what everybody needs. */
+export function suited(f: Pick<OpenedFile, 'bytes' | 'info'>): Tool[] {
+  const i = f.info,
+    ids: string[] = [];
+  if (i?.type === 'pdf') {
+    if (i.encrypted) ids.push('unlock');
+    if (i.formFields) ids.push('fill-form');
+    if (!i.fonts.length) ids.push('ocr');
+    if (f.bytes > 5_000_000) ids.push('compress-pdf');
+    if (i.signed) ids.push('check');
+    if (i.pages.length > 1) ids.push('organise', 'split');
+    ids.push('merge', 'sign', 'sanitise', 'pdf-to-word');
+  } else if (i?.type === 'image') {
+    if (i.hasGps) ids.push('image-privacy');
+    if (f.bytes > 1_000_000) ids.push('compress-image');
+    ids.push('resize-image', 'convert', 'crop-image', 'images-to-pdf', 'remove-background');
+  }
+  return ids.map(toolById).filter((t): t is Tool => !!t);
 }
 
 /** Problems shown beside a field; empty when the form can run. */

@@ -2,6 +2,7 @@
 //! The desktop window. Everything it can do goes through the broker's typed commands.
 mod preview;
 mod shell;
+mod tray;
 use ff_broker::{Broker, Command, Places, Reply};
 use ff_core::FfError;
 use shell::Desktop;
@@ -57,10 +58,19 @@ async fn ready(app: App<'_>, waiting: State<'_, Waiting>, window: WebviewWindow)
 fn leave(app: tauri::AppHandle) {
     app.exit(0);
 }
-/// The interface is asking the person first.
+/// The interface is asking the person first. Answers whether work could go on without the window.
 #[tauri::command]
-fn stay(leaving: State<'_, Leaving>) {
+fn stay(app: tauri::AppHandle, leaving: State<'_, Leaving>) -> bool {
     *leaving.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    tray::show(&app);
+    tray::here(&app)
+}
+/// Work goes on without the window, which the symbol beside the clock brings back.
+#[tauri::command]
+fn hide(app: tauri::AppHandle, window: WebviewWindow) {
+    if tray::here(&app) {
+        let _ = window.hide();
+    }
 }
 #[tauri::command]
 fn print(window: WebviewWindow) -> Result<(), FfError> {
@@ -110,10 +120,7 @@ fn main() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(preview::serve(&broker, req)));
         })
         .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            tray::show(app);
             hand_over(app, arguments(args.into_iter(), folder.into()));
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -140,6 +147,7 @@ fn main() {
                 std::env::current_dir().unwrap_or_default(),
             )))));
             app.manage(Leaving(Mutex::new(None)));
+            tray::start(app.handle());
             Ok(())
         })
         .on_window_event(|w, e| match e {
@@ -158,7 +166,7 @@ fn main() {
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![call, pixels, ready, leave, stay, print])
+        .invoke_handler(tauri::generate_handler![call, pixels, ready, leave, stay, hide, print])
         .build(tauri::generate_context!())
         .expect("the application could not start");
     app.run(|app, event| match event {

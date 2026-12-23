@@ -59,6 +59,7 @@ impl Grid {
             area: self.area,
             columns: inner(&self.xs),
             rows: inner(&self.ys),
+            follows: Some(false),
         }
     }
 }
@@ -485,10 +486,9 @@ pub fn aligned(lines: &[Line], edges: Option<&[f32]>, area: Option<Area>) -> Opt
     Some(g)
 }
 
-/// A table in an area that somebody marked.
-pub fn marked(level: &[[f32; 3]], upright: &[[f32; 3]], segs: &[Seg], t: &TableArea) -> Option<Grid> {
-    let within: Vec<Seg> = segs
-        .iter()
+/// The words whose middle lies in an area.
+pub(crate) fn within(segs: &[Seg], area: &Area) -> Vec<Seg> {
+    segs.iter()
         .filter(|s| s.turn == 0 && s.thing.is_none())
         .filter_map(|s| {
             let words: Vec<_> = s
@@ -496,7 +496,7 @@ pub fn marked(level: &[[f32; 3]], upright: &[[f32; 3]], segs: &[Seg], t: &TableA
                 .iter()
                 .filter(|w| {
                     let (x, y) = centre(&w.1);
-                    inside(&t.area, x, y)
+                    inside(area, x, y)
                 })
                 .cloned()
                 .collect();
@@ -512,7 +512,11 @@ pub fn marked(level: &[[f32; 3]], upright: &[[f32; 3]], segs: &[Seg], t: &TableA
                 ..s.clone()
             })
         })
-        .collect();
+        .collect()
+}
+/// A table in an area that somebody marked.
+pub fn marked(level: &[[f32; 3]], upright: &[[f32; 3]], segs: &[Seg], t: &TableArea) -> Option<Grid> {
+    let within = within(segs, &t.area);
     if within.is_empty() {
         return None;
     }
@@ -594,6 +598,8 @@ fn by_rows(rows: &[Vec<Seg>], columns: &[f32], ys: &[f32], area: Area) -> Option
 struct Source {
     page: usize,
     grid: Grid,
+    /// Whether somebody said that it goes on with the table before it.
+    follows: Option<bool>,
     /// Nothing but running text above or below it on its page.
     top: bool,
     bottom: bool,
@@ -603,10 +609,10 @@ struct Source {
 /// The tables of a document as they will be written, each cell with its meaning.
 pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
     let mut list: Vec<Source> = vec![];
-    let mut books = if o.areas.is_empty() {
-        crate::statements::collect(pages, o)
+    let (mut books, taken) = if o.areas.is_empty() {
+        (crate::statements::collect(pages, o), vec![])
     } else {
-        vec![]
+        crate::statements::marked(pages, o)
     };
     if o.areas.is_empty() {
         let running = crate::layout::running(pages);
@@ -623,6 +629,7 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
                     list.push(Source {
                         page: p,
                         grid: grid.clone(),
+                        follows: None,
                         top: n == 0,
                         bottom: n + 1 == own.len(),
                         scanned: l.scanned,
@@ -631,13 +638,14 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
             }
         }
     } else {
-        for t in &o.areas {
+        for (_, t) in o.areas.iter().enumerate().filter(|(i, _)| !taken.contains(i)) {
             let Some(l) = pages.get(t.page) else { continue };
             if let Some(grid) = marked(&l.level, &l.upright, &l.segs, t) {
                 let edge = |n: usize| o.areas.iter().filter(|a| a.page == n).count() == 1;
                 list.push(Source {
                     page: t.page,
                     grid,
+                    follows: t.follows,
                     top: edge(t.page),
                     bottom: edge(t.page),
                     scanned: l.scanned,
@@ -650,13 +658,28 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
     for s in list {
         let head: Vec<Vec<String>> = s.grid.table().into_iter().take(3).collect();
         let joins = o.join
-            && last
-                .as_ref()
-                .is_some_and(|(p, open, _)| p + 1 == s.page && *open && s.top)
-            && out.last().is_some_and(|t| fits(&t.1, &s.grid));
+            && match s.follows {
+                Some(f) => f && out.last().is_some_and(|t| t.1.cols() == s.grid.cols()),
+                None => {
+                    last.as_ref()
+                        .is_some_and(|(p, open, _)| p + 1 == s.page && *open && s.top)
+                        && out.last().is_some_and(|t| fits(&t.1, &s.grid))
+                }
+            };
+        let mut own = vec![];
+        if let Some(t) = out.last().filter(|_| o.join && s.follows == Some(true) && !joins) {
+            own.push(format!(
+                "This table has {} and the one before it {}, so they were not joined",
+                columns(s.grid.cols()),
+                columns(t.1.cols())
+            ));
+        }
         if joins {
             let (parts, grid, _, notes) = out.last_mut().expect("checked above");
-            parts.push(s.grid.part(s.page));
+            parts.push(TableArea {
+                follows: Some(true),
+                ..s.grid.part(s.page)
+            });
             let known = last.as_ref().map(|l| l.2.clone()).unwrap_or_default();
             // The heading printed again on the new page.
             let mut again = 0;
@@ -682,7 +705,7 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
             continue;
         }
         last = Some((s.page, s.bottom, head));
-        out.push((vec![s.grid.part(s.page)], s.grid, s.scanned, vec![]));
+        out.push((vec![s.grid.part(s.page)], s.grid, s.scanned, own));
     }
     let reader = Reader::new(
         out.iter().flat_map(|t| t.1.cells.iter().map(GridCell::text)),
@@ -746,6 +769,9 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
         .collect::<Vec<_>>();
     books.extend(others);
     books
+}
+fn columns(n: usize) -> String {
+    format!("{n} column{}", if n == 1 { "" } else { "s" })
 }
 fn figure(t: &str) -> bool {
     t.chars().any(|c| c.is_ascii_digit()) && !t.chars().any(char::is_alphabetic)

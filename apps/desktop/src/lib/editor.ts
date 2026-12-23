@@ -211,6 +211,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     zooming = ref(false),
     /** Finishes text being typed on a page. */
     pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
+    /** Finishes a move that is only shown so far. */
+    moving = shallowRef<(() => Promise<boolean>) | null>(null),
     /** A text that should be opened for typing; the page it stands on takes it from here. */
     typeIn = shallowRef<{ page: number; block: TextBlock } | null>(null);
   /** Text found in a scanned page, while its paragraphs are chosen. */
@@ -414,6 +416,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     return !!t && edit({ op: 'delete-objects', page: t.page, items: t.items });
   }
   async function step(which: 'undo' | 'redo'): Promise<void> {
+    // A move that is only shown so far would otherwise land after the step before it was undone.
+    if (moving.value && !(await moving.value())) return;
     if (busy.value || !tab.session[which]) return;
     busy.value = true;
     failure.value = null;
@@ -576,6 +580,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     open: ref(true),
     pending,
     pendingText,
+    moving,
     searching,
     secrets,
     zooming,

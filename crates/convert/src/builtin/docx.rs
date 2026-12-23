@@ -5,6 +5,7 @@ use super::{
     ink::{dark, hex, Caps, Fill, Ink, Look, Op, Rgb, Rule, Stroke, Target},
     lines::{Align, Edge, Inline, Number, Para, Piece, Spacing, Stop, Tab},
     pack::{on, tree, El, Pack, Rels, Step},
+    shapes::Scene,
     symbols,
 };
 use ff_core::{FfError, Result};
@@ -509,7 +510,7 @@ fn highlight(n: &str) -> Option<Rgb> {
     })
 }
 
-impl Reader<'_, '_> {
+impl<'b> Reader<'_, 'b> {
     fn settings(&mut self, e: El) {
         if let Some(t) = e.kid("defaultTabStop").and_then(|t| size(t, "val")) {
             self.tab = t.max(1.0);
@@ -1456,7 +1457,12 @@ impl Reader<'_, '_> {
                     self.runs(c, base, ground, place, p, link.clone(), depth + 1)?;
                     self.finish(p, &look);
                 }
-                "AlternateContent" => self.runs(choice(c), base, ground, place, p, link.clone(), depth + 1)?,
+                "AlternateContent" => {
+                    if super::shapes::newer(c) {
+                        self.ink.miss("charts of the newest kinds, such as waterfalls");
+                    }
+                    self.runs(choice(c), base, ground, place, p, link.clone(), depth + 1)?
+                }
                 "oMath" | "oMathPara" => {
                     self.ink.miss("equations, shown as plain text");
                     let mut l = base.clone();
@@ -1920,19 +1926,44 @@ impl Reader<'_, '_> {
                 ops
             }
             "chart" => {
-                self.ink.miss("charts");
-                vec![outline(w, h)]
+                let part = g.rel("id").and_then(|i| self.rels.get(i)).filter(|r| !r.outside);
+                let part = part.filter(|r| r.kind == "chart").map(|r| r.target.clone());
+                let drawn = match part {
+                    Some(p) => super::chart::draw(&mut self.scene(), &p, w, h)?,
+                    None => None,
+                };
+                drawn.unwrap_or_else(|| {
+                    self.ink.miss("charts");
+                    vec![outline(w, h)]
+                })
             }
-            "relIds" => {
+            "relIds" => self.scene().diagram(g)?.unwrap_or_else(|| {
                 self.ink.miss("SmartArt drawings");
                 vec![outline(w, h)]
-            }
+            }),
             "model3d" => {
                 self.ink.miss("3D models");
                 vec![outline(w, h)]
             }
             _ => vec![],
         })
+    }
+    /// Reads charts and drawings the way slides do.
+    fn scene(&mut self) -> Scene<'_, 'b> {
+        let mut other: super::shapes::Levels = Default::default();
+        for l in &mut other {
+            l.letters.size = Some(18.0);
+        }
+        Scene {
+            pack: self.pack,
+            ink: self.ink,
+            rels: self.rels.clone(),
+            palette: self.palette.clone(),
+            other,
+            number: String::new(),
+            tables: Default::default(),
+            placed: None,
+        }
     }
     /// Text inside a shape: its box, and the margins top, right, bottom, left.
     #[allow(clippy::too_many_arguments)]

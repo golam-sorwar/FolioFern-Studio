@@ -282,7 +282,9 @@ pub struct Ink {
     /// Letters no font on this computer has.
     absent: Vec<char>,
     /// What could not be carried over, with how often.
-    left: BTreeMap<&'static str, usize>,
+    left: BTreeMap<&'static str, (usize, Vec<String>)>,
+    /// The slide or sheet that is being read, so that a loss can be found.
+    pub place: String,
     notes: Vec<Warning>,
 }
 
@@ -303,12 +305,17 @@ impl Ink {
             pictures: HashMap::new(),
             absent: vec![],
             left: BTreeMap::new(),
+            place: String::new(),
             notes: vec![],
         }
     }
     /// Remembers something that is missing in the result. The name is a plural in plain words.
     pub fn miss(&mut self, what: &'static str) {
-        *self.left.entry(what).or_default() += 1;
+        let l = self.left.entry(what).or_default();
+        l.0 += 1;
+        if !self.place.is_empty() && !l.1.contains(&self.place) {
+            l.1.push(self.place.clone());
+        }
     }
     pub fn warn(&mut self, code: &str, detail: impl Into<String>) {
         let w = Warning::new(code, detail.into());
@@ -581,7 +588,21 @@ impl Ink {
             v.push(Warning::new("letters-missing", s));
         }
         if !self.left.is_empty() {
-            let s: Vec<String> = self.left.iter().map(|(k, n)| format!("{k} ({n})")).collect();
+            let s: Vec<String> = self
+                .left
+                .iter()
+                .map(|(what, (n, at))| match at.len() {
+                    0 => format!("{what} ({n})"),
+                    k => {
+                        let more = if k > 5 {
+                            format!(" and {} more", k - 5)
+                        } else {
+                            String::new()
+                        };
+                        format!("{what} ({n}, on {}{more})", at[..k.min(5)].join(", "))
+                    }
+                })
+                .collect();
             v.push(Warning::new("office-left-out", s.join(", ")));
         }
         Ok((self.doc, v))

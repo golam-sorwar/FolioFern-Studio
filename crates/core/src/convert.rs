@@ -56,6 +56,9 @@ pub struct TableArea {
     #[serde(default)]
     #[ts(as = "Option<_>")]
     pub rows: Vec<f32>,
+    /// Whether it goes on with the table in the area before it. Nothing to find out from its columns.
+    #[serde(default)]
+    pub follows: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

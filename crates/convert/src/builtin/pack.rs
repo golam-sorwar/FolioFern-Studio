@@ -54,6 +54,10 @@ impl<'a> Pack<'a> {
         self.left = self.left.saturating_sub(v.len() as u64);
         ((v.len() as u64) < most).then_some(v)
     }
+    /// Whether parts may be read a second time without using up what the document itself needs.
+    pub fn roomy(&self) -> bool {
+        self.left > TOTAL / 2
+    }
     pub fn text(&mut self, name: &str) -> Option<String> {
         self.bytes(name).map(|b| decoded(&b))
     }

@@ -1,6 +1,7 @@
 //! Command line access to the same operations as the application.
 //!
 //! Exit codes: 0 everything succeeded, 1 at least one file failed, 2 the request was not valid.
+mod copy;
 use clap::{Args, Parser, Subcommand};
 use ff_core::{
     protocol::{Answer, Ask, Input},
@@ -44,7 +45,7 @@ struct Common {
     /// When a file exists: number, skip, ask (report an error) or replace
     #[arg(long, default_value = "number")]
     conflict: String,
-    /// eco, balanced or fast
+    /// auto, eco, balanced or performance
     #[arg(long, default_value = "balanced")]
     speed: String,
     /// Check everything and list the results without making them
@@ -239,6 +240,8 @@ enum Cmd {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// Copy files to another folder or drive and compare every copy with its original
+    Copy(copy::CopyArgs),
     /// Run a recipe file
     Run {
         #[arg(long)]
@@ -454,6 +457,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     let mut beside = vec![];
     let (c, steps, combine, pattern): (Common, Vec<Vec<Operation>>, bool, String) = match cmd {
         Cmd::Inspect { files, json } => return inspect(files, json),
+        Cmd::Copy(a) => return copy::copy(a),
         Cmd::Languages {
             action,
             search,
@@ -849,6 +853,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                 Target::Folder(out.clone(), conflict)
             },
             private: vec![],
+            number: None,
         }
     };
     let items: Vec<Item> = if combine {

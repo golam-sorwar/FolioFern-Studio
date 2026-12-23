@@ -1,5 +1,6 @@
 import type { CleanPart } from '@/bindings/CleanPart';
 import type { FfError } from '@/bindings/FfError';
+import type { JobItem } from '@/bindings/JobItem';
 import type { LengthUnit } from '@/bindings/LengthUnit';
 import type { Warning } from '@/bindings/Warning';
 import { languageName } from './languages';
@@ -36,6 +37,14 @@ export function byteLimit(value: number, unit: ByteUnit, strict = false): number
   if (!Number.isFinite(n) || n < 1) return null;
   const r = strict ? Math.ceil(n - 1) : Math.floor(n);
   return Number.isSafeInteger(r) && r >= 1 ? r : null;
+}
+/** Time in words a person would use. Exact seconds would promise more than an estimate can hold. */
+export function timeLeft(seconds: number): string {
+  if (seconds < 10) return 'a few seconds left';
+  if (seconds < 55) return `about ${Math.round(seconds / 10) * 10} seconds left`;
+  const m = Math.max(1, Math.round(seconds / 60));
+  if (m < 60) return `about ${plural(m, 'minute')} left`;
+  return `about ${plural(Math.round(m / 60), 'hour')} left`;
 }
 export const stem = (n: string) => n.replace(/(.)\.[^.]{1,8}$/, '$1');
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -89,6 +98,13 @@ export function explain(e: FfError): { title: string; next: string } {
       };
     case 'diskFull':
       return { title: 'The disk is full', next: 'Free some space or choose another folder, then try again.' };
+    case 'lowSpace':
+      return {
+        title: e.scratch ? 'There is too little space for temporary files' : 'There is too little space in this folder',
+        next: `It needs about ${digits(e.neededMib, 0)} MB and ${digits(e.freeMib, 0)} MB is free. Free some space${
+          e.scratch ? ', or choose another folder for temporary files under Settings, Privacy' : ' or choose another folder'
+        }.`,
+      };
     case 'inputChanged':
       return { title: 'The file changed after you added it', next: 'Remove it and add it again to use the new version.' };
     case 'destinationExists':
@@ -126,6 +142,11 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'workerCrashed':
       return { title: 'Processing stopped unexpectedly', next: 'Your original is unchanged. Try again.' };
     case 'io':
+      if (/too large/i.test(e.detail))
+        return {
+          title: 'The drive can’t hold a file this large',
+          next: 'Many memory cards and sticks stop at 4 GB for one file. Use a drive with another format, or split the file.',
+        };
       return {
         title: 'The file couldn’t be read or written',
         next: `Check that the folder is available and you have permission (${e.detail}).`,
@@ -226,12 +247,20 @@ const phases: Record<string, string> = {
   pictures: 'Taking pictures',
   repairing: 'Saving what can be read',
   preview: 'Preparing a preview',
+  stopping: 'Stopping',
 };
 /** What a job is doing now. Video and sound count in thousandths, which read better as per cent. */
 export function doing(phase: string, done: number, total?: number | null, otherwise = 'Working'): string {
   const p = phases[phase] ?? otherwise;
   if (!total || total < 2) return p;
   return total === 1000 ? `${p}, ${Math.min(100, Math.round(done / 10))}%` : `${p}, ${Math.min(done + 1, total)} of ${total}`;
+}
+/** How fast a file goes and how long its present step still takes, when that is known. */
+export function pace(x: Pick<JobItem, 'pace' | 'total'>): string {
+  const p = x.pace;
+  if (!p?.rate) return '';
+  const speed = x.total === 1000 ? '' : p.rate >= 1 ? `${digits(p.rate, 1)} a second` : `${digits(p.rate * 60, 1)} a minute`;
+  return [speed, p.left === null ? '' : `${timeLeft(p.left)} in this step`].filter(Boolean).join(' · ');
 }
 /** Notes that name what they are about. */
 const detailed: Record<string, string> = {
