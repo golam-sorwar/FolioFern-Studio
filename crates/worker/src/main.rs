@@ -92,6 +92,7 @@ fn job() {
             Operation::Media { .. }
                 | Operation::OfficeToPdf { .. }
                 | Operation::MarkupToPdf { .. }
+                | Operation::PublishMarkdown { .. }
                 | Operation::Ocr { .. }
                 | Operation::OcrData { .. }
         )

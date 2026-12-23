@@ -1420,6 +1420,9 @@ pub fn to_docx(
         ));
     }
     let bytes = pack(w, &body, &feet, strips, options, &facts)?;
+    // What was written is read again before anybody gets it.
+    crate::builtin::docx::read(&bytes, &mut Ink::new())
+        .map_err(|_| FfError::verify("the new document could not be reopened"))?;
     Ok((bytes, told))
 }
 fn pack(
