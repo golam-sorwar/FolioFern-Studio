@@ -2674,6 +2674,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await live.getByRole('heading', { name: 'First' }).waitFor();
     // The folder was chosen for its documents. Pictures in it are asked for on their own.
     const allow = live.getByRole('button', { name: 'Allow…' });
+    await allow
+      .or(live.getByText(/wasn’t found/))
+      .first()
+      .waitFor();
     if (await allow.isVisible()) {
       await answer(join(home, 'notes'));
       await allow.click();
@@ -2776,6 +2780,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer(report);
     await view().getByRole('button', { name: 'Open…' }).click();
     await live.getByRole('heading', { name: 'Fields' }).waitFor();
+    await allow
+      .or(live.getByRole('img', { name: 'Hills' }))
+      .first()
+      .waitFor();
     if (await allow.isVisible()) {
       await answer(join(home, 'notes'));
       await allow.click();
@@ -2992,7 +3000,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await press('Clean up 2 pages');
     await until(async () => (await view().getByText('Changed').count()) === 2, 'both pages are cleaned');
     await press('Look at page 1');
-    await look.getByRole('button', { name: 'Right' }).click();
+    await look.getByRole('button', { name: 'Right', exact: true }).click();
     await look.getByRole('button', { name: 'Show the scan before' }).click();
     await page.waitForTimeout(400);
     await shot('scan-look');
@@ -3041,9 +3049,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await press('Move page 1 forward');
     assert.equal(await view().getByLabel('Name of receipt 2').inputValue(), 'Bakery 4.20');
     await press('Create 2 PDFs');
-    await view().getByText('Bakery 4.20.pdf').waitFor({ timeout: 60000 });
+    await view().getByTitle('Bakery 4.20.pdf', { exact: true }).waitFor({ timeout: 60000 });
     await view()
-      .getByText(/^Receipt .* 002\.pdf$/)
+      .getByTitle(/^Receipt .* 002\.pdf$/)
       .waitFor();
     await press('Change settings');
 
