@@ -18,8 +18,10 @@ export const over = (s: TransferState) => s === 'completed' || s === 'failed' ||
 export const moving = (s: TransferState) => !over(s) && s !== 'halted';
 
 export async function refreshTransfers(): Promise<void> {
+  const before = new Map(transfers);
   const [now, left, batches] = await Promise.all([call('transfers'), call('interruptedTransfers'), call('unfinished')]);
-  for (const t of now) transfers.set(t.id, t);
+  // What was heard while the answer was on its way is newer. A quick transfer may have ended in that time.
+  for (const t of now) if (transfers.get(t.id) === before.get(t.id)) transfers.set(t.id, t);
   interrupted.value = left;
   unfinished.value = batches;
 }
