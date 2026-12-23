@@ -2,5 +2,6 @@
 import type { JobEvent } from "./JobEvent";
 import type { OpenedFile } from "./OpenedFile";
 import type { Settings } from "./Settings";
+import type { TransferStatus } from "./TransferStatus";
 
-export type Event = { "type": "job", "data": JobEvent } | { "type": "opened", "data": Array<OpenedFile> } | { "type": "settingsChanged", "data": Settings } | { "type": "scanned", "data": { file: OpenedFile, blank: boolean, } };
+export type Event = { "type": "job", "data": JobEvent } | { "type": "opened", "data": Array<OpenedFile> } | { "type": "settingsChanged", "data": Settings } | { "type": "scanned", "data": { file: OpenedFile, blank: boolean, } } | { "type": "transfer", "data": TransferStatus };

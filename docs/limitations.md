@@ -16,7 +16,15 @@ Clips can be joined one after the other, but there is no timeline with several l
 
 **A person can't be cut out of an ordinary room in a video.** The background model for pictures was tried on made-up frames: it took about two seconds for each, and its outline changed by up to 17 % of the figure from one frame to the next. Replacing an evenly lit green or blue wall works.
 
-Pausing the queue holds pending items. An active encode can continue. Interrupted jobs cannot be resumed from an arbitrary frame after restarting.
+Pausing holds a file in progress on Linux and macOS. Windows has no safe way to do that, so the file is finished first. After closing the app or a crash, an unfinished file always starts from its beginning.
+
+Remaining time is told for the present step of a file, not for a whole batch: files differ too much for an honest guess.
+
+A batch is only offered again after a crash when its results go straight into a folder, and it has no password and no pasted or scanned files. A partial hidden file with the ending `.tmp` can stay in that folder.
+
+**Copy files safely** copies contents and the time of the last change. Permissions, extended attributes, empty folders and links are not copied, and moving leaves the empty folders behind. The copy is read back past the memory of the system on Linux and macOS where the drive allows it; on Windows the system may answer from memory. Real USB sticks and SD cards, FAT and exFAT, and unplugging one by hand were not tried: the tests use drives in memory that are removed while files are copied. An interrupted `foliofern copy` can't be continued, and can leave one hidden partial file.
+
+**Automatic** reads the battery on Linux and Windows. On a Mac it only looks at processor and memory. The symbol beside the clock was not tried on macOS or Windows.
 
 ## Works with gaps
 

@@ -417,9 +417,13 @@ impl JobState {
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
 pub enum Resource {
+    /// Decides before every task from the power supply, the processor and the memory that is free.
+    #[serde(alias = "automatic")]
+    Auto,
     Eco,
     #[default]
     Balanced,
+    #[serde(alias = "performance")]
     Fast,
 }
 
@@ -528,6 +532,26 @@ pub struct JobItem {
     pub total: Option<u32>,
     pub outputs: Vec<OutputFile>,
     pub error: Option<FfError>,
+    /// Work on this file has begun and its process is held, so it goes on where it stopped.
+    /// Files that are paused without this have not begun.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub held: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pace: Option<Pace>,
+}
+
+/// How long a file has taken, and what that says about the rest of its present step.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Pace {
+    /// Time spent on it so far, without pauses.
+    pub seconds: f32,
+    /// Steps in a second. Missing until enough was seen to tell.
+    pub rate: Option<f32>,
+    /// Seconds until the present step ends, at that rate.
+    pub left: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

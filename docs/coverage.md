@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-58 entries: 38 done, 19 partial, 1 not built.
+61 entries: 38 done, 22 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -165,6 +165,9 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | G1.11 | Dragging pages between tabs, ink and overprint view, fast web view | Not built | Not built | – | Copying pages through Merge works |
 | H1 | Prepare for upload | Partial | Untested | a_phone_photo_becomes_a_picture_that_meets_every_requirement, phone_scans_become_a_searchable_document_below_a_size, many_photos_keep_their_capture_date_and_only_failures_run_again, UI flow prepare | Correcting page corners by hand |
 | H2 | Inspector, typed requests, preview, exceptions, ZIP, collisions | Partial | Untested | UI flows ask, foresee and collide, commands.test.ts | Folder rules don't check requirements |
+| J1 | Queue: speed and time, order, pause, cancel, controls without the window | Partial | Untested | crates/broker/tests/queue.rs, UI flow jobs | Holding a running file on Windows; the symbol beside the clock on macOS and Windows |
+| J2 | Folder for temporary files, space checks, recovery and safe copies | Partial | Untested | crates/export/tests/transfer.rs, crates/jobs/tests/transfer.rs, crates/broker/tests/queue.rs, UI flow transfer | Real USB sticks, SD cards and their file systems |
+| J3 | Automatic, Eco, Balanced and Performance; long lists; idle engines close | Partial | Untested | profile.rs, a_long_queue_answers_quickly_and_loses_nothing, fifty_heavy_tasks_never_run_more_than_the_profile_allows | Battery on a Mac |
 | K1.1 | One list of optional models: added from files, known by digest, tried, checked and removable | Done | Untested | crates/convert/tests/components.rs, UI flow models | – |
 | K1.2 | Translation with doubtful sentences named by page | Partial | Untested | nothing_is_dropped_from_a_document, numbers_are_compared_as_each_language_writes_them, references_must_survive | Not judged by readers of both languages; Office files and scans need a step before |
 | K1.3 | Enlarging and cleaning pictures, with a note that detail is made up | Done | Untested | UI flow models, restore.rs | About 2 minutes of processor time per million pixels |
@@ -238,5 +241,5 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | PDF | Adaptive search, Decode arrays, additional image decoders and optional raster output. Test broader colour profiles, masks, forms and signed document derivatives. |
 | Pictures | Target-size, animation timing, lossless and HEIC regressions. Manual cutout correction and picture replacement are covered by rows 65–66. Packaged HEIC and AVIF verification remains open. |
 | Video and audio | Playback and conversion, compression to a size, audio editing, cutting, splitting, joining, subtitles, watermarks, chroma key and repair: `crates/worker/tests/media.rs` and UI flow clips, checked with a second FFmpeg. Cutting out a person is not built, see [limitations](limitations.md). The encoders of macOS and Windows, real HDR footage and real cameras remain untested. |
-| Queue | Priority ordering, pause between files and retry. In-flight suspension, recovery, transfers, tray controls and battery-aware scheduling remain open. |
+| Queue | Order, pause inside a file, recovery, safe copies, controls beside the clock and profiles: rows J1 to J3. Real removable drives remain open. |
 | Validation | [Synthetic fixtures and limits](benchmarks.md). Large-file performance, accessibility and full packaged validation remain open. |

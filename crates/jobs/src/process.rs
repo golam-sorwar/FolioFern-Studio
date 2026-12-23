@@ -75,6 +75,14 @@ pub fn start(program: &Program, mode: &str, scratch: &Path) -> io::Result<Worker
         c.creation_flags(0x0800_0000 | 0x0000_4000); // no console window, below-normal priority
     }
     let child = c.spawn()?;
+    // Work in the queue steps back for the window and whatever else somebody uses.
+    #[cfg(unix)]
+    if mode == "job" {
+        // SAFETY: a plain call about a process of this one. When it fails, the worker keeps its usual turn.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS as _, child.id() as _, 5);
+        }
+    }
     #[cfg(windows)]
     let _job = windows::Job::hold(&child)?;
     Ok(Worker {
@@ -118,8 +126,28 @@ impl Drop for Worker {
     }
 }
 
+/// Holds a worker and its engines where they are, or lets them go on. Tells whether this system can do it.
+pub fn hold(_pid: u32, _on: bool) -> bool {
+    // The group 0 is the application itself.
+    if _pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    // SAFETY: as in `stop`. A held process keeps its memory and files and can still be ended.
+    unsafe {
+        let signal = if _on { libc::SIGSTOP } else { libc::SIGCONT };
+        libc::kill(-(_pid as i32), signal);
+        libc::kill(_pid as i32, signal) == 0
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 /// Signals a worker's process group; the worker leads a group named after itself.
 pub fn stop(_pid: u32) {
+    if _pid == 0 {
+        return;
+    }
     #[cfg(unix)]
     // SAFETY: the group exists only if the worker created it; otherwise the call fails harmlessly.
     unsafe {

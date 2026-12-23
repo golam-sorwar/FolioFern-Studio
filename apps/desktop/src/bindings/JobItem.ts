@@ -2,5 +2,11 @@
 import type { FfError } from "./FfError";
 import type { JobState } from "./JobState";
 import type { OutputFile } from "./OutputFile";
+import type { Pace } from "./Pace";
 
-export type JobItem = { name: string, inputBytes: number, state: JobState, phase: string, done: number, total: number | null, outputs: Array<OutputFile>, error: FfError | null, };
+export type JobItem = { name: string, inputBytes: number, state: JobState, phase: string, done: number, total: number | null, outputs: Array<OutputFile>, error: FfError | null, 
+/**
+ * Work on this file has begun and its process is held, so it goes on where it stopped.
+ * Files that are paused without this have not begun.
+ */
+held?: boolean, pace?: Pace, };
