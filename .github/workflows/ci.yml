@@ -2,7 +2,8 @@
 name: ci
 on:
   push:
-    branches: ['**']
+    # Branches under work/ only keep copies of unfinished work. A pull request checks them.
+    branches: ['**', '!work/**']
   pull_request:
 permissions:
   contents: read
