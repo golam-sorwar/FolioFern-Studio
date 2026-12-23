@@ -74,7 +74,7 @@ dt{{font-weight:bold}} dd{{margin-left:1.8em;margin-bottom:.4em}} dd p{{margin-b
 hr{{border-top:1.2pt solid #d0d7de;margin-top:1.2em;margin-bottom:1.2em}} mark{{background-color:#fff3a3}}
 a[href]{{color:#0969da;text-decoration:none}}
 figure{{margin:0;margin-bottom:.9em;text-align:center}} figcaption,.caption{{font-size:.9em;color:#59636e;margin-top:.3em}}
-.caption{{text-align:center;margin-bottom:.4em}} .part{{font-size:.85em;color:#59636e;margin-bottom:.3em}}
+.caption{{margin-bottom:.4em}} .part{{font-size:.85em;color:#59636e;margin-bottom:.3em}}
 .drawing{{text-align:center;margin-bottom:.8em}} .kept{{font-size:.85em;color:#9a6700;margin-bottom:.2em}} .no{{color:#8c959f}}
 .toc a[href]{{color:#1f2328}} .toc{{margin-bottom:1em}} .refs p{{margin-bottom:.4em}}
 .cover{{text-align:center}} .cover .title{{font-size:2.6em;font-weight:bold;line-height:1.2;margin-bottom:.5em}}
@@ -105,7 +105,7 @@ pre{border:none;border-left:1pt solid #d0d7de}\n"
     };
     if d.justify {
         s += "p,li,dd{text-align:justify} table p,figcaption,.caption,.cover p,.toc p,.drawing{text-align:inherit}\n";
-        s += "figcaption{text-align:inherit} .caption,.cover p,.drawing{text-align:center} pre,.toc p{text-align:left}\n";
+        s += "figcaption{text-align:inherit} .caption{text-align:start} .cover p,.drawing{text-align:center} pre,.toc p{text-align:left}\n";
     }
     if !d.backgrounds {
         s += "code,pre,th,td,mark{background:none} mark{text-decoration:underline} th{border-bottom:1pt solid #59636e}\n";

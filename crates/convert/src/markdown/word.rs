@@ -529,7 +529,8 @@ impl Word<'_> {
                     || self.is(n, "kept")
                     || self.is(n, "name")
                     || self.is(n, "caption") && self.leads(n);
-                if self.is(n, "part") || self.is(n, "kept") {
+                // Captions of tables begin where the table does; those of pictures stand in the middle.
+                if ["part", "kept", "caption"].iter().any(|c| self.is(n, c)) {
                     p.align = Some("left");
                 }
                 if self.is(n, "name") {
