@@ -159,7 +159,7 @@ const outputs = computed(() => {
 });
 const visible = computed(() => props.tool.fields.filter((f) => !f.when || f.when(values.value)));
 const missing = computed(() =>
-  props.tool.id === 'remove-background' && capabilities.value && !capabilities.value.background
+  props.tool.id === 'remove-background' && values.value.by !== 'wall' && capabilities.value && !capabilities.value.background
     ? 'The background model isn’t installed.'
     : props.tool.id === 'restore' &&
         capabilities.value &&

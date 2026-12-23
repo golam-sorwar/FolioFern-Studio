@@ -8,6 +8,7 @@ import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
 import AppIcon from '@/components/AppIcon.vue';
 import CompareSplit, { type Side } from '@/components/CompareSplit.vue';
+import CopyResult from '@/components/CopyResult.vue';
 import FileList from '@/components/FileList.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import SizeLimit from '@/components/SizeLimit.vue';
@@ -25,6 +26,7 @@ const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
 const info = computed(() => (file.value?.info?.type === 'image' ? (file.value.info as ImageInfo) : null));
 const before = shallowRef<Session | null>(null),
   after = shallowRef<Session | null>(null),
+  made = ref(''),
   more = ref(false);
 type Goal = 'smart' | 'limit' | 'lossless';
 const v = reactive({
@@ -135,11 +137,13 @@ watch(output, async (o) => {
     return;
   }
   try {
-    const s = await call('open', { handle: (await call('useOutput', { handle: o.handle })).handle });
+    const f = await call('useOutput', { handle: o.handle }),
+      s = await call('open', { handle: f.handle });
     if (gone || output.value !== o) {
       void close(s);
       return;
     }
+    made.value = f.handle;
     after.value = s;
     void close(old);
   } catch (e) {
@@ -151,12 +155,12 @@ onUnmounted(() => {
   void close(before.value);
   void close(after.value);
 });
-const side = (s: Session | null, label: string, n: string): Side | null =>
+const side = (s: Session | null, handle: string, label: string, n: string): Side | null =>
   s?.info.type === 'image'
-    ? { session: s.session, version: s.version, width: s.info.width, height: s.info.height, label, note: n }
+    ? { session: s.session, handle, version: s.version, width: s.info.width, height: s.info.height, label, note: n }
     : null;
-const left = computed(() => side(before.value, 'Original', bytes(file.value?.bytes ?? 0))),
-  right = computed(() => side(after.value, 'Compressed', bytes(output.value?.facts.bytes ?? 0)));
+const left = computed(() => side(before.value, file.value?.handle ?? '', 'Original', bytes(file.value?.bytes ?? 0))),
+  right = computed(() => side(after.value, made.value, 'Compressed', bytes(output.value?.facts.bytes ?? 0)));
 useShortcuts({
   save: () => {
     if (ready.value) void save();
@@ -251,6 +255,7 @@ useShortcuts({
         <button type="button" class="btn primary big wide" :disabled="!ready" :title="hint('save')" @click="save">
           <AppIcon name="save" />{{ saving ? 'Saving…' : 'Save a copy' }}
         </button>
+        <CopyResult v-if="output" :handle="output.handle" :disabled="!ready" />
         <button type="button" class="link centre" @click="openTool('batch')">Compress many images at once</button>
       </footer>
     </aside>

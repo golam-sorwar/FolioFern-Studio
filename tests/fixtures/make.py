@@ -24,6 +24,12 @@ landscape(1500, 1000).save(out / 'valley.png'); landscape(1200, 1600).save(out /
 face = Image.new('RGB', (1400, 1800), (214, 224, 228)); d = ImageDraw.Draw(face); d.ellipse((250, 1250, 1150, 2400), fill=(40, 84, 110)); d.ellipse((430, 380, 970, 1120), fill=(222, 178, 150)); d.pieslice((410, 330, 990, 900), 180, 360, fill=(70, 48, 38)); d.ellipse((560, 700, 610, 750), fill=(40, 30, 30)); d.ellipse((790, 700, 840, 750), fill=(40, 30, 30)); d.arc((600, 830, 800, 960), 20, 160, fill=(150, 70, 70), width=14)
 face.filter(ImageFilter.GaussianBlur(2)).save(out / 'portrait.jpg', quality=95)
 logo = Image.new('RGBA', (600, 600)); d = ImageDraw.Draw(logo); d.ellipse((40, 40, 560, 560), fill=(17, 100, 73, 255)); d.polygon([(300, 130), (440, 440), (160, 440)], fill=(255, 255, 255, 160)); logo.save(out / 'mark.png')
+# A head with loose hair before a green wall that is lit from the left, and the same over a plain colour.
+y, x = np.mgrid[0:1800, 0:1400] / 2.0; r = np.hypot(x - 350, y - 400); turn = np.arctan2(y - 400, x - 350)
+hair = np.clip(np.cos(turn * 70 + np.sin(r / 25)), 0, 1) ** 3 * np.clip((300 - r) / 110, 0, 1) * .85
+whole = np.clip(np.maximum.reduce([hair, 200 - r, 260 - np.hypot(x - 350, y - 900)]), 0, 1)[..., None]
+skin = np.where((np.hypot(x - 350, y - 420) < 150)[..., None], (222, 178, 150), np.where((y > 640)[..., None], (150, 40, 60), (70, 48, 38)))
+for name, wall in ('wall', np.array((46, 176, 72)) * (1 - .3 * x[..., None] / 700)), ('wall-true', np.array((20, 30, 60.))): Image.fromarray((skin * whole + wall * (1 - whole)).round().astype(np.uint8)).save(out / f'{name}.png')
 scan = Image.new('L', (1654, 2339), 244); d = ImageDraw.Draw(scan); d.text((160, 180), 'Delivery receipt', 30, font(64, True))
 for i, t in enumerate(['Received from: Harbour Supplies', 'Order number: 48213', 'Twelve boxes of paper, size A4', 'Four boxes of envelopes', 'Total due: 186.40 euro', 'Checked and signed at the front desk']): d.text((160, 330 + i * 80), t, 40, font(40))
 Image.fromarray(np.clip(np.asarray(scan.rotate(.4, fillcolor=244)) + rng.normal(0, 5, (2339, 1654)), 0, 255).astype(np.uint8)).save(out / 'receipt.png', dpi=(200, 200))

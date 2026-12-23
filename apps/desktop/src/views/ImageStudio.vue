@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Edit one picture: every change is a setting over the untouched original, previewed live. */
-import { computed, onUnmounted, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Operation } from '@/bindings/Operation';
 import type { ImageInfo } from '@/bindings/ImageInfo';
@@ -12,6 +12,7 @@ import type { ShapeKind } from '@/bindings/ShapeKind';
 import AnchorPicker from '@/components/AnchorPicker.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AreaBox from '@/components/AreaBox.vue';
+import CopyResult from '@/components/CopyResult.vue';
 import CurveEditor from '@/components/CurveEditor.vue';
 import CornerBox from '@/components/CornerBox.vue';
 import ColourField from '@/components/ColourField.vue';
@@ -19,6 +20,7 @@ import NumberInput from '@/components/NumberInput.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import SizeLimit from '@/components/SizeLimit.vue';
 import SliderField from '@/components/SliderField.vue';
+import StudioCompare from '@/components/StudioCompare.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import ZoomStage from '@/components/ZoomStage.vue';
 import { call, draw } from '@/lib/bridge';
@@ -106,6 +108,8 @@ const steps = computed(() => studio.operations(s));
 /** Corners are being placed, so the whole photo is shown. */
 const placing = ref(!s.sheet),
   aiming = computed(() => panel.value === 'page' && !!s.sheet && placing.value);
+/** The finished file is shown beside the picture before it was packed. */
+const comparing = ref(false);
 const visible = useVisible(),
   picked = ref(-1),
   marking = ref<'hide' | 'shape' | 'text' | 'picture'>('hide');
@@ -202,6 +206,7 @@ watch([panel, detail, visible, aiming], () => {
 });
 watch(panel, () => {
   picked.value = -1;
+  comparing.value = false;
 });
 void preview();
 touch();
@@ -245,7 +250,8 @@ function lock() {
     s.size = { w: s.size.w, h: Math.max(1, Math.round((s.size.w * ch) / cw)) };
   } else if (!s.locked && s.mode === 'fit') s.mode = 'cover';
 }
-const presets: { name: string; w: number; h: number; ppi?: number }[] = [
+const presets: { name: string; w: number; h: number; ppi?: number; limit?: number }[] = [
+  { name: 'ID photo upload, 600 × 600 px JPG under 200 KB', w: 600, h: 600, limit: 199_999 },
   { name: 'ID photo, 600 × 600 px', w: 600, h: 600 },
   { name: 'Passport, 35 × 45 mm at 300 PPI', w: 413, h: 531, ppi: 300 },
   { name: 'Passport, 2 × 2 in at 300 PPI', w: 600, h: 600, ppi: 300 },
@@ -259,7 +265,17 @@ function preset(e: Event) {
   el.value = '';
   if (!p) return;
   Object.assign(s, { locked: false, size: { w: p.w, h: p.h }, mode: 'cover', ppi: p.ppi ?? s.ppi });
+  if (p.limit) demand({ format: 'jpeg', maxBytes: p.limit, policy: 'remove-personal', background: '#ffffff' });
   unit.value = 'px';
+}
+/** What the place that takes the picture asks for besides its size. */
+function demand(x: Pick<(typeof settings.sizes)[number], 'format' | 'maxBytes' | 'policy' | 'background'>) {
+  if (!x.format) return;
+  Object.assign(s, { format: x.format, lossless: false, background: x.background ?? s.background, policy: x.policy ?? s.policy });
+  // A change of format clears the limit, so it is set after that.
+  void nextTick(() => {
+    s.limit = x.maxBytes ?? null;
+  });
 }
 const fits: { value: ResizeMode; label: string; text: string }[] = [
   { value: 'cover', label: 'Fill and crop', text: 'Trims what doesn’t fit' },
@@ -316,7 +332,8 @@ function side(axis: 'w' | 'h', v: number | null) {
 }
 
 // Saved sizes
-const naming = ref<string | null>(null);
+const naming = ref<string | null>(null),
+  everything = ref(true);
 async function keepSize() {
   const name = naming.value?.trim(),
     [w, h] = s.size ? [s.size.w, s.size.h] : dims.value.o;
@@ -324,7 +341,16 @@ async function keepSize() {
   await saveSettings({
     sizes: [
       ...settings.sizes.filter((x) => x.name !== name),
-      { name, width: w, height: h, ppi: s.ppi ?? undefined, mode: s.mode, anchor: s.anchor, background: s.background },
+      {
+        name,
+        width: w,
+        height: h,
+        ppi: s.ppi ?? undefined,
+        mode: s.mode,
+        anchor: s.anchor,
+        background: s.background,
+        ...(everything.value ? { format: s.format, maxBytes: s.limit ?? undefined, policy: s.policy } : {}),
+      },
     ],
   });
   naming.value = null;
@@ -339,8 +365,13 @@ function useSize(x: (typeof settings.sizes)[number]) {
     ppi: x.ppi ?? s.ppi,
     background: x.background ?? s.background,
   });
+  demand(x);
   unit.value = 'px';
 }
+const asks = (x: (typeof settings.sizes)[number]) =>
+  [`${x.width} × ${x.height}`, formats.find(([f]) => f === x.format)?.[1], x.maxBytes && `up to ${bytes(x.maxBytes)}`]
+    .filter(Boolean)
+    .join(', ');
 /** Where a head belongs, as fractions of the height: highest crown, lowest crown, highest chin, lowest chin. */
 const heads = { none: null, passport: [0.04, 0.13, 0.75, 0.93], square: [0.08, 0.22, 0.66, 0.84] } as const;
 const head = ref<keyof typeof heads>('none');
@@ -357,6 +388,13 @@ const page = computed({
 });
 
 // Background
+const fills: [studio.Cutout['fill'], string][] = [
+  ['clear', 'None'],
+  ['colour', 'Colour'],
+  ['gradient', 'Gradient'],
+  ['blur', 'Blur'],
+  ['picture', 'Picture'],
+];
 const brush = reactive({ keep: false, width: 0.06 });
 async function choosePicture() {
   const f = (await call('pickFiles', { many: false, kinds: ['image'] }))[0];
@@ -401,7 +439,16 @@ function stroke(e: PointerEvent) {
 
 // Colour picker and pixel grid
 const picking = ref(false),
+  /** The colour that is picked next is the one of the wall. */
+  aimWall = ref(false),
   seen = ref<{ x: number; y: number; hex: string } | null>(null);
+watch(picking, (on) => {
+  if (!on) aimWall.value = false;
+});
+function pickWall() {
+  aimWall.value = true;
+  picking.value = true;
+}
 function look(e: PointerEvent) {
   const c = canvas.value;
   if (!c) return;
@@ -424,7 +471,10 @@ function take() {
   picking.value = false;
   if (panel.value === 'mark' && label.value) label.value.colour = c;
   else if (panel.value === 'mark') restyle({ colour: c });
-  else if (panel.value === 'cutout' && s.cutout) Object.assign(s.cutout, { fill: 'colour', colour: c });
+  else if (panel.value === 'cutout' && s.cutout?.wall && aimWall.value) {
+    s.cutout.wall.colour = c;
+    aimWall.value = false;
+  } else if (panel.value === 'cutout' && s.cutout) Object.assign(s.cutout, { fill: 'colour', colour: c });
   else s.background = c;
   void navigator.clipboard?.writeText(c).catch(() => null);
   notify(`Colour ${c}`, 'It is now the colour of this panel, and was copied.');
@@ -785,6 +835,7 @@ useShortcuts({
         </select></label
       >
       <button
+        v-if="!comparing"
         type="button"
         class="icon-btn"
         :aria-pressed="picking"
@@ -802,7 +853,15 @@ useShortcuts({
       </button>
       <button type="button" class="btn quiet" :disabled="!tab.session.dirty" @click="reset">Reset</button>
     </div>
+    <StudioCompare
+      v-if="comparing"
+      :file="tab.file"
+      :steps="steps"
+      :extras="studio.extras(s)"
+      :output="working ? null : output"
+    />
     <ZoomStage
+      v-show="!comparing"
       ref="stage"
       v-model:zoom="zoom"
       :width="shown[0]"
@@ -988,7 +1047,7 @@ useShortcuts({
             <span class="label">Your sizes</span>
             <div v-for="x in settings.sizes" :key="x.name" class="row saved">
               <button type="button" class="btn grow" @click="useSize(x)">
-                <span class="clip">{{ x.name }}</span><span class="muted num">{{ x.width }} × {{ x.height }}</span></button
+                <span class="clip">{{ x.name }}</span><span class="muted num asks">{{ asks(x) }}</span></button
               ><button type="button" class="icon-btn" :aria-label="`Forget ${x.name}`" title="Forget" @click="forgetSize(x.name)">
                 <AppIcon name="trash" :size="16" />
               </button>
@@ -1002,6 +1061,14 @@ useShortcuts({
                 maxlength="80"
               /><button class="btn" :disabled="!naming.trim()">Save</button>
             </form>
+            <ToggleSwitch
+              v-if="naming !== null"
+              v-model="everything"
+              label="With format, size limit and photo details"
+              :hint="
+                [formats.find(([f]) => f === s.format)?.[1], s.limit && `up to ${bytes(s.limit)}`].filter(Boolean).join(', ')
+              "
+            />
             <button v-else type="button" class="link start" @click="naming = ''">
               Save {{ dims.o[0] }} × {{ dims.o[1] }} for later
             </button>
@@ -1124,29 +1191,66 @@ useShortcuts({
             ><p class="muted">Finds the main subject and clears the rest. The picture stays on this computer.</p>
             <button type="button" class="btn primary" @click="s.cutout = studio.separate()">
               <AppIcon name="cutout" :size="18" />Remove the background
+            </button>
+            <p class="muted">For a subject in front of an evenly lit green or blue wall, its colour is enough.</p>
+            <button type="button" class="btn" @click="s.cutout = studio.separate(true)">
+              <AppIcon name="brush" :size="18" />Remove a green or blue wall
             </button></template
           >
           <template v-else>
-            <SegmentedControl
-              :model-value="s.cutout.fill"
-              label="New background"
-              :options="[
-                { value: 'clear', label: 'None' },
-                { value: 'colour', label: 'Colour' },
-                { value: 'picture', label: 'Picture' },
-              ]"
-              @update:model-value="
-                $event === 'picture' && !s.cutout.picture
-                  ? void chooseBackdrop()
-                  : (s.cutout.fill = $event as studio.Cutout['fill'])
-              "
+            <div class="field">
+              <span class="label">New background</span>
+              <div class="chips" role="radiogroup" aria-label="New background">
+                <button
+                  v-for="[f, n] in fills"
+                  :key="f"
+                  type="button"
+                  role="radio"
+                  :aria-checked="s.cutout.fill === f"
+                  @click="f === 'picture' && !s.cutout.picture ? void chooseBackdrop() : (s.cutout.fill = f)"
+                >
+                  {{ n }}
+                </button>
+              </div>
+            </div>
+            <ColourField
+              v-if="s.cutout.fill === 'colour' || s.cutout.fill === 'gradient'"
+              v-model="s.cutout.colour"
+              :label="s.cutout.fill === 'gradient' ? 'First colour' : 'Background colour'"
             />
-            <ColourField v-if="s.cutout.fill === 'colour'" v-model="s.cutout.colour" label="Background colour" />
+            <template v-if="s.cutout.fill === 'gradient'"
+              ><ColourField v-model="s.cutout.second" label="Second colour" /><SliderField
+                v-model="s.cutout.angle"
+                label="Direction"
+                :min="0"
+                :max="360"
+                unit="°"
+                :rest="90"
+            /></template>
+            <SliderField v-if="s.cutout.fill === 'blur'" v-model="s.cutout.blur" label="Blur" :min="1" :rest="40" />
             <template v-if="s.cutout.fill === 'picture'"
               ><button type="button" class="btn" @click="chooseBackdrop">
                 <AppIcon name="image" :size="16" /><span class="clip">{{ s.cutout.picture?.name }}</span></button
               ><span class="hint">It fills the area behind the subject. Other panels show it.</span></template
             >
+            <template v-if="s.cutout.wall">
+              <hr class="rule" />
+              <div class="field">
+                <span class="label">Colour of the wall</span>
+                <ColourField v-if="s.cutout.wall.colour" v-model="s.cutout.wall.colour" label="Colour of the wall" />
+                <span v-else class="hint">Taken from the rim of the picture.</span>
+                <button type="button" class="link start" @click="pickWall">Pick it from the picture</button>
+                <button v-if="s.cutout.wall.colour" type="button" class="link start" @click="s.cutout.wall.colour = null">
+                  Take it from the rim
+                </button>
+              </div>
+              <SliderField v-model="s.cutout.wall.reach" label="Shadows and folds of the wall" :rest="35" /><SliderField
+                v-model="s.cutout.wall.spill"
+                label="Take its light off the subject"
+                :rest="100"
+                unit="%"
+              />
+            </template>
             <hr class="rule" />
             <SegmentedControl
               :model-value="brush.keep ? 'keep' : 'remove'"
@@ -1176,7 +1280,17 @@ useShortcuts({
               label="Smaller or larger"
               :min="-100"
               :rest="0"
-            /><ToggleSwitch v-model="s.cutout.edge.fine" label="Follow fine edges" hint="Hair and other small detail" />
+            /><ToggleSwitch
+              v-if="!s.cutout.wall"
+              v-model="s.cutout.edge.fine"
+              label="Follow fine edges"
+              hint="Hair and other small detail"
+            /><ToggleSwitch
+              v-if="!s.cutout.wall"
+              v-model="s.cutout.edge.clean"
+              label="Clean soft edges"
+              hint="Takes the old background out of hair"
+            />
             <button type="button" class="link start" @click="s.cutout = null">Bring back the original background</button>
           </template>
         </template>
@@ -1468,6 +1582,18 @@ useShortcuts({
         <button type="button" class="btn primary big wide" :disabled="!ready" :title="hint('save')" @click="keep">
           <AppIcon name="save" />{{ saving ? 'Saving…' : 'Save a copy' }}
         </button>
+        <div class="row">
+          <button
+            type="button"
+            class="btn grow"
+            :aria-pressed="comparing"
+            title="Compare the finished file with the picture before saving"
+            @click="comparing = !comparing"
+          >
+            <AppIcon :name="comparing ? 'pen' : 'compare'" :size="16" />{{ comparing ? 'Edit' : 'Compare' }}
+          </button>
+          <CopyResult v-if="output" small :handle="output.handle" :disabled="!ready" />
+        </div>
         <button type="button" class="link centre" @click="many">Use these settings on many images</button>
       </footer>
     </aside>
@@ -1568,8 +1694,21 @@ footer {
   gap: 4px;
 }
 .saved .btn {
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  height: auto;
   min-width: 0;
+  padding-block: 5px;
+  text-align: left;
+}
+.saved .btn .clip {
+  max-width: 100%;
+}
+.asks {
+  font-size: 12.5px;
+  font-weight: 450;
+  white-space: normal;
 }
 .pixels {
   position: absolute;

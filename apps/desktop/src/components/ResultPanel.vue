@@ -171,6 +171,15 @@ async function retry() {
               <AppIcon name="open" :size="18" />
             </button>
             <button
+              type="button"
+              class="icon-btn"
+              title="Copy file"
+              :aria-label="`Copy the file ${o.name}`"
+              @click="run(call('copyOutput', { handle: o.handle, file: true }).then(() => notify('File copied', o.name)))"
+            >
+              <AppIcon name="copy" :size="18" />
+            </button>
+            <button
               v-if="o.saved"
               type="button"
               class="icon-btn"
