@@ -1,13 +1,17 @@
 //! Diagrams. Each grammar is read into a model of its own kind, and the models are drawn here with words
 //! that were measured first. `graph` and `layers` place boxes and lines for most of them.
+mod architecture;
 mod class;
 mod er;
 mod flow;
+mod git;
 mod graph;
 mod layers;
 pub mod mermaid;
 mod sequence;
 mod state;
+mod time;
+mod tree;
 
 use super::{
     board::{trouble, Board, Made, Theme},
@@ -121,6 +125,12 @@ fn drawn(s: &Script, b: &mut Board) -> Made<String> {
             g.draw(b, 0.0)?;
             Ok(g.told("States"))
         }
+        "gantt" => time::gantt(s, b),
+        "timeline" => time::timeline(s, b),
+        "journey" => time::journey(s, b),
+        "mindmap" => tree::draw(s, b),
+        "gitGraph" => git::draw(s, b),
+        "architecture-beta" | "architecture" => architecture::draw(s, b),
         "pie" => more::round(s, b),
         "xychart-beta" | "xychart" => more::xy(s, b),
         "quadrantChart" => more::quadrant(s, b),

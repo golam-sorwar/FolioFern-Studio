@@ -674,3 +674,106 @@ fn short_charts_are_drawn() {
     assert!(fails("mermaid", "sankey-beta\na,b,1\nb,a,1").2.contains("circle"));
     stir("mermaid", &[PIE, XY, QUADRANT, SANKEY], 400);
 }
+
+const MIND: &str = "mindmap\n  root((Paper<br/>work))\n    Origins\n      Long history\n      ::icon(fa fa-book)\n      Popularisation\n        British author\n    [Research]\n      On effectiveness and features of the whole thing with many words\n      (On creation)\n    )Tools(\n      {{Pen}}\n      ))Loud((\n    বাংলা\n      العربية\n";
+const GANTT: &str = "gantt\n  title A plan\n  dateFormat YYYY-MM-DD\n  excludes weekends\n  section Design\n  Sketch it :done, des1, 2024-01-05, 2024-01-10\n  Draw it with all details :active, crit, des2, after des1, 5d\n  section Build\n  Build the first part : 12d\n  Shown to everybody :milestone, m1, after des2, 0d\n  Test : t1, 2024-01-20, 2w\n  section Release\n  Write : 2024-01-16, until t1\n";
+const TIMELINE: &str = "timeline\n  title Networks\n  section Early\n  2002 : LinkedIn\n  2004 : Facebook : Google\n       : Another one with a rather long name\n  section Late\n  2005 : YouTube\n  2006 : Twitter\n  2010 : Pictures\n";
+const JOURNEY: &str = "journey\n  title My working day\n  section Go to work\n    Make tea: 5: Me\n    Go upstairs: 3: Me\n    Do work: 1: Me, Cat\n  section Go home\n    Go downstairs: 5: Me\n    Sit down: 5: Me\n";
+const GIT: &str = "gitGraph\n  commit id: \"first\"\n  commit\n  branch develop\n  checkout develop\n  commit id: \"feature\" tag: \"v0.1\"\n  commit type: HIGHLIGHT id: \"big\"\n  checkout main\n  commit type: REVERSE\n  merge develop id: \"joined\" tag: \"v1.0\"\n  branch fix\n  cherry-pick id: \"feature\"\n  commit\n";
+const ARCHITECTURE: &str = "architecture-beta\n  group api(cloud)[API]\n  group store(database)[Storage] in api\n  service db(database)[Database] in store\n  service disk1(disk)[Disk one] in store\n  service server(server)[Server] in api\n  service net(internet)[Internet]\n  junction j in api\n  db:L -- R:server\n  disk1:T -- B:db\n  net:R --> L:server\n  server:B -- T:j\n";
+#[test]
+fn trees_plans_and_times_are_drawn() {
+    check(
+        "mind",
+        &ask("mermaid", MIND),
+        &[
+            "Paper",
+            "work",
+            "Origins",
+            "British author",
+            "On creation",
+            "Pen",
+            "Loud",
+        ],
+    );
+    check(
+        "gantt",
+        &ask("mermaid", GANTT),
+        &[
+            "A plan",
+            "Design",
+            "Sketch it",
+            "Draw it with all details",
+            "Shown to everybody",
+            "Release",
+        ],
+    );
+    check(
+        "timeline",
+        &ask("mermaid", TIMELINE),
+        &["Networks", "Early", "2004", "Google", "Pictures"],
+    );
+    check(
+        "journey",
+        &ask("mermaid", JOURNEY),
+        &["My working day", "Go to work", "Make tea", "Cat"],
+    );
+    check(
+        "git",
+        &ask("mermaid", GIT),
+        &[
+            "main",
+            "develop",
+            "first",
+            "feature",
+            "v0.1",
+            "joined",
+            "cherry-pick:feature",
+        ],
+    );
+    check(
+        "git-down",
+        &ask("mermaid", &GIT.replacen("gitGraph", "gitGraph TB:", 1)),
+        &["main", "v1.0"],
+    );
+    check(
+        "architecture",
+        &ask("mermaid", ARCHITECTURE),
+        &["API", "Storage", "Database", "Disk one", "Server", "Internet"],
+    );
+    let tangled =
+        "architecture-beta\n service a[A]\n service b[B]\n service c[C]\n a:R -- L:b\n b:R -- L:c\n c:R -- L:a\n";
+    check("architecture-ranks", &ask("mermaid", tangled), &["A", "B", "C"]);
+    assert!(shown("mermaid", tangled).notes[0].message.contains("placed in ranks"));
+    // Five days that begin on a Wednesday end on the next Wednesday, because the weekend is free.
+    let t = shown("mermaid", GANTT);
+    assert_eq!(
+        t.table[2],
+        [
+            "Design",
+            "Draw it with all details",
+            "2024-01-10",
+            "2024-01-17",
+            "active, critical"
+        ]
+    );
+}
+#[test]
+fn mistakes_in_trees_plans_and_times_are_placed() {
+    assert_eq!(fails("mermaid", "mindmap\n  a\n  b").0, 2);
+    assert_eq!(fails("mermaid", "mindmap\n  a\n    [b").0, 2);
+    assert_eq!(
+        fails("mermaid", "gantt\n A : 2024-13-01, 2d"),
+        (1, 5, "“2024-13-01” is no day in the pattern YYYY-MM-DD".into())
+    );
+    assert_eq!(fails("mermaid", "gantt\n A : 2024-01-01, 2d\n B : after x, 2d").0, 2);
+    assert_eq!(fails("mermaid", "timeline\n : lost").0, 1);
+    assert_eq!(
+        fails("mermaid", "journey\n Tea: 9: Me"),
+        (1, 6, "“9” is no score from 0 to 5".into())
+    );
+    assert_eq!(fails("mermaid", "gitGraph\n checkout x").0, 1);
+    assert_eq!(fails("mermaid", "gitGraph\n commit\n merge main").0, 2);
+    assert_eq!(fails("mermaid", "architecture-beta\n service a[A]\n a:R -- L:b").0, 2);
+    stir("mermaid", &[MIND, GANTT, TIMELINE, JOURNEY, GIT, ARCHITECTURE], 420);
+}

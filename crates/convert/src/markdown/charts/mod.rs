@@ -1,7 +1,7 @@
 //! Charts from data. `vega` reads the grammar, `plot` draws the frame, `more` holds the charts that have a
 //! short grammar of their own.
 pub mod data;
-mod format;
+pub mod format;
 pub mod json;
 pub mod more;
 pub mod plot;

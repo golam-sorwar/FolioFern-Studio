@@ -100,7 +100,7 @@ impl Scale {
             _ => self.at(0.0).clamp(0.0, 1.0),
         }
     }
-    fn ticks(&self, most: usize, code: Option<&str>) -> Vec<(f64, String)> {
+    pub fn ticks(&self, most: usize, code: Option<&str>) -> Vec<(f64, String)> {
         let write = |v: f64, usual: String| match code {
             Some(c) => numbers::show(v, c, false).text,
             None => usual,

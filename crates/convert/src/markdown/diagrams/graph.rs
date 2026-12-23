@@ -173,9 +173,10 @@ pub struct Graph {
     pub gaps: [Option<f64>; 2],
 }
 
-struct Body {
-    w: f64,
-    h: f64,
+/// A box with its words, before it has a place.
+pub struct Body {
+    pub w: f64,
+    pub h: f64,
     words: Option<Words>,
     /// Where a line separates sections.
     rules: Vec<f64>,
@@ -413,27 +414,7 @@ impl Graph {
             let y = y + top;
             let own = &bodies[i];
             let (x, y) = (x + (w - own.w) / 2.0, y + (h - own.h) / 2.0);
-            let fill = match n.shape {
-                Shape::Note => n.look.fill.unwrap_or(b.theme.note),
-                _ => n.look.fill.unwrap_or(b.theme.fill),
-            };
-            let line = stroke(&n.look, b.theme.edge, 1.0 * k);
-            outline(b, n.shape, [x, y, own.w, own.h], fill, line.clone(), k);
-            for r in &own.rules {
-                b.rule((x, y + r), (x + own.w, y + r), line.clone());
-            }
-            for (dx, dy, w) in &own.rows {
-                b.put(w.clone(), x + 7.0 * k + dx, y + dy);
-            }
-            if let Some(w) = &own.words {
-                let (cx, cy) = middle(n.shape, [x, y, own.w, own.h], w, k);
-                let cy = if own.rows.is_empty() && own.rules.is_empty() {
-                    cy
-                } else {
-                    y + 5.0 * k + w.h / 2.0
-                };
-                b.centre(w.clone(), cx, cy);
-            }
+            stand(b, n, own, (x, y), k);
         }
         for (i, t) in titles.into_iter().enumerate() {
             let [x, y, w, _] = p.frames[i];
@@ -480,6 +461,30 @@ impl Graph {
         out
     }
 }
+/// Draws a box with its words. Its place is the left upper corner.
+pub fn stand(b: &mut Board, n: &Node, own: &Body, (x, y): Point, k: f64) {
+    let fill = match n.shape {
+        Shape::Note => n.look.fill.unwrap_or(b.theme.note),
+        _ => n.look.fill.unwrap_or(b.theme.fill),
+    };
+    let line = stroke(&n.look, b.theme.edge, 1.0 * k);
+    outline(b, n.shape, [x, y, own.w, own.h], fill, line.clone(), k);
+    for r in &own.rules {
+        b.rule((x, y + r), (x + own.w, y + r), line.clone());
+    }
+    for (dx, dy, w) in &own.rows {
+        b.put(w.clone(), x + 7.0 * k + dx, y + dy);
+    }
+    if let Some(w) = &own.words {
+        let (cx, cy) = middle(n.shape, [x, y, own.w, own.h], w, k);
+        let cy = if own.rows.is_empty() && own.rules.is_empty() {
+            cy
+        } else {
+            y + 5.0 * k + w.h / 2.0
+        };
+        b.centre(w.clone(), cx, cy);
+    }
+}
 /// Signs that would look wrong when they are stretched.
 fn stiff(s: Shape) -> bool {
     matches!(
@@ -518,7 +523,7 @@ fn bow(before: Point, a: Point, z: Point) -> Vec<Seg> {
 }
 
 /// Sets what stands in a box and finds the size its shape needs.
-fn body(b: &mut Board, n: &Node, most: f64, k: f64) -> Made<Body> {
+pub fn body(b: &mut Board, n: &Node, most: f64, k: f64) -> Made<Body> {
     let ground = match n.shape {
         Shape::Bare | Shape::Actor => WHITE,
         Shape::Note => n.look.fill.unwrap_or(b.theme.note),
@@ -750,7 +755,7 @@ fn edge(s: Shape, [x, y, w, h]: [f64; 4], k: f64) -> Vec<Seg> {
         _ => crate::builtin::ink::oblong(x, y, w, h),
     }
 }
-fn outline(b: &mut Board, s: Shape, area @ [x, y, w, h]: [f64; 4], fill: Rgb, line: Stroke, k: f64) {
+pub fn outline(b: &mut Board, s: Shape, area @ [x, y, w, h]: [f64; 4], fill: Rgb, line: Stroke, k: f64) {
     let (r, m) = (x + w, x + w / 2.0);
     match s {
         Shape::Bare => return,

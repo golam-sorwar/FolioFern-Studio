@@ -90,7 +90,7 @@ fn skip(b: &[u8], mut i: usize) -> usize {
             _ => {}
         }
         i += 1;
-        if depth == 0 && matches!(b[i - 1], b'"' | b'}' | b']') {
+        if depth == 0 && matches!(b.get(i - 1), Some(b'"' | b'}' | b']')) {
             return i.min(b.len());
         }
     }
