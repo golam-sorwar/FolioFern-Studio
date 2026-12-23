@@ -23,6 +23,19 @@ fn one() -> f32 {
     1.0
 }
 
+/// The place on the following page for the end of a paragraph, chosen by a person.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NextPage {
+    /// A paragraph of that page, or nothing where the page has no text.
+    pub block: Option<usize>,
+    /// Its text, so that a change in between is noticed.
+    pub old: String,
+    /// The lines become the beginning of that paragraph instead of standing above it.
+    pub join: bool,
+}
+
 /// Password text. Debug output is masked, and recipes reject operations holding one.
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[ts(export, type = "string")]
@@ -666,6 +679,25 @@ pub enum Operation {
     CleanPage {
         look: ScanLook,
     },
+    /// Puts a scanned page in order. Whatever is not certain stays as it is.
+    TidyPage {
+        /// Turns a page that lies sideways or upside down, by its letters.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        upright: bool,
+        /// Levels lines of text that run slightly uphill or downhill.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        level: bool,
+        /// Paints dark strips along the edges in the colour of the paper.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        edges: bool,
+        /// Paints a row of punch holes in the colour of the paper.
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        holes: bool,
+    },
     Density {
         ppi: f32,
     },
@@ -1100,6 +1132,9 @@ pub enum Operation {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         fit: TextFit,
+        /// Where the lines go that have no room at the end of the page. Without it they stay, whatever they cover.
+        #[serde(default)]
+        next: Option<NextPage>,
     },
     /// Moves, resizes, turns or restyles things on a page, together.
     ChangeObjects {
@@ -1483,6 +1518,23 @@ pub enum Operation {
     },
 }
 
+/// What the page asks about a video or sound file before anything is made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "look", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub enum MediaAsk {
+    /// What a request would copy, convert or leave out.
+    Plan {
+        format: String,
+        #[ts(type = "Record<string, unknown>")]
+        settings: serde_json::Value,
+    },
+    /// Small pictures along a stretch. An end of 0 stands for the end of the file.
+    Film { count: u32, start: f64, end: f64 },
+    /// How loud the sound is along the file.
+    Wave { points: u32 },
+}
+
 /// How some pages are recognised, when they differ from the rest.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
@@ -1579,6 +1631,7 @@ impl Operation {
             | ShapeOverlay { .. }
             | StraightenPage { .. }
             | CleanPage { .. }
+            | TidyPage { .. }
             | Density { .. }
             | RemoveBackground { .. }
             | PictureOverlay { .. }

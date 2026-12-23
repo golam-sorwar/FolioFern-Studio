@@ -178,6 +178,19 @@ pub struct TextDraft {
     pub warnings: Vec<Warning>,
     /// Set while a replacement font waits for approval.
     pub missing: Vec<MissingFont>,
+    /// Lines at the end that have no room above the lower edge of the text on this page.
+    pub over: usize,
+    pub carried: Option<Carried>,
+}
+/// What went to the following page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Carried {
+    pub page: usize,
+    pub lines: usize,
+    /// The part of that page that may look different.
+    pub changed: Area,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -351,7 +364,7 @@ pub enum Inspection {
     },
     Media {
         #[ts(
-            type = "{duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number}"
+            type = "{duration:number,width:number,height:number,codec:string,audioTracks:number,subtitleTracks:number,bytes:number,hdr:boolean,fps:number,variable:boolean,alpha:boolean,chapters:number,readable:boolean}"
         )]
         details: serde_json::Value,
     },
@@ -450,6 +463,10 @@ pub struct JobRequest {
     #[serde(default)]
     #[ts(as = "Option<_>")]
     pub combine: bool,
+    /// Names for the results without their ending, one for each input, in place of the names of the files.
+    #[serde(default)]
+    #[ts(as = "Option<_>")]
+    pub names: Vec<String>,
     /// Files that need other steps than the rest, or are left out.
     #[serde(default)]
     #[ts(as = "Option<_>")]

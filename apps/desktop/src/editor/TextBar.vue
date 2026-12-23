@@ -1,11 +1,14 @@
 <script setup lang="ts">
 /** The formatting bar that floats at the paragraph being typed, with questions about fonts and room. */
-import { computed, inject } from 'vue';
+import { computed, inject, shallowRef, watch } from 'vue';
 import type { Area } from '@/bindings/Area';
+import type { TextBlock } from '@/bindings/TextBlock';
 import AppIcon from '@/components/AppIcon.vue';
 import NumberInput from '@/components/NumberInput.vue';
 import { editorKey, type TextControl } from '@/lib/editor';
 import { nice } from '@/lib/fonts';
+import { plural } from '@/lib/format';
+import { places } from '@/lib/typing';
 import FontPicker from './FontPicker.vue';
 const props = defineProps<{ control: TextControl; area: Area; zoom: number; width: number }>();
 const ed = inject(editorKey)!,
@@ -23,6 +26,20 @@ const place = computed(() => ({
   translate: above.value ? '0 -100%' : 'none',
 }));
 const ask = computed(() => props.control.waiting.value[0]);
+
+// Lines without room at the end of the page
+const page = props.control.page,
+  after = shallowRef<TextBlock[] | null>(null);
+watch(
+  () => state.over > 0 && page + 1 < ed.info.value.pages.length,
+  async (needed) => {
+    if (needed && !after.value) after.value = (await ed.load(page + 1).catch(() => null))?.blocks ?? null;
+  },
+  { immediate: true },
+);
+const choices = computed(() => (after.value ? places(props.control.block, after.value) : []));
+const lines = computed(() => plural(state.over, 'line'));
+const chosen = computed(() => choices.value.findIndex((c) => c.to.block === state.next?.block && c.to.join === state.next?.join));
 const colour = (e: Event) => props.control.set({ colour: (e.target as HTMLInputElement).value });
 </script>
 <template>
@@ -45,6 +62,30 @@ const colour = (e: Event) => props.control.set({ colour: (e.target as HTMLInputE
       <AppIcon name="warning" :size="18" />
       <p>{{ state.problem }}</p>
       <button type="button" class="btn" @click="control.undo()">Undo</button>
+    </div>
+    <div v-else-if="state.next && state.over" class="ask" role="status">
+      <p>{{ lines }} on page {{ page + 2 }}</p>
+      <select
+        v-if="choices.length > 1"
+        class="select where"
+        aria-label="Place on the next page"
+        :value="chosen"
+        @change="control.onward(choices[Number(($event.target as HTMLSelectElement).value)]!.to)"
+      >
+        <option v-for="(c, i) in choices" :key="i" :value="i">{{ c.label }}</option>
+      </select>
+      <button type="button" class="btn" @click="control.onward(null)">Keep on this page</button>
+    </div>
+    <div v-else-if="state.over && state.dirty" class="ask" role="status">
+      <AppIcon name="warning" :size="18" />
+      <p>{{ lines }} {{ state.over === 1 ? 'has' : 'have' }} no room at the end of this page.</p>
+      <button v-if="choices.length" type="button" class="btn primary" @click="control.onward(choices[0]!.to)">
+        Continue on page {{ page + 2 }}
+      </button>
+    </div>
+    <div v-else-if="state.meets && state.dirty" class="ask" role="status">
+      <AppIcon name="warning" :size="18" />
+      <p>{{ state.meets.charAt(0).toUpperCase() + state.meets.slice(1) }}.</p>
     </div>
     <div class="tools">
       <FontPicker class="font" :value="state.look.font" @pick="control.set({ font: $event })" />
@@ -134,6 +175,9 @@ const colour = (e: Event) => props.control.set({ colour: (e.target as HTMLInputE
 }
 .size :deep(input) {
   padding-inline: 8px;
+}
+.where {
+  width: 190px;
 }
 .other {
   width: 150px;

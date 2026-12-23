@@ -1920,6 +1920,7 @@ version = "0.3.0"
 dependencies = [
  "cms",
  "der",
+ "fax",
  "ff-core",
  "ff-imaging",
  "fontdb",

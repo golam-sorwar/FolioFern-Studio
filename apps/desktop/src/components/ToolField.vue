@@ -117,7 +117,13 @@ const list = computed({
       @update:model-value="model = $event"
     />
     <ColourField v-else-if="field.type === 'colour'" v-model="text" :label="field.label" />
-    <SizeLimit v-else-if="field.type === 'limit'" v-model="number" :label="field.label" :invalid="!!problem" />
+    <SizeLimit
+      v-else-if="field.type === 'limit'"
+      v-model="number"
+      :label="field.label"
+      :invalid="!!problem"
+      :common="field.common"
+    />
     <LanguageField v-else-if="field.type === 'languages'" v-model="list" :label="field.label" />
     <PageLanguages v-else-if="field.type === 'page-languages'" v-model="list" :label="field.label" />
     <TranslationField v-else-if="field.type === 'translation'" v-model="list" />

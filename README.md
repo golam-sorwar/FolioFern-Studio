@@ -36,13 +36,13 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows** 10 or 11, 64-bit | [**Installer** (.exe, 319 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-windows-x64-setup.exe) | Open the file and follow the steps |
-| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg, 42 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg, 47 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb, 49 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
-| **Other recent Linux**, 64-bit | [**AppImage** (118 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows** 10 or 11, 64-bit | [**Installer** (.exe, 319 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-windows-x64-setup.exe) | Open the file and follow the steps |
+| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg, 42 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg, 47 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb, 49 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64.deb) | `sudo apt install ./FolioFern-Studio-linux-x64.deb` |
+| **Other recent Linux**, 64-bit | [**AppImage** (118 MB)](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64.AppImage) | `chmod +x` the file and open it |
 
-Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon. On Linux there is also a [graphical setup](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/FolioFern-Studio-linux-x64-setup.tar.gz): extract it and run `python3 FolioFern-Setup/install.py`.
+Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon. On Linux there is also a [graphical setup](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/FolioFern-Studio-linux-x64-setup.tar.gz): extract it and run `python3 FolioFern-Setup/install.py`.
 
 <a id="opening-it-on-a-mac"></a>
 
@@ -55,7 +55,7 @@ The installers are not signed yet, because certificates cost money every year. S
 | Windows | *Windows protected your PC* | Choose **More info**, then **Run anyway** |
 | Mac | *"FolioFern Studio" Not Opened* | Choose **Done**, not *Move to Trash*. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The button stays for about an hour |
 
-You can check your download first: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/latest/download/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml). Read more about [signing](docs/signing.md).
+You can check your download first: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/FolioFern-Studio/releases/download/v0.2.0/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml). Read more about [signing](docs/signing.md).
 
 ### Optional extras
 

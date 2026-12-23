@@ -7,6 +7,8 @@ import ClipPreview from '@/components/ClipPreview.vue';
 import FileList from '@/components/FileList.vue';
 import ResultPreview from '@/components/ResultPreview.vue';
 import SavedSettings from '@/components/SavedSettings.vue';
+import SizeReport from '@/components/SizeReport.vue';
+import TrackPlan from '@/components/TrackPlan.vue';
 import SplitPreview from '@/components/SplitPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ToolField from '@/components/ToolField.vue';
@@ -22,6 +24,7 @@ import {
   firstValues,
   jobs,
   openTool,
+  rememberClips,
   rememberLanguages,
   report,
   settings,
@@ -29,6 +32,7 @@ import {
   track,
   unsaved,
 } from '@/lib/store';
+import { asked as sizeAsk, ways, type Way } from '@/lib/size';
 import { problems, type Tool, type Values } from '@/lib/tools';
 const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[]; values: Values }>();
 const files = ref<OpenedFile[]>([...props.files]),
@@ -40,14 +44,50 @@ const files = ref<OpenedFile[]>([...props.files]),
   beside = ref<OpenedFile[]>([]),
   advanced = ref(false);
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
-const media = computed(() => props.tool.id === 'convert-video' || props.tool.id === 'convert-audio');
+const media = computed(() => props.tool.group === 'Video Tools' || props.tool.group === 'Audio Tools');
+const has = (key: string) => props.tool.fields.some((f) => f.key === key);
 const index = ref(0);
 const current = computed(() => usable.value[index.value]);
 const clipResult = computed(() => (job.value && !stale.value ? jobs.get(job.value)?.items[index.value]?.outputs[0] : undefined));
+/** Pictures and subtitles taken from a video are looked at like pages, not played. */
+const taken = computed(() => /\.(jpg|png|srt|vtt)$/i.test(clipResult.value?.name ?? ''));
 watch(files, () => {
   index.value = 0;
 });
+/** Compressing shows what is large, and what rebuilding pages would lose before somebody can agree to it. */
+const weighing = computed(() => props.tool.id === 'compress-pdf' && usable.value.length > 0);
+const rebuilding = computed(() => weighing.value && values.value.preset === 'reconstruct');
+const seen = ref(true);
+const missed = computed(() => {
+  const s = weighing.value && usable.value.length === 1 && job.value ? jobs.get(job.value) : undefined;
+  const error = s && ended(s.state) ? s.items[0]?.error : undefined;
+  const info = usable.value[0]?.info;
+  return error ? ways(error, values.value, info?.type === 'pdf' ? info.pages.length : 1) : [];
+});
+function take(w: Way) {
+  if (w.id === 'split') return openTool('split', usable.value);
+  values.value = { ...values.value, ...w.values };
+  if (w.values?.dpi) advanced.value = true;
+  again();
+  if (w.run) void run();
+}
 const wrong = computed(() => problems(props.tool.fields, values.value));
+/** The request as it stands, for showing what it would do. */
+const asked = computed(() => {
+  if (!media.value || Object.keys(wrong.value).length) return null;
+  const step = props.tool.build(values.value, usable.value).steps[0];
+  return step?.op === 'media' ? { step, extras: second.value && extra.value ? [extra.value] : [] } : null;
+});
+const task = computed(() => (asked.value?.step.op === 'media' ? asked.value.step.settings.task : undefined));
+/** A sample shows a change of the picture or sound; a copy looks like the original. */
+const sampled = computed(() =>
+  asked.value && !task.value && !need.value && values.value.preset !== 'original' ? asked.value : null,
+);
+/** The further file, while the settings ask for one. */
+const second = computed(() => {
+  const x = props.tool.extra;
+  return x && (!x.when || x.when(values.value)) ? x : undefined;
+});
 const need = computed(() =>
   props.tool.blank
     ? ''
@@ -55,9 +95,11 @@ const need = computed(() =>
       ? props.tool.min
         ? `Add at least ${props.tool.min} files`
         : 'Add a file to begin'
-      : props.tool.extra && !extra.value
-        ? `Choose the ${props.tool.extra.label.toLowerCase()}`
-        : '',
+      : second.value && !extra.value
+        ? `Choose the ${second.value.label.toLowerCase()}`
+        : rebuilding.value && !seen.value
+          ? 'Looking at what would be lost…'
+          : '',
 );
 /** Requests typed in words show what they were taken to mean. */
 const steps = computed(() =>
@@ -82,7 +124,7 @@ const kept = computed({
 });
 async function pickExtra() {
   try {
-    const f = (await call('pickFiles', { many: false, kinds: props.tool.extra!.kinds }))[0];
+    const f = (await call('pickFiles', { many: false, kinds: second.value!.kinds }))[0];
     if (f) extra.value = f;
   } catch (e) {
     report(e);
@@ -135,10 +177,15 @@ async function run() {
   if (need.value || Object.keys(wrong.value).length) return;
   starting.value = true;
   try {
-    const p = props.tool.build(values.value, extra.value ? [...usable.value, extra.value] : usable.value, beside.value),
+    const p = props.tool.build(
+        values.value,
+        second.value && extra.value ? [...usable.value, extra.value] : usable.value,
+        beside.value,
+      ),
       // Files that are worked on one by one all get the extra file as their second.
-      shared = extra.value && !p.combine ? [extra.value] : [],
-      inputs = extra.value && p.combine ? [...usable.value, extra.value] : usable.value;
+      own = second.value ? extra.value : null,
+      shared = own && !p.combine ? [own] : [],
+      inputs = own && p.combine ? [...usable.value, own] : usable.value;
     const id = await call('start', {
       request: {
         schema: 1,
@@ -152,6 +199,7 @@ async function run() {
     });
     await track(id);
     void rememberLanguages(values.value);
+    if (media.value) void rememberClips(values.value).catch(report);
     job.value = id;
     // Secrets stay only as long as they are needed.
     for (const f of props.tool.fields) if (f.type === 'password' && props.tool.extra) values.value[f.key] = '';
@@ -166,7 +214,22 @@ function again() {
   if (job.value) void dropJob(job.value);
   job.value = '';
   stale.value = false;
+  left.value = false;
 }
+/** A closer look at finished files, once somebody asks for it. */
+const left = ref(false);
+const results = ref<{ handle: string; name: string }[]>([]);
+watch([left, outputs], async ([show, list], [, old]) => {
+  if (list !== old) results.value = [];
+  if (!show || !list.length || results.value.length) return;
+  try {
+    results.value = await Promise.all(
+      list.slice(0, 50).map(async (o) => ({ handle: (await call('useOutput', { handle: o.handle })).handle, name: o.name })),
+    );
+  } catch (e) {
+    report(e);
+  }
+});
 /** The list changed after this result was made. */
 const stale = ref(false);
 const drafts = computed(() => outputs.value.some((o) => !o.saved));
@@ -182,7 +245,7 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="tool split">
-    <div class="work" :class="{ 'scroll with-media': media && current }">
+    <div class="work" :class="{ 'scroll with-media': (media && current) || weighing, tall: weighing }">
       <header>
         <h1>{{ tool.name }}</h1>
         <p class="muted">{{ tool.summary }}</p>
@@ -192,7 +255,16 @@ onUnmounted(() => {
         <i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" />
       </div>
       <SplitPreview v-if="splitting && !job" v-model="kept" :file="usable[0]!" :rule="splitting" :single="usable.length === 1" />
-      <template v-if="media && current">
+      <SizeReport
+        v-if="weighing && !outputs.length"
+        v-model:ready="seen"
+        :files="usable"
+        :ask="sizeAsk(values)"
+        :rebuild="rebuilding"
+        title="What makes it large"
+      />
+      <ResultPreview v-if="media && taken && !/\.(srt|vtt)$/.test(outputs[0]?.name ?? '')" :key="job" :outputs="outputs" />
+      <template v-else-if="media && current">
         <label v-if="usable.length > 1" class="row"
           >Preview
           <select class="select grow" v-model="index">
@@ -203,24 +275,40 @@ onUnmounted(() => {
           v-model="values"
           :key="current.handle"
           :file="current"
-          :output="clipResult"
-          :video="tool.id === 'convert-video'"
+          :output="taken ? undefined : clipResult"
+          :video="tool.group === 'Video Tools'"
           :locked="!!job || starting"
           :batch="usable.length > 1"
+          :range="has('start')"
+          :cuts="has('cuts')"
+          :request="sampled"
         />
       </template>
       <ResultPreview v-else-if="outputs.length" :key="job" :outputs="outputs" />
+      <SizeReport v-if="weighing && left && results.length" :files="results" :ask="sizeAsk(values)" title="What is still large" />
     </div>
     <aside class="inspector scroll" aria-label="Settings">
       <p v-if="stale" class="hint" role="status">
         The file list has changed since this result was made. Save it, or choose Change settings to run again.
       </p>
-      <ResultPanel v-if="job" :job="job" @again="again" />
-      <form v-else class="stack form" @submit.prevent="run">
-        <div v-if="tool.extra" class="field">
-          <span class="label">{{ tool.extra.label }}</span><button type="button" class="btn wide" @click="pickExtra">
+      <ResultPanel v-if="job" :job="job" @again="again">
+        <template v-if="weighing" #review
+          ><button type="button" class="link start" :aria-expanded="left" @click="left = !left">
+            {{ left ? 'Hide what is still large' : 'See what is still large' }}
+          </button></template
+        >
+      </ResultPanel>
+      <div v-if="missed.length" class="stack ways">
+        <h2>What you can do</h2>
+        <div v-for="w in missed" :key="w.id" class="field">
+          <button type="button" class="btn wide" @click="take(w)">{{ w.label }}</button><span class="hint">{{ w.hint }}</span>
+        </div>
+      </div>
+      <form v-if="!job" class="stack form" @submit.prevent="run">
+        <div v-if="second" class="field">
+          <span class="label">{{ second.label }}</span><button type="button" class="btn wide" @click="pickExtra">
             <AppIcon name="open" :size="18" /><span class="clip">{{ extra?.name ?? 'Choose…' }}</span></button
-          ><span class="hint">{{ tool.extra.hint }}</span>
+          ><span class="hint">{{ second.hint }}</span>
         </div>
         <div v-if="tool.beside" class="field">
           <span class="label">{{ tool.beside.label }}</span><button type="button" class="btn wide" @click="pickBeside">
@@ -267,6 +355,11 @@ onUnmounted(() => {
           </ol></template
         >
         <p v-else-if="!tool.fields.length" class="muted">No settings are needed. You can check the result before saving it.</p>
+        <TrackPlan
+          v-if="media && current && !['stills', 'sheet', 'captions'].includes(String(task))"
+          :file="current"
+          :step="asked?.step ?? null"
+        />
         <div v-if="tool.caution" class="note"><AppIcon name="info" :size="18" />{{ tool.caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
         <button v-if="missing" type="button" class="link start" @click="addModels">Add models from this computer</button>
@@ -309,6 +402,12 @@ onUnmounted(() => {
   min-height: 154px;
   max-height: 240px;
   flex-shrink: 0;
+}
+.tall > :deep(*) {
+  flex-shrink: 0;
+}
+.tall :deep(.files) {
+  min-height: 0;
 }
 header {
   display: grid;

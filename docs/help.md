@@ -8,6 +8,18 @@ Drop a file on the window, or choose **Open files**. To find any tool, press **C
 
 ![QuireHut home and tool shortcuts](screenshots/home-light.png)
 
+## Compress a PDF
+
+Choose **Compress PDF** and open a file. **What makes it large** lists pictures, scans, fonts and other parts with their size. A part used on several pages counts once. Each large part says whether it gets smaller, or which setting would change that.
+
+For a size limit, press one of the common sizes or type your own, and choose **At most** or **Under**. The clearest result that fits is kept. If none fits, **What you can do** offers the smallest size that was tested and other ways.
+
+**Rebuild as page images** turns every page into a picture. It lists what your document would lose and starts only after you agree. **Recognise text in the new pages** makes them searchable again.
+
+## Let a paragraph go on the next page
+
+Under **Edit original → Type**, a note above the paragraph says when lines have no room at the end of the page. Choose **Continue on page…**, then the place: above a paragraph, or joined with the one that carries on the sentence. Both pages show the result before you press Apply. Nothing goes to the next page unless you choose it.
+
 ## Compress a picture
 
 Choose **Compress image** and open a picture. Compare the preview with the original before saving a copy. For a strict limit, “under 200 KB” allows at most 199,999 bytes. If keeping the selected quality prevents a match, review the dimensions and quality before changing them.
@@ -17,6 +29,26 @@ Choose **Compress image** and open a picture. Compare the preview with the origi
 ## Convert video or extract audio
 
 Open **Video Tools → Convert and compress video** or **Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Nothing else needs to be installed. To save the soundtrack, select a video in the audio tool.
+
+- **See what happens first.** Below the settings, every track is listed as copied, converted or left out. **Try 5 seconds** makes a short sample and estimates the size.
+- **Cut.** Drag **Start** and **End**, or type a time such as `1:05.5`. **Remove this range** takes the marked range out, and you can mark the next one.
+- **If the player stays empty**, choose **Prepare a preview**. It makes a small copy for looking only. The result always comes from the original.
+- **Email and messaging** are choices under **Quality**. Change their size and height to what your service allows; the values are kept.
+
+More tools are under **All tools → Video Tools** and **Audio Tools**:
+
+| To | Open |
+| --- | --- |
+| Divide a file by length, size, chapters, silence or times | Split video, Split audio |
+| Put clips or songs together | Join videos, Join audio |
+| Add music or speech | Add sound to a video |
+| Draw, add, move or save subtitles | Subtitles |
+| Save stills or a contact sheet | Pictures from a video |
+| Lay a text or logo over a video | Watermark video |
+| Put a picture or video behind a person in front of a green wall | Replace a green screen |
+| Save what is left of a damaged file | Repair video or audio |
+
+**Original** copies without loss, so it is quick, but parts then begin at the nearest key frame. The other choices cut exactly.
 
 ## Manage background jobs
 
@@ -92,6 +124,21 @@ Where the statement prints a running balance, the balances are worked out again 
 3. Choose the paper, and whether to start with a table of contents. **Save these settings…** keeps them under a name, and Batch and folder rules can use them too.
 
 On the command line: `foliofern markdown README.md --with picture.png --contents -o out`
+
+## Scan from a device
+
+Choose **Scan from a device** and what you scan. On Linux this needs the SANE scanner software. Scanners on a network aren’t searched.
+
+- **Parts of the glass:** choose **Quick preview…**, draw around each part and choose **Scan**. **Photos on the glass** finds separate photos by itself.
+- **ID card:** scan the front, turn the card over and scan the other side. Both go on one A4 or Letter page in their real size.
+- **Receipts:** each becomes a PDF of its own. **Suggest names from the text** uses the date and the shop. Check the names before you save.
+- **Book:** the next scan starts after the time you set. Two pages at a time are cut in the middle.
+- **Both sides with a one-sided feeder:** scan the fronts, turn the pile as described and choose **Scan the backs**. After a jam, clear it and choose **Scan more**; the pages stay in one pile.
+- **Clean up** turns pages upright, straightens them and removes dark edges and punch holes. The scans are kept: open a page to compare it or go back.
+
+## Print
+
+Choose a **Preset**, such as a draft, a booklet or a poster, or save your own settings as one. For a printer that prints one side, choose **Turn the pile by hand** under **Two-sided** and follow the steps. Try two sheets first.
 
 ## Recognise text in scans
 

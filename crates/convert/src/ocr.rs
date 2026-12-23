@@ -119,7 +119,7 @@ fn searchable_tamil(s: &str) -> String {
 }
 
 /// Clockwise degrees that bring the picture upright, and its writing system. Uncertain answers are left out.
-fn orientation(img: &GrayImage, o: &Options) -> Option<(u16, String)> {
+fn orientation(img: &GrayImage, o: &Options) -> Option<(Option<u16>, String)> {
     let exe = engines::tesseract()?;
     let t = tempfile::Builder::new().prefix("od").tempdir().ok()?;
     let dir = models::helper(o.models.as_deref(), "osd", t.path())?;
@@ -143,11 +143,10 @@ fn orientation(img: &GrayImage, o: &Options) -> Option<(u16, String)> {
             .unwrap_or_default()
     };
     let sure = |k: &str, least: f32| get(k).parse::<f32>().is_ok_and(|v| v >= least);
-    let turn = if sure("Orientation confidence:", 2.0) {
-        get("Rotate:").parse().unwrap_or(0) % 360
-    } else {
-        0
-    };
+    let turn = sure("Orientation confidence:", 2.0)
+        .then(|| get("Rotate:").parse::<u16>().ok())
+        .flatten()
+        .map(|t| t % 360);
     let script = if sure("Script confidence:", 1.0) {
         get("Script:")
     } else {
@@ -160,6 +159,15 @@ fn orientation(img: &GrayImage, o: &Options) -> Option<(u16, String)> {
         s => s.replace('_', " "),
     };
     Some((turn, script))
+}
+
+/// Clockwise degrees that bring a page upright; nothing when its letters don't say.
+pub fn direction(img: &DynamicImage) -> Option<u16> {
+    let o = Options {
+        models: models::root(),
+        ..Default::default()
+    };
+    orientation(&img.to_luma8(), &o)?.0
 }
 
 fn turned(img: GrayImage, turn: u16) -> GrayImage {
@@ -439,7 +447,7 @@ fn upright(img: GrayImage, languages: &[String], o: &Options, dpi: f32) -> Resul
 pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Result<OcrPage> {
     let gray = img.to_luma8();
     let seen = if o.detect { orientation(&gray, o) } else { None };
-    let turn = turn.or(seen.as_ref().map(|s| s.0)).unwrap_or(0);
+    let turn = turn.or(seen.as_ref().and_then(|s| s.0)).unwrap_or(0);
     let script = seen.map(|s| s.1).unwrap_or_default();
     let languages = ordered(&o.languages, &script);
     let gray = turned(gray, turn);
@@ -475,7 +483,7 @@ pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Res
 pub fn report(img: &DynamicImage, o: &Options, kind: OcrFormat) -> Result<Vec<u8>> {
     let gray = img.to_luma8();
     let (turn, script) = if o.detect { orientation(&gray, o) } else { None }.unwrap_or_default();
-    let (gray, languages) = (turned(gray, turn), ordered(&o.languages, &script));
+    let (gray, languages) = (turned(gray, turn.unwrap_or(0)), ordered(&o.languages, &script));
     let r = upright(gray, &languages, o, DPI)?;
     run(&r.img, &languages, o, DPI, r.one_block, kind)
 }
@@ -488,6 +496,7 @@ pub fn guess(img: &DynamicImage, prefer: &[String], models_at: Option<PathBuf>) 
         ..Default::default()
     };
     let (turn, script) = orientation(&gray, &o).unwrap_or_default();
+    let turn = turn.unwrap_or(0);
     let gray = turned(gray, turn);
     // The language cannot be told from the writing system, so each candidate reads the same sample.
     let fits = |id: &String| {

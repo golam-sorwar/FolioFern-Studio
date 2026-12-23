@@ -9,7 +9,9 @@ use crate::{
     render::union,
     walk::{self, Contents, Font},
 };
-use ff_core::{Area, FfError, MissingFont, Result, Script, TextAlign, TextDraft, TextFit, TextLine, TextStyle};
+use ff_core::{
+    Area, Carried, FfError, MissingFont, NextPage, Result, Script, TextAlign, TextDraft, TextFit, TextLine, TextStyle,
+};
 use lopdf::{content::Operation, Dictionary, Object, ObjectId};
 use std::{collections::HashMap, rc::Rc};
 
@@ -26,6 +28,8 @@ pub struct Request<'a> {
     pub substitute: bool,
     pub push: bool,
     pub fit: TextFit,
+    /// Where lines without room on this page go.
+    pub next: Option<&'a NextPage>,
 }
 
 impl<'a> Request<'a> {
@@ -43,6 +47,7 @@ impl<'a> Request<'a> {
             allow_substitute,
             push,
             fit,
+            next,
         } = op
         else {
             return None;
@@ -60,6 +65,7 @@ impl<'a> Request<'a> {
             substitute: *allow_substitute,
             push: *push,
             fit: *fit,
+            next: next.as_ref(),
         })
     }
 }
@@ -253,6 +259,8 @@ struct Editor<'a> {
     /// Even extra distance between the letters of each row, in units of the size.
     tracks: Vec<f64>,
     last: std::cell::Cell<usize>,
+    /// The page the text comes from while it is painted on another one, which has its own names for fonts and colours.
+    away: Option<ObjectId>,
 }
 
 impl Editor<'_> {
@@ -1271,7 +1279,10 @@ impl Editor<'_> {
             if want != colour && !self.same_fill(&want, &colour) {
                 out.extend(match &l.colour {
                     Some(h) => colour_ops(h)?,
-                    None => self.fill_ops(l.show)?,
+                    None => match self.away {
+                        Some(from) => unnamed(doc, from, self.fill_ops(l.show)?)?,
+                        None => self.fill_ops(l.show)?,
+                    },
                 });
                 colour = want;
             }
@@ -1280,6 +1291,7 @@ impl Editor<'_> {
                     font: Some((id, _)), ..
                 } => Object::Reference(*id),
                 Ink::Shaped { face, .. } => Object::Reference(self.fonts.object(doc, *face)),
+                _ if self.away.is_some() => Object::Reference(s.font.id.ok_or_else(cannot_carry)?),
                 _ => Object::Name(s.font_key.clone()),
             };
             out.push(op("Tf", vec![font, r5(size)]));
@@ -1451,6 +1463,10 @@ pub fn checked(
 }
 
 pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
+    rewrite(doc, q, false)
+}
+/// `strict` refuses a result that would cover other content or leave the page.
+fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
     let page = doc.page(q.page)?;
     let geo = doc.geo(page)?;
     let c = walk::walk(doc, page)?;
@@ -1497,6 +1513,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         tighten: 0.0,
         tracks: b.rows.iter().map(|r| track(&c, r)).collect(),
         last: Default::default(),
+        away: None,
     };
 
     // Old characters with the glyph each belongs to; None is a space between rows.
@@ -1868,15 +1885,32 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     }
     place(b, &g, &mut lines);
     let was = whole.user_bounds();
+    // Lines beyond the lower edge of the text stay, or go to the following page when somebody chose that.
+    let cut = joined
+        .is_none()
+        .then(|| cut_at(&c, &all, q.block, &geo, &lines))
+        .flatten();
+    let over = cut.map_or(0, |n| lines.len() - n);
+    let mut rest: Vec<Line> = vec![];
+    if q.next.is_some() {
+        let Some(n) = cut else {
+            return Err(FfError::edit(
+                "other text follows this paragraph on its page, so it can’t continue on the next one",
+            ));
+        };
+        rest = lines.split_off(n);
+    }
+    let shown = rest.first().map_or(g.len(), |l| l.glyphs.start);
     let mut draft = TextDraft {
-        lines: carets(b, &geo, &g, &lines, &places),
+        over,
+        lines: carets(b, &geo, &g[..shown], &lines, &places),
         angle: block::angle(whole, &geo),
         area: drawn(b, &geo, &g, &lines),
         changed: geo.user_to_area(was),
         ..Default::default()
     };
     draft.changed = union(&draft.changed, &draft.area);
-    if lines.iter().all(|l| l.kept.is_some()) && lines.len() == b.rows.len() && !restyled {
+    if lines.iter().all(|l| l.kept.is_some()) && lines.len() == b.rows.len() && rest.is_empty() && !restyled {
         return Ok(draft);
     }
 
@@ -1948,44 +1982,23 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
             return Err(FfError::edit("the text would leave the area its group can show"));
         }
         // Lines under and through text follow the words.
-        for pick in [|l: &Look| l.under, |l: &Look| l.strike] {
-            let mut i = 0;
-            while i < gs.len() {
-                let look = ed.looks[gs[i].look].clone();
-                let Some(d) = pick(&look) else {
-                    i += 1;
-                    continue;
-                };
-                let mut j = i;
-                while j < gs.len() && pick(&ed.looks[gs[j].look]) == Some(d) {
-                    j += 1;
-                }
-                let (x0, x1) = reach(&l.real[i..j], &gs[i..j]);
-                let hex = match (c.shapes.get(d.shape), &look.colour) {
-                    (_, Some(h)) => h.clone(),
-                    (Some(s), _) => {
-                        if s.filled {
-                            s.at.fill.to_string()
-                        } else {
-                            s.at.stroke.to_string()
-                        }
-                    }
-                    _ => c.shows[look.show].at.fill.to_string(),
-                };
-                let m = to_user.then(s.at.base.invert().ok_or_else(stale)?);
-                tail.push(op("q", vec![]));
-                tail.push(matrix_ops("cm", m));
-                tail.extend(colour_ops(if hex.is_empty() { "#000000" } else { &hex })?);
-                tail.push(op(
-                    "re",
-                    [x0, l.y + d.y - d.thick / 2.0, x1 - x0, d.thick].map(r5).to_vec(),
-                ));
-                tail.push(op("f", vec![]));
-                tail.push(op("Q", vec![]));
-                i = j;
-            }
-        }
+        let m = to_user.then(s.at.base.invert().ok_or_else(stale)?);
+        tail.extend(ed.rules(gs, &l.real, l.y, m)?);
     }
+    let carried = match q.next.filter(|_| !rest.is_empty()) {
+        None => None,
+        Some(n) => {
+            if !link_moves(doc, page, &ed, &g, &rest).is_empty() {
+                return Err(FfError::edit("a link can’t move to the next page with its words"));
+            }
+            let first = g[shown].at;
+            Some(if n.join {
+                Onward::Join(text.chars().skip(first).collect::<String>().trim().to_owned())
+            } else {
+                Onward::Above(Box::new(ed.above(doc, q, n, &all, &geo, page, &g, &rest)?))
+            })
+        }
+    };
     for &k in &gone {
         let s = &c.shows[k];
         let new = match heads.remove(&k) {
@@ -2014,7 +2027,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     let mut follow = None;
     // A box made narrower or wider in its place makes room as well; one that went elsewhere does not.
     let same_place = (top - b.rows[0].y).abs() < 0.05;
-    if q.push && same_place && grown > 0.01 {
+    if q.push && carried.is_none() && same_place && grown > 0.01 {
         follow = crate::object::make_room(&c, &all, which[which.len() - 1], &geo, grown);
     }
     let mut clash = false;
@@ -2039,6 +2052,9 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
             !which.contains(&k) && follow.as_ref().is_none_or(|f| !f.blocks.contains(&k)) && h(me) && !h(was)
         });
     }
+    if strict && (outside || clash) {
+        return Err(no_room());
+    }
     let links = link_moves(doc, page, &ed, &g, &lines);
     let similar = std::mem::take(&mut ed.similar);
     let fonts = std::mem::take(&mut ed.fonts);
@@ -2052,10 +2068,28 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         patches.extend(f.patches(&c, &all)?);
         f.touch(&all, &mut touched);
     }
+    if let Some(Onward::Join(..)) = &carried {
+        same_look(doc, q, &c, b, &ed, &g[shown..])?;
+    }
+    let before = doc.dict(page)?.clone();
     checked(doc, page, &c, &touched, |doc| {
         apply(doc, page, patches)?;
         fonts.finish(doc)
     })?;
+    if let (Some(o), Some(n)) = (carried, q.next) {
+        // Both pages change, or none does.
+        let there = o.finish(doc, q, n);
+        if there.is_err() {
+            *doc.dict_mut(page)? = before;
+        }
+        let (changed, missing) = there?;
+        draft.missing = missing;
+        draft.carried = Some(Carried {
+            page: q.page + 1,
+            lines: rest.len(),
+            changed,
+        });
+    }
     doc.drop_actual_text(page)?;
     if let Some(f) = &follow {
         f.annotations(doc, page)?;
@@ -2066,7 +2100,7 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
     if !similar.is_empty() {
         let names: Vec<&str> = similar.iter().map(|m| m.font.as_str()).collect();
         doc.warn("font-similar", names.join(", "));
-        draft.missing = similar;
+        draft.missing.extend(similar);
     }
     if outside {
         doc.warn("text-overflow", "the text now reaches past the page edge");
@@ -2074,6 +2108,332 @@ pub fn edit_text(doc: &mut Doc, q: &Request) -> Result<TextDraft> {
         doc.warn("text-overflow", "the text now overlaps other content");
     }
     Ok(draft)
+}
+fn no_room() -> FfError {
+    FfError::edit("the next page has no room for these lines")
+}
+fn cannot_carry() -> FfError {
+    FfError::edit("the font or colour of this text can’t be used on another page")
+}
+/// Names from the resources of a page, replaced by what they stand for.
+fn unnamed(doc: &mut Doc, page: ObjectId, mut ops: Vec<Operation>) -> Result<Vec<Operation>> {
+    let res = doc.resources(page);
+    for o in &mut ops {
+        let table = match o.operator.as_str() {
+            "gs" => "ExtGState",
+            "cs" => "ColorSpace",
+            // Patterns are made for the place they were on.
+            _ if o.operands.iter().any(|x| x.as_name().is_ok()) => return Err(cannot_carry()),
+            _ => continue,
+        };
+        let Some(Object::Name(n)) = o.operands.first().cloned() else {
+            continue;
+        };
+        if table == "ColorSpace" && matches!(&n[..], b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK") {
+            continue;
+        }
+        let found = doc.sub(&res, table).and_then(|d| d.get(&n).ok()).cloned();
+        o.operands[0] = match found.ok_or_else(cannot_carry)? {
+            Object::Reference(id) => Object::Reference(id),
+            direct => Object::Reference(doc.d.add_object(direct)),
+        };
+    }
+    Ok(ops)
+}
+/// The first line without room above the lower edge of the text on its page. Nothing when other text follows closely.
+fn cut_at(c: &Contents, all: &[Block], k: usize, geo: &PageGeo, lines: &[Line]) -> Option<usize> {
+    let b = &all[k];
+    let page = geo.crop;
+    if b.angle.abs() > 0.002 || !b.home.is_empty() {
+        return None;
+    }
+    let me = b.bounds();
+    let last = b.rows.last()?;
+    let own = last.y - 0.22 * last.size;
+    let high = page[3] - page[1];
+    let mut floor = page[1] + (me[0] - page[0]).min(page[2] - me[2]).min(own - page[1]).max(0.0);
+    for (i, o) in all.iter().enumerate() {
+        let q = o.user_bounds();
+        if i == k || q[0] >= me[2] || q[2] <= me[0] || q[3] > last.y {
+            continue;
+        }
+        // Page numbers and footnotes may stand below; any other text would be read before the rest.
+        let foot = o.rows.len() == 1 && q[1] < page[1] + 0.1 * high || o.size() < 0.9 * b.size();
+        if !foot || last.y - o.rows[0].y < 1.6 * b.leading.max(b.size()) {
+            return None;
+        }
+        floor = floor.max(q[3] + 0.3 * o.size());
+    }
+    // Text in a frame or a table cell belongs there.
+    let framed = |q: &[f64; 4]| {
+        q[0] <= me[0] + 0.5 && q[2] >= me[2] - 0.5 && q[1] <= own && q[3] >= me[1] && q[1] > page[1] + 0.12 * high
+    };
+    let ruled = |q: &[f64; 4]| q[0] < me[2] && q[2] > me[0] && q[1] <= own && q[3] > own - b.leading.max(b.size());
+    if c.shapes.iter().any(|s| framed(&s.bounds))
+        || c.pictures
+            .iter()
+            .any(|p| framed(&p.matrix.bounds([0.0, 0.0, 1.0, 1.0])))
+        || c.edges.iter().any(|q| ruled(q) && q[3] - q[1] < 1.0)
+    {
+        return None;
+    }
+    let things = c.pictures.iter().map(|p| p.matrix.bounds([0.0, 0.0, 1.0, 1.0]));
+    for q in things.chain(c.shapes.iter().map(|s| s.bounds)) {
+        if q[0] < me[2] && q[2] > me[0] && q[3] <= own {
+            floor = floor.max(q[3]);
+        }
+    }
+    // What stood there before still has its place.
+    let floor = floor.min(own) - 0.05;
+    Some(
+        lines
+            .iter()
+            .position(|l| l.y - 0.22 * l.size < floor)
+            .unwrap_or(lines.len())
+            .max(1),
+    )
+}
+/// Lines that join a paragraph take its look, so it has to be the one they have.
+fn same_look(doc: &Doc, q: &Request, c: &Contents, b: &Block, ed: &Editor, g: &[Glyph]) -> Result<()> {
+    let Some(n) = q.next else { return Ok(()) };
+    let page = doc.page(q.page + 1)?;
+    let there = walk::walk(doc, page)?;
+    let all = block::blocks(&there, &doc.geo(page)?);
+    let a = n
+        .block
+        .and_then(|k| all.get(k))
+        .filter(|a| a.text() == n.old)
+        .ok_or_else(stale)?;
+    let s = &there.shows[a.rows[0].items[0].show];
+    let fits = |x: &Glyph| {
+        let l = &ed.looks[x.look];
+        let o = &c.shows[l.show];
+        *l == (Look {
+            show: l.show,
+            ..Look::of(b, (0, 0))
+        }) && font::family(&o.font.name) == font::family(&s.font.name)
+            && o.font.style.bold == s.font.style.bold
+            && o.font.style.italic == s.font.style.italic
+            && (em(o) - em(s)).abs() < 0.02 * em(s)
+            && o.at.fill == s.at.fill
+    };
+    if g.iter().filter(|x| !x.space() && x.text != "\n").all(fits) {
+        Ok(())
+    } else {
+        Err(FfError::edit(
+            "these lines look different from that paragraph; put them above it instead",
+        ))
+    }
+}
+/// The part of a change that belongs to the following page.
+enum Onward {
+    /// The text from a character on, which begins another paragraph.
+    Join(String),
+    Above(Box<Above>),
+}
+/// Finished lines for the following page.
+struct Above {
+    page: ObjectId,
+    before: Contents,
+    patches: Vec<Patch>,
+    touched: Touched,
+    follow: Option<crate::object::Follow>,
+    changed: Area,
+}
+impl Onward {
+    fn finish(self, doc: &mut Doc, q: &Request, n: &NextPage) -> Result<(Area, Vec<MissingFont>)> {
+        match self {
+            Onward::Join(text) => {
+                let text = format!("{text} {}", n.old);
+                let r = Request {
+                    page: q.page + 1,
+                    block: n.block.ok_or_else(stale)?,
+                    linked: &[],
+                    old: &n.old,
+                    text: &text,
+                    styles: &[],
+                    align: None,
+                    leading: None,
+                    area: None,
+                    substitute: q.substitute,
+                    push: true,
+                    fit: TextFit::Wrap,
+                    next: None,
+                };
+                rewrite(doc, &r, true).map(|d| (d.changed, d.missing))
+            }
+            Onward::Above(mut a) => {
+                let patches = std::mem::take(&mut a.patches);
+                checked(doc, a.page, &a.before, &a.touched, |doc| apply(doc, a.page, patches))?;
+                if let Some(f) = &a.follow {
+                    f.annotations(doc, a.page)?;
+                }
+                Ok((a.changed, vec![]))
+            }
+        }
+    }
+}
+impl Editor<'_> {
+    /// Lines under and through a line of text, drawn where `m` leads.
+    fn rules(&self, gs: &[Glyph], real: &[f64], y: f64, m: Matrix) -> Result<Vec<Operation>> {
+        let mut out = vec![];
+        for pick in [|l: &Look| l.under, |l: &Look| l.strike] {
+            let mut i = 0;
+            while i < gs.len() {
+                let look = &self.looks[gs[i].look];
+                let Some(d) = pick(look) else {
+                    i += 1;
+                    continue;
+                };
+                let mut j = i;
+                while j < gs.len() && pick(&self.looks[gs[j].look]) == Some(d) {
+                    j += 1;
+                }
+                let (x0, x1) = reach(&real[i..j], &gs[i..j]);
+                let hex = match (self.c.shapes.get(d.shape), &look.colour) {
+                    (_, Some(h)) => h.clone(),
+                    (Some(s), _) => {
+                        if s.filled {
+                            s.at.fill.to_string()
+                        } else {
+                            s.at.stroke.to_string()
+                        }
+                    }
+                    _ => self.c.shows[look.show].at.fill.to_string(),
+                };
+                out.push(op("q", vec![]));
+                out.push(matrix_ops("cm", m));
+                out.extend(colour_ops(if hex.is_empty() { "#000000" } else { &hex })?);
+                out.push(op(
+                    "re",
+                    [x0, y + d.y - d.thick / 2.0, x1 - x0, d.thick].map(r5).to_vec(),
+                ));
+                out.push(op("f", vec![]));
+                out.push(op("Q", vec![]));
+                i = j;
+            }
+        }
+        Ok(out)
+    }
+    /// Sets lines above a paragraph of the following page and makes room for them there.
+    #[allow(clippy::too_many_arguments)]
+    fn above(
+        &mut self,
+        doc: &mut Doc,
+        q: &Request,
+        n: &NextPage,
+        all: &[Block],
+        geo: &PageGeo,
+        from: ObjectId,
+        g: &[Glyph],
+        rest: &[Line],
+    ) -> Result<Above> {
+        let page = doc.page(q.page + 1)?;
+        let there = doc.geo(page)?;
+        if there.rotation != geo.rotation || (there.unit - geo.unit).abs() > 1e-6 {
+            return Err(FfError::edit("the next page is turned or measured differently"));
+        }
+        let c = walk::walk(doc, page)?;
+        let others = block::blocks(&c, &there);
+        let anchor = match n.block {
+            Some(k) => Some((k, others.get(k).filter(|a| a.text() == n.old).ok_or_else(stale)?)),
+            None if others.is_empty() => None,
+            None => return Err(stale()),
+        };
+        if anchor.is_some_and(|(_, a)| a.angle.abs() > 0.002) {
+            return Err(FfError::edit("that paragraph is turned"));
+        }
+        let cap = |r: &Row| r.y + 0.75 * r.size;
+        // On an empty page the text begins as high as it does here.
+        let top = match anchor {
+            Some((_, a)) => cap(&a.rows[0]),
+            None => all.iter().map(|b| cap(&b.rows[0])).fold(f64::MIN, f64::max) - geo.crop[3] + there.crop[3],
+        };
+        let me = all[q.block].user_bounds();
+        let dx = match anchor {
+            // A heading in the middle doesn't show where text begins.
+            Some((_, a)) if matches!(a.align, TextAlign::Centre) || a.align == TextAlign::Right && !self.b.rtl => {
+                there.crop[0] - geo.crop[0]
+            }
+            Some((_, a)) if self.b.rtl => a.user_bounds()[2] - me[2],
+            Some((_, a)) => a.user_bounds()[0].max(a.left) - me[0],
+            None => there.crop[0] - geo.crop[0],
+        };
+        let dy = top - 0.75 * rest[0].size - rest[0].y;
+        self.away = Some(from);
+        let mut ops = vec![];
+        let mut area = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for l in rest.iter().filter(|l| !l.glyphs.is_empty()) {
+            let gs = &g[l.glyphs.clone()];
+            let mut order: Vec<usize> = (0..gs.len()).collect();
+            order.sort_by(|a, b| l.real[*a].total_cmp(&l.real[*b]));
+            let ink: Vec<Glyph> = order.iter().map(|k| gs[*k].clone()).collect();
+            let pens: Vec<f64> = order.iter().map(|k| l.real[*k] + dx).collect();
+            let real: Vec<f64> = l.real.iter().map(|x| x + dx).collect();
+            let y = l.y + dy;
+            let look = self.c.shows[self.looks[gs[0].look].show].at.look.clone();
+            ops.push(op("q", vec![]));
+            ops.extend(unnamed(doc, from, look.states.clone())?);
+            ops.extend(look.lines.clone());
+            ops.push(op("BT", vec![]));
+            ops.extend(self.paint(doc, &ink, &pens, y, Matrix::ID, "")?);
+            ops.push(op("ET", vec![]));
+            ops.push(op("Q", vec![]));
+            ops.extend(self.rules(gs, &real, y, Matrix::ID)?);
+            let (a, z) = reach(&real, gs);
+            area = [
+                area[0].min(a),
+                area[1].min(y - 0.22 * l.size),
+                area[2].max(z),
+                area[3].max(y + 0.75 * l.size),
+            ];
+        }
+        self.away = None;
+        let last = rest.last().map_or(0.0, |l| l.y) + dy;
+        let mut patches = vec![Patch::after(&[], ops)];
+        let (mut touched, mut follow) = (Touched::default(), None);
+        if let Some((k, a)) = anchor {
+            // The distance paragraphs have on that page, or a little more than between lines.
+            let below = others
+                .iter()
+                .map(|o| a.rows[a.rows.len() - 1].y - o.rows[0].y)
+                .filter(|d| *d > 0.0 && *d <= 3.0 * a.leading)
+                .fold(f64::MAX, f64::min);
+            // Tall letters reach further up.
+            let tall = 0.75 * (a.size() - self.b.size()).max(0.0);
+            let gap = tall
+                + if below == f64::MAX {
+                    1.5 * self.b.leading
+                } else {
+                    below.max(a.leading)
+                };
+            let f =
+                crate::object::make_room_above(&c, &others, k, &there, a.rows[0].y - last + gap).ok_or_else(no_room)?;
+            patches.extend(f.patches(&c, &others)?);
+            f.touch(&others, &mut touched);
+            follow = Some(f);
+        }
+        let page_box = there.crop;
+        let covered = others.iter().enumerate().any(|(k, o)| {
+            let z = o.user_bounds();
+            !follow.as_ref().is_some_and(|f| f.blocks.contains(&k))
+                && area[0] < z[2] - 0.5
+                && area[2] > z[0] + 0.5
+                && area[1] < z[3] - 0.25 * o.size()
+                && area[3] > z[1] + 0.3 * o.size()
+        });
+        if covered || area[0] < page_box[0] || area[1] < page_box[1] || area[2] > page_box[2] {
+            return Err(no_room());
+        }
+        Ok(Above {
+            page,
+            before: c,
+            patches,
+            touched,
+            follow,
+            changed: there.user_to_area(page_box),
+        })
+    }
 }
 /// Left and right end of some glyphs on the page.
 fn reach(real: &[f64], g: &[Glyph]) -> (f64, f64) {
@@ -2119,7 +2479,11 @@ fn starts(b: &Block, g: &[Glyph], l: &Line) -> (Vec<f64>, f64) {
 /// Positions of every character on the page, for the caret.
 fn carets(b: &Block, geo: &PageGeo, g: &[Glyph], lines: &[Line], places: &[usize]) -> Vec<TextLine> {
     let (to_user, down) = (turn(b.angle), geo.to_display());
-    let total = places.last().map_or(0, |p| p + 1);
+    // Text that is shown elsewhere has no place here.
+    let all = places.last().map_or(0, |p| p + 1);
+    let total = g.last().map_or(all, |q| {
+        places.get(q.at + q.text.chars().count()).copied().unwrap_or(all)
+    });
     let unit = |at: usize| places.get(at).copied().unwrap_or(total);
     lines
         .iter()

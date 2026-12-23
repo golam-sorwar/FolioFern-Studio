@@ -33,4 +33,58 @@ describe('video and sound', () => {
       expect(JSON.stringify([video, audio])).not.toMatch(/ffmpeg|ffprobe|install/i);
     }
   });
+  it('reads and writes times and parts', async () => {
+    const { readParts, readTime, readTimes, writeParts, writeTime } = await import('@/lib/media');
+    expect(['7', '1:05.5', '1:02:03', '0,25', '1:', 'a', '-3'].map(readTime)).toEqual([7, 65.5, 3723, 0.25, null, null, null]);
+    expect([0, 65.5, 3723.456, 59.999].map(writeTime)).toEqual(['0:00.00', '1:05.50', '1:02:03.46', '1:00.00']);
+    expect(readParts('0:05-0:09, 1:20 – 1:31.5')).toEqual([
+      [5, 9],
+      [80, 91.5],
+    ]);
+    expect(readParts('9-5')).toBeNull();
+    expect(readParts('')).toEqual([]);
+    expect(readParts(writeParts([[1.25, 2.5]]))).toEqual([[1.25, 2.5]]);
+    expect(readTimes('1:30 4:05.5, 12:00')).toEqual([90, 245.5, 720]);
+    expect(readTimes('1:30 x')).toBeNull();
+  });
+  it('asks the engine only for what is shown', async () => {
+    const { mediaTools } = await import('@/lib/media');
+    const { start } = await import('@/lib/tools');
+    const ask = (id: string, more = {}) => {
+      const t = mediaTools.find((x) => x.id === id);
+      if (t?.view !== 'form') throw new Error(id);
+      return t.build({ ...start(t.fields), ...more }, []);
+    };
+    const settings = (id: string, more = {}) => {
+      const s = ask(id, more).steps[0];
+      return s?.op === 'media' ? s.settings : {};
+    };
+    expect(settings('convert-video', { preset: 'email', cuts: '1-2', height: 999 })).toMatchObject({
+      maxBytes: 20_000_000,
+      height: 480,
+      cuts: [[1, 2]],
+    });
+    expect(settings('convert-video', { preset: 'original', cuts: '1-2', fps: 30 })).not.toHaveProperty('cuts');
+    expect(settings('convert-video')).not.toHaveProperty('maxBytes');
+    expect(settings('convert-audio', { normalize: true })).toMatchObject({ loudness: -16 });
+    expect(settings('convert-audio')).not.toHaveProperty('loudness');
+    expect(settings('split-video', { by: 'size', megabytes: 1.5 })).toMatchObject({ task: 'split', partBytes: 1_500_000 });
+    expect(settings('watermark-video', { what: 'picture', position: 'tile' })).toMatchObject({
+      picture: true,
+      position: 'centre',
+    });
+    expect(settings('video-subtitles', { do: 'extract', track: 2 })).toMatchObject({ task: 'captions', captionTrack: 1 });
+    expect(settings('video-background', { find: 'own', key: '#00ff00' })).toMatchObject({ key: '#00ff00', keyStrength: 0.12 });
+    expect(ask('merge-audio').combine).toBe(true);
+  });
+  it('says what happens to a track', async () => {
+    const { tell } = await import('@/lib/clip');
+    const track = { kind: 'audio', codec: 'AAC', language: 'de', channels: 2, deal: 'copy', to: 'AAC', why: '' } as const;
+    expect(tell(track)).toEqual({ name: 'Sound · German, AAC, stereo', text: 'copied without loss', lost: false });
+    expect(tell({ ...track, deal: 'convert', to: 'Opus' }).text).toBe('converted to Opus');
+    expect(tell({ ...track, deal: 'lose', why: 'one-sound' })).toMatchObject({
+      text: 'left out, only the first sound track is used',
+      lost: true,
+    });
+  });
 });

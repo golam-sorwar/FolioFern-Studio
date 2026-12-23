@@ -41,21 +41,28 @@ const used = Object.keys(pins).filter((n) => !(mac && n === 'openh264'));
 const list = (kind, names) => `--enable-${kind}=${names.trim().split(/\s+/).join(',')}`;
 /** What the interface offers to make. */
 const makes = [
-  list('muxer', 'mp4 mov ipod matroska webm avi mpeg1system mpegts flv gif mp3 wav flac adts ogg opus null'),
+  list('muxer', 'mp4 mov ipod matroska webm avi mpeg1system mpegts flv gif mp3 wav aiff flac adts ogg opus null'),
   list(
     'encoder',
     `libvpx_vp8 libvpx_vp9 libsvtav1 mpeg4 mpeg2video gif aac libmp3lame mp2 libopus libvorbis flac pcm_s16le
-     movtext webvtt ass subrip wrapped_avframe`,
+     pcm_s16be pcm_s24le pcm_s24be prores_ks png mjpeg movtext webvtt ass subrip wrapped_avframe rawvideo`,
   ),
+  // Subtitles and pictures of their own, and the plain samples a waveform is drawn from.
+  '--enable-muxer=srt,webvtt,ass,image2,pcm_s16le,rawvideo',
   list(
     'filter',
-    `aformat afftdn anull aresample atempo atrim loudnorm crop format fps hflip null pad palettegen paletteuse
-     scale setpts settb split transpose trim vflip`,
+    `acrossfade adelay afade afftdn aformat alimiter alphaextract alphamerge amix anull anullsrc apad aresample aselect asetpts
+     asplit atempo atrim chromakey color colorkey concat crop despill format fps gblur hflip loudnorm null overlay pad
+     palettegen paletteuse pan scale select setparams setpts setsar settb silencedetect split transpose trim vflip volume`,
   ),
 ];
-/** What people have: phones, cameras, old computers and the web. The last two only serve the tests. */
+/**
+ * What people have: phones, cameras, old computers and the web. Raw pictures and samples only serve the tests. The
+ * second list is read only when the application made or checked the file itself.
+ */
 const containers = [
   list('demuxer', 'mov matroska avi mpegps mpegts mpegvideo m4v flv gif mp3 wav flac aac ogg aiff asf ac3 rawvideo pcm_s16le'),
+  list('demuxer', 'concat ffmetadata srt webvtt ass image_png_pipe image_jpeg_pipe'),
   list(
     'parser',
     `aac aac_latm ac3 amr av1 dca dnxhd dvbsub dvdsub flac gif gsm h263 h264 hevc mjpeg mlp mpeg4video mpegaudio mpegvideo
@@ -67,7 +74,7 @@ const glance = list('decoder', 'h264 libdav1d vp8 vp9 mpeg1video mpeg2video mpeg
 const reads = [
   list(
     'decoder',
-    `h264 libdav1d vp8 vp9 vp6 vp6a vp6f vp3 theora mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 mpeg1video mpeg2video mpegvideo
+    `h264 libdav1d vp8 vp9 libvpx_vp9 vp6 vp6a vp6f vp3 theora mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 mpeg1video mpeg2video mpegvideo
      h263 h263i h263p flv wmv1 wmv2 wmv3 vc1 mjpeg mjpegb prores dnxhd dvvideo cinepak svq1 svq3 indeo3 indeo4 indeo5 rpza
      qtrle msrle msvideo1 huffyuv ffvhuff ffv1 utvideo rawvideo v210 gif png
      aac aac_latm ac3 eac3 dca truehd mlp mp1 mp2 mp3 opus vorbis flac alac amrnb amrwb wmav1 wmav2 wmapro wmalossless
@@ -78,7 +85,7 @@ const reads = [
   list(
     'bsf',
     `aac_adtstoasc av1_frame_merge av1_frame_split dump_extradata eac3_core extract_extradata h264_mp4toannexb
-     hevc_mp4toannexb mov2textsub mpeg4_unpack_bframes null pcm_rechunk remove_extradata text2movsub vp9_raw_reorder
+     hevc_mp4toannexb mov2textsub mpeg4_unpack_bframes null pcm_rechunk pgs_frame_merge remove_extradata text2movsub vp9_raw_reorder
      vp9_superframe vp9_superframe_split`,
   ),
 ];
@@ -147,7 +154,8 @@ function build(at) {
   make('lame', 'install');
 
   const kind = windows ? 'x86_64-win64-gcc' : mac ? `${arm ? 'arm64' : 'x86_64'}-darwin23-gcc` : `${arm ? 'arm64' : 'x86_64'}-linux-gcc`;
-  const without = ['examples', 'tools', 'docs', 'unit-tests', 'vp8-decoder', 'vp9-decoder'].map((n) => `--disable-${n}`);
+  // Its decoder for VP9 is the one that reads transparency.
+  const without = ['examples', 'tools', 'docs', 'unit-tests', 'vp8-decoder'].map((n) => `--disable-${n}`);
   go('libvpx', './configure', [`--target=${kind}`, `--prefix=${made}`, '--enable-pic', ...without], {
     CC: cc,
     CXX: cxx,

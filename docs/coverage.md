@@ -24,8 +24,8 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 03 | Remove pages | P04 | Done | – | page_operations_keep_geometry_links_and_counts |
 | 04 | Extract pages | P04 | Done | – | page_operations…, removed_pages_leave_no_pictures_behind |
 | 05 | Organise PDF | P04 | Done | Drag, keyboard, rotate, duplicate, insert | UI flow document |
-| 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, UI flows scan, device |
-| 07 | Compress PDF | §8 | Done | Lossless, quality presets and target size | compression_and_grey |
+| 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one, with cards, receipts, photos, books and piles. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, cards_are_cut_out_and_printed_in_their_real_size_on_one_page, UI flows scan, device, profiles, jam |
+| 07 | Compress PDF | §8 | Done | Lossless, quality presets, target size, a list of what is large and why, unused letters, difficult pictures | compression_and_grey, crates/pdf/tests/hard.rs, UI flow squeeze |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
@@ -53,7 +53,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 32 | Translate PDF | C03 | Partial | 111 directions with models you add. Text, Markdown, or both languages side by side; the page layout is not rebuilt | nothing_is_dropped_from_a_document, UI flow models |
 | 33 | PDF to Markdown | C02 | Done | Headings, lists and tables where recoverable | office_round_trip… |
 | 34 | PDF viewer | P01 | Done | Tiles, search, facing pages, full screen, bookmarks, zoom to area, jump | UI flows document, scan, assembling |
-| 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text; not across pages | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, edit flow |
+| 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text. The last paragraph of a page can go on the next one, not further | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, crates/pdf/tests/onward.rs, UI flows edit and onward |
 | 36 | Replace image in PDF | E03 | Done | And move, resize, turn, stack, copy, delete | a_deleted_picture…, things_move_resize_stack_and_copy |
 | 37 | Find and replace | E02 | Done | Case, whole word, pages, counts of skipped matches | find_and_replace_counts, replacing_reaches_across_lines |
 | 38 | Highlight | E04 | Done | Highlight, underline, squiggle, strike | review_marks |
@@ -68,7 +68,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 47 | PDF to text | C02 | Done | – | every_pdf_tool_runs |
 | 48 | PDF to HTML | C02 | Partial | Readable page, not a copy of the layout | every_pdf_tool_runs |
 | 49 | PDF to WebP | C02 | Done | – | every_pdf_tool_runs |
-| 50 | PDF to a target size | §8 | Done | Strict limit or an honest failure | compression_and_grey |
+| 50 | PDF to a target size | §8 | Done | Strict limit, or the smallest result tested with ways to go on | compression_and_grey, crates/pdf/tests/hard.rs, UI flow squeeze |
 | 51 | Image viewer | I01 | Done | Zoom, pan, facts, pixel grid, colour picker | UI flows images, studio |
 | 52 | Lossless compression | §8 | Done | Decoded pixels compared | lossless_keeps_every_pixel |
 | 53 | Smart compression | §8 | Done | – | already_small_file_is_returned_unchanged |
@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-58 entries: 37 done, 20 partial, 1 not built.
+59 entries: 38 done, 20 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -145,8 +145,9 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | E1.3 | PDF to PowerPoint with text, shapes and pictures apart | Partial | Untested | slides_keep_pictures_shapes_and_text_apart | Not opened in Microsoft PowerPoint |
 | E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, UI flow tables | Row lines can't be moved |
 | E1.5 | Web pages and Markdown with structure; saved pages with chosen files | Done | Untested | web_pages_and_markdown_keep_structure_and_escape_text, only_chosen_files_go_into_a_saved_page, UI flow webpage | Addresses are not fetched, on purpose |
-| E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, UI flow device | No real scanner was tried; Windows has no scanning |
-| E1.7 | Markdown to PDF with chosen pictures, saved settings and the command line | Partial | Untested | every_file_is_written_back_byte_for_byte, a_mixed_document_becomes_pages_with_its_picture_and_marked_source, formulas_code_and_sources_are_set_and_mistakes_are_placed, UI flow markdown | Diagrams, charts and maps are shown as their source |
+| E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, a_jam_or_a_pulled_cable_says_so_and_the_scanner_works_again, pages_before_a_jam_are_kept_and_no_early_end_is_silent, UI flows device, profiles, jam | No real scanner was tried; Windows has no scanning |
+| E1.7 | Scans put in order: upright, level, without dark edges and punch holes, with the scan kept | Done | Untested | a_page_scanned_askew_becomes_level, a_row_of_punch_holes_disappears, dark_edges_turn_to_paper_and_dark_content_stays, separate_photos_are_found_where_they_lie | Tried on generated pages only. Holes that look white are not found |
+| E1.8 | Markdown to PDF with chosen pictures, saved settings and the command line | Partial | Untested | every_file_is_written_back_byte_for_byte, a_mixed_document_becomes_pages_with_its_picture_and_marked_source, formulas_code_and_sources_are_set_and_mistakes_are_placed, UI flow markdown | Diagrams, charts and maps are shown as their source |
 | F1.1 | Every kind of field, suggested places, tab order, sums and checks; scripts never run | Partial | Untested | every_kind_of_field_shows_in_two_readers_before_and_after_flattening, sums_and_checks_work_as_data_and_scripts_never_run, places_to_fill_in_are_suggested_with_names, UI flow build | Existing radio groups can't be changed. Not opened in Acrobat |
 | F1.2 | Filling from Excel, CSV and others with columns, doubles and gaps named | Done | Untested | a_workbook_fills_one_form_per_row_and_problems_are_named, UI flow forms | – |
 | F1.3 | Allowed changes, trust, revocation lists and time stamps from files | Partial | Untested | certification_tells_allowed_changes_from_others, a_time_stamp_is_checked_on_its_own, UI flow trust | OCSP answers, system key stores |
@@ -158,7 +159,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | G1.4 | Split preview and near-blank pages that can be kept | Done | Untested | near_blank_pages_can_be_kept_out_of_a_split, UI flow assembling | – |
 | G1.5 | Print boxes, margins for binding, flipping, scaling | Done | Untested | page_boxes_are_set_and_forgotten | – |
 | G1.6 | Picture watermarks, numbers that continue across files | Done | Untested | picture_watermarks_are_stored_once, pages_comments_and_printing_through_the_whole_application | – |
-| G1.7 | Printing that keeps letters, with layouts and preview | Partial | Untested | printing_keeps_letters_and_lays_out_sheets, UI flow printing | Tried with a stand-in for the printing system, not a real printer. Windows prints pictures |
+| G1.7 | Printing that keeps letters, with layouts and preview | Partial | Untested | printing_keeps_letters_and_lays_out_sheets, a_printer_tells_its_paper_trays_margins_and_state, only_choices_of_the_printer_are_sent, UI flow printing | Tried with a stand-in for the printing system, not a real printer. Windows prints pictures |
 | G1.8 | Replies, decisions, filters and exchange of comments | Done | Untested | replies_and_decisions_follow_their_comment, comments_travel_to_another_copy_once, UI flow reviewing | – |
 | G1.9 | Comparing with alignment, tolerance and reports | Done | Untested | pages_without_words_are_matched_by_their_look, small_shifts_are_no_difference_but_numbers_and_dates_are, UI flow comparing | – |
 | G1.10 | Reading structure and its correction | Partial | Untested | a_reading_structure_is_made_and_corrected | Not judged with a screen reader |
@@ -191,7 +192,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | P12 | Metadata and accessibility | Partial | Correcting tags and alternatives, issue list export |
 | P13 | Preflight | Partial | Inks and overprint |
 | E01 | Inspect before editing | Done | – |
-| E02 | Change original text | Partial | Flow across pages |
+| E02 | Change original text | Partial | Flow over more than two pages |
 | E03 | Objects and new content | Partial | Groups that outlast closing the document |
 | E04 | Review | Done | – |
 | S01 | Forms | Partial | Changing existing radio groups, XFA |
@@ -237,6 +238,6 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | --- | --- |
 | PDF | Adaptive search, Decode arrays, additional image decoders and optional raster output. Test broader colour profiles, masks, forms and signed document derivatives. |
 | Pictures | Target-size, animation timing, lossless and HEIC regressions. Manual cutout correction and picture replacement are covered by rows 65–66. Packaged HEIC and AVIF verification remains open. |
-| Video and audio | Conversion with the included engine, target encoding, audio extraction, trim, speed, crop and rotation. Multi-clip editing, subtitle editing, moving backgrounds and device testing remain open. |
+| Video and audio | Playback and conversion, compression to a size, audio editing, cutting, splitting, joining, subtitles, watermarks, chroma key and repair: `crates/worker/tests/media.rs` and UI flow clips, checked with a second FFmpeg. Cutting out a person is not built, see [limitations](limitations.md). The encoders of macOS and Windows, real HDR footage and real cameras remain untested. |
 | Queue | Priority ordering, pause between files and retry. In-flight suspension, recovery, transfers, tray controls and battery-aware scheduling remain open. |
 | Validation | [Synthetic fixtures and limits](benchmarks.md). Large-file performance, accessibility and full packaged validation remain open. |

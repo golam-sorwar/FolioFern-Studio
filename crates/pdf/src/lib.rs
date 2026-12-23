@@ -5,6 +5,7 @@
 pub mod annot;
 pub mod archive;
 pub mod bidi;
+pub mod bitonal;
 pub mod block;
 pub mod changes;
 pub mod check;
@@ -35,8 +36,10 @@ pub mod render;
 pub mod rule;
 pub mod sign;
 pub mod split;
+pub mod trim;
 pub mod trust;
 pub mod walk;
+pub mod weigh;
 
 pub use doc::Doc;
 pub use render::Pdfium;

@@ -301,7 +301,7 @@ const ticked = (f: FormField) => !['', 'off', 'false'].includes(value(f).toLower
     class="page"
     :session="ed.id"
     :version="ed.tab.session.version"
-    :draft="state"
+    :draft="state ?? (ed.onward.value?.page === page ? ed.onward.value : null)"
     :page="page"
     :width="size.width"
     :height="size.height"

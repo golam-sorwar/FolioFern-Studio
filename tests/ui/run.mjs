@@ -56,8 +56,8 @@ const helpers = (app) => {
   };
 };
 
-async function until(test, what) {
-  for (let i = 0; i < 60; i++) {
+async function until(test, what, tries = 60) {
+  for (let i = 0; i < tries; i++) {
     if (await test()) return;
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -314,6 +314,57 @@ const flows = {
       said.replace(/\s+/g, ' '),
       /Fern cover grew on .* next season\. Volunteers from three villages .* ready\. Contact the survey/,
     );
+  },
+
+  /** A paragraph that outgrows its page says so, and goes on where somebody wants it to. */
+  async onward({ page, answer, shot, out }) {
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.locator('.inspector').getByRole('radio', { name: 'Type', exact: true }).click();
+    const wheel = async (sel) => {
+      for (let i = 0; i < 20 && !(await page.getByRole('button', { name: sel }).isVisible()); i++) {
+        await page.mouse.move(640, 500);
+        await page.mouse.wheel(0, 300);
+        await page.waitForTimeout(150);
+      }
+    };
+    await wheel(/^Edit paragraph: The same two people/);
+    await page.getByRole('button', { name: /^Edit paragraph: The same two people/ }).click();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.press('Control+End');
+    const more = Array.from(
+      { length: 50 },
+      (_, i) => ` Visit ${i + 1} found the gauge full and the path beside the old quarry dry.`,
+    );
+    await page.keyboard.insertText(more.join(''));
+    const bar = page.getByRole('toolbar', { name: 'Text formatting' });
+    await bar.getByText(/no room at the end of this page/).waitFor();
+    await shot('onward-asks');
+    await bar.getByRole('button', { name: 'Continue on page 3' }).click();
+    await bar.getByText(/^\d+ lines? on page 3$/).waitFor();
+    assert.match(await bar.getByLabel('Place on the next page').innerText(), /Above “Appendix 1”/);
+    await shot('onward-place');
+    // The next page shows the lines before anything is applied.
+    await page.mouse.move(640, 500);
+    await page.mouse.wheel(0, 420);
+    await page.waitForTimeout(900);
+    await shot('onward-preview');
+    await page.keyboard.press('Control+Enter');
+    await typing.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: /^Edit paragraph: .*Visit 50 found/ }).waitFor();
+    await answer(join(out, 'onward.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(join(out, 'onward.pdf')), 'the copy is saved');
+    const read = (n) =>
+      execFileSync('pdftotext', ['-f', n, '-l', n, join(out, 'onward.pdf'), '-'])
+        .toString()
+        .replace(/\s+/g, ' ');
+    const both = read('2').trim() + ' ' + read('3');
+    assert.ok(both.includes(more.join('').trim()), both);
+    assert.match(read('3'), /Visit 50 found .* dry\. Appendix 1/);
+    assert.match(read('4'), /^Appendix 2/);
   },
 
   /** Changes laid over the original, and still there after the application was killed. */
@@ -1107,6 +1158,67 @@ const flows = {
     assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
   },
 
+  /** What makes a PDF large, a limit out of reach with ways to go on, and rebuilt pages whose loss was shown first. */
+  async squeeze({ page, tool, choose, press, view, shot, saveAs, fx }) {
+    const before = digest(join(fx, 'scans.pdf'));
+    await tool('Compress PDF');
+    await choose('scans.pdf');
+    const sizes = view().getByRole('region', { name: 'What makes it large' });
+    await sizes.getByRole('heading', { name: 'Largest parts' }).waitFor({ timeout: 60000 });
+    assert.match(await sizes.innerText(), /Scanned text.*at 200 DPI/s);
+    await shot('squeeze');
+    // A common size keeps “under” once it was chosen.
+    await press('1 MB');
+    await view().getByLabel('Size limit, at most or under').selectOption('under');
+    await press('500 KB');
+    await view().getByText('499,999 bytes or fewer').waitFor();
+    await view().getByLabel('Size limit', { exact: true }).fill('20');
+    await view().getByLabel('Size limit, unit').selectOption('KB');
+    await press('Compress');
+    await view()
+      .getByText(/^The smallest acceptable result is/)
+      .waitFor({ timeout: 120000 });
+    await view().getByRole('heading', { name: 'What you can do' }).waitFor();
+    await shot('squeeze-missed');
+    const smallest = await view()
+      .getByRole('button', { name: /^Allow \d/ })
+      .innerText();
+    // The closest size that was tested can be taken as it is.
+    await view()
+      .getByRole('button', { name: /^Allow \d/ })
+      .click();
+    await view().getByText('Ready to save').waitFor({ timeout: 120000 });
+    assert.equal(await view().locator('form.stack').count(), 0, 'the settings stand beside a finished result');
+    await press('See what is still large');
+    const rest = view().getByRole('region', { name: 'What is still large' });
+    await rest.getByRole('heading', { name: 'Largest parts' }).waitFor({ timeout: 60000 });
+    assert.match(await rest.innerText(), /small print/);
+    await shot('squeeze-result');
+    const small = await saveAs('scans-small.pdf');
+    const unit = /([\d.,]+) (KB|MB)/.exec(smallest);
+    assert.ok(readFileSync(small).length <= (Number(unit[1]) + 1) * (unit[2] === 'KB' ? 1000 : 1000000), smallest);
+    execFileSync('qpdf', ['--check', small]);
+    assert.equal(digest(join(fx, 'scans.pdf')), before, 'the original changed');
+
+    // Rebuilding shows what is lost, asks, and can make the pages searchable again.
+    await page.getByRole('button', { name: 'Close Compress PDF' }).click();
+    await tool('Compress PDF');
+    await choose('survey.pdf');
+    await view().getByLabel('Compression').selectOption('reconstruct');
+    await view().getByRole('heading', { name: 'What rebuilding removes' }).waitFor();
+    await view()
+      .getByText(/pages? with text to search and copy/)
+      .waitFor({ timeout: 60000 });
+    await press('Compress');
+    await view().getByText('Approve the loss of interactive content to proceed').waitFor();
+    await view().getByRole('switch', { name: 'I agree to turn pages into images' }).click();
+    await view().getByRole('switch', { name: 'Recognise text in the new pages' }).click();
+    await shot('squeeze-rebuild');
+    await press('Compress');
+    const rebuilt = await saveAs('survey-rebuilt.pdf');
+    assert.match(execFileSync('pdftotext', [rebuilt, '-']).toString(), /valley survey covered twelve sites/i);
+  },
+
   /** A missing language keeps its place, files are tried before they are kept, and nothing else stands in. */
   async languages({ page, answer, shot, out, post, tool, choose, press, view }) {
     const model = '/usr/share/tesseract-ocr/5/tessdata/por.traineddata';
@@ -1382,6 +1494,39 @@ const flows = {
     const f = join(out, 'booklet.pdf');
     assert.match(execFileSync('pdffonts', [f]).toString(), /Helvetica/);
     assert.match(execFileSync('pdftotext', ['-f', '1', '-l', '1', f, '-']).toString(), /Valley Survey/);
+    // What a printer can do, a preset of one's own, and backs printed by hand, with programs in place of the real ones.
+    const sent = () => readFileSync(join(process.env.FF_PRINTING, 'sent.txt'), 'utf8');
+    await box.getByText('Ready · media low').waitFor();
+    await box.getByLabel('Preset', { exact: true }).selectOption('Two pages on a sheet');
+    await box.getByRole('combobox', { name: 'Paper', exact: true }).selectOption('a4');
+    await box.getByText('Side 1 of 3').waitFor({ timeout: 60000 });
+    await box.getByText('leaves up to').waitFor();
+    await box.getByRole('button', { name: 'Use it as the margin' }).click();
+    await box.getByText('leaves up to').waitFor({ state: 'detached' });
+    await box.getByLabel('Tray').selectOption({ label: 'Large tray' });
+    await box.getByRole('button', { name: 'Save these settings as a preset' }).click();
+    await box.getByLabel('Name of the preset').fill('Office two-up');
+    await box.getByRole('button', { name: 'Save', exact: true }).click();
+    await box.getByRole('button', { name: 'Delete the preset Office two-up' }).waitFor();
+    await box.getByLabel('Two-sided').selectOption('hand');
+    await box.getByText('Side 1 of 2').waitFor({ timeout: 60000 });
+    await page.waitForTimeout(500);
+    await shot('print-hand');
+    await box.getByRole('button', { name: 'Print the fronts' }).click();
+    await box.getByText('Leave it as it lies').waitFor();
+    assert.match(sent(), /-o\nsides=one-sided\n/);
+    assert.match(sent(), /-o\nPageSize=A4\n-o\nInputSlot=Tray2\n/);
+    const text = (n) => execFileSync('pdftotext', ['-f', n, '-l', n, join(process.env.FF_PRINTING, 'sent.pdf'), '-']).toString();
+    assert.match(text('1'), /Valley Survey/);
+    assert.match(text('2'), /Appendix 4/);
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(700);
+    await shot('print-hand-small');
+    await box.getByRole('button', { name: 'Print the backs' }).click();
+    await box.waitFor({ state: 'detached', timeout: 60000 });
+    // Three sides on two sheets: the empty back of the last one is drawn first.
+    assert.equal(text('1').trim(), '');
+    assert.doesNotMatch(text('2'), /Valley Survey|Appendix 4/);
   },
 
   /** Splitting shows its files first, a picture goes on every page of several PDFs, and the structure of a document. */
@@ -1603,7 +1748,276 @@ const flows = {
     assert.match(execFileSync('pdfinfo', [f]).toString(), new RegExp(`Pages:\\s+${n - 1}\\b`));
   },
 
+  /** Profiles of scanning: a preview with marked parts, cleaning that can be taken back, an ID card, receipts, a book. */
+  async profiles({ page, shot, tool, press, saveAs, view }) {
+    if (!simulated) return console.log('     profiles: not run, because SANE is not installed');
+    await tool('Scan from a device');
+    const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem'),
+      look = page.getByRole('dialog'),
+      many = (n) => until(async () => (await pages.count()) === n, `${n} pages`);
+    await view().getByLabel('Resolution').selectOption('100');
+    await view().getByLabel('Paper size').selectOption('a5');
+
+    // Two parts of the glass, marked on a quick preview and moved with the keyboard.
+    await press('Quick preview…');
+    await look.getByRole('button', { name: 'Add a part' }).click();
+    await look.getByRole('button', { name: 'Add a part' }).click();
+    await look.getByRole('button', { name: 'Bottom right corner of part 2' }).focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.waitForTimeout(400);
+    await shot('scan-parts');
+    await look.getByRole('button', { name: 'Scan 2 parts' }).click();
+    await many(2);
+
+    // Cleaning works on copies. The scan returns, and so does a page that was removed.
+    await view().getByText('Clean up', { exact: true }).click();
+    await view().getByRole('combobox', { name: 'Paper', exact: true }).selectOption('grey');
+    await press('Clean up 2 pages');
+    await until(async () => (await view().getByText('Changed').count()) === 2, 'both pages are cleaned');
+    await press('Look at page 1');
+    await look.getByRole('button', { name: 'Right' }).click();
+    await look.getByRole('button', { name: 'Show the scan before' }).click();
+    await page.waitForTimeout(400);
+    await shot('scan-look');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(400);
+    const end = await look.getByRole('button', { name: 'Done' }).boundingBox();
+    assert.ok(end.y + end.height <= 640 && end.x + end.width <= 1024, 'the dialog fits');
+    await shot('scan-look-small');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await look.getByRole('button', { name: 'Use the original scan' }).click();
+    await look.getByRole('button', { name: 'Show the scan before' }).waitFor({ state: 'detached' });
+    await look.getByRole('button', { name: 'Bring back the whole scan' }).click();
+    await look.getByRole('button', { name: 'Done' }).click();
+    await many(1);
+    await press('Remove page 1');
+    await press('Bring back 1 removed page');
+    await many(1);
+    await press('Scan page 1 again');
+    await view().getByRole('button', { name: 'Scan page 1 again', exact: true }).last().click();
+    await view().getByRole('button', { name: 'Scan more' }).waitFor({ timeout: 20000 });
+    await press('Look at page 1');
+    await look.getByRole('button', { name: 'Bring back the earlier scan' }).click();
+    await look.getByRole('button', { name: 'Done' }).click();
+    await press('Remove page 1');
+
+    // Both sides of a card on one page.
+    await view().getByLabel('What you scan').selectOption({ label: 'ID card, both sides' });
+    await press('Scan the front');
+    await many(1);
+    await view().getByText('The edges of the card were not found').waitFor();
+    await press('Scan the other side');
+    await many(2);
+    await view().getByRole('combobox', { name: 'Page', exact: true }).selectOption('letter');
+    await press('Create PDF');
+    const card = execFileSync('pdfinfo', [await saveAs('card.pdf')]).toString();
+    assert.match(card, /Pages:\s+1\b/);
+    assert.match(card, /612 x 792/);
+    await press('Change settings');
+
+    // Receipts become files of their own, under names that can be changed first.
+    await view().getByLabel('What you scan').selectOption({ label: 'Receipts, a file for each' });
+    await view().getByLabel('Name of receipt 1').fill('Bakery 4.20');
+    assert.match(await view().getByLabel('Name of receipt 2').inputValue(), /^Receipt \d{4}-\d\d-\d\d 002$/);
+    await shot('scan-receipts');
+    // A name stays with its receipt when the order changes.
+    await press('Move page 1 forward');
+    assert.equal(await view().getByLabel('Name of receipt 2').inputValue(), 'Bakery 4.20');
+    await press('Create 2 PDFs');
+    await view().getByText('Bakery 4.20.pdf').waitFor({ timeout: 60000 });
+    await view()
+      .getByText(/^Receipt .* 002\.pdf$/)
+      .waitFor();
+    await press('Change settings');
+
+    // A book: scan after scan, two pages each, until somebody stops it.
+    await view().getByLabel('What you scan').selectOption({ label: 'Book, page after page' });
+    await view().getByLabel('Time to turn the page').fill('2');
+    await press('Start timed scan');
+    await view()
+      .getByText(/Next scan in/)
+      .waitFor({ timeout: 20000 });
+    await press('Scan now');
+    await until(async () => (await pages.count()) >= 6, 'two spreads');
+    await view()
+      .getByText(/Next scan in/)
+      .waitFor({ timeout: 20000 });
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(300);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('scan-book-small');
+    await press('Stop scanning');
+    await view().getByRole('button', { name: 'Start timed scan' }).waitFor();
+    assert.equal((await pages.count()) % 2, 0, 'every spread became two pages');
+  },
+
+  /** A pile whose fronts and backs jam: nothing is lost, and the pages end in order. */
+  async jam({ page, shot, tool, press, view }) {
+    if (!simulated) return console.log('     jam: not run, because SANE is not installed');
+    await tool('Scan from a device');
+    const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem');
+    await view().getByLabel('Resolution').selectOption('600');
+    await view().getByLabel('Paper size').selectOption('a5');
+    await view().getByLabel('Paper source').selectOption({ label: 'Feeder' });
+    // Stopping ends a pile early in the same way as a jam does.
+    await press('Scan');
+    await until(async () => (await pages.count()) >= 1, 'a first page', 300);
+    await press('Stop scanning');
+    await view().getByText('The scan was stopped').waitFor();
+    const some = await pages.count();
+    assert.ok(some < 10);
+    await view().getByLabel('Resolution').selectOption('75');
+    await press('Scan more');
+    await until(async () => (await pages.count()) === some + 10, 'the remaining sheets', 300);
+    await view()
+      .getByText(new RegExp(`Take the ${some + 10} sheets out`))
+      .waitFor();
+    await press('Scan the backs');
+    await view()
+      .getByText(new RegExp(`10 of ${some + 10} backs arrived`))
+      .waitFor({ timeout: 30000 });
+    assert.match(await view().locator('.backs').textContent(), new RegExp(`pages ${2 * (some + 10)}, ${2 * (some + 9)}, `));
+    await view().getByLabel('Sheets without a back').fill('1');
+    await shot('scan-backs');
+    await press('Sort the backs in now');
+    await view().getByText('This side is missing').first().waitFor();
+    // Said beforehand, one missing back is no surprise; more than one is.
+    assert.equal(await view().getByText('Check the order of the pages').count(), some > 1 ? 1 : 0);
+    assert.equal(await pages.count(), 2 * (some + 10));
+    assert.match(await pages.nth(1).textContent(), /This side is missing/);
+    assert.doesNotMatch(await pages.nth(3).textContent(), /This side is missing/);
+    await view()
+      .getByText(new RegExp(`${some} missing sides? will be left out`))
+      .waitFor();
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.waitForTimeout(500);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await shot('scan-missing-small');
+  },
+
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
+  async clips({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
+    const system = (name, args) => execFileSync(`/usr/bin/${name}`, ['-v', 'error', ...args], { encoding: 'utf8' });
+    if (!existsSync('/usr/bin/ffmpeg')) return;
+    const file = (n) => join(home, n);
+    const picture = (s, more = '') => ['-f', 'lavfi', '-i', `testsrc2=s=640x360:r=25:d=${s}${more}`];
+    const tone = (s, hz) => ['-f', 'lavfi', '-i', `sine=${hz}:d=${s}`];
+    writeFileSync(file('words.srt'), '1\n00:00:01,000 --> 00:00:06,000\nA line to read\n');
+    system('ffmpeg', [...picture(12), ...tone(12, 300), ...tone(12, 700), '-map', '0', '-map', '1', '-map', '2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata:s:a:1', 'language=deu', file('trip.mkv')]);
+    system('ffmpeg', [...picture(4, ',hue=h=90'), ...tone(4, 500), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file('more.mp4')]);
+    system('ffmpeg', [...tone(3, 900), file('song.wav')]);
+    const facts = (f) => JSON.parse(system('ffprobe', ['-of', 'json', '-show_streams', '-show_format', '-show_chapters', f]));
+    const kinds = (f, kind) => facts(f).streams.filter((s) => s.codec_type === kind);
+    const length = (f) => Number(facts(f).format.duration);
+    const pick = async (name, file) => {
+      await answer(file);
+      await view().locator('.field', { hasText: name }).getByRole('button').click();
+    };
+
+    await tool('Convert and compress video');
+    await choose(file('trip.mkv'));
+    const plan = view().getByRole('region', { name: 'What happens to each track' });
+    await plan.getByText('Sound · German, AAC, mono').waitFor();
+    await plan.getByText('converted to AAC').or(plan.getByText('encoded again as AAC')).first().waitFor();
+    await view().locator('.film img[src^="data:"]').nth(11).waitFor({ state: 'attached' });
+    await view().locator('canvas.loud').waitFor();
+    // Two parts are taken out by typing exact times.
+    for (const [a, b] of [
+      ['0:02', '0:04.5'],
+      ['8', '9.5'],
+    ]) {
+      await view().getByRole('textbox', { name: 'End time' }).fill(b);
+      await view().getByRole('textbox', { name: 'End time' }).press('Enter');
+      await view().getByRole('textbox', { name: 'Start time' }).fill(a);
+      await view().getByRole('textbox', { name: 'Start time' }).press('Enter');
+      await press('Remove this range');
+    }
+    await view().getByRole('button', { name: 'Keep 0:08.00 to 0:09.50' }).waitFor();
+    await view().getByText('0:08.02', { exact: true }).waitFor();
+    await view().getByRole('combobox', { name: 'Save as' }).selectOption('webm');
+    await press('Try 5 seconds');
+    await view().getByText(/About \d/).waitFor({ timeout: 60000 });
+    await page.waitForTimeout(400);
+    await shot('clips-convert');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await shot('clips-small');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await press('Process video');
+    const cut = await saveAs('trip.webm');
+    assert.ok(Math.abs(length(cut) - 8) < 0.1, `${length(cut)} s`);
+    assert.equal(kinds(cut, 'audio').length, 2);
+
+    // The page can't play every format, and gets a light copy of such a file.
+    system('ffmpeg', ['-i', file('trip.mkv'), '-c:v', 'mpeg4', '-c:a', 'libmp3lame', file('old.avi')]);
+    await tool('Repair video or audio');
+    await choose(file('old.avi'));
+    await press('Prepare a preview');
+    await view().getByText('A light copy is shown').waitFor({ timeout: 60000 });
+    await view().locator('video').waitFor();
+    await shot('clips-light');
+    await press('Repair');
+    await saveAs('old.mp4');
+
+    await tool('Split video');
+    await choose(file('trip.mkv'));
+    await view().getByRole('combobox', { name: 'Divide' }).selectOption('count');
+    await view().getByRole('textbox', { name: 'Number of parts' }).fill('3');
+    await view().getByRole('combobox', { name: 'Quality' }).selectOption('small');
+    await shot('clips-split');
+    await press('Split');
+    await view().getByText('Ready to save').waitFor({ timeout: 60000 });
+    await answer(out);
+    await view().getByRole('button', { name: /^Save (all|\d+)/ }).click();
+    await view().getByText('3 files saved').waitFor();
+    const parts = readdirSync(out).filter((n) => /^trip-0\d\.mp4$/.test(n));
+    assert.equal(parts.length, 3, parts.join());
+    assert.ok(parts.every((p) => Math.abs(length(join(out, p)) - 4) < 0.1));
+
+    await tool('Join videos');
+    await choose(file('trip.mkv'), file('more.mp4'));
+    await press('Join');
+    const joined = await saveAs('joined.mp4');
+    assert.ok(Math.abs(length(joined) - 16) < 0.1);
+    assert.equal(facts(joined).chapters.length, 2);
+
+    await tool('Add sound to a video');
+    await choose(file('trip.mkv'));
+    await pick('Sound', file('song.wav'));
+    await shot('clips-sound');
+    await press('Add sound');
+    await saveAs('sound.mp4');
+
+    await tool('Subtitles');
+    await choose(file('more.mp4'));
+    await pick('Subtitle file', file('words.srt'));
+    await press('Try 5 seconds');
+    await view().getByText(/About \d/).waitFor({ timeout: 60000 });
+    await shot('clips-subtitles');
+    await press('Apply');
+    assert.equal(kinds(await saveAs('words.mp4'), 'subtitle').length, 0);
+
+    await tool('Watermark video');
+    await choose(file('more.mp4'));
+    await view().getByRole('textbox', { name: 'Text', exact: true }).fill('Draft');
+    await shot('clips-watermark');
+    await press('Add watermark');
+    await saveAs('marked.mp4');
+
+    await tool('Pictures from a video');
+    await choose(file('trip.mkv'));
+    await view().getByRole('radio', { name: 'Contact sheet' }).click();
+    await press('Take pictures');
+    await saveAs('sheet.jpg');
+    await shot('clips-sheet');
+
+    await tool('Convert and extract audio');
+    await choose(file('song.wav'));
+    await view().getByRole('combobox', { name: 'Save as' }).selectOption('aiff');
+    await shot('clips-audio');
+    await press('Process audio');
+    assert.equal(kinds(await saveAs('song.aiff'), 'audio')[0].codec_name, 'pcm_s16be');
+  },
   async access({ page, shot, tool, view }) {
     await page.setViewportSize({ width: 1024, height: 640 });
     for (const name of ['Home', 'All tools', 'Batch', 'Settings']) {
@@ -1668,6 +2082,33 @@ if (simulated) {
     'number_of_devices 1\nmode Color\ndepth 8\nresolution 75\ntest-picture "Solid white"\nsource "Flatbed"\n',
   );
   process.env.SANE_CONFIG_DIR = d;
+  process.on('exit', () => rmSync(d, { recursive: true, force: true }));
+}
+
+// Programs in place of the printing system. They answer as it does and keep what they were given.
+{
+  const d = mkdtempSync(join(tmpdir(), 'ff-print-')),
+    say = (name, body) => writeFileSync(join(d, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  say(
+    'lpstat',
+    `case "$1" in -d) echo 'system default destination: Test_Printer';; -e) echo Test_Printer;;
+-l) printf 'printer Test_Printer is idle.  enabled since today\\n\\tAlerts: media-low-warning\\n';;
+-a) echo 'Test_Printer accepting requests since today';; esac`,
+  );
+  say(
+    'lpoptions',
+    `echo 'PageSize/Media Size: *A4 A4.Borderless Letter'
+echo 'InputSlot/Media Source: *Auto Tray2'
+echo 'Duplex/2-Sided Printing: *None DuplexNoTumble DuplexTumble'
+echo 'ColorModel/Output Mode: Gray *RGB'`,
+  );
+  say('lp', `printf '%s\\n' "$@" > '${d}/sent.txt'\nfor f in "$@"; do :; done\ncp "$f" '${d}/sent.pdf'`);
+  mkdirSync(join(d, 'ppd'));
+  writeFileSync(
+    join(d, 'ppd/Test_Printer.ppd'),
+    '*ImageableArea A4/A4: "12 14 580 830"\n*InputSlot Tray2/Large tray: ""\n*PaperDimension A4/A4: "595 842"\n',
+  );
+  process.env.FF_PRINTING = d;
   process.on('exit', () => rmSync(d, { recursive: true, force: true }));
 }
 

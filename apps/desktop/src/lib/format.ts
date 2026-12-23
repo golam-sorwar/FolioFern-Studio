@@ -39,7 +39,7 @@ export function byteLimit(value: number, unit: ByteUnit, strict = false): number
 }
 export const stem = (n: string) => n.replace(/(.)\.[^.]{1,8}$/, '$1');
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** What went wrong and what to do next, for every error the application can report. */
 export function explain(e: FfError): { title: string; next: string } {
@@ -203,9 +203,36 @@ const notes: Record<string, string> = {
   'av1-instead':
     'This computer couldn’t write H.264, so the video was saved as AV1. Newer players and browsers show it; for older ones, choose AVI',
   'card-not-used': 'The graphics card couldn’t write this video, so the processor did',
+  'tracks-left-out': 'Some tracks were left out because this format can’t hold them',
+  'cut-at-key-frames': 'Each part begins at the nearest place that allows copying. Choose another quality for exact times',
   'first-audio-track': 'Only the first sound track was used',
   'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
+const phases: Record<string, string> = {
+  reading: 'Reading',
+  verifying: 'Checking the result',
+  merging: 'Merging',
+  splitting: 'Splitting',
+  rendering: 'Drawing pages',
+  recognising: 'Recognising text',
+  measuring: 'Measuring pages',
+  'reading-text': 'Reading text',
+  encode: 'Finding the best quality',
+  probing: 'Reading',
+  firstPass: 'Looking through the video',
+  encoding: 'Converting',
+  listening: 'Listening',
+  captions: 'Drawing subtitles',
+  pictures: 'Taking pictures',
+  repairing: 'Saving what can be read',
+  preview: 'Preparing a preview',
+};
+/** What a job is doing now. Video and sound count in thousandths, which read better as per cent. */
+export function doing(phase: string, done: number, total?: number | null, otherwise = 'Working'): string {
+  const p = phases[phase] ?? otherwise;
+  if (!total || total < 2) return p;
+  return total === 1000 ? `${p}, ${Math.min(100, Math.round(done / 10))}%` : `${p}, ${Math.min(done + 1, total)} of ${total}`;
+}
 /** Notes that name what they are about. */
 const detailed: Record<string, string> = {
   'field-overflow': 'Some text doesn’t fit its field',
@@ -224,6 +251,8 @@ const detailed: Record<string, string> = {
   'md-formulas-as-source': 'Formulas shown as their source',
 };
 export function note(w: Warning): string {
+  if (w.code === 'media-repaired') return `Saved without converting: ${w.detail}`;
+  if (w.code === 'media-rebuilt') return `Damaged places were skipped and the rest was converted: ${w.detail}`;
   if (w.code === 'look-flattened') return `Shown as a picture that can’t be edited: ${w.detail}`;
   if (w.code === 'drawings-flattened') return `Drawings became pictures: ${w.detail}`;
   if (w.code === 'decoration-left-out') return `Some lines or decoration were left out on page ${w.detail}`;
@@ -243,6 +272,8 @@ export function note(w: Warning): string {
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
   if (w.code === 'replace-overlaps') return `${plural(Number(w.detail), 'match', 'matches')} now run into something beside them`;
   if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
+  if (w.code === 'holes-filled') return `${plural(Number(w.detail), 'punch hole')} painted over`;
+  if (w.code === 'direction-unknown') return 'It has too few clear letters to tell which way is up';
   if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';
   if (w.code === 'pictures-skipped') return `Pictures not extracted: ${w.detail}`;
   if (w.code === 'comments-skipped') return `Comments not taken over: ${w.detail}`;

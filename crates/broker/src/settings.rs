@@ -1,7 +1,8 @@
 //! Settings, recipes and folder rules as small private JSON files.
+use crate::{command::Sides, print::PrintOptions};
 use ff_core::{
     recipe::{Conflict, Recipe},
-    Anchor, FfError, OcrProfile, ResizeMode, Resource, Result,
+    Anchor, FfError, OcrProfile, PrintSetup, ResizeMode, Resource, Result,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -54,6 +55,30 @@ impl SavedSize {
     }
 }
 
+/// A way of printing kept under a name. Pages, copies and the printer are chosen each time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SavedPrint {
+    pub name: String,
+    pub setup: PrintSetup,
+    #[serde(default)]
+    pub sides: Sides,
+    #[serde(default)]
+    pub options: PrintOptions,
+}
+impl SavedPrint {
+    fn fits(&self) -> bool {
+        let short = |t: &str| t.len() <= 80 && !t.chars().any(char::is_control);
+        !self.name.trim().is_empty()
+            && short(&self.name)
+            && self.setup.pages.len() <= 200
+            && [&self.options.paper, &self.options.tray]
+                .into_iter()
+                .flatten()
+                .all(|t| short(t))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
@@ -78,9 +103,13 @@ pub struct Settings {
     pub ocr_languages: Vec<String>,
     /// Picture sizes kept under a name.
     pub sizes: Vec<SavedSize>,
+    /// Ways of printing kept under a name.
+    pub prints: Vec<SavedPrint>,
     pub ocr_favourites: Vec<String>,
     pub ocr_recent: Vec<String>,
     pub ocr_profile: OcrProfile,
+    pub clip_email: ClipLimit,
+    pub clip_messaging: ClipLimit,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -108,12 +137,37 @@ impl Default for Settings {
             sidebar_collapsed: false,
             ocr_languages: vec!["eng".into()],
             sizes: vec![],
+            prints: vec![],
             ocr_favourites: vec![],
             ocr_recent: vec![],
             ocr_profile: OcrProfile::Any,
+            clip_email: ClipLimit {
+                bytes: Some(20_000_000),
+                height: 480,
+            },
+            clip_messaging: ClipLimit {
+                bytes: Some(16_000_000),
+                height: 720,
+            },
         }
     }
 }
+/// What a video for one purpose may measure, as last chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClipLimit {
+    /// No limit when missing.
+    #[ts(type = "number | null")]
+    pub bytes: Option<u64>,
+    pub height: u32,
+}
+impl ClipLimit {
+    fn fits(&self) -> bool {
+        (2..=16_384).contains(&self.height) && self.bytes.is_none_or(|b| (1000..=1 << 50).contains(&b))
+    }
+}
+
 impl Settings {
     pub fn check(&self) -> Result<()> {
         let ok = self.author.len() <= 80
@@ -122,6 +176,10 @@ impl Settings {
             && self.shortcuts.len() <= 100
             && self.sizes.len() <= 100
             && self.sizes.iter().all(SavedSize::fits)
+            && self.clip_email.fits()
+            && self.clip_messaging.fits()
+            && self.prints.len() <= 100
+            && self.prints.iter().all(SavedPrint::fits)
             && self.language.len() <= 12
             && [&self.ocr_languages, &self.ocr_favourites, &self.ocr_recent]
                 .iter()
@@ -216,4 +274,33 @@ pub fn recipes(config: &Path) -> (Vec<SavedRecipe>, Vec<String>) {
     }
     good.sort_by(|a, b| crate::natural(&a.name, &b.name));
     (good, bad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn settings_of_earlier_versions_still_load() {
+        let old = r#"{"theme":"dark","author":"R","sizes":[{"name":"Shop","width":600,"height":400}]}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert!(s.check().is_ok() && s.prints.is_empty());
+        assert_eq!((s.theme, s.sizes.len(), s.keep_recents), (Theme::Dark, 1, true));
+    }
+    #[test]
+    fn a_way_of_printing_is_kept_whole() {
+        let p = r#"{"name":"Office","setup":{"paper":[595.28,841.89],"columns":2,"grey":true},"sides":"long-edge","options":{"tray":"Tray2","quality":"draft"}}"#;
+        let mut s = Settings {
+            prints: vec![serde_json::from_str(p).unwrap()],
+            ..Default::default()
+        };
+        assert!(s.check().is_ok());
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(
+            (back.prints[0].sides, back.prints[0].setup.columns),
+            (Sides::LongEdge, 2)
+        );
+        s.prints[0].name = "\n".into();
+        assert!(s.check().is_err());
+    }
 }

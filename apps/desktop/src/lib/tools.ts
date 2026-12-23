@@ -1,4 +1,4 @@
-import { mediaTool } from './media';
+import { mediaTools, readParts, readTimes } from './media';
 /** Every tool in the catalogue. Form tools describe their settings and the operations they build. */
 import type { Anchor } from '@/bindings/Anchor';
 import type { CommentFormat } from '@/bindings/CommentFormat';
@@ -52,7 +52,7 @@ export type Field = Base &
     | { type: 'colour'; value: string }
     | { type: 'anchor'; value: Anchor }
     | { type: 'choice' | 'select'; value: string; options: [string, string, string?][] }
-    | { type: 'limit'; value: null }
+    | { type: 'limit'; value: number | null; common?: boolean }
     | { type: 'languages'; value: string[]; optional?: boolean }
     | { type: 'page-languages'; value: string[] }
     | { type: 'translation'; value: string[] }
@@ -84,7 +84,7 @@ export type Tool = Common &
         blank?: boolean;
         fields: Field[];
         button: string;
-        extra?: { label: string; hint: string; kinds: Kind[] };
+        extra?: { label: string; hint: string; kinds: Kind[]; when?: (v: Values) => boolean };
         /** Files that go with every input, such as the pictures of a saved web page. */
         beside?: { label: string; hint: string; kinds: Kind[] };
         caution?: string;
@@ -336,8 +336,7 @@ const office = (id: string, name: string, icon: IconName, aliases: string, summa
   });
 
 export const tools: Tool[] = [
-  mediaTool(true),
-  mediaTool(false),
+  ...mediaTools,
   {
     id: 'edit-pdf',
     view: 'document',
@@ -1183,13 +1182,14 @@ export const tools: Tool[] = [
           ['target', 'Custom target size'],
           ['reconstruct', 'Rebuild as page images'],
         ],
-        hint: 'Text and drawings always stay sharp',
+        hint: 'Text and drawings stay sharp, except in rebuilt pages',
       },
       {
         key: 'limit',
         label: 'Size limit',
         type: 'limit',
         value: null,
+        common: true,
         hint: 'Choose the clearest tested result within this size. Optional except in custom target mode.',
       },
       {
@@ -1199,6 +1199,21 @@ export const tools: Tool[] = [
         value: false,
         when: (v) => v.preset === 'reconstruct',
         hint: 'Searchable text, links, forms and bookmarks will be lost. Small print may blur. Keep the original.',
+      },
+      {
+        key: 'recognise',
+        label: 'Recognise text in the new pages',
+        type: 'toggle',
+        value: false,
+        when: (v) => v.preset === 'reconstruct',
+        hint: 'Makes them searchable again. Recognised words can have mistakes.',
+      },
+      {
+        key: 'languages',
+        label: 'Languages in the document',
+        type: 'languages',
+        value: ['eng'],
+        when: (v) => v.preset === 'reconstruct' && v.recognise === true,
       },
       {
         key: 'dpi',
@@ -1239,6 +1254,9 @@ export const tools: Tool[] = [
                 quality: some(v, 'quality') ?? (v.preset === 'extreme' ? 32 : undefined),
               }),
         },
+        ...(v.preset === 'reconstruct' && b(v, 'recognise')
+          ? [{ op: 'ocr', languages: v.languages as string[], mode: 'missing' } as const]
+          : []),
       ],
       pattern: '{stem}-compressed.pdf',
     }),
@@ -2252,6 +2270,8 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
       else if (f.type === 'number' && !f.decimal && !Number.isInteger(Number(x))) out[f.key] = 'Use a whole number';
     } else if ((f.type === 'text' || f.type === 'password') && !f.optional && !String(x ?? '').trim())
       out[f.key] = 'This can’t be empty';
+    else if ((f.key === 'cuts' && !readParts(String(x))) || (f.key === 'times' && !readTimes(String(x))))
+      out[f.key] = f.key === 'cuts' ? 'Write parts as 0:05-0:09, 1:20-1:31' : 'Write times as 0:12 1:30.5';
     else if (f.type === 'pages' && !String(x ?? '').trim()) out[f.key] = 'Enter pages, or all';
     else if (f.type === 'page-languages') {
       const c = (x as string[]).map(readChoice);

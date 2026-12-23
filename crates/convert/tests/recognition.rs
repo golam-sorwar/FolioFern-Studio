@@ -347,6 +347,18 @@ fn sideways_scans_are_read_and_their_words_stay_where_they_are_seen() {
 }
 
 #[test]
+fn the_direction_of_a_page_is_only_told_when_its_letters_say_so() {
+    if !has("osd") {
+        return;
+    }
+    let page = picture(&format!("{WORDS}\n\n").repeat(6));
+    assert_eq!(ocr::direction(&page), Some(0));
+    assert_eq!(ocr::direction(&page.rotate90()), Some(270));
+    assert_eq!(ocr::direction(&page.rotate180()), Some(180));
+    assert_eq!(ocr::direction(&image::DynamicImage::new_luma8(1200, 1600)), None);
+}
+
+#[test]
 fn two_languages_on_one_page_are_both_found() {
     if !has("ben") {
         return;

@@ -7,6 +7,7 @@ const names: Partial<Record<Operation['op'], string>> = {
   'picture-overlay': 'Add a picture over or behind',
   'straighten-page': 'Straighten the photographed page',
   'clean-page': 'Clean up the scan',
+  'tidy-page': 'Put a scanned page in order',
   'shape-overlay': 'Draw a shape',
   'form-data': 'Save form data',
   'sign-pdf': 'Sign with a certificate',

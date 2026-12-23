@@ -45,7 +45,7 @@ The engine is part of the application. It reads most files of phones, cameras, o
 | AVI | MPEG-4 | MP3 |
 | MPEG | MPEG-2 | MP2 |
 | GIF | GIF | – |
-| MP3, AAC, M4A, OGG, Opus, FLAC, WAV | – | The one the format is named after; AAC in M4A, Vorbis in OGG |
+| MP3, AAC, M4A, OGG, Opus, FLAC, WAV, AIFF | – | The one the format is named after; AAC in M4A, Vorbis in OGG |
 
 - **H.264** is written by the encoder of the system on macOS and Windows. Linux has no such encoder, so OpenH264 is included there. On Windows it also steps in when the system has none.
 - **HEVC** is written only by macOS, or on Windows by a graphics card that can. Linux does not offer it.
@@ -53,7 +53,11 @@ The engine is part of the application. It reads most files of phones, cameras, o
 - A codec you choose is never replaced by another. When the choice is left open and H.264 cannot be written, an MP4, M4V or MKV is saved as AV1 and the result says so.
 - The encoders of Windows, and of Intel Macs, know only bitrates, so a chosen quality is turned into a bitrate for them.
 - A size limit is met by measuring the finished file. VP8 and VP9 look at the video twice, the others once.
-- HDR video can only be copied.
+- **HDR** is kept as 10-bit AV1 in MP4, MKV and WebM, or converted to ordinary colours when you choose that.
+- **Uneven frame times** stay as they are unless you set a frame rate.
+- WAV, AIFF and FLAC keep 24 bits when the original has them.
+- Transparent video is written as VP9 in WebM or ProRes 4444 in MOV.
+- Subtitles are read from SRT, WebVTT, ASS and SSA files and saved as SRT or WebVTT. Drawn ones use the fonts of the application, not the styles of the file.
 
 Text recognition works in every language Tesseract has files for. How well each one was read is in [recognition](recognition.md).
 
@@ -64,4 +68,4 @@ The desktop interface offers these output choices with the engine that is includ
 | Tool | Output formats | Uses |
 | --- | --- | --- |
 | Convert and compress video | MP4, MOV, MKV, AVI, WebM, M4V, MPEG, TS, FLV, GIF | Trim, change resolution, convert or target a file size |
-| Convert and extract audio | MP3, WAV, FLAC, AAC, M4A, OGG, Opus | Convert an audio file or extract sound from a video |
+| Convert and extract audio | MP3, WAV, FLAC, AIFF, AAC, M4A, OGG, Opus | Convert an audio file or extract sound from a video |

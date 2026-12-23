@@ -1,5 +1,21 @@
 # Changelog
 
+## Next version
+
+- Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
+- Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
+- Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first
+- Scans can be cleaned: turned upright, levelled, without dark edges and punch holes, with the first scan kept to compare. Profiles for ID cards in real size, receipts, photos and books, and guided backs for a scanner that reads one side
+- A scan that breaks off after some pages says so. Before, it counted as complete
+- Printing shows the printer's paper, trays, margins and state on Linux and macOS, keeps your own presets, fills a sheet without a white edge and guides printing the backs by hand
+- Compress PDF shows what makes a file large, counts shared parts once, and says why a part keeps its size and which setting would change that
+- Common size limits are one click away: 500 KB and 1, 2, 8, 10 and 25 MB, each as “at most” or “under”
+- When a limit is out of reach, you see the smallest result tested and ways to go on
+- Rebuilding pages as images first lists what this document would lose. The text can be recognised again in the new pages
+- Black-and-white scans are packed as fax pictures. Pictures in print colours, 16 bits, Lab and indexed inks, and soft masks, get smaller too
+- While you type, you are told when a paragraph runs over other content or has no room at the end of its page. The last lines can go on the next page, above a paragraph you choose or as the beginning of it, and both pages show the result before you apply it
+- Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
+
 ## 0.3.0 · QuireHut
 
 - Renamed FolioFern Studio to QuireHut across the desktop interface and installer artwork. The settings identifier and `foliofern` command stay the same.

@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 import type { Conflict } from '@/bindings/Conflict';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import { call } from '@/lib/bridge';
-import { bytes, change, explain, note, plural, stem } from '@/lib/format';
+import { bytes, change, doing, explain, note, plural, stem } from '@/lib/format';
 import { ended, finished, jobs, notify, openFiles, report } from '@/lib/store';
 import { useSome } from '@/lib/some';
 import AppIcon from './AppIcon.vue';
@@ -30,22 +30,10 @@ const totals = computed(() => ({
 }));
 const comparable = computed(() => outputs.value.length > 0 && outputs.value.length <= items.value.length);
 const warnings = computed(() => [...new Set(outputs.value.flatMap((o) => o.facts.warnings.map(note)))]);
-const phases: Record<string, string> = {
-  reading: 'Reading',
-  verifying: 'Checking the result',
-  merging: 'Merging',
-  splitting: 'Splitting',
-  rendering: 'Drawing pages',
-  recognising: 'Recognising text',
-  measuring: 'Measuring pages',
-  'reading-text': 'Reading text',
-  encode: 'Finding the best quality',
-};
 const status = computed(() => {
   const i = items.value.find((x) => x.state === 'running' || x.state === 'committing' || x.state === 'verifying');
   if (!i) return s.value?.state === 'paused' ? 'Paused' : 'Waiting';
-  const p = i.state === 'committing' ? 'Saving' : (phases[i.phase] ?? 'Working');
-  return i.total && i.total > 1 ? `${p}, ${Math.min(i.done + 1, i.total)} of ${i.total}` : p;
+  return i.state === 'committing' ? 'Saving' : doing(i.phase, i.done, i.total);
 });
 const part = computed(() => {
   if (!items.value.length) return 0;

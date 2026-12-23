@@ -35,7 +35,7 @@ fn descend(
     if i >= ops.len() {
         return Err(stale());
     }
-    for k in ["Font", "XObject", "ExtGState"] {
+    for k in ["Font", "XObject", "ExtGState", "ColorSpace"] {
         if let Some(d) = doc.sub(res, k).cloned() {
             res.set(k, d);
         }
@@ -161,6 +161,10 @@ fn bare(o: &Operation) -> Operation {
 
 /// Carries out all changes to a page at once. Operands that are references become named resources.
 pub fn apply(doc: &mut Doc, page: ObjectId, patches: Vec<Patch>) -> Result<()> {
+    // A page nobody has written on has nothing to put anything after.
+    if walk::decode(&doc.page_content(page)?)?.is_empty() {
+        doc.set_page_content(page, b"q Q".to_vec())?;
+    }
     let mut homes: Vec<Vec<usize>> = patches.iter().map(|p| p.home.clone()).collect();
     homes.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
     homes.dedup();
@@ -232,7 +236,12 @@ pub fn apply(doc: &mut Doc, page: ObjectId, patches: Vec<Patch>) -> Result<()> {
                 v.append(&mut tail);
                 *ops = v;
             }
-            for (o, table, prefix) in [("Tf", "Font", "Ts"), ("gs", "ExtGState", "Gs"), ("Do", "XObject", "Im")] {
+            for (o, table, prefix) in [
+                ("Tf", "Font", "Ts"),
+                ("gs", "ExtGState", "Gs"),
+                ("Do", "XObject", "Im"),
+                ("cs", "ColorSpace", "Cs"),
+            ] {
                 let mut d = match res.get(table.as_bytes()) {
                     Ok(Object::Dictionary(d)) => d.clone(),
                     _ => Dictionary::new(),
@@ -696,6 +705,7 @@ pub fn find_replace(doc: &mut Doc, pages: &[usize], q: &Replace) -> Result<Repla
                     substitute: q.substitute,
                     push: q.push,
                     fit: q.fit,
+                    next: None,
                 },
             );
             let (outcome, detail) = match r {

@@ -23,7 +23,7 @@ import {
   turned,
 } from '@/lib/studio';
 import { findTools, problems, start, toolById, tools } from '@/lib/tools';
-import { covered, difference, fromHtml, hit, splice, typedPiece, vertical, wordAround } from '@/lib/typing';
+import { covered, difference, fromHtml, hit, places, splice, typedPiece, vertical, wordAround } from '@/lib/typing';
 
 describe('picture editor', () => {
   it('knows the size of the result when nothing is enlarged', () => {
@@ -329,6 +329,33 @@ describe('text with looks', () => {
 });
 
 describe('typing on laid-out lines', () => {
+  it('offers the rest of a sentence first when text goes on, and no heading before the text', () => {
+    const block = (index: number, text: string, y: number, size = 11) =>
+      ({
+        index,
+        text,
+        area: { x: 60, y, w: 400, h: 20 },
+        angle: 0,
+        blocked: '',
+        spans: [{ font: 'Serif', size, colour: '#000000', bold: false, italic: false }],
+      }) as unknown as Parameters<typeof places>[0];
+    const mine = block(4, 'The lamps', 700),
+      there = [
+        block(2, 'A new section.', 300),
+        block(1, 'were paid for by the fund for storms.', 90),
+        block(0, 'Minutes', 40, 8),
+      ];
+    expect(places(mine, there).map((p) => [p.label, p.to.block, p.to.join])).toEqual([
+      ['Joined with “were paid for by the fun…”', 1, true],
+      ['Above “were paid for by the fun…”', 1, false],
+      ['Above “A new section.”', 2, false],
+      ['Joined with “A new section.”', 2, true],
+      ['Above “Minutes”', 0, false],
+    ]);
+    const heading = block(5, 'Lamps', 60, 18);
+    expect(places(mine, [...there, heading])[0]!.to).toEqual({ block: 5, old: 'Lamps', join: false });
+    expect(places(mine, [])).toEqual([{ label: 'At the top', to: { block: null, old: '', join: false } }]);
+  });
   const chars = (n: number) => Array.from({ length: n }, (_, k) => [k * 10, k * 10 + 10] as [number, number]);
   const text = 'Hello\nworld',
     lines = [

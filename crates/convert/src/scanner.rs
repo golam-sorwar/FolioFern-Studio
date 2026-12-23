@@ -168,14 +168,14 @@ impl Sane {
             }
             done += 1;
         }
-        let _ = child.wait()?;
+        let end = child.wait()?;
         let said = std::fs::read_to_string(&errors).unwrap_or_default().to_lowercase();
         let why = [
             (
                 "jam",
                 "paper is jammed in the scanner; clear it, then scan the remaining sheets",
             ),
-            ("cover open", "the cover of the scanner is open"),
+            ("cover is open", "the cover of the scanner is open"),
             ("device busy", "another program is using the scanner"),
             (
                 "access",
@@ -192,6 +192,12 @@ impl Sane {
             } else {
                 "the scanner delivered no page; check that it is switched on, then try again"
             }));
+        }
+        // A driver that broke off after some pages must not look like an empty feeder.
+        if !end.success() && !said.contains("out of documents") {
+            return Err(FfError::invalid(
+                "the scan ended early; check the last page, then scan the remaining sheets",
+            ));
         }
         Ok(())
     }
@@ -290,5 +296,69 @@ mod tests {
         assert!((a.width - 612.0).abs() < 0.1 && (a.height - 1008.0).abs() < 0.1);
         let a = abilities("    --resolution 1..1200dpi (in steps of 1) [50]\n    --source Flatbed [inactive]\n");
         assert_eq!((a.resolutions.last(), a.sources.len()), (Some(&1200), 0));
+    }
+
+    /// A program that answers like SANE's own, delivers two pages and then ends in the given way.
+    #[cfg(unix)]
+    fn stand_in(dir: &Path, end: &str) -> Sane {
+        use std::os::unix::fs::PermissionsExt;
+        let (exe, config) = (dir.join("scanimage"), dir.join("settings"));
+        std::fs::create_dir(&config).unwrap();
+        let page = dir.join("page.png");
+        image::GrayImage::from_pixel(60, 80, image::Luma([250]))
+            .save(&page)
+            .unwrap();
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n*--all-options*) echo '    --source ADF [ADF]'; exit;;\nesac\n\
+                 for a in \"$@\"; do case \"$a\" in --batch=*) to=${{a#--batch=}};; esac; done\n\
+                 for n in 00001 00002; do f=$(echo \"$to\" | sed \"s/%05d/$n/\"); cp '{}' \"$f\"; echo \"$f\"; done\n{end}\n",
+                page.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Sane { exe, config }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn pages_before_a_jam_are_kept_and_no_early_end_is_silent() {
+        for (end, want) in [
+            (
+                "echo 'scanimage: sane_start: Document feeder jammed' >&2; exit 6",
+                "jammed",
+            ),
+            (
+                "echo 'scanimage: sane_read: Invalid argument' >&2; exit 4",
+                "ended early",
+            ),
+            ("kill -9 $$", "ended early"),
+            (
+                "echo 'scanimage: sane_start: Document feeder out of documents' >&2; exit 7",
+                "",
+            ),
+            ("exit 0", ""),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let scratch = d.path().join("work");
+            std::fs::create_dir(&scratch).unwrap();
+            let order = ScanOrder {
+                device: "x".into(),
+                source: Some("ADF".into()),
+                feeder: true,
+                ..Default::default()
+            };
+            let mut pages = vec![];
+            let r = stand_in(d.path(), end).scan(&scratch, &order, &mut |p| {
+                pages.push(p);
+                Ok(())
+            });
+            assert_eq!(pages.len(), 2, "{end}");
+            match r {
+                Ok(()) => assert!(want.is_empty(), "{end} was not reported"),
+                Err(e) => assert!(!want.is_empty() && e.to_string().contains(want), "{end}: {e}"),
+            }
+        }
     }
 }

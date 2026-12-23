@@ -11,6 +11,7 @@ pub mod pages;
 pub mod protocol;
 pub mod ready;
 pub mod recipe;
+pub mod size;
 pub mod units;
 
 pub use components::{Component, ComponentFile, ComponentKind, Components, InstalledComponent};
@@ -21,9 +22,10 @@ pub use languages::{AddedModel, InstalledModel, LanguageModel, Languages, ModelF
 pub use markdown::*;
 pub use model::*;
 pub use ops::*;
+pub use size::*;
 
 /// Formats worth probing with the optional local media engines.
 pub const MEDIA_EXTENSIONS: &[&str] = &[
     "mp4", "mov", "mkv", "avi", "webm", "m4v", "mpeg", "mpg", "ts", "flv", "mp3", "wav", "flac", "aac", "m4a", "ogg",
-    "opus", "m2ts", "mka", "ogv", "wma", "wmv",
+    "opus", "m2ts", "mts", "mka", "ogv", "wma", "wmv", "aif", "aiff", "3gp", "oga", "ac3",
 ];

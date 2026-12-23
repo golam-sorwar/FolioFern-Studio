@@ -1,4 +1,6 @@
 /** Places on a laid-out paragraph, and what typing does to its text. Independent of the screen. */
+import type { NextPage } from '@/bindings/NextPage';
+import type { TextBlock } from '@/bindings/TextBlock';
 import type { TextLine } from '@/bindings/TextLine';
 import { tidy, type Look, type Piece } from './richtext';
 
@@ -177,4 +179,28 @@ export function fromHtml(html: string): { text: string; set: Look }[] {
   while (out.length && !out.at(-1)!.text.trim()) out.pop();
   while (out.length && !out[0]!.text.trim()) out.shift();
   return out;
+}
+
+/** Places on the next page for the end of a paragraph, the likeliest first. */
+export function places(from: TextBlock, there: TextBlock[]): { label: string; to: NextPage }[] {
+  if (!there.length) return [{ label: 'At the top', to: { block: null, old: '', join: false } }];
+  const look = (b: TextBlock) => {
+      const s = b.spans[0];
+      return s ? [s.font, s.size.toFixed(1), s.colour, s.bold, s.italic].join() : '';
+    },
+    mine = from.spans.at(-1),
+    alike = (b: TextBlock) => !!mine && look(b) === look({ ...from, spans: [mine] }),
+    begin = (b: TextBlock) => `“${b.text.slice(0, 24).trim()}${b.text.length > 24 ? '…' : ''}”`;
+  const able = there.filter((b) => !b.blocked && Math.abs(b.angle) < 0.5).sort((a, b) => a.area.y - b.area.y);
+  // Running heads look different from the text, and nothing goes between a heading and its text.
+  const first = able.findIndex((b) => alike(b) || (!!mine && (b.spans[0]?.size ?? 0) > 1.1 * mine.size));
+  const order = first < 0 ? able : [...able.slice(first), ...able.slice(0, first)];
+  return order.slice(0, 8).flatMap((b) => {
+    const to = { block: b.index, old: b.text },
+      above = { label: `Above ${begin(b)}`, to: { ...to, join: false } },
+      into = { label: `Joined with ${begin(b)}`, to: { ...to, join: true } };
+    if (!alike(b)) return [above];
+    // A paragraph that begins in the middle of a sentence is the rest of this one.
+    return /^\p{Ll}/u.test(b.text) ? [into, above] : [above, into];
+  });
 }

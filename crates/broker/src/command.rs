@@ -1,5 +1,5 @@
 //! The complete interface surface. Every request is one of these typed values.
-use crate::{SavedRecipe, Settings, WatchRule};
+use crate::{print::PrintOptions, SavedRecipe, Settings, WatchRule};
 use ff_core::{
     ready::{Needs, Source},
     recipe::{Conflict, Recipe},
@@ -159,6 +159,15 @@ pub enum Command {
         handle: String,
         rule: SplitBy,
     },
+    /// Outlines of the separate things on a scan, clockwise from the top left, as fractions of the picture.
+    FindThings {
+        handle: String,
+    },
+    /// Where the bytes of a PDF are, and what these settings would change.
+    Weigh {
+        handle: String,
+        with: SizeAsk,
+    },
     /// Printers that take a finished PDF as it is. None where only the system dialog can print.
     Printers,
     /// Sends a finished PDF to a printer without turning it into pictures.
@@ -169,10 +178,22 @@ pub enum Command {
         #[serde(default)]
         #[ts(as = "Option<_>")]
         sides: Sides,
+        #[serde(default)]
+        #[ts(as = "Option<_>")]
+        options: PrintOptions,
+    },
+    /// What the system knows about one printer.
+    PrinterDetails {
+        printer: String,
     },
     /// Observations and signatures of a file or open session.
     Check {
         handle: String,
+    },
+    /// What a request would do to a video or sound file, small pictures of it, or how loud it is where.
+    LookAtMedia {
+        handle: String,
+        ask: MediaAsk,
     },
     /// What a file or a result holds besides what its pages show.
     Hidden {
@@ -392,7 +413,7 @@ pub enum Command {
     ReleaseMemory,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum Sides {

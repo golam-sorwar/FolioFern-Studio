@@ -50,8 +50,8 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 
 /// Personal certificates, offered only by the signing tool.
 pub const CERTIFICATES: [&str; 2] = ["p12", "pfx"];
-/// Answers of forms, comments of reviewers and lists of sources.
-pub const DATA: [&str; 4] = ["xfdf", "json", "bib", "bibtex"];
+/// Answers of forms, comments of reviewers, subtitles and lists of sources.
+pub const DATA: [&str; 8] = ["xfdf", "json", "srt", "vtt", "ass", "ssa", "bib", "bibtex"];
 
 pub fn supported(p: &Path) -> bool {
     let e = p

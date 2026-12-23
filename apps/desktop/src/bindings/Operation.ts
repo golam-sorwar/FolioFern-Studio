@@ -23,6 +23,7 @@ import type { MaskEdge } from "./MaskEdge";
 import type { MaskStroke } from "./MaskStroke";
 import type { MetadataPolicy } from "./MetadataPolicy";
 import type { NewField } from "./NewField";
+import type { NextPage } from "./NextPage";
 import type { NumberStyle } from "./NumberStyle";
 import type { ObjectRef } from "./ObjectRef";
 import type { ObscureMode } from "./ObscureMode";
@@ -66,7 +67,23 @@ longest?: number, shortest?: number, mode?: ResizeMode, anchor?: Anchor,
 /**
  * Focal point as 0..1 fractions; overrides the anchor for cover.
  */
-focus?: Point, background?: string, filter?: Filter, neverUpscale?: boolean, autoSwap?: boolean, } | { "op": "canvas", width: number, height: number, anchor?: Anchor, background?: string, } | { "op": "rotate", degrees: number, background?: string, } | { "op": "flip", axis: Axis, } | { "op": "adjust", settings: Adjust, } | { "op": "obscure", areas: Array<Area>, mode: ObscureMode, colour?: string, } | { "op": "text-overlay", text: string, x: number, y: number, size: number, colour: string, opacity?: number, angle?: number, tile?: boolean, bold?: boolean, } | { "op": "shape-overlay", kind: ShapeKind, points: Array<Point>, colour: string, width: number, fill?: string, opacity?: number, } | { "op": "straighten-page", corners?: Array<Point>, } | { "op": "clean-page", look: ScanLook, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, strokes?: Array<MaskStroke>, edge?: MaskEdge, } | { "op": "picture-overlay", 
+focus?: Point, background?: string, filter?: Filter, neverUpscale?: boolean, autoSwap?: boolean, } | { "op": "canvas", width: number, height: number, anchor?: Anchor, background?: string, } | { "op": "rotate", degrees: number, background?: string, } | { "op": "flip", axis: Axis, } | { "op": "adjust", settings: Adjust, } | { "op": "obscure", areas: Array<Area>, mode: ObscureMode, colour?: string, } | { "op": "text-overlay", text: string, x: number, y: number, size: number, colour: string, opacity?: number, angle?: number, tile?: boolean, bold?: boolean, } | { "op": "shape-overlay", kind: ShapeKind, points: Array<Point>, colour: string, width: number, fill?: string, opacity?: number, } | { "op": "straighten-page", corners?: Array<Point>, } | { "op": "clean-page", look: ScanLook, } | { "op": "tidy-page", 
+/**
+ * Turns a page that lies sideways or upside down, by its letters.
+ */
+upright?: boolean, 
+/**
+ * Levels lines of text that run slightly uphill or downhill.
+ */
+level?: boolean, 
+/**
+ * Paints dark strips along the edges in the colour of the paper.
+ */
+edges?: boolean, 
+/**
+ * Paints a row of punch holes in the colour of the paper.
+ */
+holes?: boolean, } | { "op": "density", ppi: number, } | { "op": "remove-background", background?: string, strokes?: Array<MaskStroke>, edge?: MaskEdge, } | { "op": "picture-overlay", 
 /**
  * Which of the files of this job to use; the first one is the picture itself.
  */
@@ -162,7 +179,11 @@ allowSubstitute?: boolean,
 /**
  * Move what follows in the same column when the paragraph grows.
  */
-push?: boolean, fit?: TextFit, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
+push?: boolean, fit?: TextFit, 
+/**
+ * Where the lines go that have no room at the end of the page. Without it they stay, whatever they cover.
+ */
+next?: NextPage, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
 /**
  * New box for everything together, before turning.
  */

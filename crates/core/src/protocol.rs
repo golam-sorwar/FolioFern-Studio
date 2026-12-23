@@ -154,6 +154,10 @@ pub enum Ask {
     FindPage {
         id: String,
     },
+    /// Outlines of the separate things on a scan, such as photos on the glass.
+    FindThings {
+        input: Input,
+    },
     /// Names of the fonts that text can be set in.
     Fonts,
     /// Names in a font file, if it can be used.
@@ -175,6 +179,11 @@ pub enum Ask {
     SplitPlan {
         input: Input,
         rule: crate::SplitBy,
+    },
+    /// Where the bytes of a PDF are, and what these settings would change.
+    Weigh {
+        input: Input,
+        with: crate::SizeAsk,
     },
     Check {
         input: Input,
@@ -220,6 +229,11 @@ pub enum Ask {
         needs: crate::ready::Needs,
         /// Quality it was saved with, which can't be read from the file.
         quality: Option<u8>,
+    },
+    /// Facts, pictures and loudness of a video or sound file.
+    Media {
+        input: Input,
+        look: crate::MediaAsk,
     },
     /// The known recognition models and those on this computer.
     Languages,
@@ -280,12 +294,15 @@ pub enum Answer {
     Block(crate::TextBlock),
     Draft(TextDraft),
     Replacements(Vec<Replacement>),
+    Media(serde_json::Value),
     Hits(Vec<SearchHit>),
     Corners(Option<Vec<crate::Point>>),
+    Outlines(Vec<Vec<crate::Point>>),
     Names(Vec<String>),
     Differences(Vec<PageDifference>),
     Details(Box<crate::PdfDetails>),
     Parts(Vec<crate::SplitPart>),
+    Weighed(Box<crate::SizeReport>),
     Checked(crate::DocumentCheck),
     Tables(Vec<crate::FoundTable>),
     Hidden(Vec<crate::HiddenItem>),
