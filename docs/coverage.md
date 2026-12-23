@@ -29,9 +29,9 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
-| 11 | Word to PDF | C02 | Partial | Built in; charts and some drawings are named as left out | office_round_trip_and_reconstruction |
-| 12 | PowerPoint to PDF | C02 | Partial | Built in; charts and some effects are named as left out | office_round_trip… |
-| 13 | Excel to PDF | C02 | Partial | Built in; charts are named as left out. Sheets, cells, width, repeated rows, direction | print_settings_of_a_workbook_are_followed |
+| 11 | Word to PDF | C02 | Partial | Built in, with charts and SmartArt; equations and some drawings are named as left out | office_round_trip_and_reconstruction, bars_of_a_chart_in_a_text_are_as_high_as_their_numbers |
+| 12 | PowerPoint to PDF | C02 | Partial | Built in, with charts; some effects are named as left out, with their slide | office_round_trip…, what_a_chart_loses_is_named_with_its_place |
+| 13 | Excel to PDF | C02 | Partial | Built in, with charts and chart sheets. Sheets, cells, width, repeated rows, direction | print_settings_of_a_workbook_are_followed, a_chart_without_stored_numbers_takes_them_from_the_cells |
 | 14 | HTML to PDF | C02 | Partial | Saved pages only; no web address | html_is_defused |
 | 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
 | 16 | PDF to Word | C02 | Partial | Lists, tables, links, or every line where it was printed. Spacing differs | word_files_hold_real_lists_merged_cells_and_links |

@@ -8,6 +8,7 @@
 - Scans can be cleaned: turned upright, levelled, without dark edges and punch holes, with the first scan kept to compare. Profiles for ID cards in real size, receipts, photos and books, and guided backs for a scanner that reads one side
 - A scan that breaks off after some pages says so. Before, it counted as complete
 - Printing shows the printer's paper, trays, margins and state on Linux and macOS, keeps your own presets, fills a sheet without a white edge and guides printing the backs by hand
+- Charts in Word, Excel and PowerPoint files are drawn, also those of sheets that hold only a chart. What a result lost is named with its slide or sheet and read before saving
 
 ## 0.3.0 · QuireHut
 

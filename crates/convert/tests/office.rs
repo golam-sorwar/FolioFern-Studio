@@ -707,3 +707,180 @@ fn damaged_and_hostile_files_end_in_an_error_or_a_page() {
         assert!(office::built_in(b"PK\x03\x04nothing", k, &Default::default()).is_err());
     }
 }
+
+/// A chart with one series per colour, as programs write it.
+fn chart(kind: &str, series: &[(&str, &[&str])]) -> String {
+    let own: String = series
+        .iter()
+        .enumerate()
+        .map(|(i, (colour, v))| {
+            let v: String = v.iter().enumerate().map(|(k, v)| format!("<c:pt idx=\"{k}\"><c:v>{v}</c:v></c:pt>")).collect();
+            format!("<c:ser><c:idx val=\"{i}\"/><c:order val=\"{i}\"/><c:tx><c:strRef><c:f>S</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>Series{i}</c:v></c:pt></c:strCache></c:strRef></c:tx><c:spPr><a:solidFill><a:srgbClr val=\"{colour}\"/></a:solidFill></c:spPr><c:cat><c:strLit><c:ptCount val=\"3\"/><c:pt idx=\"0\"><c:v>Alpha</c:v></c:pt><c:pt idx=\"1\"><c:v>Beta</c:v></c:pt><c:pt idx=\"2\"><c:v>Gamma</c:v></c:pt></c:strLit></c:cat><c:val><c:numRef><c:f>V</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"3\"/>{v}</c:numCache></c:numRef></c:val></c:ser>")
+        })
+        .collect();
+    format!("<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:autoTitleDeleted val=\"1\"/><c:plotArea><c:layout/><c:{kind}><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>{own}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:{kind}><c:catAx><c:axId val=\"1\"/><c:scaling/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx><c:valAx><c:axId val=\"2\"/><c:scaling><c:max val=\"100\"/><c:min val=\"0\"/></c:scaling><c:axPos val=\"l\"/><c:numFmt formatCode=\"General\" sourceLinked=\"0\"/><c:crossAx val=\"1\"/></c:valAx></c:plotArea><c:legend><c:legendPos val=\"b\"/></c:legend></c:chart></c:chartSpace>")
+}
+/// A chart 300 by 200 points inside a text.
+fn with_chart(xml: &str) -> Vec<u8> {
+    let body = format!(
+        "{}<w:p><w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"3810000\" cy=\"2540000\"/><wp:docPr id=\"1\" name=\"c\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" r:id=\"r0\"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>{}",
+        p("Before"),
+        p("After")
+    );
+    word(&body, &[("chart", "charts/chart1.xml", xml)])
+}
+/// How high every upright bar of a colour is, from the left, in points.
+fn bars(p: &Pages, page: usize, colour: [u8; 3]) -> Vec<f32> {
+    let v = Pdfium::get().unwrap().open(p.pdf.clone(), None).unwrap();
+    let i = v.render(page, 144.0).unwrap();
+    let (mut out, mut last) = (vec![], 0u32);
+    for x in 0..i.width() {
+        // The longest piece, because a sign of the legend can stand below a bar.
+        let (mut n, mut run) = (0, 0);
+        for y in 0..i.height() {
+            run = if i.get_pixel(x, y).0[..3] == colour { run + 1 } else { 0 };
+            n = n.max(run);
+        }
+        if n > last && last == 0 {
+            out.push(0.0f32);
+        }
+        if let Some(o) = out.last_mut() {
+            *o = o.max(n as f32 / 2.0);
+        }
+        last = n;
+    }
+    // The legend has a small square of the same colour.
+    out.retain(|h| *h > 9.0);
+    out
+}
+
+#[test]
+fn bars_of_a_chart_in_a_text_are_as_high_as_their_numbers() {
+    let x = chart(
+        "barChart",
+        &[("CC0000", &["25", "50", "100"]), ("0000CC", &["80", "60", "40"])],
+    );
+    let d = Pages::new(&with_chart(&x), "docx", &Default::default());
+    let (a, b) = (bars(&d, 0, [204, 0, 0]), bars(&d, 0, [0, 0, 204]));
+    assert_eq!((a.len(), b.len()), (3, 3), "{a:?} {b:?}");
+    for (h, part) in a.iter().chain(&b).zip([0.25, 0.5, 1.0, 0.8, 0.6, 0.4]) {
+        near(h / a[2], part, 0.02);
+    }
+    for t in ["Alpha", "Beta", "Gamma", "Series0", "Series1", "100"] {
+        d.word(0, t);
+    }
+    assert!(d.word(0, "After").area.y > d.word(0, "Before").area.y + 200.0);
+    assert_eq!(d.note("office-left-out"), None);
+}
+
+#[test]
+fn a_chart_without_stored_numbers_takes_them_from_the_cells() {
+    let b = made(
+        "import sys
+from openpyxl import Workbook
+from openpyxl.chart import BarChart,Reference
+w=Workbook();s=w.active;s.title='Data'
+for r in [('Month','North'),('Alpha',10),('Beta',20),('Gamma',40)]: s.append(r)
+c=BarChart();c.add_data(Reference(s,min_col=2,min_row=1,max_row=4),titles_from_data=True);c.set_categories(Reference(s,min_col=1,min_row=2,max_row=4))
+c.series[0].graphicalProperties.solidFill='CC0000';c.width=12;c.height=8
+s.add_chart(c,'A6')
+k=w.create_chartsheet('Big');d=BarChart();d.add_data(Reference(s,min_col=2,min_row=1,max_row=4),titles_from_data=True);d.series[0].graphicalProperties.solidFill='0000CC';k.add_chart(d)
+w.save(sys.argv[1])",
+    );
+    let d = Pages::new(&b, "xlsx", &Default::default());
+    assert_eq!(d.sizes.len(), 2);
+    for (page, colour) in [(0, [204, 0, 0]), (1, [0, 0, 204])] {
+        let h = bars(&d, page, colour);
+        assert_eq!(h.len(), 3, "{h:?}");
+        near(h[0] / h[2], 0.25, 0.02);
+        near(h[1] / h[2], 0.5, 0.02);
+    }
+    assert!(d.sizes[1].0 > d.sizes[1].1, "a chart sheet lies on its side");
+    assert_eq!(d.note("office-left-out"), None);
+}
+
+#[test]
+fn what_a_chart_loses_is_named_with_its_place() {
+    let b = made(
+        "import sys
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE as T
+from pptx.util import Inches as I
+p=Presentation()
+for _ in range(2):
+  s=p.slides.add_slide(p.slide_layouts[6]);c=CategoryChartData();c.categories=['Alpha','Beta'];c.add_series('One',(1,2));s.shapes.add_chart(T.COLUMN_CLUSTERED,I(1),I(1),I(6),I(4),c)
+import io,zipfile
+b=io.BytesIO();p.save(b);z=zipfile.ZipFile(b);charts=sorted(n for n in z.namelist() if n.startswith('ppt/charts/chart') and n.endswith('.xml'))
+rel=z.read('ppt/slides/_rels/slide2.xml.rels').decode();deep=[n for n in charts if n.split('/')[-1] in rel][0]
+o=zipfile.ZipFile(sys.argv[1],'w')
+for n in z.namelist(): o.writestr(n,z.read(n).replace(b'c:barChart>',b'c:bar3DChart>') if n==deep else z.read(n))
+o.close()",
+    );
+    let d = Pages::new(&b, "pptx", &Default::default());
+    d.word(1, "Beta");
+    let n = d.note("office-left-out").unwrap();
+    assert!(n.contains("slide 2") && !n.contains("slide 1"), "{n}");
+    // A kind that is not drawn stays an empty frame and is said.
+    let x = chart("surfaceChart", &[("CC0000", &["25", "50", "100"])]);
+    let d = Pages::new(&with_chart(&x), "docx", &Default::default());
+    assert!(d.note("office-left-out").unwrap().contains("charts"));
+    assert!(!d.text(0).contains("Alpha"));
+}
+
+#[test]
+fn damaged_charts_end_in_a_page() {
+    let good = chart("barChart", &[("CC0000", &["25", "50", "100"])]);
+    let swaps = [
+        ("<c:v>25</c:v>", "<c:v>NaN</c:v>"),
+        ("<c:v>25</c:v>", "<c:v>1e308</c:v>"),
+        ("<c:v>100</c:v>", "<c:v>-1e308</c:v>"),
+        ("<c:ptCount val=\"3\"/>", "<c:ptCount val=\"4294967295\"/>"),
+        ("idx=\"2\"", "idx=\"4000000000\""),
+        ("<c:max val=\"100\"/>", "<c:max val=\"-5\"/><c:logBase val=\"10\"/>"),
+        ("<c:max val=\"100\"/>", "<c:logBase val=\"1\"/>"),
+        ("<c:scaling/>", "<c:scaling><c:min val=\"inf\"/></c:scaling>"),
+        ("<c:crossAx val=\"1\"/>", "<c:crossAx val=\"1\"/><c:majorUnit val=\"1e-300\"/>"),
+        ("<c:axId val=\"1\"/>", ""),
+        ("<c:layout/>", "<c:layout><c:manualLayout><c:x val=\"9e99\"/><c:y val=\"-3\"/><c:w val=\"0\"/><c:h val=\"NaN\"/></c:manualLayout></c:layout>"),
+        ("<c:plotArea>", ""),
+    ];
+    for (a, b) in swaps {
+        for kind in [
+            "barChart",
+            "lineChart",
+            "areaChart",
+            "pieChart",
+            "scatterChart",
+            "bubbleChart",
+            "radarChart",
+            "stockChart",
+        ] {
+            let x = good.replace("barChart", kind).replace(a, b);
+            if let Ok((pdf, _)) = office::built_in(&with_chart(&x), "docx", &Default::default()) {
+                assert!(Pages::of(pdf, vec![]).text(0).contains("After"), "{a} {kind}");
+            } else {
+                panic!("{a} {b} {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_smartart_drawing_in_a_text_is_drawn_from_its_stored_shapes() {
+    let body = "<w:p><w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"2540000\" cy=\"1270000\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"d\"><dgm:relIds xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" r:dm=\"r0\"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>";
+    let data = "<dgm:dataModel xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" xmlns:dsp=\"http://schemas.microsoft.com/office/drawing/2008/diagram\"><dsp:dataModelExt relId=\"r1\"/></dgm:dataModel>";
+    let shapes = "<dsp:drawing xmlns:dsp=\"http://schemas.microsoft.com/office/drawing/2008/diagram\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><dsp:spTree><dsp:nvGrpSpPr/><dsp:grpSpPr/><dsp:sp><dsp:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm><a:prstGeom prst=\"rect\"/><a:solidFill><a:srgbClr val=\"00AA00\"/></a:solidFill></dsp:spPr><dsp:txBody><a:bodyPr/><a:p><a:r><a:rPr sz=\"1200\"/><a:t>Planning</a:t></a:r></a:p></dsp:txBody></dsp:sp></dsp:spTree></dsp:drawing>";
+    let more = |shapes| {
+        [
+            ("diagramData", "diagrams/data1.xml", data),
+            ("diagramDrawing", "diagrams/drawing1.xml", shapes),
+        ]
+    };
+    let d = Pages::new(&word(body, &more(shapes)), "docx", &Default::default());
+    let w = d.word(0, "Planning");
+    assert_eq!(d.colour(0, w.area.x - 6.0, w.area.y + 5.0), [0, 170, 0]);
+    assert_eq!(d.note("office-left-out"), None);
+    let d = Pages::new(&word(body, &more("<x/>")), "docx", &Default::default());
+    assert!(d.note("office-left-out").unwrap().contains("SmartArt"));
+}
