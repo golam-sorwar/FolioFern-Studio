@@ -121,7 +121,7 @@ pub struct Node {
     pub look: Look,
     pub frame: Option<usize>,
     pub same: Option<usize>,
-    /// Sections of a table: lines of words, set from the start.
+    /// Sections of a table: lines of words, set from the start, with tabs between their cells.
     pub rows: Vec<Vec<String>>,
     /// A smaller line above the label.
     pub above: String,
@@ -179,7 +179,7 @@ struct Body {
     words: Option<Words>,
     /// Where a line separates sections.
     rules: Vec<f64>,
-    rows: Vec<(f64, Words)>,
+    rows: Vec<(f64, f64, Words)>,
 }
 
 impl Graph {
@@ -422,8 +422,8 @@ impl Graph {
             for r in &own.rules {
                 b.rule((x, y + r), (x + own.w, y + r), line.clone());
             }
-            for (dy, w) in &own.rows {
-                b.put(w.clone(), x + 7.0 * k, y + dy);
+            for (dx, dy, w) in &own.rows {
+                b.put(w.clone(), x + 7.0 * k + dx, y + dy);
             }
             if let Some(w) = &own.words {
                 let (cx, cy) = middle(n.shape, [x, y, own.w, own.h], w, k);
@@ -560,11 +560,29 @@ fn body(b: &mut Board, n: &Node, most: f64, k: f64) -> Made<Body> {
         for part in &n.rows {
             out.rules.push(y);
             y += 4.0 * k;
+            // Cells of a row are divided by tabs and stand below each other.
+            let mut set = vec![];
+            let mut columns: Vec<f64> = vec![];
             for r in part {
-                let w = b.words(r, t, most * 2.2, Align::Start)?;
-                wide = wide.max(w.w);
-                let high = w.h;
-                out.rows.push((y, w));
+                let mut row = vec![];
+                for (i, c) in r.split('\t').enumerate() {
+                    let w = b.words(c, t, most * 2.2, Align::Start)?;
+                    if columns.len() <= i {
+                        columns.push(0.0);
+                    }
+                    columns[i] = columns[i].max(w.w);
+                    row.push(w);
+                }
+                set.push(row);
+            }
+            wide = wide.max(columns.iter().sum::<f64>() + 9.0 * k * (columns.len().max(1) - 1) as f64);
+            for row in set {
+                let high = row.iter().map(|w| w.h).fold(0.0, f64::max);
+                let mut x = 0.0;
+                for (i, w) in row.into_iter().enumerate() {
+                    out.rows.push((x, y, w));
+                    x += columns[i] + 9.0 * k;
+                }
                 y += high + 1.0 * k;
             }
             y += if part.is_empty() { 5.0 } else { 3.0 } * k;

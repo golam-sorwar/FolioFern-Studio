@@ -296,3 +296,110 @@ fn a_drawing_is_made_once_and_an_old_one_is_marked_and_never_exported() {
     shelf.keep(&[8]);
     assert!(shelf.show(7, &bad).shown.is_none());
 }
+
+const SEQUENCE: &str = "sequenceDiagram\n  autonumber\n  actor A as Alice\n  participant B as Bob<br/>the builder\n  box lightblue Back room\n    participant S as Server\n    participant D@{ \"type\": \"database\" }\n  end\n  A->>+B: Hello Bob, how are you?\n  B-->>-A: Great!\n  Note right of A: A thinks<br/>about it\n  loop Every minute\n    A->>S: ping\n    alt is well\n      S-->>A: pong\n    else is ill\n      S-xA: nothing at all happens here for a long while\n    end\n  end\n  S->>+D: read\n  D->>D: look it up\n  D--)-S: rows\n  Note over B,S: Both know this\n  rect rgb(235, 250, 235)\n    B<<->>S: talk\n  end\n  create participant C as Carl\n  S->>C: Welcome\n  destroy C\n  C-xS: Bye\n";
+#[test]
+fn messages_stand_between_their_participants() {
+    let t = check(
+        "sequence",
+        &ask("mermaid", SEQUENCE),
+        &[
+            "Alice",
+            "the builder",
+            "Hello Bob, how are you?",
+            "Great!",
+            "[Every minute]",
+            "[is ill]",
+            "look it up",
+            "Both know this",
+            "Carl",
+            "Bye",
+            "Back room",
+        ],
+    );
+    assert!(t.contains("10 talk") || t.contains("9 talk"), "{t}");
+    check(
+        "sequence-small",
+        &ask("sequence", "Anna->Ben: নমস্কার\nBen-->Anna: 你好"),
+        &["Anna", "Ben", "你好"],
+    );
+    assert_eq!(
+        fails("mermaid", "sequenceDiagram\nA->>B: x\nloop y\nA->>B: z"),
+        (2, 0, "“end” is missing for what begins here".into())
+    );
+    assert_eq!(fails("mermaid", "sequenceDiagram\nA->>B: x\n  A says hello").0, 2);
+    assert_eq!(fails("mermaid", "sequenceDiagram\nA->>").0, 1);
+    assert_eq!(fails("mermaid", "sequenceDiagram\nelse x").0, 1);
+    stir("mermaid", &[SEQUENCE], 200);
+}
+
+const CLASSES: &str = "classDiagram\n  direction TB\n  note \"From Duck till Zebra\"\n  Animal <|-- Duck\n  Animal <|-- Fish\n  Animal : +int age\n  Animal : +String gender\n  Animal: +isMammal() bool*\n  class Duck{\n    <<interface>>\n    +String beakColor\n    -swim()\n    +quack(loud) List~String~\n  }\n  class Fish[\"A fish\"]\n  Customer \"1\" --> \"0..*\" Ticket : buys\n  Shape *-- Point\n  Shape o-- Colour : has a\n  Student ..> School\n  Ship ..|> Duck : behaves like\n  namespace Places {\n    class School\n    class Shape\n  }\n  note for Fish \"can swim\"\n  class Box~T~\n  Box : T value$\n  style Fish fill:#dfd\n";
+const ENTITIES: &str = "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string name\n    string custNumber PK \"never changes\"\n    int age FK, UK\n  }\n  ORDER ||--|{ LINE-ITEM : contains\n  ORDER {\n    int orderNumber PK\n  }\n  CUSTOMER }|..|{ DELIVERY-ADDRESS : uses\n  p[Person] |o--o| CUSTOMER : \"is maybe\"\n  LINE-ITEM only one to zero or more PRODUCT : names\n";
+const STATES: &str = "stateDiagram-v2\n  [*] --> Still\n  Still --> [*]\n  Still --> Moving : a push\n  Moving --> Still\n  Moving --> Crash\n  Crash --> [*]\n  state \"A long description\" as Long\n  Still --> Long\n  Long : and a second line\n  Long : and a third\n  state Active {\n    [*] --> NumOff\n    NumOff --> NumOn : key\n    NumOn --> NumOff : key\n    --\n    [*] --> CapsOff\n    CapsOff --> CapsOn\n  }\n  Crash --> Active\n  state fork_1 <<fork>>\n  Active --> fork_1\n  fork_1 --> Left\n  fork_1 --> Right\n  state pick <<choice>>\n  Left --> pick\n  pick --> Good : if fine\n  pick --> Bad : if not\n  note right of Bad\n    More words\n    on two lines\n  end note\n";
+#[test]
+fn classes_entities_and_states_are_drawn() {
+    check(
+        "classes",
+        &ask("mermaid", CLASSES),
+        &[
+            "Animal",
+            "+int age",
+            "+isMammal() bool",
+            "«interface»",
+            "+quack(loud) List<String>",
+            "A fish",
+            "0..*",
+            "buys",
+            "Places",
+            "can swim",
+            "Box<T>",
+            "T value",
+            "From Duck till Zebra",
+        ],
+    );
+    check(
+        "entities",
+        &ask("mermaid", ENTITIES),
+        &[
+            "CUSTOMER",
+            "places",
+            "custNumber",
+            "PK",
+            "FK, UK",
+            "never changes",
+            "LINE-ITEM",
+            "Person",
+            "is maybe",
+            "PRODUCT",
+        ],
+    );
+    check(
+        "states",
+        &ask("mermaid", STATES),
+        &[
+            "Still",
+            "a push",
+            "A long description",
+            "and a third",
+            "Active",
+            "NumOff",
+            "CapsOn",
+            "if fine",
+            "More words",
+        ],
+    );
+}
+#[test]
+fn mistakes_in_classes_entities_and_states_are_placed() {
+    assert_eq!(fails("mermaid", "classDiagram\nclass A {\n+x").0, 2);
+    assert_eq!(fails("mermaid", "classDiagram\nA <|-- B\nwhat is this").0, 2);
+    assert_eq!(fails("mermaid", "erDiagram\nA ||--o{ B : x\nA |-- B : y").0, 2);
+    assert_eq!(fails("mermaid", "erDiagram\nA {\n  int\n}").0, 2);
+    assert_eq!(
+        fails("mermaid", "erDiagram\nA {\n  int x XX\n}"),
+        (2, 8, "“XX” is no key; keys are PK, FK and UK".into())
+    );
+    assert_eq!(fails("mermaid", "stateDiagram-v2\nA --> B\nstate C {\nD").0, 3);
+    assert_eq!(fails("mermaid", "stateDiagram-v2\nstate X <<odd>>").0, 1);
+    stir("mermaid", &[CLASSES, ENTITIES, STATES], 260);
+}

@@ -878,10 +878,26 @@ impl<'a> Layers<'a> {
         }
 
         // --- lines ---
+        // Neighbours in a rank are joined straight, without words between them.
+        let beside: Vec<bool> = links
+            .iter()
+            .zip(&wires)
+            .map(|(l, w)| {
+                let [a, z] = w.path[..] else { return false };
+                let order = |v: usize| s.ranks[s.spots[v].rank].iter().position(|x| *x == v);
+                w.flat
+                    && a < n
+                    && z < n
+                    && l.label.is_none()
+                    && l.ends == [None; 2]
+                    && s.spots[a].frame == s.spots[z].frame
+                    && order(a).zip(order(z)).is_some_and(|(a, z)| a.abs_diff(z) == 1)
+            })
+            .collect();
         let middle = |r: usize| top[r] + tall[r] / 2.0;
         let mut ports: Vec<[Vec<(f64, usize, usize)>; 2]> = vec![[vec![], vec![]]; n];
         for (i, w) in wires.iter().enumerate() {
-            if w.path.is_empty() {
+            if w.path.is_empty() || beside[i] {
                 continue;
             }
             let (a, z) = (w.path[0], w.path[w.path.len() - 1]);
@@ -978,6 +994,12 @@ impl<'a> Layers<'a> {
                 frame_boxes[f][if lower { 3 } else { 1 }]
             };
             let (ra, rz) = (s.spots[a].rank, s.spots[z].rank);
+            if beside[i] {
+                let side = |v: usize, o: usize| s.pos[v] + sizes[v][0] / 2.0 * (s.pos[o] - s.pos[v]).signum();
+                r.stretches = vec![[(side(a, z), middle(ra)), (side(z, a), middle(ra))]];
+                routes.push(r);
+                continue;
+            }
             if w.flat {
                 let head = |v: usize| {
                     if v < n {

@@ -1,9 +1,13 @@
 //! Diagrams. Each grammar is read into a model of its own kind, and the models are drawn here with words
 //! that were measured first. `graph` and `layers` place boxes and lines for most of them.
+mod class;
+mod er;
 mod flow;
 mod graph;
 mod layers;
 mod mermaid;
+mod sequence;
+mod state;
 
 use super::{
     board::{trouble, Board, Made, Theme},
@@ -34,7 +38,7 @@ impl FenceRenderer for Mermaid {
         MdFamily::Diagram
     }
     fn reads(&self, language: &str) -> bool {
-        ["mermaid", "flowchart", "flow"]
+        ["mermaid", "flowchart", "flow", "sequence"]
             .iter()
             .any(|l| l.eq_ignore_ascii_case(language))
     }
@@ -42,6 +46,7 @@ impl FenceRenderer for Mermaid {
         // A fence named after its kind may leave the first line out.
         let named = match fence.language.to_ascii_lowercase().as_str() {
             "flowchart" | "flow" => Some(("flowchart TD", &["flowchart", "graph"][..])),
+            "sequence" => Some(("sequenceDiagram", &["sequenceDiagram"][..])),
             _ => None,
         };
         let mut s = Script::read(fence.source)?;
@@ -65,6 +70,11 @@ impl FenceRenderer for Mermaid {
         b.done(alt)
     }
 }
+fn say(b: &mut Board, notes: Vec<(usize, usize, String)>) {
+    for (l, c, m) in notes {
+        b.note(l, c, m);
+    }
+}
 /// Draws on the board and gives a description.
 fn drawn(s: &Script, b: &mut Board) -> Made<String> {
     match s.kind.as_str() {
@@ -77,9 +87,7 @@ fn drawn(s: &Script, b: &mut Board) -> Made<String> {
             };
             let body = s.body(word);
             let (mut g, notes) = flow::read(&body, way)?;
-            for (l, c, m) in notes {
-                b.note(l, c, m);
-            }
+            say(b, notes);
             g.title = s.title.clone();
             let k = 0.75;
             g.wrap = s.number("wrappingWidth").map(|w| w * k / b.size);
@@ -89,6 +97,28 @@ fn drawn(s: &Script, b: &mut Board) -> Made<String> {
             ];
             g.draw(b, 0.0)?;
             Ok(g.told("Flowchart"))
+        }
+        "sequenceDiagram" => {
+            let (q, notes) = sequence::read(s)?;
+            say(b, notes);
+            q.draw(b)?;
+            Ok(q.told())
+        }
+        "classDiagram" | "classDiagram-v2" => {
+            let (g, notes) = class::read(s)?;
+            say(b, notes);
+            g.draw(b, 0.0)?;
+            Ok(g.told("Classes"))
+        }
+        "erDiagram" => {
+            let g = er::read(s)?;
+            g.draw(b, 0.0)?;
+            Ok(g.told("Entities and relations"))
+        }
+        "stateDiagram" | "stateDiagram-v2" => {
+            let g = state::read(s)?;
+            g.draw(b, 0.0)?;
+            Ok(g.told("States"))
         }
         k => Err(trouble(
             s.first,

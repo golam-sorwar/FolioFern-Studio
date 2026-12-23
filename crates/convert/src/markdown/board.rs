@@ -137,6 +137,12 @@ struct Span {
     under: bool,
     code: bool,
 }
+/// Stands behind a sign that must not be read as the beginning of a tag.
+const KEPT: char = '\u{1}';
+/// Words that hold no tags, such as the name of a type.
+pub fn raw(text: &str) -> String {
+    text.replace('<', "<\u{1}")
+}
 /// Lines of a label. Reads line breaks and simple emphasis in HTML; every other sign stays as it is.
 fn spans(text: &str) -> Vec<Vec<Span>> {
     let mut out = vec![vec![]];
@@ -172,6 +178,10 @@ fn spans(text: &str) -> Vec<Vec<Span>> {
                     continue;
                 }
             }
+        }
+        if c == KEPT {
+            rest = &rest[1..];
+            continue;
         }
         if c == '\n' {
             flush(&mut now, &mut out);
@@ -492,6 +502,7 @@ mod tests {
         assert!(l[0][1].bold && l[0][1].text == "c");
         assert_eq!(plain("a <b>c</b><br/>x < y <span>"), "a c x < y <span>");
         assert_eq!(plain("ü<é"), "ü<é");
+        assert_eq!(plain(&raw("List<B>")), "List<B>");
     }
     #[test]
     fn letters_can_be_read_on_every_series() {
