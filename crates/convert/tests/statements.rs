@@ -383,3 +383,170 @@ fn days_that_can_be_read_in_two_ways_stay_text() {
     let t = read(&list(["03/04/2026", "05/04/2026", "04/06/2026", "02/07/2026"]));
     assert_eq!(days(&t)[0], (Some("46115".into()), true));
 }
+
+/// Entries from December to January on pages of their own, some of them with a second line of details.
+fn over_new_year() -> (Vec<(i64, String, i64, i64)>, Paper) {
+    let (mut p, mut balance, mut want) = (Paper::new(), 1_250_000i64, vec![]);
+    for page in 0..3 {
+        p.pages.push(String::new());
+        p.put(50.0, 800.0, "Statement period: 5 December 2025 to 30 January 2026");
+        for (x, t) in [
+            (50.0, "Date"),
+            (110.0, "Details"),
+            (-395.0, "Debit"),
+            (-475.0, "Credit"),
+            (-545.0, "Balance"),
+        ] {
+            p.put(x, 760.0, t);
+        }
+        let mut y = 742.0;
+        for k in 0..19i64 {
+            let i = page * 19 + k;
+            // 5 December 2025 is day 45996 of a spreadsheet.
+            let day = 45_996 + i;
+            let (d, m) = if i < 27 { (5 + i, "Dec") } else { (i - 26, "Jan") };
+            let cents = if i % 7 == 3 { 123_456 + i } else { -(1_999 + 13 * i) };
+            balance += cents;
+            let mut name = format!("Reference 00{:04}", 41 + i);
+            p.put(50.0, y, &format!("{d} {m}"));
+            p.put(110.0, y, &name);
+            p.put(if cents < 0 { -395.0 } else { -475.0 }, y, &money(cents));
+            p.put(-545.0, y, &format!("{} CR", money(balance)));
+            if i % 6 == 2 {
+                y -= 11.0;
+                p.put(110.0, y, "Second line of details");
+                name += " Second line of details";
+            }
+            want.push((day, name, cents, balance));
+            y -= 20.0;
+        }
+        p.put(280.0, 40.0, &format!("Page {} of 3", page + 1));
+    }
+    (want, p)
+}
+
+#[test]
+fn a_statement_over_new_year_reaches_excel_with_every_entry_and_balance() {
+    let (want, p) = over_new_year();
+    let l = layout::pages(&p.pdf()).unwrap();
+    let t = tables::collect(&l, &Default::default());
+    assert_eq!((t.len(), t[0].rows, t[0].parts.len()), (1, want.len() + 1, 3));
+    note(&t[0], "All 56 printed balances");
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("s.xlsx");
+    std::fs::write(&f, ooxml::xlsx(&t, true).unwrap()).unwrap();
+    // Another program reads the finished file.
+    let code = "import sys,zipfile,re
+import xml.etree.ElementTree as E
+n='{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+z=zipfile.ZipFile(sys.argv[1]);s=[]
+if 'xl/sharedStrings.xml' in z.namelist():
+  s=[''.join(t.text or '' for t in i.iter(n+'t')) for i in E.fromstring(z.read('xl/sharedStrings.xml'))]
+for r in E.fromstring(z.read('xl/worksheets/sheet1.xml')).iter(n+'row'):
+  v=['']*5
+  for c in r.iter(n+'c'):
+    x=c.find(n+'v');t=c.get('t');at=ord(re.match('[A-Z]+',c.get('r'))[0])-65
+    v[at]=(s[int(x.text)] if t=='s' else ''.join(y.text or '' for y in c.iter(n+'t')) if t=='inlineStr' else x.text if x is not None else '')
+  print('|'.join(v))";
+    let o = std::process::Command::new("python3")
+        .args(["-I", "-c", code])
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let s = String::from_utf8(o.stdout).unwrap();
+    let rows: Vec<Vec<&str>> = s.lines().map(|l| l.split('|').collect()).collect();
+    assert_eq!(rows.len(), want.len() + 1, "{s}");
+    let cents = |t: &str| (t.parse::<f64>().unwrap_or(0.0) * 100.0).round() as i64;
+    for (w, r) in want.iter().zip(&rows[1..]) {
+        assert_eq!(
+            (
+                r[0].parse().unwrap(),
+                r[1].to_owned(),
+                cents(r[3]) - cents(r[2]),
+                cents(r[4])
+            ),
+            *w
+        );
+    }
+}
+
+#[test]
+fn a_changed_statement_stays_a_statement() {
+    let (want, p) = over_new_year();
+    let l = layout::pages(&p.pdf()).unwrap();
+    let auto = tables::collect(&l, &Default::default());
+    let again = |areas: Vec<TableArea>| {
+        tables::collect(
+            &l,
+            &TableOptions {
+                areas,
+                ..Default::default()
+            },
+        )
+    };
+    // The areas that were found give the same table when they come back.
+    let same = again(auto[0].parts.clone());
+    assert_eq!(
+        (&same[0].cells, &same[0].parts, same.len()),
+        (&auto[0].cells, &auto[0].parts, 1)
+    );
+    // Without the line between two entries they share a row, and the amounts are no longer single ones.
+    let mut parts = auto[0].parts.clone();
+    parts[1].rows.remove(4);
+    let less = again(parts);
+    assert_eq!(less[0].rows, want.len());
+    assert!(less[0].cells.iter().any(|c| c.doubt == "This is not a single amount"));
+    // A line between an entry and its second line of details makes two rows.
+    let mut parts = auto[0].parts.clone();
+    let at = parts[0].rows[2];
+    parts[0].rows.insert(3, at + 15.0);
+    assert_eq!(again(parts)[0].rows, want.len() + 2);
+    // Debits and credits in one column, by taking out the line between them.
+    let mut parts = auto[0].parts.clone();
+    for p in &mut parts {
+        p.columns.remove(2);
+    }
+    let one = again(parts);
+    assert_eq!((one[0].columns, one[0].cells[2].text.as_str()), (4, "Debit Credit"));
+    // Parts that are said to stand alone are not joined.
+    let mut parts = auto[0].parts.clone();
+    parts[1].follows = Some(false);
+    let two = again(parts);
+    assert_eq!(two.iter().map(|t| t.parts.len()).collect::<Vec<_>>(), [1, 2]);
+}
+
+#[test]
+fn a_wrong_balance_is_named_and_kept_as_printed() {
+    let line = |rows: &[(&str, &str, &str)]| {
+        let mut p = Paper::new();
+        p.pages.push(String::new());
+        for (x, t) in [
+            (50.0, "Date"),
+            (110.0, "Details"),
+            (-395.0, "Amount"),
+            (-545.0, "Balance"),
+        ] {
+            p.put(x, 760.0, t);
+        }
+        for (i, r) in rows.iter().enumerate() {
+            let y = 744.0 - 14.0 * i as f32;
+            p.put(50.0, y, r.0);
+            p.put(110.0, y, "Fee");
+            p.put(-395.0, y, r.1);
+            p.put(-545.0, y, r.2);
+        }
+        read(&p)
+    };
+    let days = ["1 Nov 2026", "2 Nov 2026", "3 Nov 2026", "4 Nov 2026", "5 Nov 2026"];
+    let good = ["99.00", "98.00", "97.00", "96.00", "95.00"];
+    let rows = |b: [&'static str; 5]| -> Vec<_> { (0..5).map(|i| (days[i], "-1.00", b[i])).collect() };
+    note(&line(&rows(good))[0], "All 4 printed balances");
+    let t = line(&rows(["99.00", "98.00", "97.00", "96.00", "59.00"]));
+    let c = t[0].cells.iter().find(|c| c.text == "59.00").unwrap();
+    assert_eq!(c.value.as_deref(), Some("59.00"));
+    assert!(c.doubt.contains("does not follow"));
+    // When hardly any balance fits, that is said as well.
+    let t = line(&rows(["99.00", "12.00", "45.00", "7.00", "59.00"]));
+    note(&t[0], "right column");
+}

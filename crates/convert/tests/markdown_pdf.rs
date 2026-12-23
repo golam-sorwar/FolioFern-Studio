@@ -39,7 +39,7 @@ fn said<'a>(w: &'a [Warning], code: &str) -> Option<&'a str> {
 
 #[test]
 fn a_mixed_document_becomes_pages_with_its_picture_and_marked_source() {
-    let src = "# Plan für Übersicht\n\nWords with *slant*, **weight**, ~~old~~, `code` and [a link](https://a.example).\n\n- one\n    1. deep **bold**\n    2. next\n- [x] done\n- three\n\n  second paragraph\n\n| Name | Sum |\n|:--|--:|\n| a \\| b | `x` |\n| বাংলা | 漢字 |\n\n![A mark](img/my%20mark.png \"The mark\")\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n> A quote\n\n```rust\nfn main() {}\n```\n\n![Far](https://a.example/far.png)\n";
+    let src = "# Plan für Übersicht\n\nWords with *slant*, **weight**, ~~old~~, `code` and [a link](https://a.example).\n\n- one\n    1. deep **bold**\n    2. next\n- [x] done\n- three\n\n  second paragraph\n\n| Name | Sum |\n|:--|--:|\n| a \\| b | `x` |\n| বাংলা | 漢字 |\n\n![A mark](img/my%20mark.png \"The mark\")\n\n```d2\nflowchart TD\n  A --> B\n```\n\n> A quote\n\n```rust\nfn main() {}\n```\n\n![Far](https://a.example/far.png)\n";
     let (b, t, w) = make("mixed", src.as_bytes(), &MarkdownOptions::default());
     for x in [
         "Plan für Übersicht",
@@ -230,4 +230,98 @@ fn main() { // start
     let numbers = "---\ncitation-style: numeric\n---\n\nA [@group] and [@knuth].\n";
     let (_, t, _) = make_with("numbers", numbers.as_bytes(), &MarkdownOptions::default(), files());
     assert!(t.contains("A [1] and [2]") && t.contains("[2] Knuth, D. E."), "{t}");
+}
+
+#[test]
+fn a_drawing_gets_its_caption_and_a_mistake_names_its_line() {
+    let src = "# Plan\n\n```mermaid {caption=\"How it goes\"}\nflowchart LR\n  A[Begin here] -->|then| B{Ready?}\n```\n\nText after.\n\n> ```mermaid\n> flowchart TD\n>   A --> \n> ```\n\n```mermaid\nflowchart TD\n  A --> B[open\n```\n";
+    let (_, t, w) = make("drawing", src.as_bytes(), &MarkdownOptions::default());
+    for x in ["Begin here", "then", "Ready?", "How it goes", "Text after."] {
+        assert!(t.contains(x), "{x} is missing in {t}");
+    }
+    assert!(!t.contains("flowchart LR") && t.contains("B[open"), "{t}");
+    let m = said(&w, "md-drawing-failed").unwrap();
+    assert!(
+        m.contains("line 12: Flowchart") && m.contains("line 17: Flowchart: “]” is missing"),
+        "{m}"
+    );
+}
+
+#[test]
+fn a_large_drawing_is_named_turned_or_divided() {
+    let wide: String = (0..30).map(|i| format!("  A --> B{i}[Box number {i}]\n")).collect();
+    let page = |wish: &str| {
+        let src = format!("```mermaid {{{wish}}}\nflowchart TD\n{wide}```\n");
+        make(
+            &format!("large-{}", wish.replace('=', "-")),
+            src.as_bytes(),
+            &MarkdownOptions::default(),
+        )
+    };
+    let (_, t, w) = page("fit=page");
+    assert!(t.contains("Box number 29"));
+    assert!(said(&w, "md-drawing-small").unwrap().contains("fit=tiles"), "{w:?}");
+    let (b, t, w) = page("fit=tiles");
+    assert!(said(&w, "md-drawing-small").is_none(), "{w:?}");
+    assert!(
+        t.contains("Row 1 of 1, column 8 of 8") && t.contains("Box number 29"),
+        "{t}"
+    );
+    assert!(Doc::open(&b, None).unwrap().page_ids().len() < 8);
+    let (b, _, _) = page("fit=turn");
+    // Turned letters read upwards.
+    let v = Pdfium::get().unwrap().open(b, None).unwrap();
+    let words = v.text(0).unwrap().words();
+    assert!(words.iter().any(|w| w.area.h > w.area.w), "{words:?}");
+}
+
+#[test]
+fn every_kind_of_drawing_reaches_the_pages() {
+    let mut src = String::new();
+    let all = ff_convert::markdown::templates::all();
+    for (i, t) in all.iter().enumerate() {
+        src += &format!(
+            "```{} {{caption=\"Drawing {i} here\" data=table}}\n{}```\n\n",
+            t.language, t.source
+        );
+    }
+    let files = vec![
+        ("data.csv".to_owned(), b"name,amount\nOne,3141\nTwo,2718\n".to_vec()),
+        (
+            "places.csv".to_owned(),
+            b"name,longitude,latitude\nHere,5,45\n".to_vec(),
+        ),
+        (
+            "outline.geojson".to_owned(),
+            br#"{"type":"Polygon","coordinates":[[[0,40],[10,40],[10,50],[0,40]]]}"#.to_vec(),
+        ),
+    ];
+    let (b, t, w) = make_with("drawings", src.as_bytes(), &MarkdownOptions::default(), files);
+    assert!(w.is_empty(), "{w:?}");
+    for (i, own) in all.iter().enumerate() {
+        assert!(t.contains(&format!("Drawing {i} here")), "{}", own.name);
+    }
+    // One word out of each group, and a number that stands only in a table.
+    for x in [
+        "Take the bus",
+        "Prepare food",
+        "Order desks",
+        "Books lent",
+        "Rain on an island",
+        "3141",
+        "Database",
+    ] {
+        assert!(t.contains(x), "{x}");
+    }
+    // Drawings are lines and words, not pictures.
+    let d = Doc::open(&b, None).unwrap();
+    let picture = |o: &lopdf::Object| {
+        o.as_stream().is_ok_and(|s| {
+            s.dict
+                .get(b"Subtype")
+                .and_then(|t| t.as_name())
+                .is_ok_and(|n| n == b"Image")
+        })
+    };
+    assert!(!d.d.objects.values().any(picture));
 }

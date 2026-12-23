@@ -33,6 +33,8 @@ pub type Paper = [f64; 3];
 
 /// Notes and pictures with the same words are written once for every place in the source.
 const MESSAGES: usize = 12;
+/// Letters of drawings below this size, in points, are named as hard to read.
+const SMALLEST: f64 = 4.5;
 /// Colours of alerts by what they are called.
 const ALERTS: [(&str, &str); 7] = [
     ("note info abstract summary todo", "#0969da"),
@@ -585,11 +587,7 @@ impl Writer<'_> {
                 files: &self.beside.files,
             };
             match r.draw(&fence, on) {
-                Ok(d) => {
-                    let d = self.place(d);
-                    let _ = write!(self.out, "<p class=\"drawing\">{d}</p>");
-                    return;
-                }
+                Ok(d) => return self.figure(i, name, d),
                 Err(t) => {
                     let at = self.doc.code_place(i, t.line, t.column);
                     let words = format!("{name}: {}", t.message);
@@ -605,6 +603,102 @@ impl Writer<'_> {
             esc(language)
         );
         self.code("", &source, false);
+    }
+    /// A finished drawing with its caption, as large as the page and the wishes behind the language allow:
+    /// `fit=turn` turns it, `fit=tiles` divides it, `caption="…"` writes below it and `data=table` lists
+    /// its numbers.
+    fn figure(&mut self, i: usize, name: &str, d: Drawing) {
+        for n in &d.notes {
+            let at = self.doc.code_place(i, n.line, n.column);
+            self.say(
+                "md-drawing-part",
+                MdRange::new(at, at),
+                &format!("{name}: {}", n.message),
+            );
+        }
+        let b = &self.doc.tree().blocks[i];
+        let wish = |k: &str| b.attributes.get(k).unwrap_or("");
+        let [w, h] = self.room;
+        let table = if wish("data") == "table" {
+            d.table.clone()
+        } else {
+            vec![]
+        };
+        let share = wish("width")
+            .strip_suffix('%')
+            .and_then(|p| p.parse::<f64>().ok())
+            .map_or(1.0, |p| (p / 100.0).clamp(0.05, 1.0));
+        let small = |k: f64| k * self.options.size as f64 * 0.8 < SMALLEST;
+        let fit = |dw: f64, dh: f64| (w * share / dw).min((h - 60.0) / dh).min(1.0);
+        let id = b.attributes.id.as_deref().map(|i| format!(" id=\"{}\"", esc(i)));
+        let mut parts = vec![];
+        match wish("fit") {
+            "turn" => {
+                if small(fit(d.h, d.w)) {
+                    self.say(
+                        "md-drawing-small",
+                        b.range,
+                        &format!("{name}, even turned; try fit=tiles"),
+                    );
+                }
+                parts.push((
+                    Drawing {
+                        w: d.h,
+                        h: d.w,
+                        ops: vec![Op::Group {
+                            m: Matrix([0.0, -1.0, 1.0, 0.0, 0.0, d.w]),
+                            clip: None,
+                            ops: d.ops,
+                        }],
+                        ..Default::default()
+                    },
+                    String::new(),
+                ));
+            }
+            "tiles" => parts = tiles(d, w, h - 70.0),
+            _ => {
+                if small(fit(d.w, d.h)) {
+                    self.say(
+                        "md-drawing-small",
+                        b.range,
+                        &format!("{name}; try fit=turn or fit=tiles"),
+                    );
+                }
+                parts.push((d, String::new()));
+            }
+        }
+        let _ = write!(self.out, "<figure{}>", id.unwrap_or_default());
+        for (mut d, words) in parts {
+            let k = fit(d.w, d.h);
+            if k < 1.0 {
+                d.ops = vec![Op::Group {
+                    m: Matrix::scale(k, k),
+                    clip: None,
+                    ops: d.ops,
+                }];
+                (d.w, d.h) = (d.w * k, d.h * k);
+            }
+            let d = self.place(d);
+            let _ = write!(self.out, "<p class=\"drawing\">{d}</p>");
+            if !words.is_empty() {
+                let _ = write!(self.out, "<figcaption>{}</figcaption>", esc(&words));
+            }
+        }
+        let caption = wish("caption");
+        if !caption.is_empty() {
+            let dir = if rtl(caption) { " dir=\"rtl\"" } else { "" };
+            let _ = write!(self.out, "<figcaption{dir}>{}</figcaption>", esc(caption));
+        }
+        self.out += "</figure>";
+        if let Some((head, rows)) = table.split_first() {
+            let row = |r: &Vec<String>, tag: &str| {
+                let cells: String = r.iter().map(|c| format!("<{tag}>{}</{tag}>", esc(c))).collect();
+                format!("<tr>{cells}</tr>")
+            };
+            let _ = write!(self.out, "<table><thead>{}</thead>", row(head, "th"));
+            rows.iter().for_each(|r| self.out += &row(r, "td"));
+            self.out += "</table>";
+        }
     }
     /// Finds out what the document cites before the first page is written.
     fn cited(&mut self) {
@@ -674,10 +768,10 @@ impl Writer<'_> {
         }
     }
     /// Keeps a drawing for later and writes where it goes. Too large ones are made smaller.
-    fn place(&mut self, d: Drawing) -> String {
+    fn place(&mut self, mut d: Drawing) -> String {
         let [w, h] = self.room;
         let k = (w / d.w.max(0.1)).min((h - 40.0) / d.h.max(0.1)).min(1.0);
-        let d = if k < 1.0 {
+        d = if k < 1.0 {
             Drawing {
                 w: d.w * k,
                 h: d.h * k,
@@ -685,9 +779,9 @@ impl Writer<'_> {
                 ops: vec![Op::Group {
                     m: Matrix([k, 0.0, 0.0, k, 0.0, 0.0]),
                     clip: None,
-                    ops: d.ops,
+                    ops: std::mem::take(&mut d.ops),
                 }],
-                alt: d.alt,
+                ..d
             }
         } else {
             d
@@ -834,6 +928,46 @@ fn untabbed(l: &str) -> String {
     out
 }
 
+/// Divides a drawing into pages that overlap a little, each with words that say which one it is.
+fn tiles(d: Drawing, w: f64, h: f64) -> Vec<(Drawing, String)> {
+    const OVER: f64 = 14.0;
+    let count = |long: f64, room: f64| {
+        if long <= room {
+            1
+        } else {
+            ((long - OVER) / (room - OVER)).ceil().max(1.0) as usize
+        }
+    };
+    // More pages than this help nobody; the drawing gets smaller instead.
+    let mut k = 1.0;
+    while count(d.w * k, w) * count(d.h * k, h) > 40 {
+        k *= 0.9;
+    }
+    let (columns, rows) = (count(d.w * k, w), count(d.h * k, h));
+    let mut out = vec![];
+    for r in 0..rows {
+        for c in 0..columns {
+            let (x, y) = (c as f64 * (w - OVER), r as f64 * (h - OVER));
+            let (tw, th) = ((d.w * k - x).min(w), (d.h * k - y).min(h));
+            let group = |m, clip, ops| Op::Group { m, clip, ops };
+            let inner = group(Matrix([k, 0.0, 0.0, k, -x, -y]), None, d.ops.clone());
+            let clip = crate::builtin::ink::oblong(0.0, 0.0, tw, th);
+            let words = if rows * columns > 1 {
+                format!("Row {} of {rows}, column {} of {columns}", r + 1, c + 1)
+            } else {
+                String::new()
+            };
+            let tile = Drawing {
+                w: tw,
+                h: th,
+                ops: vec![group(Matrix::ID, Some(clip), vec![inner])],
+                ..Default::default()
+            };
+            out.push((tile, words));
+        }
+    }
+    out
+}
 /// Puts the drawings where their places are kept.
 fn draw(s: &mut Story, all: Vec<Drawing>) {
     if all.is_empty() {

@@ -1,5 +1,5 @@
 //! How much memory tasks may take together. A large task waits until enough of it is free.
-use ff_core::{Kind, Operation, Resource};
+use ff_core::{Kind, Operation};
 
 const MIB: u64 = 1 << 20;
 
@@ -43,13 +43,26 @@ fn read() -> Option<u64> {
     None
 }
 
-/// The part of the memory that all running tasks may take together.
-pub fn budget(r: Resource, total: u64) -> u64 {
-    match r {
-        Resource::Eco => total / 4,
-        Resource::Balanced => total / 2,
-        Resource::Fast => total * 7 / 10,
+/// Memory that could be used right now, in MiB, where the system says so without more effort.
+pub fn free() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let s = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let l = s.lines().find(|l| l.starts_with("MemAvailable:"))?;
+        Some(l.split_whitespace().nth(1)?.parse::<u64>().ok()? / 1024)
     }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: as above.
+        unsafe {
+            let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+            m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+            (GlobalMemoryStatusEx(&mut m) != 0).then_some(m.ullAvailPhys / MIB)
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    None
 }
 
 /// Roughly what a task takes at its peak, in MiB. It only decides how many run together, never whether one may run.
@@ -88,7 +101,6 @@ mod tests {
         let ocr = read(r#"[{"op":"ocr","languages":["eng"],"mode":"missing"}]"#);
         assert!(need(&ocr, 0) > 3 * need(&light, 0));
         assert!(need(&light, 200 * MIB) > 800);
-        assert!(budget(Resource::Eco, 8000) < budget(Resource::Balanced, 8000));
         assert!(total() > 256);
     }
 }

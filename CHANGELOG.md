@@ -6,6 +6,8 @@
 - Tables can be sorted, extended, moved and aligned with commands, pasted from a spreadsheet after a look at the result, and repaired side by side. Lists continue, indent and number themselves, and an item takes everything in it along
 - Find and replace with patterns shows every replacement first. There are several cursors, folding, an outline that moves sections, blocks with `/`, checks for links that lead nowhere, templates and a list of the documents in a folder
 - Unsaved Markdown documents come back after a crash, with their undo steps. When another program changes a file, you compare both and can keep both
+- **Markdown to PDF** is a tool of its own for .md, .markdown and .mdown files, with your pictures, notes, contents, formulas, sources, coloured code, settings under a name and a command for the command line
+- Diagrams, charts and maps in Markdown are drawn on your computer: Mermaid, DOT and a part of PlantUML, charts from your numbers, and maps from your own shapes. A mistake is named with its line and column
 - Videos and sound can be divided, joined and repaired, and parts can be removed. Stills, contact sheets, watermarks, subtitles, a second sound and a new background in place of a green screen are new
 - Before converting you see which tracks are copied, converted or left out, and can try five seconds. HDR and uneven frame times are kept
 - Sound has AIFF, album covers, fades, constant and variable bitrates, and a loudness that is measured first
@@ -18,7 +20,20 @@
 - Rebuilding pages as images first lists what this document would lose. The text can be recognised again in the new pages
 - Black-and-white scans are packed as fax pictures. Pictures in print colours, 16 bits, Lab and indexed inks, and soft masks, get smaller too
 - While you type, you are told when a paragraph runs over other content or has no room at the end of its page. The last lines can go on the next page, above a paragraph you choose or as the beginning of it, and both pages show the result before you apply it
+- Copy files safely: a folder, stick or card is copied and every copy is read back and compared before it counts. Moving is a separate choice and removes an original only after that. A drive that is unplugged or full stops the transfer, which goes on later, and a list of the files can be saved as CSV, JSON or Markdown. `foliofern copy` does the same
+- Jobs show speed and remaining time once they can be told, can be put in another order, and are paused in the middle of a file on Linux and macOS
+- Batches and transfers that a crash interrupted are offered on Home, to finish the rest
+- Automatic, Eco, Balanced and Performance decide how much works at once. Automatic looks at the battery and free memory
+- Temporary files can go to a folder you choose, and too little space is said before the work begins
+- Find a tool suggests what suits the open file before you type. Ctrl or ⌘ and J opens the jobs
+- Work can go on without the window. The symbol beside the clock shows it, pauses, resumes and stops
 - Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
+- Undoing right after moving something with the arrow keys takes back that move, not the step before it
+- Typing the whole name of a tool finds that tool first
+- Recognition reads print on grey boxes and marked lines, and notes that run up or down the edge of an upright page
+- Numbers above a trillion in OpenDocument workbooks no longer print as 0. A print area that a formula works out is named instead of printing one cell
+- Row lines of a table can be moved, added and removed like column lines, and you decide whether a part goes on with the table before it. A bank statement keeps its checked balances after such changes
+- Charts in Word, Excel and PowerPoint files are drawn, also those of sheets that hold only a chart. What a result lost is named with its slide or sheet and read before saving
 
 ## 0.3.0 · QuireHut
 
@@ -28,7 +43,6 @@
 - Updated the [screenshots](docs/screenshots) to show the current interface in both themes and at 1024 × 640.
 - Bank statements become one Excel sheet with a row for every entry. Days without a year, two-digit years, CR and DR marks and wrapped descriptions are understood, and the printed balances are used to check every amount
 - History: the files you opened and saved, by day, to open again, show in their folder, remove or clear
-- **Markdown to PDF** is a tool of its own for .md, .markdown and .mdown files, with your pictures, notes, contents, formulas, sources, coloured code, settings under a name and a command for the command line
 - Word, Excel, PowerPoint, CSV, RTF, OpenDocument texts and spreadsheets, and web pages become PDFs without LibreOffice. Each result names what it left out, such as charts. Older .doc, .xls and .ppt files still need LibreOffice
 - Video and sound can be converted without installing FFmpeg. HEVC videos can only be copied or have their sound taken out
 - 60 recognition languages and the models that enlarge pictures come with the installers

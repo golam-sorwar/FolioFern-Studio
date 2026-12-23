@@ -5,7 +5,8 @@ import FileThumb from '@/components/FileThumb.vue';
 import FernArt from '@/components/FernArt.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import { call } from '@/lib/bridge';
-import { bytes } from '@/lib/format';
+import { bytes, plural } from '@/lib/format';
+import { interrupted, refreshTransfers, unfinished } from '@/lib/transfers';
 import type { IconName } from '@/lib/icons';
 import {
   notify,
@@ -13,6 +14,7 @@ import {
   forgetUnsaved,
   leftovers,
   openTool,
+  openTransfer,
   pickAndOpen,
   recover,
   history,
@@ -22,6 +24,7 @@ import {
   saveSettings,
   settings,
   show,
+  track,
 } from '@/lib/store';
 import { hint } from '@/lib/shortcuts';
 import { toolById, tools, type Tool } from '@/lib/tools';
@@ -43,6 +46,30 @@ const starts: { label: string; icon: IconName; run: () => void }[] = [
   { label: 'Import scans', icon: 'scan', run: () => openTool('images-to-pdf') },
   { label: 'Paste picture', icon: 'paste', run: () => void paste() },
 ];
+async function forget(id: string, transfer: boolean) {
+  await call(transfer ? 'forgetInterrupted' : 'forgetUnfinished', { id }).catch(report);
+  await refreshTransfers().catch(report);
+}
+async function goOn(id: string) {
+  try {
+    openTransfer(await call('resumeTransfer', { id }));
+    await refreshTransfers();
+  } catch (e) {
+    report(e);
+  }
+}
+async function finish(id: string) {
+  try {
+    const job = await call('resume', { id });
+    if (job) {
+      await track(job);
+      notify('The rest is being worked on', 'See it under Jobs.');
+    }
+    await refreshTransfers();
+  } catch (e) {
+    report(e);
+  }
+}
 function edit() {
   picked.value = [...settings.favourites];
   editing.value = true;
@@ -97,6 +124,41 @@ onMounted(refreshHistory);
             Discard</button
           ><button type="button" class="btn primary" :aria-label="`Open ${u.name} with its changes`" @click="recover(u)">
             Open with changes
+          </button>
+        </li>
+      </ul>
+    </section>
+    <section v-if="unfinished.length || interrupted.length" aria-labelledby="stopped" class="kept">
+      <h2 id="stopped">Work that was interrupted</h2>
+      <p class="muted">
+        QuireHut ended before this was finished. Results that were saved are kept, and your originals are unchanged unless you
+        chose to move them.
+      </p>
+      <ul>
+        <li v-for="u in unfinished" :key="u.id" class="row wrap">
+          <AppIcon name="batch" :size="20" />
+          <span class="grow clip"
+            >{{ u.files === 1 ? u.name : `${u.name} and ${plural(u.files - 1, 'more file')}` }}
+            <span class="muted"
+              >{{ u.done.toLocaleString() }} of {{ u.files.toLocaleString() }} done, into {{ u.folder }}</span
+            ></span
+          >
+          <button type="button" class="btn" :aria-label="`Forget the batch with ${u.name}`" @click="forget(u.id, false)">
+            Forget</button
+          ><button type="button" class="btn primary" :aria-label="`Finish the batch with ${u.name}`" @click="finish(u.id)">
+            Finish the rest
+          </button>
+        </li>
+        <li v-for="t in interrupted" :key="t.id" class="row wrap">
+          <AppIcon name="copy" :size="20" />
+          <span class="grow clip"
+            >{{ t.from }} to {{ t.to }}
+            <span class="muted">{{ t.done.toLocaleString() }} of {{ t.files.toLocaleString() }} copied</span></span
+          >
+          <button type="button" class="btn" :aria-label="`Forget the transfer of ${t.from}`" @click="forget(t.id, true)">
+            Forget</button
+          ><button type="button" class="btn primary" :aria-label="`Go on with the transfer of ${t.from}`" @click="goOn(t.id)">
+            Go on
           </button>
         </li>
       </ul>

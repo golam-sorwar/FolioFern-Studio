@@ -11,10 +11,11 @@ import type { Session } from '@/bindings/Session';
 import type { Unsaved } from '@/bindings/Unsaved';
 import type { Settings } from '@/bindings/Settings';
 import { computed, reactive, ref, shallowReactive, shallowRef, watchEffect } from 'vue';
-import { asError, call, listen, windowDo } from './bridge';
+import { asError, call, listen, windowDo, windowStays } from './bridge';
 import { explain, note } from './format';
 import type { IconName } from './icons';
 import { remembered } from './languages';
+import { moving, refreshTransfers, transfers } from './transfers';
 import { start as first, toolById, type Field, type Values } from './tools';
 
 export type Tab =
@@ -27,7 +28,7 @@ const defaults: Settings = {
   motion: 'system',
   language: 'en',
   units: 'mm',
-  resource: 'balanced',
+  resource: 'auto',
   conflict: 'number',
   keepRecents: true,
   keepUnsaved: true,
@@ -282,6 +283,13 @@ export function closeTab(id: string, sure = false): void {
   if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
 }
 
+/** Shows a transfer in the tab it belongs to. */
+export function openTransfer(id: string): void {
+  const t = tabs.find((t) => t.kind === 'tool' && t.values?.transfer === id);
+  if (t) activeId.value = t.id;
+  else openTool('copy-files', [], { transfer: id });
+}
+
 /** Files that were opened and saved, from the newest. */
 export const history = ref<HistoryItem[]>([]);
 export async function refreshHistory(): Promise<void> {
@@ -336,17 +344,22 @@ export async function dropJob(job: string): Promise<void> {
 export const dropped = ref<((f: OpenedFile[]) => void) | null>(null);
 export const palette = ref(false);
 
+/** Tasks and transfers that go on or wait. */
+export const working = computed(
+  () => [...jobs.values()].filter((j) => !ended(j.state)).length + [...transfers.values()].filter((t) => moving(t.state)).length,
+);
 /** Closing the window: at once when nothing would be lost, otherwise after a question. */
-export const leaving = ref<{ unsaved: string[]; working: boolean } | null>(null);
+export const leaving = ref<{ unsaved: string[]; working: boolean; background?: boolean } | null>(null);
 function leave() {
-  const names = tabs.filter(hasUnsaved).map((t) => t.title),
-    working = [...jobs.values()].some((j) => !ended(j.state));
-  if (!names.length && !working) {
+  const names = tabs.filter(hasUnsaved).map((t) => t.title);
+  if (!names.length && !working.value) {
     void windowDo('leave');
     return;
   }
-  leaving.value = { unsaved: names, working };
-  void windowDo('stay');
+  leaving.value = { unsaved: names, working: working.value > 0 };
+  void windowStays().then((can) => {
+    if (leaving.value) leaving.value.background = can && leaving.value.working;
+  }, report);
 }
 
 /** Many small steps arrive while a batch runs; the table takes them in once per frame. */
@@ -389,6 +402,7 @@ export async function start(): Promise<void> {
       else void openFiles(e.data);
     } else if (e.type === 'scanned') scanned.value?.(e.data.file, e.data.blank);
     else if (e.type === 'markdown') outside.set(e.data.session, e.data.change);
+    else if (e.type === 'transfer') transfers.set(e.data.id, e.data);
     else Object.assign(settings, e.data);
   }, leave);
   try {
@@ -405,6 +419,7 @@ export async function start(): Promise<void> {
   void windowDo('ready');
   void refreshHistory();
   leftovers.value = await call('unsaved').catch(() => []);
+  await refreshTransfers().catch(report);
   capabilities.value = await call('capabilities').catch(() => null);
 }
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {

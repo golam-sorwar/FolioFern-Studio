@@ -119,7 +119,7 @@ impl Default for Settings {
             motion: Motion::System,
             language: "en".into(),
             units: LengthUnit::Mm,
-            resource: Resource::Balanced,
+            resource: Resource::Auto,
             conflict: Conflict::Number,
             keep_recents: true,
             keep_unsaved: true,

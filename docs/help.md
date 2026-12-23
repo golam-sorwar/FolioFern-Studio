@@ -52,7 +52,25 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 
 ## Manage background jobs
 
-Use **Pause queue** to hold pending files. Work already running can finish. Choose **Resume** to continue, or **Retry** after correcting a failed or cancelled job.
+**Jobs** in the sidebar lists what works and what waits, with speed and remaining time once they can be told.
+
+- **Pause** holds everything. On Linux and macOS, a file in progress goes on where it stopped; on Windows it is finished first. After closing the app, an unfinished file starts again.
+- The arrows change the order of tasks. **Files** shows what waits in a task, and **Next** puts one file first.
+- **Retry** runs failed and cancelled files again.
+- To close the window without stopping, choose **Keep working in the background**. The symbol beside the clock brings the window back, and pauses, resumes or stops all work. Some Linux desktops don't show such symbols; the choice is missing there.
+- If the app ended unexpectedly, **Home** offers to finish the rest of batches and transfers. Work with passwords isn't noted, on purpose.
+
+**Settings**, **General**, **Processing speed** decides how much runs at once. **Settings**, **Privacy** has the folder for temporary files.
+
+## Copy a card, stick or folder safely
+
+1. Open **Copy files safely** and choose where the files come from and where they go.
+2. Look at the summary: what is there already, which names are taken and what is left out. Links are never followed.
+3. Choose **Copy**. Each copy is read back from the destination and compared before it counts.
+
+Originals stay unless you choose **Move instead of copy**. Then each one is removed after its copy was compared and the original was read once more. An original with tags or other details that can't be copied stays, and the list says so. If the drive is unplugged or full, connect it or make space, and choose **Go on**. Eject a drive before you unplug it.
+
+From the command line: `foliofern copy /media/card --to ~/Pictures --report copied.csv`
 
 ## Make a photo an exact size
 
@@ -117,6 +135,8 @@ Choose **PDF to Excel** and open the statement. All pages become one sheet calle
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
+If a row or column is divided in the wrong place, use **Choose tables in a PDF**. Switch between **Columns** and **Rows**, then drag a line, double-click it to remove it, or double-click a free place to add one. On the keyboard, the arrow keys move a line and Delete removes it. **Goes on with the table before it** joins or separates the parts on two pages.
+
 ## Markdown Studio
 
 Choose **Markdown Studio** in the sidebar, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. The place you were at stays.
@@ -134,8 +154,10 @@ Saving to another folder asks whether addresses of pictures and links should be 
 ## Markdown to PDF
 
 1. Search for “md” or “readme” and open **Markdown to PDF**. Add one or several files.
-2. Under **Pictures and sources the files refer to**, choose the pictures, and a .bib or .json file if the text cites sources. Nothing else on your computer is opened, and nothing is loaded from the internet. A picture that is missing is named in the result.
+2. Under **Pictures and sources the files refer to**, choose the pictures, a .bib or .json file if the text cites sources, and the .csv, .json or .geojson files that charts and maps name. Nothing else on your computer is opened, and nothing is loaded from the internet. A picture that is missing is named in the result.
 3. Choose the paper, and whether to start with a table of contents. **Save these settings…** keeps them under a name, and Batch and folder rules can use them too.
+
+Diagrams, charts and maps in fences such as ```` ```mermaid ```` are drawn. [Diagrams, charts and maps](diagrams.md) shows an example of each kind and what isn’t supported.
 
 On the command line: `foliofern markdown README.md --with picture.png --contents -o out`
 

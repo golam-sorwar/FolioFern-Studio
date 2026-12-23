@@ -1,6 +1,7 @@
 //! Private staging, verification and atomic, collision-safe commit.
 use crate::names::numbered;
 use ff_core::{recipe::Conflict, FfError, Result};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -10,7 +11,7 @@ use std::{
 };
 
 /// Detects a file that was edited or swapped after the user opened it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub len: u64,
     modified: Option<SystemTime>,
@@ -19,16 +20,25 @@ pub struct Identity {
 impl Identity {
     pub fn of(p: &Path) -> Result<Self> {
         let m = fs::metadata(p)?;
+        #[cfg(windows)]
+        let unique = File::open(p).ok().and_then(|f| file_index(&f)).unwrap_or((0, 0));
+        #[cfg(unix)]
+        let unique = numbers(&m);
+        Self::with(m, unique)
+    }
+    /// Of a file that is open already, whatever its name leads to by now.
+    pub fn of_file(f: &File) -> Result<Self> {
+        let m = f.metadata()?;
+        #[cfg(windows)]
+        let unique = file_index(f).unwrap_or((0, 0));
+        #[cfg(unix)]
+        let unique = numbers(&m);
+        Self::with(m, unique)
+    }
+    fn with(m: fs::Metadata, unique: (u64, u64)) -> Result<Self> {
         if !m.is_file() {
             return Err(FfError::unsupported("not a regular file"));
         }
-        #[cfg(unix)]
-        let unique = {
-            use std::os::unix::fs::MetadataExt;
-            (m.dev(), m.ino())
-        };
-        #[cfg(windows)]
-        let unique = file_index(p).unwrap_or((0, 0));
         Ok(Self {
             len: m.len(),
             modified: m.modified().ok(),
@@ -42,6 +52,13 @@ impl Identity {
             Err(FfError::InputChanged)
         }
     }
+    /// The same length and time of the last change. Numbers of files differ after a drive was connected again.
+    pub fn looks_like(&self, o: &Self) -> bool {
+        self.len == o.len && self.modified.is_some() && self.modified == o.modified
+    }
+    pub fn modified(&self) -> Option<SystemTime> {
+        self.modified
+    }
     /// Whether both describe one physical file, including through links.
     pub fn file_key(&self) -> Option<(u64, u64)> {
         (self.unique != (0, 0)).then_some(self.unique)
@@ -51,12 +68,16 @@ impl Identity {
     }
 }
 
+#[cfg(unix)]
+fn numbers(m: &fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (m.dev(), m.ino())
+}
 /// Volume and file number, which stay the same whatever name or letter case leads to the file.
 #[cfg(windows)]
-fn file_index(p: &Path) -> Option<(u64, u64)> {
+fn file_index(f: &File) -> Option<(u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
-    let f = File::open(p).ok()?;
     // SAFETY: the handle is open for the whole call and the structure is plain data filled by it.
     unsafe {
         let mut i: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
@@ -90,11 +111,16 @@ fn digest(mut f: File) -> Result<([u8; 32], u64)> {
 }
 
 /// Owned temporary file, removed unless it was renamed into place.
-struct Staged(PathBuf);
+pub(crate) struct Staged(pub(crate) PathBuf);
 impl Drop for Staged {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
+}
+
+/// Hidden, and like no name a person would choose, so a file left by a crash can be recognised.
+pub(crate) fn staged_name() -> String {
+    format!(".{:032x}.tmp", rand::random::<u128>())
 }
 
 /// Copies a finished result next to its destination, verifies it, then moves it into place.
@@ -116,7 +142,7 @@ pub fn publish(
     if conflict == Conflict::Ask && want.symlink_metadata().is_ok() {
         return Err(FfError::DestinationExists);
     }
-    let staged = Staged(dir.join(format!(".{:032x}.tmp", rand::random::<u128>())));
+    let staged = Staged(dir.join(staged_name()));
     let mut out = OpenOptions::new().write(true).create_new(true).open(&staged.0)?;
     let mut input = File::open(result)?;
     let (mut h, mut n, mut buf) = (Sha256::new(), 0u64, vec![0u8; 1 << 18]);
@@ -144,12 +170,20 @@ pub fn publish(
 
     if conflict == Conflict::Replace {
         if let Ok(m) = want.symlink_metadata() {
-            if !m.is_file() {
-                return Err(FfError::invalid("only a regular file can be replaced"));
-            }
             let _ = fs::set_permissions(&staged.0, m.permissions());
         }
-        fs::rename(&staged.0, &want)?;
+    }
+    place(&staged.0, dir, name, conflict)
+}
+
+/// Gives a finished file its name. Only `Replace` ever takes the place of another file.
+pub(crate) fn place(staged: &Path, dir: &Path, name: &str, conflict: Conflict) -> Result<Outcome> {
+    let want = dir.join(name);
+    if conflict == Conflict::Replace {
+        if want.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+            return Err(FfError::invalid("only a regular file can be replaced"));
+        }
+        fs::rename(staged, &want)?;
         sync_dir(dir);
         return Ok(Outcome::Saved(want));
     }
@@ -159,7 +193,7 @@ pub fn publish(
         } else {
             dir.join(numbered(name, k))
         };
-        match move_new(&staged.0, &target) {
+        match move_new(staged, &target) {
             Ok(()) => {
                 sync_dir(dir);
                 return Ok(Outcome::Saved(target));

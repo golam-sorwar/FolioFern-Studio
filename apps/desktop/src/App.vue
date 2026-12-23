@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import JobsPanel from '@/components/JobsPanel.vue';
-import { jobs, ended, openTool } from '@/lib/store';
+import { openTool, working as busy } from '@/lib/store';
 const showJobs = ref(false);
-const busy = computed(() => [...jobs.values()].filter((j) => !ended(j.state)).length);
 import AppIcon from '@/components/AppIcon.vue';
 import AuthorCredit from '@/components/AuthorCredit.vue';
 import BrandMark from '@/components/BrandMark.vue';
@@ -113,6 +112,9 @@ useShortcuts({
   },
   close: () => closeTab(activeId.value),
   settings: () => show('settings'),
+  jobs: () => {
+    showJobs.value = true;
+  },
 });
 </script>
 <template>
@@ -153,7 +155,12 @@ useShortcuts({
           </button>
         </li>
         <li>
-          <button type="button" :aria-label="'Background jobs, ' + busy + ' active'" @click="showJobs = true">
+          <button
+            type="button"
+            :title="hint('jobs')"
+            :aria-label="'Background jobs, ' + busy + ' active'"
+            @click="showJobs = true"
+          >
             <AppIcon name="batch" /><span v-if="!collapsed">Jobs</span><strong v-if="busy">{{ busy }}</strong>
           </button>
         </li>
@@ -253,6 +260,16 @@ useShortcuts({
       <p v-if="leaving.working" class="muted">Files are still being processed. Finished results are kept, the rest will stop.</p>
       <div class="actions">
         <button type="button" class="btn danger" @click="windowDo('leave')">Close anyway</button
+        ><button
+          v-if="leaving.background"
+          type="button"
+          class="btn"
+          @click="
+            leaving = null;
+            void windowDo('hide');
+          "
+        >
+          Keep working in the background</button
         ><button type="button" class="btn primary" autofocus @click="leaving = null">Keep open</button>
       </div>
     </ModalDialog>

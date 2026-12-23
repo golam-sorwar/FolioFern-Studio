@@ -55,6 +55,10 @@ pub fn label(language: &str, source: &str) -> &'static str {
             "timeline" => "Timeline",
             "journey" => "User journey",
             "gitGraph" => "Git graph",
+            "xychart-beta" | "xychart" => "Chart",
+            "quadrantChart" => "Quadrant chart",
+            "sankey-beta" | "sankey" => "Flow of amounts",
+            "architecture-beta" | "architecture" => "Architecture",
             _ => "Diagram",
         };
         return name;
@@ -76,6 +80,8 @@ pub struct Fence<'a> {
     pub source: &'a str,
 }
 /// Where a renderer draws: fonts to measure with, the room there is, and files a person chose.
+///
+/// `info` of a fence may hold wishes for a drawing in braces: `{theme=grey}`.
 pub struct Surface<'a> {
     pub ink: &'a mut Ink,
     /// Width of the text, in points.
@@ -96,6 +102,12 @@ pub struct Drawing {
     pub ops: Vec<Op>,
     /// What it shows, for people who cannot see it.
     pub alt: String,
+    /// What was left out or is missing in its data, with places inside the source.
+    pub notes: Vec<Trouble>,
+    /// The numbers of a chart or map as a table, headings first.
+    pub table: Vec<Vec<String>>,
+    /// Boxes and the words they show when somebody points at them.
+    pub spots: Vec<([f64; 4], String)>,
 }
 /// Why a fence could not be drawn. Line and column count from 0 inside its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +129,13 @@ pub struct Registry(Vec<Box<dyn FenceRenderer>>);
 impl Registry {
     /// Every renderer this version has.
     pub fn standard() -> Self {
-        Self::default()
+        let mut r = Self::default();
+        r.add(Box::new(super::diagrams::Mermaid));
+        r.add(Box::new(super::diagrams::Dot));
+        r.add(Box::new(super::diagrams::Uml));
+        r.add(Box::new(super::charts::Charts));
+        r.add(Box::new(super::maps::Maps));
+        r
     }
     /// Later ones are asked first.
     pub fn add(&mut self, r: Box<dyn FenceRenderer>) {

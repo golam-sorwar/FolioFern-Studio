@@ -7,9 +7,10 @@ mod print;
 mod recovery;
 mod settings;
 mod store;
+mod unfinished;
 mod watch;
 
-pub use command::{Command, Event, Reply, Saved};
+pub use command::{Command, Event, Reply, Saved, ScratchPlace};
 pub use ff_export::files::natural;
 pub use history::{HistoryItem, Visit};
 pub use markdown::{
@@ -17,7 +18,8 @@ pub use markdown::{
 };
 pub use recovery::Unsaved;
 pub use settings::{SavedRecipe, Settings, WatchRule};
-pub use store::Broker;
+pub use store::{Broker, Work};
+pub use unfinished::Unfinished;
 
 use std::path::{Path, PathBuf};
 

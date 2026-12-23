@@ -71,7 +71,14 @@ function pick(o: ObjectRef, more: boolean) {
   ed.things.value = items.length ? { page: props.page, items } : null;
 }
 let timer = 0;
-async function settle(): Promise<boolean> {
+let running: Promise<boolean> | null = null;
+function settle(): Promise<boolean> {
+  return (running ??= apply().finally(() => {
+    running = null;
+    if (ed.moving.value === settle) ed.moving.value = null;
+  }));
+}
+async function apply(): Promise<boolean> {
   clearTimeout(timer);
   if (ed.pendingText.value === settle) ed.pendingText.value = null;
   const a = live.value,
@@ -87,6 +94,7 @@ async function settle(): Promise<boolean> {
 function change(a: Area) {
   live.value = a;
   ed.pendingText.value = settle;
+  ed.moving.value = settle;
 }
 function done() {
   clearTimeout(timer);

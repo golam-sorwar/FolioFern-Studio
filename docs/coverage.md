@@ -27,16 +27,16 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one, with cards, receipts, photos, books and piles. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, cards_are_cut_out_and_printed_in_their_real_size_on_one_page, UI flows scan, device, profiles, jam |
 | 07 | Compress PDF | §8 | Done | Lossless, quality presets, target size, a list of what is large and why, unused letters, difficult pictures | compression_and_grey, crates/pdf/tests/hard.rs, UI flow squeeze |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
-| 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
+| 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place, a_full_scan_with_a_typed_footer_gives_every_word_exactly_once, shaded_small_and_turned_print_on_one_page_is_read |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
-| 11 | Word to PDF | C02 | Partial | Built in; charts and some drawings are named as left out | office_round_trip_and_reconstruction |
-| 12 | PowerPoint to PDF | C02 | Partial | Built in; charts and some effects are named as left out | office_round_trip… |
-| 13 | Excel to PDF | C02 | Partial | Built in; charts are named as left out. Sheets, cells, width, repeated rows, direction | print_settings_of_a_workbook_are_followed |
+| 11 | Word to PDF | C02 | Partial | Built in, with charts and SmartArt; equations and some drawings are named as left out | office_round_trip_and_reconstruction, bars_of_a_chart_in_a_text_are_as_high_as_their_numbers |
+| 12 | PowerPoint to PDF | C02 | Partial | Built in, with charts; some effects are named as left out, with their slide | office_round_trip…, what_a_chart_loses_is_named_with_its_place |
+| 13 | Excel to PDF | C02 | Partial | Built in, with charts and chart sheets. Sheets, cells, width, repeated rows, direction | print_settings_of_a_workbook_are_followed, a_chart_without_stored_numbers_takes_them_from_the_cells |
 | 14 | HTML to PDF | C02 | Partial | Saved pages only; no web address | html_is_defused |
 | 15 | PDF to JPG | C02 | Done | – | every_pdf_tool_runs |
 | 16 | PDF to Word | C02 | Partial | Lists, tables, links, or every line where it was printed. Spacing differs | word_files_hold_real_lists_merged_cells_and_links |
 | 17 | PDF to PowerPoint | C02 | Partial | Text, shapes and pictures apart. Opened in LibreOffice only | slides_keep_pictures_shapes_and_text_apart |
-| 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns moved, cells to check named | a_statement_with_the_date_once_a_day_becomes_one_table, tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
+| 18 | PDF to Excel | C02 | Done | Tables found or marked by hand, columns and rows moved, parts joined or separated, cells to check named | a_statement_with_the_date_once_a_day_becomes_one_table, tables_join_over_pages_and_doubtful_totals_are_named, a_marked_area_is_read_with_its_own_column_lines, UI flow tables |
 | 19 | PDF to PDF/A | C02 | Done | PDF/A-2b, checked built in, and by veraPDF in development | archive_copies_are_complete, sign_check_and_archive |
 | 20 | Rotate PDF | P04 | Done | – | page_operations… |
 | 21 | Page numbers | P08 | Done | Arabic, Roman, Bates, start value | imposition_and_stamps |
@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-63 entries: 39 done, 23 partial, 1 not built.
+71 entries: 39 done, 31 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -143,11 +143,16 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | E1.1 | Sheets, ranges, headings, notes, hidden slides and missing fonts of Office files | Done | Untested | print_settings_of_a_workbook_are_followed, notes_and_hidden_slides_are_printed_on_request | – |
 | E1.2 | PDF to Word, as flowing text or as printed | Partial | Untested | word_files_hold_real_lists_merged_cells_and_links | Not opened in Microsoft Word. Text as printed doesn't reflow |
 | E1.3 | PDF to PowerPoint with text, shapes and pictures apart | Partial | Untested | slides_keep_pictures_shapes_and_text_apart | Not opened in Microsoft PowerPoint |
-| E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, UI flow tables | Row lines can't be moved |
+| E1.4 | Tables: areas, columns, joins over pages, values, doubtful cells and totals | Partial | Untested | tables_join_over_pages_and_doubtful_totals_are_named, dates_become_days, a_statement_over_new_year_reaches_excel_with_every_entry_and_balance, a_changed_statement_stays_a_statement, UI flow tables | – |
 | E1.5 | Web pages and Markdown with structure; saved pages with chosen files | Done | Untested | web_pages_and_markdown_keep_structure_and_escape_text, only_chosen_files_go_into_a_saved_page, UI flow webpage | Addresses are not fetched, on purpose |
 | E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, a_jam_or_a_pulled_cable_says_so_and_the_scanner_works_again, pages_before_a_jam_are_kept_and_no_early_end_is_silent, UI flows device, profiles, jam | No real scanner was tried; Windows has no scanning |
 | E1.7 | Scans put in order: upright, level, without dark edges and punch holes, with the scan kept | Done | Untested | a_page_scanned_askew_becomes_level, a_row_of_punch_holes_disappears, dark_edges_turn_to_paper_and_dark_content_stays, separate_photos_are_found_where_they_lie | Tried on generated pages only. Holes that look white are not found |
-| E1.8 | Markdown to PDF with chosen pictures, saved settings and the command line | Partial | Untested | every_file_is_written_back_byte_for_byte, a_mixed_document_becomes_pages_with_its_picture_and_marked_source, formulas_code_and_sources_are_set_and_mistakes_are_placed, UI flow markdown | Diagrams, charts and maps are shown as their source |
+| E1.8 | Markdown to PDF with chosen pictures, saved settings and the command line | Partial | Untested | every_file_is_written_back_byte_for_byte, a_mixed_document_becomes_pages_with_its_picture_and_marked_source, formulas_code_and_sources_are_set_and_mistakes_are_placed, UI flow markdown | Descriptions of drawings are not in the PDF |
+| E1.8a | Flowcharts, decision trees, organisation charts, networks, mind maps, sequences, classes, states, entities, architecture, journeys, Gantt, timelines, Git graphs, pie, XY, quadrants and Sankey in the Mermaid grammar | Partial | Untested | flowcharts_are_drawn_with_every_shape_group_and_style, messages_stand_between_their_participants, classes_entities_and_states_are_drawn, trees_plans_and_times_are_drawn, short_charts_are_drawn | Some parts of the grammar are left out and named, see docs/diagrams.md; not shown in the page yet |
+| E1.8b | Graphs in DOT, and use cases, activity, components, deployment, sequence, classes and states in PlantUML | Partial | Untested | graphs_are_drawn_in_ranks, plantuml_diagrams_are_drawn | Parts of both languages; other layouts, lanes and included files are not supported |
+| E1.8c | Charts from data in a part of Vega-Lite, with chosen CSV and JSON files, exact numbers and named gaps | Partial | Untested | charts_show_their_data, charts_keep_every_digit_and_name_what_is_missing, mistakes_in_charts_are_placed | No facets, expressions or full Vega |
+| E1.8d | Maps from GeoJSON, TopoJSON and rows: shading, markers, names, legend, three projections, attribution | Partial | Untested | maps_show_shapes_and_rows, a_lake_stays_open_on_a_map, wrong_maps_say_where | No outline is bundled; no globe or polar projection |
+| E1.8e | One drawing as SVG, PNG or PDF, drawn again only when it changed, an old one marked and never exported; templates | Partial | Untested | a_drawing_is_made_once_and_an_old_one_is_marked_and_never_exported, every_template_draws_without_a_warning, large_sources_end_in_time | The engine has it; the page has no button yet |
 | E1.9 | Markdown Studio: four views, tabs, outline, folding, scrolling both ways, look settings | Partial | Untested | a_part_reads_the_same_as_the_whole, UI flows write, papers | Tabs can't be shown side by side |
 | E1.10 | Markdown Studio: opening, saving, recovery, outside changes, pictures from allowed places | Partial | Untested | a_change_that_nobody_compared_is_not_given_up, a_worker_that_ended_gets_the_document_again_as_it_was, pictures_are_shown_only_from_allowed_places, UI flows write, outside | Renaming, attaching other files than pictures, opening .md files by default |
 | E1.11 | Markdown tables and lists: commands, pasted values, repair, moving with children | Done | Untested | UI flow grids, `apps/desktop/tests/markdown.test.ts` | – |
@@ -170,6 +175,9 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | G1.11 | Dragging pages between tabs, ink and overprint view, fast web view | Not built | Not built | – | Copying pages through Merge works |
 | H1 | Prepare for upload | Partial | Untested | a_phone_photo_becomes_a_picture_that_meets_every_requirement, phone_scans_become_a_searchable_document_below_a_size, many_photos_keep_their_capture_date_and_only_failures_run_again, UI flow prepare | Correcting page corners by hand |
 | H2 | Inspector, typed requests, preview, exceptions, ZIP, collisions | Partial | Untested | UI flows ask, foresee and collide, commands.test.ts | Folder rules don't check requirements |
+| J1 | Queue: speed and time, order, pause, cancel, controls without the window | Partial | Untested | crates/broker/tests/queue.rs, UI flow jobs | Holding a running file on Windows; the symbol beside the clock on macOS and Windows |
+| J2 | Folder for temporary files, space checks, recovery and safe copies | Partial | Untested | crates/export/tests/transfer.rs, crates/jobs/tests/transfer.rs, crates/broker/tests/queue.rs, UI flow transfer | Real USB sticks, SD cards and their file systems |
+| J3 | Automatic, Eco, Balanced and Performance; long lists; idle engines close | Partial | Untested | profile.rs, a_long_queue_answers_quickly_and_loses_nothing, fifty_heavy_tasks_never_run_more_than_the_profile_allows | Battery on a Mac |
 | K1.1 | One list of optional models: added from files, known by digest, tried, checked and removable | Done | Untested | crates/convert/tests/components.rs, UI flow models | – |
 | K1.2 | Translation with doubtful sentences named by page | Partial | Untested | nothing_is_dropped_from_a_document, numbers_are_compared_as_each_language_writes_them, references_must_survive | Not judged by readers of both languages; Office files and scans need a step before |
 | K1.3 | Enlarging and cleaning pictures, with a note that detail is made up | Done | Untested | UI flow models, restore.rs | About 2 minutes of processor time per million pixels |
@@ -243,5 +251,5 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | PDF | Adaptive search, Decode arrays, additional image decoders and optional raster output. Test broader colour profiles, masks, forms and signed document derivatives. |
 | Pictures | Target-size, animation timing, lossless and HEIC regressions. Manual cutout correction and picture replacement are covered by rows 65–66. Packaged HEIC and AVIF verification remains open. |
 | Video and audio | Playback and conversion, compression to a size, audio editing, cutting, splitting, joining, subtitles, watermarks, chroma key and repair: `crates/worker/tests/media.rs` and UI flow clips, checked with a second FFmpeg. Cutting out a person is not built, see [limitations](limitations.md). The encoders of macOS and Windows, real HDR footage and real cameras remain untested. |
-| Queue | Priority ordering, pause between files and retry. In-flight suspension, recovery, transfers, tray controls and battery-aware scheduling remain open. |
+| Queue | Order, pause inside a file, recovery, safe copies, controls beside the clock and profiles: rows J1 to J3. Real removable drives remain open. |
 | Validation | [Synthetic fixtures and limits](benchmarks.md). Large-file performance, accessibility and full packaged validation remain open. |

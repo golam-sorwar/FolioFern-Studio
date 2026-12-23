@@ -1,11 +1,11 @@
 //! State behind the interface and the handling of every command.
 use crate::{
-    command::{Command, Event, Grant, RecipeList, Reply, Saved},
+    command::{Command, Event, Grant, RecipeList, Reply, Saved, ScratchPlace},
     history::{self, History, Visit},
     markdown::{self, Papers},
     recovery::Recovery,
     settings::{self, read, write, Settings},
-    watch, Places, Shell,
+    unfinished, watch, Places, Shell,
 };
 use ff_core::{
     protocol::{Answer, Ask, Edit, Input},
@@ -13,7 +13,12 @@ use ff_core::{
     *,
 };
 use ff_export::{files, is_one_of, publish, Identity, Outcome};
-use ff_jobs::{id, viewer::Doc, Item, Program, Queue, Scanning, Target, Viewer};
+use ff_jobs::{
+    id, profile,
+    transfer::{self, From as Origin},
+    viewer::Doc,
+    Item, Notes, Program, Queue, Scanning, Target, Transfers, Viewer,
+};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -50,6 +55,16 @@ struct Sess {
 pub(crate) enum Allowed {
     Folder(PathBuf),
     File(PathBuf),
+    /// Files to copy as they are.
+    Files(Vec<PathBuf>),
+}
+
+/// What goes on besides the window, for controls that work without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Work {
+    /// Files that wait or are worked on or copied.
+    pub files: usize,
+    pub paused: bool,
 }
 
 #[derive(Default)]
@@ -69,6 +84,12 @@ pub struct Broker {
     _lock: fs::File,
     state: Mutex<State>,
     queue: Queue,
+    transfers: Transfers,
+    /// Notes about transfers and batches, for the start after a crash.
+    copies: Notes,
+    batches: Notes,
+    /// Working folders in a place the person chose, with their locks. The last one is in use.
+    chosen: Mutex<Vec<(PathBuf, fs::File)>>,
     viewer: Viewer,
     pub(crate) thumbs: Viewer,
     pub(crate) papers: Papers,
@@ -112,13 +133,19 @@ pub(crate) fn missing(what: &str) -> FfError {
     FfError::invalid(format!("the {what} is no longer available"))
 }
 
+/// Holds the working folders in a place that somebody chose.
+const CHOSEN: &str = "QuireHut temporary files";
 /// Private working folder. Folders left by crashed runs are removed; those in use are locked.
-fn workspace(cache: &Path) -> Result<(PathBuf, fs::File)> {
-    let root = cache.join("work");
-    fs::create_dir_all(&root)?;
-    for e in fs::read_dir(&root)?.flatten() {
+fn workspace(root: &Path) -> Result<(PathBuf, fs::File)> {
+    fs::create_dir_all(root)?;
+    if !fs::symlink_metadata(root)?.is_dir() {
+        return Err(FfError::invalid("choose another folder; a link stands in the way here"));
+    }
+    for e in fs::read_dir(root)?.flatten() {
         let p = e.path();
-        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let own = name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        if !own || !e.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
         let free = fs::File::open(p.join("lock")).map_or(true, |f| f.try_lock().is_ok());
@@ -131,7 +158,16 @@ fn workspace(cache: &Path) -> Result<(PathBuf, fs::File)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        // Some drives accept this and still let everybody read.
+        let kept = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            .and_then(|()| fs::metadata(&dir))
+            .is_ok_and(|m| m.permissions().mode() & 0o077 == 0);
+        if !kept {
+            let _ = fs::remove_dir(&dir);
+            return Err(FfError::invalid(
+                "this drive can’t keep temporary files private; choose a folder on another one",
+            ));
+        }
     }
     let f = fs::File::create(dir.join("lock"))?;
     f.try_lock().map_err(|_| FfError::Io {
@@ -142,7 +178,8 @@ fn workspace(cache: &Path) -> Result<(PathBuf, fs::File)> {
 
 impl Broker {
     pub fn new(shell: Arc<dyn Shell>, places: Places) -> Result<Arc<Self>> {
-        let (scratch, lock) = workspace(&places.cache)?;
+        let work = places.cache.join("work");
+        let (scratch, lock) = workspace(&work)?;
         let settings: Settings = read(&places.config.join("settings.json"))
             .filter(|s: &Settings| s.check().is_ok())
             .unwrap_or_default();
@@ -152,17 +189,38 @@ impl Broker {
             languages: Some(places.config.join("languages")),
             components: Some(places.config.join("components")),
         };
+        let run = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let notes = |n: &str| Notes::new(places.cache.join(n), work.clone(), &run);
+        let (copies, batches) = (notes("transfers"), notes("batches"));
+        let noted = batches.clone();
         let queue = Queue::new(
             program.clone(),
             scratch.clone(),
-            Box::new(move |e| out.emit(Event::Job(e))),
+            Box::new(move |e| {
+                unfinished::heard(&noted, &e);
+                out.emit(Event::Job(e));
+            }),
         );
         queue.set_limit(settings.resource);
+        // A folder that isn't there, such as on a drive that is away, must not stop the start, nor be made again:
+        // that would fill the system disk instead.
+        let chosen: Vec<_> = read::<PathBuf>(&places.config.join("scratch.json"))
+            .filter(|p| p.is_dir())
+            .and_then(|p| workspace(&p.join(CHOSEN)).ok())
+            .into_iter()
+            .collect();
+        if let Some((d, _)) = chosen.last() {
+            queue.set_scratch(d.clone());
+        }
+        let out = shell.clone();
+        let transfers = Transfers::new(
+            settings.keep_unsaved.then(|| copies.clone()),
+            Box::new(move |s| out.emit(Event::Transfer(s))),
+        );
         let history = Arc::new(History::new(&places.config, &scratch, settings.keep_recents));
         let saved = history.clone();
         queue.on_saved(move |p| saved.add(p, Visit::Saved));
         let viewer = |s: &Path| Viewer::new(program.clone(), s.to_path_buf());
-        let run = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let b = Arc::new(Self {
             history,
             recovery: Recovery::new(&places.cache, &run),
@@ -184,6 +242,10 @@ impl Broker {
                 ..Default::default()
             }),
             queue,
+            transfers,
+            copies,
+            batches,
+            chosen: Mutex::new(chosen),
             places,
         });
         let _ = ff_jobs::process::ADDED_FONTS.set(b.fonts());
@@ -196,11 +258,10 @@ impl Broker {
             std::thread::sleep(Duration::from_secs(5));
             match w.upgrade() {
                 Some(b) => {
-                    b.viewer.tend();
-                    b.thumbs.tend();
-                    b.writer.tend();
-                    b.checks.tend();
-                    b.reader.tend();
+                    let idle = profile::idle(b.lock().settings.resource);
+                    for v in [&b.viewer, &b.thumbs, &b.writer, &b.checks, &b.reader] {
+                        v.tend(idle);
+                    }
                 }
                 None => return,
             }
@@ -280,7 +341,84 @@ impl Broker {
         &self.places.config
     }
     pub fn busy(&self) -> usize {
-        self.queue.active()
+        self.queue.active() + self.transfers.active()
+    }
+    pub fn work(&self) -> Work {
+        let (q, t) = (self.queue.overview(), self.transfers.paused());
+        Work {
+            files: q.files + self.transfers.active(),
+            paused: (q.files > 0 || t.is_some()) && (q.files == 0 || q.paused) && t != Some(false),
+        }
+    }
+    /// Pauses all work of the queue and all transfers, or lets them go on.
+    pub fn pause_all(&self, on: bool) {
+        self.queue.pause_all(on);
+        self.transfers.pause_all(on);
+    }
+    pub fn stop_all(&self) {
+        self.queue.cancel_all();
+        self.transfers.cancel_all();
+    }
+    /// Hands a batch to the queue, with a note for the case that the application ends unexpectedly.
+    fn submit(&self, items: Vec<Item>) -> Result<String> {
+        let job = id();
+        if self.lock().settings.keep_unsaved {
+            unfinished::begin(&self.batches, &job, &items);
+        }
+        let r = self.queue.submit_as(job.clone(), items);
+        if r.is_err() {
+            self.batches.end(&job);
+        }
+        r
+    }
+    fn places(&self) -> MutexGuard<'_, Vec<(PathBuf, fs::File)>> {
+        self.chosen.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Every private working folder of this run.
+    fn scratches(&self) -> Vec<PathBuf> {
+        let mut v = vec![self.scratch.clone()];
+        v.extend(self.places().iter().map(|p| p.0.clone()));
+        v
+    }
+    fn scratch_place(&self) -> ScratchPlace {
+        let chosen = read::<PathBuf>(&self.config().join("scratch.json"));
+        let used = self.places().last().map(|p| p.0.clone());
+        let missing = chosen
+            .as_ref()
+            .is_some_and(|c| !used.as_ref().is_some_and(|u| u.starts_with(c) && u.is_dir()));
+        let at = used.filter(|_| chosen.is_some() && !missing);
+        ScratchPlace {
+            name: chosen.map(|c| {
+                c.file_name()
+                    .map_or_else(|| "Drive".into(), |n| n.to_string_lossy().into_owned())
+            }),
+            free: ff_export::disk::free(at.as_ref().unwrap_or(&self.scratch)),
+            missing,
+        }
+    }
+    /// Work that has begun ends where it began. Nothing is moved.
+    fn choose_scratch(&self, usual: bool) -> Result<ScratchPlace> {
+        let file = self.config().join("scratch.json");
+        if usual {
+            if file.exists() {
+                fs::remove_file(&file)?;
+            }
+            self.queue.set_scratch(self.scratch.clone());
+        } else if let Some(p) = self.shell.pick_folder() {
+            let new = workspace(&p.join(CHOSEN))?;
+            write(&file, &p)?;
+            self.queue.set_scratch(new.0.clone());
+            self.places().push(new);
+        }
+        Ok(self.scratch_place())
+    }
+    fn prepare(&self, r: &TransferRequest) -> Result<(transfer::Prepared, TransferPlan)> {
+        let from = match self.allowed(&r.from)? {
+            Allowed::Folder(p) => Origin::Folder(p),
+            Allowed::Files(p) => Origin::Files(p),
+            Allowed::File(_) => return Err(FfError::invalid("choose files or a folder to copy")),
+        };
+        transfer::prepare(&from, &self.folder(&r.to)?, r.conflict, r.remove, r.hidden)
     }
     pub fn unsaved(&self) -> usize {
         self.lock().sessions.values().filter(|s| s.at != s.saved_at).count() + self.papers_unsaved()
@@ -382,16 +520,21 @@ impl Broker {
         }
     }
     fn grant(&self, a: Allowed) -> Grant {
-        let (p, folder) = match &a {
-            Allowed::Folder(p) => (p, true),
-            Allowed::File(p) => (p, false),
+        let name = |p: &PathBuf| {
+            p.file_name().map_or_else(
+                || p.to_string_lossy().into_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            )
+        };
+        let (name, folder) = match &a {
+            Allowed::Folder(p) => (name(p), true),
+            Allowed::File(p) => (name(p), false),
+            Allowed::Files(p) if p.len() == 1 => (name(&p[0]), false),
+            Allowed::Files(p) => (format!("{} files", p.len()), false),
         };
         let g = Grant {
             grant: id(),
-            name: p.file_name().map_or_else(
-                || p.to_string_lossy().into_owned(),
-                |n| n.to_string_lossy().into_owned(),
-            ),
+            name,
             folder,
         };
         self.lock().grants.insert(g.grant.clone(), a);
@@ -416,7 +559,7 @@ impl Broker {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.queue.submit(vec![Item {
+        self.submit(vec![Item {
             inputs: vec![Input {
                 path: file.into(),
                 name: n.clone(),
@@ -428,6 +571,7 @@ impl Broker {
             pattern: r.output.name,
             target: Target::Folder(to.into(), r.output.conflict),
             private: vec![],
+            number: None,
         }])
     }
 
@@ -728,6 +872,7 @@ impl Broker {
             Some(d) => match self.allowed(&d.grant)? {
                 Allowed::Folder(p) => Target::Folder(p, d.conflict),
                 Allowed::File(p) => Target::File(p),
+                Allowed::Files(_) => return Err(FfError::invalid("choose a folder")),
             },
         };
         if r.steps.is_empty() {
@@ -753,6 +898,7 @@ impl Broker {
                 pattern: r.pattern.clone(),
                 target: target.clone(),
                 private: own.iter().filter(|f| f.copy).map(|f| f.path.clone()).collect(),
+                number: None,
             }
         };
         let own = r.inputs.iter().map(|i| self.source(i)).collect::<Result<Vec<_>>>()?;
@@ -820,7 +966,7 @@ impl Broker {
             }
         }
         self.queue.set_limit(r.resource);
-        self.queue.submit(items)
+        self.submit(items)
     }
     fn check(&self, handle: String) -> Result<DocumentCheck> {
         let checking = || self.checking.lock().unwrap_or_else(|e| e.into_inner());
@@ -943,6 +1089,7 @@ impl Broker {
                     &o.guards,
                 )?
             }
+            Allowed::Files(_) => return Err(FfError::invalid("choose a folder")),
         };
         match r {
             Outcome::Saved(p) if o.saved => {
@@ -1126,7 +1273,7 @@ impl Broker {
                 })
                 .sum()
         }
-        size(&self.scratch)
+        self.scratches().iter().map(|d| size(d)).sum()
     }
 
     pub fn run(&self, c: Command) -> Result<Reply> {
@@ -1713,10 +1860,94 @@ impl Broker {
                 self.queue.cancel(&job, item)?;
                 done()
             }
-            Command::Prioritize { job, first } => {
-                self.queue.prioritize(&job, first)?;
+            Command::Prioritize {
+                job,
+                first,
+                item,
+                before,
+            } => {
+                self.queue.prioritize(&job, item, first, before.as_deref())?;
                 done()
             }
+            Command::QueueOrder => to_json(self.queue.order()),
+            Command::Unfinished => to_json(unfinished::list(&self.batches)),
+            Command::Resume { id } => {
+                let items = unfinished::rest(&self.batches, &id)?;
+                let job = if items.is_empty() {
+                    Value::Null
+                } else {
+                    json!(self.submit(items)?)
+                };
+                self.batches.forget(&id)?;
+                Ok(Reply::Json(job))
+            }
+            Command::ForgetUnfinished { id } => {
+                self.batches.forget(&id)?;
+                done()
+            }
+            Command::PickTransfer { folder } => {
+                let a = if folder {
+                    self.shell.pick_folder().map(Allowed::Folder)
+                } else {
+                    Some(self.shell.pick_files(true, &[]))
+                        .filter(|f| !f.is_empty())
+                        .map(Allowed::Files)
+                };
+                to_json(a.map(|a| self.grant(a)))
+            }
+            Command::PlanTransfer { request } => to_json(self.prepare(&request)?.1),
+            Command::StartTransfer { request } => to_json(self.transfers.start(self.prepare(&request)?.0)?),
+            Command::Transfers => to_json(self.transfers.list()),
+            Command::TransferRows { id, from, count, only } => to_json(self.transfers.rows(&id, from, count, only)?),
+            Command::PauseTransfer { id, on } => {
+                self.transfers.pause(&id, on)?;
+                done()
+            }
+            Command::CancelTransfer { id } => {
+                self.transfers.cancel(&id)?;
+                done()
+            }
+            Command::RetryTransfer { id, conflict } => {
+                self.transfers.retry(&id, conflict)?;
+                done()
+            }
+            Command::ForgetTransfer { id } => {
+                self.transfers.forget(&id);
+                done()
+            }
+            Command::SaveTransferReport { id, format } => {
+                let text = self.transfers.report(&id, format)?;
+                let ending = match format {
+                    ListFormat::Csv => "csv",
+                    ListFormat::Json => "json",
+                    ListFormat::Markdown => "md",
+                };
+                let Some(to) = self.shell.pick_save(&format!("Copied files.{ending}")) else {
+                    return to_json(false);
+                };
+                let part = self.scratch.join(ff_jobs::id());
+                fs::write(&part, text)?;
+                let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                // The dialog asked before it gave the name of a file that exists.
+                let r = publish(
+                    &part,
+                    to.parent().unwrap_or(Path::new(".")),
+                    &name,
+                    Conflict::Replace,
+                    &[],
+                );
+                let _ = fs::remove_file(&part);
+                r?;
+                to_json(true)
+            }
+            Command::InterruptedTransfers => to_json(self.transfers.interrupted()),
+            Command::ResumeTransfer { id } => to_json(self.transfers.resume(&id)?),
+            Command::ForgetInterrupted { id } => {
+                self.transfers.forget_interrupted(&id)?;
+                done()
+            }
+            Command::Scratch => to_json(self.scratch_place()),
+            Command::ChooseScratch { usual } => to_json(self.choose_scratch(usual)?),
             Command::Pause { job, on } => {
                 self.queue.pause(&job, on)?;
                 done()
@@ -1821,7 +2052,10 @@ impl Broker {
                 self.queue.set_limit(settings.resource);
                 if !settings.keep_unsaved {
                     self.recovery.end();
+                    self.batches.end_all();
                 }
+                self.transfers
+                    .keep_notes(settings.keep_unsaved.then(|| self.copies.clone()));
                 self.history.keep(settings.keep_recents);
                 self.lock().settings = settings.clone();
                 self.shell.emit(Event::SettingsChanged(settings));
@@ -1925,11 +2159,11 @@ impl Broker {
                                 .flat_map(|x| x.edits.iter().flat_map(|e| e.extras.iter().map(|i| &i.path))),
                         )
                         .chain(&drafts)
-                        .filter(|p| p.starts_with(&self.scratch))
                         .cloned()
                         .collect()
                 };
-                for e in fs::read_dir(&self.scratch)?.flatten() {
+                let dirs = self.scratches();
+                for e in dirs.iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten() {
                     let p = e.path();
                     if e.file_name() == "lock" || used.iter().any(|u| u.starts_with(&p)) {
                         continue;
@@ -1954,14 +2188,20 @@ impl Broker {
     }
     /// Ends all work and removes private files.
     pub fn close(&self) {
+        self.transfers.close();
         self.queue.close();
+        self.batches.end_all();
         self.viewer.end();
         self.thumbs.end();
         self.writer.end();
         self.recovery.end();
         self.checks.end();
         self.reader.end();
-        let _ = fs::remove_dir_all(&self.scratch);
+        for d in self.scratches() {
+            let _ = fs::remove_dir_all(&d);
+            // Only goes when nobody else uses the folder that was made for this.
+            let _ = d.parent().filter(|p| p.ends_with(CHOSEN)).map(fs::remove_dir);
+        }
     }
 }
 

@@ -13,7 +13,7 @@ use std::{collections::HashMap, rc::Rc};
 #[derive(Debug, Clone, Default)]
 pub struct Letters {
     pub size: Option<f64>,
-    bold: Option<bool>,
+    pub bold: Option<bool>,
     italic: Option<bool>,
     under: Option<Rule>,
     strike: Option<Rule>,
@@ -63,6 +63,12 @@ macro_rules! over {
     ($a:ident, $b:ident, $($f:ident),*) => { $(if $b.$f.is_some() { $a.$f = $b.$f.clone(); })* };
 }
 impl Letters {
+    pub fn sized(size: f64) -> Self {
+        Self {
+            size: Some(size),
+            ..Default::default()
+        }
+    }
     pub fn read(e: El) -> Self {
         let font = |k: &str| {
             e.kid(k)
@@ -235,6 +241,13 @@ pub fn levels(e: Option<El>, base: &Levels) -> Levels {
     v
 }
 
+/// A chart in the form that came after the one read here, such as a waterfall or a tree map.
+pub fn newer(e: El) -> bool {
+    e.kids("Choice").any(|c| {
+        c.at("Requires")
+            .is_some_and(|r| r.split_whitespace().any(|r| r.starts_with("cx")))
+    })
+}
 /// The box of a text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
@@ -431,7 +444,7 @@ impl Scene<'_, '_> {
         t.font(own.map(|o| t.font(o)).filter(|o| !o.is_empty()).unwrap_or(latin))
             .to_owned()
     }
-    fn look(&self, l: &Letters, shrink: f64, link: Option<Rc<Target>>, like: char, ground: Option<Rgb>) -> Look {
+    pub fn look(&self, l: &Letters, shrink: f64, link: Option<Rc<Target>>, like: char, ground: Option<Rgb>) -> Look {
         let size = l.size.unwrap_or(18.0) * shrink;
         let raise = l.raise.unwrap_or(0.0);
         let mut look = Look {
@@ -798,8 +811,19 @@ impl Scene<'_, '_> {
                             ops.extend(o);
                         }
                         "chart" => {
-                            self.ink.miss("charts");
-                            ops.push(super::docx::outline(f.w, f.h));
+                            let part = g.rel("id").and_then(|i| self.rels.get(i)).filter(|r| !r.outside);
+                            let part = part.filter(|r| r.kind == "chart").map(|r| r.target.clone());
+                            let drawn = match part {
+                                Some(p) => super::chart::draw(self, &p, f.w, f.h)?,
+                                None => None,
+                            };
+                            match drawn {
+                                Some(o) => ops.extend(o),
+                                None => {
+                                    self.ink.miss("charts");
+                                    ops.push(super::docx::outline(f.w, f.h));
+                                }
+                            }
                         }
                         "relIds" => match self.diagram(g)? {
                             Some(o) => ops.extend(o),
@@ -844,6 +868,9 @@ impl Scene<'_, '_> {
                             .any(|d| d.is("sp") || d.is("pic") || d.is("grpSp") || d.is("graphicFrame"))
                 };
                 let pick = c.children().find(known).or(c.kid("Fallback"));
+                if newer(c) {
+                    self.ink.miss("charts of the newest kinds, such as waterfalls");
+                }
                 match pick {
                     Some(p) => self.tree(p, find, depth + 1)?,
                     None => {
@@ -948,7 +975,7 @@ impl Scene<'_, '_> {
         Ok(out)
     }
     /// The drawing a program stored for a diagram.
-    fn diagram(&mut self, g: El) -> Result<Option<Vec<Op>>> {
+    pub fn diagram(&mut self, g: El) -> Result<Option<Vec<Op>>> {
         let Some(data) = g.rel("dm").and_then(|i| self.rels.get(i)).map(|r| r.target.clone()) else {
             return Ok(None);
         };

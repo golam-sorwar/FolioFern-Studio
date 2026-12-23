@@ -19,6 +19,8 @@ const LONGEST: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+// Windows says nothing about its printers yet.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub enum PrinterState {
     Ready,
     Printing,

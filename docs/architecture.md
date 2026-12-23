@@ -9,9 +9,9 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 
 - **Page** (`apps/desktop/src`): draws the interface. It holds random handles, never paths, and cannot reach files, the shell or the network.
 - **Broker** (`crates/broker`): owns opened files, document sessions, settings, recipes and folder rules. It is the only part that turns a handle into a path.
-- **Queue** (`crates/jobs`): runs one worker per item, limits how many run together, and handles pause, cancel and retry.
+- **Queue** (`crates/jobs`): runs one worker per item, limits how many run together by processor, memory, disk and graphics card (`profile.rs`), and handles order, pause, cancel and retry. `transfer.rs` copies between folders. `notes.rs` keeps what a crash would lose; the broker offers it again.
 - **Workers** (`crates/worker`): `folio-worker view` keeps open documents ready; `folio-worker job` does one task and exits, which returns all of its memory. Untrusted files are parsed only here.
-- **Export** (`crates/export`): writes beside the destination, reads back, compares and moves into place.
+- **Export** (`crates/export`): writes beside the destination, reads back, compares and moves into place. `transfer.rs` does this for plain copies and never follows a link.
 - **Command line** (`crates/cli`): the same operations, queue and saving, without the page.
 
 `crates/core/src/ops.rs` defines every operation as plain data. The editor, tools, batches, recipes and the command line all send these values to `crates/worker/src/pipeline.rs`, so a result never depends on where it was started. TypeScript types are generated from Rust by the tests.

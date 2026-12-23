@@ -475,14 +475,11 @@ pub fn read(b: &[u8], ink: &mut Ink) -> Result<Vec<Sheet>> {
         let Some(r) = s.rel("id").and_then(|i| rels.get(i)).filter(|r| !r.outside) else {
             continue;
         };
-        if r.kind != "worksheet" {
-            ink.miss(if r.kind == "chartsheet" {
-                "charts"
-            } else {
-                "sheets with macros or dialogs"
-            });
+        if !matches!(r.kind.as_str(), "worksheet" | "chartsheet") {
+            ink.miss("sheets with macros or dialogs");
             continue;
         }
+        ink.place = format!("“{}”", s.at("name").unwrap_or(""));
         let Some(t) = pack.text(&r.target) else {
             return Err(FfError::damaged("a sheet of the workbook is missing"));
         };
@@ -501,7 +498,14 @@ pub fn read(b: &[u8], ink: &mut Ink) -> Result<Vec<Sheet>> {
         }
         sheet.name = s.at("name").unwrap_or("").to_owned();
         if let Some(a) = names.get(&(i, "_xlnm.Print_Area".to_owned())) {
-            sheet.areas = references(a).iter().filter_map(|a| area(a)).take(1000).collect();
+            // The first cell of a formula is not its result. Names of sheets in quotes may hold anything.
+            let formula = a.split('\'').step_by(2).any(|p| p.contains('('));
+            if !formula {
+                sheet.areas = references(a).iter().filter_map(|a| area(a)).take(1000).collect();
+            }
+            if sheet.areas.is_empty() && !a.trim().is_empty() {
+                ink.miss("print areas that a formula works out, so the whole sheet is printed");
+            }
         }
         if let Some(t) = names.get(&(i, "_xlnm.Print_Titles".to_owned())) {
             for t in references(t) {
@@ -516,6 +520,7 @@ pub fn read(b: &[u8], ink: &mut Ink) -> Result<Vec<Sheet>> {
         }
         out.push(sheet);
     }
+    ink.place.clear();
     Ok(out)
 }
 
@@ -748,6 +753,11 @@ impl Reader<'_, '_> {
         if p.and_then(|p| p.at("orientation")) == Some("landscape") {
             s.paper = (s.paper.1, s.paper.0);
         }
+        // A sheet that is nothing but a chart fills one page, lying down unless it says otherwise.
+        let chart = e.is("chartsheet");
+        if chart && p.and_then(|p| p.at("orientation")).is_none_or(|o| o == "default") {
+            s.paper = (s.paper.0.max(s.paper.1), s.paper.0.min(s.paper.1));
+        }
         s.scale = p.and_then(|p| p.number("scale")).unwrap_or(100.0).clamp(10.0, 400.0) / 100.0;
         let fit = e
             .path("sheetPr/pageSetUpPr")
@@ -756,6 +766,9 @@ impl Reader<'_, '_> {
         if fit {
             let n = |k: &str| p.and_then(|p| p.whole(k)).unwrap_or(1).clamp(0, 32_767) as usize;
             s.fit = Some((n("fitToWidth"), n("fitToHeight")));
+        }
+        if chart {
+            s.fit = Some((1, 1));
         }
         s.across_first = p.and_then(|p| p.at("pageOrder")) == Some("overThenDown");
         if p.and_then(|p| p.at("useFirstPageNumber")).is_some_and(on) {
@@ -1281,6 +1294,14 @@ impl Reader<'_, '_> {
                 }
                 _ => continue,
             };
+            // On a sheet of its own a chart is as large as the page.
+            let whole = s.cells.is_empty() && a.is("absoluteAnchor") && w == 0.0 && h == 0.0;
+            let (w, h) = if whole {
+                let m = s.margin;
+                ((s.paper.0 - m[1] - m[3]).max(1.0), (s.paper.1 - m[0] - m[2]).max(1.0))
+            } else {
+                (w, h)
+            };
             if w < 0.0 || h < 0.0 || w == 0.0 && h == 0.0 {
                 continue;
             }
@@ -1396,7 +1417,7 @@ fn figure(t: &str) -> Option<f64> {
             .unwrap_or(0.0)
     })
 }
-fn fields(t: &str) -> Vec<Vec<String>> {
+pub(crate) fn fields(t: &str) -> Vec<Vec<String>> {
     let t = t.trim_start_matches('\u{FEFF}');
     let (mut sep, mut t) = (None, t);
     if let Some(r) = t.strip_prefix("sep=") {

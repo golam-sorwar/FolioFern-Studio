@@ -261,6 +261,62 @@ impl Fonts {
         Ok(if b.0 > b.1 { b } else { (0.7, 0.0) })
     }
 
+    /// The outline of a glyph that was shaped here, in thousandths of the font size with upwards counted
+    /// positive. Each step has its letter from PDF and SVG: M, L, C or Z.
+    pub fn outline(&self, face: usize, cid: u16) -> Vec<(char, [f64; 6])> {
+        struct Steps {
+            out: Vec<(char, [f64; 6])>,
+            at: (f64, f64),
+            k: f64,
+        }
+        impl Steps {
+            fn put(&mut self, c: char, p: [f32; 6]) {
+                self.out.push((c, p.map(|v| v as f64 * self.k)));
+            }
+        }
+        impl ttf_parser::OutlineBuilder for Steps {
+            fn move_to(&mut self, x: f32, y: f32) {
+                self.at = (x as f64, y as f64);
+                self.put('M', [x, y, 0.0, 0.0, 0.0, 0.0]);
+            }
+            fn line_to(&mut self, x: f32, y: f32) {
+                self.at = (x as f64, y as f64);
+                self.put('L', [x, y, 0.0, 0.0, 0.0, 0.0]);
+            }
+            fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
+                let on = |from: f64, c: f32| ((from + 2.0 * c as f64) / 3.0) as f32;
+                let (c0, c1) = (on(self.at.0, a), on(self.at.1, b));
+                let (c2, c3) = (on(x as f64, a), on(y as f64, b));
+                self.at = (x as f64, y as f64);
+                self.put('C', [c0, c1, c2, c3, x, y]);
+            }
+            fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+                self.at = (x as f64, y as f64);
+                self.put('C', [a, b, c, d, x, y]);
+            }
+            fn close(&mut self) {
+                self.put('Z', [0.0; 6]);
+            }
+        }
+        let (_, data, i) = self.face(face);
+        let Ok(f) = ttf_parser::Face::parse(data, i) else {
+            return vec![];
+        };
+        let own = self
+            .used
+            .get(&face)
+            .and_then(|u| u.map.remapped_gids().nth(cid as usize));
+        let mut s = Steps {
+            out: vec![],
+            at: (0.0, 0.0),
+            k: 1000.0 / f.units_per_em() as f64,
+        };
+        if let Some(own) = own {
+            f.outline_glyph(ttf_parser::GlyphId(own), &mut s);
+        }
+        s.out
+    }
+
     pub fn natural(&self, g: &Glyph) -> f64 {
         self.used[&g.face]
             .widths

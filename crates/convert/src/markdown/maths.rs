@@ -111,6 +111,7 @@ pub fn draw(ink: &mut Ink, tex: &str, size: f64, display: bool, colour: [u8; 3])
         drop: down,
         ops: vec![Op::moved(0.0, up, b.ops)],
         alt: tex.trim().to_owned(),
+        ..Default::default()
     })
 }
 fn trouble(c: &[char], at: usize, message: String) -> Trouble {

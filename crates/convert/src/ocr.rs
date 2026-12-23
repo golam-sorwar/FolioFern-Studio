@@ -55,13 +55,21 @@ pub fn dpi(size: (f32, f32)) -> f32 {
 
 // ---- the engine ----
 
+/// How the engine looks at a picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Manner {
+    /// As one block of text, without looking for columns.
+    one_block: bool,
+    /// Tells letters from paper in every small part by itself, which finds print on shaded boxes.
+    by_parts: bool,
+}
 /// One run of the engine with exactly the chosen languages.
 fn run(
     img: &GrayImage,
     languages: &[String],
     o: &Options,
     dpi: f32,
-    one_block: bool,
+    manner: Manner,
     kind: OcrFormat,
 ) -> Result<Vec<u8>> {
     let exe = engines::tesseract().ok_or(FfError::PackMissing { pack: "ocr".into() })?;
@@ -86,9 +94,16 @@ fn run(
         "--dpi".as_ref(),
         d.as_ref(),
         "--psm".as_ref(),
-        if one_block { "6" } else { "3" }.as_ref(),
+        if manner.one_block { "6" } else { "3" }.as_ref(),
         "-c".as_ref(),
         make.as_ref(),
+        "-c".as_ref(),
+        if manner.by_parts {
+            "thresholding_method=2"
+        } else {
+            "thresholding_method=0"
+        }
+        .as_ref(),
     ];
     let r = engines::ask(&exe, &args, t.path(), LIMIT)?;
     // The engine carries on without a language it cannot load, which nobody would notice.
@@ -265,6 +280,10 @@ fn words(hocr: &[u8], tall_script: bool) -> Result<(Vec<OcrWord>, bool)> {
             .filter(|n| matches!(n.attribute("class"), Some(c) if c.starts_with("ocr_")))
         {
             line += 1;
+            let angle = numbers(l.attribute("title").unwrap_or(""), "textangle ")
+                .first()
+                .map(|a| a.rem_euclid(360.0) as u16)
+                .filter(|a| matches!(a, 90 | 180 | 270));
             let mut row: Vec<OcrWord> = l
                 .descendants()
                 .filter(|n| class(n, "ocrx_word"))
@@ -280,11 +299,13 @@ fn words(hocr: &[u8], tall_script: bool) -> Result<(Vec<OcrWord>, bool)> {
                         line,
                         block,
                         space: true,
+                        turn: angle,
                     })
                 })
                 .collect();
             let Some(whole) = area(&l) else { continue };
-            let down = tall_script && whole.h > whole.w * 1.3;
+            let down = tall_script && angle.is_none() && whole.h > whole.w * 1.3;
+            let sideways = matches!(angle, Some(90 | 270));
             if down {
                 tall += 1
             } else {
@@ -292,7 +313,10 @@ fn words(hocr: &[u8], tall_script: bool) -> Result<(Vec<OcrWord>, bool)> {
             }
             for i in 1..row.len() {
                 let (a, b) = (&row[i - 1], &row[i]);
-                let near = if down {
+                let near = if sideways {
+                    let gap = (b.area.y - a.area.bottom()).max(a.area.y - b.area.bottom());
+                    gap < whole.w * 0.35
+                } else if down {
                     b.area.y - a.area.bottom() < whole.w * 0.6
                 } else {
                     b.area.x - a.area.right() < whole.h * 0.35
@@ -302,11 +326,16 @@ fn words(hocr: &[u8], tall_script: bool) -> Result<(Vec<OcrWord>, bool)> {
                 row[i - 1].space = !(near && joined);
             }
             // Words of a level line share its height, so selecting text gives even bars.
-            let mut high: Vec<f32> = row.iter().map(|w| w.area.h).collect();
+            let mut high: Vec<f32> = row.iter().map(|w| if sideways { w.area.w } else { w.area.h }).collect();
             high.sort_by(f32::total_cmp);
-            if !down && high.get(high.len() / 2).is_some_and(|m| whole.h < m * 1.6) {
+            let across = if sideways { whole.w } else { whole.h };
+            if !down && high.get(high.len() / 2).is_some_and(|m| across < m * 1.6) {
                 for w in &mut row {
-                    (w.area.y, w.area.h) = (whole.y, whole.h);
+                    if sideways {
+                        (w.area.x, w.area.w) = (whole.x, whole.w);
+                    } else {
+                        (w.area.y, w.area.h) = (whole.y, whole.h);
+                    }
                 }
             }
             out.extend(row);
@@ -372,14 +401,65 @@ impl Paper {
         }
         out
     }
-    /// The part of all ink that lies inside words read with confidence.
-    fn explained(&self, img: &GrayImage, words: &[OcrWord]) -> f32 {
+    /// The picture without the even tint of boxes and marked lines, if it has any.
+    fn untinted(img: &GrayImage) -> Option<GrayImage> {
+        const CELL: u32 = 12;
         let (w, h) = img.dimensions();
-        let mut inside = vec![false; (w * h) as usize];
+        let (nx, ny) = (w.div_ceil(CELL), h.div_ceil(CELL));
+        let mut count = vec![[0u16; 32]; (nx * ny) as usize];
+        for (x, y, p) in img.enumerate_pixels() {
+            count[(y / CELL * nx + x / CELL) as usize][(p[0] / 8) as usize] += 1;
+        }
+        // One tone, neither ink nor white paper, that covers much of a small part.
+        let tint: Vec<u8> = count
+            .iter()
+            .map(|c| {
+                let k = (0..32).max_by_key(|k| c[*k]).unwrap_or(0);
+                let even = u32::from(c[k]) * 5 > CELL * CELL * 2;
+                if even && (11..29).contains(&k) {
+                    k as u8 * 8
+                } else {
+                    0
+                }
+            })
+            .collect();
+        if tint.iter().filter(|t| **t > 0).count() < 20 {
+            return None;
+        }
+        let near: Vec<u8> = (0..tint.len() as u32)
+            .map(|i| {
+                let (x, y) = (i % nx, i / nx);
+                let own = tint[i as usize];
+                let around = (y.saturating_sub(1)..=(y + 1).min(ny - 1))
+                    .flat_map(|b| (x.saturating_sub(1)..=(x + 1).min(nx - 1)).map(move |a| (a, b)))
+                    .map(|(a, b)| tint[(b * nx + a) as usize]);
+                if own > 0 {
+                    own
+                } else {
+                    around.max().unwrap_or(0)
+                }
+            })
+            .collect();
+        let mut out = img.clone();
+        for (x, y, p) in out.enumerate_pixels_mut() {
+            let t = near[(y / CELL * nx + x / CELL) as usize];
+            if t > 0 {
+                p[0] = (u32::from(p[0]) * 255 / u32::from(t)).min(255) as u8;
+            }
+        }
+        Some(out)
+    }
+    /// The part of all ink that lies inside words read with confidence, and narrow upright strips of the rest.
+    fn explained(&self, img: &GrayImage, words: &[OcrWord]) -> (f32, Vec<Area>) {
+        const CELL: u32 = 24;
+        let (w, h) = img.dimensions();
+        let (nx, ny) = (w.div_ceil(CELL) as usize, h.div_ceil(CELL) as usize);
+        let mut rest = vec![0u32; nx * ny];
+        let mut inside = vec![false; w as usize * h as usize];
         for a in words.iter().filter(|w| w.confidence >= UNSURE).map(|w| &w.area) {
             let end = |v: f32, m: u32| (v.max(0.0) as u32).min(m);
             for y in end(a.y - 2.0, h)..end(a.bottom() + 2.0, h) {
-                let row = (y * w) as usize;
+                let row = y as usize * w as usize;
                 inside[row + end(a.x - 2.0, w) as usize..row + end(a.right() + 2.0, w) as usize].fill(true);
             }
         }
@@ -389,13 +469,43 @@ impl Paper {
             if u16::from(p[0]) * 10 < u16::from(paper) * 8 {
                 ink += 1;
                 read += u64::from(known);
+                if !known {
+                    rest[(y / CELL) as usize * nx + (x / CELL) as usize] += 1;
+                }
             }
         }
-        if ink == 0 {
-            1.0
-        } else {
-            read as f32 / ink as f32
+        let share = if ink == 0 { 1.0 } else { read as f32 / ink as f32 };
+        // Print that runs up or down the page stands in strips much higher than wide.
+        let mut strips = vec![];
+        let mut seen: Vec<bool> = rest.iter().map(|n| *n < 12).collect();
+        for i in 0..seen.len() {
+            if std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            let (mut stack, mut b) = (vec![i], [i % nx, i / nx, i % nx, i / nx]);
+            while let Some(k) = stack.pop() {
+                let (x, y) = (k % nx, k / nx);
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+                for y1 in y.saturating_sub(2)..=(y + 2).min(ny - 1) {
+                    for x1 in x.saturating_sub(1)..=(x + 1).min(nx - 1) {
+                        if !std::mem::replace(&mut seen[y1 * nx + x1], true) {
+                            stack.push(y1 * nx + x1);
+                        }
+                    }
+                }
+            }
+            let (wide, high) = (b[2] - b[0] + 1, b[3] - b[1] + 1);
+            if high >= 6 && wide <= 10 && high * 2 > wide * 5 {
+                let c = CELL as f32;
+                strips.push(Area {
+                    x: b[0] as f32 * c,
+                    y: b[1] as f32 * c,
+                    w: wide as f32 * c,
+                    h: high as f32 * c,
+                });
+            }
         }
+        (share, strips)
     }
 }
 
@@ -405,19 +515,63 @@ struct Reading {
     words: Vec<OcrWord>,
     down: bool,
     img: GrayImage,
-    one_block: bool,
+    manner: Manner,
+    /// Words came from more than one way of looking.
+    mixed: bool,
+}
+/// Adds words where nothing was read yet, each line at its height on the page.
+fn fill_in(words: &mut Vec<OcrWord>, more: Vec<OcrWord>) -> bool {
+    let taken: Vec<Area> = words.iter().map(|w| w.area).collect();
+    let free = |a: &Area| !taken.iter().any(|t| shared(t, a) > 0.15 * (a.w * a.h).min(t.w * t.h));
+    let mut fresh: Vec<Vec<OcrWord>> = vec![];
+    for w in more.into_iter().filter(|w| w.confidence >= UNSURE && free(&w.area)) {
+        match fresh.last_mut() {
+            Some(l) if l[0].line == w.line => l.push(w),
+            _ => fresh.push(vec![w]),
+        }
+    }
+    // Specks and pictures are read as a few signs or with doubt; a line that was really missed says more.
+    fresh.retain(|l| l.iter().map(|w| w.confidence).sum::<f32>() >= 80.0 * l.len() as f32);
+    fresh.retain(|l| {
+        l.iter()
+            .map(|w| w.text.chars().filter(|c| c.is_alphanumeric()).count())
+            .sum::<usize>()
+            > 2
+    });
+    let any = !fresh.is_empty();
+    let mut line = words.iter().map(|w| w.line).max().unwrap_or(0);
+    let mut block = words.iter().map(|w| w.block).max().unwrap_or(0);
+    for mut l in fresh {
+        let (y, own) = (
+            center(&l[0].area).1,
+            l.iter().fold(l[0].area, |a, w| union(&a, &w.area)),
+        );
+        (line, block) = (line + 1, block + 1);
+        l.iter_mut().for_each(|w| (w.line, w.block) = (line, block));
+        let below = |i: &usize| {
+            let w = &words[*i];
+            (*i == 0 || words[*i - 1].line != w.line)
+                && w.area.y > y
+                && w.area.x < own.right()
+                && w.area.right() > own.x
+        };
+        let at = (0..words.len()).find(below).unwrap_or(words.len());
+        words.splice(at..at, l);
+    }
+    any
 }
 /// The engine sometimes misses most of a page. When the light is uneven or much of the ink stays
 /// unread, other ways are tried, and one is used only when it reads clearly more.
 fn upright(img: GrayImage, languages: &[String], o: &Options, dpi: f32) -> Result<Reading> {
     let tall = languages.iter().any(|l| l.ends_with("_vert"));
-    let go = |img: GrayImage, one_block: bool| -> Result<Reading> {
-        let (words, down) = words(&run(&img, languages, o, dpi, one_block, OcrFormat::Hocr)?, tall)?;
+    let go = |img: GrayImage, manner: Manner| -> Result<Reading> {
+        let (words, down) = words(&run(&img, languages, o, dpi, manner, OcrFormat::Hocr)?, tall)?;
         Ok(Reading {
             words,
             down,
             img,
-            one_block,
+            manner,
+            mixed: false,
         })
     };
     let worth = |r: &Reading| -> f32 {
@@ -426,18 +580,110 @@ fn upright(img: GrayImage, languages: &[String], o: &Options, dpi: f32) -> Resul
     };
     let paper = Paper::of(&img);
     let even = paper.uneven().then(|| paper.flattened(&img));
-    let mut best = go(img, false)?;
+    let mut best = go(img, Manner::default())?;
     if let Some(even) = even {
-        let other = go(even, false)?;
+        let other = go(even, Manner::default())?;
         if worth(&other) >= worth(&best) {
             best = other;
         }
     }
+    let paper = Paper::of(&best.img);
+    let mut seen = paper.explained(&best.img, &best.words);
+    let (first, unread) = (worth(&best), seen.0 < 0.7);
+    let mut more = vec![];
+    if !tall && seen.0 < 0.9 {
+        let clear = Paper::untinted(&best.img);
+        let by_parts = clear.is_none();
+        let mut other = go(
+            clear.unwrap_or_else(|| best.img.clone()),
+            Manner {
+                by_parts,
+                ..Default::default()
+            },
+        )?;
+        if worth(&other) > worth(&best) * 1.05 {
+            std::mem::swap(&mut best, &mut other);
+        }
+        more = other.words;
+        seen = paper.explained(&best.img, &best.words);
+    }
     // Columns would run into each other in a single block, so this has to gain a lot.
-    if !tall && Paper::of(&best.img).explained(&best.img, &best.words) < 0.7 {
-        let other = go(best.img.clone(), true)?;
-        if worth(&other) > worth(&best) * 1.3 {
+    if !tall && unread && seen.0 < 0.9 {
+        let other = go(
+            best.img.clone(),
+            Manner {
+                one_block: true,
+                ..Default::default()
+            },
+        )?;
+        if worth(&other) > first * 1.3 && worth(&other) >= worth(&best) {
             best = other;
+            more.clear();
+        }
+    }
+    // Only now, because pieces of a page that was divided wrongly would count as words that were read.
+    if fill_in(&mut best.words, more) {
+        best.mixed = true;
+    }
+    seen = paper.explained(&best.img, &best.words);
+    // Upside down for the engine is right for print that runs down the page.
+    for strip in seen.1.iter().filter(|_| !tall).take(8) {
+        // Words that were read lying down in the same line belong to it.
+        let mut strip = *strip;
+        let aside: Vec<Area> = best.words.iter().filter(|w| w.turn.is_some()).map(|w| w.area).collect();
+        for _ in 0..aside.len().min(20) {
+            let near = |a: &&Area| {
+                shared(&grown(&strip, strip.w), a) > 0.8 * a.w * a.h.min(strip.w) && !holds(&strip, center(a))
+            };
+            let Some(a) = aside.iter().find(near) else { break };
+            strip = union(&strip, a);
+        }
+        let strip = &strip;
+        let a = grown(strip, 12.0);
+        let (x, y) = (a.x.max(0.0), a.y.max(0.0));
+        let (w, h) = (best.img.width() as f32, best.img.height() as f32);
+        let (cw, ch) = (a.right().min(w) - x, a.bottom().min(h) - y);
+        let part = image::imageops::crop_imm(&best.img, x as u32, y as u32, cw as u32, ch as u32).to_image();
+        let mut found: Option<Reading> = None;
+        for turn in [270, 90] {
+            let mut r = go(
+                turned(part.clone(), turn),
+                Manner {
+                    one_block: true,
+                    ..Default::default()
+                },
+            )?;
+            let letters = r.words.iter().map(|w| w.text.chars().count() as f32);
+            let sum: f32 = r.words.iter().zip(letters.clone()).map(|(w, n)| w.confidence * n).sum();
+            // Lines of a drawing give a few signs with little confidence.
+            if letters.clone().sum::<f32>() < 4.0 || sum / letters.sum::<f32>() < 75.0 {
+                continue;
+            }
+            let (tw, th) = (r.img.width() as f32, r.img.height() as f32);
+            for w in &mut r.words {
+                let a = back(&w.area, turn, tw, th);
+                w.area = Area {
+                    x: a.x + x,
+                    y: a.y + y,
+                    ..a
+                };
+                w.turn = Some(turn);
+            }
+            if found.as_ref().is_none_or(|f| worth(&r) > worth(f)) {
+                found = Some(r);
+            }
+        }
+        if let Some(f) = found {
+            // What was read worse from the same print gives way.
+            let signs = |w: &OcrWord| w.text.chars().count() as f32;
+            let old = best
+                .words
+                .iter()
+                .filter(|w| w.confidence >= UNSURE && holds(strip, center(&w.area)));
+            let less = old.map(signs).sum::<f32>() < worth(&f);
+            best.words
+                .retain(|w| !holds(strip, center(&w.area)) || (w.confidence >= UNSURE && !less));
+            best.mixed |= fill_in(&mut best.words, f.words);
         }
     }
     Ok(best)
@@ -460,6 +706,7 @@ pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Res
     let k = 72.0 / dpi;
     for w1 in &mut words {
         let a = back(&w1.area, turn, w, h);
+        w1.turn = w1.turn.map(|t| (t + turn) % 360);
         w1.area = Area {
             x: a.x * k,
             y: a.y * k,
@@ -485,7 +732,15 @@ pub fn report(img: &DynamicImage, o: &Options, kind: OcrFormat) -> Result<Vec<u8
     let (turn, script) = if o.detect { orientation(&gray, o) } else { None }.unwrap_or_default();
     let (gray, languages) = (turned(gray, turn.unwrap_or(0)), ordered(&o.languages, &script));
     let r = upright(gray, &languages, o, DPI)?;
-    run(&r.img, &languages, o, DPI, r.one_block, kind)
+    if r.mixed && kind == OcrFormat::Text {
+        let words = r.words;
+        return Ok(plain(&OcrPage {
+            words,
+            ..Default::default()
+        })
+        .into_bytes());
+    }
+    run(&r.img, &languages, o, DPI, r.manner, kind)
 }
 
 /// Direction, writing system and the installed languages that read a sample of the page best.
@@ -523,7 +778,7 @@ pub fn guess(img: &DynamicImage, prefer: &[String], models_at: Option<PathBuf>) 
     let mut ranked = vec![];
     for id in ids {
         o.languages = vec![id.clone()];
-        let r = run(&part, &o.languages, &o, DPI, false, OcrFormat::Hocr)?;
+        let r = run(&part, &o.languages, &o, DPI, Manner::default(), OcrFormat::Hocr)?;
         let (v, _) = words(&r, false)?;
         let n: usize = v.iter().map(|w| w.text.chars().count()).sum();
         let sum: f32 = v.iter().map(|w| w.confidence * w.text.chars().count() as f32).sum();
@@ -705,10 +960,11 @@ impl Seen {
 
 /// Words that follow each other without a space become one run, so readers do not see a gap.
 fn runs(p: &OcrPage, words: &[OcrWord]) -> Vec<Run> {
-    let turn = ((360 - p.turn % 360) + if p.vertical { 90 } else { 0 }) % 360;
+    let usual = ((360 - p.turn % 360) + if p.vertical { 90 } else { 0 }) % 360;
     let mut out: Vec<(u32, Run)> = vec![];
     for w in words {
         let rtl = right_to_left(&w.text);
+        let turn = w.turn.map_or(usual, |t| (360 - t % 360) % 360);
         match out.last_mut() {
             Some((l, r)) if *l == w.line && !r.space && r.rtl == rtl => {
                 r.text += &w.text;

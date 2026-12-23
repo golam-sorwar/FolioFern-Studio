@@ -38,6 +38,13 @@ pub enum FfError {
     },
     #[error("not enough free disk space")]
     DiskFull,
+    /// Known before anything was written. `scratch` tells the folder for temporary files from the destination.
+    #[error("this needs {needed_mib} MiB of free disk space and there are {free_mib} MiB")]
+    LowSpace {
+        needed_mib: u64,
+        free_mib: u64,
+        scratch: bool,
+    },
     #[error("the input changed after it was opened")]
     InputChanged,
     #[error("the destination already exists")]
