@@ -75,7 +75,7 @@ fn numbers(m: &fs::Metadata) -> (u64, u64) {
 }
 /// Volume and file number, which stay the same whatever name or letter case leads to the file.
 #[cfg(windows)]
-fn file_index(f: &File) -> Option<(u64, u64)> {
+pub(crate) fn file_index(f: &File) -> Option<(u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
     // SAFETY: the handle is open for the whole call and the structure is plain data filled by it.

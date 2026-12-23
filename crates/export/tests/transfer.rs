@@ -72,7 +72,10 @@ fn a_folder_arrives_whole_with_its_times_and_the_originals_stay() {
     p.put("card/empty.txt", "");
     p.put("card/.hidden", "x");
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
-    fs::File::open(p.at("card/a.txt")).unwrap().set_modified(old).unwrap();
+    // Windows changes the time only of a file that may be written.
+    let a = fs::OpenOptions::new().write(true).open(p.at("card/a.txt")).unwrap();
+    a.set_modified(old).unwrap();
+    drop(a);
     let l = p.list();
     assert_eq!(
         l.entries.iter().map(Entry::shown).collect::<Vec<_>>(),

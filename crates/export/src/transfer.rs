@@ -2,6 +2,8 @@
 //! compared, and only then given its real name.
 //!
 //! Nothing here follows a link, and an original is removed only after a copy made here was proven.
+#[cfg(windows)]
+use crate::publish::file_index;
 use crate::{
     disk,
     names::numbered,
@@ -72,9 +74,13 @@ fn folder_key(p: &Path) -> io::Result<(u64, u64)> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        // The number of a folder can't be read without opening it; the time it was made tells drives apart.
-        Ok((1, m.creation_time()))
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const BACKUP: u32 = 0x0200_0000;
+        let f = OpenOptions::new().read(true).custom_flags(BACKUP).open(p)?;
+        // Some network drives have no numbers. The time it was made is all that is left there, and two folders
+        // made at once share it.
+        let number = file_index(&f).filter(|n| n.1 != 0);
+        Ok(number.unwrap_or((0, m.creation_time())))
     }
 }
 
