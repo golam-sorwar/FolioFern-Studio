@@ -200,6 +200,10 @@ pub(super) struct Cleaner {
     pub removed: bool,
 }
 impl Cleaner {
+    /// Whether what follows belongs to something that is left out, such as a script.
+    pub fn silent(&self) -> bool {
+        self.gone.is_some()
+    }
     pub fn depth(&self) -> usize {
         self.open.len()
     }

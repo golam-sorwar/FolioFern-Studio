@@ -6,12 +6,16 @@
 //! * `edit` turns a command into the smallest change of the source; `Document::apply` makes it, and
 //!   `History` takes several parts back as one.
 //! * `registry` is where owners of diagrams, charts, maps and formulas add what draws a fence.
+//! * `maths` lays formulas out, `cite` reads lists of sources and `code` colours code.
 //! * `print` lays a document out as a PDF with the engine of web pages and Office files.
 //!
 //! The tree never replaces the source: whatever is not understood stays in the text and is reported.
+mod cite;
+mod code;
 pub mod edit;
 mod front;
 mod inline;
+mod maths;
 pub mod parse;
 pub mod print;
 pub mod registry;

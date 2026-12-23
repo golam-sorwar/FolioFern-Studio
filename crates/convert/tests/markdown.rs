@@ -233,6 +233,27 @@ fn extended_signs_are_found_with_their_places() {
 }
 
 #[test]
+fn containers_stay_as_they_are_beside_definitions() {
+    let text = ":::note\nInside **bold**\n:::\n\nTerm\n: Meaning\n\n> :::x\n\n```\n:::\n```\n";
+    let d = open(text);
+    sound(&d);
+    let shown = |b: &MdBlock| b.inlines.iter().map(|n| n.text.as_str()).collect::<String>();
+    let all: Vec<String> = d.tree().blocks.iter().map(shown).filter(|t| !t.is_empty()).collect();
+    assert_eq!(all, [":::noteInside bold:::", "Term", "Meaning", ":::x", ":::\n"]);
+    assert_eq!(
+        d.tree()
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "container-kept")
+            .count(),
+        2
+    );
+    // A named caption is found, wherever it stands.
+    let d = open("See @tbl:t.\n\nTable: Sums {#tbl:t}\n\n| a |\n|---|\n| 1 |\n");
+    assert!(d.tree().diagnostics.is_empty(), "{:?}", d.tree().diagnostics);
+}
+
+#[test]
 fn problems_are_reported_where_they_are() {
     let d = open("é [x][gone]\n\n![](https://a.example/p.png) ![](/etc/p.png)\n\n[y](#nowhere) z[^q]\n\n<iframe src=x></iframe>\n\n| a |\n|---|\n| 1 | lost |\n");
     assert_eq!(

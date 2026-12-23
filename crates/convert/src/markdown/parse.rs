@@ -5,7 +5,7 @@ use ff_core::{
     MdAlign, MdAsset, MdAssetKind, MdAttributes, MdBlock, MdBlockKind as Block, MdDefinition, MdDiagnostic,
     MdExtensions, MdInline, MdInlineKind as Kind, MdLinkForm, MdMetaFormat, MdPlace, MdRange, MdSeverity, MdTree,
 };
-use pulldown_cmark::{Alignment, BrokenLink, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, BrokenLink, CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 
 /// Blocks inside blocks, and formatting inside formatting. What is deeper joins the level above.
@@ -817,6 +817,8 @@ impl Build<'_> {
                 _ => {}
             }
         }
+        // A caption gets its name while it is made.
+        taken.extend(self.t.blocks.iter().filter_map(|b| b.attributes.id.clone()));
         // Names in written HTML count too.
         for b in &self.t.blocks {
             for n in b.inlines.iter().filter(|n| n.kind == Kind::Html) {
@@ -961,7 +963,9 @@ pub(super) fn tree(src: &str, x: &MdExtensions) -> MdTree {
         }
         base = end;
     }
-    let rest = &src[base..];
+    // The parser would take a line of three colons for a definition, and lose the first of them.
+    let hidden = hide_containers(&src[base..]);
+    let rest = hidden.as_deref().unwrap_or(&src[base..]);
     let mut broken: Vec<(String, MdRange)> = vec![];
     let mut note = |l: BrokenLink| {
         if !matches!(l.link_type, LinkType::Shortcut | LinkType::ShortcutUnknown) && !l.reference.starts_with('^') {
@@ -985,6 +989,21 @@ pub(super) fn tree(src: &str, x: &MdExtensions) -> MdTree {
         .collect();
     definitions.sort_by_key(|d| d.range.start);
     for (e, r) in p.into_offset_iter() {
+        let own = |t: CowStr<'_>| -> CowStr<'static> {
+            match src.get(base + r.start..base + r.end) {
+                Some(s) if t.contains(HIDDEN) && s.len() == t.len() => s.to_owned().into(),
+                _ => t.replace(HIDDEN, ":").into(),
+            }
+        };
+        let e = match e {
+            Event::Text(t) if hidden.is_some() => Event::Text(own(t)),
+            Event::Code(t) if hidden.is_some() => Event::Code(own(t)),
+            Event::Html(t) if hidden.is_some() => Event::Html(own(t)),
+            Event::InlineHtml(t) if hidden.is_some() => Event::InlineHtml(own(t)),
+            Event::InlineMath(t) if hidden.is_some() => Event::InlineMath(own(t)),
+            Event::DisplayMath(t) if hidden.is_some() => Event::DisplayMath(own(t)),
+            e => e,
+        };
         b.event(e, MdRange::new(base + r.start, base + r.end));
     }
     b.close_implied();
@@ -999,4 +1018,22 @@ pub(super) fn tree(src: &str, x: &MdExtensions) -> MdTree {
     }
     b.settle();
     b.t
+}
+
+/// Stands for a colon while the parser reads. It takes as much room, so every place stays right.
+const HIDDEN: char = '\u{1}';
+fn hide_containers(src: &str) -> Option<String> {
+    let marks = |l: &str| l.trim_start_matches([' ', '\t', '>']).starts_with(":::");
+    if src.contains(HIDDEN) || !src.lines().any(marks) {
+        return None;
+    }
+    let mut out = String::with_capacity(src.len());
+    for l in src.split_inclusive('\n') {
+        if marks(l) {
+            out += &l.replacen(":::", "\u{1}\u{1}\u{1}", 1);
+        } else {
+            out += l;
+        }
+    }
+    Some(out)
 }

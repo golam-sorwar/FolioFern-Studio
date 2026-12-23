@@ -1,7 +1,7 @@
 //! A document as pages. The tree is written as harmless HTML and laid out by the engine that prints web
 //! pages and Office files, so lists, tables, pictures and notes behave the same everywhere.
 use super::{
-    parse, registry,
+    cite, code, maths, parse, registry,
     registry::{Drawing, Fence, Registry, Surface},
     safe::{self, Cleaner},
     source::Offsets,
@@ -93,6 +93,9 @@ struct Writer<'a> {
     anchors: HashSet<String>,
     said: BTreeMap<&'static str, Vec<String>>,
     in_note: bool,
+    sources: cite::Library,
+    /// The list of sources was printed where the document wants it.
+    listed: bool,
 }
 
 /// Lays a document out. Files a person chose come from `beside`; nothing else is opened.
@@ -114,7 +117,6 @@ pub fn to_pdf(
         doc,
         options,
         ink: &mut ink,
-        beside,
         registry,
         lines: Offsets::new(doc.text()),
         room,
@@ -127,6 +129,9 @@ pub fn to_pdf(
         anchors: doc.headings().into_iter().map(|h| h.2.to_owned()).collect(),
         said: BTreeMap::new(),
         in_note: false,
+        sources: cite::Library::read(&beside.files),
+        listed: false,
+        beside,
     };
     wr.whole();
     let (body, notes, drawings) = (wr.out, wr.notes, wr.drawings);
@@ -235,8 +240,10 @@ impl Writer<'_> {
         if self.options.contents && !t.blocks.iter().any(|b| b.kind == Block::Contents) {
             self.contents();
         }
+        self.cited();
         self.blocks(None);
         self.out += &self.cleaner.close(0);
+        self.references();
     }
     fn say(&mut self, code: &'static str, at: MdRange, words: &str) {
         let line = self.lines.position(at.start as usize).0;
@@ -479,8 +486,8 @@ impl Writer<'_> {
             }
             Block::Contents => self.contents(),
             Block::PageBreak => self.out += "<div style=\"break-after:page\"></div>",
-            Block::Sources
-            | Block::Comment
+            Block::Sources => self.references(),
+            Block::Comment
             | Block::FrontMatter { .. }
             | Block::Footnote { .. }
             | Block::Row { .. }
@@ -534,19 +541,30 @@ impl Writer<'_> {
         self.out += "</div>";
     }
     fn code(&mut self, language: &str, code: &str, numbered: bool) {
-        let _ = language;
         let code = code.strip_suffix('\n').unwrap_or(code);
         let lines: Vec<String> = code.split('\n').map(untabbed).collect();
         let wide = lines.len().to_string().len();
         self.out += "<pre>";
-        for (i, l) in lines.iter().enumerate() {
+        for (i, l) in code::paint(language, &lines).iter().enumerate() {
             if i > 0 {
                 self.out.push('\n');
             }
             if numbered {
                 let _ = write!(self.out, "<span class=\"no\">{:>wide$}  </span>", i + 1);
             }
-            self.out += &esc(l);
+            for (hue, words) in l {
+                let colour = match hue {
+                    code::Hue::Plain => {
+                        self.out += &esc(words);
+                        continue;
+                    }
+                    code::Hue::Comment => "#59636e",
+                    code::Hue::Word => "#8b2f8f",
+                    code::Hue::Text => "#0a5c2f",
+                    code::Hue::Number => "#0550ae",
+                };
+                let _ = write!(self.out, "<span style=\"color:{colour}\">{}</span>", esc(words));
+            }
         }
         self.out += "</pre>";
     }
@@ -598,9 +616,72 @@ impl Writer<'_> {
         );
         self.code("", &source, false);
     }
-    fn formula(&mut self, _tex: &str, _display: bool, at: MdRange) -> Option<String> {
-        self.say("md-formulas-as-source", at, "formula");
-        None
+    /// Finds out what the document cites before the first page is written.
+    fn cited(&mut self) {
+        let t = self.doc.tree();
+        let style = t
+            .meta
+            .iter()
+            .find(|m| m.key == "citation-style")
+            .and_then(|m| m.values.first());
+        let numeric =
+            style.is_some_and(|s| matches!(s.to_lowercase().as_str(), "numeric" | "numbers" | "ieee" | "vancouver"));
+        if let Some(m) = t.meta.iter().find(|m| m.key == "csl") {
+            self.say("md-kept-as-source", m.range, "style files for sources are not read");
+        }
+        let mut keys = vec![];
+        for n in t.blocks.iter().flat_map(|b| &b.inlines) {
+            let Kind::Citation { items, .. } = &n.kind else {
+                continue;
+            };
+            for i in items {
+                if !self.sources.knows(&i.key) {
+                    self.say("md-not-found", n.range, &format!("@{}", i.key));
+                }
+                keys.push(i.key.clone());
+            }
+        }
+        self.sources.cite(keys.into_iter(), numeric);
+    }
+    fn references(&mut self) {
+        let list = self.sources.list();
+        if std::mem::replace(&mut self.listed, true) || list.is_empty() {
+            return;
+        }
+        // Written where the document has no place for it, the list needs a name.
+        let own = self.doc.tree().blocks.iter().any(|b| b.kind == Block::Sources);
+        if !own {
+            self.out += "<h2>References</h2>";
+        }
+        let _ = write!(self.out, "<div class=\"refs\">{}</div>", list.concat());
+    }
+    fn formula(&mut self, tex: &str, display: bool, at: MdRange) -> Option<String> {
+        match maths::draw(
+            self.ink,
+            tex,
+            self.options.size as f64 * if display { 1.08 } else { 1.0 },
+            display,
+            [31, 35, 40],
+        ) {
+            Ok(d) => Some(self.place(d)),
+            Err(t) => {
+                let source = &self.doc.text()[at.at()];
+                let start = at.start as usize + source.find(tex).unwrap_or(0);
+                let lines = Offsets::new(self.doc.text());
+                let (line, column) = lines.position(start);
+                let column = if t.line == 0 {
+                    column + t.column as u32
+                } else {
+                    t.column as u32 + 1
+                };
+                let line = line + t.line as u32;
+                self.said
+                    .entry("md-formulas-as-source")
+                    .or_default()
+                    .push(format!("line {line}, column {column}: {}", t.message));
+                None
+            }
+        }
     }
     /// Keeps a drawing for later and writes where it goes. Too large ones are made smaller.
     fn place(&mut self, d: Drawing) -> String {
@@ -659,6 +740,12 @@ impl Writer<'_> {
         while i < to {
             let n = &list[i];
             let next = (n.next as usize).clamp(i + 1, to);
+            // Words of a script are no text. Where its end is missing, nothing is hidden.
+            let ends = |n: &MdInline| n.kind == Kind::Html && n.text.starts_with("</");
+            if n.kind != Kind::Html && self.cleaner.silent() && list[next..to].iter().any(ends) {
+                i = next;
+                continue;
+            }
             let around = |me: &mut Self, tag: &str| {
                 let _ = write!(me.out, "<{tag}>");
                 me.parts(list, i + 1, next);
@@ -697,7 +784,10 @@ impl Writer<'_> {
                     self.out += &self.cleaner.put(&n.text, 0, &mut |a| beside.picture(a));
                 }
                 Kind::Note { label, number, again } => self.note(label, *number, *again),
-                Kind::Citation { .. } => self.out += &esc(&n.text),
+                Kind::Citation { items, narrative } => match self.sources.citation(items, *narrative) {
+                    Some(c) => self.out += &c,
+                    None => self.out += &esc(&n.text),
+                },
                 Kind::Reference { to } => match self.targets.get(to) {
                     Some(w) => {
                         let _ = write!(self.out, "<a href=\"#{}\">{}</a>", esc(to), esc(w));

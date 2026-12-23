@@ -71,6 +71,17 @@ fn a_mixed_document_becomes_pages_with_its_picture_and_marked_source() {
 }
 
 #[test]
+fn words_of_a_script_are_not_printed() {
+    let src = "a <script>steal(1)</script> b <video src=x> c\n\nshown\n";
+    let (_, t, w) = make("script", src.as_bytes(), &MarkdownOptions::default());
+    assert!(
+        !t.contains("steal") && t.contains("b") && t.contains("c") && t.contains("shown"),
+        "{t}"
+    );
+    assert!(said(&w, "active-content-removed").is_some());
+}
+
+#[test]
 fn a_page_is_the_same_with_every_line_end_and_mark() {
     let src = "# One\n\n- a\n- b\n\n    code\n\ntext  \nbreak\n";
     let one = make("ends", src.as_bytes(), &MarkdownOptions::default()).1;
@@ -144,4 +155,67 @@ fn files_with_a_markdown_name_are_known_in_every_case_and_encoding() {
         assert_eq!(sniff(b"\xFF\xFE#\0", n), Some("md"), "{n}");
         assert_eq!(sniff(b"a\0b\x01", n), None, "{n}");
     }
+}
+
+#[test]
+fn formulas_code_and_sources_are_set_and_mistakes_are_placed() {
+    let src = r#"# Formulas
+
+Inline $E = mc^2$ and $\\frac{a}{b}$, $\\alpha_i \\le \\beta^{2n}$, costs $5 or $6.
+
+$$
+x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
+$$ {#eq:root}
+
+$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2} \\qquad \\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$$
+
+$$
+A = \\begin{pmatrix} 1 & 0 \\\\ 0 & \\cos\\theta \\end{pmatrix}, \\quad
+f(x) = \\begin{cases} x^2 & \\text{if } x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}
+$$
+
+```math
+\\begin{aligned}
+(a+b)^2 &= a^2 + 2ab + b^2 \\\\
+ &\\ge \\left( \\frac{\\hat{a}}{\\vec{b}} \\right)^{3}
+\\end{aligned}
+```
+
+See @eq:root and [@knuth, p. 3; @group] and @knuth [p. 4]. Unknown [@nobody].
+
+$$
+a + \\nope{b}
+$$
+
+```rust
+fn main() { // start
+    let s = "text"; /* 42 */ let n = 42;
+}
+```
+"#
+    .replace("\\\\", "\\");
+    let bib = "@book{knuth, author={Donald E. Knuth}, title={The Art}, year=1997, publisher={Press}}\n@misc{group, author={{The Group}}, title={Report}, year=2020}";
+    let files = || vec![("a.bib".to_owned(), bib.as_bytes().to_vec())];
+    let (_, t, w) = make_with("maths", src.as_bytes(), &MarkdownOptions::default(), files());
+    for x in [
+        "(1)",
+        "See (1)",
+        "(Knuth, 1997, p. 3; The Group, 2020)",
+        "[@nobody]",
+        "\\nope{b}",
+        "References",
+        "The Art.",
+        "costs $5 or $6",
+        "// start",
+    ] {
+        assert!(t.contains(x), "{x} is missing in {t}");
+    }
+    assert!(!t.contains("\\frac") && !t.contains("\\begin"), "{t}");
+    let line = src.lines().position(|l| l.contains("nope")).unwrap() + 1;
+    let said_ = said(&w, "md-formulas-as-source").unwrap();
+    assert!(said_.contains(&format!("line {line}, column 5")), "{said_}");
+    assert!(said(&w, "md-not-found").unwrap().contains("@nobody"));
+    let numbers = "---\ncitation-style: numeric\n---\n\nA [@group] and [@knuth].\n";
+    let (_, t, _) = make_with("numbers", numbers.as_bytes(), &MarkdownOptions::default(), files());
+    assert!(t.contains("A [1] and [2]") && t.contains("[2] Knuth, D. E."), "{t}");
 }
