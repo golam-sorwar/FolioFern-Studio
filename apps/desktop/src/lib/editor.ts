@@ -10,6 +10,7 @@ import type { NextPage } from '@/bindings/NextPage';
 import type { ObjectRef } from '@/bindings/ObjectRef';
 import type { Operation } from '@/bindings/Operation';
 import type { PageContent } from '@/bindings/PageContent';
+import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { PdfInfo } from '@/bindings/PdfInfo';
 import type { Point } from '@/bindings/Point';
 import type { RedactMark } from '@/bindings/RedactMark';
@@ -600,5 +601,11 @@ export function duplicate(ed: Editor): Promise<boolean> {
   if (!t) return Promise.resolve(false);
   const a = union(t.items.map((i) => i.area));
   return ed.arrange({ copy: true, to: { ...a, x: a.x + 12, y: a.y + 12 } });
+}
+/** What the print dialog has to know about a file. */
+export interface Printable {
+  info: { value: PdfInfo };
+  tab: { file: OpenedFile; title: string };
+  settle(): Promise<boolean>;
 }
 export const editorKey: InjectionKey<Editor> = Symbol('editor');

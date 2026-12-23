@@ -117,6 +117,10 @@ const plan = computed<{ steps: Operation[]; pattern: string } | null>(() => {
   } else steps.push({ op: 'encode', format: im.format, quality: lossy.value ? im.quality : undefined });
   return { steps, pattern: im.resize === 'none' ? '{stem}.{ext}' : '{stem}-{width}x{height}.{ext}' };
 });
+async function follow(key: string) {
+  const more = await tool.value?.follow?.(key, values.value);
+  if (more) values.value = { ...values.value, ...more };
+}
 const lossy = computed(() => ['jpeg', 'webp', 'avif'].includes(im.format));
 const kinds = computed<Kind[]>(() =>
   task.value === 'images'
@@ -132,7 +136,7 @@ const inputOf = (s: Operation[]): Kind =>
     ? 'media'
     : s.some((o) => ['encode', 'resize', 'orient', 'adjust', 'crop', 'metadata', 'straighten-page', 'clean-page'].includes(o.op))
       ? 'image'
-      : s.some((o) => ['office-to-pdf', 'markup-to-pdf'].includes(o.op))
+      : s.some((o) => ['office-to-pdf', 'markup-to-pdf', 'publish-markdown'].includes(o.op))
         ? 'document'
         : 'pdf';
 
@@ -605,7 +609,12 @@ watch(
               v-model="values[f.key]!"
               :field="f"
               :problem="problems(tool.fields, values)[f.key]"
-          /></template>
+              @update:model-value="follow(f.key)"
+            />
+            <p v-if="typeof tool.caution === 'function' && tool.caution(values)" class="hint">
+              {{ tool.caution(values) }}
+            </p></template
+          >
           <ol v-else-if="preset" class="steps">
             <li v-for="(o, i) in preset.steps" :key="i">{{ describe(o) }}</li>
           </ol>

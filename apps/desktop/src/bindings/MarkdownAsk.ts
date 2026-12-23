@@ -12,7 +12,7 @@ export type MarkdownAsk = { "act": "open", handle: string, } | { "act": "new", n
 /**
  * Fences that are still in the document, once that is known.
  */
-keep?: Array<number>, } | { "act": "saveDrawing", session: string, fence: MdFence, kind: MdDrawingKind, grant: string, } | { "act": "templates" } | { "act": "choose", session: string, picture: boolean, } | { "act": "beside", session: string, address: string, } | { "act": "keep", session: string, handle: string, name: string, } | { "act": "print", session: string, } | { "act": "stage", session: string, steps: Array<Operation>, 
+keep?: Array<number>, } | { "act": "saveDrawing", session: string, fence: MdFence, kind: MdDrawingKind, grant: string, } | { "act": "templates" } | { "act": "choose", session: string, picture: boolean, } | { "act": "beside", session: string, address: string, } | { "act": "keep", session: string, handle: string, name: string, } | { "act": "stage", session: string, steps: Array<Operation>, 
 /**
  * Further files, such as a style file.
  */

@@ -56,6 +56,7 @@ import LivePreview from './LivePreview.vue';
 import OutlineList from './OutlineList.vue';
 import PasteTable from './PasteTable.vue';
 import PrintPreview from './PrintPreview.vue';
+import PublishDialog from './PublishDialog.vue';
 import QuickSwitch from './QuickSwitch.vue';
 import RepairTable from './RepairTable.vue';
 import SourceEditor from './SourceEditor.vue';
@@ -642,7 +643,8 @@ function putDrawing(t: MdDrawingTemplate) {
   apply(links.block(l, d.selection.value.end, text.replace('\u0001', ''), a, a));
 }
 const switching = ref(false),
-  reverting = ref(false);
+  reverting = ref(false),
+  publishing = ref(false);
 const troubles = computed(() =>
   d.diagnostics.value.slice(0, 2000).map((x) => ({ start: d.ahead(x.range.start), end: d.ahead(x.range.end) })),
 );
@@ -862,6 +864,22 @@ const acts = computed<Act[]>(() => {
     { id: 'save', group: 'Document', label: 'Save', icon: 'save', run: () => void save() },
     { id: 'save-as', group: 'Document', label: 'Save as…', icon: 'save', run: () => void saveAs() },
     { id: 'copy-doc', group: 'Document', label: 'Save a copy…', icon: 'copy', words: 'duplicate', run: () => void saveAs(true) },
+    {
+      id: 'print',
+      group: 'Document',
+      label: 'Print or save as PDF…',
+      icon: 'print',
+      words: 'pages export paper',
+      run: () => void show('print'),
+    },
+    {
+      id: 'publish',
+      group: 'Document',
+      label: 'Save in another format…',
+      icon: 'doc',
+      words: 'export word docx html web page png jpeg svg zip bundle',
+      run: () => (publishing.value = true),
+    },
   ];
 });
 const run = (id: string) => () => acts.value.find((a) => a.id === id)?.run();
@@ -1229,7 +1247,16 @@ function jumpTo(s: Span) {
               show('print');
             "
           >
-            Print or save as PDF…
+            Print or save as PDF…</button
+          ><button
+            type="button"
+            role="menuitem"
+            @click="
+              menu = '';
+              publishing = true;
+            "
+          >
+            Save in another format…
           </button>
         </div>
       </div>
@@ -1349,7 +1376,13 @@ function jumpTo(s: Span) {
             @data="dataFile"
           />
         </div>
-        <PrintPreview v-if="mode === 'print'" :desk="d" :visible="visible" @fix="(line) => fix(l.start(line - 1))" />
+        <PrintPreview
+          v-if="mode === 'print'"
+          :desk="d"
+          :visible="visible"
+          @fix="(line) => fix(l.start(line - 1))"
+          @other="publishing = true"
+        />
       </div>
     </div>
     <div v-if="!quiet" class="status num">
@@ -1367,6 +1400,17 @@ function jumpTo(s: Span) {
       ><span class="wide-only">{{ encoding }}, {{ ends }}</span
       ><span role="status">{{ d.saving.value ? 'Saving…' : d.saved.value ? 'Saved' : 'Unsaved changes' }}</span>
     </div>
+    <PublishDialog
+      v-if="publishing"
+      :desk="d"
+      @close="publishing = false"
+      @fix="
+        (line) => {
+          publishing = false;
+          fix(l.start(line - 1));
+        }
+      "
+    />
     <BlockMenu
       v-if="adding"
       ref="blocks"

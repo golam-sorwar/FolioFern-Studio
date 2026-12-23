@@ -51,8 +51,8 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 /// Personal certificates, offered only by the signing tool.
 pub const CERTIFICATES: [&str; 2] = ["p12", "pfx"];
 /// Answers of forms, comments of reviewers, subtitles, lists of sources, and numbers and shapes for drawings.
-pub const DATA: [&str; 12] = [
-    "xfdf", "json", "srt", "vtt", "ass", "ssa", "bib", "bibtex", "csv", "tsv", "geojson", "topojson",
+pub const DATA: [&str; 13] = [
+    "xfdf", "json", "srt", "vtt", "ass", "ssa", "bib", "bibtex", "csv", "tsv", "geojson", "topojson", "css",
 ];
 
 pub fn supported(p: &Path) -> bool {

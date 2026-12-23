@@ -357,7 +357,7 @@ export function note(w: Warning): string {
     return `${plural(Number(w.detail), 'comment was', 'comments were')} already there and left alone`;
   if (w.code === 'structure-guessed') return `Structure made: ${w.detail}`;
   const about = detailed[w.code];
-  if (about) return `${about}: ${w.detail}`;
+  if (about) return w.detail ? `${about}: ${w.detail}` : about;
   if (w.code === 'still-inside')
     return `Still inside: ${w.detail
       .split(', ')

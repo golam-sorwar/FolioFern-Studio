@@ -294,6 +294,44 @@ describe('catalogue', () => {
     const picture = { name: 'a.png', handle: 'h' } as OpenedFile;
     expect(t.build(v, [], [picture]).steps[0]).toMatchObject({ files: [1] });
   });
+  it('makes every format of Markdown from the same settings, and finds them again in a recipe', () => {
+    const t = toolById('markdown-to-pdf');
+    if (t?.view !== 'form') throw new Error('not a form');
+    const v = {
+      ...start(t.fields),
+      template: 'report',
+      paper: 'custom',
+      width: 400,
+      height: 300,
+      sides: true,
+      top: 10,
+      right: 20,
+      bottom: 30,
+      left: 40,
+      font: 'Liberation Serif',
+      leading: 1.6,
+      cover: true,
+      depth: 2,
+      header: '{title}||{page}',
+      newPage: '1',
+      backgrounds: false,
+      code: 'grey',
+      wide: 'divide',
+      smallest: 6,
+    };
+    const field = t.fields.find((f) => f.key === 'to');
+    if (field?.type !== 'select') throw new Error('no formats');
+    for (const [to] of field.options) {
+      const now = { ...v, to, dpi: ['png', 'jpeg'].includes(to) ? 120 : 200 },
+        steps = t.build(now, []).steps;
+      expect(steps[0]).toMatchObject({ width: 400, height: 300, markdown: { design: { margins: [10, 20, 30, 40], depth: 2 } } });
+      expect(t.kept!(steps), to).toEqual(now);
+      expect(problems(t.fields, now)).toEqual({});
+    }
+    expect(note({ code: 'html-no-pages', detail: '' })).toMatch(/left out$/);
+    expect(t.build({ ...v, to: 'png' }, []).steps.map((o) => o.op)).toEqual(['markup-to-pdf', 'render-pages']);
+    expect(t.build({ ...v, to: 'docx' }, []).steps[0]).toMatchObject({ op: 'publish-markdown', format: 'docx' });
+  });
   it('sends own quality settings for a PDF only when they were chosen', () => {
     const t = tools.find((x) => x.id === 'compress-pdf')!;
     if (t.view !== 'form') throw new Error('not a form');

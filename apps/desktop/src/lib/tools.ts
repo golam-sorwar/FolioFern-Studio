@@ -22,6 +22,9 @@ import type { TableOptions } from '@/bindings/TableOptions';
 import type { TranslationFormat } from '@/bindings/TranslationFormat';
 import type { IconName } from './icons';
 import { choices, profiles, readChoice } from './languages';
+import * as publish from './markdown/publish';
+import { paperNames, papers } from './papers';
+export { papers };
 
 export type Value = string | number | boolean | string[] | null;
 export type Values = Record<string, Value>;
@@ -45,7 +48,7 @@ export type Field = Base &
         decimal?: boolean;
       }
     | { type: 'length'; value: number; min?: number; max?: number }
-    | { type: 'text'; value: string; placeholder?: string; optional?: boolean; lines?: number }
+    | { type: 'text'; value: string; placeholder?: string; optional?: boolean; lines?: number; fonts?: boolean }
     | { type: 'pages'; value: string }
     | { type: 'password'; value: string; optional?: boolean }
     | { type: 'toggle'; value: boolean }
@@ -83,11 +86,13 @@ export type Tool = Common &
         ordered?: boolean;
         blank?: boolean;
         fields: Field[];
-        button: string;
+        button: string | ((v: Values) => string);
         extra?: { label: string; hint: string; kinds: Kind[]; when?: (v: Values) => boolean };
         /** Files that go with every input, such as the pictures of a saved web page. */
         beside?: { label: string; hint: string; kinds: Kind[] };
-        caution?: string;
+        caution?: string | ((v: Values) => string);
+        /** Other settings that change with the one of this name. */
+        follow?: (key: string, v: Values) => Promise<Values>;
         /** Settings can be kept as a recipe. This finds them in one again, or says that it is for something else. */
         kept?: (steps: Operation[]) => Values | null;
         build: (v: Values, files: OpenedFile[], beside?: OpenedFile[]) => Plan;
@@ -122,22 +127,6 @@ const asked = (v: Values) => ({
   detect: b(v, 'detect'),
 });
 
-export const papers: Record<string, [number, number]> = {
-  a4: [595.28, 841.89],
-  letter: [612, 792],
-  legal: [612, 1008],
-  a3: [841.89, 1190.55],
-  a5: [419.53, 595.28],
-  square: [595.28, 595.28],
-};
-const paperNames: [string, string][] = [
-  ['a4', 'A4'],
-  ['letter', 'US Letter'],
-  ['legal', 'US Legal'],
-  ['a3', 'A3'],
-  ['a5', 'A5'],
-  ['square', 'Square'],
-];
 const paper = (label = 'Paper size'): Field => ({ key: 'paper', label, type: 'select', value: 'a4', options: paperNames });
 const turned: Field = {
   key: 'landscape',
@@ -1562,73 +1551,24 @@ export const tools: Tool[] = [
   form({
     id: 'markdown-to-pdf',
     name: 'Markdown to PDF',
-    summary: 'README files, notes and reports with tables, pictures and code',
+    summary: 'README files, notes and reports as PDF, Word document, web page or pictures',
     icon: 'doc',
     group: 'Convert',
-    aliases: 'md markdown readme md to pdf mdown commonmark github notes documentation',
+    aliases:
+      'md markdown readme md to pdf mdown commonmark github notes documentation markdown to word docx html markdown to html png',
     beside: {
       label: 'Pictures and sources the files refer to',
-      hint: 'Only files you choose here are used. Lists of sources are .bib or .json, numbers for charts .csv or .json, and shapes for maps .geojson. Nothing is loaded from the internet.',
+      hint: 'Only files you choose here are used. Lists of sources are .bib or .json, numbers for charts .csv or .json, shapes for maps .geojson, and a style file .css. Nothing is loaded from the internet.',
       kinds: ['image', 'file'],
     },
     kinds: D,
     many: true,
-    button: 'Convert to PDF',
-    kept: (steps) => {
-      const [o] = steps;
-      if (steps.length !== 1 || o?.op !== 'markup-to-pdf' || !o.markdown) return null;
-      const near = (a: number, z: number) => Math.abs(a - z) < 1,
-        fits = ([, [w, h]]: [string, [number, number]]) =>
-          (near(w, o.width) && near(h, o.height)) || (near(h, o.width) && near(w, o.height)),
-        m = o.markdown;
-      return {
-        paper: Object.entries(papers).find(fits)?.[0] ?? 'a4',
-        landscape: o.width > o.height + 1 ? 'landscape' : 'portrait',
-        margin: o.margin,
-        size: m.size ?? 11,
-        contents: m.contents ?? false,
-        numbers: m.lineNumbers ?? false,
-        extended: m.extended ?? true,
-      };
-    },
-    fields: [
-      paper(),
-      turned,
-      { key: 'margin', label: 'Margin', type: 'length', value: 56.7, min: 0 },
-      { key: 'size', label: 'Text size', type: 'number', decimal: true, value: 11, min: 6, max: 32, unit: 'pt' },
-      { key: 'contents', label: 'Start with a table of contents', type: 'toggle', value: false },
-      { key: 'numbers', label: 'Number the lines of code', type: 'toggle', value: false },
-      {
-        key: 'extended',
-        label: 'Read extended signs',
-        type: 'toggle',
-        value: true,
-        hint: 'Notes, formulas, alerts, highlights and front matter. Turn off for standard Markdown with tables',
-        advanced: true,
-      },
-    ],
-    build: (v, _, beside = []) => {
-      const [width, height] = sheet(v),
-        files = beside.map((_, i) => i + 1);
-      return {
-        steps: [
-          {
-            op: 'markup-to-pdf',
-            width,
-            height,
-            margin: n(v, 'margin'),
-            markdown: {
-              extended: b(v, 'extended'),
-              contents: b(v, 'contents'),
-              lineNumbers: b(v, 'numbers'),
-              size: n(v, 'size'),
-            },
-            ...(files.length ? { files } : {}),
-          },
-        ],
-        pattern: '{stem}.pdf',
-      };
-    },
+    button: (v) => (v.to === 'pdf' ? 'Convert to PDF' : 'Convert'),
+    caution: (v) => publish.losses(String(v.to)).join('. '),
+    follow: publish.follow,
+    kept: publish.kept,
+    fields: publish.fields,
+    build: (v, _, beside = []) => publish.plan(v, beside.length),
   }),
   {
     id: 'markdown-studio',

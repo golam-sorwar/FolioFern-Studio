@@ -151,10 +151,6 @@ pub enum MarkdownAsk {
         handle: String,
         name: String,
     },
-    /// The present state and the allowed files it uses, as inputs for a job.
-    Print {
-        session: String,
-    },
     /// Makes the present state into a PDF or another document that waits to be looked at and saved. The first
     /// step names the format; files it refers to are the ones the document may use, then `extras`.
     Stage {
@@ -245,13 +241,6 @@ pub struct MarkdownDrawing {
     /// Files its source names that could not be used, and why.
     pub lacks: Vec<(String, MarkdownFile)>,
 }
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export)]
-pub struct MarkdownPrint {
-    pub input: JobInput,
-    pub extras: Vec<JobInput>,
-}
-
 /// A file with the name it has in the document.
 pub(crate) type Named = (PathBuf, String);
 /// One open document.
@@ -758,16 +747,6 @@ impl Broker {
         }
         Ok((to, extras))
     }
-    fn for_print(&self, id: &str, p: &Paper) -> Result<MarkdownPrint> {
-        let (to, files) = self.gathered(id, p)?;
-        let extras = files.into_iter().map(|(f, n)| self.register(f, n, false));
-        let extras = extras.collect::<Result<Vec<_>>>()?;
-        Ok(MarkdownPrint {
-            input: self.register(to, p.print_name(), true)?,
-            extras,
-        })
-    }
-
     pub(crate) fn markdown(&self, ask: MarkdownAsk) -> Result<Reply> {
         let done = || Ok(Reply::Json(serde_json::Value::Null));
         match ask {
@@ -1050,11 +1029,6 @@ impl Broker {
                     |f: &PathBuf| KINDS[..4].contains(&names::ext(&named(Some(f))).to_ascii_lowercase().as_str());
                 let f = f.filter(|f| f.is_file() && known(f));
                 to_json(f.and_then(|f| self.add(vec![f]).pop()))
-            }
-            MarkdownAsk::Print { session } => {
-                let p = self.paper(&session)?;
-                let p = lock(&p);
-                to_json(self.for_print(&session, &p)?)
             }
             MarkdownAsk::Stage {
                 session,

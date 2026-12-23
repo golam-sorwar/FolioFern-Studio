@@ -4,6 +4,7 @@ import type { FfError } from '@/bindings/FfError';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { OutputFile } from '@/bindings/OutputFile';
+import type { Saved } from '@/bindings/Saved';
 import { asError, call } from './bridge';
 import { explain } from './format';
 import { dropJob, finished, notify, report, settings, track } from './store';
@@ -14,18 +15,43 @@ export interface Wish {
   pattern: string;
   extras?: OpenedFile[];
 }
-export function useCandidate(wish: () => Wish | null, delay = 350) {
-  const output = ref<OutputFile | null>(null),
+/** Another way to make and save a result, for documents that are open for writing. */
+export interface Source {
+  start(): Promise<string>;
+  /** Saves the results of a job. Nothing when they are out of date. */
+  save(job: string, grant: string): Promise<Saved[] | null>;
+}
+export function useCandidate(wish: () => Wish | Source | null, delay = 350) {
+  const outputs = ref<OutputFile[]>([]),
+    output = computed({
+      get: () => outputs.value[0] ?? null,
+      set: (o: OutputFile | null) => {
+        outputs.value = o ? [o] : [];
+      },
+    }),
     error = ref<FfError | null>(null),
     working = ref(false),
     saving = ref(false);
   let timer = 0,
     round = 0,
     live = '',
-    kept = '';
+    kept = '',
+    source: Source | null = null;
   const drop = (j: string) => {
     if (j) void dropJob(j);
   };
+
+  const started = (w: Wish) =>
+    call('start', {
+      request: {
+        schema: 1,
+        inputs: [{ handle: w.file.handle, revision: w.file.revision }],
+        extras: w.extras?.map((f) => ({ handle: f.handle, revision: f.revision })),
+        steps: w.steps,
+        pattern: w.pattern,
+        resource: settings.resource,
+      },
+    });
 
   async function make(): Promise<void> {
     const w = wish(),
@@ -35,22 +61,13 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
     live = '';
     if (!w) {
       working.value = false;
-      output.value = null;
+      outputs.value = [];
       return;
     }
     working.value = true;
     error.value = null;
     try {
-      const id = await call('start', {
-        request: {
-          schema: 1,
-          inputs: [{ handle: w.file.handle, revision: w.file.revision }],
-          extras: w.extras?.map((f) => ({ handle: f.handle, revision: f.revision })),
-          steps: w.steps,
-          pattern: w.pattern,
-          resource: settings.resource,
-        },
-      });
+      const id = 'start' in w ? await w.start() : await started(w);
       if (mine !== round) {
         drop(id);
         return;
@@ -61,7 +78,8 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
       if (mine !== round) return;
       const item = s.items[0];
       error.value = item?.error ?? null;
-      output.value = item?.outputs[0] ?? null;
+      outputs.value = s.items.flatMap((i) => i.outputs);
+      source = 'start' in w ? w : null;
       // The previous result stays available until its replacement exists.
       drop(kept);
       kept = id;
@@ -69,7 +87,7 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
     } catch (e) {
       if (mine === round) {
         error.value = asError(e);
-        output.value = null;
+        outputs.value = [];
       }
     } finally {
       if (mine === round) working.value = false;
@@ -90,9 +108,18 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
     if (!o) return null;
     saving.value = true;
     try {
-      const g = await call('pickSave', { name: o.name });
+      const many = source ? outputs.value.length : 1;
+      const g = many > 1 ? await call('pickFolder') : await call('pickSave', { name: o.name });
       if (!g) return null;
-      const r = (await call('saveDrafts', { handles: [o.handle], grant: g.grant, conflict: 'number' }))[0];
+      const all = source
+        ? await source.save(kept, g.grant)
+        : await call('saveDrafts', { handles: [o.handle], grant: g.grant, conflict: 'number' });
+      if (!all) {
+        notify('Not saved', 'Something changed since this was made. Look at the new version and save again', 'error');
+        void make();
+        return null;
+      }
+      const r = all.find((x) => x.error) ?? all[0];
       if (r?.error) {
         const x = explain(r.error);
         notify(x.title, x.next, 'error');
@@ -100,7 +127,7 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
       }
       const f = r?.file;
       if (!f) return null;
-      notify('Saved', f.name, 'info', {
+      notify(many > 1 ? `${many} files saved` : 'Saved', many > 1 ? g.name : f.name, 'info', {
         label: 'Show in folder',
         run: () => void call('revealOutput', { handle: f.handle }).catch(report),
       });
@@ -120,6 +147,8 @@ export function useCandidate(wish: () => Wish | null, delay = 350) {
   });
   return {
     output,
+    outputs,
+    job: () => kept,
     error,
     working,
     saving,

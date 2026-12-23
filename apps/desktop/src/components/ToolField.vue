@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
 import type { Anchor } from '@/bindings/Anchor';
+import { bundled, installed, loadFonts } from '@/lib/fonts';
 import { fromPt, toPt } from '@/lib/format';
 import { settings } from '@/lib/store';
 import type { Field, Value } from '@/lib/tools';
@@ -13,10 +14,12 @@ import SegmentedControl from './SegmentedControl.vue';
 import SizeLimit from './SizeLimit.vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 import TranslationField from './TranslationField.vue';
-defineProps<{ field: Field; problem?: string }>();
+const props = defineProps<{ field: Field; problem?: string }>();
 const model = defineModel<Value>({ required: true });
 const id = useId(),
   shown = ref(false);
+const fonts = computed(() => (props.field.type === 'text' && props.field.fonts ? [...bundled, ...installed.value] : []));
+if (props.field.type === 'text' && props.field.fonts) loadFonts();
 const text = computed({
   get: () => String(model.value ?? ''),
   set: (v: string) => {
@@ -87,6 +90,7 @@ const list = computed({
       spellcheck="false"
       :placeholder="field.type === 'text' ? field.placeholder : undefined"
       :aria-invalid="!!problem || undefined"
+      :list="field.type === 'text' && field.fonts ? `${id}-fonts` : undefined"
     />
     <span v-else-if="field.type === 'password'" class="row"
       ><input
@@ -127,6 +131,9 @@ const list = computed({
     <LanguageField v-else-if="field.type === 'languages'" v-model="list" :label="field.label" />
     <PageLanguages v-else-if="field.type === 'page-languages'" v-model="list" :label="field.label" />
     <TranslationField v-else-if="field.type === 'translation'" v-model="list" />
+    <datalist v-if="field.type === 'text' && field.fonts" :id="`${id}-fonts`">
+      <option v-for="f in fonts" :key="f" :value="f" />
+    </datalist>
     <span v-if="problem" class="bad" role="alert">{{ problem }}</span>
     <span v-else-if="field.hint" class="hint">{{ field.hint }}</span>
   </div>
