@@ -1,8 +1,10 @@
 //! Pixel processing: decoding, geometry, colour, encoding and the size solver.
 pub mod adjust;
+pub mod assets;
 mod avif;
 pub mod backdrop;
 mod bmff;
+pub mod capture;
 pub mod codec;
 pub mod compare;
 pub mod decode;
@@ -20,6 +22,7 @@ pub mod solve;
 #[cfg(any(target_os = "macos", windows))]
 mod system;
 pub mod tidy;
+pub mod visual_diff;
 
 use ff_core::{ColourPolicy, MetadataPolicy, Operation, OrientMode, OutputFacts, Result, Warning};
 use image::DynamicImage;

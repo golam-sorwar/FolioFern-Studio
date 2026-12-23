@@ -4,6 +4,7 @@ use crate::{
     FfError, Kind, MdFormat, OcrFormat, Operation, Result, TranslationFormat,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
@@ -38,6 +39,10 @@ pub struct Recipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub needs: Option<Needs>,
+    /// Versioned non-sensitive parameters for repeatable desktop and CLI runs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub params: BTreeMap<String, serde_json::Value>,
 }
 
 const TOKENS: [&str; 9] = ["stem", "ext", "n", "page", "width", "height", "part", "date", "time"];
@@ -212,6 +217,29 @@ impl Recipe {
             return Err(FfError::invalid("recipes cannot store the text of a document"));
         }
         validate_pattern(&self.output.name)?;
+        if self.params.len() > 64 {
+            return Err(FfError::invalid("the recipe has too many parameters"));
+        }
+        for (k, v) in &self.params {
+            let low = k.to_ascii_lowercase();
+            if [
+                "password",
+                "secret",
+                "token",
+                "passphrase",
+                "credential",
+                "apikey",
+                "api_key",
+            ]
+            .iter()
+            .any(|s| low.contains(s))
+            {
+                return Err(FfError::invalid("recipes cannot store credentials or secrets"));
+            }
+            if serde_json::to_string(v).is_ok_and(|s| s.len() > 4096) {
+                return Err(FfError::invalid("a recipe parameter is too large"));
+            }
+        }
         if let Some(n) = &self.needs {
             n.agreed(&[])?;
         }

@@ -1,6 +1,9 @@
 //! Conversion between documents, text, spreadsheets, slides and pictures.
 pub mod builtin;
 pub mod components;
+pub mod data;
+pub mod devtools;
+pub mod diff;
 pub mod digest;
 pub mod engines;
 pub mod formdata;
@@ -19,6 +22,7 @@ pub mod sheets;
 pub mod slides;
 pub mod statements;
 pub mod tables;
+pub mod templates;
 pub mod text;
 pub mod translate;
 pub mod values;

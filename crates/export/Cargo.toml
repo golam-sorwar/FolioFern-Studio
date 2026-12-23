@@ -10,7 +10,11 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 rand = "0.9"
-zip = { version = "9", default-features = false, features = ["deflate"] }
+regex = "1"
+tar = "0.4"
+flate2 = "1"
+sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress", "aes256"] }
+zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 [target.'cfg(windows)'.dependencies]

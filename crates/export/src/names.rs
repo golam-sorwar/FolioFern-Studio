@@ -246,3 +246,9 @@ mod tests {
         assert_eq!(numbered("invoice.pdf", 2), "invoice (2).pdf");
     }
 }
+
+/// A short random token for private working names.
+pub fn unique_token() -> String {
+    use rand::Rng;
+    format!("{:016x}", rand::rng().random::<u64>())
+}

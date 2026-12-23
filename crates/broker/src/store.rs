@@ -106,6 +106,7 @@ pub struct Broker {
     scanning: Scanning,
     /// Pages scanned since the start, for their names.
     scanned: AtomicU32,
+    pub(crate) watch_state: Mutex<watch::Tracker>,
     program: Program,
 }
 
@@ -235,6 +236,7 @@ impl Broker {
             reader: viewer(&scratch),
             scanning: Scanning::default(),
             scanned: AtomicU32::new(0),
+            watch_state: Mutex::default(),
             program: program.clone(),
             shell,
             scratch,
@@ -555,26 +557,105 @@ impl Broker {
         let p = settings::recipe_path(self.config(), name)?;
         Recipe::parse(&fs::read_to_string(p).map_err(|_| missing("recipe"))?)
     }
-    pub(crate) fn run_recipe(&self, name: &str, file: &Path, to: &Path) -> Result<String> {
+    pub(crate) fn run_recipe_with_needs(
+        &self,
+        name: &str,
+        file: &Path,
+        to: &Path,
+    ) -> Result<(String, Option<ff_core::ready::Needs>)> {
         let r = self.recipe(name)?;
+        if let (Ok(real_file), Ok(real_to)) = (fs::canonicalize(file), fs::canonicalize(to)) {
+            if real_file.starts_with(&real_to) {
+                return Err(FfError::invalid("input file is inside the results folder"));
+            }
+        }
         let n = file
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.submit(vec![Item {
-            inputs: vec![Input {
-                path: file.into(),
-                name: n.clone(),
-                password: Default::default(),
-            }],
-            guards: vec![(file.into(), Identity::of(file)?)],
+        let identity = Identity::of(file)?;
+        let input = Input {
+            path: file.into(),
+            name: n.clone(),
+            password: Default::default(),
+        };
+        let sources = if r.needs.is_some() {
+            let source = match self.thumbs.ask(None, Ask::Inspect { input: input.clone() })?.0 {
+                Answer::Info {
+                    info: Inspection::Image(info),
+                    ..
+                } => ff_core::ready::Source {
+                    width: info.width,
+                    height: info.height,
+                    pages: 0,
+                    crop: None,
+                    rotate: 0,
+                },
+                Answer::Info {
+                    info: Inspection::Pdf(info),
+                    ..
+                } => ff_core::ready::Source {
+                    width: 0,
+                    height: 0,
+                    pages: info.pages.len() as u32,
+                    crop: None,
+                    rotate: 0,
+                },
+                _ => ff_core::ready::Source::default(),
+            };
+            vec![source]
+        } else {
+            vec![]
+        };
+        let plan = r.plan(&sources)?;
+        let job_id = self.submit(vec![Item {
+            inputs: vec![input],
+            guards: vec![(file.into(), identity)],
             name: n,
-            steps: r.plan(&[])?.steps,
+            steps: plan.steps,
             pattern: r.output.name,
             target: Target::Folder(to.into(), r.output.conflict),
             private: vec![],
             number: None,
-        }])
+        }])?;
+        Ok((job_id, r.needs))
+    }
+
+    pub(crate) fn verify_watch_job(
+        &self,
+        job_id: &str,
+        needs: &ff_core::ready::Needs,
+    ) -> Result<Vec<ff_core::ready::Verdict>> {
+        let snap = self.queue.snapshot(job_id)?;
+        let mut all = Vec::new();
+        for item in &snap.items {
+            for out in &item.outputs {
+                let Some(saved) = self.queue.output(&out.handle) else {
+                    continue;
+                };
+                let input = Input {
+                    path: saved.path,
+                    name: saved.name,
+                    password: Secret::default(),
+                };
+                match self
+                    .thumbs
+                    .ask(
+                        None,
+                        Ask::Verify {
+                            input,
+                            needs: needs.clone(),
+                            quality: out.facts.quality,
+                        },
+                    )?
+                    .0
+                {
+                    Answer::Verdicts(v) => all.extend(v),
+                    _ => return Err(FfError::WorkerCrashed),
+                }
+            }
+        }
+        Ok(all)
     }
 
     // ---- sessions ----
@@ -1330,6 +1411,7 @@ impl Broker {
                 if kinds.contains(&Kind::File) {
                     e.extend(files::CERTIFICATES);
                     e.extend(files::DATA);
+                    e.extend(files::ARCHIVES);
                 }
                 to_json(self.add(self.shell.pick_files(many, &e)))
             }
@@ -1387,6 +1469,111 @@ impl Broker {
             Command::Recover { id } if self.recovery.has_draft(&id) => self.recover_draft(&id),
             Command::Recover { id } => self.recover(&id),
             Command::Markdown { ask } => self.markdown(ask),
+            Command::RunTool {
+                kind,
+                handles,
+                params,
+                save_grant,
+            } => {
+                let mut refs = Vec::with_capacity(handles.len());
+                for h in &handles {
+                    refs.push(self.source(&JobInput {
+                        handle: h.clone(),
+                        revision: String::new(),
+                    })?);
+                }
+                let inputs: Vec<Input> = refs.iter().map(Self::input).collect();
+                let guards: Vec<(PathBuf, Identity)> =
+                    refs.iter().map(|f| (f.path.clone(), f.identity.clone())).collect();
+                let staged = save_grant.as_ref().map(|_| self.scratch.join(id()));
+                let ask = Ask::RunTool {
+                    kind,
+                    inputs,
+                    params,
+                    out: staged.clone(),
+                };
+                let result = self.thumbs.ask(None, ask);
+                for f in &refs {
+                    if f.copy {
+                        let _ = fs::remove_file(&f.path);
+                    }
+                }
+                let answer = match result {
+                    Ok((Answer::Tool(val), _)) => Ok(val),
+                    Ok(_) => Err(FfError::WorkerCrashed),
+                    Err(e) => Err(e),
+                };
+                if let (Ok(val), Some(grant), Some(tmp)) = (&answer, &save_grant, &staged) {
+                    let pub_res = (|| -> Result<()> {
+                        let Allowed::File(to) = self.allowed(grant)? else {
+                            return Err(FfError::invalid("choose a file name"));
+                        };
+                        keep_original(&to, &guards)?;
+                        let dir = to.parent().unwrap_or(Path::new("."));
+                        let name = to.file_name().unwrap_or_default().to_string_lossy();
+                        publish(tmp, dir, &name, Conflict::Replace, &guards)?;
+                        self.history.add(&[to], Visit::Saved);
+                        Ok(())
+                    })();
+                    let _ = fs::remove_file(tmp);
+                    pub_res?;
+                    return Ok(Reply::Json(val.clone()));
+                }
+                if let Some(tmp) = staged {
+                    let _ = fs::remove_file(tmp);
+                }
+                Ok(Reply::Json(answer?))
+            }
+            Command::PreviewRename { handles, rules } => {
+                let paths: Vec<PathBuf> = handles
+                    .iter()
+                    .map(|h| self.file(h).map(|f| f.path))
+                    .collect::<Result<_>>()?;
+                to_json(ff_export::rename::preview(&paths, &rules)?)
+            }
+            Command::ApplyRename { handles, rules } => {
+                let paths: Vec<PathBuf> = handles
+                    .iter()
+                    .map(|h| self.file(h).map(|f| f.path))
+                    .collect::<Result<_>>()?;
+                to_json(ff_export::rename::apply(&paths, &rules)?)
+            }
+            Command::UndoRename { manifest } => to_json(ff_export::rename::undo(&manifest)?),
+            Command::CompareFolders { left, right, options } => self.compare_folders(&left, &right, &options),
+            Command::PlanSync { left, right, options } => self.plan_sync(&left, &right, &options),
+            Command::ApplySync { plan_id } => self.apply_sync(&plan_id),
+            Command::ArchiveSupport => self.archive_support(),
+            Command::ListArchive { handle, password } => self.list_archive(&handle, password),
+            Command::ExtractArchive {
+                handle,
+                destination,
+                selected,
+                password,
+            } => self.extract_archive(&handle, &destination, &selected, password),
+            Command::CreateArchive {
+                handles,
+                destination,
+                format,
+                password,
+            } => self.create_archive(&handles, &destination, &format, password),
+            Command::BuildTransferManifest { folder } => self.build_transfer_manifest(&folder),
+            Command::SaveTransferManifest { destination, manifest } => {
+                self.save_transfer_manifest(&destination, &manifest)
+            }
+            Command::ReviewTransfer {
+                source,
+                destination,
+                manifest_handle,
+                manifest,
+                policy,
+            } => self.review_transfer(&source, &destination, manifest_handle.as_deref(), &manifest, &policy),
+            Command::ReceiveTransfer {
+                source,
+                destination,
+                manifest_handle,
+                manifest,
+                policy,
+            } => self.receive_transfer(&source, &destination, manifest_handle.as_deref(), &manifest, &policy),
             Command::ForgetUnsaved { id } => {
                 self.recovery.forget(&id)?;
                 done()
@@ -2172,6 +2359,11 @@ impl Broker {
                 done()
             }
             Command::Watches => to_json(self.watches().iter().map(|w| w.show()).collect::<Vec<_>>()),
+            Command::WatchStatuses => to_json(self.watch_statuses()),
+            Command::RetryWatch { rule_id, file_name } => {
+                self.retry_watch(&rule_id, &file_name)?;
+                done()
+            }
             Command::SaveWatch { rule } => {
                 self.save_watch(rule)?;
                 done()

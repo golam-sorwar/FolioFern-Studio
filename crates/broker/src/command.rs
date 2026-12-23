@@ -474,6 +474,11 @@ pub enum Command {
         name: String,
     },
     Watches,
+    WatchStatuses,
+    RetryWatch {
+        rule_id: String,
+        file_name: String,
+    },
     SaveWatch {
         rule: WatchRule,
     },
@@ -500,6 +505,110 @@ pub enum Command {
     /// Work on Markdown documents that are open for writing.
     Markdown {
         ask: MarkdownAsk,
+    },
+    /// Runs a sandboxed Data Studio, compare, template, asset or developer tool through a worker.
+    RunTool {
+        kind: String,
+        #[serde(default)]
+        handles: Vec<String>,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown>")]
+        params: serde_json::Value,
+        #[serde(default)]
+        save_grant: Option<String>,
+    },
+    /// Previews a batch rename without touching disk.
+    PreviewRename {
+        handles: Vec<String>,
+        rules: Vec<RenameRule>,
+    },
+    /// Applies a validated batch rename and returns an undo manifest.
+    ApplyRename {
+        handles: Vec<String>,
+        rules: Vec<RenameRule>,
+    },
+    /// Undoes a batch rename after rechecking file identities.
+    UndoRename {
+        manifest: RenameUndoManifest,
+    },
+    /// Compares two chosen folders. Names in the reply stay inside those folders.
+    CompareFolders {
+        left: String,
+        right: String,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown>")]
+        options: serde_json::Value,
+    },
+    /// Plans a folder sync and keeps it until it is applied. The reply has no folder places.
+    PlanSync {
+        left: String,
+        right: String,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown>")]
+        options: serde_json::Value,
+    },
+    /// Applies the sync plan from the last preview, resuming files already verified.
+    ApplySync {
+        plan_id: String,
+    },
+    /// What each archive format can do on this computer.
+    ArchiveSupport,
+    /// Lists entries in an archive. A password is used once and not stored.
+    ListArchive {
+        handle: String,
+        #[serde(default)]
+        password: Option<Secret>,
+    },
+    /// Extracts chosen entries into a folder. An empty selection extracts everything safe.
+    ExtractArchive {
+        handle: String,
+        destination: String,
+        #[serde(default)]
+        selected: Vec<String>,
+        #[serde(default)]
+        password: Option<Secret>,
+    },
+    /// Packs files from one folder into a new archive.
+    CreateArchive {
+        handles: Vec<String>,
+        destination: String,
+        format: String,
+        #[serde(default)]
+        password: Option<Secret>,
+    },
+    /// Builds an offline transfer manifest for a chosen folder.
+    BuildTransferManifest {
+        folder: String,
+    },
+    /// Writes a transfer manifest to a chosen file name.
+    SaveTransferManifest {
+        destination: String,
+        #[ts(type = "Record<string, unknown>")]
+        manifest: serde_json::Value,
+    },
+    /// Reviews a receive without copying.
+    ReviewTransfer {
+        source: String,
+        destination: String,
+        #[serde(default)]
+        manifest_handle: Option<String>,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown> | null")]
+        manifest: serde_json::Value,
+        #[serde(default)]
+        policy: String,
+    },
+    /// Copies files named in a manifest, skipping items that were already verified.
+    ReceiveTransfer {
+        source: String,
+        destination: String,
+        #[serde(default)]
+        manifest_handle: Option<String>,
+        #[serde(default)]
+        #[ts(type = "Record<string, unknown> | null")]
+        manifest: serde_json::Value,
+        #[serde(default)]
+        policy: String,
     },
 }
 

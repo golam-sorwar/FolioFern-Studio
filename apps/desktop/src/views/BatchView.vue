@@ -12,6 +12,7 @@ import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import type { Recipe } from '@/bindings/Recipe';
 import type { SavedRecipe } from '@/bindings/SavedRecipe';
+import type { WatchFileStatus } from '@/bindings/WatchFileStatus';
 import type { WatchRule } from '@/bindings/WatchRule';
 import AppIcon from '@/components/AppIcon.vue';
 import BesideFiles from '@/components/BesideFiles.vue';
@@ -337,6 +338,7 @@ const states: Record<string, string> = {
 const recipes = ref<SavedRecipe[]>([]),
   damaged = ref<string[]>([]),
   watches = ref<WatchRule[]>([]),
+  watchStatuses = ref<WatchFileStatus[]>([]),
   naming = ref<string | null>(null),
   rule = ref<{ name: string; recipe: string; recursive: boolean; source: Grant | null; target: Grant | null } | null>(null);
 async function reload() {
@@ -345,6 +347,16 @@ async function reload() {
     recipes.value = r.recipes;
     damaged.value = r.damaged;
     watches.value = await call('watches');
+    watchStatuses.value = (await call('watchStatuses').catch(() => [])) ?? [];
+  } catch (e) {
+    report(e);
+  }
+}
+async function retryWatchedFile(ruleId: string, fileName: string) {
+  try {
+    await call('retryWatch', { ruleId, fileName });
+    await reload();
+    notify('Queued for retry', fileName);
   } catch (e) {
     report(e);
   }
@@ -755,6 +767,26 @@ watch(
               >
                 <AppIcon name="trash" :size="16" />
               </button>
+            </div>
+            <div v-if="watchStatuses.some((s) => s.error || s.state === 'failed' || s.state === 'backing-off')" class="stack tight">
+              <div
+                v-for="st in watchStatuses.filter((s) => s.error || s.state === 'failed' || s.state === 'backing-off')"
+                :key="`${st.ruleId}:${st.fileName}`"
+                class="rule-row"
+                role="status"
+              >
+                <span class="hint">
+                  <strong>{{ st.fileName || 'Folder rule' }}</strong> ({{ st.state }}): {{ st.error }}
+                </span>
+                <button
+                  v-if="st.fileName && (st.state === 'failed' || st.state === 'backing-off')"
+                  type="button"
+                  class="btn quiet"
+                  @click="retryWatchedFile(st.ruleId, st.fileName)"
+                >
+                  Retry
+                </button>
+              </div>
             </div>
             <button
               type="button"

@@ -235,6 +235,22 @@ When filling a form in the document, the panel lists required fields, values tha
 
 **Batch** runs the same steps on many files. One damaged file doesn't stop the rest. Save the steps as a recipe to reuse them, or attach them to a folder so new files are handled while the application is open.
 
+## Data Studio
+
+Open two spreadsheets, match the columns, review what differs, and save the exceptions. Rules for dates, amounts and phone numbers stay folded until you open them.
+
+## Files
+
+Preview a rename before anything is renamed. Compare two folders, then sync only after you accept the plan. Pack and open ZIP, TAR and TAR.GZ. 7z is not available here. An offline transfer is a list of files and their checksums that you copy yourself. A password is used once and not kept.
+
+## Developer Tools
+
+These run on this computer. Nothing is sent.
+
+## Capture
+
+The capture, annotate, measure and record tabs are here. Taking a real screen still needs the system's permission, and that path is not finished.
+
 ## When something is missing
 
 | Message | What to do |

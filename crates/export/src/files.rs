@@ -54,6 +54,8 @@ pub const CERTIFICATES: [&str; 2] = ["p12", "pfx"];
 pub const DATA: [&str; 13] = [
     "xfdf", "json", "srt", "vtt", "ass", "ssa", "bib", "bibtex", "csv", "tsv", "geojson", "topojson", "css",
 ];
+/// Archives the Files page can open. 7z can be chosen so the refusal names the missing engine.
+pub const ARCHIVES: [&str; 6] = ["zip", "tar", "gz", "tgz", "taz", "7z"];
 
 pub fn supported(p: &Path) -> bool {
     let e = p

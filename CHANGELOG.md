@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Files** compares two folders, plans a sync, packs ZIP, TAR and TAR.GZ, and prepares an offline copy from a list of checksums. 7z is not available. A password is used once and not kept.
+- **Data Studio** opens spreadsheets, matches columns and saves the rows that differ. JSON, XML, HTML, Markdown, a paste, and a PDF or OCR table are read by the engine and are not offered in the window yet.
+- **Capture** and **Developer Tools** are in the sidebar. Developer Tools stay on this computer. The capture screen is not connected to the system capture tool yet.
 - **Scan** chooses its output separately from the scan profile: PDF, searchable PDF, PDF/A, JPG, PNG, WebP, OCR text or Word, and tables, with Test connection, custom profiles, split previews and suspect-page rescanning
 - **Print** adds page shortcuts, collation, orientation, borders, photo layouts, an independent Form values toggle, manual-duplex calibration, a batch queue with proof copies, and clipping/sheet previews
 - **Read** adds offline read-aloud with installed voices, focus mode, view history, temporary rotation, auto-scroll, a magnifier, copy area, private reading places and search across open PDFs

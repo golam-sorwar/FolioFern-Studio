@@ -50,7 +50,10 @@ import type { TransferRow } from '@/bindings/TransferRow';
 import type { TransferStatus } from '@/bindings/TransferStatus';
 import type { Unfinished } from '@/bindings/Unfinished';
 import type { Unsaved } from '@/bindings/Unsaved';
+import type { RenamePreviewItem } from '@/bindings/RenamePreviewItem';
+import type { RenameUndoManifest } from '@/bindings/RenameUndoManifest';
 import type { Warning } from '@/bindings/Warning';
+import type { WatchFileStatus } from '@/bindings/WatchFileStatus';
 import type { WatchRule } from '@/bindings/WatchRule';
 
 interface Results {
@@ -146,6 +149,8 @@ interface Results {
   importRecipe: string | null;
   exportRecipe: null;
   watches: WatchRule[];
+  watchStatuses: WatchFileStatus[];
+  retryWatch: null;
   saveWatch: null;
   deleteWatch: null;
   history: HistoryItem[];
@@ -174,6 +179,27 @@ interface Results {
   guessLanguage: LanguageGuess;
   /** Depends on what is asked, see `lib/markdown/desk`. */
   markdown: unknown;
+  runTool: unknown;
+  previewRename: RenamePreviewItem[];
+  applyRename: RenameUndoManifest;
+  undoRename: number;
+  compareFolders: unknown;
+  planSync: unknown;
+  applySync: unknown;
+  archiveSupport: unknown;
+  listArchive: unknown;
+  extractArchive: unknown;
+  createArchive: { files: number };
+  buildTransferManifest: {
+    version: number;
+    sessionId: string;
+    totalFiles: number;
+    totalBytes: number;
+    entries: { relativePath: string; bytes: number; sha256: string }[];
+  };
+  saveTransferManifest: { bytes: number; files: number };
+  reviewTransfer: unknown;
+  receiveTransfer: unknown;
 }
 type Args<K extends Command['do']> = Omit<Extract<Command, { do: K }>, 'do'>;
 type Drawn = 'thumb' | 'tile' | 'preview';

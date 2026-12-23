@@ -10,6 +10,7 @@ ff-imaging = { path = "../imaging" }
 ff-pdf = { path = "../pdf" }
 ff-translate = { path = "../translate" }
 image.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 roxmltree = "0.21"
 lopdf = { version = "0.48", default-features = false }
@@ -17,5 +18,16 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 tempfile.workspace = true
 sha2 = "0.11"
+sha1 = "0.11"
+md-5 = "0.11"
+crc32fast = "1"
+regex = "1"
+toml = "1"
+encoding_rs = "0.8"
+base64 = "0.23"
+time = "0.3"
+uuid = { version = "1", features = ["v4", "v7"] }
+qrcode = { version = "0.14", default-features = false }
+rqrr = "0.9"
 unicode-script = "0.5"
 unicode-segmentation = "1.14"

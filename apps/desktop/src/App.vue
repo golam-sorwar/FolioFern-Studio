@@ -148,6 +148,50 @@ function openBatch() {
             <AppIcon name="markdown" /><span v-if="!collapsed">Markdown Studio</span>
           </button>
         </li>
+        <li>
+          <button
+            type="button"
+            :class="{ on: active.kind === 'tool' && active.tool === 'data-studio' }"
+            aria-label="Data Studio"
+            :title="collapsed ? 'Data Studio' : undefined"
+            @click="openTool('data-studio')"
+          >
+            <AppIcon name="table" /><span v-if="!collapsed">Data Studio</span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
+            :class="{ on: active.kind === 'tool' && active.tool === 'capture' }"
+            aria-label="Capture"
+            :title="collapsed ? 'Capture' : undefined"
+            @click="openTool('capture')"
+          >
+            <AppIcon name="crop" /><span v-if="!collapsed">Capture</span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
+            :class="{ on: active.kind === 'tool' && active.tool === 'files' }"
+            aria-label="Files"
+            :title="collapsed ? 'Files' : undefined"
+            @click="openTool('files')"
+          >
+            <AppIcon name="open" /><span v-if="!collapsed">Files</span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
+            :class="{ on: active.kind === 'tool' && active.tool === 'developer-tools' }"
+            aria-label="Developer Tools"
+            :title="collapsed ? 'Developer Tools' : undefined"
+            @click="openTool('developer-tools')"
+          >
+            <AppIcon name="code" /><span v-if="!collapsed">Developer Tools</span>
+          </button>
+        </li>
       </ul>
       <ul class="low">
         <li>

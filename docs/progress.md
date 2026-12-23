@@ -63,3 +63,55 @@ The engine and the interface were each reviewed for defects and security. The de
 
 - Decide when to publish the next version. Pushing also starts the checks on Windows and macOS.
 - Provide signing certificates for the installers when a release is planned.
+- Approve or decline local-network access for X02 (optional nearby phone/computer transfer).
+
+## Everyday and developer tools
+
+Tracked against the 44-ID brief. The states match [coverage.md](coverage.md). Work is in the working tree, not in `ecfc218`. Library and command-line tests ran on this Mac on 23 December 2026.
+
+| ID | Owner | State | Remaining clauses | Changed paths | Test or artifact | Revision | Next action |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Q01 | Lead | Done | – | crates/broker/src/watch.rs | q01_recovers_failed_watched_submission_with_single_output | working tree | – |
+| Q02 | Lead | Done | – | crates/broker/src/store.rs | q02_verifies_folder_needs_and_handles_reconnect_without_duplicates | working tree | – |
+| Q03 | Lead | Done | – | crates/cli | q03_cli_runs_versioned_recipe_and_retries_only_failed_items | working tree | – |
+| D01 | Lane A | Done | Window not walked | crates/convert/src/data | d01_round_trip_csv_and_xlsx | working tree | – |
+| D02 | Lane A | Partial | Same answer not seen in the window | crates/convert/src/data/reconcile.rs | d02_mandatory_fixture_exact_tolerance_and_blank_keys | working tree | Walk the window |
+| D03 | Lane A | Partial | Window not used | apps/desktop | d03_resolve_ambiguity_and_undo | working tree | Walk the window |
+| D04 | Lane A | Done | – | crates/convert/src/data/export.rs | d04_multisheet_xlsx_reopens_cleanly | working tree | – |
+| D05 | Lane A | Partial | No worker-path test for data.transform | crates/convert/src/data/transform.rs | page_rows_slices_fifty_thousand_row_table_safely | working tree | Test the worker path |
+| D06 | Lane A | Partial | Window opens CSV, TSV and XLSX only | crates/convert/src/data/sources.rs | sources tests | working tree | Offer the other families in the window |
+| C01 | Lane B | Done | – | crates/convert/src/diff.rs | CLI equal and differ exits | working tree | – |
+| C02 | Lane B | Done | – | crates/convert/src/diff.rs | docx_inserting_one_paragraph | working tree | – |
+| C03 | Lane B | Partial | Video compare untested | crates/imaging/src/visual_diff.rs | changed_logo_is_located | working tree | Test compare_videos |
+| C04 | Lane B | Partial | No invoice PDF with a changed total | crates/convert/src/diff.rs | compare_profile_serializes_and_filters_ignored_paths | working tree | Add that fixture |
+| C05 | Lane B | Partial | Mislabeled file and oversized PDF not run | crates/imaging/src/decode.rs | extension_mismatch | working tree | Run those two cases |
+| F01 | Lane C | Done | – | crates/export/src/rename.rs | CLI swap and undo | working tree | – |
+| F02 | Lane C | Done | – | crates/export, apps/desktop/src/views/FilesView.vue | CLI --content changed 1 | working tree | – |
+| F03 | Lane C | Partial | No physical drive unplug | crates/export/src/sync.rs | interrupted_sync_resumes_from_checkpoint | working tree | Try a removed drive |
+| F04 | Lane C | Partial | 7z not bundled. Lone gzip is one stream | crates/export/src/archive.rs | f04_round_trip_nested_unicode | working tree | Keep 7z unsupported until an engine exists |
+| F05 | Lane C | Partial | No 7z encryption | crates/export/src/archive.rs | f05_blocks_traversal and wrong password | working tree | – |
+| S01 | Lane D | Partial | System capture is not called | apps/desktop/src/lib/capture.ts | capture page tests | working tree | Connect the system tool, or keep the page local |
+| S02 | Lane D | Partial | Not from a real capture | crates/imaging/src/capture.rs | permanent_removal_leaves_zero_original_pixels | working tree | – |
+| S03 | Lane D | Partial | Not a real multi-screen capture | apps/desktop/src/lib/capture.ts | page OCR-to-table test | working tree | – |
+| S04 | Lane D | Partial | No microphone, no real recording | apps/desktop/src/lib/capture.ts | page recording tests | working tree | – |
+| T01 | Lane A | Done | – | crates/convert/src/templates.rs | t01_short_and_multipage_letter | working tree | – |
+| T02 | Lane A | Done | – | crates/convert/src/templates.rs | t02_bad_row_stays_actionable | working tree | – |
+| T03 | Lane A | Done | – | crates/convert/src/templates.rs | t03_identical_display_names | working tree | – |
+| I01 | Lane B | Done | – | crates/imaging/src/assets.rs | icon_pack_generates_valid_ico_icns | working tree | – |
+| I02 | Lane B | Done | – | crates/imaging/src/assets.rs | web_bundle_verifies_every_declared_size | working tree | – |
+| I03 | Lane B | Partial | Window and CLI manifests not compared | crates/imaging/src/assets.rs | profile_round_trips_and_retries_only_selected_variants | working tree | Compare the two manifests |
+| U01 | Lane C | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools | devtools tests | working tree | Call the Rust engine from the page |
+| U02 | Lane C | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools | codegen tests | working tree | Call the Rust engine from the page |
+| U03 | Lane C | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools | text tests | working tree | Call the Rust engine from the page |
+| U04 | Lane C | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools | regex, cron, UUID tests | working tree | Call the Rust engine from the page |
+| U05 | Lane D | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools | masked env tests | working tree | Call the Rust engine from the page |
+| U06 | Lane D | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools | HAR and JWT tests | working tree | Call the Rust engine from the page |
+| U07 | Lane D | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools | contrast tests | working tree | Call the Rust engine from the page |
+| U08 | Lane D | Partial | Page uses its own TypeScript preview | crates/convert/src/devtools/codes.rs | a_dataset_reports_invalid_rows_apart | working tree | Call the Rust engine from the page |
+| X01 | Lead | Done | – | crates/export/src/manifest_transfer.rs, Files | second receive already 1, copied 0 | working tree | – |
+| X02 | Owner | Blocked | Local network needs your approval | – | – | working tree | Leave blocked |
+| V01 | Lead | Untested | Window journey, zoom, narrow window | – | vitest only | working tree | Run the window journey |
+| V02 | Lead | Partial | No PDF baseline compare | crates/cli/tests/cli.rs | d02_d04_v02 CLI fixture | working tree | Compare a generated PDF |
+| V03 | Lead | Partial | No full privacy and drive matrix | crates/broker/tests | zip slip, watch recovery | working tree | – |
+| V04 | Lead | Untested | This Mac only. No package, no measurements | – | library and CLI tests | working tree | Do not label other systems |
+| V05 | Lead | Untested | Full gates not run | docs/coverage.md | – | working tree | Run scripts/test.sh and the window suite |

@@ -90,6 +90,17 @@
   {
    "type": "library",
    "name": "aes",
+   "version": "0.8.4",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/aes@0.8.4"
+  },
+  {
+   "type": "library",
+   "name": "aes",
    "version": "0.9.4",
    "licenses": [
     {
@@ -185,6 +196,17 @@
     }
    ],
    "purl": "pkg:cargo/alloc-stdlib@0.3.0"
+  },
+  {
+   "type": "library",
+   "name": "allocator-api2",
+   "version": "0.2.22",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/allocator-api2@0.2.22"
   },
   {
    "type": "library",
@@ -618,6 +640,17 @@
   {
    "type": "library",
    "name": "block-padding",
+   "version": "0.3.3",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/block-padding@0.3.3"
+  },
+  {
+   "type": "library",
+   "name": "block-padding",
    "version": "0.4.2",
    "licenses": [
     {
@@ -816,6 +849,17 @@
   {
    "type": "library",
    "name": "cbc",
+   "version": "0.1.2",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/cbc@0.1.2"
+  },
+  {
+   "type": "library",
+   "name": "cbc",
    "version": "0.2.1",
    "licenses": [
     {
@@ -856,6 +900,17 @@
     }
    ],
    "purl": "pkg:cargo/chacha20@0.10.2"
+  },
+  {
+   "type": "library",
+   "name": "cipher",
+   "version": "0.4.4",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/cipher@0.4.4"
   },
   {
    "type": "library",
@@ -1903,6 +1958,17 @@
   {
    "type": "library",
    "name": "foldhash",
+   "version": "0.1.5",
+   "licenses": [
+    {
+     "expression": "Zlib"
+    }
+   ],
+   "purl": "pkg:cargo/foldhash@0.1.5"
+  },
+  {
+   "type": "library",
+   "name": "foldhash",
    "version": "0.2.0",
    "licenses": [
     {
@@ -2086,6 +2152,28 @@
     }
    ],
    "purl": "pkg:cargo/futures-util@0.3.34"
+  },
+  {
+   "type": "library",
+   "name": "g2p",
+   "version": "1.2.2",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/g2p@1.2.2"
+  },
+  {
+   "type": "library",
+   "name": "g2poly",
+   "version": "1.2.2",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/g2poly@1.2.2"
   },
   {
    "type": "library",
@@ -2361,6 +2449,17 @@
     }
    ],
    "purl": "pkg:cargo/hashbrown@0.12.3"
+  },
+  {
+   "type": "library",
+   "name": "hashbrown",
+   "version": "0.15.5",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/hashbrown@0.15.5"
   },
   {
    "type": "library",
@@ -2669,6 +2768,17 @@
     }
    ],
    "purl": "pkg:cargo/infer@0.22.0"
+  },
+  {
+   "type": "library",
+   "name": "inout",
+   "version": "0.1.4",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/inout@0.1.4"
   },
   {
    "type": "library",
@@ -3135,6 +3245,28 @@
     }
    ],
    "purl": "pkg:cargo/lopdf@0.48.0"
+  },
+  {
+   "type": "library",
+   "name": "lru",
+   "version": "0.12.5",
+   "licenses": [
+    {
+     "expression": "MIT"
+    }
+   ],
+   "purl": "pkg:cargo/lru@0.12.5"
+  },
+  {
+   "type": "library",
+   "name": "lzma-rust2",
+   "version": "0.16.5",
+   "licenses": [
+    {
+     "expression": "Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/lzma-rust2@0.16.5"
   },
   {
    "type": "library",
@@ -4201,6 +4333,17 @@
   },
   {
    "type": "library",
+   "name": "qrcode",
+   "version": "0.14.1",
+   "licenses": [
+    {
+     "expression": "MIT OR Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/qrcode@0.14.1"
+  },
+  {
+   "type": "library",
    "name": "quick-error",
    "version": "2.0.1",
    "licenses": [
@@ -4552,6 +4695,17 @@
   },
   {
    "type": "library",
+   "name": "rqrr",
+   "version": "0.9.3",
+   "licenses": [
+    {
+     "expression": "(MIT OR Apache-2.0) AND ISC"
+    }
+   ],
+   "purl": "pkg:cargo/rqrr@0.9.3"
+  },
+  {
+   "type": "library",
    "name": "rsa",
    "version": "0.10.0",
    "licenses": [
@@ -4824,6 +4978,17 @@
     }
    ],
    "purl": "pkg:cargo/servo_arc@0.5.0"
+  },
+  {
+   "type": "library",
+   "name": "sevenz-rust2",
+   "version": "0.20.2",
+   "licenses": [
+    {
+     "expression": "Apache-2.0"
+    }
+   ],
+   "purl": "pkg:cargo/sevenz-rust2@0.20.2"
   },
   {
    "type": "library",

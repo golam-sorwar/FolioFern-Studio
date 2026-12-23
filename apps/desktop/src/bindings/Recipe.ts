@@ -8,4 +8,8 @@ export type Recipe = { version: number, input: Kind, steps: Array<Operation>, ou
 /**
  * Requirements the steps were made from. They are checked on every result.
  */
-needs?: Needs, };
+needs?: Needs, 
+/**
+ * Versioned non-sensitive parameters for repeatable desktop and CLI runs.
+ */
+params?: Record<string, unknown>, };

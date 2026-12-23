@@ -70,6 +70,31 @@ pub enum FfError {
 }
 
 impl FfError {
+    /// Stable machine-readable error code matching the JSON `code` tag.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnsupportedFormat { .. } => "unsupportedFormat",
+            Self::UnsupportedFont { .. } => "unsupportedFont",
+            Self::UnsupportedEdit { .. } => "unsupportedEdit",
+            Self::PasswordRequired => "passwordRequired",
+            Self::WrongPassword => "wrongPassword",
+            Self::PermissionDenied => "permissionDenied",
+            Self::SizeUnreachable { .. } => "sizeUnreachable",
+            Self::DiskFull => "diskFull",
+            Self::LowSpace { .. } => "lowSpace",
+            Self::InputChanged => "inputChanged",
+            Self::DestinationExists => "destinationExists",
+            Self::PackMissing { .. } => "packMissing",
+            Self::VerificationFailed { .. } => "verificationFailed",
+            Self::Cancelled => "cancelled",
+            Self::MemoryBudget { .. } => "memoryBudget",
+            Self::Damaged { .. } => "damaged",
+            Self::SignedDocument => "signedDocument",
+            Self::InvalidRequest { .. } => "invalidRequest",
+            Self::WorkerCrashed => "workerCrashed",
+            Self::Io { .. } => "io",
+        }
+    }
     pub fn invalid(d: impl Into<String>) -> Self {
         Self::InvalidRequest { detail: d.into() }
     }

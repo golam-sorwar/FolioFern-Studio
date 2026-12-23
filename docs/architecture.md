@@ -34,6 +34,9 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 | Video and sound | FFmpeg as two separate programs, compiled by `scripts/ffmpeg.mjs` | LGPL parts only, no network code, and only the formats that are offered or commonly read. H.264 comes from the system on macOS and Windows and from OpenH264 on Linux. FFmpeg on the computer is used only when ours is missing |
 | Background removal | U²-Net (small) through tract | 4.4 MiB model, runs on the processor |
 | Archive check | The main PDF/A-2b rules in `crates/pdf/src/archive.rs`, and veraPDF, if installed | The built-in check needs nothing; veraPDF is complete and independent |
+| Spreadsheets and comparisons | `crates/convert/src/data` and `diff.rs` | One table model for import, match, export and the extra text sources |
+| Folders, archives and offline copy lists | `crates/export` (`folder_diff`, `sync`, `archive`, `manifest_transfer`), called by the broker | The worker does not see these paths. ZIP, TAR and TAR.GZ only |
+| Developer tools, letters and icon sizes | `crates/convert/src/devtools`, `templates.rs` and `crates/imaging/src/assets.rs` | Offline text tools, generated letters, and a check of each declared picture size |
 | Signatures | RustCrypto (CMS, PKCS#12, RSA, ECDSA) | Maintained, no system dependency |
 
 ## Decisions worth knowing

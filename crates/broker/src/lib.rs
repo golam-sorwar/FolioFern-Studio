@@ -2,6 +2,7 @@
 //! The interface sends `Command`s holding opaque handles and never sees a path.
 mod command;
 mod history;
+mod local;
 mod markdown;
 mod print;
 mod publish;

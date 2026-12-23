@@ -965,6 +965,17 @@ impl Viewer {
             Ask::Verify { input, needs, quality } => {
                 just(Answer::Verdicts(crate::ready::verify(&input, &needs, quality)?))
             }
+            Ask::RunTool {
+                kind,
+                inputs,
+                params,
+                out,
+            } => just(Answer::Tool(crate::tools::run(
+                &kind,
+                &inputs,
+                &params,
+                out.as_deref(),
+            )?)),
             Ask::Save { id, to } => {
                 match self.docs.get_mut(&id) {
                     Some(Open::Pdf(p)) => std::fs::write(

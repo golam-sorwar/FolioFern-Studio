@@ -2,6 +2,7 @@
 //!
 //! Exit codes: 0 everything succeeded, 1 at least one file failed, 2 the request was not valid.
 mod copy;
+mod local;
 use clap::{Args, Parser, Subcommand};
 use ff_core::{
     protocol::{Answer, Ask, Input},
@@ -57,6 +58,12 @@ struct Common {
     /// Ask for a password to open the inputs
     #[arg(long)]
     password: bool,
+    /// Save resumable job state to this JSON file without secrets or document content
+    #[arg(long)]
+    state: Option<PathBuf>,
+    /// Retry only failed or interrupted items from a previously saved state file
+    #[arg(long)]
+    retry_failed: Option<PathBuf>,
 }
 #[derive(Subcommand)]
 enum Cmd {
@@ -290,6 +297,180 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
+    /// Compare two spreadsheets or datasets using exact or configured rules
+    Data {
+        /// Left dataset (CSV, TSV, XLSX)
+        left: PathBuf,
+        /// Right dataset (CSV, TSV, XLSX)
+        right: PathBuf,
+        /// JSON reconciliation profile or options file
+        #[arg(long)]
+        profile: Option<PathBuf>,
+        /// Key column name(s), comma-separated (when no --profile is given)
+        #[arg(long, value_delimiter = ',')]
+        key: Vec<String>,
+        /// Amount column name (when no --profile is given)
+        #[arg(long)]
+        amount: Option<String>,
+        /// Explicit inclusive decimal amount tolerance (e.g. 0.01)
+        #[arg(long)]
+        tolerance: Option<String>,
+        /// Default currency label (e.g. EUR)
+        #[arg(long)]
+        currency: Option<String>,
+        /// Export multi-sheet exceptions workbook (.xlsx)
+        #[arg(long)]
+        xlsx: Option<PathBuf>,
+        /// Export CSV exceptions file (.csv)
+        #[arg(long)]
+        csv: Option<PathBuf>,
+        /// Print machine-readable JSON report to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two text, JSON, XLSX, DOCX or PDF files (exit 0=equal, 1=different, 2=error)
+    Compare {
+        left: PathBuf,
+        right: PathBuf,
+        /// Optional comparison profile JSON (tolerances, ignored paths/areas)
+        #[arg(long)]
+        profile: Option<PathBuf>,
+        /// Optional report output path (.json, .md, or .html)
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// Ignore whitespace changes in text files
+        #[arg(long)]
+        ignore_whitespace: bool,
+        /// Ignore CRLF vs LF differences in text files
+        #[arg(long)]
+        ignore_line_endings: bool,
+        /// Print machine-readable JSON report to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Batch rename files safely with preview, swap/cycle handling and undo manifests
+    Rename {
+        /// Files to rename (not required when using --undo)
+        files: Vec<PathBuf>,
+        /// JSON file containing rename rules
+        #[arg(long)]
+        rules: Option<PathBuf>,
+        /// Apply the rename (default is preview only)
+        #[arg(long)]
+        apply: bool,
+        /// Path to write the undo manifest when applying
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Undo a previous rename using its manifest JSON
+        #[arg(long)]
+        undo: Option<PathBuf>,
+        /// Print machine-readable JSON to stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two folders by name, size and, when asked, content
+    Folders {
+        left: PathBuf,
+        right: PathBuf,
+        /// Hash files that share a size
+        #[arg(long)]
+        content: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Preview or apply a reviewed folder sync. Nothing is deleted unless both delete flags are set
+    Sync {
+        left: PathBuf,
+        right: PathBuf,
+        /// one-way or two-way
+        #[arg(long, default_value = "one-way")]
+        direction: String,
+        /// Copy after the preview
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        allow_deletes: bool,
+        #[arg(long)]
+        confirm_deletes: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List, extract or create a ZIP, TAR or TAR.GZ archive. 7z is reported as unsupported
+    Archive {
+        #[command(subcommand)]
+        action: ArchiveCmd,
+    },
+    /// Build or receive an offline transfer manifest
+    Manifest {
+        #[command(subcommand)]
+        action: ManifestCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ArchiveCmd {
+    /// List entries. A password is asked for only when --password is set
+    List {
+        archive: PathBuf,
+        #[arg(long)]
+        password: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Extract into a folder
+    Extract {
+        archive: PathBuf,
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Entry names to extract. Omit to extract every safe entry
+        selected: Vec<String>,
+        #[arg(long)]
+        password: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pack files from one folder
+    Create {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        #[arg(short, long)]
+        out: PathBuf,
+        /// zip, tar or tar-gz
+        #[arg(long, default_value = "zip")]
+        format: String,
+        #[arg(long)]
+        password: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ManifestCmd {
+    /// Write a manifest of files and their checksums
+    Build {
+        folder: PathBuf,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Review or copy files named in a manifest
+    Receive {
+        manifest: PathBuf,
+        source: PathBuf,
+        destination: PathBuf,
+        /// Where verified progress is stored so a second run skips finished files
+        #[arg(long)]
+        state: PathBuf,
+        /// review, skip, keep-both or replace
+        #[arg(long, default_value = "review")]
+        policy: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -355,6 +536,9 @@ fn source(p: &PathBuf) -> Source {
         pages: is_pdf(p) as u32,
         ..Default::default()
     }
+}
+pub(crate) fn prompt_secret(prompt: &str) -> Result<Secret> {
+    secret(prompt)
 }
 fn secret(prompt: &str) -> Result<Secret> {
     use std::io::IsTerminal;
@@ -466,6 +650,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         expand_folders(c)?;
     }
     let mut needs = None;
+    let mut recipe_params = std::collections::BTreeMap::<String, serde_json::Value>::new();
     let encode = |format, quality, lossless, max_bytes| Operation::Encode {
         format,
         quality,
@@ -482,6 +667,95 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     let (c, steps, combine, pattern): (Common, Vec<Vec<Operation>>, bool, String) = match cmd {
         Cmd::Inspect { files, json } => return inspect(files, json),
         Cmd::Copy(a) => return copy::copy(a),
+        Cmd::Data {
+            left,
+            right,
+            profile,
+            key,
+            amount,
+            tolerance,
+            currency,
+            xlsx,
+            csv,
+            json,
+        } => {
+            return data_reconcile(left, right, profile, key, amount, tolerance, currency, xlsx, csv, json);
+        }
+        Cmd::Compare {
+            left,
+            right,
+            profile,
+            report,
+            ignore_whitespace,
+            ignore_line_endings,
+            json,
+        } => {
+            return compare_files(
+                left,
+                right,
+                profile,
+                report,
+                ignore_whitespace,
+                ignore_line_endings,
+                json,
+            );
+        }
+        Cmd::Rename {
+            files,
+            rules,
+            apply,
+            manifest,
+            undo,
+            json,
+        } => return batch_rename(files, rules, apply, manifest, undo, json),
+        Cmd::Folders {
+            left,
+            right,
+            content,
+            json,
+        } => return local::folders(left, right, content, json),
+        Cmd::Sync {
+            left,
+            right,
+            direction,
+            apply,
+            allow_deletes,
+            confirm_deletes,
+            json,
+        } => return local::sync_folders(left, right, &direction, apply, allow_deletes, confirm_deletes, json),
+        Cmd::Archive { action } => match action {
+            ArchiveCmd::List {
+                archive,
+                password,
+                json,
+            } => return local::archive_list(archive, password, json),
+            ArchiveCmd::Extract {
+                archive,
+                out,
+                selected,
+                password,
+                json,
+            } => return local::archive_extract(archive, out, selected, password, json),
+            ArchiveCmd::Create {
+                files,
+                out,
+                format,
+                password,
+                json,
+            } => return local::archive_create(files, out, &format, password, json),
+        },
+        Cmd::Manifest { action } => match action {
+            ManifestCmd::Build { folder, out, json } => return local::manifest_build(folder, out, json),
+            ManifestCmd::Receive {
+                manifest,
+                source,
+                destination,
+                state,
+                policy,
+                apply,
+                json,
+            } => return local::manifest_receive(manifest, source, destination, state, &policy, apply, json),
+        },
         Cmd::Languages {
             action,
             search,
@@ -851,6 +1125,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             let sources: Vec<_> = c.files.iter().map(source).collect();
             let p = r.plan(&sources)?;
             needs = r.needs;
+            recipe_params = r.params;
             (c, vec![p.steps], p.combine, r.output.name)
         }
         Cmd::Prepare { needs: file, c } => {
@@ -917,6 +1192,26 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         ))
     };
     let own = c.files.iter().map(identify).collect::<Result<Vec<_>>>()?;
+    let mut previous_completed: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    if let Some(state_path) = &c.retry_failed {
+        let raw = std::fs::read_to_string(state_path)
+            .map_err(|_| FfError::invalid(format!("{} cannot be read", state_path.display())))?;
+        let saved: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| FfError::invalid(format!("state file: {e}")))?;
+        if saved.get("version").and_then(|v| v.as_u64()) != Some(1) {
+            return Err(FfError::invalid("unsupported job state version"));
+        }
+        if let Some(items) = saved.get("items").and_then(|v| v.as_array()) {
+            for item in items {
+                let done = item.get("state").and_then(|v| v.as_str()) == Some("completed");
+                if done {
+                    if let Some(p) = item.get("path").and_then(|v| v.as_str()) {
+                        previous_completed.insert(PathBuf::from(p));
+                    }
+                }
+            }
+        }
+    }
     let beside = beside.iter().map(identify).collect::<Result<Vec<_>>>()?;
     if !c.dry_run {
         std::fs::create_dir_all(&c.out)?;
@@ -948,6 +1243,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     } else {
         own.into_iter()
             .enumerate()
+            .filter(|(_, (inp, _))| !previous_completed.contains(&inp.path))
             .map(|(i, f)| {
                 let inputs = std::iter::once(f).chain(beside.iter().cloned()).collect();
                 make(inputs, steps.get(i).unwrap_or(&steps[0]))
@@ -962,13 +1258,52 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             plan.push(json!({"input": i.inputs.iter().map(|x| &x.name).collect::<Vec<_>>(), "steps": i.steps.iter().map(Operation::name).collect::<Vec<_>>(), "name": e.name, "exact": e.exact, "several": e.several, "exists": taken}));
         }
         if c.json {
-            println!("{}", json!({"dryRun": true, "items": plan}));
+            println!(
+                "{}",
+                json!({"version": 1, "dryRun": true, "params": recipe_params, "items": plan})
+            );
         } else {
             for p in plan {
                 println!("{p}");
             }
         }
         return Ok(true);
+    }
+    if items.is_empty() {
+        if c.json {
+            println!(
+                "{}",
+                json!({"version": 1, "state": "completed", "params": recipe_params, "summary": {"total": 0, "completed": 0, "failed": 0}, "items": []})
+            );
+        }
+        return Ok(true);
+    }
+    let item_paths: Vec<String> = items
+        .iter()
+        .map(|i| {
+            i.inputs
+                .first()
+                .map_or_else(String::new, |x| x.path.to_string_lossy().into_owned())
+        })
+        .collect();
+    // Write initial interrupted/queued state before running so a crash can resume failed/pending items.
+    if let Some(state_path) = &c.state {
+        let initial = json!({
+            "version": 1,
+            "state": "running",
+            "params": recipe_params,
+            "items": items.iter().enumerate().map(|(idx, i)| json!({
+                "input": i.name,
+                "path": item_paths[idx],
+                "state": "queued",
+                "errorCode": serde_json::Value::Null,
+                "warnings": []
+            })).collect::<Vec<_>>()
+        });
+        if let Some(parent) = state_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(state_path, serde_json::to_vec_pretty(&initial).unwrap_or_default())?;
     }
     let s = scratch()?;
     let (tx, rx) = mpsc::channel();
@@ -1041,10 +1376,78 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             }
         }
     }
+    let completed_count = r.items.iter().filter(|i| i.state == JobState::Completed).count();
+    let failed_count = r.items.len() - completed_count;
+    let json_items: Vec<serde_json::Value> = r
+        .items
+        .iter()
+        .enumerate()
+        .map(|(idx, i)| {
+            let item_warnings: Vec<&Warning> = i.outputs.iter().flat_map(|o| &o.facts.warnings).collect();
+            json!({
+                "input": i.name,
+                "path": item_paths.get(idx).cloned().unwrap_or_default(),
+                "state": i.state,
+                "error": i.error,
+                "errorCode": i.error.as_ref().map(FfError::code),
+                "warnings": item_warnings,
+                "outputs": i.outputs.iter().map(|o| json!({
+                    "name": o.name,
+                    "facts": o.facts,
+                    "checks": verdicts.get(&o.handle)
+                })).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    if let Some(state_path) = c.state.as_ref().or(c.retry_failed.as_ref()) {
+        // Persist resumable state without credentials or raw document content.
+        let mut state_items: Vec<serde_json::Value> = previous_completed
+            .iter()
+            .map(|p| {
+                json!({
+                    "input": p.file_name().unwrap_or_default().to_string_lossy(),
+                    "path": p.to_string_lossy(),
+                    "state": "completed",
+                    "errorCode": serde_json::Value::Null,
+                    "warnings": []
+                })
+            })
+            .collect();
+        for (idx, i) in r.items.iter().enumerate() {
+            let item_warnings: Vec<&Warning> = i.outputs.iter().flat_map(|o| &o.facts.warnings).collect();
+            state_items.push(json!({
+                "input": i.name,
+                "path": item_paths.get(idx).cloned().unwrap_or_default(),
+                "state": i.state,
+                "errorCode": i.error.as_ref().map(FfError::code),
+                "warnings": item_warnings
+            }));
+        }
+        let saved = json!({
+            "version": 1,
+            "state": r.state,
+            "params": recipe_params,
+            "items": state_items
+        });
+        if let Some(parent) = state_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(state_path, serde_json::to_vec_pretty(&saved).unwrap_or_default())?;
+    }
     if c.json {
         println!(
             "{}",
-            json!({"items": r.items.iter().map(|i| json!({"input": i.name, "state": i.state, "error": i.error, "outputs": i.outputs.iter().map(|o| json!({"name": o.name, "facts": o.facts, "checks": verdicts.get(&o.handle)})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+            json!({
+                "version": 1,
+                "state": r.state,
+                "params": recipe_params,
+                "summary": {
+                    "total": r.items.len(),
+                    "completed": completed_count,
+                    "failed": failed_count
+                },
+                "items": json_items
+            })
         );
     }
     q.close();
@@ -1262,4 +1665,315 @@ fn inspect(files: Vec<PathBuf>, as_json: bool) -> Result<bool> {
         }
     }
     Ok(good)
+}
+
+fn canonical_input(f: &PathBuf) -> Result<Input> {
+    let p = std::fs::canonicalize(f).map_err(|_| FfError::invalid(format!("{} cannot be read", f.display())))?;
+    Ok(Input {
+        name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        path: p,
+        password: Secret::default(),
+    })
+}
+
+fn stage_publish(tmp: &PathBuf, dest: &PathBuf) -> Result<()> {
+    let dir = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| FfError::invalid("invalid output path"))?;
+    publish(tmp, dir, &name, Conflict::Replace, &[])?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn data_reconcile(
+    left: PathBuf,
+    right: PathBuf,
+    profile: Option<PathBuf>,
+    keys: Vec<String>,
+    amount: Option<String>,
+    tolerance: Option<String>,
+    currency: Option<String>,
+    xlsx_out: Option<PathBuf>,
+    csv_out: Option<PathBuf>,
+    as_json: bool,
+) -> Result<bool> {
+    let s = scratch()?;
+    let v = Viewer::new(worker()?, s.0.clone());
+    let left_in = canonical_input(&left)?;
+    let right_in = canonical_input(&right)?;
+    let mut options: ReconcileOptions = if let Some(p) = profile {
+        let raw =
+            std::fs::read_to_string(&p).map_err(|_| FfError::invalid(format!("{} cannot be read", p.display())))?;
+        let val: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| FfError::invalid(format!("profile JSON: {e}")))?;
+        let inner = val.get("options").cloned().unwrap_or(val);
+        serde_json::from_value(inner).map_err(|e| FfError::invalid(format!("reconcile profile: {e}")))?
+    } else {
+        if keys.is_empty() {
+            return Err(FfError::invalid("provide --profile or at least one --key column"));
+        }
+        let mut mappings: Vec<ColumnMapping> = keys
+            .iter()
+            .map(|k| ColumnMapping {
+                left: k.clone(),
+                right: k.clone(),
+                is_key: true,
+                is_amount: false,
+                is_date: false,
+                is_currency: false,
+                is_phone: false,
+            })
+            .collect();
+        if let Some(amt) = &amount {
+            mappings.push(ColumnMapping {
+                left: amt.clone(),
+                right: amt.clone(),
+                is_key: false,
+                is_amount: true,
+                is_date: false,
+                is_currency: false,
+                is_phone: false,
+            });
+        }
+        ReconcileOptions {
+            version: 1,
+            mappings,
+            ..Default::default()
+        }
+    };
+    if let Some(tol) = tolerance {
+        options.amount_tolerance = Some(tol);
+    }
+    if let Some(cur) = currency {
+        options.default_currency = Some(cur);
+    }
+    let Answer::Tool(report_val) = v
+        .ask(
+            None,
+            Ask::RunTool {
+                kind: "data.reconcile".into(),
+                inputs: vec![left_in, right_in],
+                params: json!({ "options": options }),
+                out: None,
+            },
+        )?
+        .0
+    else {
+        return Err(FfError::WorkerCrashed);
+    };
+    for (dest, fmt) in [(xlsx_out, "xlsx"), (csv_out, "csv")] {
+        if let Some(path) = dest {
+            let tmp = s.0.join(format!("export.{fmt}"));
+            let _ = v.ask(
+                None,
+                Ask::RunTool {
+                    kind: "data.export".into(),
+                    inputs: vec![],
+                    params: json!({ "format": fmt, "report": report_val }),
+                    out: Some(tmp.clone()),
+                },
+            )?;
+            stage_publish(&tmp, &path)?;
+        }
+    }
+    let summary = &report_val["summary"];
+    let clean = summary["changed"].as_u64() == Some(0)
+        && summary["leftOnly"].as_u64() == Some(0)
+        && summary["rightOnly"].as_u64() == Some(0)
+        && summary["ambiguousGroups"].as_u64() == Some(0)
+        && summary["invalidLeftRows"].as_u64() == Some(0)
+        && summary["invalidRightRows"].as_u64() == Some(0);
+    if as_json {
+        println!("{}", serde_json::to_string(&report_val).unwrap_or_default());
+    } else {
+        println!(
+            "matched={} changed={} leftOnly={} rightOnly={} ambiguous={} invalid={}",
+            summary["matched"],
+            summary["changed"],
+            summary["leftOnly"],
+            summary["rightOnly"],
+            summary["ambiguousGroups"],
+            summary["invalidLeftRows"].as_u64().unwrap_or(0) + summary["invalidRightRows"].as_u64().unwrap_or(0),
+        );
+    }
+    Ok(clean)
+}
+
+fn compare_files(
+    left: PathBuf,
+    right: PathBuf,
+    profile_path: Option<PathBuf>,
+    report_path: Option<PathBuf>,
+    ignore_whitespace: bool,
+    ignore_line_endings: bool,
+    as_json: bool,
+) -> Result<bool> {
+    let s = scratch()?;
+    let v = Viewer::new(worker()?, s.0.clone());
+    let left_in = canonical_input(&left)?;
+    let right_in = canonical_input(&right)?;
+    let profile_val: Option<serde_json::Value> = match profile_path {
+        Some(p) => {
+            let raw =
+                std::fs::read_to_string(&p).map_err(|_| FfError::invalid(format!("{} cannot be read", p.display())))?;
+            Some(serde_json::from_str(&raw).map_err(|e| FfError::invalid(format!("compare profile: {e}")))?)
+        }
+        None => None,
+    };
+    if is_pdf(&left_in.path) && is_pdf(&right_in.path) {
+        let mut opts = CompareOptions::default();
+        if let Some(pv) = &profile_val {
+            if let Some(co) = pv.get("pdfOptions").or_else(|| pv.get("options")) {
+                if let Ok(parsed) = serde_json::from_value::<CompareOptions>(co.clone()) {
+                    opts = parsed;
+                }
+            }
+        }
+        let Answer::Differences(diffs) = v
+            .ask(
+                None,
+                Ask::Compare {
+                    left: left_in,
+                    right: right_in,
+                    options: opts,
+                },
+            )?
+            .0
+        else {
+            return Err(FfError::WorkerCrashed);
+        };
+        let equal = diffs.iter().all(|d| {
+            d.left.is_some()
+                && d.right.is_some()
+                && d.regions.is_empty()
+                && d.added.is_empty()
+                && d.removed.is_empty()
+                && d.changes.is_empty()
+                && d.graphics.is_empty()
+        });
+        let out_val = json!({
+            "version": 1,
+            "kind": "pdf",
+            "equal": equal,
+            "pages": diffs
+        });
+        if let Some(rp) = report_path {
+            let tmp = s.0.join("pdf-compare.json");
+            std::fs::write(&tmp, serde_json::to_vec_pretty(&out_val).unwrap_or_default())?;
+            stage_publish(&tmp, &rp)?;
+        }
+        if as_json {
+            println!("{}", serde_json::to_string(&out_val).unwrap_or_default());
+        } else {
+            println!("{}", if equal { "equal" } else { "different" });
+        }
+        return Ok(equal);
+    }
+
+    let report_fmt = report_path
+        .as_ref()
+        .and_then(|p| p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()));
+    let tmp_report = report_path.as_ref().map(|_| s.0.join("compare-report"));
+    let Answer::Tool(val) = v
+        .ask(
+            None,
+            Ask::RunTool {
+                kind: "compare.files".into(),
+                inputs: vec![left_in, right_in],
+                params: json!({
+                    "options": {
+                        "ignoreWhitespace": ignore_whitespace,
+                        "ignoreLineEndings": ignore_line_endings
+                    },
+                    "profile": profile_val,
+                    "reportFormat": report_fmt
+                }),
+                out: tmp_report.clone(),
+            },
+        )?
+        .0
+    else {
+        return Err(FfError::WorkerCrashed);
+    };
+    if let (Some(tmp), Some(dest)) = (tmp_report, report_path) {
+        stage_publish(&tmp, &dest)?;
+    }
+    let equal = val.get("equal").and_then(|v| v.as_bool()).unwrap_or(false);
+    if as_json {
+        println!("{}", serde_json::to_string(&val).unwrap_or_default());
+    } else {
+        println!(
+            "{} (added={}, removed={}, changed={})",
+            if equal { "equal" } else { "different" },
+            val["added"],
+            val["removed"],
+            val["changed"]
+        );
+    }
+    Ok(equal)
+}
+
+fn batch_rename(
+    files: Vec<PathBuf>,
+    rules_path: Option<PathBuf>,
+    apply: bool,
+    manifest_out: Option<PathBuf>,
+    undo_path: Option<PathBuf>,
+    as_json: bool,
+) -> Result<bool> {
+    if let Some(mp) = undo_path {
+        let raw =
+            std::fs::read_to_string(&mp).map_err(|_| FfError::invalid(format!("{} cannot be read", mp.display())))?;
+        let manifest: RenameUndoManifest =
+            serde_json::from_str(&raw).map_err(|e| FfError::invalid(format!("undo manifest: {e}")))?;
+        let restored = ff_export::rename::undo(&manifest)?;
+        if as_json {
+            println!("{}", json!({"version": 1, "undone": restored}));
+        } else {
+            println!("Restored {restored} files");
+        }
+        return Ok(true);
+    }
+    let rp = rules_path.ok_or_else(|| FfError::invalid("provide --rules or --undo"))?;
+    let raw = std::fs::read_to_string(&rp).map_err(|_| FfError::invalid(format!("{} cannot be read", rp.display())))?;
+    let rules: Vec<RenameRule> =
+        serde_json::from_str(&raw).map_err(|e| FfError::invalid(format!("rename rules: {e}")))?;
+    if !apply {
+        let items = ff_export::rename::preview(&files, &rules)?;
+        let ok = items.iter().all(|i| i.error.is_none());
+        if as_json {
+            println!("{}", json!({"version": 1, "preview": true, "items": items}));
+        } else {
+            for i in &items {
+                println!(
+                    "{} -> {}{}",
+                    i.original_name,
+                    i.proposed_name,
+                    i.error
+                        .as_deref()
+                        .map_or_else(String::new, |e| format!(" [ERROR: {e}]"))
+                );
+            }
+        }
+        return Ok(ok);
+    }
+    let manifest = ff_export::rename::apply(&files, &rules)?;
+    if let Some(dest) = manifest_out {
+        let s = scratch()?;
+        let tmp = s.0.join("rename-undo.json");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&manifest).unwrap_or_default())?;
+        stage_publish(&tmp, &dest)?;
+    }
+    if as_json {
+        println!("{}", serde_json::to_string(&manifest).unwrap_or_default());
+    } else {
+        println!("Renamed {} files (batch {})", manifest.entries.len(), manifest.batch_id);
+    }
+    Ok(true)
 }

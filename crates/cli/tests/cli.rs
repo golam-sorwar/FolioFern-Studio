@@ -425,3 +425,309 @@ fn the_command_reports_its_installed_name() {
         concat!("quirehut-cli ", env!("CARGO_PKG_VERSION"))
     );
 }
+
+#[test]
+fn q03_cli_runs_versioned_recipe_and_retries_only_failed_items() {
+    let t = folder();
+    let d = t.path();
+    let recipe = serde_json::json!({
+        "version": 1,
+        "input": "image",
+        "steps": [
+            {"op": "resize", "width": 200, "height": 200, "mode": "fit"},
+            {"op": "encode", "format": "jpeg", "quality": 80}
+        ],
+        "output": {"name": "{stem}-out.{ext}", "conflict": "number"},
+        "params": {"profileVersion": 1, "preset": "web-thumb"}
+    });
+    std::fs::write(d.join("recipe.json"), serde_json::to_vec_pretty(&recipe).unwrap()).unwrap();
+
+    // Dry run emits versioned JSON with params and creates no files.
+    let dry = run(
+        d,
+        &[
+            "run",
+            "--recipe",
+            "recipe.json",
+            "photo.jpg",
+            "broken.jpg",
+            "-o",
+            "out",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(dry.status.code(), Some(0));
+    let dry_json = json(&dry);
+    assert_eq!(dry_json["version"], 1);
+    assert_eq!(dry_json["dryRun"], true);
+    assert_eq!(dry_json["params"]["preset"], "web-thumb");
+    assert!(!d.join("out").exists());
+
+    // Real run: photo.jpg succeeds, broken.jpg fails with stable errorCode.
+    let first = run(
+        d,
+        &[
+            "run",
+            "--recipe",
+            "recipe.json",
+            "photo.jpg",
+            "broken.jpg",
+            "-o",
+            "out",
+            "--state",
+            "job-state.json",
+            "--json",
+        ],
+    );
+    assert_eq!(first.status.code(), Some(1));
+    let r1 = json(&first);
+    assert_eq!(r1["version"], 1);
+    assert_eq!(r1["summary"]["completed"], 1);
+    assert_eq!(r1["summary"]["failed"], 1);
+    assert_eq!(r1["items"][0]["state"], "completed");
+    assert_eq!(r1["items"][1]["state"], "failed");
+    assert!(r1["items"][1]["errorCode"].as_str().is_some_and(|c| !c.is_empty()));
+
+    // Verify state file exists and contains no raw binary content or secrets.
+    let state_text = std::fs::read_to_string(d.join("job-state.json")).unwrap();
+    assert!(!state_text.contains("password") && state_text.contains("broken.jpg"));
+    let first_mtime = std::fs::metadata(d.join("out/photo-out.jpg"))
+        .unwrap()
+        .modified()
+        .unwrap();
+
+    // Fix broken.jpg and retry only failed items after restart.
+    std::fs::copy(d.join("photo.jpg"), d.join("broken.jpg")).unwrap();
+    let retry = run(
+        d,
+        &[
+            "run",
+            "--recipe",
+            "recipe.json",
+            "photo.jpg",
+            "broken.jpg",
+            "-o",
+            "out",
+            "--retry-failed",
+            "job-state.json",
+            "--json",
+        ],
+    );
+    assert_eq!(retry.status.code(), Some(0));
+    let r2 = json(&retry);
+    assert_eq!(r2["items"].as_array().unwrap().len(), 1, "only failed item must rerun");
+    assert_eq!(r2["items"][0]["input"], "broken.jpg");
+    assert_eq!(r2["items"][0]["state"], "completed");
+    assert!(d.join("out/broken-out.jpg").is_file());
+    assert_eq!(
+        std::fs::metadata(d.join("out/photo-out.jpg"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        first_mtime,
+        "already completed output must not be rewritten"
+    );
+}
+
+#[test]
+fn d02_d04_v02_cli_reconciles_mandatory_fixture_exports_xlsx_and_checks_tolerance() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    let left_csv = "ID,Amount\n001,10.00\n002,20.00\n003,30.00\n004,40.00\n004,41.00\n,99.00\n";
+    let right_csv = "ID,Amount\n001,10.00\n002,20.01\n005,50.00\n004,40.00\n";
+    std::fs::write(d.join("left.csv"), left_csv).unwrap();
+    std::fs::write(d.join("right.csv"), right_csv).unwrap();
+
+    // Exact mode: exit code 1 (differences found), pure JSON stdout, exports multi-sheet XLSX & CSV.
+    let exact = run(
+        d,
+        &[
+            "data",
+            "left.csv",
+            "right.csv",
+            "--key",
+            "ID",
+            "--amount",
+            "Amount",
+            "--currency",
+            "EUR",
+            "--xlsx",
+            "exceptions.xlsx",
+            "--csv",
+            "exceptions.csv",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        exact.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&exact.stderr)
+    );
+    let r = json(&exact);
+    assert_eq!(r["summary"]["matched"], 1);
+    assert_eq!(r["summary"]["changed"], 1);
+    assert_eq!(r["summary"]["leftOnly"], 1);
+    assert_eq!(r["summary"]["rightOnly"], 1);
+    assert_eq!(r["summary"]["ambiguousGroups"], 1);
+    assert_eq!(r["summary"]["ambiguousLeftRows"], 2);
+    assert_eq!(r["summary"]["ambiguousRightRows"], 1);
+    assert_eq!(r["summary"]["invalidLeftRows"], 1);
+    assert_eq!(r["summary"]["leftAccountedRows"], 6);
+    assert_eq!(r["summary"]["rightAccountedRows"], 4);
+    assert!(d.join("exceptions.xlsx").is_file());
+    assert!(d.join("exceptions.csv").is_file());
+
+    // Inclusive EUR 0.01 tolerance moves ONLY 002 to matched; 004 remains ambiguous!
+    let tol = run(
+        d,
+        &[
+            "data",
+            "left.csv",
+            "right.csv",
+            "--key",
+            "ID",
+            "--amount",
+            "Amount",
+            "--currency",
+            "EUR",
+            "--tolerance",
+            "0.01",
+            "--json",
+        ],
+    );
+    assert_eq!(tol.status.code(), Some(1));
+    let r2 = json(&tol);
+    assert_eq!(r2["summary"]["matched"], 2);
+    assert_eq!(r2["summary"]["changed"], 0);
+    assert_eq!(r2["summary"]["ambiguousGroups"], 1);
+}
+
+#[test]
+fn c01_c04_f01_cli_compare_and_rename_exit_codes_and_undo() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("a.json"), r#"{"b": 2, "a": 1, "list": [1, 2]}"#).unwrap();
+    std::fs::write(d.join("b.json"), r#"{"a": 1, "b": 2, "list": [1, 2]}"#).unwrap();
+    std::fs::write(d.join("c.json"), r#"{"a": 1, "b": 2, "list": [2, 1]}"#).unwrap();
+
+    // Reordered JSON keys compare equal -> exit 0.
+    let eq = run(d, &["compare", "a.json", "b.json", "--json"]);
+    assert_eq!(eq.status.code(), Some(0));
+    assert_eq!(json(&eq)["equal"], true);
+
+    // Reordered JSON arrays differ -> exit 1 + Markdown report generated.
+    let diff = run(d, &["compare", "a.json", "c.json", "--report", "diff.md", "--json"]);
+    assert_eq!(diff.status.code(), Some(1));
+    assert_eq!(json(&diff)["equal"], false);
+    assert!(std::fs::read_to_string(d.join("diff.md")).unwrap().contains("/list"));
+
+    // F01 CLI batch rename: swap x.txt <-> y.txt, then undo.
+    std::fs::write(d.join("x.txt"), b"from-x").unwrap();
+    std::fs::write(d.join("y.txt"), b"from-y").unwrap();
+    std::fs::write(
+        d.join("rules.json"),
+        r#"[{"kind":"mapping","pairs":{"x.txt":"y.txt","y.txt":"x.txt"}}]"#,
+    )
+    .unwrap();
+    let applied = run(
+        d,
+        &[
+            "rename",
+            "x.txt",
+            "y.txt",
+            "--rules",
+            "rules.json",
+            "--apply",
+            "--manifest",
+            "undo.json",
+            "--json",
+        ],
+    );
+    assert_eq!(applied.status.code(), Some(0));
+    assert_eq!(std::fs::read(d.join("x.txt")).unwrap(), b"from-y");
+    assert_eq!(std::fs::read(d.join("y.txt")).unwrap(), b"from-x");
+
+    let undone = run(d, &["rename", "--undo", "undo.json", "--json"]);
+    assert_eq!(undone.status.code(), Some(0));
+    assert_eq!(std::fs::read(d.join("x.txt")).unwrap(), b"from-x");
+    assert_eq!(std::fs::read(d.join("y.txt")).unwrap(), b"from-y");
+}
+
+#[test]
+fn f02_f04_x01_cli_compares_folders_packs_a_zip_and_resumes_a_manifest() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir_all(d.join("left")).unwrap();
+    std::fs::create_dir_all(d.join("right")).unwrap();
+    std::fs::write(d.join("left/a.txt"), b"aaaa").unwrap();
+    std::fs::write(d.join("right/a.txt"), b"bbbb").unwrap();
+    let cmp = run(d, &["folders", "left", "right", "--content", "--json"]);
+    assert_eq!(cmp.status.code(), Some(1), "{}", String::from_utf8_lossy(&cmp.stderr));
+    assert_eq!(json(&cmp)["summary"]["changed"], 1);
+
+    std::fs::write(d.join("note.txt"), "বাংলা").unwrap();
+    let made = run(d, &["archive", "create", "note.txt", "-o", "notes.zip", "--json"]);
+    assert_eq!(made.status.code(), Some(0), "{}", String::from_utf8_lossy(&made.stderr));
+    let listed = run(d, &["archive", "list", "notes.zip", "--json"]);
+    assert_eq!(
+        listed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert!(json(&listed)["entries"].as_u64().unwrap() >= 1);
+    let seven = run(
+        d,
+        &["archive", "create", "note.txt", "-o", "notes.7z", "--format", "7z"],
+    );
+    assert_eq!(seven.status.code(), Some(2));
+    assert!(!d.join("notes.7z").exists());
+
+    std::fs::create_dir_all(d.join("send")).unwrap();
+    std::fs::write(d.join("send/note.txt"), b"hello").unwrap();
+    let manifest = run(d, &["manifest", "build", "send", "-o", "manifest.json", "--json"]);
+    assert_eq!(
+        manifest.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&manifest.stderr)
+    );
+    std::fs::create_dir_all(d.join("dest")).unwrap();
+    let receive = || {
+        run(
+            d,
+            &[
+                "manifest",
+                "receive",
+                "manifest.json",
+                "send",
+                "dest",
+                "--state",
+                "state.json",
+                "--apply",
+                "--policy",
+                "review",
+                "--json",
+            ],
+        )
+    };
+    let first = receive();
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert_eq!(std::fs::read(d.join("dest/note.txt")).unwrap(), b"hello");
+    let second = receive();
+    assert_eq!(
+        second.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(json(&second)["already"], 1);
+    assert_eq!(json(&second)["copied"], 0);
+}

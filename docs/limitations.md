@@ -9,6 +9,8 @@
 | Camera RAW files (I01) | The available decoders have a licence that doesn't fit this project | Develop the photo in another program first |
 | Import from a web address (C02) | Left out on purpose: the application makes no connection of its own | Save the page in a browser, then open it here |
 | Signing with a system keychain (S02) | macOS and Windows only | A .p12 or .pfx file works |
+| 7z archives | No 7z engine is bundled | Extract it with another program |
+| Nearby transfer between a phone and this computer | Needs a network, which stays off until you allow it | Copy with the offline file list |
 
 ## Media and background jobs
 
@@ -64,6 +66,10 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 | Video and sound | HEVC videos, such as those of recent phones, can only be copied, or have their sound taken out, until the patents on HEVC are decided. Writing HEVC needs macOS, or a graphics card on Windows. HDR is kept as AV1; drawing on an HDR video needs ordinary colours. Joining clips with Original writes the sound again. A damaged MP4 whose description of the tracks is missing can't be repaired. A new speed moves sound by up to 25 ms. The encoders of macOS and Windows were not tried with the newer tools. See [formats](formats.md) |
 | Folder rules | Run only while the application is open, and don't check requirements |
 | Language | English only |
+| Archives | ZIP, TAR and TAR.GZ can be listed, extracted and created. A lone .gz file is one stream, not a folder of files. 7z is named as unavailable and nothing is written |
+| Data Studio | The window opens CSV, TSV and XLSX. The engine also reads JSON, XML, HTML, Markdown, a paste, and a PDF or OCR table, and those are not offered in the window |
+| Developer Tools | The tested engines live in the program. The page still previews with its own copy, so the two can disagree |
+| Screen capture | The page can annotate a picture you already have. It does not call the system capture tool, and it does not record a microphone |
 
 ## Not verified
 

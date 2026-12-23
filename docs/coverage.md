@@ -314,3 +314,57 @@ Tracked against the linked brief [QuireHut · Remaining scan, print, reader and 
 | V6 | Independent reader/Acrobat check for forms, rotated fields and templates | Untested | forms tests on synthetic PDFs only | Independent readers and physical form workflows |
 | V7 | Native identities, locks, second signer, evidence states, byte comparison | Untested | sign_requirements and trust_ocsp synthetic PDF tests | Native providers, cancelled PIN, token removal and packaged builds |
 | V8 | End-to-end scan → review → save → fill → sign → verify → print | Untested | Partial building blocks implemented; no full physical journey run | Complete integrated workflow on packaged builds with real devices |
+
+## Everyday and developer tools
+
+Tracked against the 44-ID everyday and developer tools brief. Library and command-line tests below were run on this Mac on 23 December 2026. No packaged app, no other system, and no walk through the window.
+
+<!-- totals -->
+44 entries: 15 done, 25 partial, 1 blocked, 3 untested.
+
+| ID | Requirement | Status | Evidence and what was implemented | Still missing |
+| --- | --- | --- | --- | --- |
+| Q01 | Recover lost watched-folder submissions | Done | q01_recovers_failed_watched_submission_with_single_output passed | – |
+| Q02 | Check folder results | Done | q02_verifies_folder_needs_and_handles_reconnect_without_duplicates passed | – |
+| Q03 | Repeatable work | Done | q03_recipe_params_round_trip_and_reject_secrets and q03_cli_runs_versioned_recipe_and_retries_only_failed_items passed | – |
+| D01 | Import without silent changes | Done | d01_round_trip_csv_and_xlsx_preserves_ids_newlines_accents_and_bengali passed. The window was not walked | – |
+| D02 | Match two datasets | Partial | d02_mandatory_fixture_exact_tolerance_and_blank_keys and the CLI fixture gave the expected counts, including EUR 0.01 | The same answer was not checked in the window |
+| D03 | Review differences | Partial | d03_resolve_ambiguity_and_undo_recovers_identical_summary_counts and a page test for undo passed | The window was not used |
+| D04 | Export and repeat | Done | d04_multisheet_xlsx_reopens_cleanly and the CLI wrote exceptions and failed a missing header | – |
+| D05 | Clean and transform | Partial | Undo, a 50,000-row page, and a page virtualization test passed | data.transform has no worker-path test |
+| D06 | More inputs | Partial | Engine tests cover clipboard, JSON, XML with external entities refused, HTML, Markdown, and PDF or OCR tables | The window opens CSV, TSV and XLSX only |
+| C01 | Text and structured files | Done | Diff tests passed. CLI JSON equal and differ exit 0 and 1, and a Markdown report was written | – |
+| C02 | Documents | Done | docx_inserting_one_paragraph_keeps_later_paragraphs_unchanged_and_flags_format_and_warnings passed | – |
+| C03 | Images and video | Partial | Equal images, a changed-logo heatmap and a size mismatch passed | compare_videos has no test. Sampled and exhaustive video were not checked |
+| C04 | Regression checks | Partial | A profile masks /timestamp, applies a 0.01 tolerance, and the CLI exit codes passed | No generated invoice PDF with a changed total against a masked date |
+| C05 | Inspect and validate | Partial | A picture whose extension does not match its contents sets extension_mismatch | A mislabeled file and an oversized PDF were not run |
+| F01 | Batch rename | Done | Rename library tests and a CLI swap with undo of x.txt and y.txt passed | – |
+| F02 | Folder comparison | Done | Folder tests, the broker reply, and CLI --content with one changed file passed. Files shows the result | – |
+| F03 | Reviewed synchronisation | Partial | A checkpoint resumes without recopying a finished file. Deletes stay off unless asked. One-way prefer-left ran in the broker | A drive was not unplugged during the copy |
+| F04 | Archive workspace | Partial | ZIP, TAR and TAR.GZ round-trip including বাংলা. The CLI packs a zip and refuses 7z with exit 2 and no file | 7z is not bundled. A lone gzip stream is not a multi-file archive |
+| F05 | Archive protection | Partial | Wrong zip password and path, link, duplicate and expansion guards passed | 7z encryption is not available |
+| S01 | Screen capture | Partial | Page tests cover denial and cancel with no saved pixels, and four tabs | The system capture tool is not called. capture.rs is not part of the broker |
+| S02 | Annotate and conceal | Partial | permanent_removal_leaves_zero_original_pixels_and_clean_png_has_no_metadata and page undo tests passed | Not checked from a real captured file in the window |
+| S03 | Extract and measure | Partial | Ruler, colour sampler and scrolling-stitch tests passed. A page test sends OCR rows to a table | Not from a real multi-screen capture |
+| S04 | Recording | Partial | Page tests cover no auto-start, pause, a recovered segment and revoked permission | No microphone and no real recording |
+| T01 | Design | Done | t01_short_and_multipage_letter_with_repeated_headers_and_no_clipped_values passed | – |
+| T02 | Map and preview | Done | t02_bad_row_stays_actionable_while_valid_rtl_and_bengali_records_generate passed | – |
+| T03 | Batch production | Done | t03_identical_display_names_get_distinct_files_with_zero_cross_record_leakage_and_failure_rerun passed | – |
+| I01 | Icon packs | Done | icon_pack_generates_valid_ico_icns_ios_android_pwa_and_warns_on_small_source passed | – |
+| I02 | Web and photo bundles | Done | web_bundle_verifies_every_declared_size_and_srcset_reference passed | – |
+| I03 | Export and reuse | Partial | profile_round_trips_and_retries_only_selected_variants passed | A window manifest was not compared with the command line |
+| U01 | Structured data | Partial | Rust JSON, YAML and TOML tests passed | The page still previews with its own TypeScript |
+| U02 | Generate code | Partial | Rust codegen string tests passed | The page still previews with its own TypeScript |
+| U03 | Text and clipboard | Partial | Rust base64 and text tests passed | The page still previews with its own TypeScript |
+| U04 | Small utilities | Partial | Rust regex, cron and UUID tests passed | The page still previews with its own TypeScript |
+| U05 | Logs and diagnostics | Partial | Rust tests mask environment values | The page still previews with its own TypeScript |
+| U06 | HTTP and token inspection | Partial | Rust HAR redaction and unverified JWT tests passed | The page still previews with its own TypeScript |
+| U07 | Design utilities | Partial | Rust contrast tests passed | The page still previews with its own TypeScript |
+| U08 | QR and barcode | Partial | Independent QR, EAN-13 and Code 128 decode passed, including a printable PDF of invalid rows | The page still previews with its own TypeScript |
+| X01 | Offline preparation | Done | Resume, a changed input, keep-both, the broker reply and a second CLI receive with one already-verified file and zero copies passed. Replies omit absolute paths | – |
+| X02 | Optional nearby transfer | Blocked | No networking was added | Needs your explicit approval before any local-network transfer |
+| V01 | Everyday user journey | Untested | Page tests for Data Studio and Capture passed in vitest | The window journey, keyboard, 200% zoom and a narrow window were not run |
+| V02 | Developer journey | Partial | The data CLI fixture, tolerance, compare exit codes and a recipe JSON run passed | A PDF was not compared with a baseline |
+| V03 | Resilience and privacy | Partial | Wrong zip password, zip slip, watch recovery and undo-if-modified passed | No full privacy, network and drive matrix |
+| V04 | Platform matrix | Untested | Library and CLI tests on this Mac only | No packaged app, no other system, no measurements |
+| V05 | Integration and closure | Untested | These rows match the tests named above | scripts/test.sh, cargo check-all, the window suite and notices were not run |

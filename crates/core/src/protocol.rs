@@ -286,6 +286,16 @@ pub enum Ask {
         id: String,
         request: crate::MdAsk,
     },
+    /// Runs a sandboxed document, data, comparison, template, asset or developer tool.
+    RunTool {
+        kind: String,
+        #[serde(default)]
+        inputs: Vec<Input>,
+        #[serde(default)]
+        params: serde_json::Value,
+        #[serde(default)]
+        out: Option<PathBuf>,
+    },
     /// Writes the current state to a private file.
     Save {
         id: String,
@@ -332,6 +342,7 @@ pub enum Answer {
     Recognised(OcrPage),
     Guess(LanguageGuess),
     Markdown(crate::MdTold),
+    Tool(serde_json::Value),
     /// RGBA pixels follow. `full` is the true result size for previews.
     Pixels {
         width: u32,
