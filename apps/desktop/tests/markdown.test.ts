@@ -1,4 +1,5 @@
 import type { MdBlock } from '@/bindings/MdBlock';
+import type { MdInline } from '@/bindings/MdInline';
 import { mistakes, placeOf, renamed } from '@/lib/markdown/drawings';
 import { describe, expect, it } from 'vitest';
 import type { MdChange } from '@/bindings/MdChange';
@@ -404,6 +405,69 @@ describe('the preview', () => {
     expect(box.querySelector('script, object, svg, [onclick], [href]')).toBeNull();
     expect(box.querySelector('b')?.textContent).toBe('b');
     expect(box.querySelector('p')?.style.position).toBe('');
+  });
+  /** One paragraph made of these inlines. */
+  const paragraph = (list: Partial<MdInline>[]): HTMLElement =>
+    build(
+      {
+        part: [1, 0, 0, 0, 10],
+        assets: [],
+        html: [],
+        hues: [],
+        names: [],
+        blocks: [
+          {
+            id: 1,
+            kind: { type: 'paragraph' },
+            range,
+            content: range,
+            parent: null,
+            next: 1,
+            attributes: { id: null, classes: [], pairs: [] },
+            inlines: list.map((x, i) => ({ kind: { type: 'text' }, range, text: '', parent: null, next: i + 1, ...x })),
+          },
+        ],
+      },
+      shows,
+    );
+  const html = (text: string): Partial<MdInline> => ({ kind: { type: 'html' }, text });
+  it('leaves out words inside of scripts and drawings, as every export does', () => {
+    const box = document.createElement('div');
+    box.append(
+      copied('<div>a<svg><text>t</text></svg><script>x()</script><style>p{}</style><video>v</video>b</div>', shows.picture),
+    );
+    expect(box.textContent).toBe('ab');
+    const own = [html('<svg>'), html('<script>'), { text: 'x()' }, html('</script>'), html('</svg>')];
+    expect(paragraph([{ text: 'a' }, ...own, { text: 'b' }]).textContent).toBe('ab');
+    expect(paragraph([{ text: 'a' }, html('<svg/>'), { text: 'b' }]).textContent).toBe('ab');
+  });
+  it('shows a link that can lead nowhere as plain text', () => {
+    const link = (to: string) =>
+      paragraph([{ kind: { type: 'link', to, title: '', form: 'inline' }, next: 2 }, { text: 'words' }]);
+    for (const to of ['javascript:x()', 'JaVa\nscript:x()', ' data:text/html,x', 'vbscript:x', 'file:///etc/x']) {
+      expect(link(to).querySelector('a, [data-to], [role=link]'), to).toBeNull();
+      expect(link(to).textContent).toBe('words');
+    }
+    for (const to of ['https://a.example', 'mailto:a@b.example', '#part', 'other.md', '//a.example/x'])
+      expect(link(to).querySelector('a')?.dataset.to, to).toBe(to);
+    const box = document.createElement('div');
+    box.append(copied('<a>one</a> <a href="javascript:x()">two</a> <a href="#x">three</a>', shows.picture));
+    expect([...box.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['three']);
+    expect(box.textContent).toBe('one two three');
+  });
+  it('shows a paragraph with too many parts as its words, and says so', () => {
+    const many = (n: number) =>
+      paragraph(Array.from({ length: n }, (_, i) => (i % 2 ? { text: 'a ' } : { kind: { type: 'strong' }, next: i + 2 })));
+    expect(many(6000).querySelectorAll('strong')).toHaveLength(3000);
+    const plain = many(6002);
+    expect(plain.querySelectorAll('strong')).toHaveLength(0);
+    expect(plain.querySelector('.crowded')?.textContent).toContain('too many parts');
+    expect(plain.textContent).toContain('a '.repeat(3001));
+    const box = document.createElement('div');
+    box.append(copied(`<p>${'<b>x</b> '.repeat(20000)}<script>no</script></p>`, shows.picture));
+    expect(box.querySelectorAll('b')).toHaveLength(0);
+    expect(box.textContent).toContain('x '.repeat(20000));
+    expect(box.textContent).not.toContain('no');
   });
   it('shows words of a document as words, whatever they are', () => {
     const attributes = { id: null, classes: [], pairs: [] };

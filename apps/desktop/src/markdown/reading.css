@@ -67,6 +67,14 @@
   text-underline-offset: 0.18em;
   cursor: pointer;
 }
+.live .lengthy {
+  font-variant-ligatures: no-contextual;
+}
+.live .crowded {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85em;
+}
 .live mark {
   background: color-mix(in srgb, var(--qh-amber) 34%, transparent);
   color: inherit;

@@ -45,6 +45,14 @@ const allowed = new Set(
     ' a article aside blockquote br caption center col colgroup dd details div dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section strike summary table tbody td tfoot th thead tr ul address font tt'
   ).split(' '),
 );
+/** Elements that go with everything inside of them, as in every export. */
+const gone = 'script style iframe object embed applet noscript template form svg canvas video audio math'.split(' ');
+/** Parts of one paragraph, and of everything drawn at once, that a page still lays out without stopping. */
+const INLINES = 6000,
+  TOGETHER = 40_000;
+/** Letters of one block. Fonts look at the neighbours of every letter, which takes minutes in a row without end. */
+const LONG = 8000;
+const crowded = () => el('span', 'crowded', 'Shown without its formatting, because it has too many parts.');
 const styles = [
   'color',
   'background-color',
@@ -65,11 +73,13 @@ const styles = [
 export function copied(html: string, picture: Shows['picture']): DocumentFragment {
   // A document of its own runs nothing and loads nothing.
   const source = new DOMParser().parseFromString(html, 'text/html').body;
+  source.querySelectorAll(gone.join()).forEach((e) => e.remove());
   const out = document.createDocumentFragment();
-  let left = 20_000;
+  let left = 20_000,
+    whole = true;
   const walk = (from: Node, to: Node, deep: number) => {
     for (const n of from.childNodes) {
-      if (left-- <= 0 || deep > 60) return;
+      if (left-- <= 0 || deep > 60) return void (whole = false);
       if (n.nodeType === Node.TEXT_NODE) to.appendChild(document.createTextNode(n.textContent ?? ''));
       if (n.nodeType !== Node.ELEMENT_NODE) continue;
       const e = n as HTMLElement,
@@ -91,8 +101,9 @@ export function copied(html: string, picture: Shows['picture']): DocumentFragmen
         picture(box, { kind: 'picture', place, address, name: alt, range: { start: 0, end: 0 } }, alt);
         continue;
       }
-      const known = allowed.has(name),
-        own = known ? document.createElement(name) : to;
+      const to2 = e.getAttribute('href') ?? '',
+        known = allowed.has(name),
+        own = known ? document.createElement(name === 'a' && !leads(to2) ? 'span' : name) : to;
       if (known) {
         const o = own as HTMLElement;
         for (const a of ['colspan', 'rowspan', 'align', 'valign', 'title', 'lang', 'dir', 'start', 'open']) {
@@ -100,8 +111,7 @@ export function copied(html: string, picture: Shows['picture']): DocumentFragmen
           if (v !== null && v.length < 500) o.setAttribute(a, v);
         }
         for (const s of styles) if (e.style.getPropertyValue(s)) o.style.setProperty(s, e.style.getPropertyValue(s));
-        const to2 = e.getAttribute('href');
-        if (name === 'a' && to2) link(o as HTMLAnchorElement, to2);
+        if (o.localName === 'a') link(o as HTMLAnchorElement, to2);
         const id = e.getAttribute('id') ?? e.getAttribute('name');
         if (id) o.dataset.anchor = id;
         to.appendChild(o);
@@ -110,7 +120,15 @@ export function copied(html: string, picture: Shows['picture']): DocumentFragmen
     }
   };
   walk(source, out, 0);
+  if (!whole) out.replaceChildren(crowded(), source.textContent ?? '');
   return out;
+}
+/** Whether a click can do something: a file beside, a place in the document, or an address to copy. */
+function leads(to: string): boolean {
+  // Browsers read over room and control signs in an address.
+  // eslint-disable-next-line no-control-regex
+  const scheme = /^([a-z][a-z0-9+.-]+):/i.exec(to.replace(/[\u0000-\u0020]/g, ''))?.[1];
+  return !!to && (!scheme || /^(https?|mailto)$/i.test(scheme));
 }
 /** A link never leads anywhere by itself; the view decides what a click does. */
 function link(a: HTMLAnchorElement, to: string): void {
@@ -132,6 +150,7 @@ const hues = ['', 'note', 'word', 'text', 'number'];
 
 class Builder {
   readonly base: number;
+  private left = TOGETHER;
   constructor(
     readonly p: MdPiece,
     readonly s: Shows,
@@ -189,6 +208,10 @@ class Builder {
           into(el('sub'));
           break;
         case 'link': {
+          if (!leads(k.to)) {
+            into(el('span'));
+            break;
+          }
           const a = el('a');
           link(a, k.to);
           if (k.title) a.title = `${k.title} (${k.to})`;
@@ -220,7 +243,16 @@ class Builder {
         case 'html': {
           const m = /^<(\/?)([a-z][a-z0-9]*)([^>]*)>$/i.exec(n.text),
             name = m?.[2]!.toLowerCase() ?? '';
-          if (name === 'br') add(el('br'));
+          if (m && !m[1] && gone.includes(name)) {
+            // Words between the two signs of such an element are no words of the text.
+            const last = open.at(-1)?.[0] ?? list.length;
+            let deep = /\/>$/.test(n.text) || name === 'embed' ? 0 : 1;
+            while (deep && i + 1 < last) {
+              const t = list[++i]!,
+                sign = t.kind.type === 'html' ? /^<(\/?)([a-z][a-z0-9]*)/i.exec(t.text) : null;
+              if (sign?.[2]!.toLowerCase() === name) deep += sign[1] ? -1 : 1;
+            }
+          } else if (name === 'br') add(el('br'));
           else if (name === 'img') at.appendChild(copied(n.text, this.s.picture));
           else if (m && !m[1] && direct.includes(name)) {
             const e = document.createElement(name);
@@ -267,13 +299,20 @@ class Builder {
       out.append(hues[hue] ? el('span', `c-${hues[hue]}`, t) : t);
       at += n;
     };
-    for (const [hue, n] of own ?? []) put(n, hue);
+    // Colours are only a help. Without them the longest code is shown at once.
+    if (own && own.length <= TOGETHER) for (const [hue, n] of own) put(n, hue);
     if (at < text.length) put(text.length - at, 0);
     return out;
   }
   children(i: number, to: HTMLElement): HTMLElement {
     const b = this.p.blocks[i]!;
-    if (b.inlines.length) this.inlines(b.inlines, to);
+    const n = b.inlines.length;
+    if (b.range.end - b.range.start > LONG && n) to.classList.add('lengthy');
+    this.left -= n;
+    if (n > INLINES || (n && this.left < 0)) {
+      const words = b.inlines.map((x) => (x.kind.type === 'html' ? '' : /break$/.test(x.kind.type) ? ' ' : x.text)).join('');
+      to.append(crowded(), this.mark(document.createTextNode(words), b.content));
+    } else if (n) this.inlines(b.inlines, to);
     for (let k = i + 1; k < b.next; k = Math.max(k + 1, this.p.blocks[k]!.next)) {
       const e = this.block(k);
       if (e) to.append(e);
@@ -402,6 +441,7 @@ class Builder {
         return el('hr');
       case 'html': {
         const box = el('div', 'written');
+        if (b.range.end - b.range.start > LONG) box.classList.add('lengthy');
         box.append(copied(this.p.html.find((h) => h[0] === i)?.[1] ?? '', this.s.picture));
         return box.childNodes.length ? box : null;
       }
