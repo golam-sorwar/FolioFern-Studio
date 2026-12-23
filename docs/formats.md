@@ -23,6 +23,7 @@
 | Older .doc, .xls, .ppt, and OpenDocument presentations | PDF | Only where LibreOffice is on the computer |
 | HTML | PDF | Built in, or LibreOffice if present, after scripts and remote content are removed |
 | Markdown (.md, .markdown, .mdown) | PDF | Built in, with a tool of its own. Pictures, and sources in .bib or .json files, are used when you choose them |
+| Markdown | Markdown | Read and written in Markdown Studio. What isn't changed stays the same to the byte: encoding (UTF-8, UTF-16), line ends and all |
 | Plain text | PDF | Built in |
 | Pictures, including multi-page TIFF | PDF | Built in, with optional straightening, clean-up and text recognition |
 | PDF | JPG, PNG, WebP, TIFF, AVIF, BMP | Pages at a chosen resolution, or the pictures inside |

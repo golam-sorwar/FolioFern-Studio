@@ -110,7 +110,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 The second brief, by lane. "Linux" is what the named tests show here. Windows and macOS stay **Untested** until somebody tries the packaged application there.
 
 <!-- totals -->
-59 entries: 38 done, 20 partial, 1 not built.
+63 entries: 39 done, 23 partial, 1 not built.
 
 | ID | Requirement | Linux | Windows and macOS | Evidence | Still missing |
 | --- | --- | --- | --- | --- | --- |
@@ -148,6 +148,10 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | E1.6 | Scanning from a device | Partial | Not built | simulated_scanners_deliver_pages_and_can_be_stopped, a_jam_or_a_pulled_cable_says_so_and_the_scanner_works_again, pages_before_a_jam_are_kept_and_no_early_end_is_silent, UI flows device, profiles, jam | No real scanner was tried; Windows has no scanning |
 | E1.7 | Scans put in order: upright, level, without dark edges and punch holes, with the scan kept | Done | Untested | a_page_scanned_askew_becomes_level, a_row_of_punch_holes_disappears, dark_edges_turn_to_paper_and_dark_content_stays, separate_photos_are_found_where_they_lie | Tried on generated pages only. Holes that look white are not found |
 | E1.8 | Markdown to PDF with chosen pictures, saved settings and the command line | Partial | Untested | every_file_is_written_back_byte_for_byte, a_mixed_document_becomes_pages_with_its_picture_and_marked_source, formulas_code_and_sources_are_set_and_mistakes_are_placed, UI flow markdown | Diagrams, charts and maps are shown as their source |
+| E1.9 | Markdown Studio: four views, tabs, outline, folding, scrolling both ways, look settings | Partial | Untested | a_part_reads_the_same_as_the_whole, UI flows write, papers | Tabs can't be shown side by side |
+| E1.10 | Markdown Studio: opening, saving, recovery, outside changes, pictures from allowed places | Partial | Untested | a_change_that_nobody_compared_is_not_given_up, a_worker_that_ended_gets_the_document_again_as_it_was, pictures_are_shown_only_from_allowed_places, UI flows write, outside | Renaming, attaching other files than pictures, opening .md files by default |
+| E1.11 | Markdown tables and lists: commands, pasted values, repair, moving with children | Done | Untested | UI flow grids, `apps/desktop/tests/markdown.test.ts` | – |
+| E1.12 | Markdown writing: find and replace with patterns, several cursors, blocks, links, checks, templates | Partial | Untested | UI flows studio, papers | Own snippets |
 | F1.1 | Every kind of field, suggested places, tab order, sums and checks; scripts never run | Partial | Untested | every_kind_of_field_shows_in_two_readers_before_and_after_flattening, sums_and_checks_work_as_data_and_scripts_never_run, places_to_fill_in_are_suggested_with_names, UI flow build | Existing radio groups can't be changed. Not opened in Acrobat |
 | F1.2 | Filling from Excel, CSV and others with columns, doubles and gaps named | Done | Untested | a_workbook_fills_one_form_per_row_and_problems_are_named, UI flow forms | – |
 | F1.3 | Allowed changes, trust, revocation lists and time stamps from files | Partial | Untested | certification_tells_allowed_changes_from_others, a_time_stamp_is_checked_on_its_own, UI flow trust | OCSP answers, system key stores |

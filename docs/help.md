@@ -117,6 +117,20 @@ Choose **PDF to Excel** and open the statement. All pages become one sheet calle
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
+## Markdown Studio
+
+Choose **Markdown Studio** in the sidebar, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. The place you were at stays.
+
+- **Write:** colours, lists that go on with Enter, Tab to indent, and `/` in an empty line for tables, code, boxes and more. `Ctrl K` finds every command. Shortcuts can be changed in Settings.
+- **Tables:** with the cursor in a table, the table button sorts, adds, moves and aligns rows and columns, and copies them for a spreadsheet. Tab goes to the next cell. Cells copied from a spreadsheet are shown as a table before they are put in, and every value stays as it was. **Repair…** shows each mistake beside its repair and changes only what you confirm.
+- **Pictures:** they are shown after you allow their folder. **Relink…** finds a missing one again. A screenshot you paste is saved in a folder `assets` beside the document, after a question.
+- **Move around:** a click in the preview goes to its place in the source. The outline goes to headings, and Alt with an arrow key moves a section with everything in it. **Checks** lists links and notes that lead nowhere and files that are missing.
+- **Find and replace:** `.*` turns on regular expressions. **All…** shows each line before and after.
+- **Changed by another program:** without changes of your own, the document is loaded again. Otherwise **Compare…** shows both, and you keep one, both, or save yours as a copy.
+- **Only the text:** F11, and Escape to come back.
+
+Saving to another folder asks whether addresses of pictures and links should be changed so that they still lead to the same files.
+
 ## Markdown to PDF
 
 1. Search for “md” or “readme” and open **Markdown to PDF**. Add one or several files.
