@@ -981,6 +981,46 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.getByText('5 done, 1 failed').waitFor({ timeout: 30000 });
     await shot('batch');
     assert.equal(readdirSync(out).length, 5);
+
+    // Documents with files beside them, and the same steps as a recipe, which names no files.
+    const notes = join(out, 'notes'),
+      made = join(out, 'made'),
+      side = page.getByRole('complementary');
+    mkdirSync(notes);
+    mkdirSync(made);
+    writeFileSync(join(notes, 'one.md'), '# One\n\n![Hills](hills.jpg)\n');
+    writeFileSync(
+      join(notes, 'two.md'),
+      '# Two\n\n```vega-lite\n{"data":{"url":"sums.csv"},"mark":"bar","encoding":{"x":{"field":"fruit","type":"nominal"},"y":{"field":"n","type":"quantitative"}}}\n```\n',
+    );
+    writeFileSync(join(notes, 'sums.csv'), 'fruit,n\nCherry,3\nPlum,5\n');
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await page.getByRole('combobox', { name: 'What to do' }).selectOption({ label: 'Markdown to PDF' });
+    await answer(join(notes, 'one.md'), join(notes, 'two.md'));
+    await page.getByRole('button', { name: 'Choose files', exact: true }).click();
+    await answer('hills.jpg', join(notes, 'sums.csv'));
+    await side.getByRole('button', { name: 'Choose files…' }).click();
+    await side.getByText('sums.csv').waitFor();
+    await answer(made);
+    await side.getByRole('button', { name: out.split('/').at(-1), exact: true }).click();
+    await shot('batch-beside');
+    const good = async (n) => {
+      await page.getByRole('button', { name: 'Run on 2 files' }).click();
+      await until(() => readdirSync(made).length === n, `${n} documents`, 60000);
+      const all = readdirSync(made).map((f) => join(made, f));
+      const count = (f) => all.filter(f).length;
+      assert.equal(count((f) => /jpeg/.test(execFileSync('pdfimages', ['-list', f]).toString())), n / 2, 'the picture is there');
+      assert.equal(count((f) => /Cherry[^]*Plum/.test(execFileSync('pdftotext', ['-layout', f, '-']).toString())), n / 2);
+    };
+    await good(2);
+    await side.getByRole('button', { name: 'Save as recipe' }).click();
+    await page.getByRole('dialog').getByRole('textbox').fill('Notes');
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await until(async () => /Recipe: Notes/.test(await side.getByRole('combobox', { name: 'What to do' }).innerText()), 'saved');
+    await side.getByText('sums.csv').waitFor();
+    await page.getByRole('button', { name: 'New batch' }).click();
+    await good(4);
     await tool('Compare documents');
     await choose('survey.pdf', 'survey-revised.pdf');
     await press('Compare');

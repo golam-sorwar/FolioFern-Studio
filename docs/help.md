@@ -181,7 +181,7 @@ Saving to another folder asks whether addresses of pictures and links should be 
 
 1. Search for “md” or “readme” and open **Markdown to PDF**. Add one or several files.
 2. Under **Pictures and sources the files refer to**, choose the pictures, a .bib or .json file if the text cites sources, and the .csv, .json or .geojson files that charts and maps name. Nothing else on your computer is opened, and nothing is loaded from the internet. A picture that is missing is named in the result.
-3. Choose the paper, and whether to start with a table of contents. **Save these settings…** keeps them under a name, and Batch and folder rules can use them too.
+3. Choose the paper, and whether to start with a table of contents. **Save these settings…** keeps them under a name, and Batch and folder rules can use them too. Batch asks for these files as well, for all documents together. A recipe never names files, and a folder rule can't have any.
 
 Diagrams, charts and maps in fences such as ```` ```mermaid ```` are drawn. [Diagrams, charts and maps](diagrams.md) shows an example of each kind and what isn’t supported.
 
