@@ -819,3 +819,131 @@ fn graphs_are_drawn_in_ranks() {
         .contains("40 times"));
     stir("dot", &[DOT], 200);
 }
+
+const UML_TALK: &str = "@startuml\n' a comment\n!theme plain\ntitle Signing in\nactor User as U\nparticipant \"Web page\" as W #lightblue\nbox \"Servers\" #eeeeee\n  database Store as D <<sql>>\n  queue Jobs\nend box\nautonumber 10 5\nU -> W ++ : opens **the** page\nW -[#red]>> D ++ : asks\nnote right of D\n  Two lines\n  of words\nend note\nreturn row\nalt found\n  W --> U : shows\nelse not found\n  W ->x U : fails\nend\n== Later ==\n...5 minutes...\ncreate Mail\nW -> Mail ** : sends\nMail -> Mail : waits\nW -> Mail !! : ends\n[-> W : outside\nW --> U -- : bye\nref over U, W : see page 2\n@enduml\n";
+const UML_CLASSES: &str = "@startuml\nskinparam classAttributeIconSize 0\nabstract class Shape {\n  +name: String\n  {static} count: int\n  {abstract} area(): double\n}\ninterface Drawable <<drawn>>\nclass Circle extends Shape implements Drawable {\n  -r: double\n  --\n  +area(): double\n}\nenum Colour {\n  RED\n  GREEN\n}\npackage \"Data\" #f0f0f0 {\n  class \"List<T>\" as List\n  class Map<K, V>\n}\nShape \"1\" *-- \"0..n\" List : holds >\nCircle ..> Colour : uses\nCircle : +grow(by: double)\nMap <.. List\nobject box1 {\n  a = 1\n}\nnote left of Shape : The base\n@enduml\n";
+const UML_USES: &str = "@startuml\nleft to right direction\nactor Guest as g\n:Cook at home: as c\nrectangle Restaurant {\n  usecase \"Eat food\" as UC1\n  (Pay for\\nthe food) as UC2 #lightyellow\n  (Cook)\n}\ng --> UC1\ng --> UC2 : by card\nc --> (Cook)\nUC2 ..> UC1 : <<include>>\nnote right of (Cook) : Only at noon\n@enduml\n";
+const UML_PARTS: &str = "@startuml\npackage \"Front\" {\n  [Web page] as web\n  interface \"HTTP\" as api\n}\nnode Server {\n  component Shop [\n  Shop\n  of all things\n  ]\n  database \"Rows\" as db\n  queue Jobs\n}\ncloud Net\nartifact file.war\nweb -down- api\napi --> Shop : asks\nShop -[#blue,dashed]-> db\nShop -right-> Jobs\nJobs ..> Net\nfile.war --> Server\nfolder F\nF -[hidden]-> Net\n@enduml\n";
+const UML_STEPS: &str = "@startuml\nstart\n:Open the file;\n#lightyellow:Read\nall of it;\nif (is it ok?) then (yes)\n  :Go on|\nelseif (can it be mended?) then (maybe)\n  :Mend it;\n  note right: Rare\nelse (no)\n  :Say so;\n  stop\nendif\nwhile (more pages?) is (yes)\n  :Show page;\nendwhile (no)\n-> done with it;\npartition \"In parallel\" {\n  fork\n    :Print;\n  fork again\n    :Save;\n  end fork\n}\nrepeat\n  :Try;\n  if (broken?) then (yes)\n    break\n  endif\nrepeat while (again?) is (yes) not (no)\nswitch (kind)\ncase ( a )\n  :A;\ncase ( b )\n  :B;\nendswitch\nstop\n@enduml\n";
+const UML_STATES: &str = "@startuml\n[*] --> Idle\nstate \"Working hard\" as W {\n  [*] -> One\n  One --> Two : next\n}\nstate Fork <<fork>>\nIdle -down-> W : start\nW --> [*]\nIdle : waits\nstate Done #lightgreen\nW -[#red]-> Done\nnote right of Idle : quiet\n@enduml\n";
+#[test]
+fn plantuml_diagrams_are_drawn() {
+    check(
+        "uml-talk",
+        &ask("plantuml", UML_TALK),
+        &[
+            "Signing in",
+            "Web page",
+            "Servers",
+            "10",
+            "15",
+            "asks",
+            "Two lines",
+            "row",
+            "not found",
+            "Later",
+            "5 minutes",
+            "sends",
+            "outside",
+            "see page 2",
+        ],
+    );
+    check(
+        "uml-classes",
+        &ask("puml", UML_CLASSES),
+        &[
+            "Shape",
+            "+name: String",
+            "area(): double",
+            "«drawn»",
+            "Circle",
+            "RED",
+            "Data",
+            "List<T>",
+            "Map<K, V>",
+            "0..n",
+            "holds",
+            "uses",
+            "+grow(by: double)",
+            "a = 1",
+            "The base",
+        ],
+    );
+    check(
+        "uml-uses",
+        &ask("plantuml", UML_USES),
+        &[
+            "Guest",
+            "Cook at home",
+            "Restaurant",
+            "Eat food",
+            "the food",
+            "by card",
+            "include",
+            "Only at noon",
+        ],
+    );
+    check(
+        "uml-parts",
+        &ask("plantuml", UML_PARTS),
+        &[
+            "Front",
+            "Web page",
+            "HTTP",
+            "Server",
+            "of all things",
+            "Rows",
+            "Jobs",
+            "Net",
+            "file.war",
+            "asks",
+        ],
+    );
+    check(
+        "uml-steps",
+        &ask("plantuml", UML_STEPS),
+        &[
+            "Open the file",
+            "all of it",
+            "is it ok?",
+            "maybe",
+            "Rare",
+            "Say so",
+            "more pages?",
+            "done with it",
+            "In parallel",
+            "Save",
+            "again?",
+            "kind",
+        ],
+    );
+    check(
+        "uml-states",
+        &ask("uml", UML_STATES),
+        &["Idle", "Working hard", "One", "next", "start", "waits", "Done", "quiet"],
+    );
+    let f = |t: &str| fails("plantuml", t);
+    assert_eq!(
+        (
+            f("A -> B\n  !include http://example.org/x").0,
+            f("A -> B\n  !include x").1
+        ),
+        (1, 2)
+    );
+    assert!(f("@startsalt\n{\n}\n@endsalt").2.contains("@startuml is"));
+    assert_eq!(
+        f("start\n:a;\nif (x) then (y)\n:b;"),
+        (2, 0, "what begins here has no end".into())
+    );
+    assert_eq!(f("start\n|Lane|\n:a;").0, 1);
+    assert_eq!(f("(*) --> \"a\"").0, 0);
+    assert_eq!(f("A -> B\nend").0, 1);
+    assert_eq!(f("class A {\n x\n").0, 0);
+    assert_eq!(f("node N {\n [A]\n").0, 0);
+    assert_eq!(f("[A] --> [B]\nthis is nothing").0, 1);
+    assert!(f(&format!("node N\n{}", "node X {\n".repeat(400)))
+        .2
+        .contains("30 times"));
+    let all = [UML_TALK, UML_CLASSES, UML_USES, UML_PARTS, UML_STEPS, UML_STATES];
+    stir("plantuml", &all, 400);
+}

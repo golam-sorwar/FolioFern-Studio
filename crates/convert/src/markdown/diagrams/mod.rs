@@ -13,6 +13,7 @@ mod sequence;
 mod state;
 mod time;
 mod tree;
+mod uml;
 
 use super::{
     board::{trouble, Board, Made, Theme},
@@ -91,6 +92,23 @@ impl FenceRenderer for Dot {
         say(&mut b, notes);
         g.draw(&mut b, 0.0)?;
         let told = g.told("Graph");
+        b.done(told)
+    }
+}
+/// Diagrams in the PlantUML language.
+pub struct Uml;
+impl FenceRenderer for Uml {
+    fn family(&self) -> MdFamily {
+        MdFamily::Diagram
+    }
+    fn reads(&self, language: &str) -> bool {
+        ["plantuml", "puml", "uml"]
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(language))
+    }
+    fn draw(&self, fence: &Fence, on: &mut Surface) -> Result<Drawing, Trouble> {
+        let mut b = Board::new(on, theme(fence, false));
+        let told = uml::draw(fence.source, &mut b)?;
         b.done(told)
     }
 }

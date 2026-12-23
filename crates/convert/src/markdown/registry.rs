@@ -132,6 +132,7 @@ impl Registry {
         let mut r = Self::default();
         r.add(Box::new(super::diagrams::Mermaid));
         r.add(Box::new(super::diagrams::Dot));
+        r.add(Box::new(super::diagrams::Uml));
         r.add(Box::new(super::charts::Charts));
         r
     }
