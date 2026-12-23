@@ -81,7 +81,46 @@ struct Used {
     map: subsetter::GlyphRemapper,
     widths: Vec<(u16, f64)>,
     unicode: Vec<(u16, String)>,
+    /// Further codes of a glyph that stands for other text elsewhere, and the code of the glyph itself.
+    twins: Vec<(u16, u16)>,
     id: Option<ObjectId>,
+}
+impl Used {
+    /// A code for a glyph that reads as this text. One glyph can begin many syllables, and its code alone
+    /// would read as the first of them everywhere.
+    fn code(&mut self, cid: u16, text: &str, free: Option<u16>) -> u16 {
+        let reads = |c: u16| self.unicode.iter().find(|x| x.0 == c).map(|x| x.1.as_str());
+        match reads(cid) {
+            None => {
+                self.unicode.push((cid, text.to_owned()));
+                return cid;
+            }
+            Some(t) if t == text => return cid,
+            _ => {}
+        }
+        let mut twins = self.twins.iter().filter(|t| t.1 == cid);
+        if let Some(t) = twins.find(|t| reads(t.0) == Some(text)) {
+            return t.0;
+        }
+        // Codes behind the last glyph of the font are never given to a glyph.
+        let next = free.and_then(|f| f.checked_add(self.twins.len() as u16));
+        match next.filter(|_| self.twins.len() < 20_000) {
+            Some(c) => {
+                self.twins.push((c, cid));
+                self.unicode.push((c, text.to_owned()));
+                if let Some(w) = self.widths.iter().find(|w| w.0 == cid).map(|w| w.1) {
+                    self.widths.push((c, w));
+                }
+                c
+            }
+            None => {
+                if let Some(x) = self.unicode.iter_mut().find(|x| x.0 == cid && x.1.is_empty()) {
+                    x.1 = text.to_owned();
+                }
+                cid
+            }
+        }
+    }
 }
 
 /// A font installed on this computer.
@@ -164,6 +203,7 @@ impl Fonts {
             let f = rustybuzz::Face::from_slice(data, index).ok_or_else(|| FfError::damaged("font"))?;
             let k = 1000.0 / f.units_per_em() as f64;
             let mut shaped = vec![];
+            let mut rtl = vec![];
             for (start, run, back) in runs(&part) {
                 let mut b = UnicodeBuffer::new();
                 b.push_str(run);
@@ -184,9 +224,12 @@ impl Fonts {
                 if back {
                     v.reverse();
                 }
+                rtl.resize(rtl.len() + v.len(), back);
                 shaped.extend(v);
             }
             let u = self.used.entry(face).or_default();
+            // Only this kind of font has a table from codes to glyphs.
+            let free = f.tables().glyf.map(|_| f.number_of_glyphs());
             for (i, (from, glyph, p)) in shaped.iter().enumerate() {
                 // The first glyph of a cluster carries the whole cluster's text.
                 let from = *from;
@@ -205,22 +248,25 @@ impl Fonts {
                 let known = if *glyph == 0 && !t.is_empty() {
                     "\u{FFFD}".to_owned()
                 } else {
-                    t.clone()
+                    // Where every letter has its own glyph, each one reads as itself.
+                    let n = shaped[..i].iter().rev().take_while(|g| g.0 == from).count();
+                    let all = n + shaped[i..].iter().take_while(|g| g.0 == from).count();
+                    let own = || part[from..to].chars().zip(&shaped[i - n..i - n + all]);
+                    let apart = all > 1
+                        && !rtl[i]
+                        && part[from..to].chars().count() == all
+                        && own().all(|(c, g)| f.glyph_index(c).is_some_and(|x| x.0 as u32 == g.1));
+                    match part[from..to].chars().nth(n) {
+                        Some(c) if apart => c.to_string(),
+                        _ => t.clone(),
+                    }
                 };
                 let adv = f.glyph_hor_advance(ttf_parser::GlyphId(*glyph as u16)).unwrap_or(0) as f64 * k;
                 let cid = u.map.remap(*glyph as u16);
                 if u.widths.iter().all(|w| w.0 != cid) {
                     u.widths.push((cid, adv));
                 }
-                match u.unicode.iter().find(|x| x.0 == cid) {
-                    None => u.unicode.push((cid, known)),
-                    Some(x) if x.1.is_empty() && !t.is_empty() => {
-                        let c = x.0;
-                        u.unicode.retain(|y| y.0 != c);
-                        u.unicode.push((c, known));
-                    }
-                    _ => {}
-                }
+                let cid = u.code(cid, &known, free);
                 out.push(Glyph {
                     face,
                     cid,
@@ -308,10 +354,10 @@ impl Fonts {
         let Ok(f) = ttf_parser::Face::parse(data, i) else {
             return vec![];
         };
-        let own = self
-            .used
-            .get(&face)
-            .and_then(|u| u.map.remapped_gids().nth(cid as usize));
+        let own = self.used.get(&face).and_then(|u| {
+            let cid = u.twins.iter().find(|t| t.0 == cid).map_or(cid, |t| t.1);
+            u.map.remapped_gids().nth(cid as usize)
+        });
         let mut s = Steps {
             out: vec![],
             at: (0.0, 0.0),
@@ -409,14 +455,26 @@ impl Fonts {
                 ),
             ]);
             if !post {
-                cid.set("CIDToGIDMap", name("Identity"));
+                let map = match u.twins.iter().map(|t| t.0).max() {
+                    None => name("Identity"),
+                    Some(last) => {
+                        let mut to: Vec<u16> = (0..=last).collect();
+                        for (code, cid) in &u.twins {
+                            to[*code as usize] = *cid;
+                        }
+                        let to = to.iter().flat_map(|g| g.to_be_bytes()).collect();
+                        doc.add_stream(Dictionary::new(), to).into()
+                    }
+                };
+                cid.set("CIDToGIDMap", map);
             }
             let cid = doc.d.add_object(cid);
-            let entries = u.unicode.iter().filter(|e| !e.1.is_empty());
-            let uni = doc.add_stream(
-                Dictionary::new(),
-                unicode_map(entries.map(|(g, t)| (*g as usize, t.as_str()))),
-            );
+            // Without an entry, some programs show the bare code as a letter. Zero is left out.
+            let entries = u
+                .unicode
+                .iter()
+                .map(|e| (e.0, if e.1.is_empty() { "\0" } else { e.1.as_str() }));
+            let uni = doc.add_stream(Dictionary::new(), unicode_map(entries.map(|(g, t)| (g as usize, t))));
             doc.d.objects.insert(
                 id,
                 Object::Dictionary(Dictionary::from_iter([

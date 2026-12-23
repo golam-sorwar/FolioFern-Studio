@@ -23,6 +23,7 @@
 
 **PDFs, Office files and recognition**
 
+- Thai, Hindi, Bengali, Burmese and similar scripts are found and copied from new PDFs as they were written. Before, a letter could read as another syllable it stood in earlier
 - Compress PDF shows what makes a file large, counts shared parts once, and says why a part keeps its size and which setting would change that
 - Common size limits are one click away: 500 KB and 1, 2, 8, 10 and 25 MB, each as “at most” or “under”
 - When a limit is out of reach, you see the smallest result tested and ways to go on
