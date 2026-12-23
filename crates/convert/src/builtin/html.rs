@@ -44,7 +44,7 @@ pub struct Node {
     pub text: String,
     attrs: Vec<(String, String)>,
     pub kids: Vec<usize>,
-    parent: Option<usize>,
+    pub parent: Option<usize>,
     before: Option<usize>,
     place: usize,
     beside: usize,

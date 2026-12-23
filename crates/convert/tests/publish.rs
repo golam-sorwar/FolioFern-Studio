@@ -1,6 +1,9 @@
 //! What a published Markdown document looks like: its pages, tables, templates and other formats. With
 //! QH_KEEP set, the files are left in that folder to be looked at.
-use ff_convert::{markdown::web, markup};
+use ff_convert::{
+    markdown::{registry::Registry, web, word},
+    markup, office,
+};
 use ff_core::{MarkdownOptions, MdDesign, MdTemplate, MdWide, Warning};
 use ff_pdf::{Doc, Pdfium};
 
@@ -428,4 +431,103 @@ fn drawings_leave_one_by_one_as_vectors() {
     assert!(told[0].detail.contains("line 7"), "{told:?}");
     let d = markup::read_markdown(b"# none\n", &MarkdownOptions::default()).unwrap();
     assert!(web::drawings(&d, 11.0, [480.0, 700.0], &markup::Beside::default()).is_err());
+}
+
+fn docx(name: &str, src: &str, o: &MarkdownOptions) -> (String, String, Vec<Warning>, Vec<u8>) {
+    let d = markup::read_markdown(src.as_bytes(), o).unwrap();
+    let mut b = markup::Beside::default();
+    b.files.push(picture());
+    let (bytes, told) = word::to_docx(&d, A4, o, &mut b, &Registry::standard()).unwrap();
+    keep(&format!("{name}.docx"), &bytes);
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    // The project's own reader of Office files finds the words again.
+    let (pdf, _) = office::built_in(&bytes, "docx", &Default::default()).unwrap();
+    keep(&format!("{name}-docx.pdf"), &pdf);
+    let v = Pdfium::get().unwrap().open(pdf, None).unwrap();
+    let t = (0..v.pages).map(|p| v.text(p).unwrap().plain() + "\n").collect();
+    (xml, t, told, bytes)
+}
+#[test]
+fn a_document_for_word_processors_keeps_headings_lists_tables_and_notes() {
+    let (xml, t, told, bytes) = docx("everything", EVERYTHING, &MarkdownOptions::default());
+    for x in [
+        "<w:pStyle w:val=\"Heading1\"/>",
+        "<w:pStyle w:val=\"Heading2\"/>",
+        "<w:numPr><w:ilvl w:val=\"2\"/>",
+        "<w:tblHeader/>",
+        "<w:gridSpan w:val=\"2\"/>",
+        "<w:vMerge w:val=\"restart\"/>",
+        "<w:pStyle w:val=\"Code\"/>",
+        "<w:rStyle w:val=\"CodeChar\"/>",
+        "<w:footnoteReference w:id=\"1\"/>",
+        "<w:pStyle w:val=\"Caption\"/>",
+        "asvg:svgBlip",
+        "descr=\"A mark\"",
+        "<w:bidi/>",
+        "TOC \\o \"2-4\"",
+        "PAGEREF _p",
+        "w:anchor=\"_p",
+    ] {
+        assert!(xml.contains(x), "{x} is missing in {xml}");
+    }
+    assert!(!xml.contains("steal") && !xml.contains("<script"));
+    for x in [
+        "All of it",
+        "slanted",
+        "1. first",
+        "deep",
+        "a | b",
+        "The sums",
+        "Left",
+        "How it goes",
+        "The mark",
+        "The note itself.",
+        "let x = \"<b>\"; // end",
+    ] {
+        assert!(t.contains(x), "{x} is missing in {t}");
+    }
+    assert!(told.iter().any(|w| w.code == "active-content-removed"));
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let names: Vec<String> = z.file_names().map(|n| n.unwrap().into_owned()).collect();
+    let mut all = String::new();
+    for n in names.iter().filter(|n| n.ends_with(".xml") || n.ends_with(".rels")) {
+        std::io::Read::read_to_string(&mut z.by_name(n).unwrap(), &mut all).unwrap();
+    }
+    // Only what the document says about itself is in the file, and pictures come from inside.
+    assert!(all.contains("<dc:title>All of it</dc:title>") && all.contains("<dc:creator>C. Author</dc:creator>"));
+    assert!(!all.contains("dcterms") && !all.contains("Application") && !all.contains("lastModifiedBy"));
+    assert!(!all.contains("image\" Target=\"http"));
+}
+#[test]
+fn sections_covers_and_running_lines_reach_word_processors() {
+    let src = report() + "## Wide {.landscape}\n\nturned\n\n## Last\n\nupright\n";
+    let (xml, t, _, _) = docx("report", &src, &MarkdownOptions::template(MdTemplate::Report));
+    assert_eq!(xml.matches("<w:sectPr>").count(), 4);
+    assert_eq!(xml.matches("w:orient=\"landscape\"").count(), 1);
+    assert!(xml.contains("<w:vAlign w:val=\"center\"/>") && xml.contains("w:headerReference"));
+    assert!(t.contains("What was built") && t.contains("turned") && t.contains("upright"));
+}
+#[test]
+fn broken_and_empty_documents_give_whole_files_or_an_error() {
+    let o = MarkdownOptions::default();
+    for (i, src) in [
+        "- \n- | a |\n  |---|\n  | b |\n",
+        "<table><tr><td rowspan=9 colspan=3>x<td>y<tr><td>z</table>\n<ul><li><table><tr><td><ul><li>deep",
+        "<table></table>\n\ntext",
+        "<a href=\"#x\"><p>block in link</p></a><h2>",
+        "a\u{0}b\u{1F}c \u{202E}turned",
+        "> - > - > - deep\n\n[x]: <javascript:alert(1)>\n\n[a][x]",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (xml, _, _, _) = docx(&format!("odd-{i}"), src, &o);
+        assert!(!xml.contains("javascript"));
+    }
+    let d = markup::read_markdown(b"", &o).unwrap();
+    assert!(word::to_docx(&d, A4, &o, &mut Default::default(), &Registry::standard()).is_err());
+    let (xml, _, told, _) = docx("very-wide", &wide(80, 2, "v"), &o);
+    assert!(xml.contains("v1x79") && xml.matches("<w:tbl>").count() > 1, "{told:?}");
 }

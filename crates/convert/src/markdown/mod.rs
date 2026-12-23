@@ -37,6 +37,7 @@ mod safe;
 pub mod source;
 pub mod templates;
 pub mod web;
+pub mod word;
 
 use ff_core::{MdBlockKind, MdExtensions, MdTree, OffsetUnit, Result};
 use source::{Offsets, Source};

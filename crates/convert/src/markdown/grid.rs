@@ -367,7 +367,7 @@ impl Writer<'_> {
             return;
         };
         let count = c.align.len();
-        if self.target == Target::Word && f.parts.len() > 1 {
+        if self.target == Target::Word && f.parts.len() > 1 && count <= super::word::COLUMNS {
             // One table stays one table that can be edited, however narrow its columns get.
             let at = self.doc.tree().blocks[i].range;
             self.say("docx-table-narrow", at, &format!("{count} columns"));
