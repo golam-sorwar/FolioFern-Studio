@@ -2620,6 +2620,13 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await shot('md-quiet');
     await page.keyboard.press('Escape');
     await view().getByRole('button', { name: 'Save', exact: true }).waitFor();
+    // Also when somebody goes back before the window has become large.
+    await view().getByRole('button', { name: 'How it looks' }).click();
+    await view().getByRole('button', { name: 'Only the text' }).click();
+    await page.keyboard.press('Escape');
+    await view().getByRole('button', { name: 'Save', exact: true }).waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.evaluate(() => document.fullscreenElement), null, 'the window is as it was');
 
     // Another document starts on a page of its own, which is there once.
     await studio();

@@ -348,7 +348,8 @@ const quietly = async () => {
   try {
     // All of the page, so that messages are seen as well.
     if (quiet.value) await document.documentElement.requestFullscreen();
-    else if (document.fullscreenElement) await document.exitFullscreen();
+    // Somebody may have gone back while the system was still making the window large.
+    if (!quiet.value && document.fullscreenElement) await document.exitFullscreen();
   } catch {
     // Where the system doesn't allow it, only the bars go.
   }

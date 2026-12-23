@@ -486,8 +486,10 @@ fn files_of_the_same_name_are_told_apart_by_their_folders() {
     assert!(first(0, 2) < first(2, 0));
     assert_eq!(m.says("files-not-chosen"), "z/pic.png");
     let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
-    let mut b = markup::Beside::default();
-    b.files = files();
+    let b = markup::Beside {
+        files: files(),
+        ..Default::default()
+    };
     let (made, _) = web::to_bundle(&d, "a", &b).unwrap();
     let text = String::from_utf8(made[0].1.clone()).unwrap();
     assert!(
@@ -505,8 +507,10 @@ fn a_chosen_file_that_is_no_picture_is_named() {
     let m = make("no-picture", src, &MarkdownOptions::default(), files.clone());
     assert_eq!(m.says("pictures-unreadable"), "text.png, cut.png", "{:?}", m.told);
     let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
-    let mut b = markup::Beside::default();
-    b.files = files;
+    let mut b = markup::Beside {
+        files,
+        ..Default::default()
+    };
     let (_, told) = web::to_html(&d, &MarkdownOptions::default(), &mut b).unwrap();
     assert!(told.iter().any(|w| w.code == "pictures-unreadable"), "{told:?}");
 }
