@@ -1,5 +1,5 @@
 //! Encoders. Every function returns complete file bytes without metadata.
-use crate::{geometry::colour, Frame, Picture};
+use crate::{geometry::colour, metadata, Frame, Picture};
 use ff_core::{FfError, ImageFormat, Result};
 use image::{DynamicImage, ExtendedColorType, ImageEncoder, RgbImage};
 use std::{borrow::Cow, io::Cursor};
@@ -51,16 +51,11 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
             webp(img, s)
         }
         ImageFormat::Avif => {
-            use rgb::FromSlice;
-            let px = rgba8(img);
-            let buf = px.as_raw().as_rgba();
-            let e = ravif::Encoder::new()
-                .with_quality(s.quality as f32)
-                .with_alpha_quality(100.0)
-                .with_speed(6);
-            Ok(e.encode_rgba(ravif::Img::new(buf, w as usize, h as usize))
-                .map_err(fail)?
-                .avif_file)
+            let colour = match pic.hdr {
+                Some(h) => Some((h.primaries, h.transfer)),
+                None => pic.icc.as_deref().and_then(metadata::numbered),
+            };
+            crate::avif::encode(img, s.quality, colour, metadata::plan(pic).exif)
         }
         ImageFormat::Gif => {
             let mut out = Vec::new();
@@ -81,7 +76,7 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
                     let hundredths = (shown + 5) / 10 - written;
                     written += hundredths;
                     let d = image::Delay::from_numer_denom_ms(hundredths * 10, 1);
-                    e.encode_frame(image::Frame::from_parts(fr.image.to_rgba8(), 0, 0, d))
+                    e.encode_frame(image::Frame::from_parts(all_or_nothing(&fr.image), 0, 0, d))
                         .map_err(fail)?;
                 }
             }
@@ -113,9 +108,12 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
         }
         ImageFormat::Tiff => {
             let mut out = Cursor::new(Vec::new());
-            compact(img)
-                .write_to(&mut out, image::ImageFormat::Tiff)
-                .map_err(fail)?;
+            let c = compact(img);
+            let mut e = image::codecs::tiff::TiffEncoder::new(&mut out);
+            if let Some(icc) = &pic.icc {
+                e.set_icc_profile(icc.clone()).map_err(fail)?;
+            }
+            e.write_image(c.as_bytes(), w, h, c.color().into()).map_err(fail)?;
             Ok(out.into_inner())
         }
         ImageFormat::Bmp => {
@@ -126,6 +124,64 @@ pub fn encode(pic: &Picture, f: ImageFormat, s: &Settings) -> Result<Vec<u8>> {
             Ok(out.into_inner())
         }
     }
+}
+
+/// GIF knows no half transparent pixels. Each goes to the nearer side instead of all becoming solid.
+fn all_or_nothing(img: &DynamicImage) -> image::RgbaImage {
+    let mut i = img.to_rgba8();
+    i.pixels_mut().for_each(|p| p[3] = if p[3] < 128 { 0 } else { 255 });
+    i
+}
+
+/// Says what a format can't hold, so that it is known before the file is saved.
+pub fn limits(pic: &mut Picture, f: ImageFormat) {
+    let deep = matches!(pic.image(), DynamicImage::ImageRgba16(_));
+    let animated = pic.frames.len() > 1;
+    match f {
+        ImageFormat::Tiff => {}
+        ImageFormat::Png if !animated => {}
+        ImageFormat::Avif if deep && !ten_is_enough(pic.image()) => {
+            pic.warn("depth-ten", "16-bit colour was reduced to 10-bit");
+        }
+        ImageFormat::Avif => {}
+        _ if deep => pic.warn("depth-reduced", "16-bit colour was reduced to 8-bit"),
+        _ => {}
+    }
+    if f == ImageFormat::Gif {
+        let mut colours = std::collections::HashSet::new();
+        let (mut many, mut soft) = (false, false);
+        for i in pic.frames.iter().map(|f| rgba8(&f.image)) {
+            colours.clear();
+            for p in i.pixels() {
+                soft |= !matches!(p[3], 0 | 255);
+                if p[3] >= 128 && !many {
+                    colours.insert([p[0], p[1], p[2]]);
+                    many = colours.len() > 255;
+                }
+            }
+        }
+        if many {
+            pic.warn("palette-reduced", "GIF holds 256 colours in a picture");
+        }
+        if soft {
+            pic.warn("edges-hardened", "GIF knows no half transparent pixels");
+        }
+        if animated && pic.frames.iter().any(|f| f.delay_ms % 10 != 0) {
+            pic.warn("timing-rounded", "GIF counts time in hundredths of a second");
+        }
+    }
+    if f == ImageFormat::Ico && pic.size().0.max(pic.size().1) > 256 {
+        pic.warn("icon-size", "an icon holds at most 256 pixels on a side");
+    }
+}
+
+/// Whether 16 bits only carry the steps of a picture with 10.
+fn ten_is_enough(img: &DynamicImage) -> bool {
+    let DynamicImage::ImageRgba16(i) = img else { return true };
+    i.as_raw().iter().all(|v| {
+        let ten = (*v as u32 * 1023 + 32_767) / 65_535;
+        (ten * 65_535 / 1023).abs_diff(*v as u32) <= 1
+    })
 }
 
 /// Drops an unused alpha channel.

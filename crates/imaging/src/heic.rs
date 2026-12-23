@@ -69,26 +69,7 @@ fn read(bytes: &[u8], pic: &mut Picture) -> Result<()> {
         DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, hh, out).ok_or_else(|| FfError::damaged("short data"))?)
     };
     pic.icc = h.color_profile_raw().map(|p| p.data);
-    if let Some(n) = h.color_profile_nclx() {
-        use libheif_rs::TransferCharacteristics as T;
-        if matches!(
-            n.transfer_characteristics(),
-            T::ITU_R_BT_2100_0_PQ | T::ITU_R_BT_2100_0_HLG
-        ) {
-            pic.warn("hdr-not-tone-mapped", "HDR brightness is not tone mapped");
-        }
-    }
-    if pic.icc.is_none() {
-        use crate::bmff::{Container, Property};
-        pic.icc = Container::read(bytes).ok().and_then(|c| {
-            c.properties(c.primary).find_map(|p| match p {
-                Property::Colour {
-                    primaries, transfer, ..
-                } => metadata::named_profile(*primaries, *transfer),
-                _ => None,
-            })
-        });
-    }
+    describe_colour(&crate::bmff::Container::read(bytes)?, pic);
     // The container's rotation is already applied by the decoder.
     pic.exif = h
         .all_metadata()
@@ -111,24 +92,42 @@ fn read(bytes: &[u8], pic: &mut Picture) -> Result<()> {
     Ok(())
 }
 
+/// What the colours mean and what else the file holds, the same for every decoder.
+#[cfg(any(feature = "heif", target_os = "macos", windows))]
+fn describe_colour(c: &crate::bmff::Container, pic: &mut Picture) {
+    use crate::bmff::Property;
+    let code = c.properties(c.primary).find_map(|p| match p {
+        Property::Colour {
+            primaries, transfer, ..
+        } => Some((*primaries, *transfer)),
+        _ => None,
+    });
+    pic.hdr = code.and_then(|(p, t)| crate::hdr::of(p, t));
+    if pic.hdr.is_some() {
+        pic.icc = None;
+    } else if pic.icc.is_none() {
+        pic.icc = c
+            .properties(c.primary)
+            .find_map(|p| match p {
+                Property::Profile(p) => Some(p.clone()),
+                _ => None,
+            })
+            .or_else(|| code.and_then(|(p, t)| metadata::named_profile(p, t)));
+    }
+    if c.gain_map() {
+        pic.warn("gain-map-dropped", "");
+    }
+    if c.moves() {
+        pic.warn("still-only", "");
+    }
+}
+
 /// Facts the system decoders don't hand over in a usable form come from the container itself.
 #[cfg(all(not(feature = "heif"), any(target_os = "macos", windows)))]
 fn describe(c: &crate::bmff::Container, pic: &mut Picture) {
-    use crate::bmff::Property;
     pic.exif = c.exif();
     pic.ppi = pic.exif.as_deref().and_then(metadata::exif_ppi);
-    for p in c.properties(c.primary) {
-        match p {
-            Property::Profile(p) if pic.icc.is_none() => pic.icc = Some(p.clone()),
-            Property::Colour { transfer: 16 | 18, .. } => {
-                pic.warn("hdr-not-tone-mapped", "HDR brightness is not tone mapped");
-            }
-            Property::Colour {
-                primaries, transfer, ..
-            } if pic.icc.is_none() => pic.icc = metadata::named_profile(*primaries, *transfer),
-            _ => {}
-        }
-    }
+    describe_colour(c, pic);
     if c.pictures() > 1 {
         pic.warn("primary-image-only", format!("{} pictures in the file", c.pictures()));
     }

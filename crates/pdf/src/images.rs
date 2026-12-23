@@ -86,6 +86,7 @@ pub fn jpeg_bytes(img: &DynamicImage, q: u8) -> Result<Vec<u8>> {
             image: DynamicImage::ImageRgba8(img.to_rgba8()),
             delay_ms: 0,
         }],
+        hdr: None,
         icc: None,
         exif: None,
         ppi: None,

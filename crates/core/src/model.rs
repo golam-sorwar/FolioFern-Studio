@@ -335,6 +335,27 @@ pub struct SearchHit {
     pub context: String,
 }
 
+/// How a picture differs from another of the same size. Colour counts from 0 to 255 where it can be seen;
+/// transparency is measured apart, because an average over the whole picture hides a damaged edge.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PictureDifference {
+    /// Every number of every pixel is the same, and so are colours, frames and times.
+    pub identical: bool,
+    /// Share of the pixels that differ at all, from 0 to 1.
+    pub changed: f32,
+    pub mean: f32,
+    pub most: f32,
+    /// Difference of the transparency where either picture is partly transparent. None without such pixels.
+    pub edge_mean: Option<f32>,
+    pub edge_most: Option<f32>,
+    /// Frames before and after.
+    pub frames: [u32; 2],
+    /// Largest difference of the time at which a frame appears or ends, in milliseconds.
+    pub timing: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

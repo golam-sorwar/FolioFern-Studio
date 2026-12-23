@@ -3,8 +3,10 @@ pub mod adjust;
 mod avif;
 mod bmff;
 pub mod codec;
+pub mod compare;
 pub mod decode;
 pub mod geometry;
+pub mod hdr;
 pub mod heic;
 pub mod jpeg;
 pub mod mask;
@@ -39,6 +41,8 @@ pub type Plays = u32;
 pub struct Picture {
     pub frames: Vec<Frame>,
     pub icc: Option<Vec<u8>>,
+    /// The numbers stand for light beyond that of an ordinary screen.
+    pub hdr: Option<hdr::Hdr>,
     pub exif: Option<Vec<u8>>,
     pub ppi: Option<f32>,
     pub source_format: String,
@@ -83,6 +87,7 @@ fn empty(format: &str) -> Picture {
     Picture {
         frames: vec![],
         icc: None,
+        hdr: None,
         exif: None,
         ppi: None,
         source_format: format.into(),
@@ -108,6 +113,19 @@ pub fn apply(pic: &mut Picture, op: &Operation) -> Result<()> {
         Operation::Orient { .. } | Operation::Metadata { .. } | Operation::Density { .. }
     ) {
         geometry::orient(pic)?;
+    }
+    // Moving and scaling keep HDR. Everything else mixes in ordinary colours.
+    if !matches!(
+        op,
+        Operation::Orient { .. }
+            | Operation::Metadata { .. }
+            | Operation::Density { .. }
+            | Operation::Crop { .. }
+            | Operation::Flip { .. }
+    ) && !matches!(op, Operation::Resize { mode, .. } if *mode != ff_core::ResizeMode::Pad)
+        && !matches!(op, Operation::Rotate { degrees, .. } if degrees % 90.0 == 0.0)
+    {
+        hdr::to_screen(pic)?;
     }
     match op {
         Operation::Orient { mode: OrientMode::Auto } => geometry::orient(pic),

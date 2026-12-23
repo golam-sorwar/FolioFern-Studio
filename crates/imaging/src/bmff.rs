@@ -330,6 +330,26 @@ impl<'a> Container<'a> {
             .filter(|(id, i)| [*b"hvc1", *b"av01", *b"grid", *b"iovl"].contains(&i.kind) && !i.hidden && !part(id))
             .count()
     }
+    /// Whether a second picture says how much brighter an HDR screen may show parts of the first.
+    pub fn gain_map(&self) -> bool {
+        self.items.iter().any(|(id, i)| {
+            &i.kind == b"tmap"
+                || self.linked(b"auxl", self.primary).contains(id)
+                    && self
+                        .properties(*id)
+                        .any(|p| matches!(p, Property::Purpose(s) if s.to_lowercase().contains("hdrgainmap")))
+        })
+    }
+    /// Whether the file also holds pictures that follow each other.
+    pub fn moves(&self) -> bool {
+        let mut top = Bytes(self.file);
+        while let Ok(Some((k, _))) = top.next() {
+            if &k == b"moov" {
+                return true;
+            }
+        }
+        false
+    }
     pub fn grid(&self, id: u32) -> Result<Option<Grid>> {
         if &self.kind(id) != b"grid" {
             return Ok(None);
@@ -382,6 +402,189 @@ impl<'a> Container<'a> {
         }
         img
     }
+}
+
+/// Pictures that follow each other: where each one is stored and how long it stays.
+#[derive(Default)]
+pub struct Track<'a> {
+    id: u32,
+    /// The track whose transparency this one holds.
+    alpha_of: Option<u32>,
+    pictures: bool,
+    scale: u64,
+    /// Length of one turn and of the whole, in units of the file, and whether it starts again.
+    turn: Option<(u64, bool)>,
+    whole: Option<u64>,
+    pub size: (u32, u32),
+    pub kind: [u8; 4],
+    pub properties: Vec<Property>,
+    pub premultiplied: bool,
+    pub parts: Vec<&'a [u8]>,
+    pub delays_ms: Vec<u32>,
+}
+impl Track<'_> {
+    /// How often it plays, 0 meaning without end.
+    pub fn plays(&self) -> u32 {
+        match (self.turn, self.whole) {
+            (Some((turn, true)), Some(whole)) if turn > 0 => u32::try_from(whole.div_ceil(turn)).unwrap_or(0),
+            (Some((_, false)), _) => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// The animation of a file and its transparency, if it has one.
+pub fn animation(file: &[u8]) -> Result<Option<(Track<'_>, Option<Track<'_>>)>> {
+    let mut top = Bytes(file);
+    let mut tracks = vec![];
+    while let Ok(Some((k, mut b))) = top.next() {
+        if &k != b"moov" {
+            continue;
+        }
+        while let Some((k, t)) = b.next()? {
+            if &k == b"trak" && tracks.len() < 16 {
+                tracks.push(track(file, t)?);
+            }
+        }
+        break;
+    }
+    let Some(at) = tracks.iter().position(|t| t.pictures && t.alpha_of.is_none()) else {
+        return Ok(None);
+    };
+    let main = tracks.swap_remove(at);
+    let alpha = tracks.into_iter().find(|t| t.alpha_of == Some(main.id));
+    Ok(Some((main, alpha)))
+}
+
+fn track<'a>(file: &'a [u8], mut b: Bytes<'a>) -> Result<Track<'a>> {
+    let mut t = Track::default();
+    let (mut sizes, mut starts, mut runs, mut times) = (vec![], vec![], vec![], vec![]);
+    // The boxes wanted here have names of their own, whatever they lie in.
+    let mut open = vec![];
+    loop {
+        let Some((k, mut x)) = b.next()? else {
+            match open.pop() {
+                Some(outer) => b = outer,
+                None => break,
+            }
+            continue;
+        };
+        let count = |x: &mut Bytes| -> Result<usize> {
+            let n = x.num(4)? as usize;
+            if n > MAX_ITEMS {
+                return Err(bad());
+            }
+            Ok(n)
+        };
+        match &k {
+            b"edts" | b"mdia" | b"minf" | b"stbl" => {
+                open.push(b);
+                b = x;
+            }
+            b"tkhd" => {
+                let (v, _) = x.version()?;
+                let wide = if v == 1 { 8 } else { 4 };
+                x.take(2 * wide)?;
+                t.id = x.num(4)? as u32;
+                x.num(4)?;
+                let d = x.num(wide)?;
+                // All ones stand for an unknown or endless length.
+                t.whole = (d != u64::MAX >> (64 - 8 * wide)).then_some(d);
+            }
+            b"tref" => {
+                while let Some((k, mut r)) = x.next()? {
+                    match &k {
+                        b"auxl" => t.alpha_of = Some(r.num(4)? as u32),
+                        b"prem" => t.premultiplied = true,
+                        _ => {}
+                    }
+                }
+            }
+            b"elst" => {
+                let (v, flags) = x.version()?;
+                if count(&mut x)? == 1 {
+                    t.turn = Some((x.num(if v == 1 { 8 } else { 4 })?, flags & 1 == 1));
+                }
+            }
+            b"mdhd" => {
+                let (v, _) = x.version()?;
+                x.take(if v == 1 { 16 } else { 8 })?;
+                t.scale = x.num(4)?;
+            }
+            b"hdlr" => {
+                x.take(8)?;
+                t.pictures = x.take(4)? == b"pict";
+            }
+            b"stsd" => {
+                x.take(8)?;
+                if let Some((kind, mut e)) = x.next()? {
+                    t.kind = kind;
+                    e.take(24)?;
+                    t.size = (e.num(2)? as u32, e.num(2)? as u32);
+                    e.take(50)?;
+                    while let Some((k, p)) = e.next()? {
+                        t.properties.push(property(k, p)?);
+                    }
+                }
+            }
+            b"stts" => {
+                x.version()?;
+                for _ in 0..count(&mut x)? {
+                    let (n, d) = (x.num(4)? as usize, x.num(4)?);
+                    if times.len() + n > MAX_ITEMS {
+                        return Err(bad());
+                    }
+                    times.extend(std::iter::repeat_n(d, n));
+                }
+            }
+            b"stsz" => {
+                x.version()?;
+                let same = x.num(4)? as usize;
+                for _ in 0..count(&mut x)? {
+                    sizes.push(if same > 0 { same } else { x.num(4)? as usize });
+                }
+            }
+            b"stsc" => {
+                x.version()?;
+                for _ in 0..count(&mut x)? {
+                    runs.push((x.num(4)?, x.num(4)? as usize));
+                    x.num(4)?;
+                }
+            }
+            b"stco" | b"co64" => {
+                x.version()?;
+                for _ in 0..count(&mut x)? {
+                    starts.push(x.num(if &k == b"stco" { 4 } else { 8 })?);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut left = sizes.iter();
+    'all: for (n, at) in starts.iter().enumerate() {
+        let each = runs.iter().rev().find(|r| r.0 <= n as u64 + 1).map_or(0, |r| r.1);
+        let mut at = usize::try_from(*at).map_err(|_| bad())?;
+        for _ in 0..each {
+            let Some(size) = left.next() else { break 'all };
+            let end = at.checked_add(*size).ok_or_else(bad)?;
+            t.parts.push(file.get(at..end).ok_or_else(bad)?);
+            at = end;
+        }
+    }
+    if t.parts.len() != sizes.len() || times.len() != sizes.len() {
+        return Err(bad());
+    }
+    // Rounding is carried on, so the whole keeps its length.
+    let (mut sum, mut shown) = (0u64, 0u64);
+    for d in times {
+        sum = sum.saturating_add(d);
+        let now = (sum as u128 * 1000 + t.scale as u128 / 2) / t.scale.max(1) as u128;
+        let now = u64::try_from(now).map_err(|_| bad())?;
+        t.delays_ms
+            .push(u32::try_from(now.saturating_sub(shown)).map_err(|_| bad())?);
+        shown = now;
+    }
+    Ok(t)
 }
 
 /// The visible part in whole pixels. None when the numbers make no sense.

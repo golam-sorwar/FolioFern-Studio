@@ -158,7 +158,17 @@ const otherPack = (p: string) =>
 
 const notes: Record<string, string> = {
   'alpha-flattened': 'Transparent areas were filled with the background colour',
-  'depth-reduced': '16-bit colour was reduced to 8-bit',
+  'depth-reduced': 'Fine colour steps were reduced to 8 bits',
+  'depth-ten': 'Fine colour steps were reduced to 10 bits',
+  'colours-converted': 'Colours outside the ordinary range of screens were moved into it, because this format can’t store them',
+  'hdr-tone-mapped': 'HDR brightness was brought down to an ordinary screen, because this format can’t store it',
+  'gain-map-dropped': 'The extra brightness this photo has for HDR screens isn’t kept',
+  'still-only': 'The file also holds moving pictures. Only its still picture was used',
+  'palette-reduced': 'GIF holds 256 colours in a picture, so fine shades were lost',
+  'edges-hardened': 'GIF has no half-transparent pixels, so soft edges became hard',
+  'timing-rounded': 'GIF counts time in hundredths of a second, so frame times were rounded',
+  'density-dropped': 'The print resolution isn’t stored in this format',
+  'icon-size': 'An icon holds at most 256 pixels on a side',
   'cmyk-converted': 'Print colours were converted for screens',
   'first-frame-only': 'Only the first frame was kept',
   'first-page-only': 'Only the first page was used',
@@ -205,7 +215,6 @@ const notes: Record<string, string> = {
   'tracks-left-out': 'Some tracks were left out because this format can’t hold them',
   'cut-at-key-frames': 'Each part begins at the nearest place that allows copying. Choose another quality for exact times',
   'first-audio-track': 'Only the first sound track was used',
-  'hdr-not-tone-mapped': 'HDR brightness was not adjusted for normal screens',
 };
 const phases: Record<string, string> = {
   reading: 'Reading',

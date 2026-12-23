@@ -909,6 +909,7 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
                         image: image::DynamicImage::ImageRgba8(img),
                         delay_ms: 0,
                     }],
+                    hdr: None,
                     icc: None,
                     exif: None,
                     ppi: Some(*dpi),

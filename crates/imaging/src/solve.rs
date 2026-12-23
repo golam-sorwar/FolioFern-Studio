@@ -1,10 +1,9 @@
 //! Finds the best measured file within the caller's constraints.
 use crate::{
     codec::{self, Settings},
-    decode, geometry, metadata, Encoded, Picture,
+    compare, decode, geometry, metadata, Encoded, Picture,
 };
 use ff_core::{FfError, Filter, ImageFormat, MetadataPolicy, Operation, OutputFacts, Result};
-use image::DynamicImage;
 use rayon::prelude::*;
 
 const DEFAULT_QUALITY: u8 = 82;
@@ -14,15 +13,11 @@ fn same_pixels(a: &Picture, b: &[u8]) -> bool {
     let Ok(b) = decode::decode(b, None) else {
         return false;
     };
-    a.frames.len() == b.frames.len()
-        && a.frames.iter().zip(&b.frames).all(|(x, y)| {
-            x.delay_ms == y.delay_ms
-                && match (&x.image, &y.image) {
-                    (DynamicImage::ImageRgba8(p), DynamicImage::ImageRgba8(q)) => p == q,
-                    (DynamicImage::ImageRgba16(p), DynamicImage::ImageRgba16(q)) => p == q,
-                    (p, q) => p.to_rgba16() == q.to_rgba16(),
-                }
-        })
+    // The same numbers with another meaning would be other colours.
+    a.hdr == b.hdr
+        && a.frames.len() == b.frames.len()
+        && a.frames.iter().zip(&b.frames).all(|(x, y)| x.delay_ms == y.delay_ms)
+        && compare::same(a, &b)
 }
 
 pub fn encode(pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Encoded> {
@@ -137,16 +132,32 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             "transparent areas were filled with the background colour",
         );
     }
-    if matches!(pic.image(), DynamicImage::ImageRgba16(_)) && !matches!(f, ImageFormat::Png | ImageFormat::Tiff) {
-        pic.warn("depth-reduced", "16-bit colour was reduced to 8-bit");
+    codec::limits(&mut pic, f);
+    let moving = pic.frames.len() > 1;
+    if pic.hdr.is_some() && !(f == ImageFormat::Avif || f == ImageFormat::Png && !moving) {
+        crate::hdr::to_screen(&mut pic)?;
     }
-    if pic.icc.is_some() && !matches!(f, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp) {
-        metadata::to_srgb(&mut pic)?;
+    if let Some(icc) = pic.icc.as_deref().filter(|i| !metadata::is_srgb(i)) {
+        let kept = match f {
+            ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp | ImageFormat::Tiff => true,
+            ImageFormat::Avif => metadata::numbered(icc).is_some(),
+            _ => false,
+        };
+        if !kept {
+            pic.warn("colours-converted", "the colours were converted to sRGB");
+            metadata::to_srgb(&mut pic)?;
+        }
+    }
+    if pic.ppi != metadata::ppi(original, pic.exif.as_deref()) && !matches!(f, ImageFormat::Jpeg | ImageFormat::Png) {
+        pic.warn("density-dropped", "this format is written without a print resolution");
     }
     let m = metadata::plan(&pic);
     if pic.policy == MetadataPolicy::Preserve
         && pic.exif.is_some()
-        && !matches!(f, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp)
+        && !matches!(
+            f,
+            ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Webp | ImageFormat::Avif
+        )
     {
         pic.warn("metadata-dropped", "this format is written without camera details");
     }
@@ -252,6 +263,7 @@ fn best(mut pic: Picture, original: &[u8], op: &Operation, cancelled: &(dyn Fn()
             touched: true,
             warnings: pic.warnings.clone(),
             icc: pic.icc.clone(),
+            hdr: pic.hdr,
             exif: pic.exif.clone(),
             source_format: pic.source_format.clone(),
             orientation: pic.orientation,
@@ -410,13 +422,16 @@ fn lossless_same(pic: &Picture, original: &[u8], f: ImageFormat, density_changed
 
 /// Reopens the exact bytes before accepting them.
 fn finish(
-    pic: Picture,
+    mut pic: Picture,
     bytes: Vec<u8>,
     f: ImageFormat,
     quality: Option<u8>,
     max: Option<u64>,
     unchanged: bool,
 ) -> Result<Encoded> {
+    if unchanged {
+        pic.warnings.retain(|w| w.code != "gain-map-dropped");
+    }
     let info = decode::inspect(&bytes, "")?;
     let (mut w, mut h) = pic.size();
     if pic.orientation >= 5 {
