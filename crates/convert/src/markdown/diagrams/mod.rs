@@ -22,6 +22,7 @@ use super::{
     registry::{Drawing, Fence, FenceRenderer, Surface, Trouble},
 };
 use ff_core::MdFamily;
+pub use graph::some;
 use mermaid::Script;
 
 /// What the first line of a fence asks for: `{theme=grey}`.

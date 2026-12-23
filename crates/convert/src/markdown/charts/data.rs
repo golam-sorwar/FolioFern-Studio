@@ -26,14 +26,18 @@ pub struct Rows {
     pub rows: Vec<Row>,
     /// Name of the file, or nothing for rows in the source.
     pub file: Option<String>,
+    path: Vec<String>,
 }
 impl Rows {
     /// Line and column of a row, as far as it stands in the source.
     pub fn place(&self, source: &str, no: usize, field: &str) -> (usize, usize) {
+        let mut all: Vec<&str> = self.path.iter().map(String::as_str).collect();
+        let no = no.saturating_sub(1).to_string();
         match self.file {
-            Some(_) => place(source, &["data", "url"]),
-            None => place(source, &["data", "values", &(no - 1).to_string(), field]),
+            Some(_) => all.push("url"),
+            None => all.extend(["values", &no, field]),
         }
+        place(source, &all)
     }
 }
 pub fn text(v: &Value) -> Option<Cell> {
@@ -132,10 +136,10 @@ pub fn file<'a>(b: &Board<'a>, name: &str, at: (usize, usize)) -> Made<&'a [u8]>
         )
     })
 }
-/// Reads `data` of a chart. `path` leads to it.
-pub fn read(b: &mut Board, data: &Value, source: &str) -> Made<Rows> {
+/// Reads the rows that a chart or map names. `path` leads to them in the source.
+pub fn read(b: &mut Board, data: &Value, source: &str, path: &[&str]) -> Made<Rows> {
     let at = |p: &[&str]| {
-        let mut all = vec!["data"];
+        let mut all = path.to_vec();
         all.extend(p);
         place(source, &all)
     };
@@ -151,7 +155,11 @@ pub fn read(b: &mut Board, data: &Value, source: &str) -> Made<Rows> {
                 return Err(trouble(p.0, p.1, "“values” is a list of rows, or a table as text"));
             }
         };
-        return Ok(Rows { rows, file: None });
+        return Ok(Rows {
+            rows,
+            file: None,
+            path: path.iter().map(|p| (*p).to_owned()).collect(),
+        });
     }
     let Some(url) = data.get("url").and_then(Value::as_str) else {
         let p = at(&[]);
@@ -197,6 +205,7 @@ pub fn read(b: &mut Board, data: &Value, source: &str) -> Made<Rows> {
     Ok(Rows {
         rows,
         file: Some(url.to_owned()),
+        path: path.iter().map(|p| (*p).to_owned()).collect(),
     })
 }
 

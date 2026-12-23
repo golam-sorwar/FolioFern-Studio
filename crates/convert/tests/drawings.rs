@@ -947,3 +947,144 @@ fn plantuml_diagrams_are_drawn() {
     let all = [UML_TALK, UML_CLASSES, UML_USES, UML_PARTS, UML_STEPS, UML_STATES];
     stir("plantuml", &all, 400);
 }
+
+/// Made-up islands: a square land with a lake, a triangle, and one without a number.
+const LAND: &str = r#"{"type":"FeatureCollection","features":[
+ {"type":"Feature","id":"N","properties":{"name":"Northland","fill":"red"},"geometry":{"type":"Polygon","coordinates":[[[0,40],[20,40],[20,55],[0,55],[0,40]],[[8,48],[8,52],[13,52],[13,48],[8,48]]]}},
+ {"type":"Feature","id":"S","properties":{"name":"Southland"},"geometry":{"type":"MultiPolygon","coordinates":[[[[0,28],[20,28],[20,40],[0,40],[0,28]]],[[[24,30],[27,30],[25,34],[24,30]]]]}},
+ {"type":"Feature","id":"E","properties":{"name":"পূর্ব দেশ"},"geometry":{"type":"Polygon","coordinates":[[[20,40],[38,44],[20,55],[20,40]]]}},
+ {"type":"Feature","id":"X","properties":{"name":"Nowhere"},"geometry":{"type":"Polygon","coordinates":[[[20,95],[38,44],[20,55],[20,95]]]}}
+]}"#;
+const SHADED: &str = r#"{
+ "title": "People by region",
+ "projection": "mercator",
+ "grid": true,
+ "regions": {
+  "data": "land.geojson",
+  "value": "people", "legend": "People (thousands)", "steps": 4, "scheme": "greens", "format": ",.0f",
+  "key": "code",
+  "rows": {"values": [{"code":"N","people":1200},{"code":"S","people":5400},{"code":"Q","people":1}]}
+ },
+ "points": {
+  "data": {"url": "towns.csv"}, "longitude": "lon", "latitude": "lat", "label": "town", "size": "ships"
+ },
+ "attribution": "Outlines: own drawing"
+}"#;
+const TOWNS: &str = "town,lon,lat,ships\nHarbour,2,41,900\nHill,17,50,100\nLost,17,950,10\nBad,x,5,1\n";
+const TOPO: &str = r#"{"type":"Topology","transform":{"scale":[1,1],"translate":[0,0]},
+ "map":{"regions":{"object":"lands","color":"side","label":"side"},"projection":"equal-earth","title":"Two sides"},
+ "arcs":[[[10,0],[0,20]],[[10,20],[-10,0],[0,-20],[10,0]],[[10,20],[10,0],[0,-20],[-10,0]]],
+ "objects":{"lands":{"type":"GeometryCollection","geometries":[
+  {"type":"Polygon","arcs":[[0,1]],"properties":{"side":"West"}},
+  {"type":"Polygon","arcs":[[-1,-3]],"properties":{"side":"East"}}]},"line":{"type":"LineString","arcs":[0]}}}"#;
+const PLACES: &str = r##"{"type":"FeatureCollection","features":[
+ {"type":"Feature","properties":{"name":"Start","marker-color":"#1a7f37","marker-size":"large"},"geometry":{"type":"Point","coordinates":[178,-17]}},
+ {"type":"Feature","properties":{"name":"Route","stroke":"#aa3300","stroke-width":3},"geometry":{"type":"LineString","coordinates":[[178,-17],[-178,-15],[-172,-13.5]]}},
+ {"type":"Feature","properties":{"title":"End"},"geometry":{"type":"Point","coordinates":[-172,-13.5]}}],
+ "map":{"bounds":[175,-20,-170,-10],"grid":true}}"##;
+#[test]
+fn maps_show_shapes_and_rows() {
+    let files = [
+        ("land.geojson".to_owned(), LAND.as_bytes().to_vec()),
+        ("towns.csv".to_owned(), TOWNS.as_bytes().to_vec()),
+    ];
+    let with = |s| Ask {
+        files: &files,
+        ..ask("map", s)
+    };
+    check(
+        "map-shaded",
+        &with(SHADED),
+        &[
+            "People by region",
+            "Northland",
+            "Southland",
+            "Harbour",
+            "Hill",
+            "People (thousands)",
+            "No data",
+            "1,200 – 2,250",
+            "4,350 – 5,400",
+            "own drawing",
+        ],
+    );
+    let v = Shelf::default().show(0, &with(SHADED)).shown.unwrap();
+    let notes: Vec<_> = v.notes.iter().map(|n| n.message.as_str()).collect();
+    for n in [
+        "“land.geojson”, feature 4 “Nowhere”: position 1: the latitude 95 is not between −90 and 90; the longitude comes first; it was left out",
+        "row 3: no region is called “Q”",
+        "no number in “people” for পূর্ব দেশ",
+        "row 3: the latitude 950 is not between −90 and 90; it was left out",
+        "row 4: “x” in “lon” is no number; it was left out",
+    ] {
+        assert!(notes.contains(&n), "{n}\n{notes:#?}");
+    }
+    assert_eq!(v.table[0], ["Name", "Kind", "people", "ships", "Longitude", "Latitude"]);
+    assert_eq!(v.table[2], ["Southland", "Area", "5400", "", "", ""]);
+    assert_eq!(v.table[4], ["Harbour", "Point", "", "900", "2", "41"]);
+    assert!(
+        v.alt.contains("people from 1,200 to 5,400") && v.alt.contains("2 markers"),
+        "{}",
+        v.alt
+    );
+
+    check("map-plain", &ask("geojson", LAND), &["Northland", "Southland"]);
+    check("map-topo", &ask("topojson", TOPO), &["Two sides", "West", "East"]);
+    check("map-line", &ask("geojson", PLACES), &["Start", "End", "Route"]);
+    let base = r#"{"base":{"data":"land.geojson","attribution":"Own drawing"},"points":{"data":{"values":[{"longitude":5,"latitude":45,"n":"A","kind":"x"},{"longitude":25,"latitude":47,"n":"B","kind":"y"}]},"label":"n","color":"kind"}}"#;
+    check("map-base", &with(base), &["A", "B", "kind", "Own drawing"]);
+}
+#[test]
+fn a_lake_stays_open_on_a_map() {
+    // The lake lies at 10.5 and 50 degrees; the land around it is red.
+    let png = export(&ask("geojson", LAND), Kind::Png(72.0)).unwrap();
+    let p = image::load_from_memory(&png).unwrap().to_rgb8();
+    let red = |x: f64, y: f64| {
+        let c = p
+            .get_pixel((x * p.width() as f64) as u32, (y * p.height() as f64) as u32)
+            .0;
+        c[0] > 200 && c[1] < 60
+    };
+    // Shares of the picture: 0 to 38 degrees east and 28 to 55 north, with a small edge.
+    let at = |lon: f64, lat: f64| ((lon + 0.76) / 39.52, 1.0 - (lat - 27.46) / 28.08);
+    let (lake, land) = (at(10.5, 50.0), at(4.0, 50.0));
+    assert!(red(land.0, land.1) && !red(lake.0, lake.1));
+}
+#[test]
+fn wrong_maps_say_where() {
+    assert_eq!(
+        fails("map", "{\n \"regions\": {\"data\": \"http://example.org/a.json\"}\n}").0,
+        1
+    );
+    assert!(fails("map", "{\"base\": \"land.geojson\"}").2.contains("attribution"));
+    assert!(fails("map", "{\"regions\": {\"data\": \"land.geojson\"}}")
+        .2
+        .contains("was not chosen"));
+    let t = fails(
+        "map",
+        "{\n\"projection\": \"globe\",\n\"points\":{\"data\":{\"values\":[{\"longitude\":1,\"latitude\":2}]}}}",
+    );
+    assert_eq!((t.0, t.1), (1, 0));
+    assert!(fails(
+        "map",
+        "{\"points\":{\"data\":{\"values\":[{\"longitude\":1,\"latitude\":200}]}}}"
+    )
+    .2
+    .contains("valid place"));
+    assert!(fails("geojson", "{\"type\":\"Nothing\"}").2.contains("no shape"));
+    assert!(fails("geojson", "[1]").2.contains("“type” is missing"));
+    assert!(fails("geojson", "{\"type\":").2.contains("JSON"));
+    let deep = format!(
+        "{}{{\"type\":\"Point\",\"coordinates\":[1,2]}}{}",
+        "{\"type\":\"GeometryCollection\",\"geometries\":[".repeat(30),
+        "]}".repeat(30)
+    );
+    fails("geojson", &deep);
+    stir("geojson", &[LAND, PLACES], 200);
+    stir("topojson", &[TOPO], 200);
+    let own = SHADED.replace("\"land.geojson\"", LAND).replace(
+        "{\"url\": \"towns.csv\"}",
+        "{\"values\":[{\"lon\":3,\"lat\":41,\"ships\":4,\"town\":\"T\"}]}",
+    );
+    stir("map", &[&own], 300);
+}

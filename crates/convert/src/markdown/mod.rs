@@ -25,6 +25,7 @@ pub mod edit;
 pub mod figure;
 mod front;
 mod inline;
+mod maps;
 mod maths;
 pub mod parse;
 pub mod print;

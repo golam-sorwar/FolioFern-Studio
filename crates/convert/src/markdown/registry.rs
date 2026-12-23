@@ -134,6 +134,7 @@ impl Registry {
         r.add(Box::new(super::diagrams::Dot));
         r.add(Box::new(super::diagrams::Uml));
         r.add(Box::new(super::charts::Charts));
+        r.add(Box::new(super::maps::Maps));
         r
     }
     /// Later ones are asked first.

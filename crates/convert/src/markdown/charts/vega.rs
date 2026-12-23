@@ -289,7 +289,7 @@ pub fn draw(b: &mut Board, source: &str) -> Made<String> {
         ],
     );
     let rows = match top.get("data") {
-        Some(d) => data::read(b, d, source)?,
+        Some(d) => data::read(b, d, source, &["data"])?,
         None if top.get("layer").is_some() => Rows::default(),
         None => return r.bad(&["data"], "“data” is missing"),
     };
