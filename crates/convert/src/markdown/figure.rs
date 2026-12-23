@@ -7,7 +7,7 @@ use crate::{
     builtin::ink::{Fill, Ink, Op, Page, Rgb, Seg},
     text::esc,
 };
-use ff_core::{FfError, Result};
+use ff_core::{FfError, MdDrawing, MdDrawingNote, MdDrawingSpot, Result};
 use ff_pdf::{geom::Matrix, Pdfium};
 use std::{
     collections::{hash_map::DefaultHasher, HashMap},
@@ -50,6 +50,8 @@ pub struct Shown {
     pub alt: String,
     pub notes: Vec<Trouble>,
     pub table: Vec<Vec<String>>,
+    /// Places from the top left corner, and the words they show when somebody points at them.
+    pub spots: Vec<([f64; 4], String)>,
 }
 
 /// Draws a fence. Mistakes carry their line and column inside the source, counted from 0.
@@ -344,6 +346,45 @@ pub struct View {
     /// It was drawn for this question, not found.
     pub drawn: bool,
 }
+fn note(t: &Trouble) -> MdDrawingNote {
+    MdDrawingNote {
+        line: t.line as u32,
+        column: t.column as u32,
+        message: t.message.clone(),
+    }
+}
+impl From<View> for MdDrawing {
+    fn from(v: View) -> Self {
+        let trouble = v.trouble.as_ref().map(note);
+        let Some(s) = v.shown else {
+            return Self {
+                trouble,
+                ..Default::default()
+            };
+        };
+        Self {
+            svg: s.svg.clone(),
+            w: s.w,
+            h: s.h,
+            alt: s.alt.clone(),
+            notes: s.notes.iter().map(note).collect(),
+            table: s.table.clone(),
+            spots: s
+                .spots
+                .iter()
+                .map(|([x, y, w, h], t)| MdDrawingSpot {
+                    x: *x,
+                    y: *y,
+                    w: *w,
+                    h: *h,
+                    words: t.clone(),
+                })
+                .collect(),
+            stale: v.stale,
+            trouble,
+        }
+    }
+}
 /// Keeps drawings, so that only changed ones are drawn again.
 #[derive(Default)]
 pub struct Shelf {
@@ -382,6 +423,7 @@ impl Shelf {
                     alt: d.alt,
                     notes: d.notes,
                     table: d.table,
+                    spots: d.spots,
                 }))
             });
             self.weight += r.as_ref().map_or(0, |s| s.svg.len());

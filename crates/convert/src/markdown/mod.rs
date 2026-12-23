@@ -32,6 +32,7 @@ pub mod print;
 pub mod registry;
 mod safe;
 pub mod source;
+pub mod templates;
 
 use ff_core::{MdBlockKind, MdExtensions, MdTree, OffsetUnit, Result};
 use source::{Offsets, Source};

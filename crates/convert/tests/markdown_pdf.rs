@@ -262,3 +262,54 @@ fn a_large_drawing_is_named_turned_or_divided() {
     let words = v.text(0).unwrap().words();
     assert!(words.iter().any(|w| w.area.h > w.area.w), "{words:?}");
 }
+
+#[test]
+fn every_kind_of_drawing_reaches_the_pages() {
+    let mut src = String::new();
+    let all = ff_convert::markdown::templates::all();
+    for (i, t) in all.iter().enumerate() {
+        src += &format!(
+            "```{} {{caption=\"Drawing {i} here\" data=table}}\n{}```\n\n",
+            t.language, t.source
+        );
+    }
+    let files = vec![
+        ("data.csv".to_owned(), b"name,amount\nOne,3141\nTwo,2718\n".to_vec()),
+        (
+            "places.csv".to_owned(),
+            b"name,longitude,latitude\nHere,5,45\n".to_vec(),
+        ),
+        (
+            "outline.geojson".to_owned(),
+            br#"{"type":"Polygon","coordinates":[[[0,40],[10,40],[10,50],[0,40]]]}"#.to_vec(),
+        ),
+    ];
+    let (b, t, w) = make_with("drawings", src.as_bytes(), &MarkdownOptions::default(), files);
+    assert!(w.is_empty(), "{w:?}");
+    for i in 0..all.len() {
+        assert!(t.contains(&format!("Drawing {i} here")), "{}", all[i].name);
+    }
+    // One word out of each group, and a number that stands only in a table.
+    for x in [
+        "Take the bus",
+        "Prepare food",
+        "Order desks",
+        "Books lent",
+        "Rain on an island",
+        "3141",
+        "Database",
+    ] {
+        assert!(t.contains(x), "{x}");
+    }
+    // Drawings are lines and words, not pictures.
+    let d = Doc::open(&b, None).unwrap();
+    let picture = |o: &lopdf::Object| {
+        o.as_stream().is_ok_and(|s| {
+            s.dict
+                .get(b"Subtype")
+                .and_then(|t| t.as_name())
+                .is_ok_and(|n| n == b"Image")
+        })
+    };
+    assert!(!d.d.objects.values().any(picture));
+}

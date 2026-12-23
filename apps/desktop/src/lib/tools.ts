@@ -1568,7 +1568,7 @@ export const tools: Tool[] = [
     aliases: 'md markdown readme md to pdf mdown commonmark github notes documentation',
     beside: {
       label: 'Pictures and sources the files refer to',
-      hint: 'Only files you choose here are used. Lists of sources are .bib or .json. Nothing is loaded from the internet.',
+      hint: 'Only files you choose here are used. Lists of sources are .bib or .json, numbers for charts .csv or .json, and shapes for maps .geojson. Nothing is loaded from the internet.',
       kinds: ['image', 'file'],
     },
     kinds: D,

@@ -393,6 +393,9 @@ fn kind(p: &Page) -> Kind {
         {
             out = Kind::Boxes;
         }
+        if t.starts_with(['[', '(']) && arrow(t).is_none() {
+            out = Kind::Boxes;
+        }
         if t.ends_with('{') {
             deep += 1;
         }
@@ -632,6 +635,7 @@ mod tests {
         assert_eq!(k("A <|-- B"), Kind::Class);
         assert_eq!(k("[*] --> A"), Kind::State);
         assert_eq!(k("start\n:x;\nstop"), Kind::Activity);
+        assert_eq!(k("package P {\n[A] as a\ninterface I\n}\na --> I"), Kind::Boxes);
         assert_eq!(k("actor A\ndatabase B\nA -> B : x"), Kind::Messages);
         assert_eq!(k("node N {\n database D\n}"), Kind::Boxes);
     }

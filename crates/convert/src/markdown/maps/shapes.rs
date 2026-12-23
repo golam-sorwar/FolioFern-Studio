@@ -412,10 +412,7 @@ pub fn turning(r: &[P]) -> f64 {
 pub fn inside(rings: &[Vec<P>]) -> Option<(P, f64)> {
     let r = rings.first()?;
     let (lo, hi) = r.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
-    let mut best: Option<(P, f64)> = None;
-    for i in 1..12 {
-        let k = i as f64 / 12.0;
-        let y = lo + (hi - lo) * k;
+    let stretches = |y: f64| -> Vec<[f64; 2]> {
         let mut cuts: Vec<f64> = rings
             .iter()
             .flat_map(|r| r.windows(2))
@@ -423,12 +420,27 @@ pub fn inside(rings: &[Vec<P>]) -> Option<(P, f64)> {
             .map(|w| w[0].0 + (y - w[0].1) / (w[1].1 - w[0].1) * (w[1].0 - w[0].0))
             .collect();
         cuts.sort_by(f64::total_cmp);
-        for c in cuts.as_chunks::<2>().0 {
-            let wide = c[1] - c[0];
+        cuts.as_chunks::<2>().0.to_vec()
+    };
+    let mut best: Option<(P, f64)> = None;
+    for i in 1..12 {
+        let k = i as f64 / 12.0;
+        let y = lo + (hi - lo) * k;
+        // Words have a height, so what lies just above and below counts too.
+        let near = [-0.05, 0.05].map(|d| stretches(y + (hi - lo) * d));
+        for c in stretches(y) {
+            let middle = (c[0] + c[1]) / 2.0;
+            let mut own = c;
+            for n in &near {
+                match n.iter().find(|n| n[0] <= middle && middle <= n[1]) {
+                    Some(n) => own = [own[0].max(n[0]), own[1].min(n[1])],
+                    None => own = [middle; 2],
+                }
+            }
             // Words look best away from the ends.
-            let worth = wide * (1.0 - (k - 0.5).abs());
+            let worth = (own[1] - own[0]) * (1.0 - (k - 0.5).abs());
             if best.is_none_or(|b| worth > b.1 * 1.02) {
-                best = Some((((c[0] + c[1]) / 2.0, y), worth));
+                best = Some((((own[0] + own[1]) / 2.0, y), worth));
             }
         }
     }

@@ -1161,3 +1161,73 @@ fn large_sources_end_in_time() {
         assert!(took < 60.0, "{i} {language}: {took}");
     }
 }
+
+/// Files that the examples name.
+fn chosen() -> Vec<(String, Vec<u8>)> {
+    vec![
+        ("data.csv".to_owned(), b"name,amount\nOne,3\nTwo,5\n".to_vec()),
+        (
+            "places.csv".to_owned(),
+            b"name,longitude,latitude\nHere,5,45\n".to_vec(),
+        ),
+        (
+            "outline.geojson".to_owned(),
+            LAND.replace("[20,95]", "[20,57]").into_bytes(),
+        ),
+    ]
+}
+#[test]
+fn every_template_draws_without_a_warning() {
+    let files = chosen();
+    let mut names = std::collections::HashSet::new();
+    for t in ff_convert::markdown::templates::all() {
+        assert!(names.insert(t.name.clone()), "{}", t.name);
+        let a = Ask {
+            files: &files,
+            ..ask(&t.language, &t.source)
+        };
+        check(&format!("template {}", t.name), &a, &[]);
+        let v: ff_core::MdDrawing = Shelf::default().show(0, &a).into();
+        assert_eq!((v.notes, v.trouble, v.stale), (vec![], None, false), "{}", t.name);
+        assert!(!v.alt.is_empty() && v.svg.starts_with("<svg"), "{}", t.name);
+        if matches!(t.group.as_str(), "Charts" | "Maps") {
+            assert!(v.table.len() > 1, "{}", t.name);
+        }
+    }
+}
+/// Every example in the documentation is drawn; those under “broken” must fail.
+#[test]
+fn every_example_of_the_documentation_is_drawn() {
+    let text = include_str!("../../../docs/diagrams.md");
+    let files = chosen();
+    let (mut fence, mut count): (Option<(&str, String)>, usize) = (None, 0);
+    for l in text.lines() {
+        match &mut fence {
+            None => {
+                fence = l
+                    .strip_prefix("```")
+                    .filter(|l| !l.is_empty())
+                    .map(|l| (l, String::new()))
+            }
+            Some((info, source)) if l == "```" => {
+                let language = info.split_whitespace().next().unwrap_or("");
+                let a = Ask {
+                    info,
+                    files: &files,
+                    ..ask(language, source)
+                };
+                if ff_convert::markdown::registry::family(language).is_some() {
+                    let r = export(&a, Kind::Svg);
+                    assert!(r.is_ok(), "{source}\n{:?}", r.err());
+                    count += 1;
+                }
+                fence = None;
+            }
+            Some((_, source)) => {
+                source.push_str(l);
+                source.push('\n');
+            }
+        }
+    }
+    assert!(count >= 25, "{count}");
+}

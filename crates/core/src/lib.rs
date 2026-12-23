@@ -2,6 +2,7 @@
 pub mod components;
 pub mod convert;
 pub mod detail;
+pub mod drawing;
 pub mod error;
 pub mod languages;
 pub mod markdown;
@@ -18,6 +19,7 @@ pub mod units;
 pub use components::{Component, ComponentFile, ComponentKind, Components, InstalledComponent};
 pub use convert::*;
 pub use detail::*;
+pub use drawing::*;
 pub use error::{FfError, Result};
 pub use languages::{AddedModel, InstalledModel, LanguageModel, Languages, ModelFile, ModelKind, OcrProfile, Tier};
 pub use markdown::*;

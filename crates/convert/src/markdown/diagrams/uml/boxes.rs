@@ -297,7 +297,6 @@ pub fn read(p: &Page, class: bool, b: &mut Board) -> Made<Graph> {
     }
     let mut frames: Vec<(Option<usize>, usize)> = vec![];
     let mut long: Option<(Long, usize)> = None;
-    let mut plain_frames = false;
     for l in &p.lines {
         let t = l.text.as_str();
         match &mut long {
@@ -482,9 +481,15 @@ pub fn read(p: &Page, class: bool, b: &mut Board) -> Made<Graph> {
             if let Some(head) = rest.strip_suffix('{') {
                 let (head, _, fill) = extras(head);
                 let n = named(&head);
-                plain_frames |= !matches!(word, "rectangle" | "frame" | "package" | "namespace" | "card" | "agent");
+                // The frame is a plain one; its kind stands above its name.
+                let plain = ["rectangle", "frame", "package", "namespace", "card", "agent"].contains(&word);
+                let label = if plain {
+                    n.label
+                } else {
+                    format!("<i>«{word}»</i><br/>{}", n.label)
+                };
                 x.g.sets.push(Set {
-                    label: n.label,
+                    label,
                     parent: frame,
                     look: Look {
                         fill,
@@ -576,14 +581,6 @@ pub fn read(p: &Page, class: bool, b: &mut Board) -> Made<Graph> {
     }
     if x.g.nodes.is_empty() && x.g.sets.is_empty() {
         return Err(trouble(0, 0, "there is nothing to draw"));
-    }
-    let first = p.lines[0].no;
-    if plain_frames {
-        b.note(
-            first,
-            0,
-            "what holds other boxes is drawn as a plain frame, whatever its kind",
-        );
     }
     sections(&mut x, p, b);
     Ok(x.g)

@@ -283,8 +283,9 @@ fn draw(b: &mut Board, s: &Settings, own: Option<&Value>) -> Made<String> {
         };
         spots.iter().for_each(|p| grow(&p.at));
         let own = areas.iter().map(|a| &a.shape);
-        // The base alone decides only where there is nothing else.
-        let all: Vec<&Shape> = if areas.is_empty() && spots.is_empty() {
+        // The base decides only where there is no more than one place.
+        let single = spots.windows(2).all(|w| w[0].at == w[1].at);
+        let all: Vec<&Shape> = if areas.is_empty() && single && !base.is_empty() {
             base.iter().collect()
         } else {
             own.collect()
@@ -530,11 +531,23 @@ fn draw(b: &mut Board, s: &Settings, own: Option<&Value>) -> Made<String> {
             90.0 * k,
             Align::Centre,
         )?;
-        let c = [q.0 - t.w / 2.0, q.1 - t.h / 2.0, q.0 + t.w / 2.0, q.1 + t.h / 2.0];
-        if t.w > room * 1.5 || !free(&taken, c) {
+        // The name of a line can stand anywhere along it.
+        let mut tries = vec![q];
+        if let (true, Some(l)) = (line, a.shape.lines.first()) {
+            let l = flat(l);
+            for i in [2, 6, 1, 7, 3, 5] {
+                let at = i as f64 / 8.0 * (l.len().saturating_sub(1)) as f64;
+                let (p, z) = (l[at as usize], l[(at as usize + 1).min(l.len() - 1)]);
+                let k = at.fract();
+                tries.push((p.0 + (z.0 - p.0) * k, p.1 + (z.1 - p.1) * k));
+            }
+        }
+        let area = |q: Point| [q.0 - t.w / 2.0, q.1 - t.h / 2.0, q.0 + t.w / 2.0, q.1 + t.h / 2.0];
+        let found = tries.into_iter().map(area).find(|c| free(&taken, *c));
+        let Some(c) = found.filter(|_| t.w <= room * 1.5) else {
             lost += 1;
             continue;
-        }
+        };
         taken.push(c);
         if line {
             halo(b, [c[0], c[1], t.w, t.h], k);
