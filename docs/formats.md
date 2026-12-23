@@ -33,6 +33,7 @@
 | Older .doc, .xls, .ppt, and OpenDocument presentations | PDF | Only where LibreOffice is on the computer |
 | HTML | PDF | Built in, or LibreOffice if present, after scripts and remote content are removed |
 | Markdown (.md, .markdown, .mdown) | PDF | Built in, with a tool of its own. Pictures, and sources in .bib or .json files, are used when you choose them |
+| Markdown | Word (.docx), web page, web page with its files, Markdown with its files, PNG or JPG pages, drawings as SVG | Built in. [What each one keeps](#what-markdown-keeps) is said before anything is saved |
 | Markdown | Markdown | Read and written in Markdown Studio. What isn't changed stays the same to the byte: encoding (UTF-8, UTF-16), line ends and all |
 | Plain text | PDF | Built in |
 | Pictures, including multi-page TIFF | PDF | Built in, with optional straightening, clean-up and text recognition |
@@ -42,6 +43,25 @@
 | PDF | Text, Markdown, HTML | In reading order |
 | PDF | PDF/A-2b | The main rules are checked built in, and all of them by veraPDF when installed |
 | PDF forms | CSV, JSON, XFDF | And back, one finished form per row |
+
+### What Markdown keeps
+
+| | Editing the source | Preview | PDF, PNG and JPG pages | Word | Web page |
+| --- | --- | --- | --- | --- | --- |
+| Headings, lists, tasks, quotes, boxes | Yes | Yes | Yes | Editable | Yes |
+| Links in the document and to web addresses | Yes | Yes | PDF only, with bookmarks for headings | Yes | Yes |
+| Tables | Yes, with commands | Yes | Fitted, turned or divided, headings repeated | Editable, headings repeated. Many columns are named | Yes |
+| Code | Colours | Colours | Colours, line numbers, signs where a line or block goes on | Colours, without those signs | Colours |
+| Notes | Yes | Yes | At the end | Real footnotes | At the end |
+| Formulas | Source | Yes | Lines and letters | Picture | Vector picture |
+| Drawings | Source | Yes | Vectors | Vectors, with a picture for older programs | Vectors |
+| Pictures with title | Yes | Yes | Yes | Yes | Yes, inside the page or beside it |
+| Cover, contents | – | – | Yes, with page numbers | Yes. Numbers are filled in when the word processor renews the fields | Yes, without page numbers |
+| Header, footer, margins, turned pages | – | – | Yes | Yes | No |
+| Template, font, size, code colours | – | – | Yes | Yes | Yes |
+| Your style file (.css) | – | – | A safe part; the rest is named | No | A safe part; the rest is named |
+
+A web page holds no scripts and loads nothing. In a PDF, words can be searched and copied, but there are no tags for screen readers.
 
 ## Video and sound
 
