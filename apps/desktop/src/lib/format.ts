@@ -276,7 +276,9 @@ const detailed: Record<string, string> = {
   'md-kept-as-source': 'Shown as it was written',
   'md-too-deep': 'Nested too deeply, so shown as it was written',
   'md-drawing-failed': 'A drawing has a mistake, so its source is shown',
-  'md-drawings-as-source': 'Drawings are not drawn yet, so their source is shown',
+  'md-drawings-as-source': 'Drawings in a language this version doesn’t draw, so their source is shown',
+  'md-drawing-part': 'Something in a drawing was left out or isn’t complete',
+  'md-drawing-small': 'A drawing is too large to be read well on this page',
   'md-formulas-as-source': 'Formulas shown as their source',
 };
 export function note(w: Warning): string {

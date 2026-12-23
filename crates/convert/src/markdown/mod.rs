@@ -8,15 +8,20 @@
 //!   `History` takes several parts back as one.
 //! * `desk` is an open document as the page works with it: in parts, with a history.
 //! * `registry` is where owners of diagrams, charts, maps and formulas add what draws a fence.
+//! * `diagrams`, `charts` and `maps` draw their fences on a `board`, which measures words and keeps everything
+//!   inside. `figure` gives one drawing alone, as SVG, PNG or PDF.
 //! * `maths` lays formulas out, `cite` reads lists of sources and `code` colours code.
 //! * `print` lays a document out as a PDF with the engine of web pages and Office files.
 //!
 //! The tree never replaces the source: whatever is not understood stays in the text and is reported.
 mod again;
+mod board;
 mod cite;
 mod code;
 pub mod desk;
+mod diagrams;
 pub mod edit;
+pub mod figure;
 mod front;
 mod inline;
 mod maths;
