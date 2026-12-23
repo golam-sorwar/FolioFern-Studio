@@ -13,7 +13,7 @@ pub fn holder<'a>(doc: &'a Doc, font: &'a Dictionary, wide: bool) -> Option<&'a 
     doc.get(a.first()?).as_dict().ok()
 }
 /// Characters for glyph names such as `eacute` or `uni00E9`.
-fn named(doc: &Doc, names: &[(u32, String)]) -> HashMap<u32, char> {
+pub(crate) fn named(doc: &Doc, names: &[(u32, String)]) -> HashMap<u32, char> {
     let mut out = HashMap::new();
     let mut listed = vec![];
     for (code, n) in names {

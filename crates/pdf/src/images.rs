@@ -122,6 +122,26 @@ pub fn filter(doc: &Doc, s: &Stream) -> String {
     }
 }
 
+/// Whether every step only packs bytes, without knowing about pictures.
+pub fn plain_packing(filter: &str) -> bool {
+    filter.is_empty()
+        || filter.split('+').all(|name| {
+            matches!(
+                name,
+                "FlateDecode"
+                    | "Fl"
+                    | "LZWDecode"
+                    | "LZW"
+                    | "ASCIIHexDecode"
+                    | "AHx"
+                    | "ASCII85Decode"
+                    | "A85"
+                    | "RunLengthDecode"
+                    | "RL"
+            )
+        })
+}
+
 /// A component's decoded range is applied before encoding. Skip unsupported mappings
 /// rather than silently dropping the range or applying it twice on the next open.
 fn ranges(doc: &Doc, s: &Stream, n: usize, indexed: bool, depth: u32) -> Option<[[f64; 2]; 3]> {
@@ -154,7 +174,12 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or_default()
     };
-    let (w, h, bpc) = (g("Width"), g("Height"), g("BitsPerComponent"));
+    let (w, h, mut bpc) = (g("Width"), g("Height"), g("BitsPerComponent"));
+    let f = filter(doc, s);
+    let fax = crate::bitonal::is_fax(&f);
+    if fax && bpc == 0 {
+        bpc = 1;
+    }
     if w == 0
         || h == 0
         || !matches!(bpc, 1 | 2 | 4 | 8)
@@ -174,7 +199,6 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
         (lo * 255. + (hi - lo) * value as f64).round() as u8
     };
     decode::check_budget(w, h, 4, 2)?;
-    let f = filter(doc, s);
     if matches!(f.as_str(), "DCTDecode" | "DCT") {
         if palette.is_some() || bpc != 8 || s.dict.has(b"DecodeParms") {
             return Ok(None);
@@ -208,26 +232,8 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
     }
     if bpc != 8 && n != 1
         || s.dict.has(b"Filter") && s.filters().is_err()
-        || matches!(s.dict.get(b"DecodeParms"), Ok(Object::Reference(_)))
-    {
-        return Ok(None);
-    }
-    if !f.is_empty()
-        && !f.split('+').all(|name| {
-            matches!(
-                name,
-                "FlateDecode"
-                    | "Fl"
-                    | "LZWDecode"
-                    | "LZW"
-                    | "ASCIIHexDecode"
-                    | "AHx"
-                    | "ASCII85Decode"
-                    | "A85"
-                    | "RunLengthDecode"
-                    | "RL"
-            )
-        })
+        || !fax && (matches!(s.dict.get(b"DecodeParms"), Ok(Object::Reference(_))) || !plain_packing(&f))
+        || fax && bpc != 1
     {
         return Ok(None);
     }
@@ -240,7 +246,12 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
     } else {
         len.saturating_add(h as usize).min(crate::doc::STREAM_LIMIT)
     };
-    let Ok(data) = s.get_plain_content_with_limit(bound) else {
+    let data = if fax {
+        crate::bitonal::decode_fax(doc, s, w, h)
+    } else {
+        s.get_plain_content_with_limit(bound).ok()
+    };
+    let Some(data) = data else {
         return Ok(None);
     };
     if data.len() != len {
@@ -271,17 +282,102 @@ pub fn pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
         _ => return Ok(None),
     }))
 }
-/// Use the same offline renderer as the preview for opaque device-CMYK
-/// and JPEG 2000 pictures. Only copy validated direct values into the
-/// isolated page: references from the original file would point elsewhere.
+/// Copies a value and what it refers to into another document, up to a readable depth.
+fn carry(doc: &Doc, o: &Object, into: &mut Doc, depth: usize) -> Option<Object> {
+    if depth == 0 {
+        return None;
+    }
+    Some(match doc.get(o) {
+        Object::Array(a) if a.len() <= 4096 => Object::Array(
+            a.iter()
+                .map(|o| carry(doc, o, into, depth - 1))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        Object::Array(_) | Object::Reference(_) => return None,
+        Object::Dictionary(d) => {
+            let mut new = Dictionary::new();
+            for (k, v) in d.iter() {
+                new.set(k.clone(), carry(doc, v, into, depth - 1)?);
+            }
+            Object::Dictionary(new)
+        }
+        Object::Stream(s) => {
+            let mut new = Dictionary::new();
+            for (k, v) in s.dict.iter().filter(|e| e.0 != b"Length") {
+                new.set(k.clone(), carry(doc, v, into, depth - 1)?);
+            }
+            into.d
+                .add_object(Stream::new(new, s.content.clone()).with_compression(false))
+                .into()
+        }
+        o => o.clone(),
+    })
+}
+/// Numbers for each point in colour spaces that describe colours, not single inks with a name.
+fn process_space(doc: &Doc, o: &Object) -> Option<usize> {
+    match o {
+        Object::Name(n) => match n.as_slice() {
+            b"DeviceCMYK" | b"CMYK" => Some(4),
+            _ => space(doc, o).map(|s| s.0),
+        },
+        Object::Array(a) => match doc.get(a.first()?).as_name().ok()? {
+            b"ICCBased" => {
+                let n = num(doc.key(&doc.get(a.get(1)?).as_stream().ok()?.dict, "N")?)?;
+                [1.0, 3.0, 4.0].contains(&n).then_some(n as usize)
+            }
+            b"Lab" => Some(3),
+            b"CalRGB" => Some(3),
+            b"CalGray" => Some(1),
+            b"Indexed" | b"I" => process_space(doc, doc.get(a.get(1)?)).map(|_| 1),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+/// Whether a picture holds amounts of the four printing inks, or may hold them.
+pub fn is_print_colour(doc: &Doc, s: &Stream) -> bool {
+    let Some(o) = doc.key(&s.dict, "ColorSpace") else {
+        return filter(doc, s) == "JPXDecode";
+    };
+    let base = match o {
+        Object::Array(a) if matches!(a.first().map(|n| doc.get(n)), Some(Object::Name(n)) if n == b"Indexed") => {
+            a.get(1).map_or(o, |b| doc.get(b))
+        }
+        o => o,
+    };
+    process_space(doc, base) == Some(4)
+}
+/// Whether a picture is made of inks with a name, such as a spot colour.
+pub fn is_named_ink(doc: &Doc, s: &Stream) -> bool {
+    let Some(Object::Array(a)) = doc.key(&s.dict, "ColorSpace") else {
+        return false;
+    };
+    let named = |o: Option<&Object>| matches!(o.map(|o| doc.get(o)), Some(Object::Name(n)) if matches!(n.as_slice(), b"Separation" | b"DeviceN"));
+    named(a.first())
+        || a.get(1)
+            .and_then(|b| doc.get(b).as_array().ok())
+            .is_some_and(|b| named(b.first()))
+}
+
+/// Draws one picture with the same offline renderer as the preview, for print colours, profiles, JPEG 2000 and
+/// 16-bit samples. The isolated page gets copies, because references into the original file would point elsewhere.
 pub(crate) fn rendered_pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicImage>> {
     let f = filter(doc, s);
-    let space = doc.key(&s.dict, "ColorSpace").and_then(|c| c.as_name().ok());
     let jpx = f == "JPXDecode";
-    let cmyk = space == Some(b"DeviceCMYK");
-    if !(jpx && (cmyk || matches!(space, Some(b"DeviceRGB" | b"DeviceGray")) || !s.dict.has(b"ColorSpace"))
-        || cmyk && matches!(f.as_str(), "" | "DCTDecode" | "FlateDecode" | "LZWDecode"))
-        || ["Mask", "ImageMask", "SMask", "SMaskInData", "DecodeParms", "F"]
+    let n = doc.key(&s.dict, "ColorSpace").and_then(|c| process_space(doc, c));
+    let packed = matches!(
+        f.as_str(),
+        "" | "DCTDecode" | "DCT" | "FlateDecode" | "Fl" | "LZWDecode" | "RunLengthDecode"
+    );
+    let known = if jpx {
+        n.is_some() || !s.dict.has(b"ColorSpace")
+    } else {
+        packed && n.is_some()
+    };
+    let cut_out = doc.key(&s.dict, "Mask").is_some_and(|m| m.as_array().is_ok());
+    if !known
+        || cut_out
+        || ["ImageMask", "SMaskInData", "F"]
             .iter()
             .any(|k| s.dict.has(k.as_bytes()))
     {
@@ -293,33 +389,38 @@ pub(crate) fn rendered_pixels(doc: &Doc, s: &Stream) -> Result<Option<DynamicIma
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or_default()
     };
-    let (w, h) = (dimension("Width"), dimension("Height"));
-    if w == 0 || h == 0 || (!jpx && dimension("BitsPerComponent") != 8) {
+    let (w, h, bits) = (dimension("Width"), dimension("Height"), dimension("BitsPerComponent"));
+    if w == 0 || h == 0 || (!jpx && !matches!(bits, 8 | 16)) {
         return Ok(None);
     }
     decode::check_budget(w, h, 4, 3)?;
+    let mut picture = Doc::blank();
     let mut d = base(w, h, "DeviceRGB");
-    if let Some(space) = space {
-        d.set("ColorSpace", Object::Name(space.to_vec()));
-    } else {
-        d.remove(b"ColorSpace");
+    d.remove(b"ColorSpace");
+    d.remove(b"BitsPerComponent");
+    if !jpx {
+        d.set("BitsPerComponent", bits as i64);
+    }
+    for k in ["ColorSpace", "DecodeParms"] {
+        if let Some(o) = doc.key(&s.dict, k) {
+            let Some(o) = carry(doc, o, &mut picture, 8) else {
+                return Ok(None);
+            };
+            d.set(k, o);
+        }
     }
     if !f.is_empty() {
         d.set("Filter", name(&f));
-    }
-    if jpx {
-        d.remove(b"BitsPerComponent");
     }
     if s.dict.has(b"Decode") {
         let Some(a) = doc.key(&s.dict, "Decode").and_then(|a| a.as_array().ok()) else {
             return Ok(None);
         };
-        if jpx || a.len() != 8 || !a.iter().all(|v| matches!(num(v), Some(0. | 1.))) {
+        if jpx || Some(a.len()) != n.map(|n| n * 2) || !a.iter().all(|v| matches!(num(doc.get(v)), Some(0. | 1.))) {
             return Ok(None);
         }
-        d.set("Decode", Object::Array(a.clone()));
+        d.set("Decode", Object::Array(a.iter().map(|v| doc.get(v).clone()).collect()));
     }
-    let mut picture = Doc::blank();
     let page = crate::pages::blank_page(&mut picture, 72., 72., None)?;
     let id = picture
         .d
