@@ -13,6 +13,7 @@ export interface Check {
   bad: boolean;
   /** An address that can be linked anew. */
   relink?: string;
+  picture?: boolean;
   /** A table that can be repaired. */
   table?: boolean;
 }
@@ -68,6 +69,7 @@ export async function files(d: Desk): Promise<{ list: Check[]; unknown: number }
         range: a.range,
         bad: true,
         relink: a.address,
+        picture: a.kind === 'picture',
       })),
     unknown: addresses.filter((a) => of.get(a) === 'ask').length,
   };

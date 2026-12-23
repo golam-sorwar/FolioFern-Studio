@@ -59,8 +59,7 @@ const props = defineProps<{ id: string; desk: Desk }>();
 const d = props.desk,
   l = d.lines;
 const editor = useTemplateRef('editor'),
-  preview = useTemplateRef('preview'),
-  root = useTemplateRef<HTMLElement>('root');
+  preview = useTemplateRef('preview');
 const visible = useVisible();
 
 // ---- how it looks ----
@@ -199,7 +198,7 @@ function follow(to: string) {
       preview.value?.anchor(decode(to.slice(1))) ?? d.headings.value.find((h) => h.anchor === decode(to.slice(1)))?.start;
     if (at === undefined || at === null)
       notify('That place isn’t in this document', `Nothing here has the name ${to.slice(1)}.`, 'error');
-    else go(at);
+    else go(d.ahead(at));
     return;
   }
   void beside(to);
@@ -336,11 +335,16 @@ const make = (f: (a: number, b: number) => ReturnType<typeof lists.tick>) => () 
 const quietly = async () => {
   quiet.value = !quiet.value;
   try {
-    if (quiet.value) await root.value?.requestFullscreen();
+    // All of the page, so that messages are seen as well.
+    if (quiet.value) await document.documentElement.requestFullscreen();
     else if (document.fullscreenElement) await document.exitFullscreen();
   } catch {
     // Where the system doesn't allow it, only the bars go.
   }
+  // The button that was pressed is gone, and with it the focus that Escape needs.
+  await nextTick();
+  if (shows.value.source) editor.value?.focus();
+  else preview.value?.scroller?.focus();
 };
 const left = () => {
   if (!document.fullscreenElement) quiet.value = false;
@@ -770,7 +774,7 @@ const acts = computed<Act[]>(() => {
       label: 'Insert or renew the list of contents',
       icon: 'book',
       words: 'toc table of contents',
-      run: make((a) => sections.refresh(l, d.headings.value, a)),
+      run: () => void d.flush().then(make((a) => sections.refresh(l, d.headings.value, a))),
     },
   ];
   return [
@@ -884,8 +888,13 @@ useShortcuts({
   'md-back': () => travel(-1),
   'md-forward': () => travel(1),
 });
-function moveSection(i: number, by: 1 | -1) {
-  const c = sections.move(l, d.headings.value, i, by);
+async function moveSection(i: number, by: 1 | -1) {
+  const start = d.headings.value[i]?.start ?? 0;
+  // What was just typed can have moved the headings.
+  const now = d.ahead(start);
+  await d.flush();
+  const at = d.headings.value.findIndex((h) => h.start === now);
+  const c = at < 0 ? null : sections.move(l, d.headings.value, at, by);
   if (c) editor.value?.make(c);
 }
 function esc(e: KeyboardEvent) {
@@ -922,9 +931,9 @@ const encoding = computed(
     'UTF-8',
 );
 const ends = computed(() => ({ '\r\n': 'CR LF', '\r': 'CR' })[d.state.value.lineEnd] ?? 'LF');
-async function relink(address: string) {
+async function relink(address: string, picture = true) {
   try {
-    const to = await d.choose(true);
+    const to = await d.choose(picture);
     if (to) await d.command({ do: 'addresses', list: [[address, to]] });
   } catch (e) {
     report(e);
@@ -954,13 +963,13 @@ const tools: CommandName[] = [
 ];
 const icon = (id: string) => acts.value.find((a) => a.id === id);
 const reading = computed(() => (look.value.width ? `${look.value.width}ch` : 'none'));
-const jump = (h: MdHeading) => go(h.start);
+const jump = (h: MdHeading) => go(d.ahead(h.start));
 function jumpTo(s: Span) {
   go(d.ahead(s.start));
 }
 </script>
 <template>
-  <div ref="root" class="work" :class="{ side: side && !quiet, quiet }" :style="{ '--reading': reading }" @keydown.esc="esc">
+  <div class="work" :class="{ side: side && !quiet, quiet }" :style="{ '--reading': reading }" @keydown.esc="esc">
     <div v-if="!quiet" class="strip" role="toolbar" aria-label="Markdown tools">
       <button
         type="button"
@@ -1096,7 +1105,7 @@ function jumpTo(s: Span) {
           />
           <SliderField
             label="Space between lines"
-            :model-value="look.leading"
+            :model-value="Math.round(look.leading * 10) / 10"
             :min="1.2"
             :max="2.4"
             :step="0.1"
@@ -1108,7 +1117,7 @@ function jumpTo(s: Span) {
             :min="50"
             :max="160"
             :step="5"
-            unit="letters"
+            unit=" letters"
             @update:model-value="set({ width: $event >= 160 ? 0 : $event })"
           />
           <ToggleSwitch
@@ -1428,6 +1437,9 @@ function jumpTo(s: Span) {
   grid-template-columns: 216px minmax(0, 1fr);
 }
 .work.quiet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 .strip {

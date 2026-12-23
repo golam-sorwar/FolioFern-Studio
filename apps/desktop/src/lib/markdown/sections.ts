@@ -38,13 +38,16 @@ export function move(l: Lines, list: MdHeading[], i: number, by: 1 | -1): MdChan
   const [a, b] = by < 0 ? [other, i] : [i, other],
     line = (k: number) => (list[k] ? l.start(l.line(list[k].start)) : l.length);
   const [from, middle, to] = [line(a), line(b), line(over(list, b))];
-  const first = l.slice(from, middle),
-    second = l.slice(middle, to);
-  // At the end of the document the last line may have no end, which the other section needs then.
-  const br = l.ends[0] || '\n',
-    tail = /[\r\n]$/.test(second) ? '' : /(\r\n|\r|\n)([ \t]*(\r\n|\r|\n))*$/.exec(first)?.[0] || br + br;
-  const text = tail ? second + tail + first.slice(0, first.endsWith(tail) ? -tail.length : undefined) : second + first;
-  return put(from, to, text, by < 0 ? from : from + second.length + tail.length);
+  // The empty lines between and after the two stay where they are, so that no heading runs into a paragraph.
+  const parted = (x: string) => {
+    const gap = x.slice(x.trimEnd().length).replace(/^[ \t]+/, '');
+    return [x.slice(0, x.length - gap.length), gap] as const;
+  };
+  const [first, between] = parted(l.slice(from, middle)),
+    [second, after] = parted(l.slice(middle, to)),
+    br = l.ends[0] || '\n';
+  const gap = /(\r\n|\r|\n)[ \t]*(\r\n|\r|\n)/.test(between) || first.startsWith('#') ? between || br : br + br;
+  return put(from, to, second + gap + first + after, by < 0 ? from : from + second.length + gap.length);
 }
 
 const START = '<!-- contents -->',

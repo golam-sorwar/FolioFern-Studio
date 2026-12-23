@@ -394,6 +394,26 @@ describe('sections', () => {
     }
     expect(sections.move(l, list, 2, 1)).toBeNull();
   });
+  it('keep the empty lines between them where they were, at the end of a file too', () => {
+    const swap = (own: string, starts: [string, number][]) => {
+      const x = new Lines(own);
+      const h = starts.map(([words, level], id) => ({ id, level, words, anchor: words, start: own.indexOf(words) }));
+      x.apply(sections.move(x, h, 0, 1)!.edits);
+      return x.all();
+    };
+    const two: [string, number][] = [
+      ['# A', 1],
+      ['# B', 1],
+    ];
+    expect(swap('# A\n\na\n\n\n# B\n\nb\n', two)).toBe('# B\n\nb\n\n\n# A\n\na\n');
+    expect(swap('# A\r\na\r\n# B\r\nb', two)).toBe('# B\r\nb\r\n# A\r\na');
+    // An underlined heading would take the paragraph above it into itself.
+    const under: [string, number][] = [
+      ['A\n=', 1],
+      ['# B', 1],
+    ];
+    expect(swap('A\n=\na\n# B\nb\n', under)).toBe('# B\nb\n\nA\n=\na\n');
+  });
   it('are listed with links, and the list is renewed where it stands', () => {
     const own = new Lines(text);
     own.apply(sections.refresh(own, list, 5).edits);

@@ -6,7 +6,7 @@ import { files, levels, say, type Check } from '@/lib/markdown/checks';
 import type { Desk } from '@/lib/markdown/desk';
 import type { Span } from '@/lib/markdown/text';
 const props = defineProps<{ desk: Desk }>();
-const emit = defineEmits<{ go: [Span]; relink: [string]; repair: [Span]; allow: [] }>();
+const emit = defineEmits<{ go: [Span]; relink: [string, boolean]; repair: [Span]; allow: [] }>();
 const d = props.desk,
   found = shallowRef<Check[]>([]),
   unknown = ref(0);
@@ -55,7 +55,7 @@ const line = (c: Check) => {
             ><span v-if="c.detail" class="muted">{{ c.detail }}</span></span
           >
         </button>
-        <button v-if="c.relink" type="button" class="link" @click="emit('relink', c.relink)">Relink…</button
+        <button v-if="c.relink" type="button" class="link" @click="emit('relink', c.relink, !!c.picture)">Relink…</button
         ><button v-if="c.table" type="button" class="link" @click="emit('repair', c.range)">Repair…</button>
       </li>
     </ul>

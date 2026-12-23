@@ -1814,7 +1814,7 @@ const flows = {
   },
 
   /** A file that another program changes, renames and deletes, and one that is saved to another folder. */
-  async outside({ page, answer, home, view, shot, told }) {
+  async outside({ page, answer, home, view, shot, told, drop }) {
     const file = join(home, 'notes.md');
     writeFileSync(file, '# Notes\n\none\n\ntwo\n\nthree\n');
     await page.getByRole('button', { name: 'Markdown Studio' }).click();
@@ -1856,6 +1856,11 @@ const flows = {
     await box.getByRole('button', { name: 'Change them' }).click();
     await until(() => existsSync(join(home, 'deep/copy.md')), 'saved there');
     assert.match(readFileSync(join(home, 'deep/copy.md'), 'utf8'), /!\[P\]\(\.\.\/p\.png\)$/);
+    // A document handed over by the system opens here, one tab for each.
+    writeFileSync(join(home, 'handed.markdown'), '# Handed over\n');
+    await drop(join(home, 'handed.markdown'));
+    await view().getByRole('document').getByRole('heading', { name: 'Handed over' }).waitFor();
+    assert.equal(await page.locator('.tabs, [role=tablist]').getByRole('tab', { name: /handed|copy/ }).count(), 2);
   },
 
   /** Tables and lists are changed in the source: by keys, by commands, by pasting and by a repair that is looked at first. */
@@ -2055,6 +2060,112 @@ const flows = {
       async () => (await text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length)) === 9,
       'at the second one',
     );
+  },
+
+  /** A new document from a template, a folder of documents with links between them, pictures, sections and the look. */
+  async papers({ page, answer, home, view, shot, fx, told }) {
+    const studio = () => page.getByRole('button', { name: 'Markdown Studio' }).click();
+    const text = view().getByRole('textbox', { name: 'Markdown source' }),
+      live = view().getByRole('document'),
+      value = () => text.inputValue(),
+      line = () => text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length);
+    await studio();
+    await view()
+      .getByRole('button', { name: /^Meeting notes/ })
+      .click();
+    await live.locator('h1').waitFor();
+    const file = join(home, 'notes', 'meeting.md');
+    mkdirSync(join(home, 'notes', 'pictures'), { recursive: true });
+    await answer(file);
+    await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
+    assert.equal(readFileSync(file, 'utf8'), await value());
+    await page.getByRole('button', { name: 'Close meeting.md' }).click();
+
+    writeFileSync(join(home, 'notes', 'pictures', 'hills.jpg'), readFileSync(join(fx, 'hills.jpg')));
+    writeFileSync(join(home, 'notes', 'second.md'), '# Second\n\nWords.\n');
+    writeFileSync(
+      join(home, 'notes', 'first.md'),
+      '# First\n\n[to the second](second.md)\n\n![Hills](lost.jpg)\n\n## A\n\na\n\n### Inner\n\ni\n\n## B\n\nb\n',
+    );
+    await studio();
+    await view()
+      .getByRole('button', { name: /^meeting\.md/ })
+      .waitFor();
+    await answer(join(home, 'notes'));
+    await view().getByRole('button', { name: 'Choose a folder…' }).click();
+    await view().getByRole('button', { name: 'first.md' }).click();
+    await live.getByRole('heading', { name: 'First' }).waitFor();
+    // The folder was chosen for its documents. Pictures in it are asked for on their own.
+    const allow = live.getByRole('button', { name: 'Allow…' });
+    if (await allow.isVisible()) {
+      await answer(join(home, 'notes'));
+      await allow.click();
+    }
+    await live.getByText(/wasn’t found/).waitFor();
+    await shot('md-missing');
+    await answer(join(home, 'notes', 'pictures', 'hills.jpg'));
+    await live.getByRole('button', { name: 'Relink…' }).click();
+    await until(async () => (await value()).includes('![Hills](pictures/hills.jpg)'), 'linked anew');
+    await live.getByRole('img', { name: 'Hills' }).waitFor();
+
+    // Sections move with what is in them, by keyboard too.
+    const outline = view().getByRole('list', { name: 'Outline' });
+    await outline.getByRole('button', { name: 'A', exact: true }).focus();
+    await page.keyboard.press('Alt+ArrowDown');
+    await until(async () => /## B\n\nb\n\n## A\n\na\n\n### Inner\n\ni/.test(await value()), 'the section moved');
+    await text.focus();
+    await page.keyboard.press('Control+z');
+    await until(async () => /## A[^]*## B/.test(await value()), 'and moved back');
+
+    await until(async () => (await outline.locator('.name').allTextContents()).at(-1).trim() === 'B', 'the outline follows');
+
+    // Going to a place, back and forward.
+    await outline.getByRole('button', { name: 'B', exact: true }).click();
+    assert.equal(await line(), 15);
+    await outline.getByRole('button', { name: 'A', exact: true }).click();
+    await page.keyboard.press('Alt+ArrowLeft');
+    await until(async () => (await line()) === 15, 'back');
+    await page.keyboard.press('Alt+ArrowRight');
+    await until(async () => (await line()) === 7, 'and forward');
+
+    // Folding hides lines and never changes the text.
+    const before = await value(),
+      lines = view().locator('.source .line');
+    const many = await lines.count();
+    await page.keyboard.press('Control+Shift+m');
+    await until(async () => (await lines.count()) < many, 'the section is folded');
+    await shot('md-folded');
+    await page.keyboard.press('Control+Shift+m');
+    await until(async () => (await lines.count()) === many, 'and opened');
+    assert.equal(await value(), before);
+
+    // A formatting command and the palette, which knows the actions of this tab.
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('list of contents');
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Enter');
+    await until(async () => (await value()).includes('<!-- contents -->'), 'contents were put in');
+    await page.keyboard.press('Control+z');
+
+    // The look is remembered.
+    await view().getByRole('button', { name: 'How it looks' }).click();
+    await view()
+      .locator('.look')
+      .getByText('Dim other paragraphs', { exact: true })
+      .click();
+    await shot('md-look');
+    await until(async () => (await view().locator('.source.focusing').count()) === 1, 'other paragraphs are dimmed');
+    await view().getByRole('button', { name: 'Only the text' }).click();
+    await until(async () => !(await view().getByRole('button', { name: 'Save', exact: true }).isVisible()), 'only the text');
+    await shot('md-quiet');
+    await page.keyboard.press('Escape');
+    await view().getByRole('button', { name: 'Save', exact: true }).waitFor();
+
+    // A link leads to the document beside this one.
+    await live.getByRole('link', { name: 'to the second' }).click();
+    await live.getByRole('heading', { name: 'Second' }).waitFor();
+    await page.getByRole('tab', { name: 'second.md' }).waitFor();
+    assert.equal(await view().locator('.source.focusing').count(), 1, 'the look holds for every document');
   },
 
   /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */
