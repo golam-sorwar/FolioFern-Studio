@@ -170,6 +170,42 @@ pub struct Atom {
     note: Option<usize>,
     rtl: bool,
 }
+impl Atom {
+    /// Whether this is the next piece of the same word.
+    fn follows(&self, b: &Self) -> bool {
+        let same = |g: &Glyphs, h: &Glyphs| {
+            g.face == h.face && g.size == h.size && g.shaped.marks.len() + h.shaped.marks.len() < 4 * PIECE
+        };
+        matches!(self.kind, Kind::Word)
+            && Rc::ptr_eq(&self.look, &b.look)
+            && self.rtl == b.rtl
+            && self.note == b.note
+            && matches!((&self.text, &b.text), (Some(g), Some(h)) if same(g, h))
+    }
+}
+/// Letters in one piece of a very long word.
+const PIECE: usize = 256;
+fn pieces(s: Rc<Shaped>) -> Vec<Rc<Shaped>> {
+    if s.marks.len() <= 2 * PIECE {
+        return vec![s];
+    }
+    let mut cuts = vec![0];
+    for (i, t) in s.texts.iter().enumerate() {
+        if !t.is_empty() && i >= cuts[cuts.len() - 1] + PIECE {
+            cuts.push(i);
+        }
+    }
+    cuts.push(s.marks.len());
+    let part = |c: &[usize]| {
+        let marks = s.marks[c[0]..c[1]].to_vec();
+        Rc::new(Shaped {
+            width: marks.iter().map(|m| m.step as f64).sum::<f64>() / 1000.0,
+            texts: s.texts[c[0]..c[1]].to_vec(),
+            marks,
+        })
+    };
+    cuts.windows(2).map(part).collect()
+}
 #[derive(Debug, Clone)]
 struct Glyphs {
     shaped: Rc<Shaped>,
@@ -332,20 +368,23 @@ impl Ink {
                         look.kern,
                         rtl || look.rtl && !space && !t.chars().any(char::is_alphanumeric),
                     )?;
-                    let n = shaped.texts.iter().filter(|t| !t.is_empty()).count() as f64;
                     let size = size * p.scale;
-                    out.push(Atom {
-                        w: (shaped.width * size * look.stretch + n * look.spacing).max(0.0),
-                        text: Some(Glyphs {
-                            shaped,
-                            face: p.face,
-                            size,
-                            thick: p.thick,
-                            slant: p.slant,
-                        }),
-                        rtl,
-                        ..atom.clone()
-                    });
+                    // Very long words come in pieces, so that dividing them does not touch all the rest each time.
+                    for shaped in pieces(shaped) {
+                        let n = shaped.texts.iter().filter(|t| !t.is_empty()).count() as f64;
+                        out.push(Atom {
+                            w: (shaped.width * size * look.stretch + n * look.spacing).max(0.0),
+                            text: Some(Glyphs {
+                                shaped,
+                                face: p.face,
+                                size,
+                                thick: p.thick,
+                                slant: p.slant,
+                            }),
+                            rtl,
+                            ..atom.clone()
+                        });
+                    }
                 }
                 if let Some(l) = out[from..].last_mut() {
                     l.brk = brk;
@@ -462,9 +501,21 @@ impl Ink {
         };
         let all = g.shaped.marks.len();
         let mut a = half(&atoms[i], 0..cut);
-        let b = half(&atoms[i], cut..all);
+        let mut b = half(&atoms[i], cut..all);
         a.brk = true;
-        atoms[i] = a;
+        let goes_on = !std::mem::replace(&mut atoms[i], a).brk;
+        // What is left joins the next piece of the same word. Making room for it would move everything behind.
+        let next = atoms.get_mut(i + 1).filter(|n| goes_on && n.follows(&b));
+        if let (Some(n), Some(g)) = (next, &mut b.text) {
+            if let Some(t) = &mut n.text {
+                let marks = [&g.shaped.marks[..], &t.shaped.marks].concat();
+                let texts = [&g.shaped.texts[..], &t.shaped.texts].concat();
+                let width = g.shaped.width + t.shaped.width;
+                t.shaped = Rc::new(Shaped { marks, texts, width });
+                n.w += b.w;
+                return true;
+            }
+        }
         atoms.insert(i + 1, b);
         true
     }

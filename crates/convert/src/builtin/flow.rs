@@ -188,13 +188,15 @@ struct Chunk {
     y: f64,
     h: f64,
     ops: Vec<Op>,
+    /// No page ends below it, because it belongs to what follows.
+    tied: bool,
 }
 impl Chunk {
     fn lifted(self, by: f64) -> Self {
         Self {
             y: self.y + by,
-            h: self.h,
             ops: vec![Op::moved(0.0, by, self.ops)],
+            ..self
         }
     }
 }
@@ -334,6 +336,8 @@ struct Open {
     row: usize,
     cell: usize,
     top: f64,
+    /// How much of it, measured in the cell, is on the pages before.
+    past: f64,
     chunks: Vec<Chunk>,
     front: Vec<Op>,
     h: f64,
@@ -354,6 +358,8 @@ pub struct Press<'a> {
     laid: HashMap<(usize, i64), (Vec<Chunk>, f64)>,
     /// The page a header or footer is on.
     paper: Option<Paper>,
+    /// Rows of inner tables taller than this are made of pieces, between which a page can end.
+    tall: f64,
 }
 
 /// Sizes of a page a floating object may be measured from.
@@ -385,6 +391,7 @@ impl<'a> Press<'a> {
             depth: 0,
             laid: HashMap::new(),
             paper: None,
+            tall: 150.0,
         }
     }
     /// Of two distances between paragraphs only the larger counts.
@@ -756,7 +763,12 @@ impl<'a> Press<'a> {
                     }
                 }
                 ops.push(Op::moved(area.x, ly, line.ops));
-                area.chunks.push(Chunk { y: ly, h: line.h, ops });
+                area.chunks.push(Chunk {
+                    y: ly,
+                    h: line.h,
+                    ops,
+                    tied: p.keep_next && self.collapse,
+                });
                 from = line.next;
                 y = ly + line.h;
                 match line.end {
@@ -1154,7 +1166,15 @@ impl<'a> Press<'a> {
                     let mut chunks = a.chunks;
                     if !a.behind.is_empty() {
                         let ops = std::mem::take(&mut a.behind);
-                        chunks.insert(0, Chunk { y: 0.0, h: 0.0, ops });
+                        chunks.insert(
+                            0,
+                            Chunk {
+                                y: 0.0,
+                                h: 0.0,
+                                ops,
+                                tied: false,
+                            },
+                        );
                     }
                     Laid {
                         chunks,
@@ -1181,6 +1201,7 @@ impl<'a> Press<'a> {
                             y: 0.0,
                             h: long,
                             ops: vec![Op::Group { m, clip: None, ops }],
+                            tied: false,
                         }],
                         front: vec![],
                         h: long,
@@ -1260,6 +1281,7 @@ impl<'a> Press<'a> {
                     row: i,
                     cell: k,
                     top: 0.0,
+                    past: 0.0,
                     chunks: l.chunks.clone(),
                     front: l.front.clone(),
                     h: l.h,
@@ -1285,10 +1307,12 @@ impl<'a> Press<'a> {
                     let least = 1 + waits as usize;
                     let splits = list.iter().all(|o| {
                         let c = &t.rows[o.row].cells[o.cell];
-                        lines(&o.chunks, least) + c.pad[0] <= room
+                        lines(&o.chunks, least) - o.past + c.pad[0] + c.pad[2] <= room
                     }) && list.iter().any(|o| !o.chunks.is_empty());
                     let may = !row.whole && !row.exact && i >= heads && splits;
-                    if (may && room > 12.0 && (h > full || room > 24.0)) || h > full && area.fresh && splits {
+                    // No page has more room than this one.
+                    let top = area.fresh || area.y <= b.top + tall + 1.0;
+                    if (may && room > 12.0 && (h > full || room > 24.0)) || h > full && top && splits {
                         start(&mut fresh, &mut open, area.y);
                         let mut rest = 0.0f64;
                         for o in &mut open {
@@ -1328,6 +1352,7 @@ impl<'a> Press<'a> {
                                 row: j,
                                 cell: k,
                                 top: area.y,
+                                past: 0.0,
                                 chunks: l.chunks.clone(),
                                 front: l.front.clone(),
                                 h: l.h,
@@ -1347,7 +1372,11 @@ impl<'a> Press<'a> {
                     }
                     continue;
                 }
+                let alone = open.is_empty() && row.cells.iter().all(|c| c.rows == 1);
                 start(&mut fresh, &mut open, area.y);
+                if body.is_none() && alone && h > self.tall && !row.exact {
+                    self.sliced(&sheet, &mut open, area, h);
+                }
                 area.y += h;
                 area.fresh = false;
                 break;
@@ -1366,11 +1395,57 @@ impl<'a> Press<'a> {
             let mut ops = vec![];
             boxed(&mut ops, [sheet.x, area.y - h, sheet.x + total, area.y], &t.frame);
             if h <= area.y {
-                area.chunks.push(Chunk { y: area.y, h: 0.0, ops });
+                area.chunks.push(Chunk {
+                    y: area.y,
+                    h: 0.0,
+                    ops,
+                    tied: false,
+                });
             }
         }
         area.after = t.after;
         Ok(())
+    }
+    /// Writes a tall row of a table inside another in several pieces, so that a page can end between them.
+    fn sliced(&self, sheet: &Sheet, open: &mut Vec<Open>, area: &mut Area, h: f64) {
+        let (t, from) = (sheet.t, area.y);
+        if open.iter().any(|o| !o.front.is_empty()) {
+            // What floats is measured from the top of the whole cell.
+            return;
+        }
+        let mut taken: Vec<(f64, f64, bool)> = vec![];
+        let mut tops = vec![];
+        for o in open.iter_mut() {
+            let c = &t.rows[o.row].cells[o.cell];
+            let above = t.spacing / 2.0 + c.pad[0] + c.edges[0].map_or(0.0, |e| e.width);
+            // Its place in the row is that of the whole cell.
+            let down = ((h - above - t.spacing / 2.0 - c.pad[2] - o.h) * c.valign).max(0.0);
+            tops.push(from + above + down);
+            taken.extend(o.chunks.iter().map(|k| {
+                let y = from + above + down + k.y;
+                (y, y + k.h, k.tied)
+            }));
+        }
+        taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut last, mut low, mut tied) = (from, f64::MIN, false);
+        for (top, end, with) in taken {
+            // Nothing stands across this height.
+            if low <= top + 0.01 && !tied && low > last + self.tall / 4.0 {
+                for (o, top) in open.iter_mut().zip(&tops) {
+                    sheet.piece(o, area, [last, low], [last == from, false], *top);
+                }
+                last = low;
+            }
+            if end > low {
+                (low, tied) = (end, with);
+            }
+        }
+        if last > from {
+            for (o, top) in open.iter_mut().zip(&tops) {
+                sheet.piece(o, area, [last, from + h], [false, true], *top);
+            }
+            open.clear();
+        }
     }
     /// Fills the pages of a whole document.
     pub fn story(ink: &'a mut Ink, story: &'a Story) -> Result<Vec<Page>> {
@@ -1383,6 +1458,8 @@ impl<'a> Press<'a> {
         me.mirrored = story.mirrored;
         me.collapse = story.collapse;
         me.env.pages = "1".into();
+        let least = |t: f64, s: &Section| t.min((s.h - s.margin[0].abs() - s.margin[2].abs()) / 4.0);
+        me.tall = story.sections.iter().fold(me.tall, least).max(10.0);
         let mut drafts = me.run(story)?;
         // Numbers of pages can move lines, which can move pages. It settles after a round or two.
         for _ in 0..if again { SETTLE } else { 0 } {
@@ -1593,10 +1670,18 @@ impl<'a> Press<'a> {
         Ok(out)
     }
 }
-/// Where the first lines with something on them end.
+/// Where the first lines with something on them end, with all that has to stay with them.
 fn lines(chunks: &[Chunk], count: usize) -> f64 {
-    let full = chunks.iter().filter(|k| k.h > 0.0).take(count);
-    full.last().map_or(0.0, |k| k.y + k.h)
+    let mut left = count;
+    let mut low = 0.0;
+    for k in chunks.iter().filter(|k| k.h > 0.0) {
+        low = k.y + k.h;
+        left = left.saturating_sub(1);
+        if left == 0 && !k.tied {
+            break;
+        }
+    }
+    low
 }
 /// An arrow around the corner before a line that belongs to the one above.
 fn hook(x: f64, y: f64, size: f64, colour: Rgb) -> Op {
@@ -1862,56 +1947,126 @@ struct Sheet<'t> {
     total: f64,
 }
 impl Sheet<'_> {
+    /// Left and right side of a cell.
+    fn sides(&self, c: &Cell) -> [f64; 2] {
+        let gap = self.t.spacing / 2.0;
+        let end = (c.col + c.span).min(self.edge.len() - 1);
+        let (a, b) = (self.at(c.col.min(end)), self.at(end));
+        [a.min(b) + gap, a.max(b) - gap]
+    }
+    fn at(&self, k: usize) -> f64 {
+        let e = self.edge[k];
+        self.x + if self.t.rtl { self.total - e } else { e }
+    }
+    /// The background of a cell between two heights.
+    fn ground(&self, c: &Cell, [top, low]: [f64; 2]) -> Option<Op> {
+        let [l, r] = self.sides(c);
+        let area = [l, top, r - l, low - top];
+        let fill = match c.back.clone().filter(|_| low > top)? {
+            Fill::Shade {
+                stops, angle, alpha, ..
+            } => Fill::Shade {
+                stops,
+                angle,
+                alpha,
+                area,
+            },
+            f => f,
+        };
+        Some(Op::Path {
+            path: oblong(l, top, r - l, low - top),
+            fill: Some(fill),
+            stroke: None,
+        })
+    }
+    /// The lines around a cell between two heights: at its sides, and above and below where they are wanted.
+    fn lines(&self, o: &Open, [top, low]: [f64; 2], [above, below]: [bool; 2], last: bool) -> Vec<Op> {
+        let t = self.t;
+        let c = &t.rows[o.row].cells[o.cell];
+        let mut ops = vec![];
+        if t.spacing > 0.0 {
+            let [l, r] = self.sides(c);
+            let [a, b, d, e] = c.edges;
+            let edges = [a.filter(|_| above), b, d.filter(|_| below), e];
+            boxed(&mut ops, [l, top, r, low], &edges);
+            return ops;
+        }
+        let end = (c.col + c.span).min(self.edge.len() - 1);
+        let col = c.col.min(end);
+        // A cell that is cut by the page is closed there.
+        let (up, down) = (o.row, (o.row + c.rows).min(t.rows.len()));
+        let across = &self.grid.across;
+        for k in col..end {
+            let (a, b) = (self.at(k).min(self.at(k + 1)), self.at(k).max(self.at(k + 1)));
+            if let Some(e) = across.get(&(up, k)).filter(|_| above) {
+                side(&mut ops, e, a, top, b, top);
+            }
+            let e = across
+                .get(&(down, k))
+                .or_else(|| across.get(&(up, k)).filter(|_| !last));
+            if let Some(e) = e.filter(|_| below) {
+                side(&mut ops, e, a, low, b, low);
+            }
+        }
+        for k in [col, end] {
+            if let Some(e) = self.grid.down.get(&(o.row, k)) {
+                side(&mut ops, e, self.at(k), top, self.at(k), low);
+            }
+        }
+        ops
+    }
+    /// Draws a cell between two heights inside of it. Its contents began at `start` and stay where they are.
+    fn piece(&self, o: &mut Open, area: &mut Area, [from, until]: [f64; 2], ends: [bool; 2], start: f64) {
+        let c = &self.t.rows[o.row].cells[o.cell];
+        let gap = |end: bool| if end { self.t.spacing / 2.0 } else { 0.0 };
+        let (top, low) = (from + gap(ends[0]), until - gap(ends[1]));
+        let above = |k: &&Chunk| ends[1] || start + k.y < until - 0.005;
+        let keep = o.chunks.iter().take_while(above).count();
+        // Two pieces of one colour overlap a little, or a thin line would shine through.
+        let solid = matches!(c.back, Some(Fill::Flat(_, a)) if a >= 0.995);
+        let over = if solid && !ends[1] { 0.4 } else { 0.0 };
+        let mut ops: Vec<Op> = self.ground(c, [top, low + over]).into_iter().collect();
+        let words = o.chunks.drain(..keep).flat_map(|k| k.ops).collect();
+        ops.push(Op::moved(self.sides(c)[0] + c.pad[3], start, words));
+        ops.extend(self.lines(o, [top, low], ends, ends[1]));
+        area.chunks.push(Chunk {
+            y: from,
+            h: until - from,
+            ops,
+            tied: false,
+        });
+    }
     /// Draws a cell down to a height. What does not fit stays for the next page, and its height is returned.
     fn segment(&self, o: &mut Open, area: &mut Area, until: f64, last: bool) -> f64 {
         let (t, row) = (self.t, &self.t.rows[o.row]);
         let c = &row.cells[o.cell];
-        let end = (c.col + c.span).min(self.edge.len() - 1);
-        let col = c.col.min(end);
-        let at = |k: usize| self.x + if t.rtl { self.total - self.edge[k] } else { self.edge[k] };
         let gap = t.spacing / 2.0;
-        let (l, r) = (at(col).min(at(end)) + gap, at(col).max(at(end)) - gap);
+        let [l, r] = self.sides(c);
         let (top, low) = (o.top + gap, until - gap);
-        let mut ops = vec![];
-        if let Some(f) = c.back.clone().filter(|_| low > top) {
-            let fill = match f {
-                Fill::Shade {
-                    stops, angle, alpha, ..
-                } => Fill::Shade {
-                    stops,
-                    angle,
-                    alpha,
-                    area: [l, top, r - l, low - top],
-                },
-                f => f,
-            };
-            ops.push(Op::Path {
-                path: oblong(l, top, r - l, low - top),
-                fill: Some(fill),
-                stroke: None,
-            });
-        }
+        let mut ops: Vec<Op> = self.ground(c, [top, low]).into_iter().collect();
         let line = c.edges[0].map_or(0.0, |e| e.width);
         let inner = low - top - c.pad[0] - c.pad[2] - line;
         let mut words = vec![];
         let mut rest = 0.0;
+        let past = o.past;
         if last {
             words.extend(std::mem::take(&mut o.chunks).into_iter().flat_map(|c| c.ops));
             words.append(&mut o.front);
         } else {
-            let mut keep = o.chunks.iter().take_while(|k| k.y + k.h <= inner + 0.05).count();
-            // The last line goes with the one before it.
+            let fits = |k: &&Chunk| k.y - past + k.h <= inner + 0.05;
+            let mut keep = o.chunks.iter().take_while(fits).count();
+            // The last line goes with the one before it, and a title with its text.
             if t.flows.is_some() && keep > 2 && keep + 1 == o.chunks.len() {
+                keep -= 1;
+            }
+            while keep > 1 && keep < o.chunks.len() && o.chunks[keep - 1].tied {
                 keep -= 1;
             }
             let more = o.chunks.split_off(keep);
             words.extend(std::mem::replace(&mut o.chunks, more).into_iter().flat_map(|c| c.ops));
             if let Some(first) = o.chunks.first().map(|c| c.y) {
-                rest = (o.h - first).max(0.0);
-                o.chunks = std::mem::take(&mut o.chunks)
-                    .into_iter()
-                    .map(|c| c.lifted(-first))
-                    .collect();
+                rest = (o.h + past - first).max(0.0);
+                o.past = first;
             }
         }
         let down = if last && o.whole {
@@ -1920,7 +2075,7 @@ impl Sheet<'_> {
             0.0
         };
         if !words.is_empty() {
-            let text = Op::moved(l + c.pad[3], top + c.pad[0] + line + down, words);
+            let text = Op::moved(l + c.pad[3], top + c.pad[0] + line + down - past, words);
             ops.push(if row.exact && o.h > inner + 1.0 {
                 Op::Group {
                     m: Matrix::ID,
@@ -1931,32 +2086,7 @@ impl Sheet<'_> {
                 text
             });
         }
-        if t.spacing > 0.0 {
-            boxed(&mut ops, [l, top, r, low], &c.edges);
-        } else {
-            let rows = o.row..(o.row + c.rows).min(t.rows.len());
-            // A cell that is cut by the page is closed there.
-            let (up, down) = (rows.start, rows.end);
-            for k in col..end {
-                let (a, b) = (at(k).min(at(k + 1)), at(k).max(at(k + 1)));
-                if let Some(e) = self.grid.across.get(&(up, k)) {
-                    side(&mut ops, e, a, top, b, top);
-                }
-                let e = self
-                    .grid
-                    .across
-                    .get(&(down, k))
-                    .or_else(|| self.grid.across.get(&(up, k)).filter(|_| !last));
-                if let Some(e) = e {
-                    side(&mut ops, e, a, low, b, low);
-                }
-            }
-            for k in [col, end] {
-                if let Some(e) = self.grid.down.get(&(o.row, k)) {
-                    side(&mut ops, e, at(k), top, at(k), low);
-                }
-            }
-        }
+        ops.extend(self.lines(o, [top, low], [true; 2], last));
         if let Some(colour) = t.flows {
             // Small triangles say that the text goes on, or began before.
             let mid = (l + r) / 2.0;
@@ -1974,6 +2104,7 @@ impl Sheet<'_> {
             y: o.top,
             h: until - o.top,
             ops,
+            tied: false,
         });
         rest
     }

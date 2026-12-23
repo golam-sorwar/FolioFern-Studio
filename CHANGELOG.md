@@ -31,6 +31,7 @@
 - Temporary files can go to a folder you choose, and too little space is said before the work begins
 - Find a tool suggests what suits the open file before you type. Ctrl or ⌘ and J opens the jobs
 - Work can go on without the window. The symbol beside the clock shows it, pauses, resumes and stops
+- Cells, quotes and code taller than a page go on over the next pages in every document that becomes a PDF. Before, the words that had no room on the page were missing
 - Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
 - Undoing right after moving something with the arrow keys takes back that move, not the step before it
 - Typing the whole name of a tool finds that tool first

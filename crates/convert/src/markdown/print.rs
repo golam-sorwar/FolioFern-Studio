@@ -53,8 +53,8 @@ const ALERTS: [(&str, &str); 7] = [
 /// What only paper needs: where text may be divided, and stops for numbers of pages.
 pub(super) fn paper_style(d: &MdDesign, room: f64) -> String {
     let mut s = format!(
-        "pre{{-flows:#8c959f}} .l{{margin:0;-hook:#8c959f}} table{{-flows:#8c959f}} thead tr{{break-inside:avoid}}
-figure{{break-inside:avoid}} .caption,.part,.kept{{break-after:avoid}}
+        "pre{{-flows:#8c959f}} .l,.alert .l{{margin:0;-hook:#8c959f}} table{{-flows:#8c959f}} thead tr{{break-inside:avoid}}
+figure{{break-inside:avoid}} .caption,.part,.kept,.alert .name{{break-after:avoid}}
 .numbered{{-tabs:{mid:.2}pt|center,{room:.2}pt|right;margin-bottom:.8em}}
 .toc p{{margin-bottom:.2em;-tabs:{room:.2}pt|right|.}}\n",
         mid = room / 2.0,

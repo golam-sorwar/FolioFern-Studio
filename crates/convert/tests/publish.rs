@@ -255,6 +255,96 @@ fn a_long_table_repeats_its_heading_and_a_tall_row_goes_on() {
     assert!(m.pages.len() > 1);
     assert!((0..900).all(|i| all.contains(&format!("w{i}"))) && all.contains("last"));
 }
+/// Words that can be counted: `ab0000 ab0001 …`
+fn counted(mark: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{mark}{i:04}")).collect::<Vec<_>>().join(" ")
+}
+/// Every counted word is in the PDF exactly once and in order.
+#[track_caller]
+fn whole(name: &str, src: &str, marks: &[(&str, usize)]) -> Made {
+    let m = plain(name, src);
+    let all = m.pages.join(" ");
+    for (mark, n) in marks {
+        let digits = |t: &str| t.get(..4).and_then(|d| d.parse::<usize>().ok());
+        let found: Vec<usize> = all
+            .match_indices(mark)
+            .filter_map(|(i, _)| digits(&all[i + mark.len()..]))
+            .collect();
+        let lost = (0..*n).find(|i| found.get(*i) != Some(i));
+        assert!(
+            found.len() == *n && lost.is_none(),
+            "{name}: {} of {n} {mark}, wrong from {lost:?}",
+            found.len()
+        );
+    }
+    m
+}
+#[test]
+fn nothing_taller_than_a_page_loses_its_words() {
+    // At the top of a page, in the middle and near its end.
+    let long = counted("qa", 1400);
+    let lines = long
+        .split(' ')
+        .collect::<Vec<_>>()
+        .chunks(6)
+        .map(|c| c.join(" "))
+        .collect::<Vec<_>>();
+    let quoted = |t: &str, mark: &str| t.lines().map(|l| format!("{mark}{l}\n")).collect::<String>();
+    let code = format!("```\n{}\n```\n", lines.join("\n"));
+    let items = lines.iter().map(|l| format!("- {l}\n")).collect::<String>();
+    let paras = lines.join("\n\n");
+    let table = format!("| a | b |\n|---|---|\n| {long} | short |\n");
+    let kinds = [
+        ("cell", table.clone()),
+        ("line", format!("```\n{long}\n```\n")),
+        ("code", code.clone()),
+        ("quote", quoted(&paras, "> ")),
+        ("list", items.clone()),
+        ("callout", format!("> [!NOTE]\n{}", quoted(&paras, "> "))),
+        ("code-in-quote", quoted(&code, "> ")),
+        (
+            "code-in-callouts",
+            format!("> [!TIP]\n> > [!NOTE]\n{}", quoted(&code, "> > ")),
+        ),
+        ("list-in-quote", quoted(&items, "> > > ")),
+        ("table-in-quote", quoted(&table, "> ")),
+        ("code-in-list", format!("- first\n\n{}", quoted(&code, "  "))),
+    ];
+    for (name, k) in kinds {
+        for (place, lead) in [("top", 0), ("middle", 300), ("end", 560)] {
+            let src = format!("{}\n\n{k}\n\nafterwards\n", counted("zz", lead));
+            let m = whole(&format!("tall-{name}-{place}"), &src, &[("qa", 1400), ("zz", lead)]);
+            assert!(m.pages.last().unwrap().contains("afterwards"), "{name} {place}");
+            assert!(m.told.is_empty(), "{name} {place}: {:?}", m.told);
+        }
+    }
+}
+#[test]
+fn a_word_without_an_end_takes_no_longer_than_its_letters() {
+    let time = |n: usize| {
+        let t = std::time::Instant::now();
+        let m = plain("endless", &format!("```\n{}\n```\n", "word1,".repeat(n)));
+        assert_eq!(m.pages.join("").matches("w").count(), n);
+        t.elapsed().as_secs_f64()
+    };
+    time(100);
+    let (short, long) = (time(4_000), time(24_000));
+    // Six times the letters; the square of it would be 36 times the work.
+    assert!(long < short * 14.0 + 0.5, "{short:.2} s and {long:.2} s");
+}
+#[test]
+fn the_title_of_an_alert_stays_with_its_text() {
+    for lead in 20..40 {
+        let src = format!(
+            "{}> [!NOTE]\n> Body of the note.\n>\n> More of it.\n",
+            "One line.\n\n".repeat(lead)
+        );
+        let m = plain("alert", &src);
+        let on = m.pages.iter().find(|p| p.contains("Note")).unwrap();
+        assert!(on.contains("Body of the note."), "after {lead} lines");
+    }
+}
+
 #[test]
 fn a_style_file_changes_the_look_and_what_it_must_not_do_is_named() {
     let css = b"h1{color:#ff0000}\nbody{position:fixed}\n@import url(http://a.example/x.css);\n".to_vec();
