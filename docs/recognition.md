@@ -12,7 +12,7 @@ Three words are kept apart here:
 
 `node scripts/languages.mjs try <folder> <table.md>` adds a folder of models to an empty profile through the command line, draws one paragraph for each model with the fonts of the computer, reads it as a picture and counts wrong letters (edit distance divided by length, spaces ignored for writing without spaces between words). The paragraph is the sentence of `tests/fixtures/languages.tsv`, three times. The sentences were typed for this test and not reviewed by speakers.
 
-Measured on 22 December 2026 on Linux, four cores shared with other work, Tesseract 5.3.4, with the Fast collection at the revision named in `languages.rs`. One font and one paragraph say little about real documents. Expect more mistakes with worn paper, unusual fonts, tables and handwriting. Handwriting is not supported by these models.
+Measured on 22 December 2026 on Linux, four cores shared with other work, Tesseract 5.3.4, with the Fast collection at the revision named in `languages.rs`. One font and one paragraph say little about real documents. Expect more mistakes with worn paper, unusual fonts, tables and handwriting. Handwriting is not supported by these models. On 23 December 2026 the languages of the table except the vertical ones were read again, after shaded and turned print was improved. Arabic and Persian got better, faint Korean has one more wrong letter, and the times are those of the first run.
 
 What the damage in the columns means: *small* is the same page at 55% of its size, *faint* is grey print, *skewed* is turned by 1.6 degrees, and *shadow* is a shade across the page with slight blur.
 
@@ -32,27 +32,34 @@ What the damage in the columns means: *small* is the same page at 55% of its siz
 | ben | 1.9% | 2.9% | 1.9% | 4.4% | 2.9% | 6.7% | 0.4 s |
 | hin | 1.3% | 1.3% | 1.3% | 0.9% | 1.3% | 15.4% | 0.6 s |
 | tam | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.7 s |
-| ara | 0.0% | 0.0% | 0.0% | 13.2% | 35.5% | 0.0% | 0.8 s |
+| ara | 0.0% | 0.0% | 0.0% | 0.0% | 35.5% | 0.0% | 0.8 s |
 | urd | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.9 s |
 | heb | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.6 s |
-| fas | 0.0% | 0.0% | 0.0% | 0.0% | 61.5% | 0.0% | 0.6 s |
+| fas | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.6 s |
 | tha | 18.4% | 33.9% | 19.5% | 1.1% | 9.2% | – | 0.9 s |
 | vie | 1.3% | 0.4% | 1.3% | 0.4% | 0.9% | 5.6% | 0.6 s |
 | jpn | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | – | 0.9 s |
-| kor | 0.8% | 43.7% | 0.8% | 0.8% | 17.6% | 6.7% | 1.1 s |
+| kor | 0.8% | 43.7% | 1.7% | 0.8% | 17.6% | 6.7% | 1.1 s |
 | chi_sim | 1.8% | 1.8% | 0.0% | 1.8% | 0.0% | – | 0.9 s |
 | chi_tra | 5.3% | 7.0% | 5.3% | 7.0% | 5.3% | – | 1.0 s |
 | jpn_vert | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | – | 1.0 s |
 | chi_tra_vert | 0.0% | 3.9% | 0.0% | 0.0% | 0.0% | – | 0.6 s |
 | eng,ben | 3.5% | 1.8% | 4.5% | 1.5% | 3.3% | 9.1% | 1.0 s |
 | spa,eng | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 1.0 s |
-| ara,eng | 0.0% | 0.0% | 0.0% | 0.0% | 77.5% | 0.0% | 0.7 s |
+| ara,eng | 0.0% | 0.0% | 0.0% | 0.0% | 78.0% | 0.0% | 0.7 s |
 
 What stands out:
 
-- Blurred Arabic and Persian under a shadow lose much of the text, and so does small Korean.
+- Blurred Arabic under a shadow loses much of the text, and so does small Korean.
 - Thai loses the first letters of a paragraph on some pages.
 - Simplified and traditional Chinese, Bengali and Hindi have a few wrong letters even on a clean page.
+
+Two generated English pages at 300 dots per inch, checked word by word in the saved PDF with PDFium, the first also with pdftotext:
+
+| Page | Result |
+| --- | --- |
+| 528 scanned words with names, amounts and order numbers, and a typed footer of two words | All 528 right, and the footer once |
+| Marked lines on grey, white print on black, 4.5 point print, and notes that run up and down the edges | All words looked for were found once |
 
 ## All Fast models
 

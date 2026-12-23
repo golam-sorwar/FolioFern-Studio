@@ -17,6 +17,10 @@
 - Letters a document never uses are taken out of its fonts when a size limit needs it, and with Email and Strong
 - Undoing right after moving something with the arrow keys takes back that move, not the step before it
 - Typing the whole name of a tool finds that tool first
+- Recognition reads print on grey boxes and marked lines, and notes that run up or down the edge of an upright page
+- Numbers above a trillion in OpenDocument workbooks no longer print as 0. A print area that a formula works out is named instead of printing one cell
+- Row lines of a table can be moved, added and removed like column lines, and you decide whether a part goes on with the table before it. A bank statement keeps its checked balances after such changes
+- Charts in Word, Excel and PowerPoint files are drawn, also those of sheets that hold only a chart. What a result lost is named with its slide or sheet and read before saving
 
 ## 0.3.0 · QuireHut
 

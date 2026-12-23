@@ -825,6 +825,10 @@ pub struct OcrWord {
     pub block: u32,
     /// A gap follows. Languages written without spaces have none inside a line.
     pub space: bool,
+    /// Clockwise degrees that bring this word upright, where it stands differently from its page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turn: Option<u16>,
 }
 /// The words of one page in the order they are read.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]

@@ -131,6 +131,7 @@ pub fn read(b: &[u8], o: &OfficeOptions, ink: &mut Ink) -> Result<Vec<Page>> {
             continue;
         }
         let number = first + i as i64;
+        deck.ink.place = format!("slide {}", i + 1);
         let (ops, own) = deck.slide(e, &part, number, (w, h))?;
         if o.notes {
             if let Some(n) = own.values().find(|r| r.kind == "notesSlide" && !r.outside) {
@@ -139,6 +140,7 @@ pub fn read(b: &[u8], o: &OfficeOptions, ink: &mut Ink) -> Result<Vec<Page>> {
         }
         out.push(Page { w, h, ops });
     }
+    deck.ink.place.clear();
     if out.is_empty() {
         out.push(Page { w, h, ops: vec![] });
     }

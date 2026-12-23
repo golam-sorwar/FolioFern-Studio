@@ -17,4 +17,8 @@ columns?: Array<number>,
 /**
  * The same for rows, from the top. Empty for one row per line of text, or per ruled row.
  */
-rows?: Array<number>, };
+rows?: Array<number>, 
+/**
+ * Whether it goes on with the table in the area before it. Nothing to find out from its columns.
+ */
+follows?: boolean, };
