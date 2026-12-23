@@ -837,6 +837,29 @@ fn outline_shape(doc: &mut Doc, r: &Remark, colour: &str) -> Result<Option<Objec
     Ok(Some(a))
 }
 
+/// Removes form fields from the pages and the form dictionary without drawing their values.
+pub fn hide_forms(doc: &mut Doc) -> Result<()> {
+    for page in doc.page_ids() {
+        let all = ids(doc, page);
+        if all.is_empty() {
+            continue;
+        }
+        let keep: Vec<Object> = all
+            .into_iter()
+            .filter(|o| !doc.get(o).as_dict().is_ok_and(|d| kind(d) == "Widget"))
+            .collect();
+        let d = doc.dict_mut(page)?;
+        if keep.is_empty() {
+            d.remove(b"Annots");
+        } else {
+            d.set("Annots", Object::Array(keep));
+        }
+    }
+    let r = doc.root_id()?;
+    doc.dict_mut(r)?.remove(b"AcroForm");
+    Ok(())
+}
+
 /// Paints annotations or form values into the page and removes the interactive objects.
 pub fn flatten(doc: &mut Doc, annotations: bool, forms: bool) -> Result<()> {
     if forms {

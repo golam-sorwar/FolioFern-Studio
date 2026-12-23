@@ -37,7 +37,7 @@ impl Shell for Folder {
 fn app(folder: &Path, home: &Path) -> Arc<Broker> {
     let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/debug")
-        .join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX));
     Broker::new(
         Arc::new(Folder(folder.into())),
         Places {

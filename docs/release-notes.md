@@ -1,6 +1,6 @@
 Free PDF, picture and video tools that work entirely on your computer. No account, no uploads, no tracking.
 
-Install it over the old version, also over FolioFern Studio: your settings, history and recipes stay.
+The desktop application and its command-line tools use the QuireHut name.
 
 ## Download
 
@@ -26,7 +26,7 @@ The installers are not signed, so your computer asks you to confirm once.
   curl -fsSL https://raw.githubusercontent.com/golam-sorwar/QuireHut/main/packaging/install-mac.sh | bash
   ```
 
-- **Mac, with the disk image:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. Move the old *FolioFern Studio* to the Bin yourself.
+- **Mac, with the disk image:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 
 Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0/SHA256SUMS.txt).
 

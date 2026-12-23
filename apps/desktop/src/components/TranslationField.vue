@@ -47,7 +47,7 @@ onMounted(async () => {
     <button type="button" class="link start" @click="managing = true">
       {{ missing.length ? 'Add models from this computer' : 'Manage models' }}
     </button>
-    <ModalDialog v-if="managing" title="Local models" class="wide-dialog" @close="managing = false">
+    <ModalDialog v-if="managing" title="Translation and pictures" class="wide-dialog" @close="managing = false">
       <ComponentManager :find="missing.length === 1 ? component(missing[0]!)?.name : ''" />
       <div class="end"><button type="button" class="btn" @click="managing = false">Done</button></div>
     </ModalDialog>

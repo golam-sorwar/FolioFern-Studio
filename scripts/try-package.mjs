@@ -17,11 +17,11 @@ const run = (f, a, o = {}) => execFileSync(f, a, { stdio: 'inherit', ...o });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const { platform } = process;
 
-// A person who updates has an earlier version, with settings, a recipe and a list of files. All of it must survive.
-const former = 'https://github.com/golam-sorwar/QuireHut/releases/download/v0.2.0';
+// Install the previous QuireHut release, then check files in the current settings directory survive installation.
+const former = 'https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0';
 const earlier = mkdtempSync(join(tmpdir(), 'ff-old-'));
 const old = async (end) => {
-  const n = `FolioFern-Studio-${name}${end}`;
+  const n = `QuireHut-${name}${end}`;
   const get = async (f) => {
     for (let i = 1; ; i++) {
       const a = await fetch(`${former}/${f}`).catch((e) => ({ ok: false, status: e.message }));
@@ -43,15 +43,14 @@ const image = (f, app) => {
   run('hdiutil', ['detach', at]);
 };
 const base = { linux: join(homedir(), '.config'), darwin: join(homedir(), 'Library/Application Support'), win32: process.env.APPDATA }[platform];
-const config = join(base, 'studio.foliofern.desktop');
+const config = join(base, 'studio.quirehut.desktop');
 const kept = { theme: 'dark', keepRecents: true, author: 'Reviewer' };
 const listed = join(root, 'crates/pdf/tests/made/writer.pdf');
-const windows = platform === 'win32' && join(process.env.LOCALAPPDATA, 'FolioFern Studio');
 if (platform === 'linux') run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', await old('.deb')]);
-else if (platform === 'darwin') image(await old('.dmg'), 'FolioFern Studio.app');
+else if (platform === 'darwin') image(await old('.dmg'), 'QuireHut.app');
 else {
   run(await old('-setup.exe'), ['/S']);
-  assert.ok(existsSync(join(windows, 'foliofern-studio.exe')), 'the earlier version was not installed');
+  assert.ok(existsSync(join(process.env.LOCALAPPDATA, 'QuireHut', 'uninstall.exe')), 'the earlier version was not installed');
 }
 mkdirSync(config, { recursive: true });
 writeFileSync(join(config, 'settings.json'), JSON.stringify(kept));
@@ -70,13 +69,14 @@ if (platform === 'linux') {
   writeFileSync(join(served, 'SHA256SUMS.txt'), `${'0'.repeat(64)}  ${n}\n`);
   const install = () =>
     run('bash', [join(root, 'packaging/install-mac.sh')], { env: { ...process.env, QUIREHUT_FROM: `file://${served}`, QUIREHUT_QUIET: '1' } });
+  const info = '/Applications/QuireHut.app/Contents/Info.plist';
+  const previous = readFileSync(info);
   assert.throws(install, 'a changed download was accepted');
-  assert.ok(!existsSync('/Applications/QuireHut.app') && existsSync('/Applications/FolioFern Studio.app'));
+  assert.deepEqual(readFileSync(info), previous, 'a bad download changed the installed app');
   writeFileSync(join(served, 'SHA256SUMS.txt'), `${createHash('sha256').update(data).digest('hex')}  ${n}\n`);
   install();
   // Once more, as an update, and once by hand as most people do it.
   install();
-  assert.ok(!existsSync('/Applications/FolioFern Studio.app'), 'the earlier version is still there');
   run('rm', ['-rf', '/Applications/QuireHut.app']);
   image(file('.dmg'), 'QuireHut.app');
   run('codesign', ['--verify', '--deep', '--strict', '/Applications/QuireHut.app']);
@@ -89,12 +89,11 @@ if (platform === 'linux') {
 } else {
   run(file('-setup.exe'), ['/S']);
   dir = join(process.env.LOCALAPPDATA, 'QuireHut');
-  for (let i = 0; i < 60 && !existsSync(join(dir, 'foliofern.exe')); i++) await wait(1000);
+  for (let i = 0; i < 60 && !existsSync(join(dir, 'quirehut-cli.exe')); i++) await wait(1000);
 }
-if (windows) assert.ok(!existsSync(join(windows, 'foliofern-studio.exe')), 'the earlier version is still there');
-console.log(readdirSync(dir).filter((f) => /folio/i.test(f)));
+console.log(readdirSync(dir).filter((f) => /quirehut/i.test(f)));
 const exe = platform === 'win32' ? '.exe' : '';
-const cli = join(dir, `foliofern${exe}`);
+const cli = join(dir, `quirehut-cli${exe}`);
 
 // The engine, the worker and the fonts must all be found from the installed place.
 const work = mkdtempSync(join(tmpdir(), 'ff-try-'));
@@ -112,7 +111,7 @@ assert.match(words, /PDF/, 'the words of a picture were not read');
 // Video and sound need nothing but the installer either.
 const media = join(work, 'media');
 mkdirSync(media);
-const ffmpeg = join(dir, `folio-ffmpeg${exe}`);
+const ffmpeg = join(dir, `quirehut-ffmpeg${exe}`);
 const clip = join(media, 'clip.mkv');
 writeFileSync(join(media, 'frames.raw'), Buffer.from(Uint8Array.from({ length: 160 * 96 * 3 * 24 }, (_, i) => (i >> 4) + (i >> 9))));
 writeFileSync(join(media, 'tone.raw'), Buffer.from(Int16Array.from({ length: 48000 }, (_, i) => 8000 * Math.sin((i * 2 * Math.PI * 440) / 48000)).buffer));
@@ -131,7 +130,7 @@ for (const [format, video, sound] of [
   writeFileSync(recipe, JSON.stringify({ version: 1, input: 'media', steps, output: { name: '{stem}.{ext}' } }));
   run(cli, ['run', '--recipe', recipe, clip, '-o', to]);
   const [result] = readdirSync(to);
-  const told = execFileSync(join(dir, `folio-ffprobe${exe}`), ['-v', 'error', '-of', 'json', '-show_streams', join(to, result)], { encoding: 'utf8' });
+  const told = execFileSync(join(dir, `quirehut-ffprobe${exe}`), ['-v', 'error', '-of', 'json', '-show_streams', join(to, result)], { encoding: 'utf8' });
   const codecs = JSON.parse(told).streams.map((s) => s.codec_name);
   assert.deepEqual(codecs, [video, sound].filter(Boolean), `${format} holds ${codecs}`);
 }
@@ -151,7 +150,7 @@ const history = () => (existsSync(join(config, 'history.json')) ? JSON.parse(rea
 /** What a Linux computer was doing when the file did not open, and which part of the desktop held it up. */
 async function why(f, a) {
   const tell = (c) => console.log(execFileSync('bash', ['-c', `${c} 2>&1 || true`], { encoding: 'utf8' }));
-  tell(`ls -la ${config} /dev/dri; env | grep -E 'XDG|DBUS|WEBKIT'; ps -eo pid,etimes,stat,wchan:20,cmd | grep -iE 'folio|webkit|portal|dbus' | cut -c1-200`);
+  tell(`ls -la ${config} /dev/dri; env | grep -E 'XDG|DBUS|WEBKIT'; ps -eo pid,etimes,stat,wchan:20,cmd | grep -iE 'quirehut|webkit|portal|dbus' | cut -c1-200`);
   for (const env of [{ WEBKIT_DISABLE_DMABUF_RENDERER: '1' }, { DBUS_SESSION_BUS_ADDRESS: 'disabled:' }, { GTK_USE_PORTAL: '0', GDK_DEBUG: 'no-portals' }]) {
     const since = Date.now();
     const child = spawn(f, a, { stdio: 'inherit', detached: true, env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', ...env } });
@@ -189,7 +188,7 @@ if (platform === 'linux') {
   close(await open(file('.AppImage')));
   await wait(2000);
 }
-const child = await open(join(dir, `foliofern-studio${exe}`));
+const child = await open(join(dir, `QuireHut${exe}`));
 try {
   if (platform === 'darwin') run('screencapture', ['-x', shot]);
   if (platform === 'win32')
@@ -207,5 +206,5 @@ for (const [k, v] of Object.entries(kept))
   assert.deepEqual(JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))[k], v, `the update lost the setting ${k}`);
 const seen = history().map((e) => e.path);
 assert.ok(seen.includes(page) && seen.includes(listed), `the update lost the history: ${seen}`);
-console.log('Updated from 0.2.0 with its settings and history, converted, opened and stayed open.');
+console.log('Updated from 0.3.0, preserved the current settings folder, converted, opened and stayed open.');
 process.exit(0);

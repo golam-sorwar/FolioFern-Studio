@@ -1159,12 +1159,7 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             }
         }
         FormData { format } => {
-            let values: Vec<_> = forms::fields(&d).into_iter().map(|f| (f.name, f.value)).collect();
-            let mut seen = std::collections::HashSet::new();
-            let values: Vec<_> = values
-                .into_iter()
-                .filter(|v| !v.0.is_empty() && seen.insert(v.0.clone()))
-                .collect();
+            let values: Vec<_> = forms::exported(&d).into_iter().filter(|v| !v.0.is_empty()).collect();
             if values.is_empty() {
                 return Err(FfError::invalid("this document has no form fields"));
             }
@@ -1179,7 +1174,7 @@ fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
             sheet,
         } => {
             let t = formdata::table(&read(c.input(*input)?)?, sheet.as_deref())?;
-            let p = merge::plan(t, &forms::fields(&d), map, name_by.as_deref())?;
+            let p = merge::plan(t, &forms::exported_fields(&d), map, name_by.as_deref())?;
             fill_copies(c, *d, p, *flatten)?;
         }
         PdfToText {}
@@ -1347,7 +1342,7 @@ pub fn preview_data(
 ) -> Result<DataPreview> {
     let d = open_pdf(form)?;
     let t = formdata::table(&read(data)?, sheet)?;
-    let mut p = merge::plan(t, &forms::fields(&d), map, name_by)?;
+    let mut p = merge::plan(t, &forms::exported_fields(&d), map, name_by)?;
     let tried = forms::try_out(&d, p.copies.iter().map(|r| r.values.as_slice()));
     p.preview.refused = tried
         .into_iter()

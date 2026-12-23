@@ -45,7 +45,7 @@ const SYSTEM: [&str; 4] = [
 ];
 pub fn tesseract() -> Option<PathBuf> {
     // Installers put their own small build beside the application. See scripts/tesseract.mjs.
-    pick(&["folio-tesseract", "folio-tesseract.exe"], &SYSTEM)
+    pick(&["quirehut-tesseract", "quirehut-tesseract.exe"], &SYSTEM)
 }
 /// Writes a picture for the recognition engine in the one format every build of it reads.
 pub fn page(img: &image::GrayImage, dir: &Path) -> Result<PathBuf> {

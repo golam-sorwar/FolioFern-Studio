@@ -134,7 +134,7 @@ fn main() {
         .setup(|app| {
             let paths = app.path();
             let worker =
-                std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+                std::env::current_exe()?.with_file_name(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX));
             let places = Places {
                 worker,
                 config: paths.app_config_dir()?,
@@ -194,4 +194,13 @@ mod tests {
             assert!(!at(s), "{s}");
         }
     }
+}
+
+#[test]
+fn the_desktop_executable_matches_the_product_name() {
+    let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(env!("CARGO_BIN_NAME"), "QuireHut");
+    assert_eq!(config["productName"], env!("CARGO_BIN_NAME"));
+    assert_eq!(config["mainBinaryName"], env!("CARGO_BIN_NAME"));
+    assert_eq!(config["identifier"], "studio.quirehut.desktop");
 }

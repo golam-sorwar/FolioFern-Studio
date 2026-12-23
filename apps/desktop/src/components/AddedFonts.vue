@@ -27,7 +27,7 @@ onMounted(load);
     <div class="head">
       <div>
         <h3>Your fonts</h3>
-        <p>Font files you add are kept with this app and offered when you edit or add text.</p>
+        <p>Fonts you add are offered when you edit or add text.</p>
       </div>
       <button type="button" class="btn" @click="add">Add a font file…</button>
     </div>

@@ -38,7 +38,7 @@ fn an_added_font_is_checked_kept_and_offered() {
     let dir = tempfile::tempdir().unwrap();
     let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/debug")
-        .join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX));
     let shell = Arc::new(Chosen::default());
     let b = Broker::new(
         shell.clone(),

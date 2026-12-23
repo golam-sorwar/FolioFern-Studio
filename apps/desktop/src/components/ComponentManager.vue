@@ -4,8 +4,8 @@ import { computed, onMounted, ref } from 'vue';
 import type { AddedModel } from '@/bindings/AddedModel';
 import type { Component } from '@/bindings/Component';
 import { call } from '@/lib/bridge';
-import { component, components, refreshComponents, size, stateOf } from '@/lib/components';
-import { bytes, explain, plural } from '@/lib/format';
+import { component, components, refreshComponents, stateOf } from '@/lib/components';
+import { explain, plural } from '@/lib/format';
 import { capabilities, notify, report } from '@/lib/store';
 import AppIcon from './AppIcon.vue';
 import SegmentedControl from './SegmentedControl.vue';
@@ -16,7 +16,7 @@ const query = ref(props.find ?? ''),
   added = ref<AddedModel[]>([]);
 const problems: Record<string, string> = {
   incomplete: 'A file is missing',
-  changed: 'Differs from the published file',
+  changed: 'This file was changed',
   unusable: 'Doesn’t work on this computer',
 };
 const installed = computed(() => new Map((components.value?.installed ?? []).map((i) => [i.id, i])));
@@ -57,7 +57,7 @@ const add = (folder: boolean) =>
     const good = [...new Set(added.value.filter((a) => !a.error).map((a) => a.id ?? ''))];
     if (!good.length) return;
     await rescan();
-    notify(`${plural(good.length, 'model')} added`, good.length <= 4 ? good.map((i) => component(i)?.name ?? i).join(', ') : '');
+    notify(`${plural(good.length, 'file')} added`, good.length <= 4 ? good.map((i) => component(i)?.name ?? i).join(', ') : '');
   });
 const remove = (c: Component) =>
   work('Removing', async () => {
@@ -66,16 +66,13 @@ const remove = (c: Component) =>
     notify(`${c.name} removed`, '');
   });
 const check = () =>
-  work('Trying every model', async () => {
+  work('Checking', async () => {
     components.value = await call('checkComponents');
     const bad = components.value.installed.filter((i) => i.problem).length;
-    notify(
-      bad ? `${plural(bad, 'model')} can’t be used` : 'Every model works',
-      bad ? 'Add those files again to repair them.' : '',
-    );
+    notify(bad ? `${plural(bad, 'file')} can’t be used` : 'Everything works', bad ? 'Add those files again.' : '');
   });
 onMounted(() => {
-  if (!components.value) void work('Looking for models', rescan);
+  if (!components.value) void work('Looking', rescan);
 });
 </script>
 <template>
@@ -87,12 +84,12 @@ onMounted(() => {
         type="search"
         autocomplete="off"
         spellcheck="false"
-        placeholder="Search by language or task"
-        aria-label="Search models"
+        placeholder="Search by name"
+        aria-label="Search by name"
       />
       <SegmentedControl
         v-model="show"
-        label="Show models"
+        label="Show"
         :options="[
           { value: 'here', label: 'Installed' },
           { value: 'all', label: 'All' },
@@ -101,17 +98,17 @@ onMounted(() => {
     </div>
     <div class="bar">
       <button type="button" class="btn" :disabled="!!busy" @click="add(false)">
-        <AppIcon name="plus" :size="16" />Add model files…
+        <AppIcon name="plus" :size="16" />Add files…
       </button>
       <button type="button" class="btn" :disabled="!!busy" @click="add(true)">
-        <AppIcon name="folder" :size="16" />Add a model folder…
+        <AppIcon name="folder" :size="16" />Add a folder…
       </button>
-      <button type="button" class="btn quiet" :disabled="!!busy" @click="check">Check models</button>
+      <button type="button" class="btn quiet" :disabled="!!busy" @click="check">Check all</button>
       <span class="hint" role="status">{{ busy ? `${busy}…` : '' }}</span>
     </div>
     <p class="hint">
-      Removing backgrounds and enlarging pictures are included. Translation models are optional extras of 19 to 62 MB for each
-      direction, too large to include them all. If you have one as a file, add it here. It’s checked and tried before it’s kept.
+      Removing a background and enlarging a picture are included. Translation is optional. If you already have a translation file,
+      add it here. It is checked before it is kept.
     </p>
     <ul v-if="failed.length" class="failed" aria-label="Files that weren’t added">
       <li v-for="a in failed" :key="a.file">
@@ -120,7 +117,7 @@ onMounted(() => {
         >
       </li>
     </ul>
-    <div class="list scroll" tabindex="0" role="region" aria-label="Models">
+    <div class="list scroll" tabindex="0" role="region" aria-label="Optional extras">
       <section v-for="g in groups" :key="g.name">
         <h3>
           {{ g.name }} <span class="muted num">{{ g.list.length }}</span>
@@ -128,9 +125,7 @@ onMounted(() => {
         <ul>
           <li v-for="c in g.list" :key="c.id" class="model">
             <div class="about">
-              <strong>{{ c.name }}</strong><span class="hint"
-                >{{ c.source }} · {{ c.licence }} · {{ bytes(size(c)) }} on disk, about {{ c.memory }} MB of memory</span
-              >
+              <strong>{{ c.name }}</strong>
             </div>
             <template v-if="installed.has(c.id)">
               <span class="badge" :class="stateOf(c.id) === 'ready' ? 'good' : 'warn'">{{
@@ -151,7 +146,7 @@ onMounted(() => {
         </ul>
       </section>
       <p v-if="!groups.length && components" class="muted none" role="status">
-        {{ query.trim() ? 'No model has this name.' : 'Nothing here yet.' }}
+        {{ query.trim() ? 'Nothing has this name.' : 'Nothing here yet.' }}
       </p>
     </div>
   </div>

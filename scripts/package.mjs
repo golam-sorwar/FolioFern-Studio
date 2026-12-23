@@ -32,13 +32,13 @@ process.env.RUSTFLAGS = [process.env.RUSTFLAGS, `--remap-path-prefix=${root}=/ap
   .join(' ');
 run('cargo', ['build', '--release', '-p', 'ff-worker', '-p', 'ff-cli', ...(heif ? ['--features', 'ff-worker/heif'] : [])]);
 mkdirSync(join(shell, 'binaries'), { recursive: true });
-for (const name of ['folio-worker', 'foliofern']) {
+for (const name of ['quirehut-worker', 'quirehut-cli']) {
   copyFileSync(join(root, 'target/release', name + exe), join(shell, 'binaries', `${name}-${triple}${exe}`));
 }
-copyFileSync(join(root, 'vendor/tesseract', `folio-tesseract${exe}`), join(shell, 'binaries', `folio-tesseract-${triple}${exe}`));
+copyFileSync(join(root, 'vendor/tesseract', `quirehut-tesseract${exe}`), join(shell, 'binaries', `quirehut-tesseract-${triple}${exe}`));
 
 // Beside the application, where the bundler also signs them on a Mac.
-const mediaPrograms = ['folio-ffmpeg', 'folio-ffprobe'];
+const mediaPrograms = ['quirehut-ffmpeg', 'quirehut-ffprobe'];
 for (const name of mediaPrograms) copyFileSync(join(root, 'vendor/ffmpeg', name + exe), join(shell, 'binaries', `${name}-${triple}${exe}`));
 
 // Paths in the bundle configuration are relative to src-tauri.
@@ -63,7 +63,7 @@ for (const id of pins.languages.split(' '))
   resources[`${top}vendor/tesseract/tessdata/${id}.traineddata`] = `engines/tessdata/${id}.traineddata`;
 if (platform === 'linux') resources[`${top}vendor/pdfium/lib/libpdfium.so`] = 'engines/libpdfium.so';
 if (platform === 'win32') resources[`${top}vendor/pdfium/bin/pdfium.dll`] = 'engines/pdfium.dll';
-const programs = ['folio-worker', 'foliofern', 'folio-tesseract', ...mediaPrograms];
+const programs = ['quirehut-worker', 'quirehut-cli', 'quirehut-tesseract', ...mediaPrograms];
 const bundle = { externalBin: programs.map((n) => `binaries/${n}`), resources };
 if (platform === 'darwin') bundle.macOS = { frameworks: [`${top}vendor/pdfium/lib/libpdfium.dylib`] };
 if (platform === 'linux' && heif) bundle.linux = { deb: { depends: ['libheif1 (>= 1.17)'] } };

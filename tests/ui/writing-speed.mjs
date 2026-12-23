@@ -53,7 +53,7 @@ page.setDefaultTimeout(30000);
 const view = () => page.locator('.host:visible');
 const all = () => ({
   page: memory((c) => c.includes('--type=renderer')),
-  app: memory((c) => c.includes(home) || c.includes('folio-worker')),
+  app: memory((c) => c.includes(home) || c.includes('quirehut-worker')),
 });
 async function open(name, text) {
   const file = join(home, name);

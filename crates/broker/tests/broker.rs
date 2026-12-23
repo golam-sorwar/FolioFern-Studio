@@ -55,7 +55,7 @@ struct App {
 fn start(shell: Arc<Fake>, dir: &Path) -> Arc<Broker> {
     let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/debug")
-        .join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX));
     assert!(worker.is_file(), "build ff-worker first");
     let places = Places {
         worker,
@@ -388,9 +388,48 @@ fn document_sessions() {
     assert_eq!((r["undo"].clone(), hits("changed text")), (Value::Null, 1));
     let saved = std::fs::read(a.path("report.pdf")).unwrap();
     let low = String::from_utf8_lossy(&saved).to_lowercase();
-    for w in ["foliofern", "golam", "sorwar", "lopdf"] {
+    for w in ["quirehut", "golam", "sorwar", "lopdf"] {
         assert!(!low.contains(w), "{w}");
     }
+}
+
+/// A source changed by another program is noticed before saving, and kept as a working copy instead.
+#[test]
+fn a_changed_source_is_reported_and_kept_as_a_working_copy() {
+    let a = app();
+    let f = a.file("source.pdf", &document(2));
+    let s = a.call(json!({"do":"open","handle":f["handle"]})).unwrap();
+    let id = s["session"].clone();
+    let state = || a.call(json!({"do":"sourceState","session":id})).unwrap();
+    assert_eq!(state()["changed"], false);
+    a.call(json!({"do":"edit","session":id,"op":{"op":"rotate-pages","pages":"all","degrees":90},"extras":[]}))
+        .unwrap();
+    let changed = document(3);
+    std::fs::write(a.path("source.pdf"), &changed).unwrap();
+    assert_eq!(state()["changed"], true);
+    assert_eq!(
+        a.call(json!({
+            "do":"start",
+            "request":{
+                "schema":1,
+                "inputs":[{"handle":id,"revision":""}],
+                "steps":[{"op":"pdf-to-text"}],
+                "pattern":"working.{ext}",
+                "destination":{"grant":a.folder()}
+            }
+        })),
+        Err(FfError::InputChanged)
+    );
+    let save = |p: &str, r: bool| {
+        *a.shell.save.lock().unwrap() = Some(a.path(p));
+        let g = a.call(json!({"do":"pickSave","name":"x"})).unwrap()["grant"].clone();
+        a.call(json!({"do":"saveSession","session":id,"grant":g,"replaceOriginal":r}))
+    };
+    assert_eq!(save("source.pdf", true), Err(FfError::InputChanged));
+    assert_eq!(std::fs::read(a.path("source.pdf")).unwrap(), changed);
+    assert_eq!(save("out/working.pdf", false).unwrap()["dirty"], false);
+    assert_eq!(std::fs::read(a.path("source.pdf")).unwrap(), changed);
+    assert!(a.path("out/working.pdf").is_file());
 }
 
 /// T03, T04 through the job path.
@@ -501,7 +540,7 @@ fn every_pdf_tool_runs() {
             assert_eq!(b.len() as u64, o.facts.bytes);
             let l = String::from_utf8_lossy(&b).to_lowercase();
             assert!(
-                !l.contains("quirehut") && !l.contains("foliofern") && !l.contains("lopdf") && !l.contains("sorwar"),
+                !l.contains("quirehut") && !l.contains("lopdf") && !l.contains("sorwar"),
                 "{n}"
             );
         }
@@ -543,9 +582,7 @@ fn recognition_through_the_whole_application() {
                 assert!(t.contains("Page") && t.contains("text"), "{format}: {t}");
             }
             assert!(
-                !t.to_lowercase().contains("quirehut")
-                    && !t.to_lowercase().contains("foliofern")
-                    && !t.contains("/tmp"),
+                !t.to_lowercase().contains("quirehut") && !t.contains("/tmp"),
                 "{format}"
             );
         }
@@ -1333,10 +1370,7 @@ fn form_data_and_copies() {
             json!({"destination":{"grant":a.folder()},"pattern":"answers.{ext}"}),
         );
         let t = std::fs::read_to_string(a.path("out").join(&s.items[0].outputs[0].name)).unwrap();
-        assert!(
-            t.contains("Ñandú") && !t.to_lowercase().contains("quirehut") && !t.to_lowercase().contains("foliofern"),
-            "{t}"
-        );
+        assert!(t.contains("Ñandú") && !t.to_lowercase().contains("quirehut"), "{t}");
     }
 }
 
@@ -1874,7 +1908,7 @@ fn pages_comments_and_printing_through_the_whole_application() {
                 "{t}"
             );
             assert!(
-                t.to_lowercase().contains("accepted") && !t.to_lowercase().contains("folio"),
+                t.to_lowercase().contains("accepted") && !t.to_lowercase().contains("quirehut"),
                 "{t}"
             );
         }

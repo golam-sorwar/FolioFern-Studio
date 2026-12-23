@@ -56,7 +56,7 @@ struct App {
 fn app_in(dir: Arc<tempfile::TempDir>) -> App {
     let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/debug")
-        .join(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX));
     assert!(worker.is_file(), "build ff-worker first");
     let (tx, events) = mpsc::channel();
     let shell = Arc::new(Fake {

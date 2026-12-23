@@ -32,7 +32,7 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 ## Download
 
 > [!NOTE]
-> QuireHut was called **FolioFern Studio** until version 0.2.0. Install it over the old version: your settings, history and recipes stay.
+> On macOS, the application appears as **QuireHut** in the Dock.
 
 | Your computer | Download | Then |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 <details>
 <summary><b>Update, remove, or solve a problem</b></summary>
 
-**Update:** download the new version and install it over the old one. Settings, history, recipes and unsaved work stay. The application never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
+**Update:** download the new version and install it over the old one. This version uses a new settings folder named `studio.quirehut.desktop`. Back up your previous settings and recipes before upgrading. The application never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
 
 **Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove quire-hut`.
 
@@ -125,18 +125,18 @@ The [help pages](docs/help.md) explain every part, with keyboard shortcuts.
 The same engine works in scripts:
 
 ```sh
-foliofern compress --max 200KB scan.pdf -o out
-foliofern resize --width 600 --height 600 --mode cover photo.jpg -o out
-foliofern run --recipe recipe.json *.jpg -o out --dry-run
-foliofern help
+quirehut-cli compress --max 200KB scan.pdf -o out
+quirehut-cli resize --width 600 --height 600 --mode cover photo.jpg -o out
+quirehut-cli run --recipe recipe.json *.jpg -o out --dry-run
+quirehut-cli help
 ```
 
-After installing the `.deb`, `foliofern` is ready to use. On other systems it stands beside the application:
+After installing the `.deb`, `quirehut-cli` is ready to use. On other systems it stands beside the application:
 
 | System | Path |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\QuireHut\foliofern.exe` |
-| Mac | `/Applications/QuireHut.app/Contents/MacOS/foliofern` |
+| Windows | `%LOCALAPPDATA%\QuireHut\quirehut-cli.exe` |
+| Mac | `/Applications/QuireHut.app/Contents/MacOS/quirehut-cli` |
 
 Results can be printed as JSON. Passwords are asked for, never taken as arguments.
 

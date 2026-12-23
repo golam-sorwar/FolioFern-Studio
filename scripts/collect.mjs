@@ -34,7 +34,7 @@ if (name === 'linux-x64' && appImage) {
   execFileSync('tar', [
     '-czf', `installers/${base}-setup.tar.gz`,
     '--transform=s|.*/|QuireHut-Setup/|',
-    `--transform=s|${base}.AppImage|FolioFern-Studio.AppImage|`,
+    `--transform=s|${base}.AppImage|QuireHut.AppImage|`,
     `installers/${base}.AppImage`,
     'packaging/install.py',
     'apps/desktop/src-tauri/icons/icon.png',

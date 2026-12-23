@@ -1,5 +1,330 @@
+<script lang="ts">
+import type { FormField } from '@/bindings/FormField';
+
+export type FormIssue = {
+  name: string;
+  kind: 'missing' | 'rule' | 'overflow' | 'limit' | 'script' | 'xfa' | 'signed' | 'locked';
+  text: string;
+};
+
+/** Reads a number as typed, with grouping signs or a comma decimal mark. */
+export function numberValue(input: string): number | null {
+  let t = input.trim().replace(/[\s\u00a0\u202f]/g, '');
+  if (!t) return null;
+  const dot = t.lastIndexOf('.'),
+    comma = t.lastIndexOf(',');
+  let point = -1;
+  if (dot >= 0 && comma >= 0) point = Math.max(dot, comma);
+  else if (comma >= 0) {
+    const grouped = t.split(',').length > 2 || (t.length - comma === 4 && /^\d{1,3}(,\d{3})+$/.test(t));
+    if (!grouped) point = comma;
+  } else if (dot >= 0) {
+    const grouped = t.split('.').length > 2 || (t.length - dot === 4 && /^\d{1,3}(\.\d{3})+$/.test(t));
+    if (!grouped) point = dot;
+  }
+  let plain = '';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]!;
+    if (c === '.' || c === ',') {
+      if (i === point) plain += '.';
+    } else plain += c;
+  }
+  if (!/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(plain)) return null;
+  const n = Number(plain);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Matches the date shapes the form rules know, without judging the calendar. */
+export function dateMatches(value: string, pattern: string): boolean {
+  if (!/yyyy|mmmm|mm|dd/i.test(pattern)) return true;
+  let source = '';
+  for (let i = 0; i < pattern.length;) {
+    const rest = pattern.slice(i).toLowerCase();
+    if (rest.startsWith('yyyy')) {
+      source += '\\d{4}';
+      i += 4;
+    } else if (rest.startsWith('mmmm')) {
+      source += '[A-Za-z]+';
+      i += 4;
+    } else if (rest.startsWith('mm')) {
+      source += '\\d{1,2}';
+      i += 2;
+    } else if (rest.startsWith('dd')) {
+      source += '\\d{1,2}';
+      i += 2;
+    } else if (rest.startsWith('m') || rest.startsWith('d')) {
+      source += '\\d{1,2}';
+      i += 1;
+    } else {
+      source += pattern[i]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      i++;
+    }
+  }
+  try {
+    return new RegExp(`^${source}$`).test(value.trim());
+  } catch {
+    return true;
+  }
+}
+
+/** A cautious guess whether text will be shrunk or lost in its box. */
+export function estimateOverflow(f: FormField, value: string): boolean {
+  if (
+    !value ||
+    (!['text', 'multiline', 'date', 'comb'].includes(f.typeName) &&
+      f.kind !== 'text' &&
+      f.kind !== 'multiline' &&
+      f.kind !== 'date')
+  )
+    return false;
+  const w = Math.max(1, f.area.w - 4),
+    h = Math.max(1, f.area.h - 4),
+    size = Math.min(12, Math.max(4, Math.min(14, f.area.h * 0.65)));
+  if (f.typeName === 'comb' && f.rule?.longest) return value.length > f.rule.longest;
+  if (f.kind === 'multiline') {
+    const lines = value.replace(/\r\n/g, '\n').split('\n'),
+      perLine = Math.max(1, Math.floor(w / (size * 0.55))),
+      count = lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+    return count * size * 1.2 > h + 1;
+  }
+  return value.length * size * 0.55 > w + 1;
+}
+
+/** What a person should check before applying or saving their answers. */
+export function reviewForm(
+  fields: FormField[],
+  entries: Record<string, string>,
+  opts: { signed?: boolean; encrypted?: boolean; mayEdit?: boolean; xfa?: boolean } = {},
+): FormIssue[] {
+  const out: FormIssue[] = [],
+    seen = new Set<string>();
+  for (const f of fields) {
+    if (seen.has(f.name)) continue;
+    seen.add(f.name);
+    const current = Object.prototype.hasOwnProperty.call(entries, f.name)
+      ? (entries[f.name] ?? '')
+      : f.typeName === 'password'
+        ? ''
+        : f.value;
+    if (f.required && !f.readOnly && !f.rule?.reckon && !current.trim())
+      out.push({ name: f.name, kind: 'missing', text: `“${f.name}” is required` });
+    if (f.script)
+      out.push({ name: f.name, kind: 'script', text: `“${f.name}” has a script. It is never run; check its value yourself` });
+    if (!current.trim() || f.typeName === 'password') continue;
+    const r = f.rule ?? {};
+    if (r.longest && current.length > r.longest)
+      out.push({ name: f.name, kind: 'limit', text: `“${f.name}” holds at most ${r.longest} characters` });
+    const numeric = (r.decimals !== undefined && r.decimals !== null) || r.least !== undefined || r.most !== undefined;
+    if (numeric) {
+      const n = numberValue(current);
+      if (n === null) out.push({ name: f.name, kind: 'rule', text: `“${f.name}” needs a number` });
+      else if (r.least !== undefined && n < r.least)
+        out.push({ name: f.name, kind: 'rule', text: `“${f.name}” needs ${r.least} or more` });
+      else if (r.most !== undefined && n > r.most)
+        out.push({ name: f.name, kind: 'rule', text: `“${f.name}” needs ${r.most} or less` });
+    } else if (r.date && !dateMatches(current, r.date)) {
+      out.push({ name: f.name, kind: 'rule', text: `“${f.name}” needs a date written as ${r.date}` });
+    }
+    if (
+      f.options.length &&
+      f.typeName !== 'editable-dropdown' &&
+      (f.kind === 'dropdown' || f.kind === 'list') &&
+      (f.typeName === 'multi-list' ? current.split('\n').filter(Boolean) : [current]).some((v) => !f.options.includes(v))
+    )
+      out.push({ name: f.name, kind: 'rule', text: `“${f.name}” has a choice that is not in its list` });
+    if (estimateOverflow(f, current)) out.push({ name: f.name, kind: 'overflow', text: `“${f.name}” may not fit its box` });
+  }
+  if (opts.xfa) out.push({ name: '', kind: 'xfa', text: 'This form uses XFA. It can’t be filled safely here' });
+  if (opts.encrypted && opts.mayEdit === false)
+    out.push({ name: '', kind: 'locked', text: 'The author restricted changes in this file. Filling may be refused' });
+  if (opts.signed)
+    out.push({
+      name: '',
+      kind: 'signed',
+      text: 'This document is signed. Applying entries or saving a new copy removes its signature',
+    });
+  return out;
+}
+
+/** What making field values permanent will lose. */
+export function flattenLosses(fields: FormField[]): string[] {
+  const out = [
+    'Fields become fixed content and can no longer be filled or exported.',
+    'Calculations and input rules stop. Current values stay as plain text.',
+    'Field appearances are painted onto the page. Empty fields disappear.',
+  ];
+  if (fields.some((f) => f.script)) out.push('Scripts are never run. They are removed.');
+  if (fields.some((f) => f.typeName === 'signature')) out.push('Empty signature fields are removed.');
+  return out;
+}
+
+/** Fields whose reopened value differs from what was entered. */
+export function mismatchedValues(fields: FormField[], wanted: Record<string, string>): string[] {
+  const out: string[] = [];
+  for (const [name, value] of Object.entries(wanted)) {
+    const f = fields.find((x) => x.name === name);
+    if (!f || f.typeName === 'password') continue;
+    const got = f.value.trim(),
+      want = value.trim();
+    if (!got && want) {
+      out.push(name);
+      continue;
+    }
+    if (got === want || f.rule?.date || f.rule?.reckon) continue;
+    const a = numberValue(got),
+      b = numberValue(want);
+    if (a !== null && b !== null && Math.abs(a - b) < 1e-9) continue;
+    out.push(name);
+  }
+  return out;
+}
+
+export interface SummaryField {
+  name: string;
+  page: number | null;
+}
+export interface FormSummary {
+  total: number;
+  filled: number;
+  requiredMissing: SummaryField[];
+  unsigned: string[];
+  nextMissing: SummaryField | null;
+}
+/** What remains before a fill-in can be called complete. */
+export function summarizeForm(fields: FormField[], entries: Record<string, string>): FormSummary {
+  const seen = new Set<string>(),
+    unique: FormField[] = [];
+  for (const f of fields) {
+    if (seen.has(f.name)) continue;
+    seen.add(f.name);
+    unique.push(f);
+  }
+  const value = (f: FormField) =>
+      Object.prototype.hasOwnProperty.call(entries, f.name) ? (entries[f.name] ?? '') : f.typeName === 'password' ? '' : f.value,
+    empty = (f: FormField) => {
+      const v = value(f).trim().toLowerCase();
+      return !v || (f.kind === 'checkbox' && ['off', 'false', 'no', '0'].includes(v));
+    },
+    fillable = unique.filter((f) => !['signature', 'button', 'unknown'].includes(f.typeName)),
+    requiredMissing = unique
+      .filter((f) => f.required && !f.readOnly && f.typeName !== 'signature' && empty(f))
+      .map((f) => ({ name: f.name, page: f.page })),
+    blank = unique.filter((f) => fillable.includes(f) && !f.readOnly && empty(f)),
+    unsigned = unique.filter((f) => f.typeName === 'signature' && empty(f)).map((f) => f.name),
+    next = requiredMissing[0] ?? blank[0] ?? null;
+  return {
+    total: fillable.length,
+    filled: fillable.filter((f) => !empty(f)).length,
+    requiredMissing,
+    unsigned,
+    nextMissing: next ? { name: next.name, page: next.page } : null,
+  };
+}
+
+export type ContactField = 'name' | 'email' | 'phone' | 'address' | 'initials';
+export const contactFieldList: { key: ContactField; label: string }[] = [
+  { key: 'name', label: 'Full name' },
+  { key: 'email', label: 'Email' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'address', label: 'Address' },
+  { key: 'initials', label: 'Initials' },
+];
+const CONTACT_KEY = 'quirehut.form.contact.v1';
+function safeStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+export function readContact(): Partial<Record<ContactField, string>> {
+  const store = safeStorage();
+  if (!store) return {};
+  try {
+    const raw = store.getItem(CONTACT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    const out: Partial<Record<ContactField, string>> = {};
+    for (const { key } of contactFieldList) {
+      const v = (parsed as Record<string, unknown>)[key];
+      if (typeof v === 'string' && v.trim()) out[key] = v.trim().slice(0, 200);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+/** Saves only the fields explicitly allowed for local storage. */
+export function saveContact(
+  values: Partial<Record<ContactField, string>>,
+  consent: Partial<Record<ContactField, boolean>>,
+): boolean {
+  const store = safeStorage();
+  if (!store) return false;
+  const saved: Partial<Record<ContactField, string>> = {};
+  for (const { key } of contactFieldList) {
+    const v = (values[key] ?? '').trim().slice(0, 200);
+    if (consent[key] && v) saved[key] = v;
+  }
+  try {
+    if (Object.keys(saved).length) store.setItem(CONTACT_KEY, JSON.stringify(saved));
+    else store.removeItem(CONTACT_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Deletes the local profile only; the document and its entries stay as they are. */
+export function deleteContact(): boolean {
+  const store = safeStorage();
+  if (!store) return false;
+  try {
+    store.removeItem(CONTACT_KEY);
+    return store.getItem(CONTACT_KEY) === null;
+  } catch {
+    return false;
+  }
+}
+export function contactFieldFor(f: FormField): ContactField | null {
+  const name = `${f.name} ${f.label}`
+    .toLowerCase()
+    .replace(/[_./-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!name) return null;
+  if (/\b(initials?|short name)\b/.test(name)) return 'initials';
+  if (/\b(e ?mail|email address)\b/.test(name)) return 'email';
+  if (/\b(phone|telephone|tel|mobile|cell)\b/.test(name)) return 'phone';
+  if (/\b(address|street|postal|mailing)\b/.test(name)) return 'address';
+  if (/\b(full ?name|full name|name|your name|printed name)\b/.test(name)) return 'name';
+  return null;
+}
+/** Matches contact values to ordinary text fields; it never fills signatures or passwords. */
+export function fillContact(fields: FormField[], values: Partial<Record<ContactField, string>>): Record<string, string> {
+  const out: Record<string, string> = {},
+    seen = new Set<string>();
+  for (const f of fields) {
+    if (seen.has(f.name) || f.readOnly || f.typeName === 'password' || f.typeName === 'signature') continue;
+    if (
+      f.kind !== 'text' ||
+      f.rule?.date ||
+      f.rule?.decimals !== undefined ||
+      f.rule?.least !== undefined ||
+      f.rule?.most !== undefined
+    )
+      continue;
+    seen.add(f.name);
+    const key = contactFieldFor(f),
+      v = key ? (values[key] ?? '').trim() : '';
+    if (key && v) out[f.name] = v;
+  }
+  return out;
+}
+</script>
+
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { Area } from '@/bindings/Area';
 import type { FieldKind } from '@/bindings/FieldKind';
 import type { Operation } from '@/bindings/Operation';
@@ -15,7 +340,7 @@ import { exportOnce } from '@/lib/candidate';
 import { editorKey, moved, ranges, type AddTool, type NoteTool } from '@/lib/editor';
 import { bytes, explain, fromPt, plural, stem } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
-import { openTool, report, settings } from '@/lib/store';
+import { notify, openTool, report, settings } from '@/lib/store';
 import CommentPanel from './CommentPanel.vue';
 import DocumentPanel from './DocumentPanel.vue';
 import EditPanel from './EditPanel.vue';
@@ -38,7 +363,7 @@ async function picture(): Promise<string | null> {
 const adds: { id: AddTool; label: string; icon: IconName }[] = [
   { id: 'text', label: 'Text', icon: 'text' },
   { id: 'picture', label: 'Picture', icon: 'image' },
-  { id: 'signature', label: 'Signature', icon: 'signature' },
+  { id: 'signature', label: 'Visual mark', icon: 'signature' },
   { id: 'link', label: 'Link', icon: 'link' },
   { id: 'rectangle', label: 'Box', icon: 'rect' },
   { id: 'ellipse', label: 'Ellipse', icon: 'ellipse' },
@@ -46,12 +371,21 @@ const adds: { id: AddTool; label: string; icon: IconName }[] = [
   { id: 'arrow', label: 'Arrow', icon: 'arrow' },
 ];
 const pad = ref(false),
-  signature = ref<{ points: Point[]; breaks: number[] } | null>(null),
+  signature = ref<{
+    points: Point[];
+    breaks: number[];
+    width?: number;
+    colour?: string;
+    rotation?: number;
+    kind?: string;
+    visual?: boolean;
+    label?: string;
+  } | null>(null),
   link = ref(''),
   help: Partial<Record<AddTool, string>> = {
     text: 'Click the page, or drag a box for the text to wrap in.',
     picture: 'Drag a box where the picture should go.',
-    signature: 'Drag a box where your signature should go.',
+    signature: 'Drag a box where your visual mark should go.',
     link: 'Drag over the words or picture to make clickable.',
     line: 'Drag from one end to the other.',
     arrow: 'Drag from the tail to the point.',
@@ -87,14 +421,19 @@ async function add() {
       pad.value = true;
       return;
     }
+    const xs = s.points.map((p) => p.x),
+      ys = s.points.map((p) => p.y),
+      w = Math.max(1, Math.max(...xs) - Math.min(...xs)),
+      h = Math.max(1, Math.max(...ys) - Math.min(...ys)),
+      k = Math.min(area.w / w, area.h / h);
     await ed.edit({
       op: 'add-shape',
       page,
       kind: 'polyline',
       points: placed(s.points, area),
       breaks: s.breaks,
-      stroke: '#16325c',
-      width: Math.max(0.8, area.h / 60),
+      stroke: s.colour ?? '#16325c',
+      width: Math.max(0.8, (s.width ?? 2.5) * k),
     });
   } else if (t === 'link') {
     const v = link.value.trim(),
@@ -183,7 +522,153 @@ const removeNote = () => {
 
 // Forms
 const changed = computed(() => Object.keys(ed.entries).length);
-const fill = () => void ed.applyEntries();
+const fields = ref<FormField[]>([]),
+  confirmFlatten = ref(false);
+let reading = 0;
+async function readFields(): Promise<FormField[]> {
+  const mine = ++reading,
+    list: FormField[] = [];
+  for (let p = 0; p < info.value.pages.length; p++) {
+    const c = await ed.load(p);
+    if (mine !== reading) return list;
+    if (c) list.push(...c.fields);
+  }
+  if (mine === reading) fields.value = list;
+  return list;
+}
+watch(
+  [mode, () => ed.formTool.value, () => ed.tab.session.version],
+  () => {
+    confirmFlatten.value = false;
+    if (mode.value === 'form' && ed.formTool.value === 'fill') void readFields();
+  },
+  { immediate: true },
+);
+const issues = computed(() =>
+  reviewForm(fields.value, ed.entries, {
+    signed: info.value.signed,
+    encrypted: info.value.encrypted,
+    mayEdit: info.value.mayEdit,
+    xfa: info.value.xfa,
+  }),
+);
+const losses = computed(() => flattenLosses(fields.value));
+const summary = computed(() => summarizeForm(fields.value, ed.entries));
+const contact = reactive<Record<ContactField, string>>({
+    name: '',
+    email: '',
+    phone: '',
+    address: '',
+    initials: '',
+  }),
+  consent = reactive<Record<ContactField, boolean>>({
+    name: false,
+    email: false,
+    phone: false,
+    address: false,
+    initials: false,
+  }),
+  savedContact = ref(false),
+  confirmContactDelete = ref(false);
+function readSavedContact() {
+  const saved = readContact();
+  for (const { key } of contactFieldList) {
+    contact[key] = saved[key] ?? '';
+    consent[key] = !!saved[key];
+  }
+  savedContact.value = Object.keys(saved).length > 0;
+  confirmContactDelete.value = false;
+}
+function keepContact() {
+  if (saveContact({ ...contact }, { ...consent })) {
+    savedContact.value = true;
+    confirmContactDelete.value = false;
+    notify('Contact saved', 'Only the ticked fields stay on this computer.');
+  } else notify('Contact not saved', 'Local storage is unavailable', 'error');
+}
+function removeContact() {
+  if (!confirmContactDelete.value) {
+    confirmContactDelete.value = true;
+    return;
+  }
+  if (deleteContact()) {
+    for (const { key } of contactFieldList) {
+      contact[key] = '';
+      consent[key] = false;
+    }
+    savedContact.value = false;
+    confirmContactDelete.value = false;
+    notify('Saved contact deleted', 'The document and its entries were not changed.');
+  } else notify('Contact not deleted', 'Local storage is unavailable', 'error');
+}
+function useContact() {
+  const values: Partial<Record<ContactField, string>> = {};
+  for (const { key } of contactFieldList) {
+    const v = contact[key].trim();
+    if (v) values[key] = v;
+  }
+  const matched = fillContact(fields.value, values),
+    count = Object.keys(matched).length;
+  for (const [name, value] of Object.entries(matched)) ed.entries[name] = value;
+  notify(
+    count ? `${plural(count, 'field')} filled from contact` : 'No field matched the contact',
+    count ? 'Check them before applying.' : 'Name fields like name, email, phone, address or initials.',
+  );
+}
+async function focusField(name: string) {
+  const f = fields.value.find((x) => x.name === name);
+  if (!f) return;
+  if (f.page !== null) ed.goTo(f.page);
+  await nextTick();
+  const ping = () => window.dispatchEvent(new CustomEvent('quirehut-field', { detail: name }));
+  ping();
+  window.setTimeout(ping, 50);
+  window.setTimeout(ping, 160);
+}
+function stepField(detail: { name: string; dir: number }) {
+  const names = [
+    ...new Set(fields.value.filter((f) => !['signature', 'button', 'unknown'].includes(f.typeName)).map((f) => f.name)),
+  ];
+  if (!names.length) return;
+  const at = names.indexOf(detail.name),
+    next = names[(Math.max(0, at) + detail.dir + names.length) % names.length];
+  if (next) void focusField(next);
+}
+function goNext() {
+  const next = summary.value.nextMissing;
+  if (next) void focusField(next.name);
+}
+function onFieldStep(e: Event) {
+  const d = (e as CustomEvent).detail as { name?: unknown; dir?: unknown } | undefined;
+  if (typeof d?.name === 'string' && typeof d.dir === 'number') stepField({ name: d.name, dir: d.dir < 0 ? -1 : 1 });
+}
+onMounted(() => {
+  window.addEventListener('quirehut-field-step', onFieldStep);
+  readSavedContact();
+});
+onUnmounted(() => window.removeEventListener('quirehut-field-step', onFieldStep));
+async function fill() {
+  if (ed.pendingText.value && !(await ed.pendingText.value())) return;
+  const wanted = { ...ed.entries };
+  if (!Object.keys(wanted).length) return;
+  if (!(await ed.applyEntries())) return;
+  const reopened = await readFields();
+  const bad = mismatchedValues(reopened, wanted);
+  if (bad.length)
+    notify(
+      'Check the applied values',
+      `${plural(bad.length, 'field')} changed when read again: ${bad.slice(0, 4).join(', ')}.`,
+      'error',
+    );
+}
+function discard() {
+  for (const name of Object.keys(ed.entries)) delete ed.entries[name];
+  void readFields();
+}
+async function makePermanent() {
+  if (ed.pendingText.value && !(await ed.pendingText.value())) return;
+  if (await ed.edit({ op: 'flatten', annotations: false, forms: true })) confirmFlatten.value = false;
+}
 const field = ref({ name: '', options: '', required: false, tooltip: '' }),
   kinds: { value: FieldKind; label: string }[] = [
     { value: 'text', label: 'Text' },
@@ -413,8 +898,11 @@ const openWith = async (tool: string) => {
       ></template>
       <template v-if="ed.addTool.value === 'signature'"
         ><button type="button" class="btn" @click="pad = true">
-          <AppIcon name="signature" :size="18" />{{ signature ? 'Draw again' : 'Draw signature' }}
-        </button></template
+          <AppIcon name="signature" :size="18" />{{ signature ? 'Change visual mark' : 'Draw or type visual mark' }}
+        </button>
+        <p class="hint">
+          A visual mark is a picture of a signature or initials. For a verified digital identity, use Sign with a certificate.
+        </p></template
       >
       <div v-if="!['picture', 'signature', 'link'].includes(ed.addTool.value)" class="field">
         <span class="label">Colour</span><ColourField v-model="style.colour" label="Colour" />
@@ -532,19 +1020,100 @@ const openWith = async (tool: string) => {
           }}
         </p>
         <div v-if="info.xfa" class="note warn">
-          <AppIcon name="warning" :size="18" />This form also uses a dynamic format that can’t be filled safely here.
+          <AppIcon name="warning" :size="18" />This form uses XFA, which can’t be filled safely here.
+        </div>
+        <div v-if="info.encrypted" class="note warn">
+          <AppIcon name="shield" :size="18" />This file is password protected. If the author restricted changes, filling is
+          refused; open it with the permissions password to change it. Passwords are never saved in drafts or logs.
+        </div>
+        <div v-if="info.signed" class="note warn">
+          <AppIcon name="info" :size="18" />This document is signed. Applying entries or saving a copy removes its signature. Your
+          original stays unchanged.
+        </div>
+        <div class="note" role="status" aria-label="Completion summary">
+          <AppIcon name="checklist" :size="18" />
+          <div>
+            <strong>{{ summary.filled }} of {{ summary.total }} fields filled</strong>
+            <p v-if="summary.requiredMissing.length" class="hint">
+              Required still missing: {{ summary.requiredMissing.map((x) => x.name).join(', ') }}
+            </p>
+            <p v-if="summary.unsigned.length" class="hint">Unsigned signature fields: {{ summary.unsigned.join(', ') }}</p>
+            <p v-if="!summary.requiredMissing.length && !summary.unsigned.length" class="hint">
+              Required answers are complete. Check them before applying.
+            </p>
+            <div class="row wrap">
+              <button v-if="summary.nextMissing" type="button" class="btn" @click="goNext">
+                Next missing: {{ summary.nextMissing.name }}
+              </button>
+              <button v-if="summary.unsigned.length" type="button" class="btn" @click="openWith('sign')">Open Sign tool</button>
+            </div>
+            <p class="hint">Tab moves between fields. Enter or Alt with an arrow key goes to the next or previous field.</p>
+          </div>
+        </div>
+        <div v-if="issues.length" class="note warn" role="status">
+          <AppIcon name="warning" :size="18" />
+          <div>
+            <strong>Check before saving</strong>
+            <ul class="review">
+              <li v-for="(x, i) in issues" :key="i">{{ x.text }}</li>
+            </ul>
+          </div>
         </div>
         <button type="button" class="btn primary" :disabled="ed.busy.value || !changed" @click="fill">
           Apply {{ changed ? plural(changed, 'entry', 'entries') : 'entries' }}</button
-        ><button
-          v-if="info.formFields"
+        ><button v-if="changed" type="button" class="btn" :disabled="ed.busy.value" @click="discard">Discard changes</button>
+        <button
+          v-if="info.formFields && !confirmFlatten"
           type="button"
           class="btn"
           :disabled="ed.busy.value || !!changed"
-          @click="act({ op: 'flatten', annotations: false, forms: true })"
+          @click="confirmFlatten = true"
         >
           Make entries permanent
-        </button></template
+        </button>
+        <template v-if="confirmFlatten">
+          <div class="note warn" role="group" aria-label="Making fields permanent">
+            <AppIcon name="warning" :size="18" />
+            <div>
+              <strong>Making fields permanent will:</strong>
+              <ul class="review">
+                <li v-for="l in losses" :key="l">{{ l }}</li>
+              </ul>
+            </div>
+          </div>
+          <div class="two">
+            <button type="button" class="btn primary" :disabled="ed.busy.value" @click="makePermanent">
+              Make fields permanent</button
+            ><button type="button" class="btn" :disabled="ed.busy.value" @click="confirmFlatten = false">Cancel</button>
+          </div>
+        </template>
+        <details class="more">
+          <summary>Local contact</summary>
+          <div class="stack">
+            <p class="hint">Kept on this computer only. Signatures, passwords and form answers are never saved here.</p>
+            <div v-for="f in contactFieldList" :key="f.key" class="contact-row">
+              <label class="field grow"
+                ><span class="label">{{ f.label }}</span
+                ><input v-model="contact[f.key]" class="input" :aria-label="f.label" autocomplete="off"
+              /></label>
+              <label class="tick-small"
+                ><input v-model="consent[f.key]" type="checkbox" :aria-label="`Save ${f.label} on this computer`" /><span
+                  >Save</span
+                ></label
+              >
+            </div>
+            <button type="button" class="btn" :disabled="!fields.length" @click="useContact">Fill matching fields</button>
+            <button type="button" class="btn" @click="keepContact">Save on this computer</button>
+            <button v-if="savedContact || confirmContactDelete" type="button" class="btn" @click="removeContact">
+              {{ confirmContactDelete ? 'Confirm delete saved contact' : 'Delete saved contact' }}
+            </button>
+            <p v-if="confirmContactDelete" class="hint">
+              Only the local contact is deleted. The document and its entries stay.
+              <button type="button" class="link" @click="confirmContactDelete = false">Cancel</button>
+            </p>
+          </div>
+        </details>
+        <p class="hint">Your original stays unchanged. Save a copy to keep these changes.</p></template
       >
       <template v-else
         ><SegmentedControl
@@ -741,6 +1310,26 @@ dd {
 }
 .checks .ok svg {
   color: var(--action);
+}
+.review {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+  list-style: disc;
+}
+.contact-row {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.tick-small {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  padding-bottom: 4px;
 }
 .tiles {
   display: grid;

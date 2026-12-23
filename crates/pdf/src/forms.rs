@@ -6,16 +6,21 @@ use crate::{
     geom::Matrix,
     rule,
 };
-use ff_core::{Area, FfError, FieldKind, FieldValue, FormField, NewField, Result};
+use ff_core::{Area, FfError, FieldKind, FieldValue, FormField, NewField, Reckon, Result};
 use lopdf::{Dictionary, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const READ_ONLY: i64 = 1;
 pub(crate) const REQUIRED: i64 = 1 << 1;
+const NO_EXPORT: i64 = 1 << 2;
 pub(crate) const MULTILINE: i64 = 1 << 12;
+const PASSWORD: i64 = 1 << 13;
 pub(crate) const RADIO: i64 = 1 << 15;
 const PUSH: i64 = 1 << 16;
+/// Combo for choices, and comb spacing for text.
 pub(crate) const COMBO: i64 = 1 << 17;
+const EDIT: i64 = 1 << 18;
+const MULTI: i64 = 1 << 21;
 
 pub(crate) struct Field {
     pub id: ObjectId,
@@ -23,6 +28,7 @@ pub(crate) struct Field {
     pub ty: Vec<u8>,
     pub flags: i64,
     value: String,
+    default_value: String,
     options: Vec<(String, String)>,
     label: String,
     da: String,
@@ -31,6 +37,36 @@ pub(crate) struct Field {
 
 pub(crate) fn form(doc: &Doc) -> Option<&Dictionary> {
     doc.sub(doc.catalog().ok()?, "AcroForm")
+}
+fn read_options(doc: &Doc, d: &Dictionary) -> Vec<(String, String)> {
+    doc.key(d, "Opt")
+        .and_then(|a| a.as_array().ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|o| match doc.get(o) {
+            Object::Array(p) => {
+                let a = read_text(doc.get(p.first()?))?;
+                let b = p
+                    .get(1)
+                    .and_then(|o| read_text(doc.get(o)))
+                    .unwrap_or_else(|| a.clone());
+                Some((a, b))
+            }
+            s => read_text(s).map(|s| (s.clone(), s)),
+        })
+        .collect()
+}
+fn value_text(doc: &Doc, v: Option<&Object>, ty: &[u8], flags: i64) -> String {
+    match v {
+        None | Some(Object::Null) => String::new(),
+        Some(Object::Array(a)) if ty == b"Ch" && flags & MULTI != 0 => a
+            .iter()
+            .filter_map(|o| read_text(doc.get(o)))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(Object::Array(a)) => a.first().and_then(|o| read_text(doc.get(o))).unwrap_or_default(),
+        Some(v) => read_text(v).unwrap_or_default(),
+    }
 }
 pub(crate) fn load(doc: &Doc) -> Vec<Field> {
     let Some(f) = form(doc) else { return vec![] };
@@ -41,6 +77,8 @@ pub(crate) fn load(doc: &Doc) -> Vec<Field> {
         ty: Vec<u8>,
         flags: i64,
         value: Option<Object>,
+        default: Option<Object>,
+        options: Option<Vec<(String, String)>>,
         da: String,
     }
     let mut todo: Vec<(ObjectId, Up)> = doc
@@ -58,6 +96,8 @@ pub(crate) fn load(doc: &Doc) -> Vec<Field> {
                     ty: vec![],
                     flags: 0,
                     value: None,
+                    default: None,
+                    options: None,
                     da: da.clone(),
                 },
             )
@@ -81,6 +121,12 @@ pub(crate) fn load(doc: &Doc) -> Vec<Field> {
             .map_or(up.ty, |t| t.to_vec());
         let flags = doc.key(d, "Ff").and_then(num).map_or(up.flags, |v| v as i64);
         let value = doc.key(d, "V").cloned().or(up.value);
+        let default = doc.key(d, "DV").cloned().or(up.default);
+        let options = if doc.key(d, "Opt").is_some() {
+            Some(read_options(doc, d))
+        } else {
+            up.options
+        };
         let da = doc.key(d, "DA").and_then(read_text).unwrap_or(up.da);
         let kids: Vec<ObjectId> = doc
             .key(d, "Kids")
@@ -99,35 +145,22 @@ pub(crate) fn load(doc: &Doc) -> Vec<Field> {
                         ty: ty.clone(),
                         flags,
                         value: value.clone(),
+                        default: default.clone(),
+                        options: options.clone(),
                         da: da.clone(),
                     },
                 ));
             }
             continue;
         }
-        let options = doc
-            .key(d, "Opt")
-            .and_then(|a| a.as_array().ok())
-            .into_iter()
-            .flatten()
-            .filter_map(|o| match doc.get(o) {
-                Object::Array(p) => Some((read_text(doc.get(p.first()?))?, read_text(doc.get(p.get(1)?))?)),
-                s => read_text(s).map(|s| (s.clone(), s)),
-            })
-            .collect();
         out.push(Field {
             id,
             name,
-            ty,
+            ty: ty.clone(),
             flags,
-            value: value
-                .as_ref()
-                .and_then(|v| match v {
-                    Object::Array(a) => a.first().and_then(read_text),
-                    v => read_text(v),
-                })
-                .unwrap_or_default(),
-            options,
+            value: value_text(doc, value.as_ref(), &ty, flags),
+            default_value: value_text(doc, default.as_ref(), &ty, flags),
+            options: options.unwrap_or_default(),
             label: doc.key(d, "TU").and_then(read_text).unwrap_or_default(),
             da,
             widgets: if kids.is_empty() { vec![id] } else { kids },
@@ -172,26 +205,33 @@ pub fn fields(doc: &Doc) -> Vec<FormField> {
         .flat_map(|f| {
             let (rule, _, script) = doc.dict(f.id).map(|d| rule::read(doc, d)).unwrap_or_default();
             let (kind, ty) = match f.ty.as_slice() {
+                b"Tx" if f.flags & PASSWORD != 0 => (Some(FieldKind::Text), "password"),
                 b"Tx" if f.flags & MULTILINE != 0 => (Some(FieldKind::Multiline), "text"),
                 b"Tx" if rule.as_ref().is_some_and(|r| r.date.is_some()) => (Some(FieldKind::Text), "date"),
+                b"Tx" if f.flags & COMBO != 0 => (Some(FieldKind::Text), "comb"),
                 b"Tx" => (Some(FieldKind::Text), "text"),
                 b"Btn" if f.flags & PUSH != 0 => (None, "button"),
                 b"Btn" if f.flags & RADIO != 0 => (None, "radio"),
                 b"Btn" => (Some(FieldKind::Checkbox), "checkbox"),
-                b"Ch" => (
-                    Some(FieldKind::Dropdown),
-                    if f.flags & COMBO != 0 { "dropdown" } else { "list" },
-                ),
+                b"Ch" if f.flags & COMBO != 0 && f.flags & EDIT != 0 => {
+                    (Some(FieldKind::Dropdown), "editable-dropdown")
+                }
+                b"Ch" if f.flags & COMBO != 0 => (Some(FieldKind::Dropdown), "dropdown"),
+                b"Ch" if f.flags & MULTI != 0 => (Some(FieldKind::List), "multi-list"),
+                b"Ch" => (Some(FieldKind::List), "list"),
                 b"Sig" => (None, "signature"),
                 _ => (None, "unknown"),
             };
-            // A radio group appears once per button, carrying that button's export value.
-            let each: Vec<ObjectId> = if ty == "radio" {
-                f.widgets.clone()
+            // Every widget of a field is shown, so repeated widgets stay in step by name.
+            // A secret password value is never handed to the page or a data file.
+            let value = if f.flags & PASSWORD != 0 {
+                String::new()
             } else {
-                f.widgets.iter().take(1).copied().collect()
+                f.value.clone()
             };
-            each.into_iter()
+            f.widgets
+                .iter()
+                .copied()
                 .map(|w| {
                     let page = pages.get(&w).copied();
                     let area = page
@@ -218,7 +258,7 @@ pub fn fields(doc: &Doc) -> Vec<FormField> {
                         label: f.label.clone(),
                         kind,
                         type_name: ty.into(),
-                        value: f.value.clone(),
+                        value: value.clone(),
                         options,
                         page,
                         area,
@@ -356,8 +396,30 @@ fn frame(doc: &Doc, d: &Dictionary, w: f64, h: f64) -> String {
     s
 }
 
+/// Replaces letters no bundled face can draw, so the rest of the value still shows and the loss is named.
+fn usable_text(f: &mut Fonts, value: &str, st: Style, doc: &mut Doc, title: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut missing = false;
+    for c in value.chars() {
+        if c.is_whitespace() || c.is_control() || f.width(&c.to_string(), st).is_ok() {
+            out.push(c);
+        } else {
+            out.push('?');
+            missing = true;
+        }
+    }
+    if missing {
+        doc.warn(
+            "field-glyphs-missing",
+            format!("characters the font lacks were replaced in “{title}”"),
+        );
+    }
+    out
+}
+
 /// Draws a field value into a widget-sized form, in the widget's own space. With `choices`, a list that shows
-/// them all and marks the value.
+/// them all and marks the selected ones.
+#[allow(clippy::too_many_arguments)]
 fn text_appearance(
     doc: &mut Doc,
     w: ObjectId,
@@ -365,6 +427,10 @@ fn text_appearance(
     da: &str,
     multiline: bool,
     choices: Option<&[String]>,
+    selected: Option<&[String]>,
+    max_len: Option<usize>,
+    comb: bool,
+    password: bool,
 ) -> Result<()> {
     let d = doc.dict(w)?.clone();
     let r = doc
@@ -403,24 +469,34 @@ fn text_appearance(
         doc.warn("field-font-changed", "field text was drawn in a standard font");
     }
     let mut f = Fonts::default();
+    let raw = if password {
+        "*".repeat(value.chars().count())
+    } else {
+        value.to_owned()
+    };
+    let raw = usable_text(&mut f, &raw, st, doc, &title);
+    let choice_lines: Option<Vec<String>> =
+        choices.map(|c| c.iter().map(|l| usable_text(&mut f, l, st, doc, &title)).collect());
+    let selected_lines: Option<Vec<String>> =
+        selected.map(|c| c.iter().map(|l| usable_text(&mut f, l, st, doc, &title)).collect());
     let least = 5.0f64.min(if asked > 0.0 { asked } else { 5.0 });
     let mut size = if asked > 0.0 {
         asked
-    } else if multiline || choices.is_some() {
+    } else if multiline || choice_lines.is_some() {
         11.0
     } else {
         (bh * 0.65).clamp(4.0, 14.0)
     };
-    let mut lines = vec![value.replace(['\r', '\n'], " ")];
-    if let Some(c) = choices {
-        lines = c.to_vec();
+    let mut lines = vec![raw.replace(['\r', '\n'], " ")];
+    if let Some(c) = &choice_lines {
+        lines = c.clone();
         size = size.min(((bh - 4.0) / (c.len().max(1) as f64 * 1.2)).max(least));
     } else if multiline {
         // Text shrinks before any of it is hidden, whatever size was asked for.
         loop {
             lines = broken(
                 &mut f,
-                &value.replace("\r\n", "\n").replace('\r', "\n"),
+                &raw.replace("\r\n", "\n").replace('\r', "\n"),
                 st,
                 size,
                 bw - 4.0,
@@ -442,35 +518,60 @@ fn text_appearance(
             }
         }
     }
+    let cells = (comb && !multiline && choice_lines.is_none())
+        .then_some(max_len)
+        .flatten()
+        .filter(|n| *n > 0);
+    if let Some(n) = cells {
+        let cell = bw / n as f64;
+        size = size.min(cell * 1.3).max(least.min(bh * 0.5));
+        if lines[0].chars().count() > n {
+            doc.warn("field-overflow", title.clone());
+        }
+    }
     if asked > 0.0 && size < asked - 0.01 {
-        doc.warn("field-text-smaller", title);
+        doc.warn("field-text-smaller", title.clone());
     }
     let mut c = Canvas {
         ops: format!("{frame}/Tx BMC q 1 1 {:.2} {:.2} re W n\n", bw - 2.0, bh - 2.0),
         ..Default::default()
     };
-    for (i, l) in lines.iter().enumerate() {
-        let y = if multiline || choices.is_some() {
-            bh - 2.0 - size * (0.95 + 1.2 * i as f64)
-        } else {
-            (bh - size * 0.7) / 2.0
-        };
-        let room = bw - 4.0 - f.width(l, st)? * size;
-        let x = 2.0
-            + match align {
-                1 => (room / 2.0).max(0.0),
-                2 => room.max(0.0),
-                _ => 0.0,
-            };
-        if choices.is_some() && l == value && !value.is_empty() {
-            c.ops += &format!(
-                "q 0.8 0.87 0.96 rg 1 {:.2} {:.2} {:.2} re f Q\n",
-                y - 0.25 * size,
-                bw - 2.0,
-                size * 1.2
-            );
+    if let Some(n) = cells {
+        let cell = bw / n as f64;
+        let y = (bh - size * 0.7) / 2.0;
+        for (i, ch) in lines[0].chars().take(n).enumerate() {
+            let l = ch.to_string();
+            let w = f.width(&l, st)? * size;
+            let x = i as f64 * cell + (cell - w) / 2.0;
+            c.line(doc, &mut f, &l, st, size, &ink, Matrix::translate(x, y))?;
         }
-        c.line(doc, &mut f, l, st, size, &ink, Matrix::translate(x, y))?;
+    } else {
+        for (i, l) in lines.iter().enumerate() {
+            let y = if multiline || choice_lines.is_some() {
+                bh - 2.0 - size * (0.95 + 1.2 * i as f64)
+            } else {
+                (bh - size * 0.7) / 2.0
+            };
+            let room = bw - 4.0 - f.width(l, st)? * size;
+            let x = 2.0
+                + match align {
+                    1 => (room / 2.0).max(0.0),
+                    2 => room.max(0.0),
+                    _ => 0.0,
+                };
+            let marked = selected_lines
+                .as_ref()
+                .map_or_else(|| !value.is_empty() && l == value, |s| s.iter().any(|x| x == l));
+            if choice_lines.is_some() && marked {
+                c.ops += &format!(
+                    "q 0.8 0.87 0.96 rg 1 {:.2} {:.2} {:.2} re f Q\n",
+                    y - 0.25 * size,
+                    bw - 2.0,
+                    size * 1.2
+                );
+            }
+            c.line(doc, &mut f, l, st, size, &ink, Matrix::translate(x, y))?;
+        }
     }
     c.ops += "Q EMC";
     f.finish(doc)?;
@@ -488,19 +589,58 @@ fn text_appearance(
 
 /// Draws the value of a field again, or an empty one.
 fn draw_value(doc: &mut Doc, f: &Field, value: &str) -> Result<()> {
+    let (rule_read, shape, _) = rule::read(doc, doc.dict(f.id)?);
     if f.ty == b"Ch" {
         let shown = f.options.iter().find(|o| o.0 == value).map_or(value, |o| &o.1);
         let all: Vec<String> = f.options.iter().map(|o| o.1.clone()).collect();
+        let multi = f.flags & MULTI != 0;
+        let chosen: Vec<String> = if value.is_empty() {
+            vec![]
+        } else if multi {
+            value
+                .split('\n')
+                .map(|v| {
+                    f.options
+                        .iter()
+                        .find(|o| o.0 == v)
+                        .map_or_else(|| v.to_owned(), |o| o.1.clone())
+                })
+                .collect()
+        } else {
+            vec![shown.to_owned()]
+        };
         let list = (f.flags & COMBO == 0).then_some(all.as_slice());
+        let marks = (f.flags & COMBO == 0).then_some(chosen.as_slice());
         for w in &f.widgets {
-            text_appearance(doc, *w, shown, &f.da, false, list)?;
+            text_appearance(doc, *w, shown, &f.da, false, list, marks, None, false, false)?;
         }
         return Ok(());
     }
-    let (_, shape, _) = rule::read(doc, doc.dict(f.id)?);
-    let shown = rule::shown(value, &shape);
+    let shown = if f.flags & PASSWORD != 0 {
+        value.to_owned()
+    } else {
+        rule::shown(value, &shape)
+    };
+    let comb = f.flags & COMBO != 0;
+    let max_len = if comb {
+        rule_read.and_then(|r| r.longest).map(|n| n as usize)
+    } else {
+        None
+    };
+    let password = f.flags & PASSWORD != 0;
     for w in &f.widgets {
-        text_appearance(doc, *w, &shown, &f.da, f.flags & MULTILINE != 0, None)?;
+        text_appearance(
+            doc,
+            *w,
+            &shown,
+            &f.da,
+            f.flags & MULTILINE != 0,
+            None,
+            None,
+            max_len,
+            comb,
+            password,
+        )?;
     }
     Ok(())
 }
@@ -513,7 +653,15 @@ pub(crate) fn redraw(doc: &mut Doc, field: &str) -> Result<()> {
         None => Ok(()),
     }
 }
-/// Works out the fields that depend on others, in the order the form gives.
+struct Calc {
+    id: ObjectId,
+    name: String,
+    how: Reckon,
+    from: Vec<String>,
+    decimals: Option<u8>,
+}
+
+/// Warns about formulas that can never be worked out, then works out the rest in dependency order.
 fn reckon(doc: &mut Doc) -> Result<()> {
     let order: Vec<ObjectId> = form(doc)
         .and_then(|f| doc.key(f, "CO"))
@@ -523,50 +671,189 @@ fn reckon(doc: &mut Doc) -> Result<()> {
         .filter_map(|o| o.as_reference().ok())
         .collect();
     let all = load(doc);
-    let mut todo: Vec<&Field> = order.iter().filter_map(|i| all.iter().find(|f| f.id == *i)).collect();
-    todo.extend(all.iter().filter(|f| !order.contains(&f.id)));
-    let mut now: HashMap<&str, String> = all.iter().map(|f| (f.name.as_str(), f.value.clone())).collect();
-    for f in todo {
-        if f.ty != b"Tx" {
-            continue;
-        }
-        let (r, _, _) = rule::read(doc, doc.dict(f.id)?);
-        let Some((r, how)) = r.and_then(|r| r.reckon.map(|h| (r, h))) else {
+    let mut calcs: HashMap<String, Calc> = HashMap::new();
+    let mut shapes: HashMap<String, rule::Shape> = HashMap::new();
+    let mut warnings: Vec<(&str, String)> = vec![];
+    for f in &all {
+        let Ok(d) = doc.dict(f.id) else { continue };
+        let (r, shape, script) = rule::read(doc, d);
+        shapes.insert(f.name.clone(), shape);
+        let Some(r) = r else {
+            if script {
+                warnings.push(("calculations-not-run", f.name.clone()));
+            }
             continue;
         };
-        let mut v = vec![];
-        for n in &r.from {
-            // A name may stand for a whole group of fields.
+        if f.ty == b"Tx" && r.reckon.is_some() {
+            if script {
+                warnings.push((
+                    "formula-conflict",
+                    format!(
+                        "“{}” has both a calculation and a script; the script is never run",
+                        f.name
+                    ),
+                ));
+            }
+            calcs.insert(
+                f.name.clone(),
+                Calc {
+                    id: f.id,
+                    name: f.name.clone(),
+                    how: r.reckon.unwrap_or(Reckon::Sum),
+                    from: r.from.clone(),
+                    decimals: r.decimals,
+                },
+            );
+        } else if script {
+            warnings.push(("calculations-not-run", f.name.clone()));
+        }
+    }
+    // A name may stand for a whole group of fields. Missing ones still count as zero, and are named.
+    let names: Vec<String> = all.iter().map(|f| f.name.clone()).collect();
+    let keys: Vec<String> = calcs.keys().cloned().collect();
+    for key in &keys {
+        let Some(c) = calcs.get_mut(key) else { continue };
+        let mut expanded = vec![];
+        for n in &c.from {
             let lead = format!("{n}.");
-            for (_, x) in all
+            let found: Vec<String> = names
                 .iter()
-                .map(|f| (f, f.name.as_str()))
-                .filter(|x| x.1 == n || x.1.starts_with(&lead))
-            {
-                let t = now.get(x).map_or("", String::as_str);
-                let shape = all
-                    .iter()
-                    .find(|f| f.name == x)
-                    .and_then(|f| doc.dict(f.id).ok())
-                    .map(|d| rule::read(doc, d).1)
-                    .unwrap_or_default();
-                match rule::number(t, &shape) {
-                    Some(n) => v.push(n),
-                    None => {
-                        if !matches!(t.trim(), "" | "Off") {
-                            doc.warn("not-a-number", x);
-                        }
-                        v.push(0.0);
-                    }
+                .filter(|x| *x == n || x.starts_with(&lead))
+                .cloned()
+                .collect();
+            if found.is_empty() {
+                warnings.push((
+                    "formula-missing",
+                    format!("“{}” calculates from “{n}”, which is not in this form", c.name),
+                ));
+            }
+            expanded.extend(found);
+        }
+        c.from = expanded;
+    }
+    for (code, detail) in warnings {
+        doc.warn(code, detail);
+    }
+    let ordered_ids: Vec<ObjectId> = {
+        let mut seen = HashSet::new();
+        let mut ids = vec![];
+        for id in order.iter().copied().chain(all.iter().map(|f| f.id)) {
+            if seen.insert(id) {
+                ids.push(id);
+            }
+        }
+        ids
+    };
+    let sequence: Vec<String> = ordered_ids
+        .iter()
+        .filter_map(|i| all.iter().find(|f| f.id == *i))
+        .map(|f| f.name.clone())
+        .collect();
+    let mut state: HashMap<String, u8> = HashMap::new();
+    let mut stack: Vec<String> = vec![];
+    let mut done: Vec<String> = vec![];
+    let mut bad: HashSet<String> = HashSet::new();
+    let mut cycles: Vec<String> = vec![];
+    fn visit(
+        name: &str,
+        calcs: &HashMap<String, Calc>,
+        state: &mut HashMap<String, u8>,
+        stack: &mut Vec<String>,
+        done: &mut Vec<String>,
+        bad: &mut HashSet<String>,
+        cycles: &mut Vec<String>,
+    ) {
+        match state.get(name).copied() {
+            Some(2) => return,
+            Some(1) => {
+                if let Some(pos) = stack.iter().position(|x| x == name) {
+                    let mut chain: Vec<String> = stack[pos..].to_vec();
+                    chain.push(name.to_owned());
+                    cycles.push(chain.join(" → "));
+                    bad.extend(stack[pos..].iter().cloned());
+                }
+                return;
+            }
+            _ => {}
+        }
+        let Some(c) = calcs.get(name) else { return };
+        state.insert(name.to_owned(), 1);
+        stack.push(name.to_owned());
+        let mut ok = true;
+        for dep in &c.from {
+            if calcs.contains_key(dep) {
+                visit(dep, calcs, state, stack, done, bad, cycles);
+                if bad.contains(dep) {
+                    ok = false;
                 }
             }
         }
-        let value = rule::stored(rule::reckon(how, &v), r.decimals);
-        if value != f.value {
-            doc.dict_mut(f.id)?.set("V", text(&value));
-            draw_value(doc, f, &value)?;
+        stack.pop();
+        state.insert(name.to_owned(), 2);
+        if ok && !bad.contains(name) {
+            done.push(name.to_owned());
+        } else {
+            bad.insert(name.to_owned());
         }
-        now.insert(&f.name, value);
+    }
+    for name in &sequence {
+        if calcs.contains_key(name) {
+            visit(name, &calcs, &mut state, &mut stack, &mut done, &mut bad, &mut cycles);
+        }
+    }
+    for chain in cycles {
+        doc.warn(
+            "formula-cycle",
+            format!("these fields calculate from each other: {chain}"),
+        );
+    }
+    let mut now: HashMap<String, String> = all.iter().map(|f| (f.name.clone(), f.value.clone())).collect();
+    for name in &done {
+        let Some(c) = calcs.get(name) else { continue };
+        let mut v = vec![];
+        for x in &c.from {
+            let t = now.get(x).map_or("", String::as_str);
+            let shape = shapes.get(x).cloned().unwrap_or_default();
+            match rule::number(t, &shape) {
+                Some(n) => v.push(n),
+                None => {
+                    if !matches!(t.trim(), "" | "Off") {
+                        doc.warn("not-a-number", x.clone());
+                    }
+                    v.push(0.0);
+                }
+            }
+        }
+        let value = rule::stored(rule::reckon(c.how, &v), c.decimals);
+        if let Some(f) = all.iter().find(|f| f.id == c.id) {
+            if value != f.value {
+                doc.dict_mut(f.id)?.set("V", text(&value));
+                draw_value(doc, f, &value)?;
+            }
+        }
+        now.insert(c.name.clone(), value);
+    }
+    if !done.is_empty() {
+        let done_ids: HashSet<ObjectId> = done.iter().filter_map(|n| calcs.get(n).map(|c| c.id)).collect();
+        let mut ordered: Vec<Object> = done
+            .iter()
+            .filter_map(|n| calcs.get(n).map(|c| Object::from(c.id)))
+            .collect();
+        // Keep entries for fields with scripts that are not understood.
+        let old: Vec<ObjectId> = form(doc)
+            .and_then(|f| doc.key(f, "CO"))
+            .and_then(|a| a.as_array().ok())
+            .into_iter()
+            .flatten()
+            .filter_map(|o| o.as_reference().ok())
+            .collect();
+        for id in old {
+            let kept = all.iter().any(|f| f.id == id);
+            if !done_ids.contains(&id) && kept && !calcs.values().any(|c| c.id == id) {
+                ordered.push(id.into());
+            }
+        }
+        set_form(doc, |f| f.set("CO", Object::Array(ordered)))?;
     }
     Ok(())
 }
@@ -584,6 +871,9 @@ fn allowed(doc: &Doc, f: &Field, v: &FieldValue) -> Result<String> {
     }
     match f.ty.as_slice() {
         b"Tx" => {
+            if f.flags & MULTILINE == 0 && v.value.contains(['\r', '\n']) {
+                return Err(FfError::invalid(format!("“{}” needs a single line", v.name)));
+            }
             let (r, shape, _) = rule::read(doc, doc.dict(f.id)?);
             let r = r.unwrap_or_default();
             let value = rule::accept(&v.name, &v.value, &r, &shape)?;
@@ -594,9 +884,21 @@ fn allowed(doc: &Doc, f: &Field, v: &FieldValue) -> Result<String> {
                 _ => Ok(value),
             }
         }
+        b"Ch" if f.flags & MULTI != 0 => {
+            let mut out: Vec<String> = vec![];
+            for part in v.value.split('\n').map(str::trim).filter(|s| !s.is_empty()) {
+                let Some(o) = f.options.iter().find(|o| o.0 == part || o.1 == part) else {
+                    return choice();
+                };
+                if !out.contains(&o.0) {
+                    out.push(o.0.clone());
+                }
+            }
+            Ok(out.join("\n"))
+        }
         b"Ch" => match f.options.iter().find(|o| o.0 == v.value || o.1 == v.value) {
             Some(o) => Ok(o.0.clone()),
-            None if v.value.is_empty() || f.flags & (1 << 18) != 0 => Ok(v.value.clone()),
+            None if v.value.is_empty() || f.flags & EDIT != 0 => Ok(v.value.clone()),
             None => choice(),
         },
         b"Btn" if f.flags & PUSH == 0 => {
@@ -620,6 +922,52 @@ fn named<'a>(all: &'a [Field], v: &FieldValue) -> Result<&'a Field> {
         .find(|f| f.name == v.name)
         .ok_or_else(|| FfError::invalid(format!("there is no field named “{}”", v.name)))
 }
+fn refuse_xfa(doc: &Doc) -> Result<()> {
+    if form(doc).is_some_and(|f| f.has(b"XFA")) {
+        Err(FfError::edit(
+            "this is a dynamic XFA form, which cannot be filled safely",
+        ))
+    } else {
+        Ok(())
+    }
+}
+fn store_value(doc: &mut Doc, f: &Field, value: &str) -> Result<()> {
+    if f.ty == b"Btn" {
+        let stored = if value.is_empty() { "Off" } else { value };
+        for w in &f.widgets {
+            let on = states(doc, *w);
+            let state = if stored.eq_ignore_ascii_case("off") {
+                "Off".to_owned()
+            } else if f.flags & RADIO != 0 {
+                if on.iter().any(|s| s == stored) {
+                    stored.to_owned()
+                } else {
+                    "Off".into()
+                }
+            } else {
+                on.iter()
+                    .find(|s| *s == stored)
+                    .cloned()
+                    .or_else(|| on.first().cloned())
+                    .unwrap_or_else(|| stored.to_owned())
+            };
+            doc.dict_mut(*w)?.set("AS", name(&state));
+        }
+        doc.dict_mut(f.id)?.set("V", name(stored));
+        return Ok(());
+    }
+    {
+        let d = doc.dict_mut(f.id)?;
+        if f.ty == b"Ch" && f.flags & MULTI != 0 {
+            let arr: Vec<Object> = value.split('\n').filter(|s| !s.is_empty()).map(text).collect();
+            d.set("V", Object::Array(arr));
+        } else {
+            d.set("V", text(value));
+        }
+        d.remove(b"I");
+    }
+    draw_value(doc, f, value)
+}
 /// Why each set of values would be refused, without writing any.
 pub fn try_out<'a>(doc: &Doc, sets: impl Iterator<Item = &'a [FieldValue]>) -> Vec<Option<String>> {
     let all = load(doc);
@@ -635,29 +983,20 @@ pub fn try_out<'a>(doc: &Doc, sets: impl Iterator<Item = &'a [FieldValue]>) -> V
 }
 
 pub fn fill(doc: &mut Doc, values: &[FieldValue]) -> Result<()> {
-    if form(doc).is_some_and(|f| f.has(b"XFA")) {
-        return Err(FfError::edit(
-            "this is a dynamic XFA form, which cannot be filled safely",
-        ));
-    }
+    refuse_xfa(doc)?;
     let all = load(doc);
     for v in values {
-        let f = named(&all, v)?;
-        let value = allowed(doc, f, v)?;
-        if f.ty == b"Btn" {
-            for w in &f.widgets {
-                // Several boxes may share a field, each with its own name for “on”.
-                let on = states(doc, *w);
-                let on = value != "Off" && (on.contains(&value) || f.flags & RADIO == 0 && f.widgets.len() == 1);
-                doc.dict_mut(*w)?.set("AS", name(if on { &value } else { "Off" }));
-            }
-            doc.dict_mut(f.id)?.set("V", name(&value));
-            continue;
+        let matched: Vec<&Field> = all.iter().filter(|f| f.name == v.name).collect();
+        if matched.is_empty() {
+            return Err(FfError::invalid(format!("there is no field named “{}”", v.name)));
         }
-        let d = doc.dict_mut(f.id)?;
-        d.set("V", text(&value));
-        d.remove(b"I");
-        draw_value(doc, f, &value)?;
+        let mut accepted = Vec::with_capacity(matched.len());
+        for f in &matched {
+            accepted.push(allowed(doc, f, v)?);
+        }
+        for (f, value) in matched.into_iter().zip(accepted) {
+            store_value(doc, f, &value)?;
+        }
     }
     reckon(doc)?;
     if load(doc)
@@ -674,6 +1013,90 @@ pub fn fill(doc: &mut Doc, values: &[FieldValue]) -> Result<()> {
     set_form(doc, |f| {
         f.remove(b"NeedAppearances");
     })
+}
+
+/// Sets the default answer of a field, which [`reset`] restores.
+pub fn set_default(doc: &mut Doc, name: &str, value: &str) -> Result<()> {
+    let all = load(doc);
+    let f = all
+        .iter()
+        .find(|f| f.name == name)
+        .ok_or_else(|| FfError::invalid(format!("there is no field named “{name}”")))?;
+    let v = FieldValue {
+        name: name.into(),
+        value: value.into(),
+    };
+    let accepted = allowed(doc, f, &v)?;
+    let d = doc.dict_mut(f.id)?;
+    if f.ty == b"Btn" {
+        let dv = if accepted.is_empty() { "Off" } else { accepted.as_str() };
+        d.set("DV", crate::doc::name(dv));
+    } else if f.ty == b"Ch" && f.flags & MULTI != 0 {
+        let arr: Vec<Object> = accepted.split('\n').filter(|s| !s.is_empty()).map(text).collect();
+        d.set("DV", Object::Array(arr));
+    } else {
+        d.set("DV", text(&accepted));
+    }
+    Ok(())
+}
+
+/// Puts named fields, or every field when `names` is empty, back to their default answers.
+pub fn reset(doc: &mut Doc, names: &[String]) -> Result<()> {
+    refuse_xfa(doc)?;
+    let all = load(doc);
+    if let Some(n) = names.iter().find(|n| !all.iter().any(|f| &f.name == *n)) {
+        return Err(FfError::invalid(format!("there is no field named “{n}”")));
+    }
+    for f in &all {
+        if !names.is_empty() && !names.iter().any(|n| n == &f.name) {
+            continue;
+        }
+        let value = if f.ty == b"Btn" && f.default_value.is_empty() {
+            "Off".to_owned()
+        } else {
+            f.default_value.clone()
+        };
+        store_value(doc, f, &value)?;
+    }
+    reckon(doc)?;
+    refresh(doc)?;
+    set_form(doc, |f| {
+        f.remove(b"NeedAppearances");
+    })?;
+    Ok(())
+}
+
+/// Form fields that may leave the document. Fields marked not for export and passwords are left out.
+pub fn exported_fields(doc: &Doc) -> Vec<FormField> {
+    let all = load(doc);
+    let skipped: HashSet<String> = all
+        .iter()
+        .filter(|x| x.flags & (NO_EXPORT | PASSWORD) != 0)
+        .map(|x| x.name.clone())
+        .collect();
+    fields(doc).into_iter().filter(|f| !skipped.contains(&f.name)).collect()
+}
+
+/// Values to write into a data file. Fields marked not for export and passwords are left out.
+pub fn exported(doc: &Doc) -> Vec<(String, String)> {
+    let all = load(doc);
+    let mut seen = HashSet::new();
+    fields(doc)
+        .into_iter()
+        .filter_map(|f| {
+            if !seen.insert(f.name.clone()) {
+                return None;
+            }
+            if all
+                .iter()
+                .find(|x| x.name == f.name)
+                .is_some_and(|x| x.flags & (NO_EXPORT | PASSWORD) != 0)
+            {
+                return None;
+            }
+            Some((f.name, f.value))
+        })
+        .collect()
 }
 pub(crate) fn set_form(doc: &mut Doc, f: impl FnOnce(&mut Dictionary)) -> Result<()> {
     let mut d = form(doc).cloned().unwrap_or_default();

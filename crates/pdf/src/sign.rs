@@ -17,13 +17,16 @@ use der::{
     asn1::{ObjectIdentifier, OctetString, SetOfVec},
     Any, Decode, Encode,
 };
-use ff_core::{Area, FfError, Integrity, Result, SignatureInfo, TimeStamp};
+use ff_core::{
+    Area, ChainTrust, CompareOptions, FfError, Integrity, PageDifference, Result, Revocation, SignatureInfo, TimeStamp,
+};
 use lopdf::{Dictionary, Object, ObjectId, StringFormat, Writer};
 use p12_keystore::{KeyStore, KeyStoreEntry, Pkcs12ImportPolicy};
 use p256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::Write,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -302,41 +305,692 @@ fn last_xref(b: &[u8]) -> Option<usize> {
         .filter(|p| *p < b.len())
 }
 
-/// Signs a document without altering any existing byte of it.
-pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
-    sign_with(source, who, note, &Extra::default())
+/// One signature place already in the document, or the place chosen for a new signature.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignLocation {
+    pub field: String,
+    pub page: Option<usize>,
+    pub area: Option<Area>,
+    pub signed: bool,
 }
-pub fn sign_with(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> Result<Vec<u8>> {
-    let view = Doc::open(source, None)?;
+/// A form field value that differs from the revision before the last signature.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldChange {
+    pub name: String,
+    pub before: String,
+    pub after: String,
+}
+/// What the document allows after the signatures it has, or after the one being made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NextAction {
+    Edit,
+    FillFields,
+    Sign,
+    Comment,
+}
+impl NextAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Edit => "Edit content",
+            Self::FillFields => "Fill in fields",
+            Self::Sign => "Add a signature",
+            Self::Comment => "Add comments",
+        }
+    }
+}
+/// What kind of evidence about a signature is not settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueKind {
+    Integrity,
+    Trust,
+    Time,
+    Revocation,
+    TimeStamp,
+}
+/// One thing about an earlier signature that the file does not establish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrustIssue {
+    pub signer: String,
+    pub kind: IssueKind,
+    pub detail: String,
+}
+/// The exact revision and signature settings shown to a signer before they agree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignReview {
+    /// SHA-256 of every byte of the document that will be signed.
+    pub revision: String,
+    /// SHA-256 of the signer, note, place, field and certification choices.
+    pub plan: String,
+    pub bytes: usize,
+    pub pages: usize,
+    pub signer: String,
+    pub signing_at: String,
+    pub reason: String,
+    pub location: String,
+    /// Where the new signature will go.
+    pub planned: SignLocation,
+    /// Every signature place in the document, including the planned one.
+    pub locations: Vec<SignLocation>,
+    /// Fields whose value differs from the revision before the last signature.
+    pub changed_fields: Vec<FieldChange>,
+    pub permitted: Vec<NextAction>,
+    pub existing: Vec<SignatureInfo>,
+    /// Integrity, trust, time, revocation and time stamp points that stay unknown or unresolved.
+    pub unresolved: Vec<TrustIssue>,
+}
+/// A signer's agreement to one review, which stops being usable if the document or settings change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignApproval {
+    pub revision: String,
+    pub plan: String,
+}
+impl SignApproval {
+    pub fn is_valid(&self) -> bool {
+        !self.revision.is_empty() && !self.plan.is_empty()
+    }
+    pub fn invalidate(&mut self) {
+        self.revision.clear();
+        self.plan.clear();
+    }
+}
+/// A local copy to hand on, with a plain report of what its signatures establish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handoff {
+    pub bytes: Vec<u8>,
+    pub revision: String,
+    /// Every signature is intact. Trust and revocation are still stated separately in `report`.
+    pub ready: bool,
+    pub report: String,
+    pub signatures: Vec<SignatureInfo>,
+}
+struct Located {
+    own: Option<ObjectId>,
+    place: Option<(usize, Area)>,
+    field: String,
+}
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn revision_of(source: &[u8]) -> String {
+    hex(&Sha256::digest(source))
+}
+fn plan_of(who: &Identity, note: &Note, extra: &Extra) -> Result<String> {
+    let cert = who.chain.first().ok_or_else(|| FfError::damaged("certificate"))?;
+    let der = cert.to_der().map_err(|_| FfError::damaged("certificate"))?;
+    let mut h = Sha256::new();
+    h.update(b"quirehut-sign-plan-v1\0");
+    h.update(hex(&Sha256::digest(der)).as_bytes());
+    h.update([0]);
+    h.update(note.reason.as_bytes());
+    h.update([0]);
+    h.update(note.location.as_bytes());
+    h.update([0]);
+    match note.place {
+        Some((p, a)) => h.update(format!("{p}:{}:{}:{}:{}", a.x, a.y, a.w, a.h).as_bytes()),
+        None => h.update(b"none"),
+    };
+    h.update([0]);
+    h.update(extra.field.unwrap_or("").trim().as_bytes());
+    h.update([0]);
+    match extra.certify {
+        Some(p) => h.update([p]),
+        None => h.update([0]),
+    };
+    h.update([0]);
+    h.update(format!("{:?}", civil(note.when)).as_bytes());
+    Ok(hex(&h.finalize()))
+}
+fn clean_index(source: &[u8], view: &Doc) -> bool {
+    source.starts_with(b"%PDF-") && !view.recovered && last_xref(source).is_some()
+}
+fn base_for_signing<'a>(source: &'a [u8], view: &Doc) -> Result<std::borrow::Cow<'a, [u8]>> {
+    let clean = clean_index(source, view);
+    if !clean && (crate::inspect::is_signed(view) || !verify(source).is_empty()) {
+        return Err(FfError::damaged("the document's index"));
+    }
+    if clean {
+        Ok(source.into())
+    } else {
+        Ok(Doc::open(source, None)?.save()?.into())
+    }
+}
+fn precheck(source: &[u8], view: &Doc, extra: &Extra) -> Result<()> {
     if let Some(p) = extra.certify {
         if !(1..=3).contains(&p) {
             return Err(FfError::invalid("choose which later changes are allowed"));
         }
-        if crate::inspect::is_signed(&view) {
+        if crate::inspect::is_signed(view) {
             return Err(FfError::invalid("only the first signature can certify a document"));
         }
     }
     if view.was_encrypted {
         return Err(FfError::invalid("remove the password before signing"));
     }
-    if view.catalog()?.has(b"Perms")
-        && verify(source).iter().any(|s| s.integrity != Integrity::Broken)
-        && certified(&view)
-    {
+    let existing = verify(source);
+    let locked =
+        (view.catalog()?.has(b"Perms") && existing.iter().any(|s| s.integrity != Integrity::Broken) && certified(view))
+            || existing
+                .iter()
+                .any(|s| s.certified == Some(1) && s.integrity != Integrity::Broken);
+    if locked {
         return Err(FfError::invalid(
             "the author certified this document against further changes",
         ));
     }
-    // A damaged or offset cross-reference cannot be extended, so such files are rewritten first.
-    let clean = source.starts_with(b"%PDF-") && !view.recovered && last_xref(source).is_some();
-    if !clean && !verify(source).is_empty() {
-        return Err(FfError::damaged("the document's index"));
+    Ok(())
+}
+fn check_field_lock(doc: &Doc, f: &crate::forms::Field) -> Result<()> {
+    if f.flags & crate::forms::READ_ONLY != 0 {
+        return Err(FfError::invalid(format!(
+            "“{}” is read-only and cannot be signed",
+            f.name
+        )));
     }
-    let base: std::borrow::Cow<[u8]> = if clean {
-        source.into()
-    } else {
-        Doc::open(source, None)?.save()?.into()
+    for w in &f.widgets {
+        let bits = doc
+            .dict(*w)
+            .ok()
+            .and_then(|d| doc.key(d, "F"))
+            .and_then(crate::doc::num)
+            .unwrap_or(0.0) as i64;
+        if bits & ((1 << 6) | (1 << 7)) != 0 {
+            return Err(FfError::invalid(format!("“{}” is locked and cannot be signed", f.name)));
+        }
+    }
+    Ok(())
+}
+fn next_field(doc: &Doc) -> String {
+    let taken: Vec<String> = doc
+        .d
+        .objects
+        .values()
+        .filter_map(|o| doc.key(o.as_dict().ok()?, "T").and_then(read_text))
+        .collect();
+    (1..)
+        .map(|n| format!("Signature{n}"))
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default()
+}
+fn locate_signature(doc: &Doc, view: &Doc, extra: &Extra, note: &Note) -> Result<Located> {
+    let pages: Vec<ObjectId> = doc.d.get_pages().into_values().collect();
+    let own = match extra.field.map(str::trim).filter(|f| !f.is_empty()) {
+        None => None,
+        Some(n) => {
+            let f = crate::forms::load(doc)
+                .into_iter()
+                .find(|f| f.name == n && f.ty == b"Sig")
+                .ok_or_else(|| FfError::invalid(format!("there is no signature field named “{n}”")))?;
+            if doc.dict(f.id)?.has(b"V") || f.widgets.iter().any(|w| doc.dict(*w).is_ok_and(|d| d.has(b"V"))) {
+                return Err(FfError::invalid(format!("“{n}” is signed already")));
+            }
+            check_field_lock(doc, &f)?;
+            // The usual form, where the field and its place are one object.
+            if f.widgets != [f.id] {
+                return Err(FfError::invalid(format!(
+                    "“{n}” has several places; sign without a field"
+                )));
+            }
+            Some((f.id, f.name.clone()))
+        }
     };
+    let (own, place, field) = match own {
+        Some((id, name)) => {
+            let is_mine = |p: &ObjectId| {
+                doc.dict(*p)
+                    .ok()
+                    .and_then(|p| doc.key(p, "Annots"))
+                    .and_then(|a| a.as_array().ok())
+                    .is_some_and(|a| a.iter().any(|o| o.as_reference().is_ok_and(|r| r == id)))
+            };
+            let at = pages.iter().position(is_mine).unwrap_or(0);
+            let place = doc
+                .rect_of(doc.dict(id)?, "Rect")
+                .filter(|r| r[2] - r[0] > 1.0 && r[3] - r[1] > 1.0)
+                .and_then(|r| Some((at, view.geo(view.page(at).ok()?).ok()?.user_to_area(r))));
+            (Some(id), place, name)
+        }
+        None => (None, note.place, next_field(doc)),
+    };
+    let at = place.map_or(0, |p| p.0);
+    pages
+        .get(at)
+        .ok_or_else(|| FfError::invalid(format!("page {} does not exist", at + 1)))?;
+    if let Some((_, a)) = place {
+        if a.w < 40.0 || a.h < 16.0 {
+            return Err(FfError::invalid("draw a larger area for the signature"));
+        }
+    }
+    Ok(Located { own, place, field })
+}
+fn signature_locations(doc: &Doc) -> Vec<SignLocation> {
+    let mut page_of: HashMap<ObjectId, usize> = HashMap::new();
+    for (i, p) in doc.d.get_pages().into_values().enumerate() {
+        if let Ok(d) = doc.dict(p) {
+            if let Some(a) = doc.key(d, "Annots").and_then(|a| a.as_array().ok()) {
+                for o in a {
+                    if let Ok(id) = o.as_reference() {
+                        page_of.entry(id).or_insert(i);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for f in crate::forms::load(doc).into_iter().filter(|f| f.ty == b"Sig") {
+        let signed = doc.dict(f.id).ok().is_some_and(|d| d.has(b"V"))
+            || f.widgets.iter().any(|w| doc.dict(*w).is_ok_and(|d| d.has(b"V")));
+        for w in &f.widgets {
+            let page = page_of.get(w).copied();
+            let area = page.and_then(|i| {
+                let r = doc.rect_of(doc.dict(*w).ok()?, "Rect")?;
+                let geo = doc.geo(doc.page(i).ok()?).ok()?;
+                Some(geo.user_to_area(r))
+            });
+            out.push(SignLocation {
+                field: f.name.clone(),
+                page,
+                area,
+                signed,
+            });
+        }
+    }
+    out
+}
+fn signature_ends(source: &[u8]) -> Vec<usize> {
+    let Ok(d) = lopdf::Document::load_mem(source) else {
+        return vec![];
+    };
+    let mut ends = vec![];
+    for o in d.objects.values() {
+        let Ok(dict) = o.as_dict() else { continue };
+        if !dict.has(b"ByteRange") || !dict.has(b"Contents") {
+            continue;
+        }
+        let Ok(arr) = dict.get(b"ByteRange").and_then(|x| x.as_array()) else {
+            continue;
+        };
+        let vals: Vec<usize> = arr.iter().filter_map(|n| n.as_i64().ok()?.try_into().ok()).collect();
+        if let [0, a, b, c] = vals[..] {
+            if a < b {
+                if let Some(end) = b.checked_add(c) {
+                    if end <= source.len() {
+                        ends.push(end);
+                    }
+                }
+            }
+        }
+    }
+    ends.sort_unstable();
+    ends.dedup();
+    ends
+}
+fn field_values(doc: &Doc) -> BTreeMap<String, String> {
+    crate::forms::fields(doc)
+        .into_iter()
+        .filter(|f| f.type_name != "signature")
+        .map(|f| (f.name, f.value))
+        .collect()
+}
+fn changed_fields(source: &[u8], now: &Doc) -> Vec<FieldChange> {
+    let Some(end) = signature_ends(source).last().copied() else {
+        return vec![];
+    };
+    let Some(then_bytes) = source.get(..end) else {
+        return vec![];
+    };
+    let Ok(then) = Doc::open(then_bytes, None) else {
+        return vec![];
+    };
+    let (old, new) = (field_values(&then), field_values(now));
+    let names: BTreeSet<String> = old.keys().chain(new.keys()).cloned().collect();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let before = old.get(&name).cloned().unwrap_or_default();
+            let after = new.get(&name).cloned().unwrap_or_default();
+            (before != after).then_some(FieldChange { name, before, after })
+        })
+        .collect()
+}
+fn permitted_actions(extra: &Extra, existing: &[SignatureInfo]) -> Vec<NextAction> {
+    let mut level: Option<u8> = None;
+    for p in existing
+        .iter()
+        .filter(|s| s.integrity != Integrity::Broken)
+        .filter_map(|s| s.certified)
+        .chain(extra.certify)
+    {
+        level = Some(level.map_or(p, |old| old.min(p)));
+    }
+    match level {
+        Some(1) => vec![],
+        Some(2) => vec![NextAction::FillFields, NextAction::Sign],
+        Some(3) => vec![NextAction::FillFields, NextAction::Sign, NextAction::Comment],
+        _ => vec![
+            NextAction::Edit,
+            NextAction::FillFields,
+            NextAction::Sign,
+            NextAction::Comment,
+        ],
+    }
+}
+fn issues_of(existing: &[SignatureInfo]) -> Vec<TrustIssue> {
+    let mut out = vec![];
+    for s in existing {
+        let signer = if s.signer.is_empty() {
+            "Unknown signer".to_owned()
+        } else {
+            s.signer.clone()
+        };
+        if s.integrity != Integrity::Intact {
+            let detail = match s.integrity {
+                Integrity::Broken => "the signed bytes have changed",
+                Integrity::Unsupported => "the signature uses a method this app cannot check",
+                Integrity::Intact => "",
+            };
+            out.push(TrustIssue {
+                signer: signer.clone(),
+                kind: IssueKind::Integrity,
+                detail: detail.into(),
+            });
+        }
+        if s.trust != ChainTrust::Trusted {
+            let detail = match s.trust {
+                ChainTrust::Unknown => "unknown: certificates are missing or none was chosen to trust",
+                ChainTrust::NotTrusted => "not trusted: the chain ends at a certificate you have not chosen to trust",
+                ChainTrust::Invalid => "invalid: a certificate is expired, badly signed or not allowed to issue",
+                ChainTrust::Trusted => "",
+            };
+            out.push(TrustIssue {
+                signer: signer.clone(),
+                kind: IssueKind::Trust,
+                detail: detail.into(),
+            });
+        }
+        if !s.in_date {
+            out.push(TrustIssue {
+                signer: signer.clone(),
+                kind: IssueKind::Time,
+                detail: "the certificate was not valid at the stated signing time".into(),
+            });
+        }
+        if let Some(stamp) = &s.stamp {
+            if stamp.integrity != Integrity::Intact || stamp.trust != ChainTrust::Trusted {
+                out.push(TrustIssue {
+                    signer: signer.clone(),
+                    kind: IssueKind::TimeStamp,
+                    detail: "the time stamp does not match or its authority is not trusted".into(),
+                });
+            }
+        }
+        if !s.is_stamp && s.revoked != Revocation::NotListed {
+            let detail = match s.revoked {
+                Revocation::Unknown => "unknown: the file holds no valid list or response for this certificate",
+                Revocation::Outdated => "unknown: the evidence in the file does not cover the signing time",
+                Revocation::Revoked => "revoked by its issuer",
+                Revocation::NotListed => "",
+            };
+            out.push(TrustIssue {
+                signer,
+                kind: IssueKind::Revocation,
+                detail: detail.into(),
+            });
+        }
+    }
+    out
+}
+fn report_of(signatures: &[SignatureInfo]) -> String {
+    let mut lines = vec![format!("Signatures: {}", signatures.len())];
+    for (i, s) in signatures.iter().enumerate() {
+        let who = if s.is_stamp {
+            "time stamp"
+        } else if s.signer.is_empty() {
+            "unknown signer"
+        } else {
+            &s.signer
+        };
+        lines.push(format!("Signature {}: {who}", i + 1));
+        lines.push(format!(
+            "  Integrity: {}",
+            match s.integrity {
+                Integrity::Intact => "intact",
+                Integrity::Broken => "broken",
+                Integrity::Unsupported => "unsupported",
+            }
+        ));
+        lines.push(format!(
+            "  Trust: {}",
+            match s.trust {
+                ChainTrust::Unknown => "unknown",
+                ChainTrust::Trusted => "trusted",
+                ChainTrust::NotTrusted => "not trusted",
+                ChainTrust::Invalid => "invalid",
+            }
+        ));
+        lines.push(format!(
+            "  Stated time: {} ({})",
+            s.signed_at.as_deref().unwrap_or("unknown"),
+            if s.in_date {
+                "certificate valid then"
+            } else {
+                "certificate not valid then"
+            }
+        ));
+        if !s.is_stamp {
+            lines.push(format!(
+                "  Revocation: {}",
+                match s.revoked {
+                    Revocation::Unknown => "unknown",
+                    Revocation::NotListed => "not listed as revoked",
+                    Revocation::Outdated => "outdated evidence",
+                    Revocation::Revoked => "revoked",
+                }
+            ));
+        }
+        lines.push(format!(
+            "  Covers: version {} of {}{}",
+            s.version,
+            s.versions,
+            if s.later_changes { ", with later changes" } else { "" }
+        ));
+        if let Some(p) = s.certified {
+            lines.push(format!(
+                "  Certification: level {p}, later changes {}",
+                match s.allowed {
+                    Some(true) => "allowed",
+                    Some(false) => "not allowed",
+                    None => "unknown",
+                }
+            ));
+        }
+        if let Some(stamp) = &s.stamp {
+            lines.push(format!(
+                "  Time stamp: {}, authority {}, integrity {}, trust {}",
+                stamp.time,
+                stamp.authority,
+                match stamp.integrity {
+                    Integrity::Intact => "intact",
+                    Integrity::Broken => "broken",
+                    Integrity::Unsupported => "unsupported",
+                },
+                match stamp.trust {
+                    ChainTrust::Unknown => "unknown",
+                    ChainTrust::Trusted => "trusted",
+                    ChainTrust::NotTrusted => "not trusted",
+                    ChainTrust::Invalid => "invalid",
+                }
+            ));
+        }
+    }
+    if signatures.is_empty() {
+        lines.push("No certificate signatures are present.".into());
+    }
+    lines.push("Made offline from the file and from certificates chosen on this computer.".into());
+    lines.join("\n")
+}
+/// A copy changed after signing is a derivative: its signatures are removed, never carried over.
+/// Returns the new bytes and whether signatures were removed. The input is not changed.
+pub fn unsigned_derivative(source: &[u8]) -> Result<(Vec<u8>, bool)> {
+    let mut doc = Doc::open(source, None)?;
+    if !crate::inspect::is_signed(&doc) {
+        return Ok((source.to_vec(), false));
+    }
+    crate::inspect::strip_signatures(&mut doc)?;
+    Ok((doc.save()?, true))
+}
+/// A plain, local report about every signature in a document.
+pub fn verification_report(source: &[u8], trusted: &[Certificate]) -> String {
+    report_of(&verify_with(source, trusted))
+}
+/// An exact local copy to hand on, with a report. Broken or unsupported signatures are never called ready.
+pub fn handoff(source: &[u8], trusted: &[Certificate]) -> Handoff {
+    let signatures = verify_with(source, trusted);
+    let ready = !signatures.is_empty() && signatures.iter().all(|s| s.integrity == Integrity::Intact);
+    Handoff {
+        bytes: source.to_vec(),
+        revision: revision_of(source),
+        ready,
+        report: report_of(&signatures),
+        signatures,
+    }
+}
+/// Compares the pages as they looked under a signature with the document as it is now.
+pub fn visual_difference(
+    source: &[u8],
+    signature_index: usize,
+    options: &CompareOptions,
+) -> Result<Vec<PageDifference>> {
+    let ends = signature_ends(source);
+    let end = *ends
+        .get(signature_index)
+        .ok_or_else(|| FfError::invalid("there is no signature at that position"))?;
+    let then = &source[..end];
+    if then == source {
+        return Ok(vec![]);
+    }
+    crate::compare::compare(then.to_vec(), source.to_vec(), options)
+}
+/// Reviews the exact bytes, places, changed fields, permitted next actions and unresolved evidence
+/// before a signer agrees to sign. Nothing is changed.
+pub fn review(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> Result<SignReview> {
+    review_with(source, who, note, extra, &[])
+}
+/// The same, following existing signers to certificates chosen on this computer.
+pub fn review_with(
+    source: &[u8],
+    who: &Identity,
+    note: &Note,
+    extra: &Extra,
+    trusted: &[Certificate],
+) -> Result<SignReview> {
+    let view = Doc::open(source, None)?;
+    precheck(source, &view, extra)?;
+    let base = base_for_signing(source, &view)?;
+    let raw = lopdf::Document::load_mem(&base).map_err(err)?;
+    let doc = Doc {
+        d: raw,
+        warnings: vec![],
+        may_edit: true,
+        was_encrypted: false,
+        recovered: false,
+        repacked: false,
+    };
+    let located = locate_signature(&doc, &view, extra, note)?;
+    let planned = SignLocation {
+        field: located.field.clone(),
+        page: located.place.map(|p| p.0),
+        area: located.place.map(|p| p.1),
+        signed: false,
+    };
+    let mut locations = signature_locations(&doc);
+    if let Some(old) = locations.iter_mut().find(|l| l.field == planned.field && !l.signed) {
+        if located.own.is_some() {
+            *old = planned.clone();
+        }
+    } else {
+        locations.push(planned.clone());
+    }
+    let existing = verify_with(source, trusted);
+    let permitted = permitted_actions(extra, &existing);
+    let unresolved = issues_of(&existing);
+    let signer = who
+        .chain
+        .first()
+        .map(|c| person(c.tbs_certificate().subject()))
+        .unwrap_or_default();
+    Ok(SignReview {
+        revision: revision_of(source),
+        plan: plan_of(who, note, extra)?,
+        bytes: source.len(),
+        pages: doc.d.get_pages().len(),
+        signer,
+        signing_at: readable(note.when),
+        reason: note.reason.trim().to_owned(),
+        location: note.location.trim().to_owned(),
+        planned,
+        locations,
+        changed_fields: changed_fields(source, &doc),
+        permitted,
+        existing,
+        unresolved,
+    })
+}
+/// Turns a review into an approval for that exact revision and those exact settings.
+pub fn approve(review: &SignReview) -> SignApproval {
+    SignApproval {
+        revision: review.revision.clone(),
+        plan: review.plan.clone(),
+    }
+}
+/// Whether an approval still matches this document and these settings.
+pub fn approval_matches(
+    approval: &SignApproval,
+    source: &[u8],
+    who: &Identity,
+    note: &Note,
+    extra: &Extra,
+) -> Result<bool> {
+    if !approval.is_valid() {
+        return Ok(false);
+    }
+    Ok(approval.revision == revision_of(source) && approval.plan == plan_of(who, note, extra)?)
+}
+/// Signs only when the document and settings still match the approval. An invalidated or stale approval is refused.
+pub fn sign_confirmed(
+    source: &[u8],
+    who: &Identity,
+    note: &Note,
+    extra: &Extra,
+    approval: &SignApproval,
+) -> Result<Vec<u8>> {
+    if !approval.is_valid() {
+        return Err(FfError::invalid(
+            "this approval is no longer valid; review the document again",
+        ));
+    }
+    if approval.revision != revision_of(source) {
+        return Err(FfError::invalid(
+            "the document changed after you reviewed it; review it again",
+        ));
+    }
+    if approval.plan != plan_of(who, note, extra)? {
+        return Err(FfError::invalid(
+            "the signature settings changed after you reviewed them; review them again",
+        ));
+    }
+    sign_with(source, who, note, extra)
+}
+
+/// Signs a document without altering any existing byte of it.
+pub fn sign(source: &[u8], who: &Identity, note: &Note) -> Result<Vec<u8>> {
+    sign_with(source, who, note, &Extra::default())
+}
+pub fn sign_with(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> Result<Vec<u8>> {
+    let view = Doc::open(source, None)?;
+    precheck(source, &view, extra)?;
+    let before = verify(source);
+    // A damaged or offset cross-reference cannot be extended, so such files are rewritten first.
+    let base = base_for_signing(source, &view)?;
     let raw = lopdf::Document::load_mem(&base).map_err(err)?;
     let known = raw.max_id;
     let mut doc = Doc {
@@ -348,45 +1002,20 @@ pub fn sign_with(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> R
         repacked: false,
     };
     let pages: Vec<ObjectId> = doc.d.get_pages().into_values().collect();
-    let own = match extra.field.map(str::trim).filter(|f| !f.is_empty()) {
-        None => None,
-        Some(n) => {
-            let f = crate::forms::load(&doc)
-                .into_iter()
-                .find(|f| f.name == n && f.ty == b"Sig")
-                .ok_or_else(|| FfError::invalid(format!("there is no signature field named “{n}”")))?;
-            if doc.dict(f.id)?.has(b"V") {
-                return Err(FfError::invalid(format!("“{n}” is signed already")));
-            }
-            // The usual form, where the field and its place are one object.
-            if f.widgets != [f.id] {
-                return Err(FfError::invalid(format!(
-                    "“{n}” has several places; sign without a field"
-                )));
-            }
-            Some(f.id)
-        }
-    };
-    let mut place = note.place;
-    if let Some(id) = own {
-        let is_mine = |p: &ObjectId| {
-            doc.dict(*p)
-                .ok()
-                .and_then(|p| doc.key(p, "Annots"))
-                .and_then(|a| a.as_array().ok())
-                .is_some_and(|a| a.iter().any(|o| o.as_reference().is_ok_and(|r| r == id)))
-        };
-        let at = pages.iter().position(is_mine).unwrap_or(0);
-        place = doc
-            .rect_of(doc.dict(id)?, "Rect")
-            .filter(|r| r[2] - r[0] > 1.0 && r[3] - r[1] > 1.0)
-            .and_then(|r| Some((at, view.geo(view.page(at).ok()?).ok()?.user_to_area(r))));
-    }
+    let located = locate_signature(&doc, &view, extra, note)?;
+    let own = located.own;
+    let place = located.place;
     let at = place.map_or(0, |p| p.0);
     let page = *pages
         .get(at)
         .ok_or_else(|| FfError::invalid(format!("page {} does not exist", at + 1)))?;
-    let signer = person(who.chain[0].tbs_certificate().subject());
+    let signer = person(
+        who.chain
+            .first()
+            .ok_or_else(|| FfError::damaged("certificate"))?
+            .tbs_certificate()
+            .subject(),
+    );
 
     // Fields and names
     let form = doc.sub(doc.catalog()?, "AcroForm").cloned().unwrap_or_default();
@@ -395,16 +1024,7 @@ pub fn sign_with(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> R
         .and_then(|a| a.as_array().ok())
         .cloned()
         .unwrap_or_default();
-    let taken: Vec<String> = doc
-        .d
-        .objects
-        .values()
-        .filter_map(|o| doc.key(o.as_dict().ok()?, "T").and_then(read_text))
-        .collect();
-    let field = (1..)
-        .map(|n| format!("Signature{n}"))
-        .find(|n| !taken.contains(n))
-        .unwrap_or_default();
+    let field = located.field;
     let mut widget = Dictionary::from_iter([
         ("Type", name("Annot")),
         ("Subtype", name("Widget")),
@@ -598,10 +1218,18 @@ pub fn sign_with(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> R
     out[hole + 1..hole + 1 + hex.len()].copy_from_slice(hex.as_bytes());
 
     let made = verify(&out);
-    if !made
-        .iter()
-        .any(|s| s.integrity == Integrity::Intact && !s.later_changes)
-    {
+    let kept = before.iter().filter(|s| s.integrity == Integrity::Intact).all(|old| {
+        made.iter()
+            .any(|new| new.covered == old.covered && new.signer == old.signer && new.integrity == Integrity::Intact)
+    });
+    let fresh = made.len() == before.len() + 1
+        && made
+            .last()
+            .is_some_and(|s| s.integrity == Integrity::Intact && !s.later_changes && !s.is_stamp);
+    if !kept {
+        return Err(FfError::verify("an earlier signature changed while signing"));
+    }
+    if !fresh {
         return Err(FfError::verify("the new signature did not pass its own check"));
     }
     Ok(out)
@@ -691,9 +1319,10 @@ pub fn verify(source: &[u8]) -> Vec<SignatureInfo> {
 struct Evidence<'a> {
     certs: Vec<Certificate>,
     lists: Vec<CertificateList>,
+    ocsp: Vec<Vec<u8>>,
     trusted: &'a [Certificate],
 }
-fn evidence<'a>(d: &lopdf::Document, trusted: &'a [Certificate]) -> Evidence<'a> {
+fn evidence<'a>(d: &lopdf::Document, trusted: &'a [Certificate], supplied_ocsp: &[Vec<u8>]) -> Evidence<'a> {
     let dss = || {
         d.dereference(d.catalog().ok()?.get(b"DSS").ok()?)
             .ok()?
@@ -713,6 +1342,8 @@ fn evidence<'a>(d: &lopdf::Document, trusted: &'a [Certificate]) -> Evidence<'a>
             })
             .collect()
     };
+    let mut ocsp = streams(b"OCSPs");
+    ocsp.extend(supplied_ocsp.iter().take(500).cloned());
     Evidence {
         certs: streams(b"Certs")
             .iter()
@@ -722,15 +1353,20 @@ fn evidence<'a>(d: &lopdf::Document, trusted: &'a [Certificate]) -> Evidence<'a>
             .iter()
             .filter_map(|b| CertificateList::from_der(b).ok())
             .collect(),
+        ocsp,
         trusted,
     }
 }
 /// Checks every signature, following certificates to those in `trusted`.
 pub fn verify_with(source: &[u8], trusted: &[Certificate]) -> Vec<SignatureInfo> {
+    verify_with_ocsp(source, trusted, &[])
+}
+/// The same, also reading OCSP responses supplied as DER bytes. Invalid responses are ignored, so unknown stays unknown.
+pub fn verify_with_ocsp(source: &[u8], trusted: &[Certificate], supplied_ocsp: &[Vec<u8>]) -> Vec<SignatureInfo> {
     let Ok(d) = lopdf::Document::load_mem(source) else {
         return vec![];
     };
-    let e = evidence(&d, trusted);
+    let e = evidence(&d, trusted, supplied_ocsp);
     let mut found: Vec<(usize, SignatureInfo)> = d
         .objects
         .values()
@@ -1056,7 +1692,7 @@ fn message(
     s.trust = v.trust;
     s.chain = v.path.iter().map(|c| person(c.tbs_certificate().subject())).collect();
     let lists: Vec<CertificateList> = m.lists.iter().chain(&e.lists).cloned().collect();
-    s.revoked = trust::revoked(&v.path, &lists, when);
+    s.revoked = trust::revoked_with_ocsp(&v.path, &lists, &e.ocsp, &pool, when);
     m.integrity(parts)
 }
 

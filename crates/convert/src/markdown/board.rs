@@ -21,6 +21,8 @@ pub const TEXT: Rgb = [25, 25, 25];
 pub const SOFT: Rgb = [89, 89, 89];
 pub const GRID: Rgb = [226, 226, 226];
 pub const WHITE: Rgb = [255; 3];
+/// The shade a soft shadow is made of.
+const SHADOW: Rgb = [15, 23, 42];
 /// Colours that stay apart for people who see fewer of them, in this order.
 pub const HUES: [Rgb; 8] = [
     [37, 125, 224],
@@ -222,12 +224,12 @@ pub struct Theme {
 }
 impl Theme {
     pub const PLAIN: Self = Self {
-        fill: [234, 242, 253],
-        edge: [59, 108, 170],
-        line: [64, 70, 80],
-        group: [247, 248, 250],
-        group_edge: [130, 139, 150],
-        note: [255, 246, 214],
+        fill: [238, 242, 255],
+        edge: [79, 70, 229],
+        line: [71, 85, 105],
+        group: [248, 250, 252],
+        group_edge: [148, 163, 184],
+        note: [254, 243, 199],
         grey: false,
     };
     pub const GREY: Self = Self {
@@ -444,26 +446,29 @@ impl<'a> Board<'a> {
     }
     pub fn path(&mut self, path: Vec<Seg>, fill: Option<Rgb>, stroke: Option<Stroke>) {
         let half = stroke.as_ref().map_or(0.0, |s| s.width / 2.0);
-        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-        let mut at = |x: f64, y: f64| b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-        for s in &path {
-            match *s {
-                Seg::M(x, y) | Seg::L(x, y) => at(x, y),
-                Seg::C(a, b, c, d, e, f) => {
-                    at(a, b);
-                    at(c, d);
-                    at(e, f);
-                }
-                Seg::Z => {}
-            }
-        }
-        if b[0] <= b[2] {
+        let b = extent(&path);
+        if let Some(b) = b {
             self.grow([b[0] - half, b[1] - half, b[2] + half, b[3] + half]);
         }
         self.ops.push(Op::Path {
             path,
             fill: fill.map(|c| Fill::Flat(c, 1.0)),
             stroke,
+        });
+    }
+    /// A soft shadow below a shape.
+    pub fn shadow(&mut self, path: Vec<Seg>, alpha: f64) {
+        self.tint(path, SHADOW, alpha);
+    }
+    /// A translucent ground under a shape, such as a soft shadow.
+    pub fn tint(&mut self, path: Vec<Seg>, colour: Rgb, alpha: f64) {
+        if let Some(b) = extent(&path) {
+            self.grow(b);
+        }
+        self.ops.push(Op::Path {
+            path,
+            fill: Some(Fill::Flat(colour, alpha)),
+            stroke: None,
         });
     }
     /// Words that a part shows when somebody points at it.
@@ -518,6 +523,23 @@ impl<'a> Board<'a> {
     }
 }
 
+/// The box around a path: left, top, right and bottom.
+fn extent(path: &[Seg]) -> Option<[f64; 4]> {
+    let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    let mut at = |x: f64, y: f64| b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    for s in path {
+        match *s {
+            Seg::M(x, y) | Seg::L(x, y) => at(x, y),
+            Seg::C(a, b, c, d, e, f) => {
+                at(a, b);
+                at(c, d);
+                at(e, f);
+            }
+            Seg::Z => {}
+        }
+    }
+    (b[0] <= b[2]).then_some(b)
+}
 pub fn rounded(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<Seg> {
     let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
     if r < 0.01 {

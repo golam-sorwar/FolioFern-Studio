@@ -16,7 +16,7 @@ use std::{io::Read, path::PathBuf, process::ExitCode, sync::mpsc};
 
 #[derive(Parser)]
 #[command(
-    name = "foliofern",
+    name = "quirehut-cli",
     version,
     about = "Convert, resize, compress and organise images and PDFs. Works offline."
 )]
@@ -386,7 +386,7 @@ impl Drop for Scratch {
     }
 }
 fn scratch() -> Result<Scratch> {
-    const NAME: &str = "foliofern-work-";
+    const NAME: &str = "quirehut-work-";
     let temp = std::env::temp_dir();
     for e in std::fs::read_dir(&temp)?.flatten() {
         let p = e.path();
@@ -413,7 +413,7 @@ fn scratch() -> Result<Scratch> {
 }
 fn worker() -> Result<Program> {
     Ok(Program {
-        exe: std::env::current_exe()?.with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX)),
+        exe: std::env::current_exe()?.with_file_name(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX)),
         languages: shared("languages"),
         components: shared("components"),
     })
@@ -428,7 +428,7 @@ fn shared(what: &str) -> Option<PathBuf> {
     } else {
         var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
     };
-    config.map(|c| c.join("studio.foliofern.desktop").join(what))
+    config.map(|c| c.join("studio.quirehut.desktop").join(what))
 }
 
 /// Puts the files of folders in the place of the folders, without earlier results.

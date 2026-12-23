@@ -22,7 +22,11 @@ columns?: number, rows?: number, gap?: number, rightToLeft?: boolean,
 /**
  * Turns the paper to suit each page.
  */
-turn?: boolean, comments?: boolean, grey?: boolean, 
+turn?: boolean, comments?: boolean, 
+/**
+ * Paint filled form values into the printed pages. Off hides fields from the printout.
+ */
+forms?: boolean, grey?: boolean, 
 /**
  * One side only, for turning the stack by hand.
  */

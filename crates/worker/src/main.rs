@@ -1,5 +1,5 @@
-//! `folio-worker view` serves the viewer; `folio-worker job` runs one task and exits, and
-//! `folio-worker scan` talks to a scanner once.
+//! `quirehut-worker view` serves the viewer; `quirehut-worker job` runs one task and exits, and
+//! `quirehut-worker scan` talks to a scanner once.
 use ff_convert::scanner;
 use ff_core::{protocol::*, FfError, Operation, ScanAnswer, ScanAsk};
 use ff_worker::{pipeline, sandbox, view::Viewer};

@@ -51,7 +51,7 @@ fn programs() -> Option<[PathBuf; 2]> {
     ];
     bundled
         .iter()
-        .find_map(|d| pair(d, "folio-"))
+        .find_map(|d| pair(d, "quirehut-"))
         .or_else(|| system.iter().find_map(|d| pair(Path::new(d), "")))
 }
 

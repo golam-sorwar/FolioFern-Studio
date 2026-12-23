@@ -314,6 +314,10 @@ pub enum Command {
         page: usize,
         prefer: Vec<String>,
     },
+    /// Whether the file a document was opened from changed, moved or vanished on disk.
+    SourceState {
+        session: String,
+    },
     /// Writes the edited document to an exact file grant.
     SaveSession {
         session: String,

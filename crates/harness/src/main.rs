@@ -76,7 +76,7 @@ fn main() {
     let (dist, state) = (PathBuf::from(&a[1]), PathBuf::from(&a[2]));
     let worker = std::env::current_exe()
         .unwrap()
-        .with_file_name(format!("folio-worker{}", std::env::consts::EXE_SUFFIX));
+        .with_file_name(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX));
     let shell = Arc::new(Bridge::default());
     let b = Broker::new(
         shell.clone(),

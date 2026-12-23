@@ -53,9 +53,9 @@ const trust: Record<ChainTrust, string> = {
   invalid: 'No. A certificate is expired, damaged or not allowed for this',
 };
 const revoked: Record<Revocation, string> = {
-  unknown: 'Unknown. The file holds no list for it',
-  'not-listed': 'Not on the lists in this file',
-  outdated: 'Unknown. The lists in this file are too old',
+  unknown: 'Unknown. The file holds no revocation evidence for it',
+  'not-listed': 'Not withdrawn in the evidence in this file',
+  outdated: 'Unknown. The revocation evidence in this file is too old',
   revoked: 'Withdrawn by its issuer',
 };
 const rules = ['', 'No changes', 'Filling in and signing', 'Filling in, signing and comments'];
@@ -317,8 +317,8 @@ async function look() {
           </ul>
           <button type="button" class="btn" @click="changeTrusted()">Add a certificate file…</button>
           <p class="hint">
-            Nothing is looked up online. A time without a time stamp comes from the signer’s computer. If a certificate is unknown
-            and it matters, ask the signer.
+            Nothing is looked up online. Revocation is read only from evidence already in the file. A time without a time stamp
+            comes from the signer’s computer. If a certificate is unknown and it matters, ask the signer.
           </p>
         </div>
       </section>

@@ -1,4 +1,4 @@
-//! `foliofern copy`: copies between folders and drives, with every copy read back.
+//! `quirehut-cli copy`: copies between folders and drives, with every copy read back.
 use clap::Args;
 use ff_core::*;
 use ff_export::{publish, Outcome};

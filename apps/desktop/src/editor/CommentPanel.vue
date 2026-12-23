@@ -18,7 +18,42 @@ const ed = inject(editorKey)!,
   state = ref<ReviewStatus | ''>(''),
   open = ref(''),
   answer = ref(''),
-  name = ref(settings.author);
+  name = ref(settings.author),
+  callout = ref('');
+const stamps = [
+  { text: 'Approved', colour: '#0d5c36' },
+  { text: 'Draft', colour: '#8a5200' },
+  { text: 'Reviewed', colour: '#1b4f8f' },
+  { text: 'Confidential', colour: '#b3261e' },
+] as const;
+function stamp(s: (typeof stamps)[number]) {
+  ed.eraser.value = false;
+  ed.draft.value = null;
+  ed.picked.value = null;
+  ed.review.value = { tool: 'stamp', text: s.text, colour: s.colour };
+}
+function placeCallout() {
+  const text = callout.value.trim();
+  if (!text) return;
+  ed.eraser.value = false;
+  ed.draft.value = null;
+  ed.picked.value = null;
+  ed.review.value = { tool: 'callout', text };
+  callout.value = '';
+}
+function measure() {
+  if (ed.review.value?.tool === 'measure') ed.review.value = null;
+  else {
+    ed.eraser.value = false;
+    ed.draft.value = null;
+    ed.picked.value = null;
+    ed.review.value = { tool: 'measure' };
+  }
+}
+function toggleEraser() {
+  ed.eraser.value = !ed.eraser.value;
+  if (ed.eraser.value) ed.review.value = null;
+}
 const kinds: Record<string, string> = {
   Text: 'Note',
   FreeText: 'Text box',
@@ -103,7 +138,52 @@ async function load() {
 </script>
 <template>
   <section class="stack" aria-label="All comments">
+    <section class="stack review" aria-label="Review marks">
+      <h3>Review marks</h3>
+      <div class="field">
+        <span class="label">Stamps</span>
+        <div class="stamps">
+          <button
+            v-for="s in stamps"
+            :key="s.text"
+            type="button"
+            class="chip"
+            :aria-pressed="ed.review.value?.tool === 'stamp' && ed.review.value.text === s.text"
+            @click="stamp(s)"
+          >
+            {{ s.text }}
+          </button>
+        </div>
+      </div>
+      <p v-if="ed.review.value?.tool === 'stamp'" class="hint">
+        Drag on the page to place “{{ ed.review.value.text }}”. Choose Cancel when finished.
+      </p>
+      <form class="stack" @submit.prevent="placeCallout">
+        <label class="field">
+          <span class="label">Callout text</span>
+          <input v-model="callout" class="input" maxlength="120" placeholder="What should the callout say?" />
+        </label>
+        <button type="submit" class="btn" :disabled="!callout.trim()"><AppIcon name="note" :size="16" />Place a callout</button>
+      </form>
+      <p v-if="ed.review.value?.tool === 'callout'" class="hint">
+        Drag over the part the callout points to. An arrow joins the text box to it.
+      </p>
+      <button type="button" class="btn" :aria-pressed="ed.review.value?.tool === 'measure'" @click="measure">
+        <AppIcon name="ruler" :size="16" />Measure a distance
+      </button>
+      <p v-if="ed.review.value?.tool === 'measure'" class="hint">
+        Drag between two points. The length is shown in {{ settings.units }}.
+      </p>
+      <button v-if="ed.review.value" type="button" class="link start" @click="ed.review.value = null">Cancel review mark</button>
+    </section>
+    <hr class="rule" />
     <h3>All comments</h3>
+    <button type="button" class="btn" :aria-pressed="ed.eraser.value" :disabled="ed.busy.value" @click="toggleEraser">
+      <AppIcon name="brush" :size="16" />{{ ed.eraser.value ? 'Done erasing' : 'Erase a drawing' }}
+    </button>
+    <p v-if="ed.eraser.value" class="hint">
+      Click a drawing on the page to remove it. Other comments stay. Each drawing is removed as a whole.
+    </p>
     <template v-if="threads.length">
       <input v-model="query" class="input" aria-label="Find in comments" placeholder="Find in comments" />
       <div class="two">
@@ -188,6 +268,29 @@ async function load() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.review {
+  gap: 8px;
+}
+.stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.stamps .chip {
+  border: 1px solid var(--line);
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+.stamps .chip[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: var(--action);
+  color: var(--tint-ink);
+}
+.link.start {
+  justify-self: start;
 }
 .list {
   display: grid;

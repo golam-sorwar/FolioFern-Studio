@@ -5,7 +5,7 @@ use std::{
 };
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_foliofern"))
+    Command::new(env!("CARGO_BIN_EXE_quirehut-cli"))
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -166,7 +166,7 @@ fn password_commands_fail_promptly_without_a_terminal() {
             &["resize", "--password", "--width", "100", "photo.jpg", "-o", "out"],
         ] {
             // Exercise both null input and an open pipe without letting a prompt hang CI.
-            let mut child = Command::new(env!("CARGO_BIN_EXE_foliofern"))
+            let mut child = Command::new(env!("CARGO_BIN_EXE_quirehut-cli"))
                 .args(args)
                 .current_dir(t.path())
                 .stdin(input())
@@ -411,4 +411,17 @@ fn markdown_files_become_other_documents_and_the_losses_are_said_first() {
     );
     assert!(String::from_utf8_lossy(&bad.stderr).contains("photo.jpg is no Markdown file"));
     assert_eq!(std::fs::read_to_string(d.join("One.md")).unwrap(), src);
+}
+
+#[test]
+fn the_command_reports_its_installed_name() {
+    let output = Command::new(env!("CARGO_BIN_EXE_quirehut-cli"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        concat!("quirehut-cli ", env!("CARGO_PKG_VERSION"))
+    );
 }

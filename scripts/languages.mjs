@@ -104,7 +104,7 @@ const loose = (id) => /^(jpn|chi_|kor_vert|tha|lao|khm|mya|bod|dzo|script\/(Japa
 const letters = (id, s) => [...(loose(id) ? tidy(s).replace(/ /g, '') : tidy(s))];
 
 async function attempt(folder, table) {
-  const cli = join(process.env.FF_BIN ?? join(root, 'target/debug'), 'foliofern'),
+  const cli = join(process.env.FF_BIN ?? join(root, 'target/debug'), 'quirehut-cli'),
     home = mkdtempSync(join(tmpdir(), 'ff-languages-'));
   const env = { ...process.env, XDG_CONFIG_HOME: join(home, 'config') };
   const run = (...args) =>

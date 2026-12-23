@@ -75,17 +75,9 @@ fn external(b: &[u8], password: &str) -> String {
 }
 fn neutral(b: &[u8]) {
     let d = Doc::open(b, None).unwrap();
-    let t: Vec<String> = [
-        "QuireHut",
-        "quirehut",
-        "FolioFern",
-        "foliofern",
-        "Sorwar",
-        "lopdf",
-        "PDFium",
-    ]
-    .map(String::from)
-    .to_vec();
+    let t: Vec<String> = ["QuireHut", "quirehut", "Sorwar", "lopdf", "PDFium"]
+        .map(String::from)
+        .to_vec();
     assert!(!redact::contains(&d, b, &t), "branding found");
     assert!(d.info().is_none_or(|i| !i.has(b"Producer") && !i.has(b"Creator")));
 }

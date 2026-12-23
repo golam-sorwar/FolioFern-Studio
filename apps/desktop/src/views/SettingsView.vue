@@ -12,15 +12,25 @@ import SegmentedControl from '@/components/SegmentedControl.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
 import { settingsAt } from '@/lib/components';
-import { bytes, plural } from '@/lib/format';
+import { bytes } from '@/lib/format';
+import type { IconName } from '@/lib/icons';
 import { languages, refreshLanguages } from '@/lib/languages';
 import { combo, commands, label, pressed, type CommandName } from '@/lib/shortcuts';
 import { capabilities, notify, refreshHistory, report, saveSettings, settings } from '@/lib/store';
 import { forgetAll } from '@/lib/tiles';
-const sections = ['General', 'Privacy', 'Shortcuts', 'Text recognition', 'Components', 'About'] as const,
+const sections = ['General', 'Privacy', 'Shortcuts', 'Text recognition', 'Extras', 'About'] as const,
   section = ref<(typeof sections)[number]>('General'),
+  languagesOpen = ref(false),
   cache = ref(0),
   author = ref(settings.author);
+const info: Record<(typeof sections)[number], { icon: IconName; summary: string }> = {
+  General: { icon: 'sliders', summary: 'Appearance, measurements and the defaults for your files.' },
+  Privacy: { icon: 'shield', summary: 'Everything is processed on this computer. Nothing leaves it.' },
+  Shortcuts: { icon: 'cursor', summary: 'Change the keys you use most so they fit the way you work.' },
+  'Text recognition': { icon: 'scan-text', summary: 'Choose the languages QuireHut reads in scans and pictures.' },
+  Extras: { icon: 'layers', summary: 'Optional translation and picture models, and fonts you have added.' },
+  About: { icon: 'info', summary: 'Version, licence and what this app stands for.' },
+};
 watch(
   settingsAt,
   (v) => {
@@ -50,10 +60,10 @@ const theme = set('theme'),
     },
   });
 const speeds: Record<Settings['resource'], string> = {
-  auto: 'Follows this computer: fewer tasks at once on battery, or when memory is short.',
-  eco: 'One task at a time, and helpers close early. Keeps the computer cooler and quieter.',
-  balanced: 'Up to two tasks at once.',
-  fast: 'As many tasks at once as the processor and memory allow.',
+  auto: 'Follows this computer. Slower on battery, or when memory is low.',
+  eco: 'One thing at a time. Quieter, and uses less power.',
+  balanced: 'A steady pace for everyday work.',
+  fast: 'As fast as this computer can go.',
 };
 const scratch = ref<ScratchPlace | null>(null);
 async function choose(usual: boolean) {
@@ -83,7 +93,7 @@ async function release() {
   try {
     await call('releaseMemory');
     forgetAll();
-    notify('Memory released', 'Open documents reload when you return to them.');
+    notify('Memory freed', 'Files you are not looking at load again when you go back to them.');
   } catch (e) {
     report(e);
   }
@@ -125,41 +135,37 @@ const parts = computed(() => {
   const c = capabilities.value;
   return c
     ? [
-        { name: 'PDF engine', ok: c.pdf, text: c.pdf ? 'Ready' : 'Missing. Reinstall the application.' },
+        { name: 'Opening and editing PDFs', ok: c.pdf, text: c.pdf ? 'Ready.' : 'Install the app again.' },
         {
-          name: 'HEIC and HEIF photos',
+          name: 'Apple photos (HEIC)',
           ok: c.heic,
           text: c.heic
-            ? 'Ready. Read with the codec of this computer.'
-            : 'This computer has no HEIC codec. Add the one from your system’s maker, then restart this app.',
+            ? 'Ready.'
+            : 'This computer can’t open these photos. Save them as JPG, or install photo support, then open the app again.',
         },
         {
-          name: 'Word, Excel and PowerPoint to PDF',
+          name: 'Word, Excel and PowerPoint',
           ok: true,
-          text: c.office
-            ? 'Ready. Uses the LibreOffice already on this computer, kept offline and with macros off.'
-            : 'Ready. Built in.',
+          text: 'Ready.',
         },
         {
-          name: 'Text recognition',
+          name: 'Reading text in scans',
           ok: c.ocrLanguages.length > 0 && !!languages.value?.engine,
           text: !languages.value?.engine
-            ? 'Missing. Reinstall the application.'
+            ? 'Install the app again.'
             : c.ocrLanguages.length
-              ? `Tesseract ${languages.value.engine} with ${plural(c.ocrLanguages.length, 'model')}. See Text recognition.`
-              : 'The engine is here, but it has no languages. Add them under Text recognition.',
+              ? 'Ready.'
+              : 'Add a language under Text recognition.',
         },
         {
-          name: 'Background removal',
+          name: 'Removing a picture background',
           ok: c.background,
-          text: c.background ? 'Ready. Pictures are processed on this computer.' : 'Not included in this build.',
+          text: c.background ? 'Ready.' : 'Not included in this copy of the app.',
         },
         {
-          name: 'Archive validation',
+          name: 'Checking a PDF for long-term keeping',
           ok: c.pdf,
-          text: c.archiveCheck
-            ? 'Archive copies are checked here, and once more by the veraPDF on this computer.'
-            : 'Ready. Archive copies are checked against the main PDF/A rules before they are saved.',
+          text: c.pdf ? 'Ready.' : 'Install the app again.',
         },
       ]
     : [];
@@ -168,220 +174,303 @@ const parts = computed(() => {
 <template>
   <div class="settings scroll">
     <div class="wrap">
-      <h1>Settings</h1>
+      <header class="page-head">
+        <div class="head-title">
+          <BrandMark :size="44" class="brand" />
+          <div>
+            <h1>Settings</h1>
+            <p class="muted">Make QuireHut fit the way you work. Changes save automatically on this computer.</p>
+          </div>
+        </div>
+        <span class="saved"><AppIcon name="check" :size="15" />Saved automatically</span>
+      </header>
       <div class="cols">
-        <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Sections">
-          <button v-for="s in sections" :key="s" type="button" role="tab" :aria-selected="section === s" @click="section = s">
-            {{ s }}
-          </button>
-        </div>
-        <div class="body" role="tabpanel" :aria-label="section">
-          <template v-if="section === 'General'">
-            <div class="item">
-              <div>
-                <h3>Appearance</h3>
-                <p>High contrast also follows your system’s forced colours.</p>
+        <aside class="nav-panel">
+          <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Sections">
+            <button v-for="s in sections" :key="s" type="button" role="tab" :aria-selected="section === s" @click="section = s">
+              <AppIcon :name="info[s].icon" :size="18" /><span>{{ s }}</span>
+            </button>
+          </div>
+          <div class="nav-foot">
+            <AppIcon name="shield" :size="18" />
+            <p>Works offline. Your files never leave this computer.</p>
+          </div>
+        </aside>
+        <section class="body" role="tabpanel" :aria-label="section">
+          <header class="section-head">
+            <span class="section-ic"><AppIcon :name="info[section].icon" :size="21" /></span>
+            <div>
+              <h2>{{ section }}</h2>
+              <p>{{ info[section].summary }}</p>
+            </div>
+          </header>
+          <div class="content">
+            <template v-if="section === 'General'">
+              <div class="group">
+                <div class="group-name">Look and feel</div>
+                <div class="rows">
+                  <div class="item">
+                    <div>
+                      <h3>Appearance</h3>
+                      <p>The same as your computer, or a look you pick.</p>
+                    </div>
+                    <SegmentedControl
+                      v-model="theme"
+                      label="Appearance"
+                      :options="[
+                        { value: 'system', label: 'System' },
+                        { value: 'light', label: 'Light' },
+                        { value: 'dark', label: 'Dark' },
+                        { value: 'contrast', label: 'High contrast' },
+                      ]"
+                    />
+                  </div>
+                  <div class="item">
+                    <div>
+                      <h3>Movement</h3>
+                      <p>How much the screen moves. Less is calmer.</p>
+                    </div>
+                    <SegmentedControl
+                      v-model="motion"
+                      label="Movement"
+                      :options="[
+                        { value: 'system', label: 'System' },
+                        { value: 'reduced', label: 'Less' },
+                        { value: 'full', label: 'More' },
+                      ]"
+                    />
+                  </div>
+                  <div class="item">
+                    <div>
+                      <h3>Measurements</h3>
+                      <p>Margins, crops and page size.</p>
+                    </div>
+                    <SegmentedControl
+                      v-model="units"
+                      label="Measurements"
+                      :options="[
+                        { value: 'mm', label: 'mm' },
+                        { value: 'cm', label: 'cm' },
+                        { value: 'in', label: 'inches' },
+                      ]"
+                    />
+                  </div>
+                </div>
               </div>
-              <SegmentedControl
-                v-model="theme"
-                label="Appearance"
-                :options="[
-                  { value: 'system', label: 'System' },
-                  { value: 'light', label: 'Light' },
-                  { value: 'dark', label: 'Dark' },
-                  { value: 'contrast', label: 'High contrast' },
-                ]"
-              />
-            </div>
-            <div class="item">
-              <div>
-                <h3>Motion</h3>
-                <p>Reduces movement in panels and progress.</p>
+              <div class="group">
+                <div class="group-name">Files and workflow</div>
+                <div class="rows">
+                  <div class="item">
+                    <div>
+                      <h3>Speed</h3>
+                      <p>{{ speeds[resource] }}</p>
+                    </div>
+                    <SegmentedControl
+                      v-model="resource"
+                      label="Speed"
+                      :options="[
+                        { value: 'auto', label: 'Automatic' },
+                        { value: 'eco', label: 'Quiet' },
+                        { value: 'balanced', label: 'Balanced' },
+                        { value: 'fast', label: 'Fast' },
+                      ]"
+                    />
+                  </div>
+                  <div class="item">
+                    <div>
+                      <h3>When a name is already used</h3>
+                      <p>The starting choice when a new file would use a name that is already there.</p>
+                    </div>
+                    <select v-model="conflict" class="select pick" aria-label="When a name is already used">
+                      <option value="number">Keep both</option>
+                      <option value="skip">Skip the file</option>
+                      <option value="ask">Ask me</option>
+                    </select>
+                  </div>
+                  <div class="item">
+                    <div>
+                      <h3>Your name on comments</h3>
+                      <p>Written on comments you add. It is not taken from your computer’s account.</p>
+                    </div>
+                    <input
+                      v-model="author"
+                      class="input pick"
+                      maxlength="60"
+                      aria-label="Your name on comments"
+                      @change="saveSettings({ author: author.trim() || 'Reviewer' })"
+                    />
+                  </div>
+                </div>
               </div>
-              <SegmentedControl
-                v-model="motion"
-                label="Motion"
-                :options="[
-                  { value: 'system', label: 'System' },
-                  { value: 'reduced', label: 'Reduced' },
-                  { value: 'full', label: 'Full' },
-                ]"
-              />
-            </div>
-            <div class="item">
-              <div><h3>Paper measurements</h3></div>
-              <SegmentedControl
-                v-model="units"
-                label="Paper measurements"
-                :options="[
-                  { value: 'mm', label: 'mm' },
-                  { value: 'cm', label: 'cm' },
-                  { value: 'in', label: 'inches' },
-                ]"
-              />
-            </div>
-            <div class="item">
-              <div>
-                <h3>Processing speed</h3>
-                <p>{{ speeds[resource] }}</p>
+            </template>
+            <template v-else-if="section === 'Privacy'">
+              <div class="callout">
+                <span class="callout-ic"><AppIcon name="shield" :size="20" /></span>
+                <p>Your files stay on this computer. There is no account, and nothing you open is sent anywhere.</p>
               </div>
-              <SegmentedControl
-                v-model="resource"
-                label="Processing speed"
-                :options="[
-                  { value: 'auto', label: 'Automatic' },
-                  { value: 'eco', label: 'Eco' },
-                  { value: 'balanced', label: 'Balanced' },
-                  { value: 'fast', label: 'Performance' },
-                ]"
-              />
-            </div>
-            <div class="item">
-              <div>
-                <h3>When a file name is taken</h3>
-                <p>The starting choice for new batches.</p>
+              <div class="group">
+                <div class="group-name">History and recovery</div>
+                <div class="rows">
+                  <ToggleSwitch
+                    v-model="recents"
+                    label="Keep a list of files you opened and saved"
+                    hint="Names and times, only on this computer. Turning this off deletes the list."
+                  />
+                  <ToggleSwitch
+                    v-model="unsavedKept"
+                    label="Keep unfinished work if the app closes"
+                    hint="If the app closes unexpectedly, unfinished edits are here next time. Protected files are left out."
+                  />
+                </div>
               </div>
-              <select v-model="conflict" class="select pick" aria-label="When a file name is taken">
-                <option value="number">Keep both</option>
-                <option value="skip">Skip the file</option>
-                <option value="ask">Ask me</option>
-              </select>
-            </div>
-            <div class="item">
-              <div>
-                <h3>Name on new comments</h3>
-                <p>Written into PDFs you comment on. It’s never taken from your computer account.</p>
+              <div class="group">
+                <div class="group-name">Storage and memory</div>
+                <div class="rows">
+                  <div class="item">
+                    <div>
+                      <h3>Temporary files</h3>
+                      <p>
+                        Previews and results you have not saved use {{ bytes(cache) }}. They are removed when you close the app.
+                      </p>
+                    </div>
+                    <button type="button" class="btn" @click="clear">Clear now</button>
+                  </div>
+                  <div v-if="scratch" class="item">
+                    <div>
+                      <h3>Where temporary files are kept</h3>
+                      <p>
+                        {{
+                          scratch.missing
+                            ? `“${scratch.name}” isn’t available, so the usual folder is used until the next start.`
+                            : scratch.name
+                              ? `In “${scratch.name}”.`
+                              : 'In the app’s own folder.'
+                        }}
+                        {{ scratch.free === null ? '' : `${bytes(scratch.free)} free.` }} Work that has already started stays
+                        where it is.
+                      </p>
+                    </div>
+                    <div class="row wrap-actions">
+                      <button v-if="scratch.name" type="button" class="btn" @click="choose(true)">Use the usual folder</button
+                      ><button type="button" class="btn" @click="choose(false)">Choose a folder</button>
+                    </div>
+                  </div>
+                  <div class="item">
+                    <div>
+                      <h3>Memory</h3>
+                      <p>Frees memory from files you are not looking at. Unsaved edits stay.</p>
+                    </div>
+                    <button type="button" class="btn" @click="release">Free memory</button>
+                  </div>
+                </div>
               </div>
-              <input
-                v-model="author"
-                class="input pick"
-                maxlength="60"
-                aria-label="Name on new comments"
-                @change="saveSettings({ author: author.trim() || 'Reviewer' })"
-              />
-            </div>
-            <div class="item">
-              <div>
-                <h3>Language</h3>
-                <p>The interface is available in English. Documents can use any language.</p>
+            </template>
+            <template v-else-if="section === 'Shortcuts'">
+              <div class="callout soft">
+                <span class="callout-ic"><AppIcon name="cursor" :size="20" /></span>
+                <p>Click a shortcut, then press the new keys. Escape leaves it unchanged.</p>
               </div>
-              <span class="muted">English</span>
-            </div>
-          </template>
-          <template v-else-if="section === 'Privacy'">
-            <div class="note good">
-              <AppIcon name="shield" :size="18" />Your files are processed on this computer. There are no accounts, usage reports,
-              advertisements or online services, and processing parts can’t open network connections where the system allows that
-              to be enforced.
-            </div>
-            <ToggleSwitch
-              v-model="recents"
-              label="Keep a history of opened and saved files"
-              hint="Names, places and times, only on this computer. Turning this off deletes the list."
-            />
-            <ToggleSwitch
-              v-model="unsavedKept"
-              label="Keep unsaved changes in case the app stops"
-              hint="A private list of your edits, and of batches and copies in progress with their places, never a copy of a document. It’s deleted when they are done or you close the app. Protected documents are left out."
-            />
-            <div class="item">
-              <div>
-                <h3>Temporary files</h3>
-                <p>Previews and results waiting to be saved use {{ bytes(cache) }}. They’re deleted when the app closes.</p>
+              <div class="keys">
+                <div
+                  v-for="[id, c] in Object.entries(commands) as [CommandName, readonly [string, string]][]"
+                  :key="id"
+                  class="key"
+                >
+                  <span class="grow">{{ c[0] }}</span><button
+                    v-if="settings.shortcuts[id]"
+                    type="button"
+                    class="link"
+                    @click="
+                      (() => {
+                        const n = { ...settings.shortcuts };
+                        delete n[id];
+                        void saveSettings({ shortcuts: n });
+                      })()
+                    "
+                  >
+                    Reset</button
+                  ><button
+                    type="button"
+                    class="combo num"
+                    :class="{ on: taking === id }"
+                    :aria-label="`Change shortcut for ${c[0]}`"
+                    @click="taking = id"
+                    @keydown="take($event, id)"
+                    @blur="taking = null"
+                  >
+                    {{ taking === id ? 'Press keys' : label(combo(id)) }}
+                  </button>
+                </div>
               </div>
-              <button type="button" class="btn" @click="clear">Clear now</button>
-            </div>
-            <div v-if="scratch" class="item">
-              <div>
-                <h3>Folder for temporary files</h3>
-                <p>
-                  {{
-                    scratch.missing
-                      ? `“${scratch.name}” isn’t available, so the app’s own folder is used until the next start.`
-                      : scratch.name
-                        ? `In “${scratch.name}”.`
-                        : 'In the app’s own folder.'
-                  }}
-                  {{ scratch.free === null ? '' : `${bytes(scratch.free)} free.` }} New files use it; work that has begun ends
-                  where it began.
-                </p>
+            </template>
+            <template v-else-if="section === 'Text recognition'">
+              <div class="group block">
+                <div class="block-head">
+                  <span class="section-ic small"><AppIcon name="scan-text" :size="18" /></span>
+                  <div>
+                    <h3>Languages to read</h3>
+                    <p>Used for scans and photos. The usual languages are already included.</p>
+                  </div>
+                </div>
+                <LanguageField v-model="ocrLanguages" label="Languages to read" plain />
               </div>
-              <div class="row">
-                <button v-if="scratch.name" type="button" class="btn" @click="choose(true)">Use the usual folder</button
-                ><button type="button" class="btn" @click="choose(false)">Choose a folder</button>
+              <div class="more">
+                <button type="button" class="btn" :aria-expanded="languagesOpen" @click="languagesOpen = !languagesOpen">
+                  Add or remove a language
+                </button>
+                <div v-if="languagesOpen" class="manager-wrap">
+                  <LanguageManager />
+                </div>
               </div>
-            </div>
-            <div class="item">
-              <div>
-                <h3>Memory</h3>
-                <p>Closes idle helper processes. Unsaved edits are kept.</p>
+            </template>
+            <template v-else-if="section === 'Extras'">
+              <div v-if="parts.length && parts.every((p) => p.ok)" class="callout soft">
+                <span class="callout-ic"><AppIcon name="check" :size="20" /></span>
+                <p>Everything needed is ready.</p>
               </div>
-              <button type="button" class="btn" @click="release">Release memory</button>
-            </div>
-          </template>
-          <template v-else-if="section === 'Shortcuts'">
-            <p class="muted">Choose a shortcut, then press the new keys. Escape cancels.</p>
-            <div v-for="[id, c] in Object.entries(commands) as [CommandName, readonly [string, string]][]" :key="id" class="key">
-              <span class="grow">{{ c[0] }}</span><button
-                v-if="settings.shortcuts[id]"
-                type="button"
-                class="link"
-                @click="
-                  (() => {
-                    const n = { ...settings.shortcuts };
-                    delete n[id];
-                    void saveSettings({ shortcuts: n });
-                  })()
-                "
-              >
-                Reset</button
-              ><button
-                type="button"
-                class="combo num"
-                :class="{ on: taking === id }"
-                :aria-label="`Change shortcut for ${c[0]}`"
-                @click="taking = id"
-                @keydown="take($event, id)"
-                @blur="taking = null"
-              >
-                {{ taking === id ? 'Press keys' : label(combo(id)) }}
-              </button>
-            </div>
-          </template>
-          <template v-else-if="section === 'Text recognition'">
-            <div class="field">
-              <h3>Recognise text in</h3>
-              <LanguageField v-model="ocrLanguages" label="Recognise text in" plain />
-            </div>
-            <h3>Language files</h3>
-            <LanguageManager />
-          </template>
-          <template v-else-if="section === 'Components'">
-            <p class="muted">What this app works with. Nothing needs to be installed, and nothing is downloaded.</p>
-            <div v-for="p in parts" :key="p.name" class="item">
-              <div>
-                <h3>{{ p.name }}</h3>
-                <p>{{ p.text }}</p>
+              <div v-else-if="parts.some((p) => !p.ok)" class="group">
+                <div class="group-name">Needs attention</div>
+                <div class="rows">
+                  <div v-for="p in parts.filter((p) => !p.ok)" :key="p.name" class="item">
+                    <div>
+                      <h3>{{ p.name }}</h3>
+                      <p>{{ p.text }}</p>
+                    </div>
+                    <span class="badge warn">Not available</span>
+                  </div>
+                </div>
               </div>
-              <span class="badge" :class="p.ok ? 'good' : 'warn'">{{ p.ok ? 'Ready' : 'Not available' }}</span>
-            </div>
-            <h3>Local models</h3>
-            <ComponentManager />
-            <AddedFonts />
-          </template>
-          <template v-else>
-            <div class="about">
-              <BrandMark :size="64" />
-              <div>
-                <h2>QuireHut</h2>
-                <p class="muted num">Version {{ capabilities?.version }}</p>
-                <p class="muted">Free PDF and image tools that work offline.</p>
+              <div class="group block">
+                <h3>Translation and pictures</h3>
+                <ComponentManager />
               </div>
-            </div>
-            <p>© 2026 Golam Sorwar. Licensed under the Apache License 2.0.</p>
-            <p class="hint">Full notices are included with the application in THIRD_PARTY_NOTICES.</p>
-          </template>
-        </div>
+              <div class="group block">
+                <AddedFonts />
+              </div>
+            </template>
+            <template v-else>
+              <div class="about-card">
+                <div class="about-top">
+                  <div class="about-mark"><BrandMark :size="64" /></div>
+                  <div>
+                    <h2>QuireHut</h2>
+                    <p class="muted">Free PDF and image tools that work offline.</p>
+                    <span class="version num">Version {{ capabilities?.version }}</span>
+                  </div>
+                </div>
+                <ul class="pledges">
+                  <li><AppIcon name="shield" :size="15" />Works offline</li>
+                  <li><AppIcon name="lock" :size="15" />No account</li>
+                  <li><AppIcon name="save" :size="15" />Originals stay unless you choose Replace</li>
+                </ul>
+              </div>
+              <div class="group block legal">
+                <p>© 2026 Golam Sorwar. Licensed under the Apache License 2.0.</p>
+                <p class="hint">Credit for other people’s work is in the notices that come with the app.</p>
+              </div>
+            </template>
+          </div>
+        </section>
       </div>
     </div>
   </div>
@@ -389,96 +478,497 @@ const parts = computed(() => {
 <style scoped>
 .settings {
   height: 100%;
-  padding: 28px clamp(20px, 3.5vw, 48px) 40px;
+  padding: 28px clamp(16px, 3vw, 40px) 40px;
 }
 .wrap {
-  max-width: 860px;
+  max-width: 1200px;
   margin: 0 auto;
   display: grid;
-  gap: 22px;
+  gap: clamp(20px, 2.2vw, 26px);
+}
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.head-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.brand {
+  width: 44px;
+  height: auto;
+  border-radius: 22%;
+  flex: none;
+  filter: drop-shadow(0 6px 14px rgb(24 40 34 / 0.12));
+}
+.head-title h1 {
+  font-size: 28px;
+}
+.head-title p {
+  margin-top: 2px;
+  font-size: 13px;
+  max-width: 62ch;
+}
+.saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.saved svg {
+  color: var(--action);
 }
 .cols {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  gap: 36px;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: clamp(20px, 2.5vw, 32px);
+  align-items: start;
+}
+.nav-panel {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 12px;
 }
 .tabs {
   display: grid;
-  gap: 2px;
-  align-content: start;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
 }
 .tabs button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
   text-align: left;
-  min-height: 36px;
+  min-height: 42px;
   padding: 0 12px;
-  border-radius: var(--r);
+  border-radius: 11px;
   color: var(--muted);
   font-weight: 550;
+  font-size: 13.5px;
+  transition:
+    background var(--fast),
+    color var(--fast);
+}
+.tabs button span:last-child {
+  flex: 1;
+}
+.tabs button svg {
+  flex: none;
+  transition: color var(--fast);
 }
 .tabs button:hover {
-  background: var(--panel);
+  background: var(--canvas);
+  color: var(--ink);
+}
+.tabs button:hover svg {
+  color: var(--ink);
 }
 .tabs [aria-selected='true'] {
   background: var(--tint);
   color: var(--tint-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 16%, transparent);
+}
+.tabs [aria-selected='true'] svg {
+  color: var(--action);
+}
+.nav-foot {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--action) 16%, var(--line));
+  background: color-mix(in srgb, var(--tint) 48%, var(--panel));
+  color: var(--tint-ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.nav-foot svg {
+  flex: none;
+  margin-top: 1px;
+  opacity: 0.78;
+}
+.nav-foot p {
+  opacity: 0.88;
 }
 .body {
   display: grid;
-  gap: 22px;
   align-content: start;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  min-width: 0;
+}
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: clamp(20px, 2.4vw, 28px);
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--tint) 36%, var(--panel)), var(--panel) 62%);
+}
+.section-ic {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 13px;
+  background: var(--tint);
+  color: var(--action);
+}
+.section-ic.small {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.section-head h2 {
+  font-size: 19px;
+}
+.section-head p {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  max-width: 66ch;
+}
+.content {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  padding: clamp(18px, 2.2vw, 26px);
+}
+.group {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 0 18px;
+  background: color-mix(in srgb, var(--canvas) 45%, var(--panel));
+  min-width: 0;
+}
+.group.block {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  padding: 18px;
+}
+.group-name {
+  padding: 14px 2px 0;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.rows {
+  display: grid;
+  padding-bottom: 4px;
+}
+.rows > * {
+  padding: 14px 0;
+}
+.rows > * + * {
+  border-top: 1px solid var(--line);
 }
 .item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: clamp(20px, 4vw, 48px);
+  min-width: 0;
+}
+.item > div:first-child {
+  min-width: 0;
+}
+.item h3 {
+  font-size: 13.5px;
+  font-weight: 600;
 }
 .item p {
+  margin-top: 2px;
   color: var(--muted);
   font-size: 13px;
-  max-width: 46ch;
+  line-height: 1.45;
+  max-width: 54ch;
 }
 .item > :last-child {
   flex: none;
 }
 .pick {
-  width: 200px;
+  width: 220px;
 }
-.body .seg {
-  min-width: 200px;
+.body :deep(.seg) {
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--canvas);
+}
+.body :deep(.seg > button) {
+  min-height: 30px;
+  border-radius: 8px;
+}
+.body :deep(.seg > button[aria-checked='true']) {
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--action) 18%, var(--line));
+  background: color-mix(in srgb, var(--tint) 42%, var(--panel));
+}
+.callout.soft {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--canvas) 55%, var(--panel));
+}
+.callout-ic {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 11px;
+  background: var(--tint);
+  color: var(--tint-ink);
+}
+.callout p {
+  padding-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  max-width: 68ch;
+}
+.callout:not(.soft) p {
+  color: var(--tint-ink);
+}
+.keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 8px;
 }
 .key {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: -9px 0;
-  min-height: 36px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--canvas) 38%, var(--panel));
+}
+.key:hover {
+  border-color: color-mix(in srgb, var(--action) 30%, var(--line));
+}
+.key .grow {
+  font-size: 13px;
+}
+.key .link {
+  font-size: 12px;
+  font-weight: 500;
 }
 .combo {
-  min-width: 120px;
+  min-width: 104px;
   min-height: 30px;
+  padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--line-strong);
   background: var(--panel);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 1px 0 var(--line);
+  transition:
+    border-color var(--fast),
+    background var(--fast);
+}
+.combo:hover {
+  border-color: var(--action);
 }
 .combo.on {
   border-color: var(--action);
   background: var(--tint);
+  color: var(--tint-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--action) 16%, transparent);
 }
-.about {
+.block-head {
   display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.block-head h3 {
+  font-size: 13.5px;
+}
+.block-head p {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  max-width: 56ch;
+}
+.more {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.manager-wrap {
+  width: 100%;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--canvas) 45%, var(--panel));
+}
+.about-card {
+  display: grid;
   gap: 18px;
+  padding: clamp(20px, 2.4vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--tint) 75%, transparent), transparent 55%),
+    color-mix(in srgb, var(--canvas) 35%, var(--panel));
+}
+.about-top {
+  display: flex;
   align-items: center;
+  gap: 16px;
+}
+.about-mark {
+  display: grid;
+  place-items: center;
+  width: 86px;
+  height: 86px;
+  flex: none;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+.about-top h2 {
+  font-size: 20px;
+}
+.about-top p {
+  margin-top: 2px;
+  font-size: 13px;
+}
+.version {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--tint);
+  color: var(--tint-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pledges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pledges li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.pledges svg {
+  color: var(--action);
+  flex: none;
+}
+.legal p {
+  font-size: 13px;
+}
+.wrap-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 340px;
 }
 @media (max-width: 1100px) {
   .cols {
     grid-template-columns: 1fr;
     gap: 18px;
   }
+  .nav-panel {
+    position: static;
+  }
   .tabs {
     grid-auto-flow: column;
-    justify-content: start;
+    grid-template-columns: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 6px;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs button {
+    white-space: nowrap;
+    min-height: 38px;
+  }
+  .nav-foot {
+    display: none;
+  }
+  .settings {
+    padding: 22px 18px 32px;
+  }
+}
+@media (max-width: 700px) {
+  .head-title {
+    align-items: flex-start;
+  }
+  .tabs {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    overflow-x: visible;
+  }
+  .item {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .item > :last-child {
+    flex: 1 1 auto;
+  }
+  .pick {
+    width: 100%;
+  }
+  .body :deep(.seg) {
+    min-width: 0;
+  }
+  .wrap-actions {
+    justify-content: flex-start;
+    max-width: none;
+  }
+  .keys {
+    grid-template-columns: 1fr;
+  }
+  .about-top {
+    align-items: flex-start;
   }
 }
 </style>

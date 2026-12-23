@@ -104,6 +104,7 @@ interface Results {
   planNeeds: NeedsPlan;
   verify: Verdict[];
   zipDrafts: null;
+  sourceState: { changed: boolean; missing: boolean };
   saveSession: Session;
   start: string;
   snapshot: JobSnapshot;

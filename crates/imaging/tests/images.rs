@@ -84,7 +84,7 @@ fn size(e: &Encoded) -> (u32, u32) {
     let p = decode(&e.bytes, None).unwrap();
     p.size()
 }
-const NO_BRAND: [&str; 4] = ["foliofern", "folio fern", "sorwar", "img_parts"];
+const NO_BRAND: [&str; 4] = ["quirehut", "quire hut", "sorwar", "img_parts"];
 fn unbranded(b: &[u8]) {
     let t = String::from_utf8_lossy(b).to_lowercase();
     for n in NO_BRAND {

@@ -253,4 +253,4 @@ macOS and Windows were not measured.
 
 ## Making an offline bundle
 
-The application never downloads models. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` (or `best`, `standard`, with identifiers to choose a few) fetches the files, compares each with its digest and adds the licence. Copy the folder, then use Settings, Text recognition, Add a folder.
+The application never downloads models. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` (or `best`, `standard`, with identifiers to choose a few) fetches the files, compares each with its digest and adds the licence. Copy the folder, then use Settings, Text recognition, Add or remove a language, then Add a folder.

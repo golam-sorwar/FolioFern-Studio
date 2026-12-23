@@ -215,6 +215,9 @@ pub struct PrintSetup {
     pub turn: bool,
     #[ts(as = "Option<_>")]
     pub comments: bool,
+    /// Paint filled form values into the printed pages. Off hides fields from the printout.
+    #[ts(as = "Option<_>")]
+    pub forms: bool,
     #[ts(as = "Option<_>")]
     pub grey: bool,
     /// One side only, for turning the stack by hand.
@@ -240,6 +243,7 @@ impl Default for PrintSetup {
             right_to_left: false,
             turn: true,
             comments: true,
+            forms: true,
             grey: false,
             side: PrintSide::Both,
             reverse: false,

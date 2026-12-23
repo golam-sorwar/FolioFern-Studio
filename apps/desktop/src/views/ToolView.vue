@@ -170,7 +170,7 @@ const missing = computed(() =>
       : '',
 );
 function addModels() {
-  settingsAt.value = 'Components';
+  settingsAt.value = 'Extras';
   show('settings');
 }
 async function run() {

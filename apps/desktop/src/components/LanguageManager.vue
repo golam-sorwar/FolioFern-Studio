@@ -5,8 +5,8 @@ import type { AddedModel } from '@/bindings/AddedModel';
 import type { InstalledModel } from '@/bindings/InstalledModel';
 import type { LanguageModel } from '@/bindings/LanguageModel';
 import { call } from '@/lib/bridge';
-import { bytes, explain, plural } from '@/lib/format';
-import { copiesOf, languageName, languages, refreshLanguages, search, shelf, tierName } from '@/lib/languages';
+import { explain, plural } from '@/lib/format';
+import { copiesOf, languageName, languages, offered, refreshLanguages, search, shelf, tierName } from '@/lib/languages';
 import { capabilities, notify, report, saveSettings, settings } from '@/lib/store';
 import AppIcon from './AppIcon.vue';
 import SegmentedControl from './SegmentedControl.vue';
@@ -20,10 +20,10 @@ const key = (i: InstalledModel) => `${i.tier}/${i.ours}/${i.id}`;
 const problem = (i: InstalledModel) => checked.value?.get(key(i)) || i.problem;
 const problems: Record<string, string> = {
   damaged: 'Damaged',
-  changed: 'Differs from the published file',
-  unusable: 'The engine can’t use it',
+  changed: 'Changed',
+  unusable: 'Can’t be used',
 };
-const all = computed(() => languages.value?.models ?? []);
+const all = computed(() => (languages.value?.models ?? []).filter((m) => m.kind === 'helper' || offered(m)));
 const shown = computed(() =>
   search(all.value, query.value).filter(
     (m) => query.value.trim() || show.value === 'all' || (show.value === 'missing') === (shelf(m) === 'missing'),
@@ -36,9 +36,9 @@ const groups = computed(() => {
   return [
     { name: 'Favourites', list: shown.value.filter(favourite) },
     { name: 'Languages', list: rest.filter((m) => m.kind === 'language' && listed(m)) },
-    { name: 'Writing systems', list: rest.filter((m) => m.kind === 'script' && listed(m)) },
+    { name: 'Scripts', list: rest.filter((m) => m.kind === 'script' && listed(m)) },
     { name: 'Added by you', list: rest.filter((m) => !listed(m)) },
-    { name: 'Page direction and layout', list: rest.filter((m) => m.kind === 'helper') },
+    { name: 'Reading direction', list: rest.filter((m) => m.kind === 'helper') },
   ].filter((g) => g.list.length);
 });
 const count = computed(() => all.value.filter((m) => m.kind !== 'helper' && shelf(m) === 'ready').length);
@@ -93,7 +93,6 @@ const star = (id: string) => {
 };
 const facts = (m: LanguageModel) =>
   [m.script, m.rtl ? 'right to left' : '', m.vertical ? 'vertical' : ''].filter(Boolean).join(', ');
-const sizes = (m: LanguageModel) => m.files.map((f) => `${tierName[f.tier]} ${bytes(f.bytes)}`).join(', ');
 const failed = computed(() => added.value.filter((a) => a.error));
 onMounted(() => {
   if (!languages.value) void work('Looking for languages', rescan);
@@ -109,7 +108,7 @@ onMounted(() => {
         autofocus
         autocomplete="off"
         spellcheck="false"
-        placeholder="Search by name, own spelling or code"
+        placeholder="Search languages"
         aria-label="Search languages"
       />
       <SegmentedControl
@@ -133,12 +132,9 @@ onMounted(() => {
       <button type="button" class="btn quiet" :disabled="!!busy" @click="work('Looking for languages', rescan)">
         Look again
       </button>
-      <span class="hint" role="status">{{ busy ? `${busy}…` : `${plural(count, 'model')} ready` }}</span>
+      <span class="hint" role="status">{{ busy ? `${busy}…` : `${plural(count, 'language')} ready` }}</span>
     </div>
-    <p class="hint">
-      The most used languages are included. A rarer one can be added as a .traineddata file from the Tesseract collections. Each
-      file is tried before it’s kept.
-    </p>
+    <p class="hint">The usual languages are included. To add another, choose its file. It is checked before it is kept.</p>
     <ul v-if="failed.length" class="failed" aria-label="Files that weren’t added">
       <li v-for="a in failed" :key="a.file">
         <AppIcon name="warning" :size="16" /><span
@@ -170,17 +166,13 @@ onMounted(() => {
                 <span v-if="m.native && m.native !== m.name" class="native" :dir="m.rtl ? 'rtl' : 'ltr'">{{
                   m.native
                 }}</span></strong
-              ><span class="hint"
-                ><code>{{ m.id }}</code
-                ><template v-if="facts(m)"> · {{ facts(m) }}</template></span
-              >
+              ><span v-if="facts(m)" class="hint">{{ facts(m) }}</span>
             </div>
             <div v-if="copiesOf(m.id).length" class="copies">
               <span v-for="i in copiesOf(m.id)" :key="key(i)" class="copy">
                 <span class="badge" :class="problem(i) ? 'warn' : 'good'">{{
                   problem(i) ? (problems[problem(i)] ?? 'Can’t be used') : tierName[i.tier]
-                }}</span><span class="hint num">{{ bytes(i.bytes) }}{{ i.neural ? '' : ', older engine' }}</span
-                ><button
+                }}</span><button
                   v-if="i.ours"
                   type="button"
                   class="icon-btn"
@@ -189,10 +181,10 @@ onMounted(() => {
                   @click="remove(i)"
                 >
                   <AppIcon name="trash" :size="16" /></button
-                ><span v-else class="hint" title="Installed with the recognition engine. This app leaves it alone.">System</span>
+                ><span v-else class="hint">Included</span>
               </span>
             </div>
-            <span v-else class="hint sizes">Not installed<br />{{ sizes(m) }}</span>
+            <span v-else class="hint">Not installed</span>
           </li>
         </ul>
       </section>
@@ -264,9 +256,6 @@ h3 .muted {
   align-items: center;
   gap: 8px;
   min-height: 30px;
-}
-.sizes {
-  text-align: right;
 }
 .failed {
   display: grid;

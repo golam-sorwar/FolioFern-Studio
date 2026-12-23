@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Scan** chooses its output separately from the scan profile: PDF, searchable PDF, PDF/A, JPG, PNG, WebP, OCR text or Word, and tables, with Test connection, custom profiles, split previews and suspect-page rescanning
+- **Print** adds page shortcuts, collation, orientation, borders, photo layouts, an independent Form values toggle, manual-duplex calibration, a batch queue with proof copies, and clipping/sheet previews
+- **Read** adds offline read-aloud with installed voices, focus mode, view history, temporary rotation, auto-scroll, a magnifier, copy area, private reading places and search across open PDFs
+- **PDFs** warn when the file changes on disk and keep edits as a working copy instead of replacing it silently; forms review issues before saving, hide password/no-export fields, and collect repeated widgets
+- **Signatures** add visual draw/type/picture marks, approval helpers bound to the exact revision, offline OCSP evidence and verification reports; printer submission receipts are tracked per printer
+- **Home** has a search box for tools and typed requests, with everyday tools such as **Edit PDF**, **Compress PDF**, **Split**, **PDF to Word** and **Compare documents** beside your favourites
+- The desktop executable and macOS Dock now show QuireHut. The command-line tool is `quirehut-cli`.
+- Batch is the one place for a new batch and for work that is already running. Settings is plainer, and its icon is a gear.
+- Diagrams have a calmer, softer look: rounded cards with a subtle shadow, quieter lines and labels on small pills. The grey print theme stays flat.
+
 ## 0.4.0 · Markdown Studio
 
 **Markdown**
@@ -65,7 +77,7 @@
 
 **Files and jobs**
 
-- Copy files safely: a folder, stick or card is copied and every copy is read back and compared before it counts. Moving is a separate choice and removes an original only after that. A drive that is unplugged or full stops the transfer, which goes on later, and a list of the files can be saved as CSV, JSON or Markdown. `foliofern copy` does the same
+- Copy files safely: a folder, stick or card is copied and every copy is read back and compared before it counts. Moving is a separate choice and removes an original only after that. A drive that is unplugged or full stops the transfer, which goes on later, and a list of the files can be saved as CSV, JSON or Markdown. `quirehut-cli copy` does the same
 - Jobs show speed and remaining time once they can be told, can be put in another order, and are paused in the middle of a file on Linux and macOS
 - Batches and transfers that a crash interrupted are offered on Home, to finish the rest. On Windows they are offered too when a leftover process still keeps a file of the ended application open, and so are unsaved documents
 - Automatic, Eco, Balanced and Performance decide how much works at once. Automatic looks at the battery and free memory
@@ -76,8 +88,8 @@
 
 ## 0.3.0 · QuireHut
 
-- Renamed FolioFern Studio to QuireHut across the desktop interface and installer artwork. The settings identifier and `foliofern` command stay the same.
-- Installing it replaces FolioFern Studio and keeps settings, history, recipes and unsaved work
+- Updated the desktop interface and installer artwork to use QuireHut.
+- The installer kept settings, history, recipes and unsaved work
 - One line in the Mac's Terminal installs or updates it without a visit to System Settings
 - Updated the [screenshots](docs/screenshots) to show the current interface in both themes and at 1024 × 640.
 - Bank statements become one Excel sheet with a row for every entry. Days without a year, two-digit years, CR and DR marks and wrapped descriptions are understood, and the printed balances are used to check every amount

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /** Scans sheets from a connected device, puts them in order, and turns them into documents or pictures. */
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue';
+import type { Grant } from '@/bindings/Grant';
 import type { OpenedFile } from '@/bindings/OpenedFile';
-import type { Operation } from '@/bindings/Operation';
+import type { OutputFile } from '@/bindings/OutputFile';
+import type { PdfInfo } from '@/bindings/PdfInfo';
 import type { Point } from '@/bindings/Point';
 import type { Scanner } from '@/bindings/Scanner';
 import type { ScannerAbilities } from '@/bindings/ScannerAbilities';
@@ -10,64 +12,115 @@ import type { Scanners } from '@/bindings/Scanners';
 import type { ScanLook } from '@/bindings/ScanLook';
 import AppIcon from '@/components/AppIcon.vue';
 import FileThumb from '@/components/FileThumb.vue';
+import ModalDialog from '@/components/ModalDialog.vue';
 import NumberInput from '@/components/NumberInput.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
 import ScanPage from '@/components/ScanPage.vue';
+import SliderField from '@/components/SliderField.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
+import PrintDialog from '@/editor/PrintDialog.vue';
 import { asError, call } from '@/lib/bridge';
-import { explain, plural } from '@/lib/format';
+import type { Printable } from '@/lib/editor';
+import { bytes, explain, plural } from '@/lib/format';
 import {
+  alternates,
   apart,
   arriving,
+  baseProfiles,
   bothSides,
+  capabilitySummary,
+  clampSheet,
+  convertPlan,
+  createWords,
+  deviceModel,
+  deviceTransport,
   fromFeeder,
   grown,
-  halves,
   interleave,
   lines,
+  maxSheet,
   modeName,
+  nameSummary,
+  outputById,
+  outputs,
+  outputPlan,
+  parseProfiles,
   plain,
+  profileKey,
+  profileList,
+  profileName,
+  PROFILE_LIMIT,
   quick,
   receiptName,
   same,
+  scanPaper,
+  scanPapers,
+  scannerTrouble,
   shown,
   size,
   sourceName,
+  sourceType,
+  splitAt,
+  splitPercent,
   steps,
+  suspects,
   today,
   untouched,
   usual,
   waiting,
+  type BaseProfile,
+  type OutputFormat,
+  type OutputPlan,
   type Pile,
+  type ScanProfile,
   type Sheet,
 } from '@/lib/scan';
 import { useSheets } from '@/lib/sheets';
-import { dropJob, ended, finished, jobs, openTool, report, scanned, settings, track, unsaved } from '@/lib/store';
-import { papers } from '@/lib/tools';
+import {
+  dropJob,
+  ended,
+  finished,
+  identify,
+  jobs,
+  openFiles,
+  openTool,
+  report,
+  scanned,
+  settings,
+  track,
+  unsaved,
+} from '@/lib/store';
 const props = defineProps<{ id: string }>();
-type Profile = 'document' | 'searchable' | 'card' | 'receipts' | 'photos' | 'book';
-const profiles: Record<Profile, string> = {
-  document: 'Document',
-  searchable: 'Searchable document',
-  card: 'ID card, both sides',
-  receipts: 'Receipts, a file for each',
-  photos: 'Photos on the glass',
-  book: 'Book, page after page',
-};
-const profile = ref<Profile>('document'),
+const profile = ref<string>('document'),
+  format = ref<OutputFormat>('pdf'),
+  dest = ref<Grant | null>(null),
+  custom = ref<ScanProfile[]>([]),
+  naming = ref<string | null>(null),
   list = shallowRef<Scanners | null>(null),
   can = shallowRef<ScannerAbilities | null>(null),
   device = ref(''),
+  used = shallowRef<Scanner | undefined>(undefined),
   source = ref(''),
   mode = ref(''),
   resolution = ref(0),
   paper = ref('a4'),
-  ocr = ref(false),
+  customPaper = reactive({ width: 210, height: 297 }),
   pile = ref<Pile | null>(null),
   /** How the pile is turned over for its backs. */
   backs = reactive({ order: 'last' as 'last' | 'first', flip: 'side' as 'side' | 'top', without: '' }),
-  tidy = reactive({ upright: true, level: true, edges: true, holes: false, look: 'keep' as ScanLook }),
-  book = reactive({ seconds: 8 as number | null, split: true, rightFirst: false }),
+  tidy = reactive({
+    upright: true,
+    level: true,
+    edges: true,
+    holes: false,
+    look: 'keep' as ScanLook,
+    brightness: 0,
+    contrast: 0,
+  }),
+  book = reactive({ seconds: 8 as number | null, split: true, rightFirst: false, gutter: 50 }),
+  paused = ref(false),
+  reviewing = ref(false),
+  canError = ref<{ title: string; next: string } | null>(null),
   /** Seconds to the next page of a book; below 0 while no series runs. */
   left = ref(-1),
   cardPaper = ref<'a4' | 'letter'>('a4'),
@@ -82,7 +135,18 @@ const profile = ref<Profile>('document'),
   again = ref(-1),
   open = ref(-1),
   look = ref<OpenedFile | null>(null),
-  job = ref('');
+  job = ref(''),
+  jobDest = ref<Grant | null>(null),
+  resultFormat = ref<OutputFormat | null>(null),
+  resultAt = ref(0),
+  altTarget = ref<OutputFormat | ''>(''),
+  converting = ref(false),
+  printSource = shallowRef<Printable | null>(null),
+  printHandle = ref('');
+const jobsMade = new Set<string>();
+const temporary = new Set<string>();
+const currentCustom = computed(() => custom.value.find((p) => `custom:${p.name}` === profile.value));
+const base = computed<BaseProfile>(() => currentCustom.value?.base ?? (profile.value as BaseProfile));
 const {
   sheets,
   gone,
@@ -102,21 +166,31 @@ const feeder = computed(() => fromFeeder(source.value)),
   glass = computed(() => can.value?.sources.find((s) => !fromFeeder(s))),
   idle = computed(() => !busy.value && !working.value && left.value < 0),
   opened = computed(() => sheets.value[open.value]);
+const selectedDevice = computed(
+  () => list.value?.devices.find((d) => d.id === device.value) ?? (used.value?.id === device.value ? used.value : undefined),
+);
+const selectedName = computed(() => (selectedDevice.value ? deviceModel(selectedDevice.value) : device.value));
+const selectedTransport = computed(() =>
+  selectedDevice.value ? deviceTransport(selectedDevice.value.id, selectedDevice.value.name) : '',
+);
+const capabilityLine = computed(() => capabilitySummary(can.value));
+const customLimit = computed(() => maxSheet(can.value));
+const customArea = computed(() => clampSheet(customPaper, can.value));
 const saved = computed(() => {
   const s = job.value ? jobs.get(job.value) : undefined;
   return !!s && ended(s.state) && s.items.flatMap((i) => i.outputs).some((o) => o.saved);
 });
 unsaved.set(props.id, () => sheets.value.length > 0 && !saved.value);
 
-/** The scanner that was in use, so that it is found again after its cable was out. */
-let used: Scanner | undefined;
+/** Looks for scanners again while keeping the device and settings that were chosen. */
 async function search() {
   if (busy.value) return;
   busy.value = 'looking';
   problem.value = '';
   try {
     list.value = await call('scanners');
-    const next = same(list.value.devices, used) ?? list.value.devices[0];
+    const next = same(list.value.devices, used.value) ?? list.value.devices[0];
+    if (next) used.value = next;
     if (next?.id === device.value) {
       if (!can.value) await ask(next.id);
     } else device.value = next?.id ?? '';
@@ -127,37 +201,137 @@ async function search() {
   }
 }
 const said = (e: unknown) => {
-  const x = explain(asError(e));
+  const x = scannerTrouble(asError(e)) ?? explain(asError(e));
   return x.next ? `${x.title}. ${x.next}` : x.title;
 };
 async function ask(d: string) {
+  canError.value = null;
   try {
     const a = await call('scannerAbilities', { device: d });
     if (device.value !== d) return;
     can.value = a;
-    used = list.value?.devices.find((x) => x.id === d);
+    used.value = list.value?.devices.find((x) => x.id === d) ?? used.value;
     // What was chosen stays, as far as this scanner offers it.
     if (!a.sources.includes(source.value)) source.value = a.sources[0] ?? '';
     if (!a.modes.includes(mode.value)) mode.value = a.modes.find((m) => modeName(m) === 'Colour') ?? a.modes[0] ?? '';
     if (!a.resolutions.includes(resolution.value)) resolution.value = usual(a.resolutions);
   } catch (e) {
-    problem.value = said(e);
+    canError.value = scannerTrouble(asError(e)) ?? explain(asError(e));
   }
+}
+/** Asks the scanner for its options without feeding a sheet. */
+const tested = ref<'' | 'ok' | 'problem'>(''),
+  testedNote = ref('');
+async function testConnection() {
+  if (!device.value || busy.value) return;
+  tested.value = '';
+  testedNote.value = '';
+  canError.value = null;
+  try {
+    const d = device.value,
+      a = await call('scannerAbilities', { device: d });
+    if (device.value !== d) return;
+    can.value = a;
+    tested.value = 'ok';
+    const cap = capabilitySummary(a);
+    testedNote.value = cap ? `The scanner answers. ${cap}.` : 'The scanner answers.';
+  } catch (e) {
+    tested.value = 'problem';
+    canError.value = scannerTrouble(asError(e)) ?? explain(asError(e));
+  }
+}
+function applyProfile(p: ScanProfile) {
+  if (!p.source || !can.value || can.value.sources.includes(p.source)) source.value = p.source;
+  if (!p.mode || !can.value || can.value.modes.includes(p.mode)) mode.value = p.mode;
+  if (!p.resolution || !can.value || can.value.resolutions.includes(p.resolution)) resolution.value = p.resolution;
+  paper.value = p.paper;
+  customPaper.width = p.customWidth;
+  customPaper.height = p.customHeight;
+  format.value = p.format;
+  cardPaper.value = p.cardPaper;
+  Object.assign(book, p.book);
+  Object.assign(tidy, p.clean);
+}
+function loadCustom() {
+  try {
+    custom.value = parseProfiles(localStorage.getItem(profileKey));
+  } catch {
+    custom.value = [];
+  }
+}
+function persistCustom() {
+  try {
+    localStorage.setItem(profileKey, profileList(custom.value));
+  } catch {
+    // Saved profiles are a convenience; the scan works without them.
+  }
+}
+function saveCustom() {
+  const name = profileName(naming.value ?? '');
+  if (!name) return;
+  const entry: ScanProfile = {
+    name,
+    base: base.value,
+    source: source.value,
+    mode: mode.value,
+    resolution: resolution.value,
+    paper: paper.value,
+    format: format.value,
+    cardPaper: cardPaper.value,
+    customWidth: customPaper.width,
+    customHeight: customPaper.height,
+    book: { ...book },
+    clean: { ...tidy },
+  };
+  const at = custom.value.findIndex((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (at >= 0) custom.value = custom.value.map((p, i) => (i === at ? entry : p));
+  else {
+    if (custom.value.length >= PROFILE_LIMIT) {
+      naming.value = null;
+      doubt.value = `There is room for ${PROFILE_LIMIT} saved profiles. Remove one first.`;
+      return;
+    }
+    custom.value = [...custom.value, entry];
+  }
+  persistCustom();
+  naming.value = null;
+  profile.value = `custom:${name}`;
+  told.value = `Profile “${name}” saved.`;
+}
+function removeCustom() {
+  const own = currentCustom.value;
+  if (!own) return;
+  custom.value = custom.value.filter((p) => p.name.toLowerCase() !== own.name.toLowerCase());
+  persistCustom();
+  profile.value = own.base;
+  told.value = `Profile “${own.name}” removed.`;
 }
 watch(device, (d) => {
   can.value = null;
+  canError.value = null;
+  tested.value = '';
   if (d) void ask(d);
 });
 watch(profile, (p) => {
-  ocr.value = p === 'searchable';
   told.value = '';
-  if (p === 'card' || p === 'photos' || p === 'book') source.value = glass.value ?? source.value;
-  if (p === 'photos') paper.value = '';
+  const own = custom.value.find((x) => `custom:${x.name}` === p);
+  if (own) {
+    applyProfile(own);
+    return;
+  }
+  const kind = p as BaseProfile;
+  if (kind === 'card' || kind === 'photos' || kind === 'book') source.value = glass.value ?? source.value;
+  if (kind === 'photos') paper.value = '';
 });
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** One request to the scanner. Pages arrive one by one and stay when the scan ends early. */
-async function request(o: { feeder: boolean; quick?: boolean; page?: (s: { file: OpenedFile; blank: boolean }) => void }) {
+async function request(o: {
+  feeder: boolean;
+  quick?: boolean;
+  source?: string;
+  page?: (s: { file: OpenedFile; blank: boolean }) => void;
+}) {
   busy.value = 'scanning';
   problem.value = '';
   doubt.value = '';
@@ -173,10 +347,10 @@ async function request(o: { feeder: boolean; quick?: boolean; page?: (s: { file:
     const sent = await call('scan', {
       order: {
         device: device.value,
-        source: source.value || undefined,
+        source: (o.source ?? source.value) || undefined,
         mode: mode.value || undefined,
         resolution: (o.quick ? quick(can.value?.resolutions ?? []) : resolution.value) || undefined,
-        paper: papers[paper.value],
+        paper: scanPaper(paper.value, customPaper, can.value),
         feeder: o.feeder,
       },
     });
@@ -213,14 +387,14 @@ async function more() {
   if (whole && bothSides(source.value) && got.length % 2)
     doubt.value = `${plural(got.length, 'side')} arrived, but every sheet has two. Check whether a side is missing.`;
   const fresh = sheets.value.slice(from);
-  if (profile.value === 'card' || profile.value === 'photos') for (const s of fresh) await work(() => parts(s));
+  if (base.value === 'card' || base.value === 'photos') for (const s of fresh) await work(() => parts(s));
 }
 /** Takes photos or a card out of a scan of the glass. */
 async function parts(s: Sheet) {
   const f = shown(s);
   if (!f) return;
   const found = await call('findThings', { handle: f.handle });
-  if (profile.value === 'card') {
+  if (base.value === 'card') {
     const card = [...found].sort((a, b) => size(b) - size(a))[0];
     if (card) await cut(s, [card]);
     else told.value = 'The edges of the card were not found. Open the page and cut it out by hand.';
@@ -271,7 +445,10 @@ async function rescan() {
 }
 async function preview() {
   if (!idle.value) return;
-  const { got } = await request({ feeder: false, quick: true });
+  const warning =
+    feeder.value && !glass.value ? 'This scanner has no glass source; the preview takes one sheet from the feeder.' : '';
+  const { got } = await request({ feeder: false, quick: true, source: glass.value ?? source.value });
+  if (warning) told.value = warning;
   look.value = got[0]?.file ?? null;
 }
 function endLook() {
@@ -281,7 +458,7 @@ function endLook() {
 /** Scans at full resolution and keeps only the marked parts. */
 async function scanParts(p: Point[][]) {
   endLook();
-  const { got } = await request({ feeder: false }),
+  const { got } = await request({ feeder: false, source: glass.value ?? source.value }),
     g = got[0];
   if (!g) return;
   const s = sheet(g.file);
@@ -305,30 +482,44 @@ async function series() {
     if (g) {
       const s = sheet(g.file, g.blank);
       sheets.value.push(s);
-      if (book.split) await work(() => cut(s, halves(book.rightFirst)));
+      if (book.split) await work(() => cut(s, splitAt(Number(book.gutter ?? 50) / 100, book.rightFirst)));
     }
     if (!whole || !on) break;
-    for (left.value = Math.max(1, Math.round(book.seconds ?? 8)); left.value > 0 && on; left.value--)
+    left.value = Math.max(1, Math.round(book.seconds ?? 8));
+    while (left.value > 0 && on) {
       await new Promise<void>((r) => {
-        const t = setTimeout(r, 1000);
+        const t = setTimeout(() => {
+          ring = null;
+          r();
+        }, 1000);
         ring = () => {
           clearTimeout(t);
+          ring = null;
           r();
         };
       });
+      if (!on) break;
+      if (!paused.value) left.value--;
+    }
   }
+  paused.value = false;
   left.value = -1;
   halt = ring = null;
 }
 let halt: (() => void) | null = null,
   closed = false;
 function now() {
+  paused.value = false;
   left.value = 1;
   ring?.();
+}
+function togglePause() {
+  if (left.value > 0) paused.value = !paused.value;
 }
 async function stop() {
   halt?.();
   ring?.();
+  paused.value = false;
   if (busy.value !== 'scanning') return;
   busy.value = 'stopping';
   await call('cancelScan').catch(report);
@@ -351,7 +542,39 @@ function move(i: number, by: number) {
 }
 function earlier(s: Sheet) {
   [s.file, s.earlier] = [s.earlier, s.file];
-  Object.assign(s, { clean: null, edit: untouched(), notes: [], blank: false });
+  Object.assign(s, { clean: null, edit: untouched(), notes: [], blank: false, flagged: false });
+}
+function toggleFlag(s: Sheet) {
+  s.flagged = !s.flagged;
+}
+function duplicatePage(s: Sheet) {
+  const at = sheets.value.findIndex((x) => x.id === s.id);
+  if (at < 0) return;
+  const copy = sheet(s.file, s.blank, s.whole);
+  Object.assign(copy, {
+    clean: s.clean,
+    edit: { ...s.edit, corners: s.edit.corners?.map((p) => ({ ...p })) },
+    notes: [...s.notes],
+    earlier: s.earlier,
+    flagged: s.flagged,
+  });
+  sheets.value.splice(at + 1, 0, copy);
+  changed();
+  told.value = `Page ${at + 1} duplicated.`;
+}
+async function insertPictures() {
+  if (!idle.value) return;
+  try {
+    const got = await call('pickFiles', { many: true, kinds: ['image'] });
+    if (!got.length) return;
+    const added = got.map((f) => sheet(f));
+    sheets.value.push(...added);
+    changed();
+    if (base.value === 'card' || base.value === 'photos') for (const s of added) await work(() => parts(s));
+    told.value = `${plural(got.length, 'picture')} added as ${got.length === 1 ? 'a page' : 'pages'}.`;
+  } catch (e) {
+    report(e);
+  }
 }
 const full = computed(() => sheets.value.filter((s) => s.file));
 const order = computed(() => ({ ...tidy, turn: 0 }));
@@ -359,10 +582,46 @@ const orderly = computed(() => steps(order.value).length > 0);
 /** Cleaning starts from the scan each time, so nothing is cleaned twice. Turns made by hand stay. */
 const cleanUp = () => work(() => arrange(full.value, () => ({ ...tidy })));
 const cleaned = computed(() => sheets.value.filter((s) => s.clean).length);
+const scannedBytes = computed(() => full.value.reduce((n, s) => n + (shown(s)?.bytes ?? 0), 0));
+/** Checks recognised words on the pages as they look now, before saving. */
+async function reviewText() {
+  if (!idle.value || !files.value.length || reviewing.value) return;
+  reviewing.value = true;
+  doubt.value = '';
+  let id = '';
+  try {
+    const p = outputPlan({ format: 'pdf', pages: files.value.length, inputs: files.value.map((f) => f.name) });
+    id = await call('start', {
+      request: {
+        schema: 1,
+        inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
+        steps: p.steps,
+        combine: true,
+        pattern: 'Scan.pdf',
+        resource: settings.resource,
+      },
+    });
+    await track(id);
+    const s = await finished(id),
+      item = s.items[0],
+      o = item?.outputs[0];
+    if (!o) {
+      if (item?.error) doubt.value = said(item.error);
+      return;
+    }
+    const f = await identify(await call('useOutput', { handle: o.handle, keep: true }));
+    openTool('review-ocr', [f]);
+  } catch (e) {
+    doubt.value = said(e);
+  } finally {
+    if (id) void dropJob(id);
+    reviewing.value = false;
+  }
+}
 
 // Results
 watch(
-  () => [profile.value, full.value.length] as const,
+  () => [base.value, full.value.length] as const,
   ([p]) => {
     if (p !== 'receipts') return;
     const day = today();
@@ -371,6 +630,42 @@ watch(
 );
 let named = 0;
 const ownNames = () => apart(full.value.map((s, i) => plain(names.value[s.id] ?? '') || `Receipt ${i + 1}`));
+const plan = computed<OutputPlan | null>(() => {
+  if (!full.value.length) return null;
+  const kind = base.value,
+    apartPages = kind === 'receipts';
+  return outputPlan({
+    format: format.value,
+    pages: full.value.length,
+    apart: apartPages,
+    card: kind === 'card',
+    cardPaper: cardPaper.value,
+    names: apartPages ? ownNames() : undefined,
+    inputs: full.value.map((s) => shown(s)?.name ?? ''),
+    reading: { languages: settings.ocrLanguages, profile: settings.ocrProfile },
+  });
+});
+const destFits = computed(() => !!dest.value && (dest.value.folder || (!plan.value?.several && (plan.value?.count ?? 0) <= 1)));
+const destLabel = computed(() => (dest.value && destFits.value ? dest.value.name : 'Choose when saving'));
+const chooseDestLabel = computed(() => (dest.value && destFits.value ? 'Change destination…' : 'Choose destination…'));
+const createLabel = computed(() =>
+  plan.value ? createWords(base.value === 'receipts', format.value, plan.value.count) : 'Create',
+);
+const planTitle = computed(() => {
+  const p = plan.value;
+  if (!p) return '';
+  return `${p.several ? `At least ${plural(p.count, 'file')}` : plural(p.count, 'file')}: ${nameSummary(p.files)}`;
+});
+async function chooseDest() {
+  const p = plan.value;
+  if (!p) return;
+  try {
+    const g = p.count === 1 && !p.several ? await call('pickSave', { name: p.files[0] ?? 'Scan.pdf' }) : await call('pickFolder');
+    if (g) dest.value = g;
+  } catch (e) {
+    report(e);
+  }
+}
 const reading = ref(false);
 async function readNames() {
   reading.value = true;
@@ -400,51 +695,200 @@ async function readNames() {
     reading.value = false;
   }
 }
-const words = (): Operation[] =>
-  ocr.value ? [{ op: 'ocr', languages: settings.ocrLanguages, profile: settings.ocrProfile, mode: 'missing' }] : [];
-async function create(pictures = false) {
-  if (!idle.value || !files.value.length) return;
-  const own = pictures || profile.value === 'receipts',
-    pages = files.value.map((_, input) => ({ input, pages: 'all', rotate: 0 }));
-  const steps: Operation[] = pictures
-    ? [{ op: 'encode', format: 'jpeg', quality: 92 }]
-    : own
-      ? [{ op: 'assemble', items: [{ input: 0, pages: 'all', rotate: 0 }] }, ...words()]
-      : [
-          { op: 'assemble', items: pages },
-          // A card keeps its real size, with both sides one above the other.
-          ...(profile.value === 'card'
-            ? [
-                {
-                  op: 'print-sheets',
-                  setup: { paper: papers[cardPaper.value], columns: 1, rows: 2, scale: 'actual', turn: false, margin: 36 },
-                } satisfies Operation,
-              ]
-            : []),
-          ...words(),
-        ];
+async function create() {
+  const p = plan.value;
+  if (!idle.value || !p) return;
+  const chosenDest = dest.value && (dest.value.folder || (!p.several && p.count <= 1)) ? dest.value : null;
+  if (dest.value && !chosenDest) dest.value = null;
   try {
     const id = await call('start', {
       request: {
         schema: 1,
         inputs: files.value.map((f) => ({ handle: f.handle, revision: f.revision })),
-        steps,
-        combine: !own,
-        names: profile.value === 'receipts' && !pictures ? ownNames() : [],
-        pattern: own ? '{stem}.{ext}' : profile.value === 'card' ? 'ID card.pdf' : 'Scan.pdf',
+        steps: p.steps,
+        combine: p.combine,
+        names: p.names,
+        pattern: p.pattern,
+        ...(chosenDest ? { destination: { grant: chosenDest.grant, conflict: settings.conflict } } : {}),
         resource: settings.resource,
       },
     });
     await track(id);
     job.value = id;
+    jobsMade.add(id);
+    jobDest.value = chosenDest;
+    resultFormat.value = p.format;
+    resultAt.value = 0;
+    altTarget.value = '';
     void finished(id).catch(report);
   } catch (e) {
     report(e);
   }
 }
+
+// Results actions
+const resultState = computed(() => (job.value ? jobs.get(job.value) : undefined));
+const resultOutputs = computed(() => resultState.value?.items.flatMap((i) => i.outputs) ?? []);
+const resultReady = computed(() => !!resultState.value && ended(resultState.value.state) && resultOutputs.value.length > 0);
+const chosenOutput = computed(() => resultOutputs.value[resultAt.value] ?? resultOutputs.value[0]);
+const actionKind = computed(() => {
+  const name = chosenOutput.value?.name ?? '';
+  return sourceType(name);
+});
+const resultDestination = computed(() => {
+  if (!resultOutputs.value.length) return '';
+  if (resultOutputs.value.every((o) => o.saved))
+    return jobDest.value ? `Saved to ${jobDest.value.name}` : 'Saved to the folder you chose';
+  return jobDest.value ? `Saves to ${jobDest.value.name}` : 'You choose when saving';
+});
+const altOptions = computed(() => {
+  const kind = actionKind.value;
+  return kind ? alternates(kind, resultFormat.value) : [];
+});
+const altLabel = computed(() => (altTarget.value ? outputById(altTarget.value).label : ''));
+watch(
+  () => resultOutputs.value.length,
+  (n) => {
+    if (resultAt.value >= n) resultAt.value = Math.max(0, n - 1);
+  },
+);
+watch(job, () => {
+  resultAt.value = 0;
+  altTarget.value = '';
+});
+async function outputFile(o: OutputFile): Promise<OpenedFile> {
+  return identify(await call('useOutput', { handle: o.handle, keep: true }));
+}
+async function openOutput(o: OutputFile) {
+  try {
+    const kind = sourceType(o.name);
+    if (!kind) {
+      await call('openOutput', { handle: o.handle });
+      return;
+    }
+    await openFiles([await outputFile(o)]);
+  } catch (e) {
+    report(e);
+  }
+}
+async function revealOutput(o: OutputFile) {
+  if (!o.saved) return;
+  try {
+    await call('revealOutput', { handle: o.handle });
+  } catch (e) {
+    report(e);
+  }
+}
+async function editOutput(o: OutputFile) {
+  try {
+    const f = await outputFile(o);
+    openTool(sourceType(o.name) === 'pdf' ? 'edit-pdf' : 'resize-image', [f]);
+  } catch (e) {
+    report(e);
+  }
+}
+async function fillSign(o: OutputFile) {
+  try {
+    const f = await outputFile(o);
+    openTool(f.info?.type === 'pdf' && f.info.formFields ? 'fill-form' : 'add-content', [f]);
+  } catch (e) {
+    report(e);
+  }
+}
+async function printOutput(o: OutputFile) {
+  try {
+    const f = await outputFile(o);
+    if (f.info?.type !== 'pdf') return;
+    const info: PdfInfo = f.info;
+    printHandle.value = f.handle;
+    printSource.value = { info: { value: info }, tab: { file: f, title: o.name }, settle: () => Promise.resolve(true) };
+  } catch (e) {
+    report(e);
+  }
+}
+async function reviewOutput(o: OutputFile) {
+  try {
+    const f = await outputFile(o);
+    openTool('review-ocr', [f]);
+  } catch (e) {
+    report(e);
+  }
+}
+function closePrint() {
+  printSource.value = null;
+  const h = printHandle.value;
+  printHandle.value = '';
+  if (h) void call('forget', { handles: [h] }).catch(() => undefined);
+}
+async function convertTo(fmt: OutputFormat) {
+  const sources = resultOutputs.value;
+  if (!sources.length || converting.value) return;
+  const kind = sourceType(sources[0]!.name);
+  if (!kind) return;
+  converting.value = true;
+  let files: OpenedFile[] = [];
+  try {
+    files = await Promise.all(sources.map(outputFile));
+    for (const f of files) temporary.add(f.handle);
+    const p = convertPlan({
+      source: kind,
+      format: fmt,
+      pages: files.length,
+      inputs: files.map((f) => f.name),
+      reading: { languages: settings.ocrLanguages, profile: settings.ocrProfile },
+    });
+    const old = job.value;
+    const id = await call('start', {
+      request: {
+        schema: 1,
+        inputs: files.map((f) => ({ handle: f.handle, revision: f.revision })),
+        steps: p.steps,
+        combine: p.combine,
+        names: p.names,
+        pattern: p.pattern,
+        resource: settings.resource,
+      },
+    });
+    await track(id);
+    job.value = id;
+    jobsMade.add(id);
+    if (old && old !== id) {
+      jobsMade.delete(old);
+      void dropJob(old);
+    }
+    jobDest.value = null;
+    resultFormat.value = fmt;
+    resultAt.value = 0;
+    altTarget.value = '';
+    void finished(id)
+      .then(async () => {
+        for (const f of files) {
+          temporary.delete(f.handle);
+          await call('forget', { handles: [f.handle] }).catch(() => undefined);
+        }
+      })
+      .catch(report);
+  } catch (e) {
+    for (const f of files) temporary.delete(f.handle);
+    if (files.length) void call('forget', { handles: files.map((f) => f.handle) }).catch(() => undefined);
+    report(e);
+  } finally {
+    converting.value = false;
+  }
+}
 function back() {
-  if (job.value) void dropJob(job.value);
+  for (const id of jobsMade) void dropJob(id);
+  jobsMade.clear();
+  if (temporary.size) {
+    void call('forget', { handles: [...temporary] }).catch(() => undefined);
+    temporary.clear();
+  }
+  closePrint();
   job.value = '';
+  jobDest.value = null;
+  resultFormat.value = null;
+  resultAt.value = 0;
+  altTarget.value = '';
 }
 async function pick() {
   try {
@@ -456,16 +900,20 @@ async function pick() {
 }
 const step = computed(() => {
   if (again.value >= 0) return `Scan page ${again.value + 1} again`;
-  if (profile.value === 'card' && sheets.value.length < 2) return sheets.value.length ? 'Scan the other side' : 'Scan the front';
+  if (base.value === 'card' && sheets.value.length < 2) return sheets.value.length ? 'Scan the other side' : 'Scan the front';
   return sheets.value.length ? 'Scan more' : 'Scan';
 });
 const place = computed(() => {
-  if (profile.value === 'card') return 'Lay the card on the glass, a little away from the edges.';
-  if (profile.value === 'photos') return 'Lay photos on the glass with some space between them.';
-  if (profile.value === 'book') return 'Lay the open book on the glass, then start the timed scan.';
+  if (base.value === 'card') return 'Lay the card on the glass, a little away from the edges.';
+  if (base.value === 'photos') return 'Lay photos on the glass with some space between them.';
+  if (base.value === 'book') return 'Lay the open book on the glass, then start the timed scan.';
   return 'Put the paper into the scanner, then choose Scan.';
 });
-onMounted(search);
+const toCheck = computed(() => suspects(sheets.value).length);
+onMounted(() => {
+  loadCustom();
+  void search();
+});
 onUnmounted(() => {
   closed = true;
   halt?.();
@@ -484,7 +932,7 @@ onUnmounted(() => {
         <p class="muted">Pages stay on this computer until you save them</p>
       </header>
       <ol v-if="sheets.length" class="sheets scroll" aria-label="Scanned pages">
-        <li v-for="(s, i) in sheets" :key="s.id" :class="{ empty: s.blank || !s.file, on: again === i }">
+        <li v-for="(s, i) in sheets" :key="s.id" :class="{ empty: s.blank || !s.file, flagged: s.flagged, on: again === i }">
           <button v-if="shown(s)" type="button" class="view" :aria-label="`Look at page ${i + 1}`" @click="open = i">
             <FileThumb :key="shown(s)!.handle" :handle="shown(s)!.handle" :name="shown(s)!.name" :size="132" />
           </button>
@@ -498,6 +946,16 @@ onUnmounted(() => {
               @click="s.blank = false"
             >
               Keep
+            </button></span
+          >
+          <span v-else-if="s.flagged" class="tag suspect-tag"
+            ><AppIcon name="warning" :size="14" />Check this page<button
+              type="button"
+              class="link"
+              :aria-label="`Page ${i + 1} is fine`"
+              @click="s.flagged = false"
+            >
+              Fine
             </button></span
           >
           <span v-else-if="s.clean" class="tag muted"><AppIcon name="check" :size="14" />Changed</span>
@@ -521,6 +979,24 @@ onUnmounted(() => {
             ><button
               type="button"
               class="icon-btn"
+              :class="{ flagged: s.flagged }"
+              :aria-label="s.flagged ? `Clear check flag on page ${i + 1}` : `Flag page ${i + 1} for check`"
+              :aria-pressed="!!s.flagged"
+              :disabled="!idle"
+              @click="toggleFlag(s)"
+            >
+              <AppIcon name="warning" :size="16" /></button
+            ><button
+              type="button"
+              class="icon-btn"
+              :aria-label="`Duplicate page ${i + 1}`"
+              :disabled="!idle"
+              @click="duplicatePage(s)"
+            >
+              <AppIcon name="copy" :size="16" /></button
+            ><button
+              type="button"
+              class="icon-btn"
               :aria-label="`Scan page ${i + 1} again`"
               :aria-pressed="again === i"
               :disabled="!idle"
@@ -540,25 +1016,73 @@ onUnmounted(() => {
       </div>
     </div>
     <aside class="inspector scroll" aria-label="Settings">
-      <ResultPanel v-if="job" :job="job" @again="back" />
+      <div v-if="job" class="stack">
+        <ResultPanel :job="job" @again="back" />
+        <section v-if="resultReady && chosenOutput" class="result-extra stack" aria-label="What you can do next">
+          <p class="hint">
+            <strong>{{ plural(resultOutputs.length, 'file') }}</strong>
+          </p>
+          <p class="hint">Destination: {{ resultDestination }}</p>
+          <label v-if="resultOutputs.length > 1" class="field"
+            ><span class="label">Actions for</span
+            ><select v-model.number="resultAt" class="select" aria-label="File to act on">
+              <option v-for="(o, i) in resultOutputs" :key="o.handle" :value="i">{{ o.name }}</option>
+            </select></label
+          >
+          <div class="next">
+            <button type="button" class="btn" :disabled="!actionKind && !chosenOutput.saved" @click="openOutput(chosenOutput)">
+              <AppIcon name="open" :size="16" />Open
+            </button>
+            <button type="button" class="btn" :disabled="!chosenOutput.saved" @click="revealOutput(chosenOutput)">
+              <AppIcon name="folder" :size="16" />Show in folder
+            </button>
+            <button v-if="actionKind" type="button" class="btn" @click="editOutput(chosenOutput)">
+              <AppIcon name="pen" :size="16" />Edit
+            </button>
+            <button v-if="actionKind === 'pdf'" type="button" class="btn" @click="fillSign(chosenOutput)">
+              <AppIcon name="signature" :size="16" />Fill &amp; Sign
+            </button>
+            <button v-if="actionKind === 'pdf'" type="button" class="btn" @click="printOutput(chosenOutput)">
+              <AppIcon name="print" :size="16" />Print
+            </button>
+            <button v-if="actionKind === 'pdf'" type="button" class="btn" @click="reviewOutput(chosenOutput)">
+              <AppIcon name="checklist" :size="16" />Check text
+            </button>
+          </div>
+          <template v-if="altOptions.length">
+            <label class="field"
+              ><span class="label">Save another format</span
+              ><select v-model="altTarget" class="select" aria-label="Save another format">
+                <option value="">Choose…</option>
+                <option v-for="c in altOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
+              </select></label
+            >
+            <button v-if="altTarget" type="button" class="btn wide" :disabled="converting" @click="convertTo(altTarget)">
+              {{ converting ? 'Making…' : `Save as ${altLabel}` }}
+            </button>
+          </template>
+        </section>
+      </div>
       <div v-else class="stack form">
         <template v-if="list && !list.possible">
           <div class="note">
-            <AppIcon name="info" :size="18" />Scanning from a device isn’t available on this system yet. Scan with the program
-            that came with your scanner or system, then add the pictures here.
+            <AppIcon name="info" :size="18" />Scanning from a device isn’t available on this system yet. This build has no scanner
+            backend here. Scan with the program that came with your scanner or system, then add the pictures with Use picture
+            files instead below.
           </div>
         </template>
         <template v-else-if="list && !list.installed">
           <div class="note">
             <AppIcon name="info" :size="18" />Scanning needs the SANE scanner software, which isn’t on this computer. On most
-            Linux systems the package is called sane-utils or sane-backends.
+            Linux systems the package is called sane-utils or sane-backends. Install it, then choose Look again.
           </div>
           <button type="button" class="btn wide" :disabled="!!busy" @click="search">Look again</button>
         </template>
         <template v-else-if="list && !list.devices.length">
           <div class="note">
-            <AppIcon name="info" :size="18" />No scanner was found. Connect it with a cable and switch it on. Scanners on a
-            network aren’t searched, because this application never uses the network.
+            <AppIcon name="info" :size="18" />No scanner was found. Connect it with a cable, switch it on and check that your
+            account may use it. Scanners on a network aren’t searched, because this application never uses the network.
+            <p v-if="used" class="hint">Last used: {{ deviceModel(used) }} · {{ used.id }}</p>
           </div>
           <button type="button" class="btn wide" :disabled="!!busy" @click="search">Look again</button>
         </template>
@@ -566,15 +1090,57 @@ onUnmounted(() => {
           <label class="field"
             ><span class="label">What you scan</span
             ><select v-model="profile" class="select" :disabled="!idle">
-              <option v-for="(label, p) in profiles" :key="p" :value="p">{{ label }}</option>
+              <option v-for="(label, p) in baseProfiles" :key="p" :value="p">{{ label }}</option>
+              <optgroup v-if="custom.length" label="Saved profiles">
+                <option v-for="p in custom" :key="p.name" :value="`custom:${p.name}`">{{ p.name }}</option>
+              </optgroup>
             </select></label
+          >
+          <div class="profile-links">
+            <button type="button" class="link" :disabled="!idle" @click="naming = ''">Save profile…</button>
+            <button v-if="currentCustom" type="button" class="link" :disabled="!idle" @click="removeCustom">
+              Remove “{{ currentCustom.name }}”
+            </button>
+          </div>
+          <label class="field"
+            ><span class="label">Save as</span
+            ><select v-model="format" class="select" :disabled="!idle">
+              <option v-for="o in outputs" :key="o.id" :value="o.id">{{ o.label }}</option>
+            </select>
+            <span class="hint">{{ outputById(format).hint }}</span></label
           >
           <label class="field"
             ><span class="label">Scanner</span
-            ><select v-model="device" class="select" :disabled="!idle">
+            ><select v-model="device" class="select" :disabled="!idle" @change="tested = ''">
               <option v-for="d in list.devices" :key="d.id" :value="d.id">{{ d.name || d.id }}</option>
             </select></label
           >
+          <div class="row">
+            <button type="button" class="btn grow" :disabled="!device || !!busy" @click="testConnection">
+              <AppIcon name="check" :size="16" />Test connection
+            </button>
+            <button type="button" class="btn" :disabled="!!busy" @click="search">
+              <AppIcon name="retry" :size="16" />Refresh
+            </button>
+          </div>
+          <p v-if="tested === 'ok'" class="note good" role="status"><AppIcon name="check" :size="16" />{{ testedNote }}</p>
+          <div v-if="selectedDevice" class="note device" aria-live="polite">
+            <AppIcon name="scan" :size="18" />
+            <div>
+              <strong class="clip">{{ selectedName }}</strong>
+              <p class="hint">{{ selectedTransport }} · {{ selectedDevice.id }}</p>
+              <p v-if="capabilityLine" class="hint">{{ capabilityLine }}</p>
+              <p v-else-if="!busy && !canError" class="hint">Reading the scanner’s settings…</p>
+            </div>
+          </div>
+          <div v-if="canError" class="note warn" role="alert">
+            <AppIcon name="warning" :size="18" />
+            <div>
+              <strong>{{ canError.title }}</strong>
+              <p>{{ canError.next }}</p>
+              <p class="hint">Device: {{ selectedName }} · {{ selectedDevice?.id || device }}</p>
+            </div>
+          </div>
           <template v-if="can">
             <label v-if="can.sources.length" class="field"
               ><span class="label">Paper source</span
@@ -599,22 +1165,55 @@ onUnmounted(() => {
             <label v-if="can.width" class="field"
               ><span class="label">Paper size</span
               ><select v-model="paper" class="select" :disabled="!idle">
-                <option value="">Whole scan area</option>
-                <option value="a4">A4</option>
-                <option value="letter">US Letter</option>
-                <option value="legal">US Legal</option>
-                <option value="a5">A5</option>
+                <option v-for="p in scanPapers" :key="p.id" :value="p.id">{{ p.label }}</option>
               </select></label
             >
+            <template v-if="paper === 'custom'">
+              <div class="two">
+                <label class="field"
+                  ><span class="label">Width</span
+                  ><NumberInput
+                    v-model="customPaper.width"
+                    unit="mm"
+                    :min="10"
+                    :max="customLimit?.width ?? 1000"
+                    :disabled="!idle"
+                /></label>
+                <label class="field"
+                  ><span class="label">Height</span
+                  ><NumberInput
+                    v-model="customPaper.height"
+                    unit="mm"
+                    :min="10"
+                    :max="customLimit?.height ?? 1000"
+                    :disabled="!idle"
+                /></label>
+              </div>
+              <p class="hint">
+                Scan area: {{ customArea.width }} × {{ customArea.height }} mm.<template v-if="customLimit">
+                  This scanner accepts up to {{ customLimit.width }} × {{ customLimit.height }} mm.</template
+                >
+              </p>
+            </template>
           </template>
           <button v-else-if="!busy && device" type="button" class="btn wide" @click="search">Look for scanners again</button>
-          <template v-if="profile === 'book'">
+          <template v-if="base === 'book'">
             <label class="field"
               ><span class="label">Time to turn the page</span
               ><NumberInput v-model="book.seconds" unit="s" :min="1" :max="120" :disabled="!idle"
             /></label>
-            <ToggleSwitch v-model="book.split" label="Two pages at a time" hint="Cuts each scan in the middle" />
-            <ToggleSwitch v-if="book.split" v-model="book.rightFirst" label="Right page first" />
+            <ToggleSwitch v-model="book.split" label="Two pages at a time" hint="Cuts each scan at the split line" />
+            <template v-if="book.split">
+              <label class="field"
+                ><span class="label">Split line</span
+                ><NumberInput v-model="book.gutter" unit="%" :min="5" :max="95" :disabled="!idle"
+              /></label>
+              <div class="gutter-preview" aria-hidden="true">
+                <span>Left</span><span>Right</span>
+                <i :style="{ left: `${splitPercent(Number(book.gutter ?? 50) / 100)}%` }" />
+              </div>
+              <ToggleSwitch v-model="book.rightFirst" label="Right page first" />
+            </template>
           </template>
           <button
             v-if="busy === 'scanning' || busy === 'stopping' || left >= 0"
@@ -625,10 +1224,15 @@ onUnmounted(() => {
           >
             Stop scanning
           </button>
-          <button v-if="left > 0" type="button" class="btn wide" @click="now">Scan now</button>
+          <div v-if="left > 0" class="row">
+            <button type="button" class="btn grow" @click="now">Scan now</button>
+            <button type="button" class="btn grow" @click="togglePause">
+              {{ paused ? 'Resume timed scan' : 'Pause timed scan' }}
+            </button>
+          </div>
           <template v-if="!busy && left < 0">
             <button
-              v-if="profile === 'book' && again < 0"
+              v-if="base === 'book' && again < 0"
               type="button"
               class="btn big wide"
               :class="{ primary: !sheets.length }"
@@ -640,16 +1244,25 @@ onUnmounted(() => {
             <button
               type="button"
               class="btn wide"
-              :class="{ primary: profile !== 'book' && (!sheets.length || again >= 0), big: profile !== 'book' }"
+              :class="{ primary: base !== 'book' && (!sheets.length || again >= 0), big: base !== 'book' }"
               :disabled="!idle || !can"
               @click="again >= 0 ? rescan() : more()"
             >
               {{ step }}
             </button>
-            <button v-if="can && !feeder && again < 0" type="button" class="btn wide" :disabled="!idle" @click="preview">
-              Quick preview…
+            <button v-if="can && again < 0" type="button" class="btn wide" :disabled="!idle" @click="preview">
+              {{ feeder ? (glass ? 'Quick preview on the glass…' : 'Quick preview from the feeder…') : 'Quick preview…' }}
             </button>
+            <p v-if="can && feeder && again < 0 && glass" class="hint">
+              Quick preview uses the glass instead of the feeder, so no sheet is pulled through.
+            </p>
+            <p v-if="can && feeder && again < 0 && !glass" class="hint">
+              This scanner only reports a feeder. A preview may pull one sheet through.
+            </p>
           </template>
+          <p v-if="canError && !tested" class="hint">
+            Try Test connection, Refresh, or use picture files from your scanner’s own program below.
+          </p>
           <fieldset v-if="pile && !busy" class="stack backs">
             <legend>Printed backs</legend>
             <label class="field"
@@ -696,13 +1309,15 @@ onUnmounted(() => {
             working
               ? 'Working on the pages…'
               : left > 0
-                ? `Turn the page. Next scan in ${left} s`
+                ? paused
+                  ? 'Paused. Next scan when you resume.'
+                  : `Turn the page. Next scan in ${left} s`
                 : busy === 'scanning'
                   ? `Scanning… ${sheets.length ? plural(sheets.length, 'page') : ''}`
                   : busy === 'stopping'
                     ? 'Stopping…'
                     : sheets.length
-                      ? `${plural(sheets.length, 'page')}${empty.length ? `, ${empty.length} may be empty` : ''}`
+                      ? `${plural(sheets.length, 'page')}${empty.length ? `, ${empty.length} may be empty` : ''}${toCheck ? `, ${toCheck} to check` : ''}${scannedBytes ? `, ${bytes(scannedBytes)} on disk` : ''}`
                       : ''
           }}
         </p>
@@ -729,6 +1344,9 @@ onUnmounted(() => {
             Bring back {{ plural(gone.length, 'removed page') }}
           </button>
         </template>
+        <button type="button" class="btn wide" :disabled="!idle" @click="insertPictures">
+          <AppIcon name="plus-page" :size="16" />Insert pictures as pages…
+        </button>
         <template v-if="full.length">
           <details>
             <summary>Clean up</summary>
@@ -746,16 +1364,33 @@ onUnmounted(() => {
                   <option value="black-white">Black and white</option>
                 </select></label
               >
+              <SliderField v-model="tidy.brightness" label="Brightness" :min="-100" :max="100" :rest="0" />
+              <SliderField v-model="tidy.contrast" label="Contrast" :min="-100" :max="100" :rest="0" />
+              <p class="hint">Higher contrast can bring out faint marks. Double-click a slider to reset it.</p>
+              <button
+                type="button"
+                class="link"
+                :disabled="!idle"
+                @click="
+                  tidy.brightness = 0;
+                  tidy.contrast = 40;
+                "
+              >
+                Bring out faint marks
+              </button>
               <button type="button" class="btn wide" :disabled="!idle || !orderly" @click="cleanUp">
                 Clean up {{ plural(full.length, 'page') }}
               </button>
               <button v-if="cleaned" type="button" class="btn wide" :disabled="!idle" @click="arrange(full, untouched())">
                 Use all original scans
               </button>
+              <button type="button" class="btn wide" :disabled="!idle || reviewing" @click="reviewText">
+                <AppIcon name="checklist" :size="16" />{{ reviewing ? 'Preparing pages…' : 'Check recognised text…' }}
+              </button>
               <p class="hint">The scans are kept, so you can compare each page and go back.</p>
             </div>
           </details>
-          <template v-if="profile === 'receipts'">
+          <template v-if="base === 'receipts'">
             <button type="button" class="btn wide" :disabled="!idle || reading" @click="readNames">
               {{ reading ? 'Reading…' : 'Suggest names from the text' }}
             </button>
@@ -764,30 +1399,38 @@ onUnmounted(() => {
               ><input v-model="names[s.id]" class="input" maxlength="120"
             /></label>
           </template>
-          <label v-if="profile === 'card'" class="field"
+          <label v-if="base === 'card'" class="field"
             ><span class="label">Page</span
             ><select v-model="cardPaper" class="select">
               <option value="a4">A4</option>
               <option value="letter">US Letter</option>
             </select></label
           >
-          <ToggleSwitch v-if="profile !== 'photos'" v-model="ocr" label="Recognise text" hint="Makes the PDF searchable" />
           <p v-if="missing.length" class="hint">
             {{ plural(missing.length, 'missing side') }} will be left out. Scan a side again to fill its place.
           </p>
-          <button v-if="profile === 'photos'" type="button" class="btn primary big wide" :disabled="!idle" @click="create(true)">
-            Save as pictures
-          </button>
+          <div v-if="plan" class="note plan" aria-live="polite">
+            <AppIcon name="info" :size="18" />
+            <div>
+              <strong>{{ planTitle }}</strong>
+              <p class="hint">{{ outputById(format).label }} · {{ outputById(format).hint }}</p>
+              <p class="hint">
+                Destination: {{ destLabel
+                }}<template v-if="scannedBytes"> · Scanned pages use {{ bytes(scannedBytes) }} before saving</template>
+              </p>
+            </div>
+          </div>
+          <button type="button" class="btn wide" :disabled="!idle || !plan" @click="chooseDest">{{ chooseDestLabel }}</button>
+          <button v-if="dest && destFits" type="button" class="link" @click="dest = null">Save later instead</button>
           <button
             type="button"
-            class="btn big wide"
-            :class="{ primary: profile !== 'photos' }"
-            :disabled="!idle || reading || (profile === 'card' && full.length > 2)"
+            class="btn primary big wide"
+            :disabled="!idle || reading || (base === 'card' && full.length > 2)"
             @click="create()"
           >
-            {{ profile === 'receipts' ? `Create ${plural(full.length, 'PDF')}` : 'Create PDF' }}
+            {{ createLabel }}
           </button>
-          <p v-if="profile === 'card' && full.length > 2" class="hint">A card has two sides. Remove the other pages.</p>
+          <p v-if="base === 'card' && full.length > 2" class="hint">A card has two sides. Remove the other pages.</p>
         </template>
         <button type="button" class="link" @click="pick">Use picture files instead</button>
       </div>
@@ -800,11 +1443,17 @@ onUnmounted(() => {
       :first="open < 1"
       :last="open + 1 >= sheets.length"
       :busy="!idle"
+      :can-clean="orderly"
       @close="open = -1"
       @go="open += $event"
       @turn="work(() => arrange([opened!], (e) => ({ turn: e.turn + $event })))"
+      @upright="work(() => arrange([opened!], (e) => ({ upright: !e.upright })))"
+      @clean="work(() => arrange([opened!], () => ({ ...tidy })))"
       @original="work(() => arrange([opened!], untouched()))"
+      @corners="work(() => arrange([opened!], { corners: $event }))"
+      @duplicate="duplicatePage(opened!)"
       @earlier="earlier(opened)"
+      @flag="opened.flagged = !opened.flagged"
       @whole="
         join(opened);
         changed();
@@ -814,6 +1463,20 @@ onUnmounted(() => {
         changed();
       "
     />
+    <PrintDialog v-if="printSource" :source="printSource" @close="closePrint" />
+    <ModalDialog v-if="naming !== null" title="Save scan profile" @close="naming = null">
+      <form class="stack" @submit.prevent="saveCustom">
+        <label class="field"
+          ><span class="label">Profile name</span
+          ><input v-model="naming" class="input" maxlength="60" autofocus placeholder="For example Invoices on A4"
+        /></label>
+        <p class="hint">Saved on this computer only. The scanner settings, clean-up and output format are kept.</p>
+        <div class="actions">
+          <button type="button" class="btn" @click="naming = null">Cancel</button>
+          <button type="submit" class="btn primary" :disabled="!profileName(naming).trim()">Save profile</button>
+        </div>
+      </form>
+    </ModalDialog>
   </div>
 </template>
 <style scoped>
@@ -840,6 +1503,57 @@ header {
 }
 .form {
   gap: 18px;
+}
+.profile-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: -12px;
+}
+.gutter-preview {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  padding: 18px 4px 2px;
+  border-radius: var(--r-s);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+}
+.gutter-preview i {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  translate: -1px 0;
+  background: var(--action);
+}
+.result-extra {
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.next {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.next .btn {
+  width: 100%;
+  justify-content: center;
+}
+.plan {
+  align-items: start;
+}
+.suspect-tag {
+  color: var(--warn);
+}
+.sheets li.flagged {
+  outline: 1px solid var(--warn);
+}
+.icon-btn.flagged {
+  color: var(--warn);
 }
 .stage {
   flex: 1;
@@ -922,6 +1636,15 @@ details > .stack {
 }
 .tools {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.device {
+  align-items: flex-start;
+}
+.device strong,
+.device p {
+  overflow-wrap: anywhere;
 }
 @media (max-width: 1100px) {
   .scan {

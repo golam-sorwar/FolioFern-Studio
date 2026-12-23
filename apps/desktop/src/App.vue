@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import JobsPanel from '@/components/JobsPanel.vue';
-import { openTool, working as busy } from '@/lib/store';
-const showJobs = ref(false);
+import { batchPane, openTool, showRunning, working as busy } from '@/lib/store';
+import AmbientBackdrop from '@/components/AmbientBackdrop.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AuthorCredit from '@/components/AuthorCredit.vue';
 import BrandMark from '@/components/BrandMark.vue';
@@ -112,30 +111,30 @@ useShortcuts({
   },
   close: () => closeTab(activeId.value),
   settings: () => show('settings'),
-  jobs: () => {
-    showJobs.value = true;
-  },
+  jobs: () => showRunning(),
 });
+function openBatch() {
+  if (activeId.value !== 'batch') batchPane.value = busy.value ? 'running' : 'setup';
+  show('batch');
+}
 </script>
 <template>
   <div class="app" :class="{ collapsed }">
     <a class="skip" href="#main">Skip to content</a>
     <nav class="side" aria-label="Main">
       <div class="brand"><BrandMark :size="28" /><span v-if="!collapsed">QuireHut</span></div>
-      <button type="button" class="find" :title="hint('palette')" aria-label="Find a tool" @click="palette = true">
-        <AppIcon name="search" :size="18" /><span v-if="!collapsed">Find a tool</span>
-      </button>
       <ul class="places scroll">
         <li v-for="n in nav" :key="n.id">
           <button
             type="button"
             :class="{ on: activeId === n.id }"
             :aria-current="activeId === n.id ? 'page' : undefined"
-            :title="collapsed ? n.label : undefined"
-            :aria-label="n.label"
-            @click="show(n.id)"
+            :title="collapsed ? (n.id === 'batch' && busy ? `Batch, ${busy} running` : n.label) : undefined"
+            :aria-label="n.id === 'batch' && busy ? `Batch, ${busy} running` : n.label"
+            @click="n.id === 'batch' ? openBatch() : show(n.id)"
           >
-            <AppIcon :name="n.icon" /><span v-if="!collapsed">{{ n.label }}</span>
+            <AppIcon :name="n.icon" /><span v-if="!collapsed">{{ n.label }}</span
+            ><strong v-if="n.id === 'batch' && busy" class="count">{{ busy }}</strong>
           </button>
         </li>
         <li>
@@ -146,22 +145,7 @@ useShortcuts({
             :title="collapsed ? 'Markdown Studio' : undefined"
             @click="openTool('markdown-studio')"
           >
-            <AppIcon name="pen" /><span v-if="!collapsed">Markdown Studio</span>
-          </button>
-        </li>
-        <li v-for="n in ['video', 'audio'] as const" :key="n">
-          <button type="button" :aria-label="n === 'video' ? 'Video Tools' : 'Audio Tools'" @click="openTool('convert-' + n)">
-            <AppIcon :name="n" /><span v-if="!collapsed">{{ n === 'video' ? 'Video Tools' : 'Audio Tools' }}</span>
-          </button>
-        </li>
-        <li>
-          <button
-            type="button"
-            :title="hint('jobs')"
-            :aria-label="'Background jobs, ' + busy + ' active'"
-            @click="showJobs = true"
-          >
-            <AppIcon name="batch" /><span v-if="!collapsed">Jobs</span><strong v-if="busy">{{ busy }}</strong>
+            <AppIcon name="markdown" /><span v-if="!collapsed">Markdown Studio</span>
           </button>
         </li>
       </ul>
@@ -192,6 +176,7 @@ useShortcuts({
       <footer><AuthorCredit :compact="collapsed" /></footer>
     </nav>
     <div class="main">
+      <AmbientBackdrop />
       <div v-if="files.length" class="tabs scroll" role="tablist" aria-label="Open work">
         <div
           v-for="t in files"
@@ -225,7 +210,6 @@ useShortcuts({
         <TabHost v-for="t in kept" v-show="t.id === activeId" :key="t.id" :tab="t" />
       </main>
     </div>
-    <JobsPanel v-if="showJobs" @close="showJobs = false" />
     <TransitionGroup tag="div" name="fade" class="notices" role="status" aria-live="polite">
       <div v-for="n in notices" :key="n.id" class="notice" :class="n.tone">
         <AppIcon :name="n.tone === 'error' ? 'warning' : 'check'" :size="18" />
@@ -361,9 +345,6 @@ useShortcuts({
   .side .brand {
     display: none;
   }
-  .side .find {
-    margin-bottom: 4px;
-  }
 }
 .brand {
   display: flex;
@@ -399,21 +380,36 @@ useShortcuts({
   background: var(--tint);
   color: var(--tint-ink);
 }
+.side button .count {
+  margin-left: auto;
+  min-width: 1.4em;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--sunken);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 18px;
+  text-align: center;
+}
+.app.collapsed .side button .count {
+  margin-left: 0;
+}
 .side ul {
   display: grid;
   gap: 2px;
 }
-.side .find {
-  margin-bottom: 10px;
-  border: 1px solid var(--line);
-  background: var(--canvas);
-  font-weight: 450;
-}
 .main {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+.main > .tabs,
+.main > main {
+  position: relative;
+  z-index: 1;
 }
 main {
   flex: 1;

@@ -86,6 +86,12 @@ export function show(kind: 'tools' | 'batch' | 'history' | 'settings' | 'home'):
   if (!tabs.some((t) => t.id === kind)) tabs.push({ id: kind, kind, title });
   activeId.value = kind;
 }
+/** Set up a batch, or look at work that is already running. Both live in Batch. */
+export const batchPane = ref<'setup' | 'running'>('setup');
+export function showRunning(): void {
+  batchPane.value = 'running';
+  show('batch');
+}
 let next = 0;
 /** Opens a tool with files and, where a form is concerned, values already filled in. */
 export function openTool(tool: string, files: OpenedFile[] = [], values: Values = {}): void {

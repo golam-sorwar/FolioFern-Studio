@@ -10,9 +10,9 @@ On a computer with a connection and Node.js 22 or later:
 node scripts/models.mjs bundle my-models en-de de-en restore
 ```
 
-This fetches the chosen models, compares each file with the digest in `crates/core/assets/components.tsv`, and writes the licences beside them. Copy the folder to the other computer and choose **Settings › Components › Add a model folder…**, or run `foliofern components add my-models`.
+This fetches the chosen models, compares each file with the digest in `crates/core/assets/components.tsv`, and writes the licences beside them. Copy the folder to the other computer and choose **Settings › Extras › Add a folder…**, or run `quirehut-cli components add my-models`.
 
-Every file is recognised by its content, not by its name. It is compared with its published SHA-256 digest and tried once before it is kept. Only models in the catalogue can be added, because a model decides what a result says. `foliofern components` lists them all with their size, licence and state.
+Every file is recognised by its content, not by its name. It is compared with its published SHA-256 digest and tried once before it is kept. Only models in the catalogue can be added, because a model decides what a result says. `quirehut-cli components` lists them all with their size, licence and state.
 
 | Kind | Models | Licence | On disk |
 | --- | --- | --- | --- |

@@ -7,7 +7,7 @@ publish.workspace = true
 [lib]
 name = "ff_worker"
 [[bin]]
-name = "folio-worker"
+name = "quirehut-worker"
 path = "src/main.rs"
 [features]
 heif = ["ff-imaging/heif"]
