@@ -1024,8 +1024,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await shot('batch-beside');
     const good = async (n) => {
       await page.getByRole('button', { name: 'Run on 2 files' }).click();
-      await until(() => readdirSync(made).length === n, `${n} documents`, 60000);
-      const all = readdirSync(made).map((f) => join(made, f));
+      // Results that are still being written have another name.
+      const done = () => readdirSync(made).filter((f) => f.endsWith('.pdf'));
+      await until(() => done().length === n, `${n} documents`, 60000);
+      const all = done().map((f) => join(made, f));
       const count = (f) => all.filter(f).length;
       assert.equal(count((f) => /jpeg/.test(execFileSync('pdfimages', ['-list', f]).toString())), n / 2, 'the picture is there');
       assert.equal(count((f) => /Cherry[^]*Plum/.test(execFileSync('pdftotext', ['-layout', f, '-']).toString())), n / 2);
