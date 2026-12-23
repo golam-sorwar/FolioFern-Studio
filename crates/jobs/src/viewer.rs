@@ -62,6 +62,7 @@ fn limit(a: &Ask) -> u64 {
         | Ask::Taken { .. }
         | Ask::Details { .. }
         | Ask::SplitPlan { .. }
+        | Ask::Weigh { .. }
         | Ask::Check { .. }
         | Ask::Tables { .. }
         | Ask::Verify { .. }

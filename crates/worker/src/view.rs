@@ -28,9 +28,9 @@ struct PdfDoc {
     /// The document as it was opened, for comparing.
     before: Option<View>,
 }
-/// One page of a document with a paragraph that is still being typed.
+/// The page with a paragraph that is still being typed, and the following one when the text goes on there.
 struct Draft {
-    page: usize,
+    pages: Vec<usize>,
     base: Doc,
     view: Option<View>,
 }
@@ -219,10 +219,15 @@ impl PdfDoc {
     /// Lays out a paragraph on a copy of its page alone, so the time does not depend on the document.
     fn type_in(&mut self, op: &Operation) -> Result<TextDraft> {
         let mut q = reflow::Request::of(op).ok_or_else(|| FfError::invalid("not a text change"))?;
-        if self.draft.as_ref().is_none_or(|d| d.page != q.page) {
-            let base = self.model()?.single(q.page)?;
+        let pages = if q.next.is_some() {
+            vec![q.page, q.page + 1]
+        } else {
+            vec![q.page]
+        };
+        if self.draft.as_ref().is_none_or(|d| d.pages != pages) {
+            let base = self.model()?.some(&pages)?;
             self.draft = Some(Draft {
-                page: q.page,
+                pages,
                 base,
                 view: None,
             });
@@ -236,6 +241,9 @@ impl PdfDoc {
         (q.page, q.substitute) = (0, true);
         let mut t = reflow::edit_text(&mut d, &q)?;
         t.warnings = std::mem::take(&mut d.warnings);
+        if let Some(c) = &mut t.carried {
+            c.page = draft.pages[1];
+        }
         draft.view = Some(Pdfium::get()?.open(d.save_quickly()?, None)?);
         Ok(t)
     }
@@ -612,9 +620,12 @@ impl Viewer {
                         Ok(pixels(DynamicImage::ImageRgba8(i), (w, h), vec![]))
                     }
                     Some(Open::Pdf(p)) => {
-                        let typed = p.draft.as_ref().filter(|d| draft && d.page == page);
-                        let (view, page) = match typed.and_then(|d| d.view.as_ref()) {
-                            Some(v) => (v, 0),
+                        let typed = p.draft.as_ref().filter(|_| draft).and_then(|d| {
+                            let at = d.pages.iter().position(|n| *n == page)?;
+                            Some((d.view.as_ref()?, at))
+                        });
+                        let (view, page) = match typed {
+                            Some(v) => v,
                             None => (&p.view, page),
                         };
                         let i = view.tile(page, scale, x, y, w, h, true)?;
@@ -766,6 +777,11 @@ impl Viewer {
                 };
                 just(Answer::Details(Box::new(p.details(what)?)))
             }
+            Ask::Weigh { input, with } => just(Answer::Weighed(Box::new(ff_pdf::weigh::weigh(
+                &pipeline::read(&input)?,
+                input.key(),
+                &with,
+            )?))),
             Ask::Check { input, trusted } => {
                 let trusted = trusted.map(|d| ff_pdf::trust::folder(&d)).unwrap_or_default();
                 let b = pipeline::read(&input)?;

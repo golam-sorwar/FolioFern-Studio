@@ -22,6 +22,7 @@ import type { MaskEdge } from "./MaskEdge";
 import type { MaskStroke } from "./MaskStroke";
 import type { MetadataPolicy } from "./MetadataPolicy";
 import type { NewField } from "./NewField";
+import type { NextPage } from "./NextPage";
 import type { NumberStyle } from "./NumberStyle";
 import type { ObjectRef } from "./ObjectRef";
 import type { ObscureMode } from "./ObscureMode";
@@ -177,7 +178,11 @@ allowSubstitute?: boolean,
 /**
  * Move what follows in the same column when the paragraph grows.
  */
-push?: boolean, fit?: TextFit, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
+push?: boolean, fit?: TextFit, 
+/**
+ * Where the lines go that have no room at the end of the page. Without it they stay, whatever they cover.
+ */
+next?: NextPage, } | { "op": "change-objects", page: number, items: Array<ObjectRef>, 
 /**
  * New box for everything together, before turning.
  */

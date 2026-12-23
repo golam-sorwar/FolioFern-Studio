@@ -6,6 +6,7 @@ import type { Area } from '@/bindings/Area';
 import type { FfError } from '@/bindings/FfError';
 import type { FieldKind } from '@/bindings/FieldKind';
 import type { MissingFont } from '@/bindings/MissingFont';
+import type { NextPage } from '@/bindings/NextPage';
 import type { ObjectRef } from '@/bindings/ObjectRef';
 import type { Operation } from '@/bindings/Operation';
 import type { PageContent } from '@/bindings/PageContent';
@@ -42,6 +43,12 @@ export interface TextControl {
     /** Fonts that lack characters of the new text, with what is shown instead. */
     missing: MissingFont[];
     problem: string;
+    /** What the text runs over now, in words. */
+    meets: string;
+    /** Lines without room at the end of the page, also while they go to the next one. */
+    over: number;
+    /** Where those lines go, once somebody chose it. */
+    next: NextPage | null;
     undo: boolean;
     redo: boolean;
     selected: number;
@@ -56,6 +63,10 @@ export interface TextControl {
   redo(): void;
   /** Agrees to the font shown instead of a missing one, or names another. */
   approve(font: string, use?: string): void;
+  /** Sends lines without room to the next page, or keeps them here. */
+  onward(to: NextPage | null): void;
+  /** The number of the page being typed on. */
+  page: number;
   /** Picks up the look of the selection for the next text that is chosen. */
   paint(): void;
 }
@@ -186,6 +197,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     things = ref<{ page: number; items: ObjectRef[] } | null>(null),
     text = shallowRef<TextControl | null>(null),
     draft = ref<Draft | null>(null),
+    /** The page after the one being typed on, as it looks with the lines that go there. */
+    onward = shallowRef<{ page: number; n: number; area: Area } | null>(null),
     marks = ref<RedactMark[]>([]),
     hits = ref<SearchHit[]>([]),
     hit = ref(-1),
@@ -548,6 +561,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     selected,
     picked,
     draft,
+    onward,
     marks,
     hits,
     hit,

@@ -628,10 +628,20 @@ pub struct Follow {
 }
 /// Finds what to move down by `grown`, or None when nothing needs to move or there is no room.
 pub fn make_room(c: &Contents, all: &[Block], k: usize, geo: &PageGeo, grown: f64) -> Option<Follow> {
+    room(c, all, k, geo, grown, false)
+}
+/// Moves a paragraph itself as well, to make room above it.
+pub fn make_room_above(c: &Contents, all: &[Block], k: usize, geo: &PageGeo, grown: f64) -> Option<Follow> {
+    room(c, all, k, geo, grown, true)
+}
+fn room(c: &Contents, all: &[Block], k: usize, geo: &PageGeo, grown: f64, whole: bool) -> Option<Follow> {
     let b = &all[k];
     let frame = turn(-b.angle);
     let page = frame.bounds(geo.crop);
-    let me = b.bounds();
+    let mut me = b.bounds();
+    if whole {
+        me[1] = me[3];
+    }
     let rules: Vec<Item> = with_rules(all, &[Item::Text(k)]);
     let mut list: Vec<(Item, [f64; 4])> = vec![];
     for i in (0..all.len()).map(Item::Text) {
@@ -646,7 +656,7 @@ pub fn make_room(c: &Contents, all: &[Block], k: usize, geo: &PageGeo, grown: f6
             list.push((Item::Shape(i), frame.bounds(s.bounds)));
         }
     }
-    list.retain(|x| !rules.contains(&x.0));
+    list.retain(|x| whole || !rules.contains(&x.0));
     list.sort_by(|a, b| b.1[3].total_cmp(&a.1[3]));
     let edge = me[1] + 0.25 * b.size();
     let e = b.size();
@@ -701,6 +711,19 @@ pub fn make_room(c: &Contents, all: &[Block], k: usize, geo: &PageGeo, grown: f6
         if !taken.contains(&i) && around && q[1] > low - grown && q[1] <= low + 0.1 {
             return None;
         }
+    }
+    // A paragraph can't be moved out of the frame it stands in.
+    let own = b.bounds();
+    let frames = |q: &[f64; 4]| {
+        q[3] > edge && q[1] < own[1] && q[0] <= own[0] && q[2] >= own[2] && q[3] - q[1] < 0.6 * (page[3] - page[1])
+    };
+    if whole
+        && list
+            .iter()
+            .enumerate()
+            .any(|(i, x)| !taken.contains(&i) && frames(&x.1))
+    {
+        return None;
     }
     // Nor may it run into something that stays.
     for t in &taken {

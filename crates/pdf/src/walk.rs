@@ -388,6 +388,10 @@ impl Font {
             .cloned()
             .unwrap_or_else(|| "\u{FFFD}".into())
     }
+    /// What a code stands for, when the document says so.
+    pub(crate) fn meaning(&self, code: u32) -> Option<&str> {
+        self.to_unicode.get(&code).map(String::as_str)
+    }
     pub fn width(&self, code: u32) -> f64 {
         self.widths.get(&code).copied().unwrap_or(self.default_width)
     }

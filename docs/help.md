@@ -8,6 +8,18 @@ Drop a file on the window, or choose **Open files**. To find any tool, press **C
 
 ![QuireHut home and tool shortcuts](screenshots/home-light.png)
 
+## Compress a PDF
+
+Choose **Compress PDF** and open a file. **What makes it large** lists pictures, scans, fonts and other parts with their size. A part used on several pages counts once. Each large part says whether it gets smaller, or which setting would change that.
+
+For a size limit, press one of the common sizes or type your own, and choose **At most** or **Under**. The clearest result that fits is kept. If none fits, **What you can do** offers the smallest size that was tested and other ways.
+
+**Rebuild as page images** turns every page into a picture. It lists what your document would lose and starts only after you agree. **Recognise text in the new pages** makes them searchable again.
+
+## Let a paragraph go on the next page
+
+Under **Edit original → Type**, a note above the paragraph says when lines have no room at the end of the page. Choose **Continue on page…**, then the place: above a paragraph, or joined with the one that carries on the sentence. Both pages show the result before you press Apply. Nothing goes to the next page unless you choose it.
+
 ## Compress a picture
 
 Choose **Compress image** and open a picture. Compare the preview with the original before saving a copy. For a strict limit, “under 200 KB” allows at most 199,999 bytes. If keeping the selected quality prevents a match, review the dimensions and quality before changing them.

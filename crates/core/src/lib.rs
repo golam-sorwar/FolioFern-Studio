@@ -10,6 +10,7 @@ pub mod pages;
 pub mod protocol;
 pub mod ready;
 pub mod recipe;
+pub mod size;
 pub mod units;
 
 pub use components::{Component, ComponentFile, ComponentKind, Components, InstalledComponent};
@@ -19,6 +20,7 @@ pub use error::{FfError, Result};
 pub use languages::{AddedModel, InstalledModel, LanguageModel, Languages, ModelFile, ModelKind, OcrProfile, Tier};
 pub use model::*;
 pub use ops::*;
+pub use size::*;
 
 /// Formats worth probing with the optional local media engines.
 pub const MEDIA_EXTENSIONS: &[&str] = &[

@@ -25,7 +25,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 04 | Extract pages | P04 | Done | – | page_operations…, removed_pages_leave_no_pictures_behind |
 | 05 | Organise PDF | P04 | Done | Drag, keyboard, rotate, duplicate, insert | UI flow document |
 | 06 | Scan to PDF | C01 | Partial | Phone photos and scanner files: straighten, clean, recognise. Scanners on Linux, tried with a simulated one, with cards, receipts, photos, books and piles. None on Windows | finds_and_straightens_a_sheet, simulated_scanners_deliver_pages_and_can_be_stopped, cards_are_cut_out_and_printed_in_their_real_size_on_one_page, UI flows scan, device, profiles, jam |
-| 07 | Compress PDF | §8 | Done | Lossless, quality presets and target size | compression_and_grey |
+| 07 | Compress PDF | §8 | Done | Lossless, quality presets, target size, a list of what is large and why, unused letters, difficult pictures | compression_and_grey, crates/pdf/tests/hard.rs, UI flow squeeze |
 | 08 | Repair PDF | P10 | Done | Surviving objects first, then the second engine | damaged_and_hostile_files |
 | 09 | OCR PDF | C01 | Done | Invisible text in place, in every installed language | scanned_page_becomes_searchable_in_place |
 | 10 | JPG to PDF | C02 | Done | – | UI flow scan |
@@ -53,7 +53,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 32 | Translate PDF | C03 | Partial | 111 directions with models you add. Text, Markdown, or both languages side by side; the page layout is not rebuilt | nothing_is_dropped_from_a_document, UI flow models |
 | 33 | PDF to Markdown | C02 | Done | Headings, lists and tables where recoverable | office_round_trip… |
 | 34 | PDF viewer | P01 | Done | Tiles, search, facing pages, full screen, bookmarks, zoom to area, jump | UI flows document, scan, assembling |
-| 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text; not across pages | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, edit flow |
+| 35 | Edit original text | E02 | Partial | Paragraphs, columns and scanned text. The last paragraph of a page can go on the next one, not further | rewriting_keeps_fonts…, a_longer_paragraph…, looks_change…, crates/pdf/tests/onward.rs, UI flows edit and onward |
 | 36 | Replace image in PDF | E03 | Done | And move, resize, turn, stack, copy, delete | a_deleted_picture…, things_move_resize_stack_and_copy |
 | 37 | Find and replace | E02 | Done | Case, whole word, pages, counts of skipped matches | find_and_replace_counts, replacing_reaches_across_lines |
 | 38 | Highlight | E04 | Done | Highlight, underline, squiggle, strike | review_marks |
@@ -68,7 +68,7 @@ The totals are written by `node scripts/coverage.mjs`, and CI compares them with
 | 47 | PDF to text | C02 | Done | – | every_pdf_tool_runs |
 | 48 | PDF to HTML | C02 | Partial | Readable page, not a copy of the layout | every_pdf_tool_runs |
 | 49 | PDF to WebP | C02 | Done | – | every_pdf_tool_runs |
-| 50 | PDF to a target size | §8 | Done | Strict limit or an honest failure | compression_and_grey |
+| 50 | PDF to a target size | §8 | Done | Strict limit, or the smallest result tested with ways to go on | compression_and_grey, crates/pdf/tests/hard.rs, UI flow squeeze |
 | 51 | Image viewer | I01 | Done | Zoom, pan, facts, pixel grid, colour picker | UI flows images, studio |
 | 52 | Lossless compression | §8 | Done | Decoded pixels compared | lossless_keeps_every_pixel |
 | 53 | Smart compression | §8 | Done | – | already_small_file_is_returned_unchanged |
@@ -191,7 +191,7 @@ The second brief, by lane. "Linux" is what the named tests show here. Windows an
 | P12 | Metadata and accessibility | Partial | Correcting tags and alternatives, issue list export |
 | P13 | Preflight | Partial | Inks and overprint |
 | E01 | Inspect before editing | Done | – |
-| E02 | Change original text | Partial | Flow across pages |
+| E02 | Change original text | Partial | Flow over more than two pages |
 | E03 | Objects and new content | Partial | Groups that outlast closing the document |
 | E04 | Review | Done | – |
 | S01 | Forms | Partial | Changing existing radio groups, XFA |

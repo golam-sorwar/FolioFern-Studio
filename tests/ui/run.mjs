@@ -316,6 +316,57 @@ const flows = {
     );
   },
 
+  /** A paragraph that outgrows its page says so, and goes on where somebody wants it to. */
+  async onward({ page, answer, shot, out }) {
+    await answer('survey.pdf');
+    await page.getByRole('button', { name: 'Open files' }).click();
+    await page.locator('.pages canvas').first().waitFor();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.locator('.inspector').getByRole('radio', { name: 'Type', exact: true }).click();
+    const wheel = async (sel) => {
+      for (let i = 0; i < 20 && !(await page.getByRole('button', { name: sel }).isVisible()); i++) {
+        await page.mouse.move(640, 500);
+        await page.mouse.wheel(0, 300);
+        await page.waitForTimeout(150);
+      }
+    };
+    await wheel(/^Edit paragraph: The same two people/);
+    await page.getByRole('button', { name: /^Edit paragraph: The same two people/ }).click();
+    const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
+    await typing.press('Control+End');
+    const more = Array.from(
+      { length: 50 },
+      (_, i) => ` Visit ${i + 1} found the gauge full and the path beside the old quarry dry.`,
+    );
+    await page.keyboard.insertText(more.join(''));
+    const bar = page.getByRole('toolbar', { name: 'Text formatting' });
+    await bar.getByText(/no room at the end of this page/).waitFor();
+    await shot('onward-asks');
+    await bar.getByRole('button', { name: 'Continue on page 3' }).click();
+    await bar.getByText(/^\d+ lines? on page 3$/).waitFor();
+    assert.match(await bar.getByLabel('Place on the next page').innerText(), /Above “Appendix 1”/);
+    await shot('onward-place');
+    // The next page shows the lines before anything is applied.
+    await page.mouse.move(640, 500);
+    await page.mouse.wheel(0, 420);
+    await page.waitForTimeout(900);
+    await shot('onward-preview');
+    await page.keyboard.press('Control+Enter');
+    await typing.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: /^Edit paragraph: .*Visit 50 found/ }).waitFor();
+    await answer(join(out, 'onward.pdf'));
+    await page.getByRole('button', { name: 'Save a copy' }).click();
+    await until(() => existsSync(join(out, 'onward.pdf')), 'the copy is saved');
+    const read = (n) =>
+      execFileSync('pdftotext', ['-f', n, '-l', n, join(out, 'onward.pdf'), '-'])
+        .toString()
+        .replace(/\s+/g, ' ');
+    const both = read('2').trim() + ' ' + read('3');
+    assert.ok(both.includes(more.join('').trim()), both);
+    assert.match(read('3'), /Visit 50 found .* dry\. Appendix 1/);
+    assert.match(read('4'), /^Appendix 2/);
+  },
+
   /** Changes laid over the original, and still there after the application was killed. */
   async recovery({ page, answer, shot, crash }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
@@ -1105,6 +1156,67 @@ const flows = {
     await page.waitForFunction(() => /Save as/.test(document.querySelector('.host:not([style*="none"])')?.textContent ?? ''));
     assert.deepEqual(readdirSync(out).sort(), ['survey-compressed.pdf', 'survey-revised-compressed.pdf']);
     assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
+  },
+
+  /** What makes a PDF large, a limit out of reach with ways to go on, and rebuilt pages whose loss was shown first. */
+  async squeeze({ page, tool, choose, press, view, shot, saveAs, fx }) {
+    const before = digest(join(fx, 'scans.pdf'));
+    await tool('Compress PDF');
+    await choose('scans.pdf');
+    const sizes = view().getByRole('region', { name: 'What makes it large' });
+    await sizes.getByRole('heading', { name: 'Largest parts' }).waitFor({ timeout: 60000 });
+    assert.match(await sizes.innerText(), /Scanned text.*at 200 DPI/s);
+    await shot('squeeze');
+    // A common size keeps “under” once it was chosen.
+    await press('1 MB');
+    await view().getByLabel('Size limit, at most or under').selectOption('under');
+    await press('500 KB');
+    await view().getByText('499,999 bytes or fewer').waitFor();
+    await view().getByLabel('Size limit', { exact: true }).fill('20');
+    await view().getByLabel('Size limit, unit').selectOption('KB');
+    await press('Compress');
+    await view()
+      .getByText(/^The smallest acceptable result is/)
+      .waitFor({ timeout: 120000 });
+    await view().getByRole('heading', { name: 'What you can do' }).waitFor();
+    await shot('squeeze-missed');
+    const smallest = await view()
+      .getByRole('button', { name: /^Allow \d/ })
+      .innerText();
+    // The closest size that was tested can be taken as it is.
+    await view()
+      .getByRole('button', { name: /^Allow \d/ })
+      .click();
+    await view().getByText('Ready to save').waitFor({ timeout: 120000 });
+    assert.equal(await view().locator('form.stack').count(), 0, 'the settings stand beside a finished result');
+    await press('See what is still large');
+    const rest = view().getByRole('region', { name: 'What is still large' });
+    await rest.getByRole('heading', { name: 'Largest parts' }).waitFor({ timeout: 60000 });
+    assert.match(await rest.innerText(), /small print/);
+    await shot('squeeze-result');
+    const small = await saveAs('scans-small.pdf');
+    const unit = /([\d.,]+) (KB|MB)/.exec(smallest);
+    assert.ok(readFileSync(small).length <= (Number(unit[1]) + 1) * (unit[2] === 'KB' ? 1000 : 1000000), smallest);
+    execFileSync('qpdf', ['--check', small]);
+    assert.equal(digest(join(fx, 'scans.pdf')), before, 'the original changed');
+
+    // Rebuilding shows what is lost, asks, and can make the pages searchable again.
+    await page.getByRole('button', { name: 'Close Compress PDF' }).click();
+    await tool('Compress PDF');
+    await choose('survey.pdf');
+    await view().getByLabel('Compression').selectOption('reconstruct');
+    await view().getByRole('heading', { name: 'What rebuilding removes' }).waitFor();
+    await view()
+      .getByText(/pages? with text to search and copy/)
+      .waitFor({ timeout: 60000 });
+    await press('Compress');
+    await view().getByText('Approve the loss of interactive content to proceed').waitFor();
+    await view().getByRole('switch', { name: 'I agree to turn pages into images' }).click();
+    await view().getByRole('switch', { name: 'Recognise text in the new pages' }).click();
+    await shot('squeeze-rebuild');
+    await press('Compress');
+    const rebuilt = await saveAs('survey-rebuilt.pdf');
+    assert.match(execFileSync('pdftotext', [rebuilt, '-']).toString(), /valley survey covered twelve sites/i);
   },
 
   /** A missing language keeps its place, files are tried before they are kept, and nothing else stands in. */

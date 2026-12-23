@@ -6,6 +6,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import ClipPreview from '@/components/ClipPreview.vue';
 import FileList from '@/components/FileList.vue';
 import ResultPreview from '@/components/ResultPreview.vue';
+import SizeReport from '@/components/SizeReport.vue';
 import TrackPlan from '@/components/TrackPlan.vue';
 import SplitPreview from '@/components/SplitPreview.vue';
 import ResultPanel from '@/components/ResultPanel.vue';
@@ -30,6 +31,7 @@ import {
   track,
   unsaved,
 } from '@/lib/store';
+import { asked as sizeAsk, ways, type Way } from '@/lib/size';
 import { problems, type Tool, type Values } from '@/lib/tools';
 const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[]; values: Values }>();
 const files = ref<OpenedFile[]>([...props.files]),
@@ -51,6 +53,23 @@ const taken = computed(() => /\.(jpg|png|srt|vtt)$/i.test(clipResult.value?.name
 watch(files, () => {
   index.value = 0;
 });
+/** Compressing shows what is large, and what rebuilding pages would lose before somebody can agree to it. */
+const weighing = computed(() => props.tool.id === 'compress-pdf' && usable.value.length > 0);
+const rebuilding = computed(() => weighing.value && values.value.preset === 'reconstruct');
+const seen = ref(true);
+const missed = computed(() => {
+  const s = weighing.value && usable.value.length === 1 && job.value ? jobs.get(job.value) : undefined;
+  const error = s && ended(s.state) ? s.items[0]?.error : undefined;
+  const info = usable.value[0]?.info;
+  return error ? ways(error, values.value, info?.type === 'pdf' ? info.pages.length : 1) : [];
+});
+function take(w: Way) {
+  if (w.id === 'split') return openTool('split', usable.value);
+  values.value = { ...values.value, ...w.values };
+  if (w.values?.dpi) advanced.value = true;
+  again();
+  if (w.run) void run();
+}
 const wrong = computed(() => problems(props.tool.fields, values.value));
 /** The request as it stands, for showing what it would do. */
 const asked = computed(() => {
@@ -77,7 +96,9 @@ const need = computed(() =>
         : 'Add a file to begin'
       : second.value && !extra.value
         ? `Choose the ${second.value.label.toLowerCase()}`
-        : '',
+        : rebuilding.value && !seen.value
+          ? 'Looking at what would be lost…'
+          : '',
 );
 /** Requests typed in words show what they were taken to mean. */
 const steps = computed(() =>
@@ -192,7 +213,22 @@ function again() {
   if (job.value) void dropJob(job.value);
   job.value = '';
   stale.value = false;
+  left.value = false;
 }
+/** A closer look at finished files, once somebody asks for it. */
+const left = ref(false);
+const results = ref<{ handle: string; name: string }[]>([]);
+watch([left, outputs], async ([show, list], [, old]) => {
+  if (list !== old) results.value = [];
+  if (!show || !list.length || results.value.length) return;
+  try {
+    results.value = await Promise.all(
+      list.slice(0, 50).map(async (o) => ({ handle: (await call('useOutput', { handle: o.handle })).handle, name: o.name })),
+    );
+  } catch (e) {
+    report(e);
+  }
+});
 /** The list changed after this result was made. */
 const stale = ref(false);
 const drafts = computed(() => outputs.value.some((o) => !o.saved));
@@ -208,7 +244,7 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="tool split">
-    <div class="work" :class="{ 'scroll with-media': media && current }">
+    <div class="work" :class="{ 'scroll with-media': (media && current) || weighing, tall: weighing }">
       <header>
         <h1>{{ tool.name }}</h1>
         <p class="muted">{{ tool.summary }}</p>
@@ -218,6 +254,14 @@ onUnmounted(() => {
         <i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" />
       </div>
       <SplitPreview v-if="splitting && !job" v-model="kept" :file="usable[0]!" :rule="splitting" :single="usable.length === 1" />
+      <SizeReport
+        v-if="weighing && !outputs.length"
+        v-model:ready="seen"
+        :files="usable"
+        :ask="sizeAsk(values)"
+        :rebuild="rebuilding"
+        title="What makes it large"
+      />
       <ResultPreview v-if="media && taken && !/\.(srt|vtt)$/.test(outputs[0]?.name ?? '')" :key="job" :outputs="outputs" />
       <template v-else-if="media && current">
         <label v-if="usable.length > 1" class="row"
@@ -240,13 +284,26 @@ onUnmounted(() => {
         />
       </template>
       <ResultPreview v-else-if="outputs.length" :key="job" :outputs="outputs" />
+      <SizeReport v-if="weighing && left && results.length" :files="results" :ask="sizeAsk(values)" title="What is still large" />
     </div>
     <aside class="inspector scroll" aria-label="Settings">
       <p v-if="stale" class="hint" role="status">
         The file list has changed since this result was made. Save it, or choose Change settings to run again.
       </p>
-      <ResultPanel v-if="job" :job="job" @again="again" />
-      <form v-else class="stack form" @submit.prevent="run">
+      <ResultPanel v-if="job" :job="job" @again="again">
+        <template v-if="weighing" #review
+          ><button type="button" class="link start" :aria-expanded="left" @click="left = !left">
+            {{ left ? 'Hide what is still large' : 'See what is still large' }}
+          </button></template
+        >
+      </ResultPanel>
+      <div v-if="missed.length" class="stack ways">
+        <h2>What you can do</h2>
+        <div v-for="w in missed" :key="w.id" class="field">
+          <button type="button" class="btn wide" @click="take(w)">{{ w.label }}</button><span class="hint">{{ w.hint }}</span>
+        </div>
+      </div>
+      <form v-if="!job" class="stack form" @submit.prevent="run">
         <div v-if="second" class="field">
           <span class="label">{{ second.label }}</span><button type="button" class="btn wide" @click="pickExtra">
             <AppIcon name="open" :size="18" /><span class="clip">{{ extra?.name ?? 'Choose…' }}</span></button
@@ -343,6 +400,12 @@ onUnmounted(() => {
   min-height: 154px;
   max-height: 240px;
   flex-shrink: 0;
+}
+.tall > :deep(*) {
+  flex-shrink: 0;
+}
+.tall :deep(.files) {
+  min-height: 0;
 }
 header {
   display: grid;

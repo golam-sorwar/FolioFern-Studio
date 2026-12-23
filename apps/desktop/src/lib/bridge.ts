@@ -37,6 +37,7 @@ import type { SearchHit } from '@/bindings/SearchHit';
 import type { SensitiveHit } from '@/bindings/SensitiveHit';
 import type { Session } from '@/bindings/Session';
 import type { Settings } from '@/bindings/Settings';
+import type { SizeReport } from '@/bindings/SizeReport';
 import type { TextBlock } from '@/bindings/TextBlock';
 import type { TextDraft } from '@/bindings/TextDraft';
 import type { Unsaved } from '@/bindings/Unsaved';
@@ -74,6 +75,7 @@ interface Results {
   compare: PageDifference[];
   details: PdfDetails;
   splitPlan: SplitPart[];
+  weigh: SizeReport;
   printers: Printer[];
   printFile: null;
   printerDetails: PrinterDetails;

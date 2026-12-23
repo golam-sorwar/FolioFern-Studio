@@ -180,6 +180,11 @@ pub enum Ask {
         input: Input,
         rule: crate::SplitBy,
     },
+    /// Where the bytes of a PDF are, and what these settings would change.
+    Weigh {
+        input: Input,
+        with: crate::SizeAsk,
+    },
     Check {
         input: Input,
         /// Folder with the certificates the person chose to trust.
@@ -297,6 +302,7 @@ pub enum Answer {
     Differences(Vec<PageDifference>),
     Details(Box<crate::PdfDetails>),
     Parts(Vec<crate::SplitPart>),
+    Weighed(Box<crate::SizeReport>),
     Checked(crate::DocumentCheck),
     Tables(Vec<crate::FoundTable>),
     Hidden(Vec<crate::HiddenItem>),

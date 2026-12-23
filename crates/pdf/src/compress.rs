@@ -1,9 +1,10 @@
 //! Size reduction: structure first, then pictures at their real placed resolution.
 use crate::{
+    bitonal,
     doc::{name, num, Doc},
-    images, inspect, walk, Pdfium,
+    images, inspect, trim, walk, Pdfium,
 };
-use ff_core::{FfError, Filter, Preset, Result, Warning};
+use ff_core::{FfError, Filter, Preset, Result, SizeReason, Warning};
 use image::DynamicImage;
 use lopdf::{content::Operation, Dictionary, Object, ObjectId, Stream};
 use rayon::prelude::*;
@@ -11,6 +12,14 @@ use std::collections::{HashMap, HashSet};
 
 /// Merges byte-identical streams and compresses anything stored plainly.
 fn compact(doc: &mut Doc) {
+    // Pictures become equal once the masks they refer to are one, so a few rounds may be needed.
+    for _ in 0..4 {
+        if !merge(doc) {
+            break;
+        }
+    }
+}
+fn merge(doc: &mut Doc) -> bool {
     use std::hash::{Hash, Hasher};
     let mut seen: HashMap<u64, ObjectId> = HashMap::new();
     let mut swap: HashMap<ObjectId, ObjectId> = HashMap::new();
@@ -45,7 +54,7 @@ fn compact(doc: &mut Doc) {
         }
     }
     if swap.is_empty() {
-        return;
+        return false;
     }
     fn fix(o: &mut Object, m: &HashMap<ObjectId, ObjectId>) {
         match o {
@@ -61,6 +70,9 @@ fn compact(doc: &mut Doc) {
         }
     }
     doc.d.objects.values_mut().for_each(|o| fix(o, &swap));
+    // Nothing refers to the copies any more.
+    swap.keys().for_each(|id| drop(doc.d.objects.remove(id)));
+    true
 }
 
 fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
@@ -83,8 +95,7 @@ fn encoded_image(s: &Stream, w: u32, h: u32) -> Dictionary {
 }
 
 /// Pack true black/white scanner output without thresholding any antialiasing.
-/// Partial rows must end on a byte boundary.
-fn bitonal(doc: &Doc, s: &Stream) -> Option<Stream> {
+fn two_tones(doc: &Doc, s: &Stream) -> Option<Stream> {
     if doc.key(&s.dict, "ColorSpace")?.as_name().ok()? != b"DeviceGray"
         || doc.key(&s.dict, "BitsPerComponent")?.as_i64().ok()? != 8
         || !matches!(
@@ -101,24 +112,47 @@ fn bitonal(doc: &Doc, s: &Stream) -> Option<Stream> {
     if gray.iter().any(|&v| v != 0 && v != 255) {
         return None;
     }
-    let (w, h) = gray.dimensions();
-    let stride = (w as usize).div_ceil(8);
-    let mut packed = vec![0; stride * h as usize];
-    for (row, data) in gray.as_raw().chunks_exact(w as usize).enumerate() {
-        for (x, v) in data.iter().enumerate() {
-            packed[row * stride + x / 8] |= (v & 1) << (7 - x % 8);
+    bitonal::pack(doc, &s.dict, &bitonal::Bits::from_grey(&gray))
+}
+/// The same black-and-white picture in its smallest known form.
+fn one_bit(doc: &Doc, s: &Stream) -> Option<Stream> {
+    let made = match bitonal::read(doc, s) {
+        Some(b) => bitonal::pack(doc, &s.dict, &b),
+        None => two_tones(doc, s),
+    };
+    made.filter(|m| m.content.len() < s.content.len())
+}
+
+/// A range that maps every value to itself says nothing, but keeps simple readers and equal pictures apart.
+fn plain_range(doc: &mut Doc) {
+    let idle: Vec<ObjectId> = doc
+        .d
+        .objects
+        .iter()
+        .filter(|(_, o)| {
+            let Object::Stream(s) = o else { return false };
+            if doc.key(&s.dict, "Subtype").and_then(|v| v.as_name().ok()) != Some(b"Image") || !s.dict.has(b"Decode") {
+                return false;
+            }
+            let mask = matches!(doc.key(&s.dict, "ImageMask"), Some(Object::Boolean(true)));
+            let indexed = images::has_palette(doc, s);
+            let n = if mask { Some(1) } else { images::components(doc, s) };
+            let v = doc.key(&s.dict, "Decode").map(|d| doc.numbers(d)).unwrap_or_default();
+            !indexed && n.is_some_and(|n| v.len() == n * 2) && v.as_chunks::<2>().0.iter().all(|p| *p == [0.0, 1.0])
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    for id in idle {
+        if let Ok(Object::Stream(s)) = doc.d.get_object_mut(id) {
+            s.dict.remove(b"Decode");
         }
     }
-    let mut d = encoded_image(s, w, h);
-    d.set("BitsPerComponent", 1);
-    let mut result = Stream::new(d, packed);
-    result.compress().ok()?;
-    (result.content.len() < s.content.len()).then_some(result)
 }
 
 /// Recompress the exact bytes of Flate font programs. Subsetting a font
 /// referenced by an editable form could remove glyphs needed on later input.
 fn lossless(doc: &mut Doc, cancelled: &dyn Fn() -> bool) -> Result<()> {
+    plain_range(doc);
     for id in doc.d.objects.keys().copied().collect::<Vec<_>>() {
         check(cancelled)?;
         let Some(Object::Stream(s)) = doc.d.objects.get(&id) else {
@@ -143,7 +177,7 @@ fn lossless(doc: &mut Doc, cancelled: &dyn Fn() -> bool) -> Result<()> {
                 (st.content.len() < s.content.len()).then_some(st)
             })
         } else if doc.key(&s.dict, "Subtype").and_then(|v| v.as_name().ok()) == Some(b"Image") {
-            bitonal(doc, s)
+            one_bit(doc, s)
         } else {
             None
         };
@@ -157,9 +191,9 @@ fn lossless(doc: &mut Doc, cancelled: &dyn Fn() -> bool) -> Result<()> {
 
 /// Resolution and JPEG quality for the pictures of a document.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Look {
-    dpi: f64,
-    q: u8,
+pub(crate) struct Look {
+    pub dpi: f64,
+    pub q: u8,
 }
 const fn look(dpi: f64, q: u8) -> Look {
     Look { dpi, q }
@@ -193,25 +227,33 @@ const STEPS: [Look; 9] = [
 const TEXT: Look = look(150.0, 45);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Content {
+pub(crate) enum Content {
     Photo,
     /// Dark marks on plain paper: scans, forms, small print.
     Text,
     /// Few exact colours: logos, barcodes, diagrams. Never stored with loss.
     Drawing,
+    /// One bit for each point. Only its resolution may change, and it stays black and white.
+    TwoTones,
+    /// How see-through a picture is. Only its resolution may change.
+    Mask,
 }
+/// Black-and-white scans need more points than grey ones to stay readable.
+const FINE: f64 = 300.0;
 
-struct Picture {
-    id: ObjectId,
+pub(crate) struct Picture {
+    pub id: ObjectId,
     /// Exact samples in their smallest known form; what a lossy version must beat.
     plain: Stream,
     /// The stream as found. Every lossy version is made from it, never from another lossy one.
     source: Stream,
     /// Pixels per inch at the largest place it is used.
-    dpi: f64,
+    pub dpi: f64,
     /// Points across at that place.
     wide: f64,
-    content: Content,
+    pub content: Content,
+    /// What keeps it from being saved with loss, whatever the settings are.
+    fixed: Option<SizeReason>,
     /// Its colours can only be read by drawing it, so a lossy version holds plain RGB.
     drawn: bool,
     /// Quality the source was saved with, when it already is a JPEG.
@@ -219,8 +261,18 @@ struct Picture {
     pixels: u64,
 }
 
+impl Picture {
+    pub fn unreadable(&self) -> bool {
+        self.fixed == Some(SizeReason::Unreadable)
+    }
+}
+/// Bytes of a picture in its smallest exact form.
+pub(crate) fn exact_size(doc: &Doc, s: &Stream) -> u64 {
+    one_bit(doc, s).unwrap_or_else(|| exact(doc, s)).content.len() as u64
+}
+
 /// Largest placed size of every picture, in points.
-fn placements(doc: &Doc) -> Result<HashMap<ObjectId, (f64, f64)>> {
+pub(crate) fn placements(doc: &Doc) -> Result<HashMap<ObjectId, (f64, f64)>> {
     let mut m: HashMap<ObjectId, (f64, f64)> = HashMap::new();
     for p in doc.page_ids() {
         let unit = doc
@@ -237,7 +289,21 @@ fn placements(doc: &Doc) -> Result<HashMap<ObjectId, (f64, f64)>> {
             *e = (e.0.max(w), e.1.max(h));
         }
     }
+    // Transparency covers the same place as the picture it belongs to.
+    let masks: Vec<(ObjectId, (f64, f64))> = m
+        .iter()
+        .filter_map(|(id, at)| Some((mask_of(doc, doc.d.get_object(*id).ok()?.as_stream().ok()?)?, *at)))
+        .collect();
+    for (id, (w, h)) in masks {
+        let e = m.entry(id).or_insert((0.0, 0.0));
+        *e = (e.0.max(w), e.1.max(h));
+    }
     Ok(m)
+}
+
+fn mask_of(doc: &Doc, s: &Stream) -> Option<ObjectId> {
+    let id = s.dict.get(b"SMask").ok()?.as_reference().ok()?;
+    matches!(doc.d.get_object(id), Ok(Object::Stream(_))).then_some(id)
 }
 
 /// Plain paper with dark marks, or a handful of exact colours, or neither. Grain in a grey scan also gives few
@@ -381,18 +447,24 @@ fn each<T: Sync, R: Send>(
     Ok(out)
 }
 
-/// Finds the pictures that may be changed and what they show.
-fn survey(doc: &Doc, lossy: bool, convert: bool) -> Result<Vec<Picture>> {
-    let mut list: Vec<(ObjectId, (f64, f64), u64)> = placements(doc)?
+/// Finds the pictures that may be changed and what they show. With `only`, the others are left out.
+pub(crate) fn survey(doc: &Doc, lossy: bool, convert: bool, only: Option<&HashSet<ObjectId>>) -> Result<Vec<Picture>> {
+    let places = placements(doc)?;
+    // Each mask with the picture it belongs to.
+    let masks: Vec<(ObjectId, ObjectId)> = places
+        .keys()
+        .filter_map(|id| Some((mask_of(doc, doc.d.get_object(*id).ok()?.as_stream().ok()?)?, *id)))
+        .collect();
+    let is_mask: HashSet<ObjectId> = masks.iter().map(|m| m.0).collect();
+    let mut list: Vec<(ObjectId, (f64, f64), u64)> = places
         .into_iter()
+        .filter(|(id, _)| only.is_none_or(|o| o.contains(id) || masks.iter().any(|(m, of)| of == id && o.contains(m))))
         .filter_map(|(id, at)| {
             let Ok(Object::Stream(s)) = doc.d.get_object(id) else {
                 return None;
             };
             let g = |k: &str| doc.key(&s.dict, k).and_then(num).unwrap_or(0.0);
-            // Bitonal scans and masks keep their exact shapes.
-            let bits = doc.key(&s.dict, "BitsPerComponent").and_then(num).unwrap_or(8.0);
-            (bits >= 8.0 && s.content.len() >= 512).then_some((id, at, (g("Width") * g("Height")).max(0.0) as u64))
+            (s.content.len() >= 512).then_some((id, at, (g("Width") * g("Height")).max(0.0) as u64))
         })
         .collect();
     list.sort_unstable_by_key(|x| x.0);
@@ -403,58 +475,173 @@ fn survey(doc: &Doc, lossy: bool, convert: bool) -> Result<Vec<Picture>> {
             let Ok(Object::Stream(s)) = doc.d.get_object(*id) else {
                 return Ok(None);
             };
-            let plain = exact(doc, s);
+            let g = |k: &str| doc.key(&s.dict, k).and_then(num).unwrap_or(0.0);
+            let resolution = |w: f64, h: f64| (w / pw.max(1.0)).min(h / ph.max(1.0)) * 72.0;
+            let mut p = Picture {
+                id: *id,
+                plain: s.clone(),
+                source: s.clone(),
+                dpi: resolution(g("Width"), g("Height")),
+                wide: *pw,
+                content: Content::TwoTones,
+                fixed: None,
+                drawn: false,
+                was: None,
+                pixels: *pixels,
+            };
+            let stencil = matches!(doc.key(&s.dict, "ImageMask"), Some(Object::Boolean(true)));
+            if stencil || g("BitsPerComponent") == 1.0 || bitonal::is_fax(&images::filter(doc, s)) {
+                // Its smallest exact form was already found. Colours to leave out are single values, which stay.
+                p.fixed = bitonal::read(doc, s)
+                    .is_none()
+                    .then_some(if images::is_named_ink(doc, s) {
+                        SizeReason::SpotColours
+                    } else {
+                        SizeReason::Unreadable
+                    });
+                return Ok(Some(p));
+            }
             // Colour stored multiplied with its mask must keep the size of that mask.
             let matte = doc
                 .key(&s.dict, "SMask")
                 .and_then(|m| m.as_stream().ok())
                 .is_some_and(|m| m.dict.has(b"Matte"));
+            p.plain = exact(doc, s);
+            if is_mask.contains(id) {
+                p.content = Content::Mask;
+                // Only whole greys of a common size are scaled.
+                if s.dict.has(b"Matte") || images::components(doc, s) != Some(1) || images::has_palette(doc, s) {
+                    p.fixed = Some(SizeReason::ExactShapes);
+                } else if lossy && images::pixels(doc, s)?.is_none() {
+                    p.fixed = Some(SizeReason::Unreadable);
+                }
+                return Ok(Some(p));
+            }
             // These say which exact samples or shapes to leave out, which a lossy version would change.
-            let keyed = ["Mask", "SMaskInData", "F"].iter().any(|k| s.dict.has(k.as_bytes()));
+            let keyed = matte
+                || ["SMaskInData", "F"].iter().any(|k| s.dict.has(k.as_bytes()))
+                || doc.key(&s.dict, "Mask").is_some_and(|m| m.as_array().is_ok());
+            // A palette with few entries holds exact colours, whatever it shows.
+            let few = images::has_palette(doc, s) && g("BitsPerComponent") < 8.0;
             let jpeg = images::filter(doc, s) == "DCTDecode";
+            p.content = Content::Drawing;
             let mut img = None;
-            let mut drawn = false;
-            if lossy && !matte && !keyed {
+            if keyed {
+                p.fixed = Some(SizeReason::ColourKey);
+            } else if few {
+                p.fixed = Some(SizeReason::Sharp);
+            } else if lossy {
                 img = images::pixels(doc, s)?;
-                if img.is_none() && convert {
-                    // One picture that can't be drawn stays as it is.
-                    img = images::rendered_pixels(doc, s).unwrap_or(None);
-                    drawn = img.is_some();
+                if img.is_none() {
+                    let inks = images::is_print_colour(doc, s);
+                    if images::is_named_ink(doc, s) {
+                        p.fixed = Some(SizeReason::SpotColours);
+                    } else if inks && !convert {
+                        p.fixed = Some(SizeReason::PrintColours);
+                    } else {
+                        // One picture that can't be drawn stays as it is.
+                        img = images::rendered_pixels(doc, s).unwrap_or(None);
+                        p.drawn = img.is_some();
+                        if img.is_none() {
+                            p.fixed = Some(SizeReason::Unreadable);
+                        }
+                    }
                 }
             }
-            let (dpi, content) = img.as_ref().map_or((0.0, Content::Drawing), |i| {
-                (
-                    (i.width() as f64 / pw.max(1.0)).min(i.height() as f64 / ph.max(1.0)) * 72.0,
-                    classify(i, !jpeg && plain.content.len() as u64 * 8 <= *pixels * 3 / 2),
-                )
-            });
-            Ok(Some(Picture {
-                id: *id,
-                plain,
-                source: s.clone(),
-                dpi,
-                wide: *pw,
-                content,
-                drawn,
-                was: jpeg.then(|| ff_imaging::jpeg::quality(&s.content)).flatten(),
-                pixels: *pixels,
-            }))
+            if let Some(i) = &img {
+                p.dpi = resolution(i.width() as f64, i.height() as f64);
+                p.content = classify(i, !jpeg && p.plain.content.len() as u64 * 8 <= *pixels * 3 / 2);
+            }
+            p.was = jpeg.then(|| ff_imaging::jpeg::quality(&s.content)).flatten();
+            Ok(Some(p))
         },
     )?;
-    Ok(found.into_iter().flatten().collect())
+    let mut found: Vec<Picture> = found.into_iter().flatten().collect();
+    // The edge of a picture that stays exact stays exact too.
+    let still: HashSet<ObjectId> = found
+        .iter()
+        .filter(|p| p.fixed.is_some() || p.content == Content::Drawing)
+        .map(|p| p.id)
+        .collect();
+    for p in &mut found {
+        if p.fixed.is_none() && masks.iter().any(|(m, of)| *m == p.id && still.contains(of)) {
+            p.fixed = Some(SizeReason::Sharp);
+        }
+    }
+    Ok(found)
 }
 
-/// One picture at the wanted look, or nothing when that would not make it smaller.
-fn lossy(doc: &Doc, p: &Picture, want: Look, text: Look) -> Result<Option<(Stream, Look)>> {
-    let want = match p.content {
-        Content::Drawing => return Ok(None),
-        Content::Text => look(want.dpi.max(text.dpi), want.q.max(text.q)),
-        Content::Photo => want,
-    };
-    let k = if p.dpi > want.dpi * 1.15 { want.dpi / p.dpi } else { 1.0 };
-    // Saving a JPEG again at the quality it already has only loses detail.
-    if k == 1.0 && p.was.is_some_and(|was| want.q + 3 >= was) {
+/// What became of one picture.
+pub(crate) enum Made {
+    Smaller(Box<Stream>, Look),
+    Kept(SizeReason),
+}
+
+fn scaled(p: &Picture, want: f64) -> f64 {
+    if p.dpi > want * 1.15 {
+        want / p.dpi
+    } else {
+        1.0
+    }
+}
+fn side(n: u32, k: f64) -> u32 {
+    ((n as f64 * k).round() as u32).max(1)
+}
+/// A black-and-white picture with fewer points. Every point is the side that covers more of its place.
+fn fewer_points(doc: &Doc, p: &Picture, k: f64) -> Result<Option<Stream>> {
+    let Some(b) = bitonal::read(doc, &p.source) else {
         return Ok(None);
+    };
+    let img = DynamicImage::ImageRgba8(DynamicImage::ImageLuma8(b.grey()).to_rgba8());
+    let (w, h) = (side(b.w, k), side(b.h, k));
+    let small = ff_imaging::geometry::scale(&img, (0, 0, b.w, b.h), w, h, Filter::Lanczos)?;
+    Ok(bitonal::pack(
+        doc,
+        &p.source.dict,
+        &bitonal::Bits::from_grey(&small.to_luma8()),
+    ))
+}
+
+/// One picture at the wanted look, or why it stays as it is.
+pub(crate) fn lossy(doc: &Doc, p: &Picture, want: Look, text: Look) -> Result<Made> {
+    if let Some(r) = p.fixed {
+        return Ok(Made::Kept(r));
+    }
+    let smaller = |s: Stream, l: Look, or: SizeReason| {
+        Ok(if s.content.len() as f64 > p.plain.content.len() as f64 * 0.95 {
+            Made::Kept(or)
+        } else {
+            Made::Smaller(Box::new(s), l)
+        })
+    };
+    let asked = want;
+    let want = match p.content {
+        Content::Drawing => return Ok(Made::Kept(SizeReason::Sharp)),
+        Content::Text => look(want.dpi.max(text.dpi), want.q.max(text.q)),
+        Content::TwoTones => {
+            // A lower resolution that somebody asked for counts, but never below what small print needs.
+            let least = if text.dpi < TEXT.dpi { TEXT.dpi } else { FINE };
+            let k = scaled(p, (want.dpi * 2.0).max(least));
+            // Stamps, signatures and drawn letters are too small to gain anything.
+            if k == 1.0 || p.wide < 300.0 {
+                return Ok(Made::Kept(SizeReason::ExactShapes));
+            }
+            return match fewer_points(doc, p, k)? {
+                Some(s) => smaller(s, look(p.dpi * k, 100), SizeReason::AlreadyPacked),
+                None => Ok(Made::Kept(SizeReason::Unreadable)),
+            };
+        }
+        Content::Photo | Content::Mask => want,
+    };
+    let k = scaled(p, want.dpi);
+    let kept = if p.content == Content::Text && (want.dpi > asked.dpi || want.q > asked.q) {
+        SizeReason::Readable
+    } else {
+        SizeReason::AlreadyFine
+    };
+    // Saving a JPEG again at the quality it already has only loses detail.
+    if k == 1.0 && (p.was.is_some_and(|was| want.q + 3 >= was) || p.content == Content::Mask) {
+        return Ok(Made::Kept(kept));
     }
     let s = &p.source;
     let img = if p.drawn {
@@ -462,18 +649,33 @@ fn lossy(doc: &Doc, p: &Picture, want: Look, text: Look) -> Result<Option<(Strea
     } else {
         images::pixels(doc, s)?
     };
-    let Some(img) = img else { return Ok(None) };
+    let Some(img) = img else {
+        return Ok(Made::Kept(SizeReason::Unreadable));
+    };
     let (w, h) = (img.width(), img.height());
-    let (nw, nh) = (
-        ((w as f64 * k).round() as u32).max(1),
-        ((h as f64 * k).round() as u32).max(1),
-    );
+    let (nw, nh) = (side(w, k), side(h, k));
     let img = DynamicImage::ImageRgba8(img.to_rgba8());
     let small = ff_imaging::geometry::scale(&img, (0, 0, w, h), nw, nh, Filter::Lanczos)?;
-    let grey = images::components(doc, s) == Some(1) && !images::has_palette(doc, s);
+    let grey = if p.drawn {
+        img.as_rgba8()
+            .is_some_and(|i| i.pixels().all(|c| c[0] == c[1] && c[1] == c[2]))
+    } else {
+        images::components(doc, s) == Some(1) && !images::has_palette(doc, s)
+    };
     let mut d = encoded_image(s, nw, nh);
-    if p.drawn || !grey && !images::is_rgb(doc, s) {
+    if p.drawn && grey {
+        d.set("ColorSpace", name("DeviceGray"));
+    } else if p.drawn || !grey && !images::is_rgb(doc, s) {
         d.set("ColorSpace", name("DeviceRGB"));
+    }
+    if p.content == Content::Mask {
+        // Soft edges would get a visible rim from a JPEG.
+        let mut m = Stream::new(d, small.to_luma8().into_raw());
+        m.compress().map_err(crate::doc::err)?;
+        let m = repack(doc, &m)
+            .filter(|r| r.content.len() < m.content.len())
+            .unwrap_or(m);
+        return smaller(m, look(p.dpi * k, 100), SizeReason::AlreadyPacked);
     }
     let data = if grey {
         ff_imaging::codec::jpeg_grey(&small.to_luma8(), want.q)?
@@ -500,10 +702,12 @@ fn lossy(doc: &Doc, p: &Picture, want: Look, text: Look) -> Result<Option<(Strea
             made = flat;
         }
     }
-    if made.content.len() as f64 > p.plain.content.len() as f64 * 0.95 {
-        return Ok(None);
-    }
-    Ok(Some((made, look(p.dpi * k, want.q))))
+    let or = if kept == SizeReason::Readable {
+        kept
+    } else {
+        SizeReason::AlreadyPacked
+    };
+    smaller(made, look(p.dpi * k, want.q), or)
 }
 
 struct Candidate {
@@ -529,20 +733,24 @@ impl Work {
     /// Assembles the complete file, so that what is measured is what is saved.
     fn at(&mut self, want: Option<Look>) -> Result<Candidate> {
         let made = match want {
-            Some(l) => each(&self.pictures, |p| p.pixels, |p| lossy(&self.doc, p, l, self.text))?,
+            Some(l) => each(
+                &self.pictures,
+                |p| p.pixels,
+                |p| lossy(&self.doc, p, l, self.text).map(Some),
+            )?,
             None => self.pictures.iter().map(|_| None).collect(),
         };
         let mut used: Option<Look> = None;
         let (mut small_print, mut converted) = (false, false);
         for (p, m) in self.pictures.iter().zip(made) {
             let s = match m {
-                Some((s, l)) => {
+                Some(Made::Smaller(s, l)) => {
                     small_print |= l.dpi < TEXT.dpi && l.dpi < p.dpi && p.wide > 300.0;
                     converted |= p.drawn;
                     used = Some(used.map_or(l, |u| look(u.dpi.max(l.dpi), u.q.min(l.q))));
-                    s
+                    *s
                 }
-                None => p.plain.clone(),
+                _ => p.plain.clone(),
             };
             self.doc.d.objects.insert(p.id, Object::Stream(s));
         }
@@ -560,6 +768,70 @@ impl Work {
     }
 }
 
+/// What a person asked for, as the values used for pictures.
+pub(crate) struct Wants {
+    /// The look used without a limit, and the lowest one accepted.
+    pub settings: Option<(Look, Look)>,
+    pub text: Look,
+    /// Whether inks for printing may become screen colours.
+    pub convert: bool,
+}
+impl Wants {
+    pub fn new(preset: Preset, dpi: Option<f32>, quality: Option<u8>) -> Self {
+        let settings = profile(preset).map(|(base, least)| {
+            let own = |l: Look| {
+                look(
+                    dpi.map_or(l.dpi, |d| d.clamp(36.0, 1200.0) as f64),
+                    quality.unwrap_or(l.q).clamp(1, 100),
+                )
+            };
+            (own(base), own(least))
+        });
+        let text = settings.map_or(TEXT, |(_, least)| {
+            let floor = if preset == Preset::Scan { look(200.0, 60) } else { TEXT };
+            look(
+                if dpi.is_some() { least.dpi } else { floor.dpi },
+                if quality.is_some() { least.q } else { floor.q },
+            )
+        });
+        Self {
+            settings,
+            text,
+            convert: !matches!(preset, Preset::Print | Preset::High),
+        }
+    }
+}
+
+/// Takes unused letters out of the fonts and keeps the result only if every page is drawn exactly as before.
+fn without_spare_letters(mut doc: Doc, before: Vec<u8>, cancelled: &dyn Fn() -> bool) -> Result<Doc> {
+    let mut less = doc.copy();
+    if trim::fonts(&mut less) == 0 {
+        return Ok(doc);
+    }
+    let after = less.save()?;
+    let lib = Pdfium::get()?;
+    let (a, b) = (lib.open(before, None)?, lib.open(after, None)?);
+    let mut same = a.pages == b.pages;
+    for p in 0..a.pages {
+        check(cancelled)?;
+        if !same {
+            break;
+        }
+        let (w, h) = a.size(p)?;
+        let dpi = (72.0 * 1600.0 / w.max(h).max(1.0)).min(110.0);
+        same = a.text(p)?.plain() == b.text(p)?.plain() && a.render(p, dpi)? == b.render(p, dpi)?;
+    }
+    if same {
+        less.warnings = std::mem::take(&mut doc.warnings);
+        less.warn(
+            "fonts-trimmed",
+            "letters that the document does not use were taken out of its fonts",
+        );
+        return Ok(less);
+    }
+    Ok(doc)
+}
+
 /// Makes a document smaller. Without a limit, `dpi` and `quality` are used as given. With one, they are the
 /// lowest the person accepts, and the clearest version that fits is returned.
 pub fn compress(
@@ -575,11 +847,17 @@ pub fn compress(
         return Err(FfError::invalid("choose a finite DPI"));
     }
     if preset == Preset::Reconstruct {
-        let base = look(
-            dpi.map_or(150.0, |d| d.clamp(36.0, 1200.0) as f64),
-            quality.unwrap_or(75).clamp(1, 100),
-        );
-        return reconstruct(source, max, base, cancelled);
+        let own = dpi.map(|d| d.clamp(36.0, 1200.0) as f64);
+        let q = quality.map(|q| q.clamp(1, 100));
+        // Without a limit, chosen values are used as given. With one, they are the lowest accepted.
+        let (base, least) = if max.is_some() {
+            let least = look(own.unwrap_or(36.0), q.unwrap_or(12));
+            (look(least.dpi.max(150.0), least.q.max(75)), least)
+        } else {
+            let l = look(own.unwrap_or(150.0), q.unwrap_or(75));
+            (l, l)
+        };
+        return reconstruct(source, max, base, least, cancelled);
     }
     let size = source.len() as u64;
     let same = || {
@@ -595,25 +873,19 @@ pub fn compress(
     }
     inspect::strip_signatures(&mut doc)?;
     lossless(&mut doc, cancelled)?;
-    let settings = profile(preset).map(|(base, least)| {
-        let own = |l: Look| {
-            look(
-                dpi.map_or(l.dpi, |d| d.clamp(36.0, 1200.0) as f64),
-                quality.unwrap_or(l.q).clamp(1, 100),
-            )
-        };
-        (own(base), own(least))
-    });
-    // For printing, inks stay inks.
-    let convert = !matches!(preset, Preset::Print | Preset::High);
-    let pictures = survey(&doc, settings.is_some(), convert)?;
-    let text = settings.map_or(TEXT, |(_, least)| {
-        let floor = if preset == Preset::Scan { look(200.0, 60) } else { TEXT };
-        look(
-            if dpi.is_some() { least.dpi } else { floor.dpi },
-            if quality.is_some() { least.q } else { floor.q },
-        )
-    });
+    let wants = Wants::new(preset, dpi, quality);
+    // Letters nobody uses go before any picture loses detail, because the pages look exactly the same without them.
+    let strong = matches!(preset, Preset::Email | Preset::Smallest);
+    let tight = max.is_some() && preset != Preset::Lossless;
+    if strong || tight {
+        let whole = doc.save()?;
+        if (max.is_none() || max.is_some_and(|m| whole.len() as u64 > m)) && size > max.unwrap_or(0) {
+            doc = without_spare_letters(doc, whole, cancelled)?;
+        }
+    }
+    let settings = wants.settings;
+    let pictures = survey(&doc, settings.is_some(), wants.convert, None)?;
+    let text = wants.text;
     let mut work = Work { doc, pictures, text };
     let mut attempt = |l: Option<Look>| {
         if cancelled() {
@@ -736,10 +1008,11 @@ fn reconstruct(
     source: &[u8],
     max: Option<u64>,
     base: Look,
+    least: Look,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, Vec<Warning>)> {
     let view = Pdfium::get()?.open(source.to_vec(), None)?;
-    let result = rebuild(max, base, |l| {
+    let result = rebuild(max, base, least, |l| {
         let mut out = Doc::blank();
         let mut pages = Vec::with_capacity(view.pages);
         for p in 0..view.pages {
@@ -768,6 +1041,7 @@ fn reconstruct(
 fn rebuild(
     max: Option<u64>,
     base: Look,
+    least: Look,
     mut attempt: impl FnMut(Look) -> Result<(Vec<u8>, Vec<Warning>)>,
 ) -> Result<(Vec<u8>, Vec<Warning>)> {
     let first = attempt(base)?;
@@ -776,7 +1050,7 @@ fn rebuild(
     if bytes <= limit {
         return Ok(first);
     }
-    let mut least = (bytes, base);
+    let mut closest = (bytes, base);
     drop(first);
     let mut level = (limit as f64 / bytes.max(1) as f64).sqrt().clamp(0.1, 0.9);
     let (mut low, mut high) = (0.0, 1.0);
@@ -784,8 +1058,8 @@ fn rebuild(
     let mut previous = base;
     for _ in 0..8 {
         // Resolution is given up more slowly than tone, so that text stays readable.
-        let dpi = base.dpi.min(36.0) + (base.dpi - 36.0).max(0.0) * f64::powf(level, 0.72);
-        let q = base.q.min(12) as f64 + base.q.saturating_sub(12) as f64 * f64::powf(level, 1.3);
+        let dpi = least.dpi + (base.dpi - least.dpi).max(0.0) * f64::powf(level, 0.72);
+        let q = least.q as f64 + base.q.saturating_sub(least.q) as f64 * f64::powf(level, 1.3);
         let l = look(dpi.round().min(base.dpi), q.round() as u8);
         if previous == l && (level == 0.0 || best.is_some()) {
             break;
@@ -793,8 +1067,8 @@ fn rebuild(
         previous = l;
         let result = attempt(l)?;
         let size = result.0.len() as u64;
-        if size < least.0 {
-            least = (size, l);
+        if size < closest.0 {
+            closest = (size, l);
         }
         if size <= limit {
             best = Some(result);
@@ -809,11 +1083,11 @@ fn rebuild(
     }
     best.ok_or(FfError::SizeUnreachable {
         max_bytes: limit,
-        smallest_bytes: least.0,
+        smallest_bytes: closest.0,
         width: 0,
         height: 0,
-        quality: Some(least.1.q),
-        dpi: Some(least.1.dpi.round() as u32),
+        quality: Some(closest.1.q),
+        dpi: Some(closest.1.dpi.round() as u32),
     })
 }
 

@@ -411,9 +411,12 @@ impl Doc {
         self.set_page_content(page, data)
     }
 
-    /// A document of its own holding one page and only what that page needs, with the same object numbers.
     pub fn single(&self, page: usize) -> Result<Doc> {
-        let id = self.page(page)?;
+        self.some(&[page])
+    }
+    /// A document of its own holding a few pages and only what they need, with the same object numbers.
+    pub fn some(&self, pages: &[usize]) -> Result<Doc> {
+        let ids: Vec<ObjectId> = pages.iter().map(|p| self.page(*p)).collect::<Result<_>>()?;
         let mut out = Doc::blank();
         out.may_edit = self.may_edit;
         let mut cat = self.catalog()?.clone();
@@ -438,7 +441,7 @@ impl Doc {
             f.remove(b"XFA");
             cat.set("AcroForm", f);
         }
-        let mut todo = vec![id];
+        let mut todo = ids.clone();
         let refs = |o: &Object, todo: &mut Vec<ObjectId>| {
             let mut v = vec![o];
             while let Some(o) = v.pop() {
@@ -459,7 +462,7 @@ impl Doc {
                 continue;
             };
             let kind = o.as_dict().ok().and_then(|d| d.get(b"Type").ok()?.as_name().ok());
-            if r != id && matches!(kind, Some(b"Page" | b"Pages" | b"StructElem")) {
+            if !ids.contains(&r) && matches!(kind, Some(b"Page" | b"Pages" | b"StructElem")) {
                 continue;
             }
             refs(o, &mut todo);
@@ -469,7 +472,7 @@ impl Doc {
         cat.set("Pages", root);
         let cat = out.d.add_object(cat);
         out.d.trailer.set("Root", cat);
-        out.set_pages(&[id])?;
+        out.set_pages(&ids)?;
         Ok(out)
     }
     /// A working copy, for a change that may be thrown away.

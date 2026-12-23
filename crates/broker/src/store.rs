@@ -1521,6 +1521,15 @@ impl Broker {
                     _ => Err(FfError::WorkerCrashed),
                 }
             }
+            Command::Weigh { handle, with } => {
+                match self
+                    .briefly(handle, |input| self.thumbs.ask(None, Ask::Weigh { input, with }))?
+                    .0
+                {
+                    Answer::Weighed(r) => to_json(r),
+                    _ => Err(FfError::WorkerCrashed),
+                }
+            }
             Command::Printers => to_json(crate::print::Printing::system().printers()),
             Command::PrintFile {
                 handle,
