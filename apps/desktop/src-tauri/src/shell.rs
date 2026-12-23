@@ -104,9 +104,10 @@ mod tests {
             height: 1,
             bytes: px.clone().into(),
         };
-        if arboard::Clipboard::new().is_err() {
+        // Held to the end, because a bare X server forgets everything when its last program leaves.
+        let Ok(_open) = arboard::Clipboard::new() else {
             return;
-        }
+        };
         copy(|c| c.set_image(picture)).unwrap();
         let got = arboard::Clipboard::new().unwrap().get_image().unwrap();
         assert_eq!((got.width, got.height, got.bytes.to_vec()), (2, 1, px));
