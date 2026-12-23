@@ -105,7 +105,7 @@ jobs:
         run: |
           choco install -y nasm qpdf poppler openssl tesseract
           # Git brings an old reader of the same name, which comes first here and turns Arabic around.
-          rm -f /mingw64/bin/pdftotext.exe
+          rm -f /mingw64/bin/pdftotext.exe /ucrt64/bin/pdftotext.exe
           # Other tools of the machine bring one as well, so the folder of these packages goes first.
           echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
           # Each of these packages stops working for a while when its download is replaced.
