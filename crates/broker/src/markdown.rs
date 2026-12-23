@@ -121,6 +121,11 @@ pub enum MarkdownAsk {
         #[serde(default)]
         picture: bool,
     },
+    /// Another Markdown file this one links to. Nothing unless its place was allowed.
+    Beside {
+        session: String,
+        address: String,
+    },
     /// Copies an opened picture into a folder `assets` beside the document. Gives its address.
     Keep {
         session: String,
@@ -201,6 +206,8 @@ pub(crate) struct Paper {
     known: Option<(Identity, u64)>,
     /// A change outside that was reported already.
     told: Option<Option<Identity>>,
+    /// A mark of the changed file that was compared, so that only what a person looked at is given up.
+    compared: Option<u64>,
     /// Private copies: the bytes the steps begin with, and those of the file as last read or written.
     base: PathBuf,
     last: PathBuf,
@@ -400,6 +407,7 @@ impl Broker {
             path: None,
             known: None,
             told: None,
+            compared: None,
             last: base.clone(),
             base,
             agreed: None,
@@ -747,9 +755,10 @@ impl Broker {
             }
             MarkdownAsk::Outside { session } => {
                 let p = self.paper(&session)?;
-                let p = lock(&p);
-                let theirs = p.path.as_deref().ok_or_else(|| missing("file"))?;
-                let theirs = self.private(&read(theirs)?.1)?;
+                let mut p = lock(&p);
+                let theirs = read(p.path.as_deref().ok_or_else(|| missing("file"))?)?.1;
+                p.compared = Some(mark(&theirs));
+                let theirs = self.private(&theirs)?;
                 let ask = MdAsk::Compare {
                     theirs: theirs.clone(),
                     base: p.last.clone(),
@@ -765,6 +774,10 @@ impl Broker {
                 let p = self.paper(&session)?;
                 let mut p = lock(&p);
                 let (i, b) = read(p.path.as_deref().ok_or_else(|| missing("file"))?)?;
+                if p.compared != Some(mark(&b)) {
+                    return Err(FfError::InputChanged);
+                }
+                p.compared = None;
                 let last = self.private(&b)?;
                 if p.last != p.base {
                     let _ = fs::remove_file(&p.last);
@@ -862,6 +875,14 @@ impl Broker {
                 };
                 p.files.push(fs::canonicalize(&to)?);
                 to_json(format!("assets/{}", quoted(&named(Some(&to)))))
+            }
+            MarkdownAsk::Beside { session, address } => {
+                let p = self.paper(&session)?;
+                let f = Self::allowed_file(&lock(&p), &address).ok();
+                let known =
+                    |f: &PathBuf| KINDS[..4].contains(&names::ext(&named(Some(f))).to_ascii_lowercase().as_str());
+                let f = f.filter(|f| f.is_file() && known(f));
+                to_json(f.and_then(|f| self.add(vec![f]).pop()))
             }
             MarkdownAsk::Print { session } => {
                 let p = self.paper(&session)?;

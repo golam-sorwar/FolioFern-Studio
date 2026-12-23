@@ -239,6 +239,23 @@ fn a_crash_loses_nothing_that_was_typed() {
 }
 
 #[test]
+fn a_change_that_nobody_compared_is_not_given_up() {
+    let a = app();
+    let s = id(&a.open("a.md", b"one\n").unwrap());
+    a.write(&s, [0, 3], "mine", false);
+    fs::write(a.path("a.md"), b"two\n").unwrap();
+    assert!(a.ask("seen", json!({"session":s})).is_err());
+    a.ask("outside", json!({"session":s})).unwrap();
+    fs::write(a.path("a.md"), b"three\n").unwrap();
+    assert!(a.ask("seen", json!({"session":s})).is_err());
+    assert_eq!(a.save(&s), "conflict");
+    assert_eq!(fs::read(a.path("a.md")).unwrap(), b"three\n");
+    a.ask("outside", json!({"session":s})).unwrap();
+    a.ask("seen", json!({"session":s})).unwrap();
+    assert_eq!(a.save(&s), "saved");
+}
+
+#[test]
 fn changes_from_outside_are_noticed_and_never_written_over() {
     let a = app();
     let s = id(&a.open("a.md", b"one\n\ntwo\n\nthree\n").unwrap());
@@ -331,6 +348,23 @@ fn pictures_are_shown_only_from_allowed_places() {
     assert_eq!(done["state"], json!(JobState::Completed), "{done}");
 }
 
+#[test]
+fn a_linked_document_opens_only_from_an_allowed_place() {
+    let a = app();
+    fs::create_dir_all(a.path("doc")).unwrap();
+    fs::write(a.path("doc/b c.md"), "# B").unwrap();
+    fs::write(a.path("doc/run.sh"), "").unwrap();
+    fs::write(a.path("else.md"), "").unwrap();
+    let s = id(&a.open("doc/a.md", b"[b](b%20c.md)").unwrap());
+    let beside = |p: &str| a.ask("beside", json!({"session":s,"address":p})).unwrap();
+    assert!(beside("b%20c.md").is_null());
+    a.pick(&a.path("doc"));
+    a.ask("allowFolder", json!({"session":s})).unwrap();
+    assert_eq!(beside("b%20c.md")["name"], "b c.md");
+    for no in ["run.sh", "../else.md", "https://a.org/b.md", ".", "none.md"] {
+        assert!(beside(no).is_null(), "{no}");
+    }
+}
 #[test]
 fn a_screenshot_goes_beside_the_document_and_takes_no_other_files_place() {
     let a = app();

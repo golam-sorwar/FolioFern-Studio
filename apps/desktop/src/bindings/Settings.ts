@@ -2,6 +2,7 @@
 import type { ClipLimit } from "./ClipLimit";
 import type { Conflict } from "./Conflict";
 import type { LengthUnit } from "./LengthUnit";
+import type { MarkdownView } from "./MarkdownView";
 import type { Motion } from "./Motion";
 import type { OcrProfile } from "./OcrProfile";
 import type { Resource } from "./Resource";
@@ -37,4 +38,4 @@ sizes: Array<SavedSize>,
 /**
  * Ways of printing kept under a name.
  */
-prints: Array<SavedPrint>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, clipEmail: ClipLimit, clipMessaging: ClipLimit, };
+prints: Array<SavedPrint>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, clipEmail: ClipLimit, clipMessaging: ClipLimit, markdown: MarkdownView, };
