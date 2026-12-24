@@ -664,7 +664,9 @@ async function reviewOrCopy(apply: boolean) {
       </div>
       <p v-if="syncPlan" class="muted">
         {{ syncPlan.copyCount }} to copy, {{ syncPlan.keepBothCount }} to keep both, {{ syncPlan.conflictCount }} conflicts,
-        {{ syncPlan.deleteCount }} deletions.
+        {{ syncPlan.deleteCount }} deletions<template v-if="syncPlan.pendingDeleteCount"
+          >, {{ syncPlan.pendingDeleteCount }} deletions not confirmed</template
+        >.
       </p>
       <ul v-if="syncPlan" class="names">
         <li v-for="item in syncShown" :key="item.relativePath">

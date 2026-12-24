@@ -1185,6 +1185,27 @@ fn push_text(t: &mut String, g: &[Glyph], em: f64) {
     }
 }
 
+/// Whether two sets of letters on one baseline stand in each other's gaps, none covering a letter of the other.
+/// Each letter is where it starts and ends along the baseline. Some programs paint the marks of a whole line
+/// apart from its words, so the two share a stretch of it and are still one line.
+pub fn fit_between(mut a: Vec<(f64, f64)>, mut b: Vec<(f64, f64)>) -> bool {
+    a.sort_by(|p, q| p.0.total_cmp(&q.0));
+    b.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let (mut i, mut k) = (0, 0);
+    while let (Some(p), Some(q)) = (a.get(i), b.get(k)) {
+        let narrow = (p.1 - p.0).min(q.1 - q.0);
+        if narrow > 0.0 && p.1.min(q.1) - p.0.max(q.0) > 0.5 * narrow {
+            return false;
+        }
+        if p.1 < q.1 {
+            i += 1;
+        } else {
+            k += 1;
+        }
+    }
+    true
+}
+
 /// Box of a glyph range in user space.
 pub fn line_box(c: &Contents, l: &Line, r: std::ops::Range<usize>) -> [f64; 4] {
     let s = &c.shows[l.shows[0]];

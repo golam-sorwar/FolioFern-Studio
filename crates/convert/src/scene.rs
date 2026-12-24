@@ -650,8 +650,18 @@ fn whole_lines(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<walk:
             let gap = p.from - l.to;
             let f = &c.shows[l.line.shows[0]];
             let s = &c.shows[p.line.shows[0]];
-            if gap > -0.3 * l.em
-                && gap < l.em
+            // Letters painted apart from their words overlap the line without covering any of it.
+            let inked = |line: &walk::Line, x: f64, unit: f64| -> Vec<(f64, f64)> {
+                let g = line.glyphs.iter().filter(|g| !g.text.trim().is_empty());
+                g.map(|g| (x + g.x * unit, x + (g.x + g.advance) * unit)).collect()
+            };
+            let start = |s: &walk::Show| {
+                let m = s.matrix.0;
+                (m[4] * m[0] + m[5] * m[1]) / m[0].hypot(m[1]).max(1e-9)
+            };
+            let beside = gap > -0.3 * l.em && gap < l.em;
+            if (beside
+                || gap < 0.0 && walk::fit_between(inked(&l.line, start(f), l.unit), inked(&p.line, start(s), p.unit)))
                 && l.look == p.look
                 && f.mode == s.mode
                 && (l.unit - p.unit).abs() < 1e-3 * l.unit

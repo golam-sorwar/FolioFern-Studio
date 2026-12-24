@@ -98,6 +98,29 @@ pub enum Outcome {
     Skipped,
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The result of this name, or of a numbered form of it, that holds exactly these bytes.
+pub fn find_saved(dir: &Path, name: &str, sha: &str) -> Option<PathBuf> {
+    (1..100_000)
+        .map(|k| {
+            if k == 1 {
+                dir.join(name)
+            } else {
+                dir.join(numbered(name, k))
+            }
+        })
+        .take_while(|p| p.symlink_metadata().is_ok())
+        .find(|p| {
+            File::open(p)
+                .ok()
+                .and_then(|f| digest(f).ok())
+                .is_some_and(|d| hex(&d.0) == sha)
+        })
+}
+
 fn digest(mut f: File) -> Result<([u8; 32], u64)> {
     let (mut h, mut n, mut buf) = (Sha256::new(), 0, vec![0u8; 1 << 18]);
     loop {
@@ -132,6 +155,22 @@ pub fn publish(
     conflict: Conflict,
     sources: &[(PathBuf, Identity)],
 ) -> Result<Outcome> {
+    publish_noted(result, dir, name, conflict, sources, None)
+}
+
+/// Is told where a result's temporary copy goes and what it holds, before anything is written.
+pub type Note<'a> = &'a dyn Fn(&Path, &str);
+
+/// The same as `publish`, for a run that keeps a record: a run stopped while saving can then tell
+/// a result that was saved from one that was not.
+pub fn publish_noted(
+    result: &Path,
+    dir: &Path,
+    name: &str,
+    conflict: Conflict,
+    sources: &[(PathBuf, Identity)],
+    note: Option<Note>,
+) -> Result<Outcome> {
     let want = dir.join(name);
     if want.parent() != Some(dir) || name.is_empty() {
         return Err(FfError::invalid("the output name must be a plain file name"));
@@ -143,6 +182,9 @@ pub fn publish(
         return Err(FfError::DestinationExists);
     }
     let staged = Staged(dir.join(staged_name()));
+    if let Some(note) = note {
+        note(&staged.0, &hex(&digest(File::open(result)?)?.0));
+    }
     let mut out = OpenOptions::new().write(true).create_new(true).open(&staged.0)?;
     let mut input = File::open(result)?;
     let (mut h, mut n, mut buf) = (Sha256::new(), 0u64, vec![0u8; 1 << 18]);

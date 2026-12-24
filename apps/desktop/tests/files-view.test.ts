@@ -201,3 +201,10 @@ it('lets rename and pack choose any kind of file', async () => {
   await press(mount(FilesView, { props: { section: 'archives' } }), 'Files to pack');
   expect(asked).toEqual([true, true]);
 });
+
+it('counts the deletions that still wait for a yes', async () => {
+  answers.planSync = () => plan({ pendingDeleteCount: 2 });
+  const page = await syncPage();
+  await press(page, 'Preview');
+  expect(page.text()).toContain('0 deletions, 2 deletions not confirmed.');
+});

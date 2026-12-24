@@ -1,3 +1,4 @@
+import { searchTools } from '@/lib/search';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -58,4 +59,15 @@ describe('asking for a tool by what it does to a PDF', () => {
     ] as const)
       expect(findTools(query).map((t) => t.id)).toContain(id);
   });
+});
+
+describe('asking with other everyday words', () => {
+  for (const [query, id] of [
+    ['add text to pdf', 'add-content'],
+    ['convert image', 'convert'],
+    ['sql', 'developer-tools'],
+    ['timestamp', 'developer-tools'],
+    ['color picker', 'capture'],
+  ] as const)
+    it(`finds something for “${query}”`, () => expect(searchTools(query)[0]?.id).toBe(id));
 });

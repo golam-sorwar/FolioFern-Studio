@@ -22,12 +22,12 @@ separate check found a case they do not cover, described below.
 | F03 | Formatting JSON changes values | Developer Tools | Parsed and written out again | Text is laid out again, never re-serialised | devtools.test.ts, exact numbers and duplicate keys | Fixed and verified |
 | F04 | A transfer is reported verified against the wrong destination | Files | Saved progress was not tied to a folder and was trusted | Progress per destination; every saved file read and hashed again | a_copy_counts_as_verified_only_while_the_file_in_this_folder_still_matches | Fixed and verified |
 | F05 | Capture and recording are simulated | Capture | The page was a stand-in | System capture and recording; unavailable switches say why | capture.test.ts; broker capture.rs; UI flow capture | Fixed, awaiting platform verification |
-| F06 | Pasted, file and reviewed PDF inputs are mixed up | Data Studio | Reviewed cells were replaced by reading the file again | The reviewed table is what is compared | data-review.test.ts "compares the reviewed cells, not the file they came from" | Open |
+| F06 | Pasted, file and reviewed PDF inputs are mixed up | Data Studio | Reviewed cells were replaced by reading the file again | The reviewed table is what is compared | data-review.test.ts "compares the reviewed cells, not the file they came from" | Fixed and verified |
 | F07 | Duplicate column headers give a false match | Data Studio | Columns were found by name | Repeated names are numbered, with a warning | columns_that_share_a_name_are_numbered_and_each_one_is_compared | Fixed and verified |
 | F08 | Code generation drops fields | Developer Tools | Fields taken from the first record only | All records give the fields; names escaped | devtools.test.ts | Fixed and verified |
-| F09 | Unsaved decisions close without asking; idle tabs block updates | Data Studio, updates | No unsaved check on these pages | Pages ask before losing work; empty idle pages do not block an update | data-review.test.ts, updates.test.ts, devtools.test.ts | Open |
+| F09 | Unsaved decisions close without asking; idle tabs block updates | Data Studio, updates | No unsaved check on these pages | Pages ask before losing work; empty idle pages do not block an update | data-review.test.ts, updates.test.ts, devtools.test.ts | Fixed and verified |
 | F10 | Recovery can be lost when the new copy fails to write | Recovery | The old checkpoint was removed before the new one was written | Removed only after the new one is durable | recovered_work_stays_offered_until_its_new_note_is_written | Fixed and verified |
-| F11 | An interrupted rename can strand or overwrite files | Files | No record of a rename in progress | A record is written first and replayed after a crash, never overwriting | rename.rs tests; a_rename_cut_off_by_a_crash_is_put_back_at_the_next_start | Open |
+| F11 | An interrupted rename can strand or overwrite files | Files | No record of a rename in progress | A record is written first and replayed after a crash, never overwriting | rename.rs tests; a_rename_cut_off_by_a_crash_is_put_back_at_the_next_start | Fixed and verified |
 | F12 | One browser test silently replaces another | Tests | Two flows had one name | Renamed; the runner now fails on a repeated name | UI flow picture-studio; the guard failed before the rename | Fixed and verified |
 | F13 | A cancelled update download starts again | Updates | A cancel was forgotten at the next preference change | Stays cancelled until asked again | updates.test.ts | Fixed and verified |
 | F14 | "sign pdf" and "rotate pdf" find nothing | Search | No synonyms | Actions and formats found by everyday words | catalogue.test.ts | Fixed and verified |
@@ -46,35 +46,39 @@ separate check found a case they do not cover, described below.
 | Q1 | PDF to Excel can drop a header row | Conversion | A painted header band was not joined to its rows | Joined; merged cells split | convert/tests/structure.rs | Fixed and verified |
 | Q2 | Spreadsheet to PDF leaves totals blank | Conversion | No stored result and no formula evaluator | Empty cells named by sheet and address (not computed without LibreOffice) | a_cell_whose_formula_has_no_stored_result_is_named | Fixed and verified |
 | Q3 | A typed signature is saved as stripes | PDF | Letters were stroked | Letters filled | signature-pad.test.ts | Fixed and verified |
-| Q4 | Repair PDF refuses damaged files | PDF | A cut file has no page list | Whole pages recovered, losses said | a_file_cut_off_before_its_list_can_be_repaired | Open |
-| Q5 | Bengali and Arabic text is damaged on the way out | Conversion | ActualText ignored; right-to-left order | Read and ordered; warns to compare. One Arabic comma still misplaced | structure.rs; CLI test | Open |
+| Q4 | Repair PDF refuses damaged files | PDF | A cut file has no page list | Whole pages recovered, losses said | a_file_cut_off_before_its_list_can_be_repaired | Fixed and verified |
+| Q5 | Bengali and Arabic text is damaged on the way out | Conversion | ActualText ignored; right-to-left order | Read and ordered; warns to compare. Arabic punctuation from some files is still misplaced | structure.rs; CLI test | Open |
 | Q6 | A sideways page is read as nonsense | OCR | Page direction detection was off | On by default | a_page_that_lies_on_its_side_is_read_without_being_asked | Fixed and verified |
 | Q7 | Old Office files are accepted and fail later | Conversion | Checked only at conversion | Refused when chosen, with what to do | worker view.rs test | Fixed and verified |
 | Q8 | Odd output names, bare warnings, success mark on a rejected file | General | Empty name parts, missing words, wrong tone | Corrected | names.rs, lib.test.ts, file-list.test.ts | Fixed and verified |
 
 ## What the separate check found
 
-Checked on Linux against the commit "Fix faults in data, files, capture,
-developer tools and conversion", with new inputs.
+Checked on Linux against the commit "Fix navigation, recovery, right-to-left
+text and repair faults", with new inputs.
 
-- F06: a side that was opened from a file is read from disk again at
-  Compare. Open a CSV file as one side, compare, change the file, compare
-  again: the report holds the new rows while the preview still shows the old
-  ones.
-- F09: "Build a form" with two placed fields closes with Ctrl+W without a
-  question. So do typed words in "Find and redact".
-- F11: no file was lost or written over. But when the files share size and
-  change time, and the program is killed during a swap (a to b, b to c, c to a),
-  the next rename says the old one was undone while names stay wrong. With
-  different change times the names come back exactly.
-- Q4: cut a 10-page file to between 40 and 85 per cent of its length and repair
-  it. The empty pages point at the new file's own object and cross-reference
-  streams, and `qpdf --check` and `pdftotext` report errors.
-- Q5: Bengali comes back exactly. An Arabic comma moves to the start of its line
-  and a Hebrew comma gains a space before it. A PDF made from Markdown gives
-  "লে খা" for "লেখা" when its text is taken out, though the page looks right.
-- Q1: a two-level heading on painted bands is written to a sheet of its own,
-  apart from its rows.
+- Q5 is still open. Bengali comes back exactly. An Arabic page made by
+  LibreOffice looks right, but its commas, "؛" and "؟" move when the text is
+  taken out: "ذهب أحمد إلى السوق، واشترى خبزا، ثم عاد." is read as
+  "، ، ذهب أحمد إلى السوق واشترى خبزا ثم عاد." The editor shows the moved
+  marks as paragraphs of their own. In a left-to-right line of Markdown, the
+  brackets around an Arabic word are drawn the wrong way round: "(مرحبا)"
+  prints as ")مرحبا(". The same happens with [ ] and { }.
+- F06: the report holds the rows on screen, and says when a file has changed
+  or gone since it was opened.
+- F09: placed form fields, typed words to redact, columns matched by hand,
+  unsaved results and Data Studio steps are asked about before a tab closes.
+  Untouched pages close at once.
+- F11: the program was killed at each rename step, also while undoing, with
+  files of equal size and change time. Every file got its own name back, and a
+  newer file with an old name was kept.
+- Q4: in 267 repaired copies of cut files no page showed unrelated data, and
+  rotating, numbering or repairing them again brought no errors. A lost font
+  is reported as missing.
+- Also checked: review decisions come back after a crash and are held back when
+  a source file changed; typed text that was never placed stops save and print
+  with a message; Hebrew and Arabic brackets stay right when a LibreOffice page
+  is edited; retrying a stopped command-line run makes no second copies.
 - F05 and F19 need installed programs on each system: real screen and
   microphone capture, and a real update.
 
@@ -82,9 +86,9 @@ developer tools and conversion", with new inputs.
 
 - H1 to H3: the browser flow `unfinished` saves, reads the files back with
   `pdftotext` and checks each case, on `main` and on the 0.4.0 base.
-- Fixes of F, N and Q findings on `main`: 1,216 Rust tests passed; one test that
-  cannot pass as the administrator user passed as an ordinary user. Page tests,
-  Clippy and all 50 browser flows passed on Linux.
+- On the commit named above: 1,241 Rust tests passed, and the one test that
+  cannot pass as the administrator user passed as an ordinary user. 449 page
+  tests, 51 browser flows and Clippy for Linux and Windows passed.
 - Separate check on Linux: results read with a second reader; page logic with a
   stood-in updater; capture with a drawn screen in Chromium.
 - Not verified on any finding: installed applications on Windows, macOS or Linux,
@@ -92,22 +96,21 @@ developer tools and conversion", with new inputs.
 
 ## Still open besides the findings
 
-- Data Studio decisions do not survive a crash.
-- Random edits on `crates/pdf/tests/made/arabic.pdf` report "bad" results, which
-  `AGENTS.md` does not allow.
-- Navigation and accessibility and performance have not been checked.
+- Random edits on `crates/pdf/tests/made/arabic.pdf`, the sample with Hebrew,
+  pass with seed 1 but now and then report "bad" with other seeds (seeds 2 and
+  13: 1 of 100 each).
+- An update package is held in memory while it downloads and installs.
+- On Linux AppImage, losing power during installation can leave the program
+  incomplete.
+- There is no browser flow for Data Studio, Developer Tools or the update
+  window.
 - Journeys J01 to J14 were walked only in part, on Linux, with the command line,
   made-up files and browser flows. Installed programs, scanners, printers,
   system capture and a published update were not tried. J05 is blocked: there is
   no scanner or printer here.
-- After a command-line batch is interrupted, its state file lists every item as
-  waiting, so `--retry-failed` does finished items again and leaves second
-  copies.
-- There is no browser flow for Data Studio, Developer Tools or the update
-  window.
-- `scripts/test.sh` fails when a named test is lost. The **ci** workflow runs the
-  tests without that script, so it does not make this check.
-- `quirehut-cli recognise` given a picture answers "ocr is not an image step".
+- Navigation, accessibility and performance had no separate check.
+- A command-line run that is killed can leave a hidden `.tmp` file among the
+  results.
 
 ## Commands
 

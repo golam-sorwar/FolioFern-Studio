@@ -67,6 +67,33 @@ a_repeated_key_comes_with_the_rows_that_belong_together
 every_saved_format_agrees_with_what_was_reviewed
 a_table_for_one_side_leaves_the_file_for_the_other
 a_document_that_cannot_be_converted_here_says_so_when_it_is_chosen
+an_interrupted_or_failed_update_leaves_the_program_as_it_was
+a_long_comparison_does_not_hold_up_other_clicks
+review_decisions_survive_a_crash
+review_decisions_are_not_written_down_when_they_may_not_be
+updates_are_not_looked_for_until_asked_and_the_choice_survives_a_restart
+rename_and_pack_can_choose_any_file
+a_saved_transfer_list_can_be_opened_later_and_used
+a_run_that_was_cut_off_does_not_make_the_finished_files_again
+a_folder_given_as_the_archive_name_is_answered_plainly
+a_run_stopped_while_saving_neither_repeats_a_result_nor_leaves_a_copy_behind
+marks_painted_apart_from_their_words_stay_among_them
+mixed_writing_made_from_markdown_reads_back_as_it_was_typed
+brackets_open_toward_what_they_enclose_in_either_direction
+text_of_any_writing_can_be_typed_onto_a_page_and_made_into_one
+a_small_drawn_signature_is_not_taken_for_decoration
+a_heading_in_two_tiers_on_painted_bands_stays_with_its_table
+copies_made_before_are_found_without_any_saved_progress
+files_of_one_size_and_date_get_their_own_names_back_wherever_the_rename_stops
+putting_names_back_can_itself_be_stopped_and_done_again
+brackets_in_right_to_left_text_stay_the_right_way_round
+lines_that_stay_keep_what_their_tags_say
+letters_painted_one_by_one_are_shaped_together_in_a_new_style
+a_part_that_is_gone_is_never_taken_over_by_another
+a_page_that_lost_a_font_is_counted_as_incomplete
+comments_without_a_drawing_reach_the_sheets_they_are_printed_on
+a_standard_font_with_its_own_list_of_signs_is_archived_as_it_reads
+a_picture_of_a_page_becomes_a_searchable_document
 "
 page_tests="
 capture.test.ts|keeps each control unavailable with a reason when its part is missing
@@ -169,6 +196,38 @@ updates.test.ts|keeps a cancelled download cancelled until the person retries or
 updates.test.ts|does not repeat a failed download when another preference is saved
 updates.test.ts|lets an update install over pages with nothing to lose, but not over ones that may hold work
 updates.test.ts|says so when there is no room for the update, and keeps the download
+backdrop.test.ts|never styles the page itself
+backdrop.test.ts|holds still unless more movement was asked for
+capture.test.ts|asks before Cancel throws away what was recorded
+closing.test.ts|lets go of its pictures
+closing.test.ts|leaves no cached picture tied to the page it was on
+data-review.test.ts|compares the rows that are shown, and offers to reload a file that has changed since
+data-review.test.ts|joins two files that were each read with their own delimiter
+files-view.test.ts|lists every deletion and conflict of a long sync plan before it can be applied
+files-view.test.ts|lets the whole of a long folder comparison be read
+files-view.test.ts|opens a saved transfer list and copies from it
+files-view.test.ts|tells the person about a rename that was put back at the start, until they dismiss it
+files-view.test.ts|lets rename and pack choose any kind of file
+files-view.test.ts|counts the deletions that still wait for a yes
+review-recovery.test.ts|are written down while they are unsaved, and taken away once saved
+review-recovery.test.ts|are taken away when the studio is closed
+review-recovery.test.ts|come back on the same comparison, and the old notes go after the new ones are written
+review-recovery.test.ts|are not applied to a comparison that comes out differently
+window.test.ts|leads with the tool an everyday phrase means
+window.test.ts|keeps a drawn signature apart from signing with a certificate
+window.test.ts|finds the places that are not tools
+window.test.ts|shows the same answers on All tools and in the search box
+window.test.ts|opens the row that was chosen, not the one the words name
+window.test.ts|gives a typed request the document that is offered by name
+window.test.ts|reads a file once when it is asked for twice
+window.test.ts|is asked for once however often the button is pressed
+window.test.ts|asks before a tab or the window with running work is closed
+window.test.ts|asks before fields laid out on a form are dropped
+window.test.ts|is said, not left out of a saved copy
+window.test.ts|lets the copy be saved once the box is cleared
+window.test.ts|are not dropped with the tab without asking
+window.test.ts|says which files to look at and stays on screen
+window.test.ts|says when an earlier one was undone
 "
 found=$(find crates apps/desktop/src-tauri/src -name '*.rs' -exec awk '
   /^[ \t]*#\[/ { if ($0 ~ /#\[(tokio::)?test/) test = 1; if ($0 ~ /#\[ignore/) off = 1; next }

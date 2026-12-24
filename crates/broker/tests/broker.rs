@@ -2179,7 +2179,9 @@ fn review_decisions_survive_a_crash() {
     std::fs::write(a.path("left.csv"), b"id,amount\nA1,12\n").unwrap();
     assert_eq!(
         a.call(json!({"do":"recover","id":l[0]["id"]})),
-        Err(FfError::InputChanged)
+        Err(FfError::invalid(
+            "a compared file has changed since these decisions were made"
+        ))
     );
     a.call(json!({"do":"forgetUnsaved","id":l[0]["id"]})).unwrap();
     assert!(!kept.exists(), "{:?}", parts(&a));

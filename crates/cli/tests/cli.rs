@@ -994,7 +994,15 @@ fn a_run_that_was_cut_off_does_not_make_the_finished_files_again() {
         "{}",
         String::from_utf8_lossy(&again.stderr)
     );
-    assert_eq!(made(), names.len(), "one result for each file, and no second copies");
+    let left: Vec<_> = std::fs::read_dir(d.join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        left.len(),
+        names.len(),
+        "one result for each file, and nothing else: {left:?}"
+    );
     assert!(!d.join("state.json.done").exists());
     let state = json(&Output {
         stdout: std::fs::read(d.join("state.json")).unwrap(),
@@ -1019,4 +1027,60 @@ fn a_folder_given_as_the_archive_name_is_answered_plainly() {
     // A folder to pack is taken with everything in it.
     let done = run(d, &["archive", "create", "photos", "-o", "packed/photos.zip", "--json"]);
     assert_eq!(json(&done)["files"], 1);
+}
+
+#[test]
+fn a_run_stopped_while_saving_neither_repeats_a_result_nor_leaves_a_copy_behind() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    let img = image::RgbImage::from_pixel(20, 20, image::Rgb([90, 30, 10]));
+    for name in ["a.jpg", "b.jpg"] {
+        img.save(d.join(name)).unwrap();
+    }
+    std::fs::create_dir(d.join("out")).unwrap();
+    let input = |name: &str| std::fs::canonicalize(d.join(name)).unwrap();
+    // The first result reached its place, and the run stopped before noting it as finished.
+    let noted = std::cell::RefCell::new(serde_json::Value::Null);
+    std::fs::write(d.join("result"), b"made by the stopped run").unwrap();
+    ff_export::publish_noted(
+        &d.join("result"),
+        &d.join("out"),
+        "a.png",
+        ff_core::recipe::Conflict::Number,
+        &[],
+        Some(&|staged, sha| {
+            *noted.borrow_mut() =
+                serde_json::json!({"placing": input("a.jpg"), "staged": staged, "name": "a.png", "sha": sha});
+        }),
+    )
+    .unwrap();
+    // The second was still being written.
+    let half = d.join("out").join(".0123.tmp");
+    std::fs::write(&half, b"half").unwrap();
+    let second = serde_json::json!({"placing": input("b.jpg"), "staged": half, "name": "b.png", "sha": "0"});
+    std::fs::write(d.join("state.json.done"), format!("{}\n{second}\n", noted.borrow())).unwrap();
+    std::fs::write(d.join("state.json"), r#"{"version":1,"state":"running","items":[]}"#).unwrap();
+
+    let o = run(
+        d,
+        &[
+            "convert",
+            "--to",
+            "png",
+            "-o",
+            "out",
+            "--retry-failed",
+            "state.json",
+            "a.jpg",
+            "b.jpg",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let mut left: Vec<_> = std::fs::read_dir(d.join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["a.png", "b.png"]);
+    assert_eq!(std::fs::read(d.join("out/a.png")).unwrap(), b"made by the stopped run");
 }

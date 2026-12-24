@@ -509,6 +509,26 @@ fn words_written_from_the_right_are_read_from_the_right() {
 }
 
 #[test]
+fn marks_painted_apart_from_their_words_stay_among_them() {
+    let hebrew = [('a', '\u{5D0}'), ('b', '\u{5D1}'), ('c', '\u{5D2}'), ('d', '\u{5D3}')];
+    // Seen from the left: the question mark, a word, a space, the comma, the other word. Each letter is 7.2 wide.
+    let words = "BT /F 12 Tf 67.2 700 Td [(dc) -1200 (ba)] TJ ET";
+    let marks = "BT /F 12 Tf 60 700 Td [(?) -1200 ( ,)] TJ ET";
+    let apart = "BT /F 12 Tf 81.6 700 Td ( ,) Tj ET BT /F 12 Tf 60 700 Td (?) Tj ET";
+    for content in [format!("{marks} {words}"), format!("{words} {apart}")] {
+        let page = drawn_with(&content, Some(&hebrew));
+        let want = "\u{5D0}\u{5D1}, \u{5D2}\u{5D3}?";
+        let found = text::plain(&layout::pages(&page).unwrap());
+        assert_eq!(found.trim(), want, "{content}");
+        // The editor shows one paragraph, not the marks as paragraphs of their own.
+        let doc = ff_pdf::Doc::open(&page, None).unwrap();
+        let blocks = ff_pdf::inspect::page_content(&doc, 0).unwrap().blocks;
+        let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, [want], "{content}");
+    }
+}
+
+#[test]
 fn what_a_page_says_its_letters_stand_for_is_what_is_read() {
     // The Bengali vowel is drawn before the consonant it is spoken after.
     let bengali = [('a', '\u{9BF}'), ('b', '\u{995}')];
@@ -535,6 +555,40 @@ fn mixed_writing_made_from_markdown_reads_back_as_it_was_typed() {
     let found = text::plain(&layout::pages(&pdf).unwrap());
     let found: Vec<&str> = found.lines().filter(|l| !l.is_empty()).collect();
     assert_eq!(found, lines);
+}
+
+#[test]
+fn brackets_open_toward_what_they_enclose_in_either_direction() {
+    let lines = [
+        ("Hello (مرحبا) there, [مرحبا] and {مرحبا}.", "()[]{}"),
+        ("A (مرحبا بكم) and (שלום עולם) end.", "()()"),
+        ("Hello (مرحبا world) and (world مرحبا) end.", "()()"),
+        ("قال (مرحبا world) ثم [ذهب] و ({عاد}).", "({})[]()"),
+    ];
+    let src = lines.map(|l| l.0).join("\n\n");
+    let mut beside = markup::Beside::default();
+    let page = [595.0, 842.0, 56.0];
+    let (pdf, _) = markup::markdown_to_pdf(src.as_bytes(), page, &MarkdownOptions::default(), &mut beside).unwrap();
+    let doc = ff_pdf::Doc::open(&pdf, None).unwrap();
+    let c = ff_pdf::walk::walk(&doc, doc.page_ids()[0]).unwrap();
+    // The marks of each line as they stand on the page, from the left.
+    let mut marks: Vec<(i64, f64, char)> = c
+        .shows
+        .iter()
+        .flat_map(|s| {
+            let m = s.matrix.0;
+            s.glyphs.iter().filter_map(move |g| {
+                let mark = g.text.chars().find(|c| "()[]{}".contains(*c))?;
+                Some((-(m[5].round() as i64), m[4] + g.x * m[0], mark))
+            })
+        })
+        .collect();
+    marks.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let seen: Vec<String> = marks
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(|l| l.iter().map(|m| m.2).collect())
+        .collect();
+    assert_eq!(seen, lines.map(|l| l.1));
 }
 
 #[test]

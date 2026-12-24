@@ -1236,14 +1236,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     }
     if let Some(state_path) = &c.retry_failed {
         // What finished in a run that was cut off before it could write its state.
-        for line in std::fs::read_to_string(done_list(state_path))
-            .unwrap_or_default()
-            .lines()
-        {
-            if let Ok(path) = serde_json::from_str::<String>(line) {
-                previous_completed.insert(PathBuf::from(path));
-            }
-        }
+        previous_completed.extend(finished_in(&done_list(state_path)));
     }
     let beside = beside.iter().map(identify).collect::<Result<Vec<_>>>()?;
     if !c.dry_run {
@@ -1367,10 +1360,19 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         }),
     );
     q.set_limit(speed);
+    if let Some(list) = done.clone() {
+        let paths = item_paths.clone();
+        q.on_placing(move |i, staged, name, sha| {
+            let line = json!({"placing": paths.get(i), "staged": staged, "name": name, "sha": sha});
+            if let Err(x) = note_line(&list, &line) {
+                eprintln!("note: progress could not be saved: {x}");
+            }
+        });
+    }
     let job = q.submit(items)?;
     for e in rx {
         if let (Some(list), Some(path), JobState::Completed) = (&done, item_paths.get(e.index), e.item.state) {
-            if let Err(x) = note_done(list, path) {
+            if let Err(x) = note_line(list, &serde_json::Value::from(path.as_str())) {
                 eprintln!("note: progress could not be saved: {x}");
             }
         }
@@ -1505,10 +1507,47 @@ fn done_list(state: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn note_done(list: &Path, input: &str) -> std::io::Result<()> {
-    let line = format!("{}\n", serde_json::Value::from(input));
+fn note_line(list: &Path, value: &serde_json::Value) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new().append(true).create(true).open(list)?;
-    file.write_all(line.as_bytes())
+    // One write, so that lines from two threads do not run into each other.
+    file.write_all(format!("{value}\n").as_bytes())
+}
+
+/// The inputs a stopped run had finished. A result it was still putting in place counts only when
+/// it is there, and the temporary copy it may have left behind is removed.
+fn finished_in(list: &Path) -> std::collections::HashSet<PathBuf> {
+    let text = std::fs::read_to_string(list).unwrap_or_default();
+    let (mut done, mut begun) = (std::collections::HashSet::new(), vec![]);
+    for line in text.lines() {
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(serde_json::Value::String(path)) => {
+                done.insert(PathBuf::from(path));
+            }
+            Ok(v) => begun.push(v),
+            Err(_) => {}
+        }
+    }
+    for v in begun {
+        let text = |key: &str| v.get(key).and_then(|x| x.as_str());
+        let (Some(input), Some(staged), Some(name), Some(sha)) =
+            (text("placing"), text("staged"), text("name"), text("sha"))
+        else {
+            continue;
+        };
+        let (input, staged) = (PathBuf::from(input), Path::new(staged));
+        if done.contains(&input) {
+            continue;
+        }
+        if staged.is_file() {
+            let _ = std::fs::remove_file(staged);
+        } else if staged
+            .parent()
+            .is_some_and(|dir| ff_export::find_saved(dir, name, sha).is_some())
+        {
+            done.insert(input);
+        }
+    }
+    done
 }
 
 fn finished_before(input: &Path) -> serde_json::Value {

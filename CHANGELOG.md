@@ -79,6 +79,8 @@
 - Small drawn signatures are kept in Word and HTML, and printed sheets show notes and marks that carry no drawing
 - Two-tier table headings stay with their table in Excel
 - `quirehut-cli recognise` makes a searchable PDF from a picture
+- Arabic taken from a PDF made by LibreOffice keeps its commas and question marks in place, and the editor no longer shows them as separate paragraphs
+- Markdown made into PDF draws brackets around Arabic the right way round
 
 ## 0.4.0 · Markdown Studio
 

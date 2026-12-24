@@ -1280,9 +1280,16 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.getByRole('combobox', { name: 'What to do' }).selectOption({ label: 'Markdown to PDF' });
     await answer(join(notes, 'one.md'), join(notes, 'two.md'));
     await page.getByRole('button', { name: 'Choose files', exact: true }).click();
+    // The documents must be in before the next dialog is answered, or the two can change places.
+    await page.getByRole('button', { name: 'Run on 2 files' }).waitFor();
     await answer('hills.jpg', join(notes, 'sums.csv'));
     await side.getByRole('button', { name: 'Choose files…' }).click();
-    await side.getByText('sums.csv').waitFor();
+    const listed = (when) =>
+      side
+        .getByText('sums.csv')
+        .waitFor()
+        .catch(async () => assert.fail(`${when}, the side shows: ${await side.innerText()}`));
+    await listed('after choosing them');
     await answer(made);
     await side.getByRole('button', { name: out.split('/').at(-1), exact: true }).click();
     await shot('batch-beside');
@@ -1301,7 +1308,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.getByRole('dialog').getByRole('textbox').fill('Notes');
     await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
     await until(async () => /Recipe: Notes/.test(await side.getByRole('combobox', { name: 'What to do' }).innerText()), 'saved');
-    await side.getByText('sums.csv').waitFor();
+    await listed('after saving the recipe');
     await page.getByRole('button', { name: 'New batch' }).click();
     await good(4);
     await tool('Compare documents');

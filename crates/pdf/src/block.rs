@@ -443,6 +443,7 @@ fn rows(c: &Contents) -> Vec<Open> {
             }),
         }
     }
+    gather(c, &mut out);
     for o in &mut out {
         let r = &mut o.row;
         while r.items.last().is_some_and(Item::space) {
@@ -521,6 +522,92 @@ fn decorate(c: &Contents, out: &mut [Open]) {
 }
 
 /// Whether two rows could follow each other in one paragraph, by place, size and look.
+/// Joins what stands on one baseline of writing that runs from the right. Some programs paint the spaces and marks
+/// of a whole line apart from its words, so a part can stand in the gaps of another, or reach it only once the
+/// parts between have been painted. Writing from the left is left alone: a later addition may sit in a gap there
+/// on purpose.
+fn gather(c: &Contents, out: &mut Vec<Open>) {
+    const MOST: usize = 4096;
+    let right = |r: &Row| r.items.iter().any(|i| i.text.chars().any(crate::bidi::is_rtl));
+    if !out.iter().any(|o| right(&o.row)) {
+        return;
+    }
+    let mut at: Vec<usize> = (0..out.len()).collect();
+    at.sort_by(|a, b| {
+        let (a, b) = (&out[*a], &out[*b]);
+        a.home
+            .cmp(&b.home)
+            .then(a.angle.total_cmp(&b.angle))
+            .then(a.row.y.total_cmp(&b.row.y))
+    });
+    let mut gone = vec![false; out.len()];
+    let mut from = 0;
+    while from < at.len() {
+        let first = &out[at[from]];
+        let mut to = from + 1;
+        while to < at.len() {
+            let o = &out[at[to]];
+            if o.home != first.home
+                || !same_angle(o.angle, first.angle)
+                || o.row.y - first.row.y > 0.04 * first.row.size
+            {
+                break;
+            }
+            to += 1;
+        }
+        let line = &mut at[from..to];
+        from = to;
+        if line.len() < 2 || !line.iter().any(|i| right(&out[*i].row)) {
+            continue;
+        }
+        line.sort_by(|a, b| out[*a].row.left().total_cmp(&out[*b].row.left()));
+        let mut into = line[0];
+        for &next in line.iter().skip(1) {
+            let (a, b) = (&out[into].row, &out[next].row);
+            let (big, small) = (a.size.max(b.size), a.size.min(b.size));
+            let gap = b.left() - a.right();
+            let inked = |r: &Row| {
+                let v = r.items.iter().filter(|i| !i.space());
+                v.map(|i| (i.x, i.x + i.advance)).collect()
+            };
+            let joins = !a.twin
+                && !b.twin
+                && a.items.len() + b.items.len() <= MOST
+                && small > 0.45 * big
+                && gap < 0.9 * big
+                && (gap > -0.35 * small || crate::walk::fit_between(inked(a), inked(b)))
+                && !walled(
+                    c,
+                    [a.right().min(b.right()), a.y, b.left(), a.y + 0.5 * big],
+                    out[into].angle,
+                    true,
+                );
+            if !joins {
+                into = next;
+                continue;
+            }
+            // The row keeps the place of whichever part was painted first.
+            let (keep, take) = (into.min(next), into.max(next));
+            let mut all = std::mem::take(&mut out[keep].row.items);
+            all.append(&mut out[take].row.items);
+            all.retain(|i| i.code.is_some());
+            all.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let size = out[keep].row.size.max(out[take].row.size);
+            for i in all {
+                fill_gap(&mut out[keep].row.items, &i, size);
+                out[keep].row.items.push(i);
+            }
+            let shows = std::mem::take(&mut out[take].row.shows);
+            out[keep].row.shows.extend(shows);
+            out[keep].row.size = size;
+            gone[take] = true;
+            into = keep;
+        }
+    }
+    let mut gone = gone.into_iter();
+    out.retain(|_| !gone.next().unwrap_or(false));
+}
+
 fn follows(c: &Contents, chain: &[Row], r: &Row, angle: f64) -> bool {
     let Some(l) = chain.last() else { return false };
     let (big, lead) = (l.size.max(r.size), l.y - r.y);

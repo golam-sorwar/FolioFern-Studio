@@ -168,6 +168,8 @@ export function explain(e: FfError): { title: string; next: string; stays?: bool
     case 'signedDocument':
       return { title: 'This document is signed', next: 'Save your changes as a new copy. The signed original stays as it is.' };
     case 'invalidRequest':
+      if (e.detail.startsWith('a compared file has changed'))
+        return { title: capital(e.detail), next: 'Compare the two files again, or remove this entry on Home.' };
       return renaming(e.detail) ?? { title: capital(e.detail), next: 'Check what you chose and try again.' };
     case 'workerCrashed':
       return { title: 'Processing stopped unexpectedly', next: 'Your original is unchanged. Try again.' };

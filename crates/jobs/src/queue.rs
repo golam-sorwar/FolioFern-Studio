@@ -10,7 +10,7 @@ use ff_core::{
     recipe::Conflict,
     *,
 };
-use ff_export::{disk, expand, is_one_of, names, publish, Identity, Outcome, Tokens};
+use ff_export::{disk, expand, is_one_of, names, publish, publish_noted, Identity, Outcome, Tokens};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -241,6 +241,7 @@ impl State {
 }
 type Listener = Box<dyn Fn(JobEvent) + Send + Sync>;
 type Saved = Box<dyn Fn(&[PathBuf]) + Send + Sync>;
+type Placing = Box<dyn Fn(usize, &Path, &str, &str) + Send + Sync>;
 struct Inner {
     state: Mutex<State>,
     wake: Condvar,
@@ -249,6 +250,7 @@ struct Inner {
     scratch: Mutex<PathBuf>,
     listen: Listener,
     saved: std::sync::OnceLock<Saved>,
+    placing: std::sync::OnceLock<Placing>,
 }
 #[derive(Clone)]
 pub struct Queue(Arc<Inner>);
@@ -271,6 +273,7 @@ impl Queue {
             scratch: Mutex::new(scratch),
             listen,
             saved: Default::default(),
+            placing: Default::default(),
         }));
         let i = q.0.clone();
         std::thread::spawn(move || i.dispatch());
@@ -279,6 +282,11 @@ impl Queue {
     /// Called once with the places of files that have just been saved.
     pub fn on_saved(&self, f: impl Fn(&[PathBuf]) + Send + Sync + 'static) {
         let _ = self.0.saved.set(Box::new(f));
+    }
+    /// Called before a file's only result is written into a folder, with the number of the file, the
+    /// temporary copy, the name asked for and the checksum of the result.
+    pub fn on_placing(&self, f: impl Fn(usize, &Path, &str, &str) + Send + Sync + 'static) {
+        let _ = self.0.placing.set(Box::new(f));
     }
     pub fn set_limit(&self, r: Resource) {
         self.0.lock().resource = r;
@@ -895,7 +903,7 @@ impl Inner {
                     std::fs::rename(&p.file, &to)?;
                     (to, false)
                 }
-                Target::Folder(d, c) => match publish(
+                Target::Folder(d, c) => match publish_noted(
                     &p.file,
                     d,
                     &name,
@@ -907,6 +915,15 @@ impl Inner {
                         *c
                     },
                     &item.guards,
+                    self.placing
+                        .get()
+                        .filter(|_| !many)
+                        .map(|f| {
+                            let name = name.clone();
+                            Box::new(move |staged: &Path, sha: &str| f(i, staged, &name, sha))
+                                as Box<dyn Fn(&Path, &str)>
+                        })
+                        .as_deref(),
                 ) {
                     Ok(Outcome::Saved(f)) => (f, true),
                     Ok(Outcome::Skipped) => {
@@ -988,6 +1005,7 @@ mod tests {
             scratch: Mutex::default(),
             listen: Box::new(|_| {}),
             saved: Default::default(),
+            placing: Default::default(),
         }))
     }
     fn input() -> Item {

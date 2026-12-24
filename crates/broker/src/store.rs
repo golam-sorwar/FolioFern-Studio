@@ -962,7 +962,10 @@ impl Broker {
                 return Err(e);
             }
             if file.revision != seen {
-                return Err(FfError::InputChanged);
+                // The wording for documents would speak of a working copy, which a comparison has none of.
+                return Err(FfError::invalid(
+                    "a compared file has changed since these decisions were made",
+                ));
             }
             let mut st = self.lock();
             let f = st.files.get_mut(&file.handle).ok_or_else(|| missing("file"))?;

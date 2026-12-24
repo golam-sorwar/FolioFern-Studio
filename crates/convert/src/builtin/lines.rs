@@ -308,21 +308,30 @@ fn chunks(t: &str) -> Vec<(String, bool, bool)> {
 }
 
 /// Cuts a word where its direction may change, so that punctuation next to letters or numbers of the other
-/// direction takes its own place on the line. Brackets stay with what they enclose, and the signs of a figure,
-/// such as a percentage, stay with its digits.
-fn sides(t: String, rtl: bool) -> Vec<String> {
-    if !rtl && !t.chars().any(bidi::is_rtl) {
+/// direction takes its own place on the line. A bracket stands alone where it encloses such letters or its partner
+/// is in another word, since which way it opens then depends on the whole line; otherwise it stays with what it
+/// encloses. The signs of a figure, such as a percentage, stay with its digits.
+fn sides(t: String, mixed: bool) -> Vec<String> {
+    if !mixed {
         return vec![t];
     }
+    let mut open = vec![];
+    for (c, m) in t.chars().filter_map(|c| Some((c, bidi::mirrored(c)?))) {
+        if open.last() == Some(&m) {
+            open.pop();
+        } else {
+            open.push(c);
+        }
+    }
+    let whole = open.is_empty() && !t.chars().any(bidi::is_rtl);
     let kind = |c: char| {
-        if bidi::is_rtl(c) {
+        if bidi::mirrored(c).is_some() {
+            (!whole).then_some(3)
+        } else if bidi::is_rtl(c) {
             Some(0)
         } else if c.is_alphanumeric() {
             Some(1)
-        } else if (c.is_ascii_punctuation() || matches!(c, '\u{2010}'..='\u{2027}'))
-            && bidi::mirrored(c).is_none()
-            && !matches!(c, '%' | '$' | '#')
-        {
+        } else if (c.is_ascii_punctuation() || matches!(c, '\u{2010}'..='\u{2027}')) && !matches!(c, '%' | '$' | '#') {
             Some(2)
         } else {
             None
@@ -332,7 +341,7 @@ fn sides(t: String, rtl: bool) -> Vec<String> {
     let mut now = None;
     for c in t.chars() {
         let k = kind(c);
-        if k.is_some() && now.is_some() && k != now {
+        if k.is_some() && now.is_some() && (k != now || k == Some(3)) {
             out.push(String::new());
         }
         now = k.or(now);
@@ -349,7 +358,15 @@ impl Ink {
         let [a, d, g] = p.measures;
         (((a + g) * l.size + l.rise).max(0.0), (d * l.size - l.rise).max(0.0))
     }
-    fn words(&mut self, text: &str, look: &Rc<Look>, note: Option<usize>, out: &mut Vec<Atom>) -> Result<()> {
+    /// `mixed` says that the paragraph holds writing that runs from the right.
+    fn words(
+        &mut self,
+        text: &str,
+        look: &Rc<Look>,
+        note: Option<usize>,
+        mixed: bool,
+        out: &mut Vec<Atom>,
+    ) -> Result<()> {
         let size = look.size;
         let (up, down) = self.heights(look);
         if note.is_some() && matches!(text, "" | "\u{200D}") {
@@ -391,7 +408,7 @@ impl Ink {
                 }
             }
             let parts = chunks(&text).into_iter().flat_map(|(t, space, brk)| {
-                let mut v = if space { vec![t] } else { sides(t, look.rtl) };
+                let mut v = if space { vec![t] } else { sides(t, mixed || look.rtl) };
                 let last = v.pop().map(|t| (t, space, brk));
                 v.into_iter().map(move |t| (t, space, false)).chain(last)
             });
@@ -418,12 +435,8 @@ impl Ink {
                 let rtl = t.chars().any(bidi::is_rtl);
                 let from = out.len();
                 for (p, t) in self.faces(&t, look) {
-                    let shaped = self.shape(
-                        &t,
-                        p.face,
-                        look.kern,
-                        rtl || look.rtl && !space && !t.chars().any(char::is_alphanumeric),
-                    )?;
+                    // Which way a mark without a direction of its own faces is settled with the whole line.
+                    let shaped = self.shape(&t, p.face, look.kern, t.chars().any(bidi::is_rtl))?;
                     let size = size * p.scale;
                     // Very long words come in pieces, so that dividing them does not touch all the rest each time.
                     for shaped in pieces(shaped) {
@@ -453,6 +466,10 @@ impl Ink {
     pub fn atoms(&mut self, p: &Para, env: &Env) -> Result<Vec<Atom>> {
         let mut out = vec![];
         let (mut up, mut down) = self.heights(&p.end);
+        let mixed = p.rtl
+            || p.pieces
+                .iter()
+                .any(|x| matches!(x, Piece::Text(t, _) | Piece::Note(_, t, _) if t.chars().any(bidi::is_rtl)));
         for x in &p.pieces {
             let plain = |kind, look: &Rc<Look>, up, down, w, brk| Atom {
                 kind,
@@ -469,8 +486,8 @@ impl Ink {
                 (up, down) = self.heights(l);
             }
             match x {
-                Piece::Text(t, l) => self.words(t, l, None, &mut out)?,
-                Piece::Note(i, t, l) => self.words(t, l, Some(*i), &mut out)?,
+                Piece::Text(t, l) => self.words(t, l, None, mixed, &mut out)?,
+                Piece::Note(i, t, l) => self.words(t, l, Some(*i), mixed, &mut out)?,
                 Piece::Number(n, l) => {
                     let t = match n {
                         Number::Page => env.page.clone(),
@@ -478,7 +495,7 @@ impl Ink {
                         Number::Section => env.section.clone(),
                         Number::PageOf(n, cached) => env.places.get(n).unwrap_or(cached).clone(),
                     };
-                    self.words(&t, l, None, &mut out)?;
+                    self.words(&t, l, None, mixed, &mut out)?;
                 }
                 Piece::Tab(l) => out.push(plain(Kind::Tab, l, up, down, 0.0, true)),
                 Piece::Break(l) => out.push(plain(Kind::Break, l, up, down, 0.0, true)),
@@ -752,6 +769,8 @@ impl Ink {
         // From left to right as seen.
         let dash = matches!(line[..last].last(), Some(a) if matches!(a.kind, Kind::Soft));
         let mut order: Vec<usize> = (0..line.len()).collect();
+        // Which atoms read from the right.
+        let mut leftward = vec![p.rtl; line.len()];
         if p.rtl || line.iter().any(|a| a.rtl) {
             let texts: Vec<String> = line
                 .iter()
@@ -762,6 +781,7 @@ impl Ink {
                 .collect();
             let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
             let against = bidi::against(&texts, p.rtl);
+            leftward = against.iter().map(|a| *a != p.rtl).collect();
             if p.rtl {
                 order.reverse();
             }
@@ -803,16 +823,28 @@ impl Ink {
             }
             match (&a.kind, &a.text) {
                 (Kind::Word | Kind::Space, Some(g)) if k < last || read && k == last => {
-                    let mut marks = g.shaped.marks.clone();
+                    let has = |f: fn(char) -> bool| g.shaped.texts.iter().any(|t| t.contains(f));
+                    let mut shaped = g.shaped.clone();
+                    let mut back = a.rtl;
+                    if !has(bidi::is_rtl) && !has(char::is_alphanumeric) {
+                        // A run said to read from the right does so in a paragraph from the left too.
+                        back = l.rtl && !p.rtl || leftward[k];
+                        let text = g.shaped.texts.concat();
+                        // Brackets among letters from the right open the other way.
+                        if back && text.chars().any(|c| bidi::mirrored(c).is_some()) {
+                            shaped = self.shape(&text, g.face, l.kern, true)?;
+                        }
+                    }
+                    let mut marks = shaped.marks.clone();
                     let unit = 1000.0 / (g.size * l.stretch).max(0.01);
                     if l.spacing != 0.0 {
-                        for (m, t) in marks.iter_mut().zip(&g.shaped.texts) {
+                        for (m, t) in marks.iter_mut().zip(&shaped.texts) {
                             if !t.is_empty() {
                                 m.step += (l.spacing * unit) as f32;
                             }
                         }
                     }
-                    if a.rtl || l.rtl && !g.shaped.texts.iter().any(|t| t.contains(char::is_alphanumeric)) {
+                    if back {
                         marks.reverse();
                     }
                     if let Some(m) = marks.last_mut() {

@@ -12,4 +12,4 @@ pub mod report;
 pub mod sync;
 pub mod transfer;
 pub use names::{expand, sanitise, Tokens};
-pub use publish::{is_one_of, publish, Identity, Outcome};
+pub use publish::{find_saved, is_one_of, publish, publish_noted, Identity, Outcome};
