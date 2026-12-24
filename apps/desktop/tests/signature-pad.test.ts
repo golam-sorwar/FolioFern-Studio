@@ -246,3 +246,40 @@ describe('SignaturePad', () => {
     picture.mockRestore();
   });
 });
+
+describe('SignaturePad strokes', () => {
+  it('keeps each lifted pen stroke separate in the preview and the mark', async () => {
+    clearSessionMarks();
+    const w = mount(SignaturePad, { attachTo: document.body }),
+      svg = w.get('svg.sheet'),
+      el = svg.element as SVGElement;
+    el.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 560, height: 200, right: 560, bottom: 200, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const fire = (type: string, x: number, y: number) => {
+      const E = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+      el.dispatchEvent(new E(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+    };
+    const stroke = async (x1: number, y1: number, x2: number, y2: number) => {
+      fire('pointerdown', x1, y1);
+      fire('pointermove', x2, y2);
+      fire('pointerup', x2, y2);
+      await nextTick();
+    };
+    await stroke(40, 40, 160, 40);
+    await stroke(40, 100, 160, 100);
+    expect(el.querySelector('path')?.getAttribute('d')).toBe('M40.0 40.0L160.0 40.0M40.0 100.0L160.0 100.0');
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Use signature')!
+      .trigger('click');
+    const done = w.emitted('done')?.[0]?.[0] as { points: { x: number; y: number }[]; breaks: number[] };
+    expect(done.breaks).toEqual([2]);
+    expect(done.points).toEqual([
+      { x: 40, y: 40 },
+      { x: 160, y: 40 },
+      { x: 40, y: 100 },
+      { x: 160, y: 100 },
+    ]);
+    w.unmount();
+  });
+});

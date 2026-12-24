@@ -247,20 +247,22 @@ fn register(doc: &mut Doc, id: ObjectId, sign: bool) -> Result<()> {
         ("BaseFont", name("Helvetica")),
         ("Encoding", name("WinAnsiEncoding")),
     ]);
-    let has_dr = forms::form(doc).is_some_and(|f| f.has(b"DR"));
+    let form = forms::form(doc).cloned().unwrap_or_default();
+    let mut dr = doc.sub(&form, "DR").cloned().unwrap_or_default();
+    let mut fonts = doc.sub(&dr, "Font").cloned().unwrap_or_default();
+    let add_font = !fonts.has(b"Helv");
+    if add_font {
+        fonts.set("Helv", Object::Dictionary(helv));
+    }
     set_form(doc, |f| {
         f.set("Fields", Object::Array(fs));
         if sign {
             f.set("SigFlags", 1);
         }
-        if !has_dr {
-            f.set(
-                "DR",
-                Dictionary::from_iter([(
-                    "Font",
-                    Object::Dictionary(Dictionary::from_iter([("Helv", Object::Dictionary(helv))])),
-                )]),
-            );
+        // The default appearance names Helvetica, so it must exist among the form's fonts.
+        if add_font {
+            dr.set("Font", Object::Dictionary(fonts));
+            f.set("DR", Object::Dictionary(dr));
         }
     })
 }

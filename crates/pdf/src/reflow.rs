@@ -127,6 +127,8 @@ struct Cell {
     unshaped: bool,
     /// Set for a bracket where text reads from the right: whether its mirror image stands in `text`.
     turned: Option<bool>,
+    /// The words come from a tag, so they must be written as the description again.
+    said: bool,
 }
 /// Where the glyphs of a cell come from.
 #[derive(Clone)]
@@ -157,6 +159,10 @@ struct Glyph {
     at: usize,
     /// Like [`Cell::turned`].
     turned: Option<bool>,
+    /// Glyphs that share a description form one group.
+    group: Option<usize>,
+    /// A hyphen taken out of sight, kept only to break at.
+    invisible: bool,
 }
 #[derive(Clone)]
 enum Ink {
@@ -176,6 +182,10 @@ enum Ink {
 impl Glyph {
     fn space(&self) -> bool {
         self.text.chars().all(char::is_whitespace) && self.text != "\n" && !self.text.is_empty()
+    }
+    /// A hyphen or break that was taken out of sight, not a glyph of a joined letter.
+    fn hidden(&self) -> bool {
+        self.invisible
     }
 }
 struct Line {
@@ -585,6 +595,7 @@ impl Editor<'_> {
     /// `even` gives spaces their plain width, for lines whose spaces are stretched to fit.
     fn glyphs(&mut self, cells: &[Cell], even: bool) -> Result<Vec<Glyph>> {
         let mut out: Vec<Glyph> = vec![];
+        let mut group_id = 0usize;
         let mut i = 0;
         while i < cells.len() {
             let c = &cells[i];
@@ -602,6 +613,8 @@ impl Editor<'_> {
                     advance,
                     at: 0,
                     turned: c.turned,
+                    group: None,
+                    invisible: false,
                 });
             };
             if c.text == "\n" {
@@ -637,7 +650,45 @@ impl Editor<'_> {
                 Source::Own => {
                     let kept = c.from.map(|(r, k)| &self.b.rows[r].items[k]);
                     match c.code.or(kept.and_then(|k| k.code)) {
-                        Some(code) => put(c.text.clone(), Ink::Code { font: None, code }, wide(s.font.width(code))),
+                        Some(code) => {
+                            put(c.text.clone(), Ink::Code { font: None, code }, wide(s.font.width(code)));
+                            let group = if c.said && !c.text.is_empty() {
+                                let id = group_id;
+                                group_id += 1;
+                                if let Some(g) = out.last_mut() {
+                                    g.group = Some(id);
+                                }
+                                Some(id)
+                            } else {
+                                None
+                            };
+                            // The other glyphs of a joined cluster stand at the same place in the text.
+                            if let (Some((r, k)), Some(item)) = (c.from, kept) {
+                                if item.text == c.text {
+                                    for (k, next) in self.b.rows[r].items.iter().enumerate().skip(k + 1) {
+                                        if next.text.is_empty() {
+                                            if next.show != item.show {
+                                                break;
+                                            }
+                                            let Some(code) = next.code else { break };
+                                            out.push(Glyph {
+                                                text: String::new(),
+                                                look: c.look,
+                                                from: Some((r, k)),
+                                                ink: Ink::Code { font: None, code },
+                                                advance: wide(s.font.width(code)),
+                                                at: 0,
+                                                turned: c.turned,
+                                                group,
+                                                invisible: false,
+                                            });
+                                            continue;
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         None => {
                             for ch in c.text.chars() {
                                 let code = s.font.encode(ch).ok_or_else(stale)?;
@@ -680,6 +731,8 @@ impl Editor<'_> {
                             from: None,
                             at: 0,
                             turned: c.turned,
+                            group: None,
+                            invisible: false,
                             advance: ((g.advance / 1000.0 * size + tc) * th * ux).max(0.0),
                             ink: Ink::Shaped {
                                 face,
@@ -810,7 +863,7 @@ impl Editor<'_> {
     fn split(&mut self, doc: &Doc, g: &mut Vec<Glyph>, lines: &[Line], r: usize) -> bool {
         let (l, next) = (&lines[r], &lines[r + 1]);
         let from = next.glyphs.start;
-        let ended = |l: &Line| l.glyphs.end > 0 && g[l.glyphs.end - 1].text.is_empty();
+        let ended = |l: &Line| l.glyphs.end > 0 && g[l.glyphs.end - 1].hidden();
         // Never three split words in a row, and nothing where a break was typed.
         let ladder = r > 0 && ended(l) && ended(&lines[r - 1]);
         if l.kept.is_some() || ladder || from == 0 || !g[from - 1].space() {
@@ -848,6 +901,7 @@ impl Editor<'_> {
             code: None,
             unshaped: false,
             turned: None,
+            said: false,
         }];
         // Without a hyphen in the font the word stays whole.
         if self.choose(doc, &mut dash, false).is_err() {
@@ -868,6 +922,7 @@ impl Editor<'_> {
         }
         let Some(k) = best else { return false };
         (dash.text, dash.at) = (String::new(), g[k].at);
+        dash.invisible = true;
         g.insert(k, dash);
         true
     }
@@ -907,6 +962,7 @@ impl Editor<'_> {
                 continue;
             }
             c.from = None;
+            c.said = false;
             c.code = known.get(&(font(l.show), c.text.clone(), shape)).copied();
             c.unshaped = c.code.is_none() && (joins || self.b.rtl);
         }
@@ -950,13 +1006,18 @@ impl Editor<'_> {
                 continue;
             };
             let shown = if turned { mirror } else { typed };
+            let exact = c.said;
             c.turned = Some(turned);
-            c.text = shown.into();
+            // A description keeps the words as meant; only the shape drawn for them changes sides.
+            if !exact {
+                c.text = shown.into();
+            }
             let l = &self.looks[c.look];
             if !l.new_font() && c.from.is_some_and(|(r, k)| old[r][k] == turned) {
                 continue;
             }
             c.from = None;
+            c.said = exact;
             c.code = known.get(&(font(l.show), shown)).copied().filter(|_| !l.new_font());
             c.unshaped = c.code.is_none() && !l.new_font() && !self.own(doc, l, shown);
         }
@@ -1177,7 +1238,7 @@ fn lay_out(
                 if let (Some(c), Some((q, 0))) = (chance, g[i].from) {
                     let word = g[i..]
                         .iter()
-                        .take_while(|x| !x.space() && x.text != "\n" && !x.text.is_empty())
+                        .take_while(|x| !x.space() && x.text != "\n" && !x.hidden())
                         .map(|x| x.advance)
                         .sum::<f64>();
                     let had = b.right - left - if r == 0 { indent } else { 0.0 };
@@ -1199,7 +1260,7 @@ fn lay_out(
                     if align == TextAlign::Justify && squeezes {
                         give += w / 3.0;
                     }
-                } else if g[i].text.is_empty()
+                } else if g[i].hidden()
                     || (g[i].text == "-" && w > 0.0 || g[i].text == "\u{AD}" || ideograph(&g[i].text))
                         && i > start
                         && i + 1 < g.len()
@@ -1343,10 +1404,20 @@ impl Editor<'_> {
             .iter()
             .zip(mirrors)
             .map(|(g, mirrors)| {
-                let c = g.text.chars().next().filter(|_| g.turned == Some(true) && !mirrors);
+                let c = g
+                    .text
+                    .chars()
+                    .next()
+                    .filter(|_| g.group.is_none() && g.turned == Some(true) && !mirrors);
                 c.and_then(bidi::mirrored)
             })
             .collect();
+        let mut group_text: HashMap<usize, String> = HashMap::new();
+        for x in g {
+            if let (Some(id), false) = (x.group, x.text.is_empty()) {
+                group_text.entry(id).or_insert_with(|| x.text.clone());
+            }
+        }
         let mut i = 0;
         while i < g.len() {
             let l = self.looks[g[i].look].clone();
@@ -1398,6 +1469,7 @@ impl Editor<'_> {
             out.push(matrix_ops("Tm", tm));
             let per = |d: f64| Object::Real((-d * 1000.0 / (size * th) * 100.0).round() / 100.0);
             let (mut arr, mut pen, mut rise): (Vec<Object>, f64, f64) = (vec![], 0.0, 0.0);
+            let mut open_group: Option<usize> = None;
             for k in i..j {
                 let (dx, dy, natural, bytes) = match &g[k].ink {
                     Ink::None => continue,
@@ -1414,6 +1486,14 @@ impl Editor<'_> {
                         cid, dx, dy, natural, ..
                     } => (*dx, *dy, *natural, cid.to_be_bytes().to_vec()),
                 };
+                let gid = g[k]
+                    .group
+                    .filter(|id| group_text.contains_key(id) && meant[k].is_none());
+                if open_group.is_some() && open_group != gid {
+                    out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                    out.push(op("EMC", vec![]));
+                    open_group = None;
+                }
                 if (dy - rise).abs() > 0.5 {
                     if !arr.is_empty() {
                         out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
@@ -1425,22 +1505,44 @@ impl Editor<'_> {
                 if (tx - pen).abs() > 0.0005 * size.abs() {
                     arr.push(per(tx - pen));
                 }
-                if let Some(c) = meant[k] {
-                    if !arr.is_empty() {
-                        out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                if open_group.is_none() {
+                    if let Some(id) = gid {
+                        if !arr.is_empty() {
+                            out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                        }
+                        let tag = Dictionary::from_iter([(
+                            "ActualText",
+                            lopdf::text_string(group_text.get(&id).map_or("", String::as_str)),
+                        )]);
+                        out.push(op("BDC", vec!["Span".into(), Object::Dictionary(tag)]));
+                        open_group = Some(id);
+                    } else if let Some(c) = meant[k] {
+                        if !arr.is_empty() {
+                            out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                        }
+                        let tag = Dictionary::from_iter([("ActualText", lopdf::text_string(&c.to_string()))]);
+                        out.push(op("BDC", vec!["Span".into(), Object::Dictionary(tag)]));
                     }
-                    let said = Dictionary::from_iter([("ActualText", lopdf::text_string(&c.to_string()))]);
-                    out.push(op("BDC", vec!["Span".into(), Object::Dictionary(said)]));
                 }
                 match arr.last_mut() {
                     Some(Object::String(b, _)) => b.extend(bytes),
                     _ => arr.push(Object::String(bytes, lopdf::StringFormat::Hexadecimal)),
                 }
-                if meant[k].is_some() {
+                if open_group.is_some() {
+                    if k + 1 >= j || g[k + 1].group != open_group || meant[k + 1].is_some() {
+                        out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                        out.push(op("EMC", vec![]));
+                        open_group = None;
+                    }
+                } else if meant[k].is_some() {
                     out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
                     out.push(op("EMC", vec![]));
                 }
                 pen = tx + natural / 1000.0 * size * th;
+            }
+            if open_group.is_some() {
+                out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                out.push(op("EMC", vec![]));
             }
             if !arr.is_empty() {
                 out.push(op("TJ", vec![Object::Array(arr)]));
@@ -1798,6 +1900,7 @@ fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
                     code: None,
                     unshaped: false,
                     turned: None,
+                    said: b.rows[at.0].items[at.1].said,
                 });
                 k += m.max(1);
             }
@@ -1813,6 +1916,7 @@ fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
                     code: None,
                     unshaped: false,
                     turned: None,
+                    said: false,
                 });
                 k += m;
             }
