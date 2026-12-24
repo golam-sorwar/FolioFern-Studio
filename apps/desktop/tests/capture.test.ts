@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   colourAt,
   createRecorder,
+  PATIENCE,
   distance,
   duration,
   recordingFormat,
@@ -208,6 +209,67 @@ describe('recording', () => {
     return { ...w, r, sink, made: () => Recorder.made[0]!, pass: (ms: number) => ((now += ms), r.tick()) };
   }
 
+  it('starts at zero while a cancelled write is still pending', async () => {
+    const t = await running();
+    let release!: () => void;
+    t.sink.piece.mockImplementationOnce(() => new Promise<void>((ok) => (release = ok)));
+    t.made().give(1, 2, 3);
+    await settle();
+    const cancelled = t.r.cancel();
+    const fresh = world();
+    t.host.devices = fresh.devices;
+    await t.r.start({ microphone: false });
+    Recorder.made[1]!.give(4, 5);
+    await settle();
+    const before = t.r.state.bytes;
+    release();
+    await cancelled;
+    await t.r.stop();
+    expect(before).toBe(2);
+    expect(t.r.state.bytes).toBe(2);
+    expect(t.sink.held.get('take2')).toEqual([4, 5]);
+    expect(t.sink.held.has('take1')).toBe(false);
+    expect(t.r.state.phase).toBe('done');
+  });
+  it('ignores a delayed stop event after starting another capture', async () => {
+    const t = await running();
+    t.made().give(1);
+    await settle();
+    t.made().stop = () => {
+      t.made().state = 'inactive';
+    };
+    const stopping = t.r.stop();
+    await t.r.cancel();
+    const fresh = world();
+    t.host.devices = fresh.devices;
+    await t.r.start({ microphone: false });
+    t.made().onstop?.();
+    await stopping;
+    expect(fresh.shared.live).toBe(true);
+    Recorder.made[1]!.give(2);
+    t.pass(200);
+    await t.r.stop();
+    expect(t.r.state.elapsed).toBe(200);
+    expect(t.sink.held.get('take2')).toEqual([2]);
+  });
+  it('warns and ignores data arriving after the recorder timed out', async () => {
+    const t = await running();
+    t.made().give(1);
+    await settle();
+    vi.useFakeTimers();
+    t.made().stop = () => {
+      t.made().state = 'inactive';
+    };
+    const stopping = t.r.stop();
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    await stopping;
+    vi.useRealTimers();
+    t.made().give(2);
+    await settle();
+    expect(t.sink.held.get('take1')).toEqual([1]);
+    expect(t.r.state.bytes).toBe(1);
+    expect(t.r.state.note).toMatch(/incomplete/);
+  });
   it('says it is recording only once data has really arrived', async () => {
     const t = await running();
     expect(t.r.state.phase).toBe('starting');
@@ -779,6 +841,33 @@ describe('the page', () => {
     expect(tabs.at(-1)).toMatchObject({ tool: 'convert-video', values: { format: 'gif' } });
   });
 
+  it('never applies a delayed save to a later recording', async () => {
+    const sink = store(),
+      host = world().host,
+      w = page(host, sink);
+    let resolve!: (f: OpenedFile) => void;
+    sink.save.mockImplementationOnce(() => new Promise<OpenedFile>((ok) => (resolve = ok)));
+    for (let i = 0; i < 2; i++) {
+      host.devices = world().devices;
+      await at(w, 'record-start').trigger('click');
+      await settle();
+      Recorder.made[i]!.give(i + 1);
+      await settle();
+      await at(w, 'record-stop').trigger('click');
+      await settle();
+      if (!i) {
+        await at(w, 'save-recording').trigger('click');
+        await at(w, 'discard-recording').trigger('click');
+        await settle();
+      }
+    }
+    resolve(picture('first.webm'));
+    await settle();
+    expect(w.find('video').attributes('src')).toBe('/ffmedia/take2');
+    expect(unsaved.get('c')!()).toBe(true);
+    expect(at(w, 'record-start').attributes('disabled')).toBeDefined();
+    w.unmount();
+  });
   it('shows recording only with data, and says saved only when a file was written', async () => {
     const world_ = world(),
       sink = store();
@@ -884,6 +973,28 @@ describe('the page', () => {
     expect(sink.drop).not.toHaveBeenCalled();
   });
 
+  it('saves a picture only once and keeps its replacement unsaved', async () => {
+    const sink = store(),
+      host = world().host,
+      w = page(host, sink);
+    let resolve!: (f: OpenedFile) => void;
+    sink.save.mockImplementationOnce(() => new Promise<OpenedFile>((ok) => (resolve = ok)));
+    await at(w, 'take-picture').trigger('click');
+    await settle();
+    const save = at(w, 'save-picture');
+    await Promise.all([save.trigger('click'), save.trigger('click')]);
+    await at(w, 'discard-picture').trigger('click');
+    host.devices = world().devices;
+    await at(w, 'take-picture').trigger('click');
+    await settle();
+    expect(at(w, 'picture-frame').exists()).toBe(true);
+    resolve(picture('first.png'));
+    await settle();
+    expect(unsaved.get('c')!()).toBe(true);
+    expect(sink.save).toHaveBeenCalledTimes(1);
+    expect(at(w, 'take-picture').attributes('disabled')).toBeDefined();
+    w.unmount();
+  });
   it('keeps a picture of the screen until it is saved or discarded', async () => {
     const { host } = world(),
       sink = store();

@@ -17,4 +17,4 @@ remove?: boolean,
 /**
  * Takes hidden files along.
  */
-hidden?: boolean, };
+hidden?: boolean, review?: string, };

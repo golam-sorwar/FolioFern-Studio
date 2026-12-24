@@ -1,5 +1,15 @@
 # Local engine checks
 
+## Mixed order on macOS
+
+On an Apple M3 Pro with 18 GiB, macOS 27.3 arm64, a debug CLI run compressed the synthetic `mixed-order.pdf` from 1,490,780 to 481,403 bytes with `compress --max 500000`. The 4.98 s run overlapped other tests. The original SHA-256 stayed unchanged. Generate the file with `python3 tests/fixtures/make.py <folder>`.
+
+qpdf accepted both files. Poppler at 288 DPI showed no changed samples in the six-point text or receipt. The mean absolute RGB differences on a 0–255 scale were 0.893 for the large photograph and 0.255 for its thumbnail. Maximum channel differences were 38 and 8. Both placements still used the same image object. The link and extracted text matched. Tesseract read order 48213 and total 186.40 from the compressed scan.
+
+A second run added a QR code from Developer Tools, the synthetic logo, an editable Reference field with value 0048213 and an Order details bookmark using PyMuPDF. The 1,506,061-byte input became 490,529 bytes under the same cap in 1.21 s. The maximum process RSS was 365,330,432 bytes. The field value, link, bookmark, original hash and extracted text matched. qpdf accepted both copies. At 288 DPI the QR, logo, field, tiny text and receipt regions matched pixel for pixel. The photo and thumbnail mean absolute differences were 0.8931 and 0.2552. macOS Vision decoded `order-48213` from both QR crops. These separately timed runs used different inputs under different loads.
+
+## Earlier Linux run
+
 These measurements come from a single Linux development run. They cover individual engines. They do not measure packaged application performance.
 
 ## PDF compression

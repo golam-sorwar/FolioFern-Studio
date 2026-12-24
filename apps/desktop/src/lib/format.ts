@@ -386,6 +386,7 @@ export function note(w: Warning): string {
   if (w.code === 'office-left-out') return `Not carried over or shown differently: ${w.detail}`;
   if (w.code === 'letters-missing') return `No font on this computer has these characters: ${w.detail}`;
   if (w.code === 'slides-hidden') return `${plural(Number(w.detail), 'hidden slide')} left out`;
+  if (w.code === 'bundle-entry') return `Included in the ZIP: ${w.detail}`;
   if (w.code === 'files-not-chosen') return `It asks for files you didn’t choose: ${w.detail}`;
   if (w.code === 'pictures-unreadable')
     return `These files are no pictures that can be read, so their descriptions stand in their place: ${w.detail}`;

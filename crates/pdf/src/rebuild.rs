@@ -47,6 +47,7 @@ pub fn rebuild(doc: &mut Doc, page: usize, q: &Rebuild) -> Result<()> {
     let mut looks: Vec<Option<Seen>> = vec![None; q.clear.len()];
     let mut lossy = false;
     let mut touched = false;
+    let mut changed_tags = vec![];
     // The last picture first, so that the places of the others stay as they were found.
     for p in c.pictures.iter().rev() {
         let m = p.matrix.then(shown);
@@ -82,6 +83,10 @@ pub fn rebuild(doc: &mut Doc, page: usize, q: &Rebuild) -> Result<()> {
         }
         touched = true;
         store(doc, id, p, old, img)?;
+        changed_tags.extend(&p.tags);
+    }
+    if !changed_tags.is_empty() {
+        edit::apply(doc, id, Patch::unsay_all(changed_tags))?;
     }
     touched |= outlines(doc, id, q.clear, shown, &mut looks)?;
     if !touched {
@@ -131,6 +136,7 @@ pub fn rebuild(doc: &mut Doc, page: usize, q: &Rebuild) -> Result<()> {
 fn outlines(doc: &mut Doc, page: ObjectId, clear: &[Area], shown: Matrix, looks: &mut [Option<Seen>]) -> Result<bool> {
     let c = walk::walk(doc, page)?;
     let mut patches = vec![];
+    let mut changed_tags = vec![];
     for s in c.shapes.iter().filter(|s| s.filled && !s.clips && !s.shade) {
         let b = shown.bounds(s.bounds);
         let within = |a: &Area| {
@@ -149,11 +155,13 @@ fn outlines(doc: &mut Doc, page: ObjectId, clear: &[Area], shown: Matrix, looks:
                 stem: None,
             });
         }
+        changed_tags.extend(&s.tags);
         patches.push(Patch::shape(s, vec![]));
     }
     if patches.is_empty() {
         return Ok(false);
     }
+    patches.extend(Patch::unsay_all(changed_tags));
     edit::apply(doc, page, patches)?;
     Ok(true)
 }
@@ -479,6 +487,7 @@ fn store(doc: &mut Doc, page: ObjectId, p: &Picture, old: ObjectId, img: RgbaIma
 fn forget_hidden(doc: &mut Doc, page: ObjectId, clear: &[Area], shown: Matrix) -> Result<()> {
     let c = walk::walk(doc, page)?;
     let mut patches = vec![];
+    let mut changed_tags = vec![];
     for s in c.shows.iter().filter(|s| s.mode == 3) {
         let m = s.matrix.then(shown);
         let hit: Vec<bool> = s
@@ -518,13 +527,14 @@ fn forget_hidden(doc: &mut Doc, page: ObjectId, clear: &[Area], shown: Matrix) -
         } else {
             vec![]
         };
+        changed_tags.extend(&s.tags);
         patches.push(Patch::show(s, ops));
     }
     if patches.is_empty() {
         return Ok(());
     }
-    edit::apply(doc, page, patches)?;
-    doc.drop_actual_text(page)
+    patches.extend(Patch::unsay_all(changed_tags));
+    edit::apply(doc, page, patches)
 }
 
 /// Letters kept in a separate mask, or drawn as shapes, would show through. Then nothing is changed.

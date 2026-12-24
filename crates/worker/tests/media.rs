@@ -19,6 +19,13 @@ struct Bench {
     n: std::cell::Cell<usize>,
 }
 
+fn system_dir() -> Option<&'static Path> {
+    ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        .into_iter()
+        .map(Path::new)
+        .find(|dir| ["ffmpeg", "ffprobe"].iter().all(|n| dir.join(n).is_file()))
+}
+
 /// Needs our engine and a second FFmpeg that looks at the results, as on Ubuntu.
 fn bench() -> Option<Bench> {
     let ours = media::available();
@@ -26,16 +33,32 @@ fn bench() -> Option<Bench> {
         ours || std::env::var_os("FF_NEEDS_MEDIA").is_none(),
         "run node scripts/ffmpeg.mjs"
     );
-    (ours && Path::new("/usr/bin/ffprobe").is_file()).then(|| Bench {
+    let independent = system_dir().is_some();
+    assert!(
+        independent || std::env::var_os("FF_NEEDS_MEDIA").is_none(),
+        "install system ffmpeg and ffprobe for independent verification"
+    );
+    if !ours || !independent {
+        eprintln!("SKIP media: requires QuireHut media engine and system ffmpeg/ffprobe");
+        return None;
+    }
+    Some(Bench {
         dir: tempfile::tempdir().unwrap(),
         n: Default::default(),
     })
 }
 
 fn system(program: &str, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(format!("/usr/bin/{program}")).args(args).output().unwrap();
+    let out = Command::new(system_dir().unwrap().join(program))
+        .args(args)
+        .output()
+        .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{program} {args:?}: {said}");
+    assert!(
+        out.status.success(),
+        "{program} {args:?} returned {}: {said}",
+        out.status
+    );
     out.stdout
 }
 
@@ -66,7 +89,7 @@ impl Bench {
     /// Makes a source with the other FFmpeg. Names in braces stand for files of this folder.
     fn make(&self, name: &str, args: &str) -> PathBuf {
         let to = self.path(name);
-        let mut c = Command::new("/usr/bin/ffmpeg");
+        let mut c = Command::new(system_dir().unwrap().join("ffmpeg"));
         c.current_dir(self.dir.path()).args(["-v", "error", "-y"]);
         for a in args.split(" | ") {
             c.arg(a);
@@ -300,19 +323,21 @@ fn hdr_stays_hdr_unless_ordinary_colours_are_chosen() {
     let Some(b) = bench() else { return };
     let source = b.make(
         "hdr.mkv",
-        "-f | lavfi | -i | testsrc2=s=320x180:r=25:d=2,format=yuv420p10le | -c:v | libx264 | -profile:v | high10 | -color_primaries | bt2020 | -color_trc | smpte2084 | -colorspace | bt2020nc",
+        "-f | lavfi | -i | testsrc2=s=320x180:r=25:d=2,format=yuv420p10le | -c:v | libx264 | -profile:v | high10 | -x264-params | colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc | -color_primaries | bt2020 | -color_trc | smpte2084 | -colorspace | bt2020nc",
     );
-    let colours = |p: &Produced| {
-        let v = show(&p.file);
+    let colours = |file: &Path| {
+        let v = show(file);
         let s = of_kind(&v, "video")[0].clone();
         ["codec_name", "pix_fmt", "color_transfer", "color_primaries"].map(|k| s[k].as_str().unwrap_or("").to_owned())
     };
+    // Some system FFmpeg builds drop the transfer and primaries unless x264 writes them directly.
+    assert_eq!(colours(&source), ["h264", "yuv420p10le", "smpte2084", "bt2020"]);
     let kept = b.one(&[&source], "mp4", json!({}));
-    assert_eq!(colours(&kept), ["av1", "yuv420p10le", "smpte2084", "bt2020"]);
+    assert_eq!(colours(&kept.file), ["av1", "yuv420p10le", "smpte2084", "bt2020"]);
     let plain = b.one(&[&source], "mp4", json!({"hdr": "standard"}));
-    assert_eq!(colours(&plain), ["h264", "yuv420p", "bt709", "bt709"]);
+    assert_eq!(colours(&plain.file), ["h264", "yuv420p", "bt709", "bt709"]);
     let copy = b.one(&[&source], "mov", json!({"preset": "original"}));
-    assert_eq!(colours(&copy)[2], "smpte2084");
+    assert_eq!(colours(&copy.file)[2], "smpte2084");
     for s in [json!({"codec": "h264"}), json!({"text": "Mark"})] {
         assert!(matches!(
             b.go(&[&source], "mp4", s),
@@ -526,7 +551,7 @@ fn loudness_reaches_its_aim() {
     );
     for aim in [-16., -23.] {
         let made = b.one(&[&source], "flac", json!({"normalize": true, "loudness": aim}));
-        let out = Command::new("/usr/bin/ffmpeg")
+        let out = Command::new(system_dir().unwrap().join("ffmpeg"))
             .args([
                 "-nostats",
                 "-i",
@@ -668,7 +693,7 @@ fn a_second_sound_is_mixed_added_or_put_in_place() {
     let music = b.make("music.mp3", "-f | lavfi | -i | sine=3000:d=1.5 | -c:a | libmp3lame");
     let energy = |p: &Path, at: f64, band: u32| -> f64 {
         let filter = format!("bandpass=f={band}:width_type=h:w=100,volumedetect");
-        let out = Command::new("/usr/bin/ffmpeg")
+        let out = Command::new(system_dir().unwrap().join("ffmpeg"))
             .args([
                 "-nostats",
                 "-ss",

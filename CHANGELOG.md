@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Use the scan resolution or rendered PDF resolution for OCR previews and reports.
+- Keep unrelated accessibility descriptions when changing PDF text or removing an object. Refuse a move that changes copied brackets in mixed-direction text.
+- Mask sensitive HAR addresses on both sides of a request. Review every page of entries and save or copy the masked set. Inspect a local file with `quirehut-cli har`.
+- Check the files in a Markdown ZIP and leave out names mentioned only in prose or ordinary code.
+- Confirm replacements against reviewed copies. Protect batch recovery files and prevent manifest files from overwriting inputs.
+- Keep Data Studio steps separate from reports, finish opening inputs before editing and recover an undo of the last saved decision.
+- Keep consecutive print jobs apart, block repeated scan submissions and separate pending recording writes from a new take.
+- Review hidden areas before starting a picture batch. Saved WebP sizes remember lossless output.
+- Check time entries, recognise common tool searches and avoid reserved type names in generated code.
+- Stage updates on disk and verify a replacement AppImage before switching files.
+
 ## 0.5.0 · Data, files and capture
 
 - Saving, printing or passing a PDF on no longer leaves out typed text or a drawing that was not added yet

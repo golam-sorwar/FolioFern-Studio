@@ -69,6 +69,7 @@ pub struct Work {
 
 #[derive(Default)]
 pub(crate) struct State {
+    replacement: Option<(String, TransferRequest, transfer::Prepared)>,
     pub(crate) files: HashMap<String, FileRef>,
     sessions: HashMap<String, Sess>,
     grants: HashMap<String, Allowed>,
@@ -880,7 +881,9 @@ impl Broker {
         if !recovery::plain(review) {
             return Err(FfError::invalid("unsaved comparison"));
         }
-        if decisions.is_empty() || !self.keeps_unsaved() {
+        // An empty review with its comparison remembers an undone decision.
+        // An empty list alone clears the checkpoint after a save or close.
+        if (decisions.is_empty() && from.is_none()) || !self.keeps_unsaved() {
             self.recovery.drop(review);
             return Ok(true);
         }
@@ -1037,24 +1040,42 @@ impl Broker {
     fn scan(&self, ask: &ScanAsk) -> Result<ScanAnswer> {
         let (work, keep) = (self.scratch.join(id()), self.scratch.join(id()));
         fs::create_dir(&work)?;
-        let r = self.scanning.ask(&self.program, &work, ask, |p| {
+        // getcwd in the worker resolves aliases such as /var -> /private/var on macOS.
+        let real = fs::canonicalize(&work)?;
+        let mut failure = None;
+        let r = self.scanning.ask(&self.program, &real, ask, |p| {
             let ScanAnswer::Page(p) = p else { return };
-            let n = self.scanned.fetch_add(1, Relaxed) + 1;
-            let to = keep.join(format!("Scanned page {n:03}.png"));
-            // The worker names the file, so only one in its own folder is taken.
-            if p.file.parent() == Some(work.as_path())
-                && fs::create_dir_all(&keep).is_ok()
-                && fs::rename(&p.file, &to).is_ok()
-            {
-                for file in self.add(vec![to]) {
-                    self.shell.emit(Event::Scanned {
-                        file: Box::new(file),
-                        blank: p.blank,
-                    });
+            let save = || -> Result<()> {
+                // A worker can name only a regular file directly inside this request's folder.
+                if p.file.parent() != Some(real.as_path()) || !fs::symlink_metadata(&p.file)?.is_file() {
+                    return Err(FfError::invalid("the scanner returned an unexpected page"));
+                }
+                fs::create_dir_all(&keep)?;
+                let n = self.scanned.fetch_add(1, Relaxed) + 1;
+                let to = keep.join(format!("Scanned page {n:03}.png"));
+                fs::rename(&p.file, &to)?;
+                let file = self
+                    .add(vec![to])
+                    .pop()
+                    .filter(|f| !f.handle.is_empty())
+                    .ok_or_else(|| FfError::invalid("could not open the scanned page"))?;
+                self.shell.emit(Event::Scanned {
+                    file: Box::new(file),
+                    blank: p.blank,
+                });
+                Ok(())
+            };
+            if failure.is_none() {
+                failure = save().err();
+                if failure.is_some() {
+                    self.scanning.cancel();
                 }
             }
         });
         let _ = fs::remove_dir_all(&work);
+        if let Some(error) = failure {
+            return Err(error);
+        }
         match r? {
             ScanAnswer::Done(Some(e)) => Err(e),
             a => Ok(a),
@@ -1790,7 +1811,15 @@ impl Broker {
                 manifest_handle,
                 manifest,
                 policy,
-            } => self.receive_transfer(&source, &destination, manifest_handle.as_deref(), &manifest, &policy),
+                replacements,
+            } => self.receive_transfer(
+                &source,
+                &destination,
+                manifest_handle.as_deref(),
+                &manifest,
+                &policy,
+                &replacements,
+            ),
             Command::ForgetUnsaved { id } => {
                 self.recovery.forget(&id)?;
                 done()
@@ -2336,8 +2365,40 @@ impl Broker {
                 };
                 to_json(a.map(|a| self.grant(a)))
             }
-            Command::PlanTransfer { request } => to_json(self.prepare(&request)?.1),
-            Command::StartTransfer { request } => to_json(self.transfers.start(self.prepare(&request)?.0)?),
+            Command::PlanTransfer { request } => {
+                let (prepared, mut plan) = self.prepare(&request)?;
+                if request.conflict == Conflict::Replace {
+                    let token = id();
+                    plan.review = Some(token.clone());
+                    self.lock().replacement = Some((token, request, prepared));
+                }
+                to_json(plan)
+            }
+            Command::StartTransfer { mut request } => {
+                let review = request.review.take();
+                let prepared = if request.conflict == Conflict::Replace {
+                    let mut state = self.lock();
+                    let valid = state
+                        .replacement
+                        .as_ref()
+                        .is_some_and(|(token, original, _)| review.as_ref() == Some(token) && *original == request);
+                    if !valid {
+                        return Err(FfError::invalid("review the files again before replacing copies"));
+                    }
+                    let prior = state.replacement.take().ok_or_else(|| missing("transfer review"))?.2;
+                    drop(state);
+                    let current = self.prepare(&request)?.0;
+                    if prior != current {
+                        return Err(FfError::invalid(
+                            "the files changed. Check the list again before replacing copies",
+                        ));
+                    }
+                    current
+                } else {
+                    self.prepare(&request)?.0
+                };
+                to_json(self.transfers.start(prepared)?)
+            }
             Command::Transfers => to_json(self.transfers.list()),
             Command::TransferRows { id, from, count, only } => to_json(self.transfers.rows(&id, from, count, only)?),
             Command::PauseTransfer { id, on } => {

@@ -181,12 +181,21 @@ pub fn inspect_har(bytes: &[u8], filter: &HarFilter) -> Result<HarReport> {
     let mut receive_vals = Vec::new();
 
     for (index, raw) in raw_entries.iter().enumerate() {
-        let Some(obj) = raw.as_object() else {
-            continue;
-        };
+        let obj = raw.as_object().ok_or_else(|| FfError::damaged("invalid HAR entry"))?;
         let req = obj.get("request").and_then(Value::as_object);
         let resp = obj.get("response").and_then(Value::as_object);
 
+        for side in [req, resp].into_iter().flatten() {
+            if let Some(headers) = side.get("headers") {
+                if !headers.as_array().is_some_and(|items| {
+                    items.iter().all(|h| {
+                        h.get("name").is_some_and(Value::is_string) && h.get("value").is_some_and(Value::is_string)
+                    })
+                }) {
+                    return Err(FfError::damaged("invalid HAR header"));
+                }
+            }
+        }
         let method = req
             .and_then(|r| r.get("method"))
             .and_then(Value::as_str)
@@ -376,24 +385,20 @@ pub fn export_sanitized_har_json(report: &HarReport) -> Result<String> {
         entry.url = clean_url;
         safe.secrets_redacted = safe.secrets_redacted.saturating_add(url_hits);
 
-        for hdr in &mut entry.request_headers {
-            if is_sensitive_header(&hdr.name) && !hdr.redacted {
-                hdr.value = REDACTED_VALUE.to_owned();
+        for hdr in entry.request_headers.iter_mut().chain(&mut entry.response_headers) {
+            if let Some(clean) = mask_header(&hdr.name, &hdr.value) {
+                if !hdr.redacted {
+                    safe.secrets_redacted = safe.secrets_redacted.saturating_add(1);
+                }
+                if !valid_header_name(&hdr.name) {
+                    hdr.name = REDACTED_VALUE.to_owned();
+                }
+                hdr.value = clean;
                 hdr.redacted = true;
-                safe.secrets_redacted = safe.secrets_redacted.saturating_add(1);
-            }
-        }
-        for hdr in &mut entry.response_headers {
-            if is_sensitive_header(&hdr.name) && !hdr.redacted {
-                hdr.value = REDACTED_VALUE.to_owned();
-                hdr.redacted = true;
-                safe.secrets_redacted = safe.secrets_redacted.saturating_add(1);
             }
         }
         for qp in &mut entry.query_params {
-            if is_sensitive_query_param(&qp.name) && !qp.redacted {
-                qp.value = REDACTED_VALUE.to_owned();
-                qp.redacted = true;
+            if mask_query(qp) {
                 safe.secrets_redacted = safe.secrets_redacted.saturating_add(1);
             }
         }
@@ -422,255 +427,267 @@ fn parse_headers(raw: Option<&Vec<Value>>, reveal_secrets: bool) -> (Vec<HarHead
             continue;
         };
         let raw_val = obj.get("value").and_then(Value::as_str).unwrap_or("");
-        let sensitive = is_sensitive_header(name);
-        if sensitive && !reveal_secrets {
-            redactions += 1;
-            out.push(HarHeader {
-                name: name.to_owned(),
-                value: REDACTED_VALUE.to_owned(),
-                redacted: true,
-            });
+        let clean = if reveal_secrets {
+            None
         } else {
-            out.push(HarHeader {
-                name: name.to_owned(),
-                value: raw_val.to_owned(),
-                redacted: false,
-            });
-        }
+            mask_header(name, raw_val)
+        };
+        let redacted = clean.is_some();
+        redactions += usize::from(redacted);
+        out.push(HarHeader {
+            name: if reveal_secrets || valid_header_name(name) {
+                name.to_owned()
+            } else {
+                REDACTED_VALUE.to_owned()
+            },
+            value: clean.unwrap_or_else(|| raw_val.to_owned()),
+            redacted,
+        });
     }
     (out, redactions)
+}
+
+// A malformed capture may put the entire line in the name, including a credential.
+fn valid_header_name(name: &str) -> bool {
+    let key = name.strip_prefix(':').unwrap_or(name);
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
+}
+
+fn mask_header(name: &str, value: &str) -> Option<String> {
+    let lower = name.trim().to_ascii_lowercase();
+    let scheme = value.split_whitespace().next().unwrap_or_default();
+    if !valid_header_name(name)
+        || scheme.eq_ignore_ascii_case("bearer")
+        || scheme.eq_ignore_ascii_case("basic")
+        || sensitive(&lower)
+        || matches!(lower.as_str(), "link" | "refresh")
+        || value.contains(['\n', '\r'])
+    {
+        return Some(REDACTED_VALUE.to_owned());
+    }
+    if matches!(
+        lower.as_str(),
+        "referer" | "referrer" | "location" | "content-location" | "origin" | ":path"
+    ) || lower.ends_with("url")
+        || lower.ends_with("uri")
+        || value.contains(['?', '#', '@', '%'])
+        || (value.contains('=') && sensitive(&value.to_ascii_lowercase()))
+        || value.contains("://")
+    {
+        let (clean, _) = sanitize_url(value);
+        return (clean != value).then_some(clean);
+    }
+    None
 }
 
 fn parse_query_params(raw: Option<&Vec<Value>>, url: &str, reveal_secrets: bool) -> (Vec<HarQueryParam>, usize) {
     let mut out = Vec::new();
     let mut redactions = 0usize;
-
+    let mut add = |name: &str, value: &str| {
+        let mut param = HarQueryParam {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            redacted: false,
+        };
+        if !reveal_secrets && mask_query(&mut param) {
+            redactions += 1;
+        }
+        out.push(param);
+    };
     if let Some(items) = raw {
         for item in items {
-            let Some(obj) = item.as_object() else {
-                continue;
-            };
-            let Some(name) = obj.get("name").and_then(Value::as_str) else {
-                continue;
-            };
-            let raw_val = obj.get("value").and_then(Value::as_str).unwrap_or("");
-            if is_sensitive_query_param(name) && !reveal_secrets {
-                redactions += 1;
-                out.push(HarQueryParam {
-                    name: name.to_owned(),
-                    value: REDACTED_VALUE.to_owned(),
-                    redacted: true,
-                });
-            } else {
-                out.push(HarQueryParam {
-                    name: name.to_owned(),
-                    value: raw_val.to_owned(),
-                    redacted: false,
-                });
+            if let Some(name) = item.get("name").and_then(Value::as_str) {
+                add(name, item.get("value").and_then(Value::as_str).unwrap_or(""));
             }
         }
-        return (out, redactions);
-    }
-
-    // Fallback: extract query parameters directly from the URL if `queryString` was absent.
-    let without_frag = url.split('#').next().unwrap_or(url);
-    if let Some((_, query)) = without_frag.split_once('?') {
-        for pair in query.split('&') {
-            if pair.is_empty() {
-                continue;
-            }
-            let (name, val) = pair.split_once('=').unwrap_or((pair, ""));
-            if is_sensitive_query_param(name) && !reveal_secrets {
-                redactions += 1;
-                out.push(HarQueryParam {
-                    name: name.to_owned(),
-                    value: REDACTED_VALUE.to_owned(),
-                    redacted: true,
-                });
+    } else if let Some((_, query)) = url.split('#').next().unwrap_or(url).split_once('?') {
+        for pair in query.split('&').filter(|p| !p.is_empty()) {
+            if let Some((name, value)) = pair.split_once('=') {
+                add(name, value);
+            } else if reveal_secrets {
+                add(pair, "");
             } else {
-                out.push(HarQueryParam {
-                    name: name.to_owned(),
-                    value: val.to_owned(),
-                    redacted: false,
-                });
+                add("", "");
             }
         }
     }
-
     (out, redactions)
 }
 
-fn sanitize_url(url: &str) -> (String, usize) {
-    let mut redactions = 0usize;
+// A malformed pair may have the secret in the name, including an encoded '='.
+fn plain_key(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
 
-    // Split optional fragment first so query parsing stays clean.
-    let (before_frag, frag) = match url.split_once('#') {
-        Some((a, b)) => (a, Some(b)),
-        None => (url, None),
-    };
-    let (base_part, query_part) = match before_frag.split_once('?') {
-        Some((a, b)) => (a, Some(b)),
-        None => (before_frag, None),
-    };
+fn mask_query(param: &mut HarQueryParam) -> bool {
+    if !plain_key(&param.name) {
+        param.name = REDACTED_VALUE.to_owned();
+    } else if !private_pair(&param.name, &param.value) {
+        return false;
+    }
+    param.value = REDACTED_VALUE.to_owned();
+    let changed = !param.redacted;
+    param.redacted = true;
+    changed
+}
 
-    // Redact embedded userinfo credentials in scheme://user:pass@host/path.
-    let clean_base = if let Some((scheme, after_scheme)) = base_part.split_once("://") {
-        let slash_pos = after_scheme.find('/').unwrap_or(after_scheme.len());
-        let authority = &after_scheme[..slash_pos];
-        let path = &after_scheme[slash_pos..];
-        if let Some((userinfo, host)) = authority.split_once('@') {
-            if userinfo != REDACTED_VALUE {
-                redactions += 1;
+fn private_path(base: &str) -> bool {
+    let without_scheme = base.split_once("://").map_or(base, |(_, s)| s);
+    let path = if without_scheme != base || base.starts_with("//") {
+        let (host, path) = without_scheme
+            .trim_start_matches('/')
+            .split_once('/')
+            .unwrap_or((without_scheme.trim_start_matches('/'), ""));
+        if host.contains(['[', ']']) {
+            let Some((addr, port)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) else {
+                return true;
+            };
+            if addr.parse::<std::net::Ipv6Addr>().is_err()
+                || (!port.is_empty() && !port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()))
+            {
+                return true;
             }
-            format!("{scheme}://{REDACTED_VALUE}@{host}{path}")
-        } else {
-            base_part.to_owned()
         }
+        path
     } else {
-        base_part.to_owned()
+        base
     };
+    let mut parts = path.split('/').filter(|s| !s.is_empty()).peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_some()
+            && matches!(
+                part.to_ascii_lowercase().replace(['-', '_', '.'], "").as_str(),
+                "token"
+                    | "accesstoken"
+                    | "refreshtoken"
+                    | "resettoken"
+                    | "idtoken"
+                    | "password"
+                    | "secret"
+                    | "bearer"
+                    | "jwt"
+                    | "apikey"
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
 
-    let mut out = clean_base;
-    if let Some(query) = query_part {
+fn sanitize_url(url: &str) -> (String, usize) {
+    let (before_frag, fragment) = url.split_once('#').map_or((url, false), |(s, _)| (s, true));
+    let (base, query) = before_frag
+        .split_once('?')
+        .map_or((before_frag, None), |(b, q)| (b, Some(q)));
+    // Ambiguous authorities, opaque schemes and compound URLs have no safe split.
+    let scheme = base.split('/').next().unwrap_or_default();
+    if base.contains(['@', '=', ';', '%', '\\', '<', '>'])
+        || private_path(base)
+        || url.chars().any(char::is_whitespace)
+        || (scheme.contains(':')
+            && !matches!(
+                scheme.to_ascii_lowercase().as_str(),
+                "http:" | "https:" | "ws:" | "wss:"
+            ))
+        || query.is_some_and(|q| q.contains('?'))
+    {
+        return (REDACTED_VALUE.to_owned(), 1);
+    }
+    let mut out = base.to_owned();
+    let mut hits = 0;
+    if let Some(query) = query {
         out.push('?');
         for (i, pair) in query.split('&').enumerate() {
             if i > 0 {
                 out.push('&');
             }
-            if let Some((k, v)) = pair.split_once('=') {
-                if is_sensitive_query_param(k) {
-                    if v != REDACTED_VALUE {
-                        redactions += 1;
-                    }
-                    out.push_str(k);
+            if pair.is_empty() {
+                continue;
+            }
+            if let Some((key, value)) = pair.split_once('=').filter(|(k, _)| plain_key(k)) {
+                if private_pair(key, value) {
+                    out.push_str(key);
                     out.push('=');
                     out.push_str(REDACTED_VALUE);
+                    hits += usize::from(value != REDACTED_VALUE);
                 } else {
                     out.push_str(pair);
                 }
             } else {
-                out.push_str(pair);
+                out.push_str(REDACTED_VALUE);
+                hits += usize::from(pair != REDACTED_VALUE);
             }
         }
     }
-
-    if let Some(f) = frag {
+    if fragment {
         out.push('#');
-        // Fragment can carry OAuth tokens like `#access_token=...`.
-        let mut rebuilt = String::new();
-        let mut any_redacted = false;
-        for (i, pair) in f.split('&').enumerate() {
-            if i > 0 {
-                rebuilt.push('&');
-            }
-            if let Some((k, v)) = pair.split_once('=') {
-                if is_sensitive_query_param(k) {
-                    if v != REDACTED_VALUE {
-                        redactions += 1;
-                    }
-                    any_redacted = true;
-                    rebuilt.push_str(k);
-                    rebuilt.push('=');
-                    rebuilt.push_str(REDACTED_VALUE);
-                } else {
-                    rebuilt.push_str(pair);
-                }
-            } else {
-                rebuilt.push_str(pair);
-            }
-        }
-        if any_redacted {
-            out.push_str(&rebuilt);
-        } else {
-            out.push_str(f);
-        }
+        out.push_str(REDACTED_VALUE);
+        hits += usize::from(!url.ends_with("#[REDACTED]"));
     }
-
-    (out, redactions)
+    (out, hits)
 }
 
-fn is_sensitive_header(name: &str) -> bool {
-    let lower = name.trim().to_ascii_lowercase();
-    if matches!(
-        lower.as_str(),
-        "authorization"
-            | "proxy-authorization"
-            | "cookie"
-            | "set-cookie"
-            | "x-api-key"
-            | "api-key"
-            | "apikey"
-            | "x-auth-token"
-            | "x-access-token"
-            | "x-csrf-token"
-            | "x-xsrf-token"
-            | "x-secret-key"
-            | "x-session-token"
-            | "x-amz-security-token"
-            | "private-token"
-            | "www-authenticate"
-            | "proxy-authenticate"
-    ) {
+fn sensitive(lower: &str) -> bool {
+    if lower
+        .split(['-', '_', '.'])
+        .any(|s| matches!(s, "pass" | "key" | "pwd" | "sig" | "sid"))
+    {
         return true;
     }
-    const FRAGMENTS: [&str; 9] = [
-        "authorization",
+    let compact = lower.replace(['-', '_', '.'], "");
+    [
+        "token",
+        "secret",
+        "passw",
+        "auth",
         "cookie",
-        "api-key",
         "apikey",
-        "token",
-        "secret",
-        "password",
+        "accesskey",
+        "privatekey",
+        "clientcert",
+        "csrf",
+        "xsrf",
+        "nonce",
+        "saml",
+        "assertion",
+        "codeverifier",
         "credential",
-        "private-key",
-    ];
-    FRAGMENTS.iter().any(|f| lower.contains(f))
+        "session",
+        "signature",
+        "bearer",
+        "jwt",
+    ]
+    .iter()
+    .any(|f| compact.contains(f))
 }
 
-fn is_sensitive_query_param(name: &str) -> bool {
-    let lower = name.trim().to_ascii_lowercase();
-    if matches!(
-        lower.as_str(),
-        "token"
-            | "key"
-            | "secret"
-            | "password"
-            | "passwd"
-            | "pwd"
-            | "api_key"
-            | "apikey"
-            | "api-key"
-            | "access_token"
-            | "refresh_token"
-            | "id_token"
-            | "sig"
-            | "signature"
-            | "auth"
-            | "authorization"
-            | "session"
-            | "session_id"
-            | "sid"
-            | "jwt"
-            | "bearer"
-            | "client_secret"
-            | "private_key"
-            | "credential"
-            | "x-amz-signature"
-            | "x-amz-credential"
-            | "x-amz-security-token"
-    ) {
-        return true;
-    }
-    const FRAGMENTS: [&str; 7] = [
-        "secret",
-        "token",
-        "password",
-        "passwd",
-        "api_key",
-        "apikey",
-        "credential",
-    ];
-    FRAGMENTS.iter().any(|f| lower.contains(f))
+fn private_pair(key: &str, value: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    sensitive(&lower)
+        || lower.ends_with("key")
+        || matches!(lower.as_str(), "pwd" | "sig" | "sid" | "code" | "state" | "relaystate")
+        || [
+            "dsn",
+            "database-url",
+            "database_url",
+            "databaseurl",
+            "connectionstring",
+            "connection-string",
+            "connection_string",
+            "signing",
+            "encryption",
+            "cert",
+            "webhook",
+            "salt",
+        ]
+        .iter()
+        .any(|fragment| lower.contains(fragment))
+        || value.contains(['%', '=', ';', '@', '?', '#', ':'])
+        || value.chars().any(char::is_whitespace)
 }
 
 fn extract_request_body(req: Option<&serde_json::Map<String, Value>>) -> Option<String> {
@@ -723,8 +740,11 @@ fn redact_body_secrets(body: &str) -> String {
             if i > 0 {
                 out.push('&');
             }
-            if let Some((k, _)) = pair.split_once('=') {
-                if is_sensitive_query_param(k) {
+            if let Some((k, v)) = pair.split_once('=') {
+                if !plain_key(k) {
+                    return REDACTED_VALUE.to_owned();
+                }
+                if private_pair(k, v) {
                     out.push_str(k);
                     out.push('=');
                     out.push_str(REDACTED_VALUE);
@@ -744,7 +764,7 @@ fn redact_json_secrets(val: &mut Value) {
     match val {
         Value::Object(map) => {
             for (k, v) in map.iter_mut() {
-                if is_sensitive_query_param(k) || is_sensitive_header(k) {
+                if private_pair(k, "") {
                     *v = Value::String(REDACTED_VALUE.to_owned());
                 } else {
                     redact_json_secrets(v);
@@ -1044,6 +1064,69 @@ mod tests {
             }
         })
         .to_string()
+    }
+
+    #[test]
+    fn headers_and_queries_stay_private_when_exported_after_reveal() {
+        let headers = serde_json::json!([
+            {"name": "Location", "value": "//host?accessKeyId=MARKER"},
+            {"name": "Referer", "value": "/?user_pwd=MARKER"},
+            {"name": "Location", "value": "/?csrf=MARKER"},
+            {"name": "Location", "value": "/?SAMLResponse=MARKER"},
+            {"name": "X-Api.Key", "value": "MARKER"},
+            {"name": "Location", "value": "/?password:MARKER"},
+            {"name": "X-Retry", "value": "Bearer MARKER"},
+            {"name": "X-Access-Key", "value": "MARKER"},
+            {"name": "Location", "value": "/oauth?state=MARKER"},
+            {"name": "Location", "value": "/?nonce=MARKER"},
+            {"name": "Referer", "value": "/?password=MARKER"},
+            {"name": "Location", "value": "/?code_verifier=MARKER"},
+            {"name": "Location", "value": "/?client_assertion=MARKER"},
+            {"name": "Location", "value": "/?access_key_id=MARKER"},
+            {"name": "Authorization: Bearer MARKER", "value": ""},
+            {"name": "Location", "value": "/?pass=MARKER"},
+            {"name": "Location", "value": "/reset/token/MARKER"},
+            {"name": "X-Client-Cert", "value": "MARKER"},
+            {"name": "X-CSRF", "value": "MARKER"},
+            {"name": "Location", "value": "http://[MARKER"},
+            {"name": "Accept", "value": "text/plain"},
+            {"name": "Location", "value": "https://[::1]:443/items?page=7"},
+            {"name":"X-Retry","value":"token=MARKER"},
+            {"name":"X-Location","value":"%3Ftoken%3DMARKER"},
+            {"name":"Location","value":"/?safe=abc:token:MARKER"},
+            {"name":"Referer","value":"https://example.test/?page=2&code=MARKER"},
+            {"name":"Location","value":"//user:MARKER@example.test/"},
+            {"name":"Content-Location","value":"/?%74oken=MARKER"},
+            {"name":"Refresh","value":"0; URL=/a?sid=MARKER"},
+            {"name":"Link","value":"</a?token=MARKER>; rel=next"},
+            {"name":"Location","value":"token=MARKER"},
+            {"name":"X-Redirect","value":"/?x=1;token=MARKER"},
+            {"name":"X-Callback","value":"/?next=%2Fredirect%3Fcode%3DMARKER"},
+        ]);
+        let data = serde_json::json!({"log":{"entries":[{
+            "request":{"url":"/?%74oken=MARKER&access_key_id=MARKER&user_pwd=MARKER&ok=1#MARKER","headers":headers},
+            "response":{"headers":headers}
+        }]}})
+        .to_string();
+        for reveal_secrets in [false, true] {
+            let report = inspect_har(
+                data.as_bytes(),
+                &HarFilter {
+                    reveal_secrets,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::to_string(&report).unwrap().contains("MARKER"),
+                reveal_secrets
+            );
+            let exported = export_sanitized_har_json(&report).unwrap();
+            assert!(!exported.contains("MARKER"));
+            assert!(exported.contains("text/plain"));
+            assert!(exported.contains("https://[::1]:443/items?page=7"));
+            assert!(exported.contains("page=2"));
+        }
     }
 
     #[test]

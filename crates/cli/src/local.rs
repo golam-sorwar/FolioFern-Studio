@@ -211,7 +211,7 @@ pub fn archive_create(files: Vec<PathBuf>, out: PathBuf, format: &str, password:
 pub fn manifest_build(folder: PathBuf, out: Option<PathBuf>, as_json: bool) -> Result<bool> {
     let manifest = manifest_transfer::build_send_manifest(&folder, None)?;
     if let Some(dest) = out {
-        fs::write(&dest, serde_json::to_vec_pretty(&manifest).unwrap_or_default())?;
+        manifest_transfer::save_new_manifest(&dest, &manifest)?;
     }
     let value = json!({
         "version": 1,
@@ -246,7 +246,11 @@ pub fn manifest_receive(
     };
     let raw = fs::read(&manifest_path).map_err(|_| FfError::invalid("the manifest cannot be read"))?;
     let manifest = serde_json::from_slice(&raw).map_err(|e| FfError::invalid(format!("transfer manifest: {e}")))?;
+    if fs::canonicalize(&state).is_ok_and(|path| fs::canonicalize(&manifest_path).is_ok_and(|input| path == input)) {
+        return Err(FfError::invalid("choose a progress file separate from the manifest"));
+    }
     if !apply {
+        manifest_transfer::check_session_path(&manifest, &source, &destination, &state)?;
         let seen = manifest_transfer::load_session_state(&state)?;
         let plan = manifest_transfer::review_receive_plan(&manifest, &source, &destination, seen.as_ref(), policy)?;
         let failed = plan

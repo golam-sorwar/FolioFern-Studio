@@ -628,6 +628,9 @@ pub enum Command {
         manifest: serde_json::Value,
         #[serde(default)]
         policy: String,
+        #[serde(default)]
+        #[ts(type = "Record<string, string>")]
+        replacements: serde_json::Value,
     },
 }
 

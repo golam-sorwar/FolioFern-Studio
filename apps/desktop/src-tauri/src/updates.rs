@@ -3,7 +3,7 @@ use ff_broker::Broker;
 use serde::Serialize;
 use std::{
     fs::File,
-    io::{Read, Seek, Write},
+    io::Write,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -129,45 +129,64 @@ async fn fetch(
     mut report: impl FnMut(u64, Option<u64>),
     fits: impl Fn(u64) -> bool,
 ) -> Result<File> {
-    let mut received = 0u64;
-    let mut last = Instant::now();
-    let over = AtomicBool::new(false);
-    let (full, too_big) = oneshot::channel();
-    let mut full = Some(full);
-    let on_chunk = |n: usize, total: Option<u64>| {
-        // The server says how big the package is with the first part of it.
-        if received == 0 && total.is_some_and(|t| !fits(t)) {
-            over.store(true, Ordering::Release);
-            if let Some(full) = full.take() {
-                let _ = full.send(());
+    let download = async {
+        let mut client = reqwest::Client::builder()
+            .https_only(!cfg!(test))
+            .user_agent("QuireHut updater")
+            .timeout(release.timeout.unwrap_or(Duration::from_secs(1800)));
+        if release.no_proxy {
+            client = client.no_proxy();
+        }
+        let mut response = client
+            .build()
+            .map_err(|_| "network")?
+            .get(release.download_url.clone())
+            .headers(release.headers.clone())
+            .header(reqwest::header::ACCEPT, "application/octet-stream")
+            .send()
+            .await
+            .map_err(|_| "network")?
+            .error_for_status()
+            .map_err(|_| "network")?;
+        let total = response.content_length();
+        if total.is_some_and(|size| !fits(size)) {
+            return Err("space");
+        }
+        let mut file = tempfile::tempfile().map_err(|_| "storage")?;
+        let mut received = 0u64;
+        let mut last = Instant::now();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "network")? {
+            let n = chunk.len() as u64;
+            if total.is_none() && !fits(n) {
+                return Err("space");
             }
+            file.write_all(&chunk).map_err(storage_error)?;
+            received += n;
+            if received == n || last.elapsed() >= Duration::from_millis(100) || Some(received) == total {
+                report(received, total);
+                last = Instant::now();
+            }
+            tokio::task::yield_now().await;
         }
-        received += n as u64;
-        if received == n as u64 || last.elapsed() >= Duration::from_millis(100) || Some(received) == total {
-            report(received, total);
-            last = Instant::now();
+        if received == 0 || total.is_some_and(|n| n != received) {
+            return Err("network");
         }
+        file.sync_all().map_err(storage_error)?;
+        // Tauri checks the signed version as well as the package before it becomes installable.
+        release.verify(&package_bytes(&file)?).map_err(failure)?;
+        Ok(file)
     };
-    let download = release.download(on_chunk, || {});
-    let result = tokio::select! {
+    tokio::select! {
         biased;
-        _ = cancel => return Err("cancelled"),
-        Ok(()) = too_big => return Err("space"),
+        _ = cancel => Err("cancelled"),
         result = download => result,
-    };
-    // The download may have ended in the same step, so this is looked at first.
-    if over.load(Ordering::Acquire) {
-        return Err("space");
     }
-    let data = result.map_err(failure)?;
-    // Asked again: the size may not have been announced, or the drive may have filled meanwhile.
-    if !fits(data.len() as u64) {
-        return Err("space");
-    }
-    // Tauri has verified both the payload and its signed version. Keep it out of RAM while the user works.
-    let mut file = tempfile::tempfile().map_err(|_| "storage")?;
-    file.write_all(&data).map_err(|_| "storage")?;
-    Ok(file)
+}
+
+fn package_bytes(file: &File) -> Result<memmap2::Mmap> {
+    // SAFETY: this is our anonymous temporary file. No writes or resizing occur after download.
+    // The package lock excludes concurrent installation or replacement while the mapping is used.
+    unsafe { memmap2::Mmap::map(file) }.map_err(|_| "storage")
 }
 
 #[tauri::command]
@@ -190,6 +209,127 @@ pub async fn download_update(app: AppHandle, state: State<'_, Updates>) -> Resul
     Ok(())
 }
 
+fn storage_error(e: std::io::Error) -> &'static str {
+    if e.kind() == std::io::ErrorKind::StorageFull {
+        "space"
+    } else {
+        "storage"
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn check_bundle_space(bytes: &[u8], destination: &std::path::Path) -> Result<()> {
+    // The updater extracts on the application's volume. The gzip footer alone
+    // wraps at 4 GiB, so count the unpacked entries in the verified archive.
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    let mut needed = 0u64;
+    let mut executable = false;
+    for entry in archive.entries().map_err(|_| "install")? {
+        let entry = entry.map_err(|_| "install")?;
+        needed = needed
+            .checked_add(entry.size())
+            .and_then(|n| n.checked_add(4096))
+            .ok_or("space")?;
+        let path = entry.path().map_err(|_| "install")?;
+        if path.iter().skip(1).collect::<std::path::PathBuf>() == std::path::Path::new("Contents/MacOS/QuireHut") {
+            executable = entry.header().entry_type().is_file()
+                && entry.size() > 0
+                && entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
+        }
+    }
+    if !executable {
+        return Err("install");
+    }
+    Broker::room(destination, needed).map_err(|_| "space")
+}
+
+// A signed package can still have been cut short before signing. Type 2
+// places SquashFS after the section table or the last section, whichever
+// ends later. Padding after the filesystem is optional.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn appimage_payload(data: &[u8]) -> Option<&[u8]> {
+    fn offset(bytes: &[u8], at: usize) -> Option<usize> {
+        let n = u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+        usize::try_from(n).ok()
+    }
+    let table = offset(data, 40)?;
+    let stride = u16::from_le_bytes(data.get(58..60)?.try_into().ok()?);
+    let count = u16::from_le_bytes(data.get(60..62)?.try_into().ok()?);
+    if table < 64 || stride != 64 || count == 0 {
+        return None;
+    }
+    let end = table.checked_add(usize::from(count) * 64)?;
+    let last = data.get(end - 64..end)?;
+    let section_end = offset(last, 24)?.checked_add(offset(last, 32)?)?;
+    let fs = data.get(end.max(section_end)..)?;
+    if fs.len() < 96 || !fs.starts_with(b"hsqs") || fs[28..30] != [4, 0] {
+        return None;
+    }
+    let used = offset(fs, 40)?;
+    if !(96..used).contains(&offset(fs, 64)?) || !(96..used).contains(&offset(fs, 72)?) {
+        return None;
+    }
+    fs.get(..used)
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn replace_appimage(program: &std::path::Path, bytes: &[u8], ready: impl FnOnce() -> Result<()>) -> Result<()> {
+    use std::{
+        fs,
+        io::{Read, Seek},
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
+    // The published Linux asset is a raw type 2 AppImage. A signature on a
+    // different package format does not make it an executable replacement.
+    let image = |data: &[u8]| {
+        data.len() >= 64 && data.starts_with(b"\x7fELF\x02\x01") && &data[8..11] == b"AI\x02" && data[18..20] == [62, 0]
+    };
+    if !image(bytes) || appimage_payload(bytes).is_none() {
+        return Err("install");
+    }
+    let parent = program.parent().ok_or("install")?;
+    let directory = File::open(parent).map_err(|_| "install")?;
+    let current = fs::symlink_metadata(program).map_err(|_| "install")?;
+    if !current.is_file() || current.mode() & 0o111 == 0 {
+        return Err("install");
+    }
+    let mut header = [0; 64];
+    File::open(program)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|_| "install")?;
+    if !image(&header) {
+        return Err("install");
+    }
+    Broker::room(parent, bytes.len() as u64).map_err(|_| "space")?;
+    // A kill at any point up to persist leaves the old name and bytes intact.
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(storage_error)?;
+    let file = staged.as_file_mut();
+    file.write_all(bytes).map_err(storage_error)?;
+    file.rewind().map_err(storage_error)?;
+    let mut buffer = [0; 65536];
+    for part in bytes.chunks(buffer.len()) {
+        file.read_exact(&mut buffer[..part.len()]).map_err(storage_error)?;
+        if buffer[..part.len()] != *part {
+            return Err("storage");
+        }
+    }
+    file.set_permissions(fs::Permissions::from_mode(current.mode() & 0o755))
+        .map_err(storage_error)?;
+    file.sync_all().map_err(storage_error)?;
+    directory.sync_all().map_err(storage_error)?;
+    let checked = file.metadata().map_err(storage_error)?;
+    ready()?;
+    let identity = |m: &fs::Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+    let now = fs::symlink_metadata(program).map_err(|_| "install")?;
+    let disk = fs::symlink_metadata(staged.path()).map_err(|_| "install")?;
+    if identity(&now) != identity(&current) || identity(&disk) != identity(&checked) || disk.len() != bytes.len() as u64
+    {
+        return Err("install");
+    }
+    staged.persist(program).map_err(|e| storage_error(e.error))?;
+    directory.sync_all().map_err(|_| "durability")
+}
+
 #[tauri::command]
 pub async fn install_update(app: AppHandle, state: State<'_, Updates>, broker: State<'_, Arc<Broker>>) -> Result<()> {
     if !supported() {
@@ -200,7 +340,7 @@ pub async fn install_update(app: AppHandle, state: State<'_, Updates>, broker: S
     if broker.unsaved() != 0 || broker.busy() != 0 || broker.work().files != 0 {
         return Err("work");
     }
-    let mut file = package
+    let file = package
         .file
         .as_ref()
         .ok_or("expired")?
@@ -208,19 +348,38 @@ pub async fn install_update(app: AppHandle, state: State<'_, Updates>, broker: S
         .map_err(|_| "storage")?;
     let release = package.release.clone();
     let b = broker.inner().clone();
+    #[cfg(target_os = "linux")]
+    let image = app.env().appimage.map(std::path::PathBuf::from);
     state.installing.store(true, Ordering::Release);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        // Installing unpacks a second copy in the temporary folder.
-        if !file.metadata().is_ok_and(|m| fits(m.len())) {
-            return Err("space");
+        let bytes = package_bytes(&file)?;
+        let ready = || {
+            if b.unsaved() != 0 || b.busy() != 0 || b.work().files != 0 {
+                Err("work")
+            } else {
+                Ok(())
+            }
+        };
+        #[cfg(target_os = "linux")]
+        if matches!(bundle_type(), Some(BundleType::AppImage)) {
+            release.verify(&bytes).map_err(failure)?;
+            return replace_appimage(image.as_deref().ok_or("install")?, &bytes, ready);
         }
-        let mut bytes = Vec::new();
-        file.rewind()
-            .and_then(|_| file.read_to_end(&mut bytes))
-            .map_err(|_| "storage")?;
-        if b.unsaved() != 0 || b.busy() != 0 || b.work().files != 0 {
-            return Err("work");
+        #[cfg(target_os = "macos")]
+        {
+            release.verify(&bytes).map_err(failure)?;
+            let exe = std::env::current_exe().map_err(|_| "install")?;
+            check_bundle_space(&bytes, exe.ancestors().nth(3).ok_or("install")?)?;
         }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let exe = std::env::current_exe().map_err(|_| "install")?;
+            let size = bytes.len() as u64;
+            if !fits(size) || Broker::room(exe.parent().ok_or("install")?, size).is_err() {
+                return Err("space");
+            }
+        }
+        ready()?;
         // install verifies the bytes again, then uses the platform's updater and rollback path.
         release.install(bytes).map_err(|e| match failure(e) {
             "signature" => "signature",
@@ -274,6 +433,9 @@ pub fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
+    #[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+    use std::io::Seek;
     #[test]
     fn only_a_versioned_github_asset_is_allowed() {
         for url in [
@@ -303,16 +465,21 @@ mod tests {
             .into_bytes();
         let thread = std::thread::spawn(move || {
             // The package is announced as large and only begun, so a download that goes on would fail otherwise.
-            for (body, size) in [(manifest.clone(), manifest.len()), (vec![0; 1024], 1 << 30)] {
+            for (body, size) in [
+                (manifest.clone(), manifest.len()),
+                (vec![0; 1024], 1 << 30),
+                (vec![0; 1024], 0),
+            ] {
                 let (mut client, _) = listener.accept().unwrap();
                 let mut buf = [0; 4096];
                 assert!(client.read(&mut buf).unwrap() > 0);
-                write!(
-                    client,
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {size}\r\n\r\n"
-                )
-                .unwrap();
-                client.write_all(&body).unwrap();
+                let length = if size == 0 {
+                    String::new()
+                } else {
+                    format!("Content-Length: {size}\r\n")
+                };
+                write!(client, "HTTP/1.1 200 OK\r\nConnection: close\r\n{length}\r\n").unwrap();
+                let _ = client.write_all(&body);
             }
         });
         let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
@@ -340,8 +507,70 @@ mod tests {
             let (_tx, rx) = oneshot::channel();
             let out = fetch(&release, rx, |_, _| {}, |bytes| bytes < 1 << 20).await;
             assert_eq!(out.unwrap_err(), "space");
+            // No Content-Length: refuse the first chunk before writing when there is no room.
+            let (_tx, rx) = oneshot::channel();
+            let out = fetch(&release, rx, |_, _| panic!("should not write"), |_| false).await;
+            assert_eq!(out.unwrap_err(), "space");
         });
         thread.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_before_appimage_replacement_leaves_the_old_executable_in_place() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let program = tmp.path().join("app.AppImage");
+        let mut old = [0u8; 64];
+        old[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        old[8..11].copy_from_slice(b"AI\x02");
+        old[18] = 62;
+        fs::write(&program, old).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o750)).unwrap();
+        let mut new = old.to_vec();
+        new.resize(288, 0);
+        new[40] = 64;
+        new[58] = 64;
+        new[60] = 2;
+        new[192..196].copy_from_slice(b"hsqs");
+        new[192 + 28] = 4;
+        new[192 + 40..192 + 48].copy_from_slice(&((1u64 << 20) - 192).to_le_bytes());
+        new[192 + 64] = 96;
+        new[192 + 72] = 120;
+        new.resize(1 << 20, 7);
+        for size in [64, 191, 192, 287, new.len() - 1] {
+            assert_eq!(replace_appimage(&program, &new[..size], || Ok(())), Err("install"));
+            assert_eq!(fs::read(&program).unwrap(), old);
+        }
+        let mut overflow = new.clone();
+        overflow[40..48].fill(255);
+        assert_eq!(replace_appimage(&program, &overflow, || Ok(())), Err("install"));
+        assert_eq!(fs::read(&program).unwrap(), old);
+        let stopped = replace_appimage(&program, &new, || {
+            assert_eq!(fs::read(&program).unwrap(), old);
+            Err("work")
+        });
+        assert_eq!(stopped, Err("work"));
+        assert_eq!(fs::read(&program).unwrap(), old);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        assert_eq!(
+            replace_appimage(&program, b"not an executable", || Ok(())),
+            Err("install")
+        );
+        assert_eq!(fs::read(&program).unwrap(), old);
+        let changed = replace_appimage(&program, &new, || {
+            let other = tmp.path().join("replacement");
+            fs::write(&other, b"another program").unwrap();
+            fs::rename(&other, &program).unwrap();
+            Ok(())
+        });
+        assert_eq!(changed, Err("install"));
+        assert_eq!(fs::read(&program).unwrap(), b"another program");
+        fs::write(&program, old).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o750)).unwrap();
+        replace_appimage(&program, &new, || Ok(())).unwrap();
+        assert_eq!(fs::read(&program).unwrap(), new);
+        assert_eq!(fs::metadata(program).unwrap().permissions().mode() & 0o777, 0o750);
     }
 
     #[cfg(target_os = "macos")]
@@ -427,6 +656,8 @@ mod tests {
             assert!(lied.install(&bytes).is_err());
             assert!(release.install(b"tampered").is_err());
             assert!(fs::read_to_string(&exe).unwrap().contains("installed"));
+            check_bundle_space(&bytes, path).unwrap();
+            assert_eq!(check_bundle_space(b"bad archive", path), Err("install"));
             release.install(bytes).unwrap();
             assert_eq!(Command::new(&exe).output().unwrap().stdout, b"new\n");
         });
@@ -448,7 +679,8 @@ mod tests {
             .unwrap()
             .success());
         let program = path.join("installed/QuireHut.AppImage");
-        let untouched = || fs::read(&program).unwrap() == b"old program";
+        let original = fs::read(&program).unwrap();
+        let untouched = || fs::read(&program).unwrap() == original;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let manifest = fs::read(path.join("latest.json")).unwrap();
@@ -547,7 +779,15 @@ mod tests {
                 assert!(untouched(), "{file}");
             }
 
-            release.install(&bytes).unwrap();
+            let mut truncated = release.clone();
+            truncated.signature = fs::read_to_string(path.join("short.bin.sig")).unwrap();
+            let short = fs::read(path.join("short.bin")).unwrap();
+            truncated.verify(&short).unwrap();
+            assert_eq!(replace_appimage(&program, &short, || Ok(())), Err("install"));
+            assert!(untouched());
+
+            release.verify(&bytes).unwrap();
+            replace_appimage(&program, &bytes, || Ok(())).unwrap();
             assert_eq!(fs::read(&program).unwrap(), bytes);
             assert_eq!(fs::metadata(&program).unwrap().permissions().mode() & 0o777, 0o755);
             // The version that is now installed is not offered again, and nothing older either.

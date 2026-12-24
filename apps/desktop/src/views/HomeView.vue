@@ -145,7 +145,7 @@ onMounted(refreshHistory);
           <span class="grow clip"
             >{{ u.name }}
             <span class="muted"
-              >{{ u.changes === 1 ? 'One change' : `${u.changes} changes` }},
+              ><template v-if="u.changes">{{ u.changes === 1 ? 'One change' : `${u.changes} changes` }}, </template>
               {{ new Date(u.when).toLocaleString(settings.language, { dateStyle: 'medium', timeStyle: 'short' }) }}</span
             ></span
           >

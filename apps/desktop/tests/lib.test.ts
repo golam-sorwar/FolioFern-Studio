@@ -627,3 +627,34 @@ describe('what a person is told', () => {
     expect(lost.next).not.toContain('Repair');
   });
 });
+
+describe('catalogue settings', () => {
+  for (const tool of tools) {
+    if (tool.view !== 'form') continue;
+    it(`validates each setting for ${tool.name}`, () => {
+      const initial = start(tool.fields);
+      expect(tool.button).toBeTruthy();
+      for (const field of tool.fields) {
+        const { key } = field;
+        const problem = (value: string | number) => problems([{ ...field, when: undefined }], { ...initial, [key]: value })[key];
+        if (field.type === 'select' || field.type === 'choice') {
+          const values = field.options.map(([value]) => value);
+          expect(values).toContain(field.value);
+          expect(new Set(values).size).toBe(values.length);
+          for (const [value, label] of field.options) {
+            expect(label.trim()).not.toBe('');
+            expect(problem(value), key).toBeUndefined();
+          }
+          expect(problem('invalid-choice'), key).toBeTruthy();
+        }
+        if (field.type === 'number' || field.type === 'length') {
+          expect(problem(Number.NaN), key).toBeTruthy();
+          expect(problem(' '), key).toBeTruthy();
+          if (field.min !== undefined) expect(problem(field.min - 1), key).toBeTruthy();
+          if (field.max !== undefined) expect(problem(field.max + 1), key).toBeTruthy();
+          if (field.type === 'number' && !field.decimal) expect(problem(1.25), key).toBeTruthy();
+        }
+      }
+    });
+  }
+});

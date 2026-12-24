@@ -1,11 +1,11 @@
 //! Structured, plain-text, spreadsheet and Word document comparisons, regression profiles and neutral reports.
+use crate::devtools::structured::{layout_json, unique_json, ExactJson as Value};
 use crate::{ooxml, text::esc};
 use ff_core::{
     Area, DiffLineKind, FfError, FileDiffReport, Result, StructuredDiffItem, TextDiffLine, TextDiffOptions, Warning,
 };
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -123,10 +123,35 @@ fn within_numeric_tolerance(item: &StructuredDiffItem, tol: f64) -> bool {
     let (Some(l), Some(r)) = (item.left_value.as_deref(), item.right_value.as_deref()) else {
         return false;
     };
+    if tol == 0.0 {
+        return false;
+    }
+    // Work in a common decimal unit, so a rounded float cannot mask a difference in an identifier.
+    let exact = || -> Option<bool> {
+        let a = decimal(l.trim())?;
+        let b = decimal(r.trim())?;
+        let tolerance = decimal(&tol.to_string())?;
+        let unit = a.2.min(b.2).min(tolerance.2);
+        let scaled = |(negative, digits, exp): (bool, String, i64)| -> Option<i128> {
+            if digits.is_empty() {
+                return Some(0);
+            }
+            let n = digits.parse::<i128>().ok()?;
+            let shift = u32::try_from(exp.checked_sub(unit)?).ok()?;
+            let value = n.checked_mul(10i128.checked_pow(shift)?)?;
+            Some(if negative { -value } else { value })
+        };
+        Some(scaled(a)?.abs_diff(scaled(b)?) <= scaled(tolerance)? as u128)
+    };
+    if let Some(within) = exact() {
+        return within;
+    }
+    // For extreme scales apply tolerance only when the difference exceeds rounding uncertainty.
     let (Ok(lv), Ok(rv)) = (l.trim().parse::<f64>(), r.trim().parse::<f64>()) else {
         return false;
     };
-    lv.is_finite() && rv.is_finite() && (lv - rv).abs() <= tol
+    let uncertainty = (lv.abs() + rv.abs()) * f64::EPSILON;
+    lv.is_finite() && rv.is_finite() && (lv - rv).abs() + uncertainty < tol
 }
 
 fn matches_ignored_path(path: &str, ignored: &[String]) -> bool {
@@ -806,10 +831,14 @@ pub fn diff_json(left: &[u8], right: &[u8], left_name: &str, right_name: &str) -
     let left_body = left.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(left);
     let right_body = right.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(right);
 
-    let left_val: Value =
-        serde_json::from_slice(left_body).map_err(|_| FfError::damaged("the left JSON file could not be parsed"))?;
-    let right_val: Value =
-        serde_json::from_slice(right_body).map_err(|_| FfError::damaged("the right JSON file could not be parsed"))?;
+    let left_val = unique_json(
+        std::str::from_utf8(left_body).map_err(|_| FfError::damaged("the left JSON file is not UTF-8"))?,
+        true,
+    )?;
+    let right_val = unique_json(
+        std::str::from_utf8(right_body).map_err(|_| FfError::damaged("the right JSON file is not UTF-8"))?,
+        true,
+    )?;
 
     let mut items = Vec::new();
     let mut truncated = false;
@@ -865,7 +894,13 @@ fn json_path_or_root(path: &str) -> String {
 }
 
 fn compact_json_preview(val: &Value) -> String {
-    let raw = serde_json::to_string(val).unwrap_or_default();
+    let raw = match val {
+        Value::String(s) => serde_json::to_string(s).unwrap_or_default(),
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => (*n).to_owned(),
+        Value::Array(_, raw) | Value::Object(_, raw) => layout_json(raw, 0),
+    };
     truncate_chars(&raw, MAX_VALUE_PREVIEW_CHARS)
 }
 
@@ -878,23 +913,36 @@ fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
-fn json_numbers_equal(a: &serde_json::Number, b: &serde_json::Number) -> bool {
+/// Sign, significant digits and decimal exponent, without allocating padding for large exponents.
+fn decimal(raw: &str) -> Option<(bool, String, i64)> {
+    let (part, power) = match raw.split_once(['e', 'E']) {
+        Some((part, exp)) => (part, exp.parse::<i64>().ok()?),
+        None => (raw, 0),
+    };
+    let unsigned = part.strip_prefix(['+', '-']).unwrap_or(part);
+    if unsigned.matches('.').count() > 1 {
+        return None;
+    }
+    let digits = unsigned.replace('.', "");
+    if digits.is_empty() || !digits.bytes().all(|d| d.is_ascii_digit()) {
+        return None;
+    }
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some((false, String::new(), 0));
+    }
+    let significant = digits.trim_end_matches('0');
+    let places = part.split_once('.').map_or(0, |(_, f)| f.len());
+    let shift = (digits.len() - significant.len()) as i64 - places as i64;
+    Some((raw.starts_with('-'), significant.into(), power.checked_add(shift)?))
+}
+
+/// Compare the exact decimal digits, including scientific notation, without rounding identifiers.
+fn numbers_equal(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
-    if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
-        return x == y;
-    }
-    if let (Some(x), Some(y)) = (a.as_u64(), b.as_u64()) {
-        return x == y;
-    }
-    match (a.as_f64(), b.as_f64()) {
-        (Some(x), Some(y)) if x == y => {
-            (a.as_i64().is_none() && b.as_i64().is_none() && a.as_u64().is_none() && b.as_u64().is_none())
-                || x.abs() < 9_007_199_254_740_992.0
-        }
-        _ => false,
-    }
+    matches!((decimal(a),decimal(b)), (Some(x),Some(y)) if x == y)
 }
 
 fn compare_json_values(
@@ -917,8 +965,8 @@ fn compare_json_values(
         (Value::Null, Value::Null) => Ok(()),
         (Value::Bool(a), Value::Bool(b)) if a == b => Ok(()),
         (Value::String(a), Value::String(b)) if a == b => Ok(()),
-        (Value::Number(a), Value::Number(b)) if json_numbers_equal(a, b) => Ok(()),
-        (Value::Object(lmap), Value::Object(rmap)) => {
+        (Value::Number(a), Value::Number(b)) if numbers_equal(a, b) => Ok(()),
+        (Value::Object(lmap, _), Value::Object(rmap, _)) => {
             let mut keys: BTreeSet<&str> = BTreeSet::new();
             for k in lmap.keys() {
                 keys.insert(k.as_str());
@@ -955,7 +1003,7 @@ fn compare_json_values(
             }
             Ok(())
         }
-        (Value::Array(larr), Value::Array(rarr)) => {
+        (Value::Array(larr, _), Value::Array(rarr, _)) => {
             let max_len = larr.len().max(rarr.len());
             for i in 0..max_len {
                 if out.len() >= MAX_STRUCTURED_ITEMS {
@@ -1104,6 +1152,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct XlsxCell {
+    numeric: bool,
     coord: String,
     value: String,
     formula: Option<String>,
@@ -1243,7 +1292,8 @@ pub fn diff_xlsx(left: &[u8], right: &[u8], left_name: &str, right_name: &str) -
                     );
                 }
                 (Some(lc), Some(rc)) => {
-                    let value_diff = lc.value != rc.value;
+                    let value_diff =
+                        lc.value != rc.value && !(lc.numeric && rc.numeric && numbers_equal(&lc.value, &rc.value));
                     let formula_diff = lc.formula != rc.formula;
                     if value_diff {
                         push_item(
@@ -1424,7 +1474,8 @@ fn parse_xlsx_sheet(
                 .and_then(|v| v.text())
                 .unwrap_or("");
 
-            let value = match xml_attr(c, "t").unwrap_or("n") {
+            let kind = xml_attr(c, "t").unwrap_or("n");
+            let value = match kind {
                 "s" => {
                     let idx: usize = raw_v.trim().parse().map_err(|_| bad())?;
                     shared_strings.get(idx).ok_or_else(bad)?.clone()
@@ -1442,7 +1493,7 @@ fn parse_xlsx_sheet(
                     if raw_v.trim().is_empty() {
                         String::new()
                     } else {
-                        normalize_xlsx_number(raw_v)
+                        raw_v.trim().to_owned()
                     }
                 }
             };
@@ -1454,7 +1505,15 @@ fn parse_xlsx_sheet(
             if *total_cells > MAX_XLSX_CELLS {
                 return Err(FfError::invalid("this workbook has too many cells to compare"));
             }
-            cells.insert((row_idx, col_idx), XlsxCell { coord, value, formula });
+            cells.insert(
+                (row_idx, col_idx),
+                XlsxCell {
+                    coord,
+                    value,
+                    formula,
+                    numeric: kind == "n",
+                },
+            );
         }
     }
 
@@ -1508,21 +1567,6 @@ fn parse_cell_coord(r: &str) -> Option<(u32, u32, String)> {
     }
     let col = col.checked_sub(1).filter(|&c| c < 16_384)?;
     Some((row, col, format!("{}{row}", letters.to_ascii_uppercase())))
-}
-
-fn normalize_xlsx_number(s: &str) -> String {
-    match s.trim().parse::<f64>() {
-        Ok(v) if v.is_finite() && v.abs() < 1e15 && (v == 0.0 || v.abs() >= 1e-9) => {
-            let whole = if v.abs() < 1.0 { 0 } else { v.abs().log10() as usize + 1 };
-            let t = format!("{v:.*}", 15usize.saturating_sub(whole.min(15)));
-            if t.contains('.') {
-                t.trim_end_matches('0').trim_end_matches('.').into()
-            } else {
-                t
-            }
-        }
-        _ => s.trim().into(),
-    }
 }
 
 // ---- 4. DOCX comparison (C02) ----
@@ -2699,6 +2743,22 @@ mod tests {
     }
 
     #[test]
+    fn exact_json_ids_and_repeated_fields_never_silently_match() {
+        let compare = |a: &str, b: &str| diff_json(a.as_bytes(), b.as_bytes(), "a.json", "b.json");
+        let a = "1234567890123456789012345";
+        let b = "1234567890123456789012346";
+        let report = compare(a, b).unwrap();
+        assert!(!report.equal);
+        assert_eq!(report.structured[0].left_value.as_deref(), Some(a));
+        assert_eq!(report.structured[0].right_value.as_deref(), Some(b));
+        assert!(!compare("1.000000000000000001", "1").unwrap().equal);
+        assert!(compare("12.00e-1", "1.2").unwrap().equal);
+        assert!(compare("-0.00", "0").unwrap().equal);
+        assert!(!compare("1", r#""1""#).unwrap().equal);
+        assert!(compare(r#"{"x":0,"\u0078":1}"#, r#"{"x":1}"#).is_err());
+    }
+
+    #[test]
     fn reordered_json_keys_compare_equal_and_reordered_arrays_differ() {
         let left = br#"{"user":{"name":"Ada","role":"admin"},"items":[1,2,3]}"#;
         let right_reordered_keys = br#"{"items":[1,2,3],"user":{"role":"admin","name":"Ada"}}"#;
@@ -2773,6 +2833,39 @@ mod tests {
         let rep2 = diff_text(latin1, utf8_cafe, "l1.txt", "u8.txt", &TextDiffOptions::default()).unwrap();
         assert!(rep2.equal);
         assert_eq!(rep2.left_encoding.as_deref(), Some("Latin-1"));
+    }
+
+    #[test]
+    fn profile_tolerance_and_workbook_comparison_do_not_round_away_differences() {
+        let mut report = diff_json(b"1234567890123456789012345", b"1234567890123456789012346", "a", "b").unwrap();
+        apply_profile(
+            &mut report,
+            &CompareProfile {
+                numeric_tolerance: Some(0.01),
+                ..Default::default()
+            },
+        );
+        assert!(!report.equal);
+        let mut edge = diff_json(b"1.01", b"1", "a", "b").unwrap();
+        apply_profile(
+            &mut edge,
+            &CompareProfile {
+                numeric_tolerance: Some(0.01),
+                ..Default::default()
+            },
+        );
+        assert!(edge.equal);
+        let sheet = |a, b| {
+            make_xlsx(&[(
+                "Data",
+                &format!(r#"<row r="1"><c r="A1"><v>{a}</v></c><c r="B1"><v>{b}</v></c></row>"#),
+            )])
+        };
+        let a = sheet("1.000000000000000001", "12");
+        let b = sheet("1.000000000000000002", "1.20e1");
+        let comparison = diff_xlsx(&a, &b, "a", "b").unwrap();
+        assert_eq!(comparison.changed, 1);
+        assert_eq!(comparison.structured[0].path, "Data!A1");
     }
 
     #[test]

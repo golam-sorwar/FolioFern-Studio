@@ -142,6 +142,8 @@ const profile = ref<string>('document'),
   resultFormat = ref<OutputFormat | null>(null),
   resultAt = ref(0),
   altTarget = ref<OutputFormat | ''>(''),
+  submitting = ref(false),
+  selectingDestination = ref(false),
   converting = ref(false),
   printSource = shallowRef<Printable | null>(null),
   printHandle = ref('');
@@ -166,7 +168,9 @@ const {
 } = useSheets();
 const feeder = computed(() => fromFeeder(source.value)),
   glass = computed(() => can.value?.sources.find((s) => !fromFeeder(s))),
-  idle = computed(() => !busy.value && !working.value && left.value < 0),
+  idle = computed(
+    () => !job.value && !submitting.value && !selectingDestination.value && !busy.value && !working.value && left.value < 0,
+  ),
   opened = computed(() => sheets.value[open.value]);
 const selectedDevice = computed(
   () => list.value?.devices.find((d) => d.id === device.value) ?? (used.value?.id === device.value ? used.value : undefined),
@@ -180,10 +184,15 @@ const customLimit = computed(() => maxSheet(can.value));
 const customArea = computed(() => clampSheet(customPaper, can.value));
 const saved = computed(() => {
   const s = job.value ? jobs.get(job.value) : undefined;
-  return !!s && ended(s.state) && s.items.flatMap((i) => i.outputs).some((o) => o.saved);
+  return (
+    !!s &&
+    s.state === 'completed' &&
+    s.items.length > 0 &&
+    s.items.every((i) => i.state === 'completed' && i.outputs.length > 0 && i.outputs.every((o) => o.saved))
+  );
 });
 unsaved.set(props.id, () => sheets.value.length > 0 && !saved.value);
-running.set(props.id, () => busy.value === 'scanning' || underWay(job.value));
+running.set(props.id, () => submitting.value || busy.value === 'scanning' || underWay(job.value));
 
 /** Looks for scanners again while keeping the device and settings that were chosen. */
 async function search() {
@@ -359,7 +368,8 @@ async function request(o: {
     });
     // The answer can overtake the last pages.
     for (let i = 0; i < 100 && got.length < sent; i++) await pause(50);
-    whole = true;
+    whole = got.length === sent;
+    if (!whole) problem.value = 'Some scanned pages did not arrive. Check the pages before scanning again.';
   } catch (e) {
     await pause(400);
     if (asError(e).code === 'cancelled') doubt.value = 'The scan was stopped. Finished pages are kept.';
@@ -661,12 +671,15 @@ const planTitle = computed(() => {
 });
 async function chooseDest() {
   const p = plan.value;
-  if (!p) return;
+  if (!p || !idle.value) return;
+  selectingDestination.value = true;
   try {
     const g = p.count === 1 && !p.several ? await call('pickSave', { name: p.files[0] ?? 'Scan.pdf' }) : await call('pickFolder');
     if (g) dest.value = g;
   } catch (e) {
     report(e);
+  } finally {
+    selectingDestination.value = false;
   }
 }
 const reading = ref(false);
@@ -700,7 +713,8 @@ async function readNames() {
 }
 async function create() {
   const p = plan.value;
-  if (!idle.value || !p) return;
+  if (!idle.value || !p || reading.value || (base.value === 'card' && full.value.length > 2)) return;
+  submitting.value = true;
   const chosenDest = dest.value && (dest.value.folder || (!p.several && p.count <= 1)) ? dest.value : null;
   if (dest.value && !chosenDest) dest.value = null;
   try {
@@ -716,7 +730,10 @@ async function create() {
         resource: settings.resource,
       },
     });
-    await track(id);
+    if (closed) {
+      void dropJob(id);
+      return;
+    }
     job.value = id;
     jobsMade.add(id);
     jobDest.value = chosenDest;
@@ -726,6 +743,8 @@ async function create() {
     void finished(id).catch(report);
   } catch (e) {
     report(e);
+  } finally {
+    submitting.value = false;
   }
 }
 
@@ -1399,12 +1418,12 @@ onUnmounted(() => {
             </button>
             <label v-for="(s, i) in full" :key="s.id" class="field"
               ><span class="label">Name of receipt {{ i + 1 }}</span
-              ><input v-model="names[s.id]" class="input" maxlength="120"
+              ><input v-model="names[s.id]" :disabled="!idle" class="input" maxlength="120"
             /></label>
           </template>
           <label v-if="base === 'card'" class="field"
             ><span class="label">Page</span
-            ><select v-model="cardPaper" class="select">
+            ><select v-model="cardPaper" :disabled="!idle" class="select">
               <option value="a4">A4</option>
               <option value="letter">US Letter</option>
             </select></label
@@ -1424,14 +1443,16 @@ onUnmounted(() => {
             </div>
           </div>
           <button type="button" class="btn wide" :disabled="!idle || !plan" @click="chooseDest">{{ chooseDestLabel }}</button>
-          <button v-if="dest && destFits" type="button" class="link" @click="dest = null">Save later instead</button>
+          <button v-if="dest && destFits" type="button" class="link" :disabled="!idle" @click="dest = null">
+            Save later instead
+          </button>
           <button
             type="button"
             class="btn primary big wide"
             :disabled="!idle || reading || (base === 'card' && full.length > 2)"
             @click="create()"
           >
-            {{ createLabel }}
+            {{ submitting ? 'Starting…' : createLabel }}
           </button>
           <p v-if="base === 'card' && full.length > 2" class="hint">A card has two sides. Remove the other pages.</p>
         </template>

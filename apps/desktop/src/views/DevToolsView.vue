@@ -218,7 +218,7 @@ const u04Preview = computed(() => {
     const d = new Date(res.ms);
     const how = u04Unit.value === 'auto' ? 'judged from the size of the number' : 'as chosen';
     const lines = [`Read as: ${res.unit}, ${how}`, `UTC: ${d.toISOString()}`, `Local: ${d.toLocaleString()}`];
-    lines.push(`Seconds: ${Math.floor(res.ms / 1000)}`, `Milliseconds: ${Math.floor(res.ms)}`);
+    lines.push(`Seconds: ${res.ms / 1000}`, `Milliseconds: ${res.ms}`);
     return { text: lines.join('\n'), error: '' };
   }
   if (!u04Cron.value.trim()) return { text: '', error: '' };
@@ -256,6 +256,17 @@ const u06HarInput = ref('');
 const u06RevealHarSecrets = ref(false);
 const u06RevealHarBodies = ref(false);
 
+const harStart = ref(0);
+const harSize = 100;
+watch(
+  u06HarInput,
+  () => {
+    harStart.value = 0;
+    u06RevealHarSecrets.value = false;
+    u06RevealHarBodies.value = false;
+  },
+  { flush: 'sync' },
+);
 const u06JwtResult = computed(() => decodeJwtUnverified(u06JwtInput.value));
 const u06HarResult = computed(() =>
   inspectHar(u06HarInput.value, {
@@ -273,7 +284,7 @@ const u06PreviewText = computed(() => {
   }
   const h = u06HarResult.value;
   if (!h.ok) return '';
-  return JSON.stringify(h.entries, null, 2);
+  return JSON.stringify(h.entries.slice(harStart.value, harStart.value + harSize), null, 2);
 });
 
 /* ─────────────────────────── U07: Design & Web Helpers ─────────────────────────── */
@@ -513,10 +524,16 @@ function clearActiveTool() {
   }
 }
 
+function outputText() {
+  if (activeToolId.value !== 'http-jwt' || u06Mode.value !== 'har') return currentPreviewText.value;
+  const h = u06RevealHarSecrets.value || u06RevealHarBodies.value ? inspectHar(u06HarInput.value) : u06HarResult.value;
+  return h.ok ? JSON.stringify(h.entries, null, 2) : '';
+}
+
 /** Explicit user-triggered copy ONLY. Never called automatically. */
 async function handleExplicitCopy() {
-  const res = await copyToClipboard(currentPreviewText.value, true);
-  statusMessage.value = res.ok ? 'Copied preview to clipboard.' : (res.reason ?? 'Could not copy.');
+  const res = await copyToClipboard(outputText(), true);
+  statusMessage.value = res.ok ? 'Copied output to clipboard.' : (res.reason ?? 'Could not copy.');
 }
 
 /** Asks where to save, then has the program write the file there. */
@@ -530,15 +547,15 @@ async function saveThrough(name: string, kind: string, params: Record<string, un
     }
     await invokeDevTool(kind, params, [], grant.grant);
     statusMessage.value = 'Saved output locally.';
-  } catch {
-    statusMessage.value = 'Save is available in the desktop app once the file dialog is granted.';
+  } catch (e) {
+    statusMessage.value = explain(asError(e)).title;
   } finally {
     saving.value = false;
   }
 }
 
 async function handleSaveOutput() {
-  const content = currentPreviewText.value;
+  const content = outputText();
   if (!content) {
     statusMessage.value = 'Nothing to save yet.';
     return;
@@ -653,7 +670,7 @@ defineExpose({
                 class="privacy-badge warn"
                 data-testid="har-privacy-badge"
               >
-                HAR authorization, cookies, query secrets &amp; bodies masked by default
+                Copy and Save include all entries with secrets and bodies masked
               </span>
               <span v-if="activeTool.id === 'design'" class="privacy-badge warn" data-testid="design-privacy-badge">
                 Inert preview — scripts &amp; remote resources blocked
@@ -958,10 +975,26 @@ defineExpose({
             </template>
             <template v-else>
               <p v-if="u06HarResult.ok" class="hint" data-testid="har-mask-summary">
-                {{ u06HarResult.entries.length }} entry(s) · Masked {{ u06HarResult.maskedHeaderCount }} header(s),
-                {{ u06HarResult.maskedQueryCount }} query secret(s), {{ u06HarResult.maskedBodyCount }} body/bodies.
+                Processed {{ u06HarResult.entries.length }} entries and {{ u06HarResult.headerCount }} headers. Masked
+                {{ u06HarResult.maskedHeaderCount }} headers, {{ u06HarResult.maskedQueryCount }} URL values and
+                {{ u06HarResult.maskedBodyCount }} bodies.
               </p>
               <p v-else-if="u06HarInput.trim()" class="bad" role="alert">{{ u06HarResult.error }}</p>
+              <div v-if="u06HarResult.entries.length > harSize" class="row">
+                <button type="button" class="btn" :disabled="!harStart" @click="harStart -= harSize">Previous</button>
+                <span class="hint" role="status"
+                  >Showing {{ harStart + 1 }}–{{ Math.min(harStart + harSize, u06HarResult.entries.length) }} ·
+                  {{ Math.max(0, u06HarResult.entries.length - harStart - harSize) }} remaining</span
+                >
+                <button
+                  type="button"
+                  class="btn"
+                  :disabled="harStart + harSize >= u06HarResult.entries.length"
+                  @click="harStart += harSize"
+                >
+                  Next
+                </button>
+              </div>
               <pre class="preview-box selectable" data-testid="preview-output">{{
                 u06PreviewText || 'Paste a HAR JSON capture or load the example.'
               }}</pre>

@@ -192,11 +192,77 @@ pub fn to_html_files(
     Ok((files, w))
 }
 
+/// Drawing data is named by the grammar, never by labels, comments or ordinary code.
+fn drawing_files(doc: &Document) -> Vec<String> {
+    let mut names = vec![];
+    for (i, block) in doc.tree().blocks.iter().enumerate() {
+        let Block::Extension { family, language, .. } = &block.kind else {
+            continue;
+        };
+        if !matches!(family, MdFamily::Chart | MdFamily::Map) {
+            continue;
+        }
+        let Ok(value) = super::charts::json::read(&doc.code(i)) else {
+            continue;
+        };
+        let rows = |v: &serde_json::Value| {
+            if v.get("values").is_none() {
+                v.get("url").and_then(|u| u.as_str()).map(str::to_owned)
+            } else {
+                None
+            }
+        };
+        match language.to_ascii_lowercase().as_str() {
+            "chart" | "vega-lite" => names.extend(rows(&value["data"])),
+            "map" | "geojson" | "topojson" => {
+                let standalone = language.eq_ignore_ascii_case("map");
+                let settings = if standalone { &value } else { &value["map"] };
+                let base = &settings["base"];
+                names.extend(base.as_str().or_else(|| base["data"].as_str()).map(str::to_owned));
+                if standalone {
+                    names.extend(settings["regions"]["data"].as_str().map(str::to_owned));
+                }
+                names.extend(rows(&settings["regions"]["rows"]));
+                names.extend(rows(&settings["points"]["data"]));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 /// The document with the files it uses in a folder beside it. Without any its bytes stay as they are.
 pub fn to_bundle(doc: &Document, name: &str, beside: &Beside) -> Result<(Files, Vec<Warning>)> {
     let mut files: Files = vec![(format!("{name}.md"), vec![])];
     let (mut list, mut missing): (Vec<(String, String)>, Vec<String>) = (vec![], vec![]);
     let mut places: HashMap<usize, String> = HashMap::new();
+    // Drawing sources keep their names. Resolve them before links so a shared file
+    // has one location in the archive and both references still lead to it.
+    for address in drawing_files(doc) {
+        let local = parse::place(&address) == MdPlace::Local
+            && !address.contains([':', '\\'])
+            && !address.chars().any(char::is_control)
+            && address.split('/').all(|part| !matches!(part.trim(), "" | "." | ".."));
+        let Some(i) = local
+            .then(|| super::charts::data::chosen(&beside.files, &address))
+            .flatten()
+        else {
+            if !missing.contains(&address) {
+                missing.push(address);
+            }
+            continue;
+        };
+        match places.entry(i) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(address.clone());
+                files.push((address, beside.files[i].1.clone()));
+            }
+            std::collections::hash_map::Entry::Occupied(slot) if slot.get() != &address => {
+                missing.push(address);
+            }
+            _ => {}
+        }
+    }
     let all = doc.tree().assets.iter().map(|a| (a.address.clone(), a.place));
     let all = all.chain(attached(doc).into_iter().map(|a| (a.1, MdPlace::Local)));
     for (address, place) in all {
@@ -228,12 +294,9 @@ pub fn to_bundle(doc: &Document, name: &str, beside: &Beside) -> Result<(Files, 
             list.push((address, to));
         }
     }
-    // Lists of sources and numbers for charts are named outside of links, so they keep their names.
-    for (i, (name, b)) in beside.files.iter().enumerate() {
-        let spoken = doc.text().contains(name.as_str());
-        if !places.contains_key(&i) && spoken {
-            files.push((name.replace(['/', '\\'], "_"), b.clone()));
-        }
+    let mut names = std::collections::HashSet::new();
+    if files.iter().any(|(path, _)| !names.insert(path.to_lowercase())) {
+        return Err(FfError::invalid("two files would have the same name in the bundle"));
     }
     files[0].1 = if list.is_empty() {
         doc.save()?

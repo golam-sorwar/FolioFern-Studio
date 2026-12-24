@@ -8,6 +8,11 @@ Please report security problems privately through the repository's private vulne
 
 | Risk | Measure |
 | --- | --- |
+| Sharing a traffic recording | The HAR preview hides sensitive headers, query fields and bodies by default. Copy and Save mask them even after a reveal. Paths and ordinary data may still identify someone. |
+| Unrelated attachments | A Markdown bundle uses parsed references among permitted files. A plain mention of a filename grants no access. |
+| Replacing a copy | The desktop checks the reviewed destination before it starts a replacement and checks its contents again before committing. Retrying or restarting a transfer does not renew approval. A progress file cannot be a payload name. |
+| Interrupted writes | The command line uses private staging receipts for cleanup. A path in the progress list alone cannot authorise deletion. AppImage updates check the signed bytes, executable and filesystem extent, then read back the staged file before renaming it on the same volume. |
+| A modified update | The desktop app accepts versioned packages from the QuireHut GitHub release path. Tauri verifies the signature and signed version against the bundled public key. Update checks and downloads require a user request or opt-in. GitHub receives normal request metadata, including the IP address. Documents and settings stay local. |
 | A malicious PDF, image or Office file | Files are parsed in separate worker processes with no network and with memory and time limits. A crash ends the worker, not the application. |
 | Scripts in documents | PDF scripts, launch actions, Office macros, linked files and XML external entities are never run or loaded. |
 | A compromised page | The page has a strict content policy and can only send typed commands. It holds random handles, never file paths, and has no file, shell or network permission. |

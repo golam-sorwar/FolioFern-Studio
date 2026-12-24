@@ -41,6 +41,9 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 
 ## Decisions worth knowing
 
+- **Interrupted commands** publish versioned state through the export layer. A separate private receipt records each temporary copy and its file identity. A progress list alone cannot authorise removing a file.
+- **Updates** download to a temporary file in the native shell. The verifier reads a memory mapping. A raw Linux AppImage is staged and checked on its destination volume before an atomic rename.
+
 - **Paragraph editing** (`crates/pdf/src/block.rs`, `reflow.rs`) groups text operators into lines and paragraphs, lays the new text out again, and repaints only the lines that changed, at the place of the original operators. Unchanged lines keep their bytes. Underlines, links and what follows move along.
 - **Fonts** are chosen in this order: the paragraph's own embedded font, the same font elsewhere in the document, the same font on this computer if its licence allows embedding, and last a similar included font, which is reported. A letter is used only when the embedded font really contains its outline.
 - **Every edit is checked.** The page is read again afterwards. If any text, picture or shape that was not part of the change differs, the edit is undone and refused.

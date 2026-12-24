@@ -58,7 +58,7 @@ export function tableFromPdf(
   },
   sourceName: string,
 ): DataTable {
-  const columns = Math.max(0, found.columns, ...found.cells.map((c) => c.column + 1));
+  const columns = found.cells.reduce((max, cell) => Math.max(max, cell.column + 1), Math.max(0, found.columns));
   const rowCount = found.cells.reduce((max, c) => Math.max(max, c.row + 1), 0);
   const grid = Array.from({ length: rowCount }, () => Array<string>(columns).fill(''));
   const doubts = new Map<number, number[]>();
@@ -321,13 +321,13 @@ export async function invokeDataCommand<T>(name: string, args?: Record<string, u
     },
     dataSaveProfile: {
       kind: 'data.saveProfile',
-      handles: [],
+      handles: Array.isArray(a.origins) ? a.origins.map(String) : [],
       saveGrant: a.grant ? String(a.grant) : undefined,
       params: { profile: a.profile ?? {} },
     },
     dataExport: {
       kind: 'data.export',
-      handles: [],
+      handles: Array.isArray(a.origins) ? a.origins.map(String) : [],
       saveGrant: a.grant ? String(a.grant) : undefined,
       params: { format: a.format ?? 'xlsx', report: a.report ?? {} },
     },
@@ -1051,12 +1051,13 @@ export function reviewKeeper(review: string): (decisions: ManualDecision[], from
   let described: ComparedFrom | null = null;
   let queue: Promise<void> = Promise.resolve();
   async function send(decisions: ManualDecision[], from: ComparedFrom | null): Promise<void> {
-    if (!decisions.length || !from) {
+    if (!from) {
       if (described) await call('keepReview', { review, decisions: [] });
       described = null;
       return;
     }
-    if (described === from && (await call('keepReview', { review, decisions }))) return;
+    // With no decisions, omitting the comparison would delete the checkpoint.
+    if (decisions.length && described === from && (await call('keepReview', { review, decisions }))) return;
     // A file is named, not copied. Its rows go along only if it no longer reads as it did.
     const say = (rows: boolean) => {
       const side = (s: ComparedSide) => ({ ...s, table: s.handle && !rows ? null : s.table });

@@ -187,6 +187,7 @@ impl Broker {
 
     pub(crate) fn save_transfer_manifest(&self, destination: &str, raw: &Value) -> Result<Reply> {
         let manifest = manifest_from(raw)?;
+        manifest_transfer::validate_manifest(&manifest)?;
         let out = match self.allowed(destination)? {
             crate::store::Allowed::File(p) => p,
             _ => return Err(FfError::invalid("choose a file name")),
@@ -195,10 +196,18 @@ impl Broker {
         if bytes.len() > 32 << 20 {
             return Err(FfError::invalid("the manifest is too large to save"));
         }
-        if let Some(dir) = out.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&out, &bytes)?;
+        let dir = out.parent().ok_or_else(|| FfError::invalid("choose a folder"))?;
+        let name = out
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| FfError::invalid("choose a file name"))?;
+        fs::create_dir_all(dir)?;
+        let staged = self.scratch.join(ff_jobs::id());
+        let published = fs::write(&staged, &bytes)
+            .map_err(FfError::from)
+            .and_then(|()| ff_export::publish(&staged, dir, name, ff_core::recipe::Conflict::Replace, &[]));
+        let _ = fs::remove_file(&staged);
+        published?;
         to_json(serde_json::json!({ "bytes": bytes.len(), "files": manifest.total_files }))
     }
 
@@ -253,18 +262,21 @@ impl Broker {
         handle: Option<&str>,
         inline: &Value,
         policy: &str,
+        replacements: &Value,
     ) -> Result<Reply> {
         let manifest = self.load_manifest(handle, inline)?;
         if !session_id_ok(&manifest.session_id) {
             return Err(FfError::invalid("the transfer manifest is damaged"));
         }
         let state = self.scratch.join(format!("receive-{}.json", manifest.session_id));
-        to_json(manifest_transfer::execute_receive_session(
+        let approved = read_options(replacements)?;
+        to_json(manifest_transfer::execute_reviewed_session(
             &manifest,
             &self.folder(source)?,
             &self.folder(destination)?,
             &state,
             conflict_policy(policy)?,
+            Some(&approved),
             &|| false,
         )?)
     }

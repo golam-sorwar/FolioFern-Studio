@@ -274,6 +274,7 @@ fn a_saved_transfer_list_can_be_opened_later_and_used() {
     let folder = grant_folder(&b, &shell, &send);
     let made = call(&b, json!({"do": "buildTransferManifest", "folder": folder})).unwrap();
     let list = dir.path().join("list.json");
+    fs::hard_link(send.join("note.txt"), &list).unwrap();
     *shell.save.lock().unwrap() = Some(list.clone());
     let to = call(&b, json!({"do": "pickSave", "name": "list.json"})).unwrap();
     call(
@@ -282,6 +283,7 @@ fn a_saved_transfer_list_can_be_opened_later_and_used() {
     )
     .unwrap();
 
+    assert_eq!(fs::read(send.join("note.txt")).unwrap(), b"hello");
     let handle = open_files(&b, &shell, std::slice::from_ref(&list))[0].clone();
     let opened = call(&b, json!({"do": "openTransferManifest", "handle": handle})).unwrap();
     assert_eq!(opened, made);
@@ -294,6 +296,7 @@ fn a_saved_transfer_list_can_be_opened_later_and_used() {
     assert_eq!(copied["copiedFiles"], 1);
 
     fs::write(&list, r#"{"version": 1}"#).unwrap();
+    assert_eq!(fs::read(send.join("note.txt")).unwrap(), b"hello");
     let handle = open_files(&b, &shell, std::slice::from_ref(&list))[0].clone();
     let refused = call(&b, json!({"do": "openTransferManifest", "handle": handle})).unwrap_err();
     assert!(refused.to_string().contains("not a saved transfer list"), "{refused}");
@@ -321,4 +324,45 @@ fn a_new_sync_preview_does_not_take_over_what_an_earlier_run_finished() {
     fs::write(left.join("a.txt"), "BBBB").unwrap();
     assert_eq!(sync()["copiedCount"], 1);
     assert_eq!(fs::read_to_string(right.join("a.txt")).unwrap(), "BBBB");
+}
+
+#[test]
+fn replacing_a_file_requires_review_of_its_current_contents() {
+    let (b, shell, dir) = setup();
+    let (src, dst) = (dir.path().join("from"), dir.path().join("into"));
+    fs::create_dir(&src).unwrap();
+    fs::create_dir(&dst).unwrap();
+    fs::write(src.join("item"), b"new").unwrap();
+    let from = grant_folder(&b, &shell, &src);
+    let into = grant_folder(&b, &shell, &dst);
+    let list = call(&b, json!({"do":"buildTransferManifest","folder":from})).unwrap();
+    let review = || {
+        call(
+            &b,
+            json!({"do":"reviewTransfer","source":from,"destination":into,"manifest":list,"policy":"replace"}),
+        )
+        .unwrap()
+    };
+    let copy = |plan: &Value| {
+        call(&b,json!({"do":"receiveTransfer","source":from,"destination":into,"manifest":list,"policy":"replace","replacements":plan["replacements"]})).unwrap()
+    };
+    let empty = review();
+    let target = dst.join("item");
+    fs::write(&target, b"old").unwrap();
+    assert_eq!(copy(&empty)["conflictFiles"], 1);
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    let old = review();
+    let modified = fs::metadata(&target).unwrap().modified().unwrap();
+    fs::write(&target, b"two").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(copy(&old)["conflictFiles"], 1);
+    assert_eq!(fs::read(&target).unwrap(), b"two");
+    assert_eq!(copy(&review())["copiedFiles"], 1);
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert_eq!(fs::read(src.join("item")).unwrap(), b"new");
 }

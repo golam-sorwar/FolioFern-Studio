@@ -18,6 +18,26 @@ fn parse_opt<T: serde::de::DeserializeOwned + Default>(v: &Value, key: &str) -> 
     }
 }
 
+fn transform_steps(params: &Value) -> Result<Vec<TransformStep>> {
+    let steps: Vec<TransformStep> = parse_opt(params, "steps")?;
+    if steps.len() > 64 {
+        return Err(FfError::invalid("too many transform steps"));
+    }
+    Ok(steps)
+}
+
+// Only pass recognised steps to the preview. Mapping profiles from earlier versions
+// have no steps and continue to load separately.
+fn checked_profile(profile: Value) -> Result<Value> {
+    if profile.get("steps").is_none() {
+        return Ok(profile);
+    }
+    if profile["version"] != 1 || !profile["steps"].is_array() {
+        return Err(FfError::invalid("choose a saved list of transform steps"));
+    }
+    Ok(json!({"version":1,"steps":transform_steps(&profile)?}))
+}
+
 pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> Result<Value> {
     match kind {
         "data.import" => {
@@ -69,14 +89,18 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             }
             let val: Value =
                 serde_json::from_slice(&bytes).map_err(|e| FfError::invalid(format!("invalid profile JSON: {e}")))?;
-            Ok(val)
+            checked_profile(val)
         }
         "data.saveProfile" => {
             let dest = out.ok_or_else(|| FfError::invalid("missing output staging path"))?;
             let profile = params
                 .get("profile")
                 .ok_or_else(|| FfError::invalid("missing profile data"))?;
-            let bytes = serde_json::to_vec_pretty(profile).map_err(|_| FfError::invalid("profile"))?;
+            let bytes = serde_json::to_vec_pretty(&checked_profile(profile.clone())?)
+                .map_err(|_| FfError::invalid("profile"))?;
+            if bytes.len() > 4 << 20 {
+                return Err(FfError::invalid("the profile is too large to reopen"));
+            }
             std::fs::write(dest, &bytes)?;
             Ok(json!({ "bytes": bytes.len() }))
         }
@@ -99,14 +123,7 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             Ok(json!({ "bytes": bytes.len(), "format": format }))
         }
         "data.transform" => {
-            let steps: Vec<TransformStep> = match params.get("steps") {
-                None | Some(Value::Null) => Vec::new(),
-                Some(raw) => serde_json::from_value(raw.clone())
-                    .map_err(|e| FfError::invalid(format!("transform steps: {e}")))?,
-            };
-            if steps.len() > 64 {
-                return Err(FfError::invalid("too many transform steps"));
-            }
+            let steps = transform_steps(params)?;
             let opts: DataImportOptions = parse_opt(params, "options")?;
             let mut files = inputs.iter();
             let mut table: DataTable = if let Some(v) = params.get("table").filter(|v| !v.is_null()) {
@@ -136,6 +153,11 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             }
             let table = data::import_clipboard_cells(text)?;
             serde_json::to_value(table).map_err(|_| FfError::invalid("data table"))
+        }
+        "devtools.har" => {
+            let input = inputs.first().ok_or_else(|| FfError::invalid("choose a HAR file"))?;
+            let report = ff_convert::devtools::http_jwt::inspect_har(&pipeline::read(input)?, &Default::default())?;
+            serde_json::to_value(report).map_err(|_| FfError::invalid("could not prepare the HAR report"))
         }
         "devtools.code" => crate::codes::run(params, out),
         "devtools.save" => {
@@ -425,5 +447,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(joined["rows"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_saved_transform_recipe_reopens_without_table_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("steps.json");
+        let recipe = json!({"version":1,"steps":[{"op":"sort","column":"id","numeric":false,"descending":true}]});
+        run("data.saveProfile", &[], &json!({"profile":recipe}), Some(&path)).unwrap();
+        let on_disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk, recipe);
+        let reopened = run(
+            "data.loadProfile",
+            &[Input {
+                path,
+                name: "steps.json".into(),
+                ..Default::default()
+            }],
+            &json!({}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(reopened, recipe);
+        let damaged = file(dir.path(), "bad.json", r#"{"version":1,"steps":[{"op":"filter"}]}"#);
+        assert!(run("data.loadProfile", &[damaged], &json!({}), None).is_err());
     }
 }

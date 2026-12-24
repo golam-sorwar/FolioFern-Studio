@@ -565,7 +565,7 @@ async function cancelLast() {
 const uncertain = computed(() => (sides.value === 'hand' && handPass[hand.stage] === 'uncertain' ? hand.stage : null));
 async function print() {
   const s = shown.value;
-  if (!s || !made.ready.value || progress.value >= 0) return;
+  if (!s || !made.ready.value || progress.value >= 0 || queueRunning.value) return;
   if (recovery.value && !recoveryChecked.value) return notify('Check the printer first', recovery.value.next, 'error');
   progress.value = 0;
   const handMode = direct.value && sides.value === 'hand',
@@ -601,8 +601,8 @@ async function print() {
         }
         calibrated.value = true;
         notify('Backs sent', printer.value);
-      } else notify('Sent to the printer', printer.value);
-    } else
+      } else notify('Submitted to the print queue', printer.value);
+    } else {
       await printPages(
         s.session,
         sheets.value,
@@ -613,6 +613,8 @@ async function print() {
           return !gone;
         },
       );
+      notify('Passed to the print dialog', 'Check the printer to confirm the result.', 'info');
+    }
     emit('close');
   } catch (e) {
     if (handMode) {
@@ -690,13 +692,19 @@ watch(batchMode, (on) => {
   if (on && !queue.value.length) addQueue();
   if (!on) confirming.value = false;
 });
-const totals = computed(() => queueTotals(queue.value, each.value)),
-  pendingCount = computed(() => queue.value.filter((j) => j.status !== 'sent' && j.status !== 'skipped').length),
+const totals = computed(() =>
+    queueTotals(
+      queue.value.filter((j) => j.status === 'pending'),
+      each.value,
+    ),
+  ),
+  pendingCount = computed(() => queue.value.filter((j) => j.status === 'pending').length),
   failedCount = computed(() => queue.value.filter((j) => j.status === 'failed' || j.status === 'uncertain').length),
   queueInvalid = computed(() => queue.value.some((j) => !pageList(j.pages, j.count, { current: 0, selected: [] })));
 function statusText(j: PrintJob): string {
   if (j.status === 'sending') return 'Submitting…';
-  if (j.status === 'sent') return 'Submitted';
+  if (j.status === 'sent') return 'Submitted to print queue';
+  if (j.status === 'dialog') return 'Passed to dialog · printing unconfirmed';
   if (j.status === 'failed') return 'Not sent';
   if (j.status === 'uncertain') return 'Check printer';
   if (j.status === 'skipped') return 'Skipped';
@@ -792,7 +800,7 @@ function askQueue() {
   if (queueInvalid.value)
     return notify('Check the page numbers', 'Use numbers within the pages of each file, such as 1-3, 7 or all', 'error');
   if (recovery.value && !recoveryChecked.value) return notify('Check the printer first', recovery.value.next, 'error');
-  if (!pendingCount.value) return notify('Already sent', 'Every file in the queue has been sent', 'info');
+  if (!pendingCount.value) return notify('No pending files', 'Check the status of each file.', 'info');
   confirming.value = true;
 }
 class SendUncertain extends Error {
@@ -805,7 +813,7 @@ function failure(e: unknown): string {
   const x = explain(asError(e));
   return x.next || x.title;
 }
-async function printOne(item: QueueItem, proof: boolean): Promise<void> {
+async function printOne(item: QueueItem, proof: boolean): Promise<'sent' | 'dialog'> {
   const spec = proof ? (proofJob(item)?.pages ?? item.pages) : item.pages,
     list = pageList(spec, item.count, { current: 0, selected: [] });
   if (!list?.length) throw new Error('Check the page numbers');
@@ -864,6 +872,7 @@ async function printOne(item: QueueItem, proof: boolean): Promise<void> {
       throw new Error(err ? explain(err).next || explain(err).title : 'The print pages could not be made');
     }
     handle = (await call('useOutput', { handle: out.handle })).handle;
+    if (gone) throw new Error('Print preparation cancelled.');
     if (direct.value) {
       const matched = mediaMatch(details.value?.papers ?? [], paper, borderless.value),
         explicitSub =
@@ -889,6 +898,7 @@ async function printOne(item: QueueItem, proof: boolean): Promise<void> {
       } catch (e) {
         throw new SendUncertain(e);
       }
+      return 'sent';
     } else {
       const s = await call('open', { handle });
       try {
@@ -900,10 +910,12 @@ async function printOne(item: QueueItem, proof: boolean): Promise<void> {
           item.name,
           (n) => {
             progress.value = n;
-            return !stopQueue.value && !gone;
+            return !gone;
           },
         );
+        return 'dialog';
       } finally {
+        progress.value = -1;
         forget(s.session);
         void call('close', { session: s.session }).catch(() => undefined);
       }
@@ -914,7 +926,7 @@ async function printOne(item: QueueItem, proof: boolean): Promise<void> {
   }
 }
 async function runQueue(only?: ReadonlySet<string>) {
-  if (queueRunning.value) return;
+  if (queueRunning.value || progress.value >= 0) return;
   queueRunning.value = true;
   stopQueue.value = false;
   confirming.value = false;
@@ -928,8 +940,8 @@ async function runQueue(only?: ReadonlySet<string>) {
       } else if (item.status !== 'pending') continue;
       queue.value = queuePatch(queue.value, item.id, { status: 'sending', error: undefined }) as QueueItem[];
       try {
-        await printOne(item, false);
-        queue.value = queueDone(queue.value, item.id, true) as QueueItem[];
+        const status = await printOne(item, false);
+        queue.value = queuePatch(queue.value, item.id, { status }) as QueueItem[];
         await readDetails(printer.value, false);
       } catch (e) {
         const uncertain = e instanceof SendUncertain,
@@ -946,16 +958,17 @@ async function runQueue(only?: ReadonlySet<string>) {
   }
 }
 async function proofCopy() {
-  if (queueRunning.value || queueInvalid.value) return;
+  if (queueRunning.value || queueInvalid.value || progress.value >= 0) return;
   if (recovery.value && !recoveryChecked.value) return notify('Check the printer first', recovery.value.next, 'error');
-  const target = queue.value.find((j) => j.status !== 'sent' && j.status !== 'skipped' && !j.proofSent);
+  const target = queue.value.find((j) => j.status === 'pending' && !j.proofSent);
   if (!target) return notify('No proof needed', 'Every queued file already has a proof copy', 'info');
   const proof = proofJob(target);
   if (!proof) return notify('Check the page numbers', 'Use numbers within the pages of each file', 'error');
   queueRunning.value = true;
   stopQueue.value = false;
   try {
-    await printOne({ ...target, ...proof }, true);
+    if ((await printOne({ ...target, ...proof }, true)) === 'dialog')
+      return notify('Proof passed to the print dialog', 'Check the printer to confirm the result.', 'info');
     queue.value = queuePatch(queue.value, target.id, { proofSent: true }) as QueueItem[];
     await readDetails(printer.value, false);
     notify('Proof copy sent', `${target.name} · first page, one copy`);

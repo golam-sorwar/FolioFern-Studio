@@ -2,7 +2,16 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { unsaved } from '@/lib/store';
-import { buildVCardPayload, buildWifiPayload, DEV_TOOLS, testRegexBounded, type DevToolId } from '@/lib/devtools';
+import {
+  inspectHar,
+  generateCodeFromJson,
+  compareEnvTexts,
+  buildVCardPayload,
+  buildWifiPayload,
+  DEV_TOOLS,
+  testRegexBounded,
+  type DevToolId,
+} from '@/lib/devtools';
 import DevToolsView from '@/views/DevToolsView.vue';
 
 const app = vi.hoisted(() => ({ calls: [] as [string, any][], copied: [] as string[] }));
@@ -157,6 +166,12 @@ describe('code made from records', () => {
     expect(preview(await generate(input, 'PHP'))).toContain('public string $first_name,');
   });
 
+  it('keeps quoted table names as entered', async () => {
+    const w = await generate('{"id":1}', 'SQL INSERT');
+    await fill(w, 'u02-name', 'sales "Q1"');
+    expect(preview(w)).toContain('INSERT INTO "sales ""Q1"""');
+  });
+
   it('refuses what it would otherwise leave out', async () => {
     expect(alerts(await generate('[{"id":1},5]', 'SQL INSERT'))).toContain('Item 2 is not an object');
     expect(alerts(await generate('[{"id":1,"id":2}]', 'SQL INSERT'))).toContain('“id” is written more than once');
@@ -177,6 +192,18 @@ describe('patterns', () => {
     await settle();
     expect(preview(w)).toContain('#1 @1: bbb');
     expect(made.length).toBeGreaterThan(0);
+  });
+
+  it('advances zero-width Unicode matches by complete code points', () => {
+    const found = testRegexBounded('(?=.)', '🙂a', 'gu');
+    expect(found.matches.map((m) => m.index)).toEqual([0, 2]);
+    expect(found.truncated).toBe(false);
+  });
+
+  it('reports invalid flags and marks truncation only when a match was omitted', () => {
+    expect(testRegexBounded('.', 'a', 'giX').ok).toBe(false);
+    expect(testRegexBounded('.', 'ab', 'g', 2).truncated).toBe(false);
+    expect(testRegexBounded('.', 'abc', 'g', 2).truncated).toBe(true);
   });
 
   it('stops a pattern that takes too long', async () => {
@@ -228,6 +255,18 @@ describe('times', () => {
     const w = await time('946684800');
     await fill(w, 'u04-unit', 'milliseconds');
     expect(preview(w)).toContain('UTC: 1970-01-11');
+  });
+
+  it('keeps millisecond precision on either side of the Unix epoch', async () => {
+    for (const [value, ms] of [
+      ['1.001', '1001'],
+      ['-0.125', '-125'],
+    ] as const) {
+      const shown = preview(await time(value));
+      expect(shown).toContain('Seconds: ' + value);
+      expect(shown).toContain('Milliseconds: ' + ms);
+    }
+    expect(alerts(await time('0xFF'))).not.toBe('');
   });
 
   it('refuses a number that is neither', async () => {
@@ -395,4 +434,138 @@ describe('what is shown, copied and saved', () => {
       expect(shown, tool.id).toBe(saved);
     }
   });
+});
+
+it('keeps secrets out of relative, malformed and redirected HAR URL previews unless revealed', () => {
+  const har = JSON.stringify({
+    log: {
+      entries: [
+        {
+          request: {
+            url: '/path?access_token=SAMPLE',
+            headers: [{ name: 'Referer', value: 'https://example.test/?apiKey=SAMPLE' }],
+          },
+        },
+        {
+          request: { url: 'https://example.test/#access_token=SAMPLE' },
+          response: { headers: [{ name: 'Location', value: '/callback?code=SAMPLE' }] },
+        },
+        { request: { url: 'http://[invalid?password=SAMPLE' } },
+      ],
+    },
+  });
+  const masked = inspectHar(har);
+  expect(masked.ok).toBe(true);
+  expect(JSON.stringify(masked)).not.toContain('SAMPLE');
+  expect(JSON.stringify(inspectHar(har, { revealSecrets: true }))).toContain('SAMPLE');
+});
+
+it('masks camel-case and hyphenated credentials in environment comparisons', () => {
+  const raw = 'dbPassword=SAMPLE\nclient-secret=SAMPLE\napiToken=SAMPLE';
+  expect(JSON.stringify(compareEnvTexts(raw, ''))).not.toContain('SAMPLE');
+  expect(JSON.stringify(compareEnvTexts(raw, '', { revealSecrets: true }))).toContain('SAMPLE');
+});
+
+it('masks redirect chains and malformed URL values in every header and safe output', async () => {
+  const w = open('http-jwt');
+  await press(w, 'HAR Inspector');
+  const headers = [
+    { name: 'Location', value: '//host?accessKeyId=MARKER' },
+    { name: 'Referer', value: '/?user_pwd=MARKER' },
+    { name: 'Location', value: '/?csrf=MARKER' },
+    { name: 'Location', value: '/?SAMLResponse=MARKER' },
+    { name: 'X-Api.Key', value: 'MARKER' },
+    { name: 'Location', value: '/?password:MARKER' },
+    { name: 'X-Retry', value: 'Bearer MARKER' },
+    { name: 'X-Access-Key', value: 'MARKER' },
+    { name: 'Location', value: '/oauth?state=MARKER' },
+    { name: 'Location', value: '/?nonce=MARKER' },
+    { name: 'Referer', value: '/?password=MARKER' },
+    { name: 'Location', value: '/?code_verifier=MARKER' },
+    { name: 'Location', value: '/?client_assertion=MARKER' },
+    { name: 'Location', value: '/?access_key_id=MARKER' },
+    { name: 'Authorization: Bearer MARKER', value: '' },
+    { name: 'Location', value: '/?pass=MARKER' },
+    { name: 'Location', value: '/reset/token/MARKER' },
+    { name: 'X-Client-Cert', value: 'MARKER' },
+    { name: 'X-CSRF', value: 'MARKER' },
+    { name: 'Location', value: 'http://[MARKER' },
+    { name: 'Accept', value: 'text/plain' },
+    { name: 'Location', value: 'https://[::1]:443/items?page=7' },
+    { name: 'X-Retry', value: 'token=MARKER' },
+    { name: 'X-Location', value: '%3Ftoken%3DMARKER' },
+    { name: 'Location', value: '/?safe=abc:token:MARKER' },
+    { name: 'Link', value: '</me?token=MARKER>; rel="next"' },
+    { name: 'Refresh', value: '1;url=//user:MARKER@example.test/' },
+    { name: 'Location', value: '/?next=%2Fredirect%3Fcode%3DMARKER' },
+    { name: 'Referer', value: 'https://example.test/?x=1;token=MARKER' },
+    { name: 'X-Callback', value: '//host/path?sid=MARKER' },
+    { name: 'X-Private-Key', value: 'MARKER' },
+    { name: 'Content-Location', value: 'token=MARKER' },
+    { name: 'Location', value: '/?%74oken=MARKER' },
+    { name: 'Location', value: '/path?page=2&code=MARKER' },
+  ];
+  const raw = JSON.stringify({
+    log: {
+      entries: [
+        {
+          request: { url: '/a?token=MARKER', headers, postData: { text: 'MARKER' } },
+          response: { headers, content: { text: 'MARKER' } },
+        },
+      ],
+    },
+  });
+  await fill(w, 'u06-har', raw);
+  const masked = preview(w);
+  expect(masked).toContain('page=2');
+  expect(masked).toContain('text/plain');
+  expect(masked).toContain('https://[::1]:443/items?page=7');
+  expect(masked.includes('MARKER')).toBe(false);
+  await w.get('[data-testid="har-reveal-secrets"]').setValue(true);
+  await w.get('[data-testid="har-reveal-bodies"]').setValue(true);
+  expect(preview(w)).toContain('MARKER');
+  await press(w, 'Copy');
+  await press(w, 'Save…');
+  await flushPromises();
+  expect(app.copied).toEqual([masked]);
+  expect(app.calls.find(([, p]) => p.kind === 'devtools.save')?.[1].params.content).toBe(masked);
+  await fill(w, 'u06-har', raw + ' ');
+  expect(preview(w)).toBe(masked);
+});
+
+it('counts and pages every HAR entry while copying all headers and entries', async () => {
+  const w = open('http-jwt');
+  await press(w, 'HAR Inspector');
+  const entries = Array.from({ length: 501 }, (_, i) => ({
+    request: {
+      url: '/page/' + i,
+      headers: i === 500 ? Array.from({ length: 201 }, (_, j) => ({ name: 'X-Index', value: String(j) })) : [],
+    },
+  }));
+  await fill(w, 'u06-har', JSON.stringify({ log: { entries } }));
+  expect(w.get('[data-testid="har-mask-summary"]').text()).toContain('501 entries');
+  expect(preview(w)).not.toContain('/page/500');
+  for (let i = 0; i < 5; i++) await press(w, 'Next');
+  expect(preview(w)).toContain('/page/500');
+  await press(w, 'Copy');
+  const result = JSON.parse(app.copied[0] ?? 'null');
+  expect(result).toHaveLength(501);
+  expect(result[500].requestHeaders[200].value).toBe('200');
+});
+
+it('renames reserved type names without changing the original keys', () => {
+  for (const [language, name] of [
+    ['typescript', 'class'],
+    ['typescript', 'number'],
+    ['dart', 'class'],
+    ['dart', 'String'],
+    ['php', 'ClAsS'],
+    ['php', 'readonly'],
+  ] as const) {
+    const result = generateCodeFromJson('{"class":1,"id":"007"}', language, name);
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain(` ${name}Item`);
+    expect(result.output).toContain('class');
+    expect(result.output).toContain('id');
+  }
 });

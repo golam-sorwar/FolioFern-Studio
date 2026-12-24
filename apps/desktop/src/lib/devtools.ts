@@ -529,7 +529,7 @@ const SECRET_KEY_RE =
 export function isSecretEnvKey(key: string): boolean {
   const trimmed = key.trim();
   if (!trimmed) return false;
-  return SECRET_KEY_RE.test(trimmed);
+  return SECRET_KEY_RE.test(trimmed.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.]/g, '_'));
 }
 
 export function maskEnvValue(key: string, value: string, revealSecrets = false): { masked: boolean; display: string } {
@@ -617,39 +617,68 @@ export function formatEnvDiffPreview(rows: EnvDiffRow[]): string {
 /* ─────────────────────────── U06: HAR secret masking & JWT decode ─────────────────────────── */
 
 const SECRET_HEADER_RE =
-  /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-secret|x-session-token)$|(?:token|secret|password|auth|cookie|api[-_]?key)/i;
-
-const SECRET_QUERY_RE =
-  /^(?:token|access_token|refresh_token|id_token|api_key|apikey|key|secret|password|passwd|pwd|auth|sig|signature|session|session_id|jwt|code|client_secret|x-amz-signature|x-amz-security-token)$/i;
+  /token|secret|passw|auth|cookie|(?:api|access|private)key|credential|session|signature|bearer|jwt|csrf|xsrf|nonce|saml|assertion|codeverifier|clientcert/i;
+function sensitiveHarField(name: string) {
+  return /(?:^|[-_.])(?:pwd|pass|key|sig|sid)(?:$|[-_.])/i.test(name) || SECRET_HEADER_RE.test(name.replace(/[-_.]/g, ''));
+}
+const CREDENTIAL_PATH = /^(?:(?:access|refresh|reset|id)?token|password|secret|bearer|jwt|apikey)$/i;
+const HEADER_NAME = /^:?[!#$%&'*+.^_`|~0-9a-z-]+$/i;
+const URL_HEADER_RE = /^(?:location|content-location|referer|referrer|origin|:path)$|(?:url|uri)$/i;
 
 export function isSecretHeaderName(name: string): boolean {
-  return SECRET_HEADER_RE.test(name.trim());
+  return sensitiveHarField(name.trim()) || /^(?:link|refresh)$/i.test(name.trim());
 }
 
 export function isSecretQueryParam(name: string): boolean {
-  return SECRET_QUERY_RE.test(name.trim());
+  return (
+    /^(?:pwd|sig|sid|code|state|relaystate)$|key$|dsn|database[-_]?url|connection[-_]?string|signing|encryption|cert|webhook|salt/i.test(
+      name.trim(),
+    ) ||
+    sensitiveHarField(name) ||
+    isSecretEnvKey(name)
+  );
 }
 
 export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string; maskedCount: number } {
-  if (revealSecrets) return { url: rawUrl, maskedCount: 0 };
+  if (revealSecrets || !rawUrl) return { url: rawUrl, maskedCount: 0 };
+  const hidden = { url: MASKED_SECRET, maskedCount: 1 };
   try {
-    const parsed = new URL(rawUrl);
-    let maskedCount = 0;
-    if (parsed.username || parsed.password) {
-      parsed.username = 'masked';
-      parsed.password = 'masked';
-      maskedCount += 1;
+    const parsed = new URL(rawUrl, 'https://local.invalid/');
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) return hidden;
+    // Do not guess where a malformed URL, embedded credentials or a second link ends.
+    if (/[\s\\<>]/.test(rawUrl)) return hidden;
+    const [beforeHash = '', ...fragment] = rawUrl.split('#', 2);
+    const [base = '', query] = beforeHash.split('?', 2);
+    if (/[@=;%]/.test(base) || beforeHash.indexOf('?') !== beforeHash.lastIndexOf('?')) return hidden;
+    // A token can be the next path segment instead of a query parameter.
+    const path = base.replace(/^(?:[a-z]+:)?\/\/[^/]*/i, '');
+    let afterCredential = false;
+    for (const segment of path.matchAll(/[^/]+/g)) {
+      if (afterCredential) return hidden;
+      afterCredential = CREDENTIAL_PATH.test(segment[0].replace(/[-_.]/g, ''));
     }
-    const keys = Array.from(parsed.searchParams.keys());
-    for (const key of keys) {
-      if (isSecretQueryParam(key)) {
-        parsed.searchParams.set(key, 'MASKED');
-        maskedCount += 1;
-      }
-    }
-    return { url: parsed.toString(), maskedCount };
+    let maskedCount = fragment.length;
+    const clean = query
+      ?.split('&')
+      .map((pair) => {
+        if (!pair) return pair;
+        const eq = pair.indexOf('=');
+        const key = pair.slice(0, eq);
+        // Encoded names, nested URLs and malformed pairs can hide another key.
+        if (eq <= 0 || !/^[a-z0-9._-]+$/i.test(key)) {
+          maskedCount++;
+          return 'MASKED';
+        }
+        if (isSecretQueryParam(key) || /[%=;@:]/.test(pair.slice(eq + 1))) {
+          maskedCount++;
+          return key + '=MASKED';
+        }
+        return pair;
+      })
+      .join('&');
+    return { url: base + (clean === undefined ? '' : '?' + clean) + (fragment.length ? '#MASKED' : ''), maskedCount };
   } catch {
-    return { url: rawUrl, maskedCount: 0 };
+    return hidden;
   }
 }
 
@@ -676,6 +705,7 @@ export interface HarInspectionResult {
   ok: boolean;
   error: string | null;
   entries: HarEntryView[];
+  headerCount: number;
   maskedHeaderCount: number;
   maskedQueryCount: number;
   maskedBodyCount: number;
@@ -707,70 +737,73 @@ export function inspectHar(
 ): HarInspectionResult {
   const revealSecrets = options.revealSecrets === true;
   const revealBodies = options.revealBodies === true;
-  if (!rawJson.trim()) {
-    return {
-      ok: false,
-      error: 'Paste a local HAR JSON file to inspect.',
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
-  }
-  if (rawJson.length > 5_000_000) {
-    return {
-      ok: false,
-      error: 'HAR input exceeds 5 MB local preview limit.',
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
-  }
+  const fail = (error: string): HarInspectionResult => ({
+    ok: false,
+    error,
+    entries: [],
+    headerCount: 0,
+    maskedHeaderCount: 0,
+    maskedQueryCount: 0,
+    maskedBodyCount: 0,
+  });
+  if (!rawJson.trim()) return fail('Paste a local HAR JSON file to inspect.');
+  if (rawJson.length > 5_000_000) return fail('HAR preview supports up to 5 million characters. Try a smaller capture.');
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
-  } catch (e) {
-    return {
-      ok: false,
-      error: `Invalid HAR JSON: ${e instanceof Error ? e.message : 'parse error'}`,
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
+  } catch {
+    // A parser message can include a snippet of the capture.
+    return fail('Invalid HAR JSON. Check the capture and try again.');
   }
   const log = (parsed as { log?: { entries?: unknown } })?.log;
-  if (!log || !Array.isArray(log.entries)) {
-    return {
-      ok: false,
-      error: 'Expected a HAR object with log.entries[].',
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
+  if (!log || !Array.isArray(log.entries)) return fail('Expected a HAR object with log.entries[].');
+  if (log.entries.length > 50000) return fail('This capture exceeds 50,000 entries. Nothing was processed.');
+  let headerCount = 0;
+  for (const entry of log.entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return fail('Invalid HAR entry. Nothing was processed.');
+    for (const part of [entry.request, entry.response]) {
+      if (part?.headers === undefined) continue;
+      if (
+        !Array.isArray(part.headers) ||
+        part.headers.some((h: RawHarHeader) => typeof h?.name !== 'string' || typeof h?.value !== 'string')
+      )
+        return fail('Invalid HAR header. Nothing was processed.');
+      headerCount += part.headers.length;
+      if (headerCount > 100000) return fail('This capture exceeds 100,000 headers. Nothing was processed.');
+    }
   }
-
   let maskedHeaderCount = 0;
   let maskedQueryCount = 0;
   let maskedBodyCount = 0;
 
   const mapHeaders = (rawHeaders: unknown): HarHeaderView[] => {
     if (!Array.isArray(rawHeaders)) return [];
-    return rawHeaders.slice(0, 200).map((item) => {
-      const h = item as RawHarHeader;
-      const name = String(h?.name ?? '');
-      const value = String(h?.value ?? '');
-      const shouldMask = !revealSecrets && isSecretHeaderName(name);
-      if (shouldMask) maskedHeaderCount += 1;
-      return { name, value: shouldMask ? MASKED_SECRET : value, masked: shouldMask };
+    return rawHeaders.map(({ name, value }: { name: string; value: string }) => {
+      if (!revealSecrets) {
+        if (!HEADER_NAME.test(name)) {
+          maskedHeaderCount++;
+          return { name: MASKED_SECRET, value: MASKED_SECRET, masked: true };
+        }
+        const link =
+          URL_HEADER_RE.test(name.trim()) || /[?#@%]|:\/\//.test(value) || (value.includes('=') && sensitiveHarField(value));
+        const clean =
+          isSecretHeaderName(name) || /[\r\n]|^\s*(?:bearer|basic)(?:\s|$)/i.test(value)
+            ? MASKED_SECRET
+            : link
+              ? maskHarUrl(value).url
+              : value;
+        if (clean !== value) {
+          maskedHeaderCount++;
+          return { name, value: clean, masked: true };
+        }
+      }
+      return { name, value, masked: false };
     });
   };
 
-  const entries: HarEntryView[] = log.entries.slice(0, 500).map((raw) => {
+  const entries: HarEntryView[] = log.entries.map((raw) => {
     const entry = raw as RawHarEntry;
-    const rawUrl = String(entry?.request?.url ?? '');
+    const rawUrl = typeof entry?.request?.url === 'string' ? entry.request.url : '';
     const { url, maskedCount } = maskHarUrl(rawUrl, revealSecrets);
     maskedQueryCount += maskedCount;
 
@@ -783,10 +816,10 @@ export function inspectHar(
     if (responseBodyMasked) maskedBodyCount += 1;
 
     return {
-      method: String(entry?.request?.method ?? 'GET').toUpperCase(),
+      method: typeof entry.request?.method === 'string' ? entry.request.method.toUpperCase() : 'UNKNOWN',
       url,
-      status: Number(entry?.response?.status ?? 0),
-      timeMs: Math.round(Number(entry?.time ?? 0)),
+      status: typeof entry.response?.status === 'number' ? entry.response.status : 0,
+      timeMs: typeof entry.time === 'number' ? Math.round(entry.time) : 0,
       requestHeaders: mapHeaders(entry?.request?.headers),
       responseHeaders: mapHeaders(entry?.response?.headers),
       requestBody: rawReqBody === null ? null : requestBodyMasked ? MASKED_SECRET : rawReqBody,
@@ -796,7 +829,7 @@ export function inspectHar(
     };
   });
 
-  return { ok: true, error: null, entries, maskedHeaderCount, maskedQueryCount, maskedBodyCount };
+  return { ok: true, error: null, entries, headerCount, maskedHeaderCount, maskedQueryCount, maskedBodyCount };
 }
 
 export interface JwtDecodeResult {
@@ -992,8 +1025,7 @@ interface RecordField {
   long: boolean;
 }
 
-function fieldsOf(records: Map<string, JsonNode>[]): RecordField[] {
-  const names = new Set(records.flatMap((r) => [...r.keys()]));
+function fieldsOf(records: Map<string, JsonNode>[], names: Set<string>): RecordField[] {
   return [...names].map((name) => {
     const field: RecordField = { name, missing: false, empty: false, kinds: new Set(), long: false };
     for (const record of records) {
@@ -1028,6 +1060,27 @@ const DART_RESERVED = new Set(
     'assert async await break case catch class const continue default do else enum extends false final finally for if in ' +
     'is new null rethrow return super switch this throw true try var void when while with yield ' +
     'int double num bool String List Map Object BigInt dynamic hashCode runtimeType toString noSuchMethod'
+  ).split(' '),
+);
+const TYPE_WORDS = new Set(
+  (
+    'abstract arguments as async await boolean break case catch class const continue debugger declare default delete do else enum ' +
+    'eval export extends false finally for from function if implements import in instanceof interface let module namespace new null ' +
+    'number object package private protected public return static string super switch symbol this throw true try typeof var void ' +
+    'while with yield any bigint never undefined unknown'
+  ).split(' '),
+);
+const PHP_TYPES = new Set(
+  (
+    'and array callable clone die echo elseif empty enddeclare endfor endforeach endif endswitch endwhile exit final float foreach ' +
+    'global goto include include_once insteadof int isset iterable list match mixed or parent print readonly require require_once ' +
+    'self trait unset use xor bool resource numeric __halt_compiler fn yield'
+  ).split(' '),
+);
+const DART_TYPES = new Set(
+  (
+    'abstract as base covariant deferred export extension external factory Function get hide implements import interface late ' +
+    'library mixin Never Null on operator part required sealed set show static typedef _'
   ).split(' '),
 );
 const PHP_RESERVED = new Set(['this', 'GLOBALS']);
@@ -1118,11 +1171,18 @@ export function generateCodeFromJson(
     }
     records.push(record);
   }
-  const fields = fieldsOf(records);
-  if (!fields.length) return refuse('The records have no fields.');
-  if (records.length * fields.length > MOST_CELLS) return refuse('There are too many records and fields to show at once.');
+  const names = new Set(records.flatMap((record) => [...record.keys()]));
+  if (!names.size) return refuse('The records have no fields.');
+  if (records.length * names.size > MOST_CELLS) return refuse('There are too many records and fields to show at once.');
+  const fields = fieldsOf(records, names);
   const cleaned = typeName.replace(/[^A-Za-z0-9_]/g, '') || 'RecordItem';
-  const safeName = /^\d/.test(cleaned) ? `T${cleaned}` : cleaned;
+  const reserved =
+    target === 'dart'
+      ? DART_RESERVED.has(cleaned) || DART_TYPES.has(cleaned)
+      : target === 'php'
+        ? TYPE_WORDS.has(cleaned.toLowerCase()) || PHP_TYPES.has(cleaned.toLowerCase())
+        : TYPE_WORDS.has(cleaned);
+  const safeName = /^\d/.test(cleaned) ? `T${cleaned}` : reserved ? `${cleaned}Item` : cleaned;
   const done = (output: string) => ({ ok: true, output, error: null });
 
   if (target === 'typescript') {
@@ -1153,7 +1213,9 @@ export function generateCodeFromJson(
 
   // SQL INSERT, with the quoting of the SQL standard.
   if (fields.some((f) => !f.name || f.name.includes('\0'))) return refuse('A field name can’t be used as an SQL column.');
-  const table = sqlName(safeName.toLowerCase());
+  if (typeName.includes('\0')) return refuse('An SQL table name cannot contain a null character.');
+  // Keep the existing lowercase convention for ordinary names. Preserve quoted identifiers verbatim.
+  const table = sqlName(/^[A-Za-z_][A-Za-z0-9_]*$/.test(typeName) ? typeName.toLowerCase() : typeName || 'recorditem');
   const columns = fields.map((f) => sqlName(f.name)).join(', ');
   const statements: string[] = [];
   for (const record of records) {
@@ -1287,13 +1349,19 @@ export function readTimestamp(
   raw: string,
   unit: TimeUnit = 'auto',
 ): { ok: true; ms: number; unit: 'seconds' | 'milliseconds' } | { ok: false; error: string } {
-  const num = Number(raw.trim());
+  const text = raw.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text))
+    return { ok: false, error: 'Enter a decimal Unix timestamp.' };
+  const num = Number(text);
   if (!Number.isFinite(num)) return { ok: false, error: 'Enter a numeric Unix timestamp in seconds or milliseconds.' };
   if (unit === 'auto' && Math.abs(num) >= 1e14) {
     return { ok: false, error: 'This looks like microseconds or nanoseconds. Enter seconds or milliseconds.' };
   }
   const used = unit === 'auto' ? (Math.abs(num) >= MILLISECONDS_FROM ? 'milliseconds' : 'seconds') : unit;
-  const ms = used === 'seconds' ? num * 1000 : num;
+  // Shift the decimal point before converting to binary so 1.001 seconds becomes exactly 1001 ms.
+  const [digits, power = '0'] = text.toLowerCase().split('e');
+  const ms = used === 'seconds' ? Number(digits + 'e' + (Number(power) + 3)) : num;
+  if (!Number.isInteger(ms)) return { ok: false, error: 'Use whole milliseconds or seconds with millisecond precision.' };
   const year = new Date(ms).getUTCFullYear();
   if (!(year >= 0 && year <= 9999)) return { ok: false, error: 'Timestamp out of range.' };
   return { ok: true, ms, unit: used };

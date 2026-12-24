@@ -2,6 +2,24 @@
 
 Without a signature, macOS says *Apple could not verify…* and Windows says *Windows protected your PC*. Nothing in the application can switch these messages off. Only a certificate can, and only the owner of the project can get one. The system stops the application before any of its own code runs, so it can't show a question of its own first. Until then, `packaging/install-mac.sh` installs it on a Mac without the message.
 
+## Trial builds and releases
+
+In **Actions → release → Run workflow**, leave all options off for a trial on Linux, Windows and Apple silicon. Select **Include Intel Mac in a trial** to test all four targets. Choosing a draft or publication always includes Intel. The release waits for every installer test and requires the Intel DMG, updater archive and signature.
+
+For automatic publication, choose **main** and check **Publish a new version**. This creates a draft first. Selecting only **Create a draft** deliberately leaves it private. The run summary shows which mode you chose.
+
+Use a new version with matching release notes and push CI enabled on that exact commit. The workflow rejects an already published version before building. If CI is still running after the draft is ready, publication waits up to 30 minutes. If the wait expires, re-run the failed publish job once CI passes. The draft stays private until all checks pass.
+
+The Mac release jobs use installed tools when available and build missing NASM or pkgconf from checksum-verified sources in the runner’s temporary directory. They require no Homebrew installation.
+
+The workflow saves the pinned engines separately before compiling the app. A trial with Intel enabled on `main` can prepare caches for a release. The cache keys separate the platforms. A change to an engine or its build script can require another build.
+
+## Tauri updater signatures
+
+Updater verification is free and independent of operating system certificates. The release workflow reads the existing Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the public key belongs in `tauri.conf.json`.
+
+Before drafting a release, add a `## New in X.Y.Z` section to `docs/release-notes.md` matching the desktop package version. The workflow signs and verifies both Mac archives, the Windows setup executable, AppImage and Debian package. `scripts/updates.mjs` builds `latest.json` from these assets and their signatures. Check the draft contains the manifest and all five matching packages before publishing the corresponding `vX.Y.Z` tag.
+
 ## macOS
 
 Apple charges a yearly fee for the [Apple Developer Program](https://developer.apple.com/programs/). A free Apple account can't do this.

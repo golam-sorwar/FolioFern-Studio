@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as bridge from '@/lib/bridge';
 import { reviewCheck, type DataTable, type ReconcileReport, type RecoveredReview } from '@/lib/data';
-import { openReview, recoveredReviews, tabs } from '@/lib/store';
+import { openReview, recoveredReviews, tabs, unsaved } from '@/lib/store';
 import DataStudio from '@/views/DataStudio.vue';
 
 const compared = (): ReconcileReport => JSON.parse(readFileSync('tests/fixtures/data-review-compared.json', 'utf8'));
@@ -131,6 +131,41 @@ describe('review decisions and a crash', () => {
     // The file still reads as it did, so it is named and its rows stay where they are.
     expect(kept[written]!.from.left).toMatchObject({ handle: 'h1', table: null });
     w.unmount();
+  });
+
+  it('keeps the reversal of a saved decision until saved, including across restart', async () => {
+    application();
+    const w = mount(DataStudio, { props: { id: 'original', initialLeft: table('left.csv'), initialRight: table('right.csv') } });
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    await decide(w, 'IGN', 'Ignore');
+    await click(w, '4. Save');
+    await click(w, 'Save JSON report');
+    expect(kept.at(-1)?.from).toBeUndefined();
+    await click(w, '3. Review');
+    await click(w, 'Undo');
+    const checkpoint = kept.at(-1)!;
+    expect(checkpoint.decisions).toEqual([]);
+    expect(checkpoint.from?.check).toBe(reviewCheck(compared()));
+    expect(checkpoint.from.left.table.sourceName).toBe('left.csv');
+    w.unmount();
+    await flushPromises();
+
+    application();
+    openReview({ ...review(checkpoint.from.check), decisions: [] });
+    const id = tabs.at(-1)!.id;
+    const restored = mount(DataStudio, { props: { id, files: [] } });
+    await flushPromises();
+    expect(unsaved.get(id)?.()).toBe(true);
+    const written = kept.findIndex((k) => !!k.from && k.decisions?.length === 0);
+    expect(written).toBeGreaterThanOrEqual(0);
+    expect(kept.findIndex((k) => k.do === 'forgetUnsaved')).toBeGreaterThan(written);
+    await click(restored, '4. Save');
+    await click(restored, 'Save Excel workbook');
+    expect(unsaved.get(id)?.()).toBe(false);
+    expect(kept.at(-1)?.decisions).toEqual([]);
+    expect(kept.at(-1)?.from).toBeUndefined();
+    restored.unmount();
   });
 
   it('are not applied to a comparison that comes out differently', async () => {

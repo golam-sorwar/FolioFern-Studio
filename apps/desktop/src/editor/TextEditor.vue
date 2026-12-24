@@ -274,7 +274,7 @@ async function draw() {
             ? `No font here has ${/“.*”/.exec(x.detail)?.[0] ?? 'these characters'}. You can add a font file under Font.`
             : x.detail;
       }
-    } while (again);
+    } while (again && alive && !applying);
   } finally {
     asking = false;
   }
@@ -284,6 +284,11 @@ const base = Math.floor(performance.now()) * 1000;
 
 /** Set while the change is being made, so that closing the page does not make it a second time. */
 let applying = false;
+let discarded = false;
+function cancel() {
+  discarded = true;
+  emit('close');
+}
 async function apply(): Promise<boolean> {
   if (!edited()) {
     emit('close');
@@ -341,7 +346,7 @@ const control: TextControl = {
   set,
   shape,
   apply,
-  cancel: () => emit('close'),
+  cancel,
   undo,
   redo,
   approve,
@@ -363,7 +368,9 @@ function brush() {
 
 // Keys
 let goal: number | null = null;
+let interacted = false;
 function key(e: KeyboardEvent) {
+  interacted = true;
   const mod = e.ctrlKey || e.metaKey,
     k = e.key.toLowerCase(),
     lines = drawn.value?.lines ?? [],
@@ -384,7 +391,7 @@ function key(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     done();
     if (ed.painter.value) ed.painter.value = null;
-    else emit('close');
+    else cancel();
   } else if (mod && e.key === 'Enter') {
     done();
     void apply();
@@ -408,6 +415,9 @@ function key(e: KeyboardEvent) {
     const v = vertical(lines, angle, head.value, e.key === 'ArrowUp' ? -1 : 1, goal, text.value);
     go(v.at);
     goal = v.goal;
+  } else if ((mod || !lines.length) && !e.altKey && (e.key === 'Home' || e.key === 'End')) {
+    // Before the first layout macOS can scroll the paragraph right off the page.
+    go(e.key === 'Home' ? 0 : text.value.length);
   } else if (lines.length && !mod && !e.altKey && (e.key === 'Home' || e.key === 'End')) {
     const i = spotOf(lines, head.value).line;
     go(e.key === 'Home' ? lines[i]!.from : endOf(lines, i, text.value));
@@ -461,6 +471,7 @@ function pastePlain(e: KeyboardEvent) {
 
 // Pointer
 function press(e: PointerEvent) {
+  interacted = true;
   if (e.button !== 0) return;
   const lines = drawn.value?.lines;
   e.preventDefault();
@@ -539,7 +550,7 @@ onMounted(async () => {
   await draw();
   const d = drawn.value;
   if (!alive || !d) return;
-  if (props.at && !state.dirty) {
+  if (props.at && !state.dirty && !interacted) {
     const p = hit(d.lines, d.angle, props.at.x, props.at.y, text.value);
     select(p, p);
     brush();
@@ -553,7 +564,7 @@ onBeforeUnmount(() => {
   if (ed.pendingText.value === apply) {
     ed.pendingText.value = null;
     // Scrolling far away removes the page, not what was typed on it.
-    if (ed.open.value && !applying && edited() && !waiting.value.length) void ed.edit(what());
+    if (ed.open.value && !discarded && !applying && edited() && !waiting.value.length) void ed.edit(what());
   }
   alive = false;
   if (ed.open.value) void call('draft', { session: ed.id }).catch(() => null);

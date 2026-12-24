@@ -64,6 +64,46 @@ fn unworked(c: El) -> bool {
     let words = matches!(c.at("t"), Some("str" | "s" | "inlineStr"));
     c.kid("f").is_some() && c.kid("is").is_none() && c.kid("v").is_none_or(|v| !words && v.words().trim().is_empty())
 }
+/// Only plain local references are evaluated. Never run workbook code, follow external links,
+/// or count an unresolved formula as zero. Bound repeated scans across the whole worksheet.
+fn uncached_total(formula: &str, sheet: &Sheet, budget: &mut usize) -> Option<f64> {
+    let reference = |s: &str| {
+        let s = s.trim().strip_prefix('$').unwrap_or(s.trim());
+        let letters = s.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let row = s[letters..].strip_prefix('$').unwrap_or(&s[letters..]);
+        if !(1..=3).contains(&letters) || row.starts_with('0') || !row.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        cell_at(s)
+    };
+    let formula = formula.trim();
+    if let Some((a, b)) = formula.split_once('*') {
+        let number = |s: &str| match sheet.cells.get(&reference(s)?)?.value {
+            Value::Number(v, _) => Some(v),
+            _ => None,
+        };
+        let product = number(a)? * number(b)?;
+        return product.is_finite().then_some(product);
+    }
+    let (name, args) = formula.strip_suffix(')')?.split_once('(')?;
+    if !name.eq_ignore_ascii_case("SUM") {
+        return None;
+    }
+    let (a, b) = args.split_once(':')?;
+    let ((r, c), (end, last)) = (reference(a)?, reference(b)?);
+    let mut total = 0.0;
+    for (&(_, col), cell) in sheet.cells.range((r.min(end), c.min(last))..=(r.max(end), c.max(last))) {
+        *budget = budget.checked_sub(1)?;
+        if (c.min(last)..=c.max(last)).contains(&col) {
+            match cell.value {
+                Value::Number(v, _) => total += v,
+                Value::Other => return None,
+                Value::Text | Value::None => {}
+            }
+        }
+    }
+    total.is_finite().then_some(total)
+}
 /// A range such as A1:C9, or a single cell.
 pub fn area(s: &str) -> Option<Area> {
     let (a, b) = s.split_once(':').unwrap_or((s, s));
@@ -646,6 +686,7 @@ impl Reader<'_, '_> {
     }
     fn cells(&mut self, e: El, s: &mut Sheet, zeros: bool) -> Result<()> {
         let (mut row, mut n) = (0usize, 0);
+        let mut pending = Vec::new();
         for r in e.kid("sheetData").into_iter().flat_map(|d| d.kids("row")) {
             row = r.whole("r").map_or(row + 1, |v| v.clamp(1, 1_048_576) as usize);
             let at = row - 1;
@@ -666,11 +707,14 @@ impl Reader<'_, '_> {
                     format: format.clone(),
                     ..Default::default()
                 };
-                if unworked(c) {
-                    self.ink.unworked(&s.name, cell_name(at, col));
+                let missing = unworked(c);
+                if missing {
+                    cell.value = Value::Other;
+                    pending.push(((at, col), c, code));
+                } else {
+                    self.value(c, code, zeros, &mut cell, None);
                 }
-                self.value(c, code, zeros, &mut cell);
-                if !cell.text.is_empty() || i > 0 {
+                if missing || !cell.text.is_empty() || i > 0 {
                     s.cells.insert((at, col), cell);
                     n += 1;
                     if n > MOST_CELLS {
@@ -680,11 +724,25 @@ impl Reader<'_, '_> {
                 col = (col + 1).min(16_383);
             }
         }
+        let mut budget = MOST_CELLS;
+        for (pos, c, code) in pending {
+            let result = c
+                .kid("f")
+                .filter(|_| c.at("t").unwrap_or("n") == "n")
+                .and_then(|f| uncached_total(&f.words(), s, &mut budget));
+            if let (Some(value), Some(cell)) = (result, s.cells.get_mut(&pos)) {
+                self.value(c, code, zeros, cell, Some(value));
+            } else {
+                self.ink.unworked(&s.name, cell_name(pos.0, pos.1));
+            }
+        }
         Ok(())
     }
-    fn value(&mut self, c: El, code: &str, zeros: bool, cell: &mut Cell) {
+    fn value(&mut self, c: El, code: &str, zeros: bool, cell: &mut Cell, computed: Option<f64>) {
         let look = cell.format.look.clone();
-        let v = c.kid("v").map(|v| v.words());
+        let v = computed
+            .map(|v| v.to_string())
+            .or_else(|| c.kid("v").map(|v| v.words()));
         let text = |t: String, code: &str| if code == "General" { t } else { numbers::text(&t, code) };
         match c.at("t").unwrap_or("n") {
             "s" | "inlineStr" => {

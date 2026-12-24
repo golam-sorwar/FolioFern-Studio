@@ -58,6 +58,29 @@ pub fn redact(
     if marks.iter().any(|m| m.page >= view.pages) {
         return Err(FfError::invalid("a mark lies on a missing page"));
     }
+    // PDFium renders widget appearances but does not include them in page text.
+    if !forbidden.is_empty() {
+        let terms: Vec<_> = forbidden.iter().map(|t| squeeze(t)).filter(|t| !t.is_empty()).collect();
+        for field in crate::forms::fields(&Doc::open(source, None)?) {
+            let Some(page) = field.page else { continue };
+            let value = squeeze(&field.value);
+            let area = field.area;
+            if terms.iter().any(|term| value.contains(term))
+                && !marks.iter().any(|m| {
+                    m.page == page
+                        && m.area.x <= area.x
+                        && m.area.y <= area.y
+                        && m.area.right() >= area.right()
+                        && m.area.bottom() >= area.bottom()
+                })
+            {
+                return Err(FfError::verify(format!(
+                    "mark the entire affected form field on page {}",
+                    page + 1
+                )));
+            }
+        }
+    }
     let mut out = Doc::blank();
     let mut ids = vec![];
     let k = dpi / 72.0;
@@ -66,6 +89,11 @@ pub fn redact(
         let (w, h) = view.size(p)?;
         let mut img = view.render(p, dpi)?;
         for m in marks.iter().filter(|m| m.page == p) {
+            // Padding must never turn an empty or off-page mark into a successful redaction.
+            let a = m.area;
+            if !(a.w > 0.0 && a.h > 0.0 && a.x < w && a.y < h && a.right() > 0.0 && a.bottom() > 0.0) {
+                return Err(FfError::invalid("a mark is empty or lies outside its page"));
+            }
             let f = |v: f32, max: u32| (v * k).clamp(0.0, max as f32);
             let b = [
                 f(m.area.x - PAD, img.width()).floor() as u32,
@@ -82,6 +110,30 @@ pub fn redact(
                 }
             }
             hidden.push(b);
+        }
+        // Rebuilding removes the text layer even when a missed word is still readable in the pixels.
+        // Look up occurrences in the source while the cleaned image is available. Hidden text on a
+        // flat background and cropped-out words leave no visible detail in their boxes.
+        if !forbidden.is_empty() {
+            let text = view.text(p)?;
+            for term in forbidden {
+                for (areas, _) in text.find(term, false, false) {
+                    for a in areas {
+                        let x = |v: f32| (v * k).clamp(0.0, img.width() as f32) as u32;
+                        let y = |v: f32| (v * k).clamp(0.0, img.height() as f32) as u32;
+                        let (left, top, right, bottom) = (x(a.x), y(a.y), x(a.right()), y(a.bottom()));
+                        if left < right && top < bottom {
+                            let first = img.get_pixel(left, top);
+                            if (top..bottom).any(|j| (left..right).any(|i| img.get_pixel(i, j) != first)) {
+                                return Err(FfError::verify(format!(
+                                    "a removed term may still be visible on page {}; mark every occurrence",
+                                    p + 1
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
         }
         // Flat pages stay sharp without loss; photographic ones would become too large.
         let flat = distinct(&img) < 4096;

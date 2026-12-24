@@ -48,6 +48,11 @@ impl Options {
     }
 }
 
+/// A scan already has its pixels. Use its recorded density when it is credible.
+pub fn image_dpi(ppi: Option<f32>) -> f32 {
+    ppi.filter(|v| (30.0..=2400.0).contains(v)).unwrap_or(DPI)
+}
+
 /// Resolution for a page of this size.
 pub fn dpi(size: (f32, f32)) -> f32 {
     DPI.min(LONGEST * 72.0 / size.0.max(size.1).max(1.0))
@@ -689,7 +694,7 @@ fn upright(img: GrayImage, languages: &[String], o: &Options, dpi: f32) -> Resul
     Ok(best)
 }
 
-/// Recognises a picture. Boxes are in units of `unit` pixels each, relative to the picture as it is given.
+/// Recognises a picture. Boxes are in display points relative to the original orientation.
 pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Result<OcrPage> {
     let gray = img.to_luma8();
     let seen = if o.detect { orientation(&gray, o) } else { None };
@@ -728,10 +733,15 @@ pub fn read(img: &DynamicImage, o: &Options, turn: Option<u16>, dpi: f32) -> Res
 
 /// The engine's own plain text, hOCR or TSV of a picture.
 pub fn report(img: &DynamicImage, o: &Options, kind: OcrFormat) -> Result<Vec<u8>> {
+    report_at_dpi(img, o, kind, DPI)
+}
+
+/// Use the same sampling density for choosing a reading and emitting the final report.
+pub fn report_at_dpi(img: &DynamicImage, o: &Options, kind: OcrFormat, dpi: f32) -> Result<Vec<u8>> {
     let gray = img.to_luma8();
     let (turn, script) = if o.detect { orientation(&gray, o) } else { None }.unwrap_or_default();
     let (gray, languages) = (turned(gray, turn.unwrap_or(0)), ordered(&o.languages, &script));
-    let r = upright(gray, &languages, o, DPI)?;
+    let r = upright(gray, &languages, o, dpi)?;
     if r.mixed && kind == OcrFormat::Text {
         let words = r.words;
         return Ok(plain(&OcrPage {
@@ -740,7 +750,7 @@ pub fn report(img: &DynamicImage, o: &Options, kind: OcrFormat) -> Result<Vec<u8
         })
         .into_bytes());
     }
-    run(&r.img, &languages, o, DPI, r.manner, kind)
+    run(&r.img, &languages, o, dpi, r.manner, kind)
 }
 
 /// Direction, writing system and the installed languages that read a sample of the page best.

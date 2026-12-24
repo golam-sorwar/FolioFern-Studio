@@ -1,5 +1,7 @@
 # QuireHut progress
 
+See [release readiness](level5-progress.md) for the current working tree, individual checks and outstanding platform tests.
+
 Last updated 24 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md). The later scan, print, reader and signing brief is tracked there ID by ID with its evidence and open work.
 
 ## Where things stand

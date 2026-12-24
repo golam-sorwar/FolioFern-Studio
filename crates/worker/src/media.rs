@@ -2096,13 +2096,17 @@ mod tests {
         }
     }
 
+    fn other_programs() -> Option<[PathBuf; 2]> {
+        let own = programs()?;
+        ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+            .into_iter()
+            .map(|dir| ["ffmpeg", "ffprobe"].map(|n| Path::new(dir).join(n)))
+            .find(|pair| pair[1] != own[1] && pair.iter().all(|f| f.is_file()))
+    }
+
     /// Another FFmpeg on the computer reads the result from start to end and names its codec.
     fn read_by_another(file: &Path) -> Option<String> {
-        let mine = programs()?;
-        let [ffmpeg, ffprobe] = ["ffmpeg", "ffprobe"].map(|n| Path::new("/usr/bin").join(n));
-        if !ffprobe.is_file() || ffprobe == mine[1] {
-            return None;
-        }
+        let [ffmpeg, ffprobe] = other_programs()?;
         let read = Command::new(ffmpeg)
             .args(["-v", "error", "-xerror", "-i"])
             .arg(file)
@@ -2211,7 +2215,8 @@ mod tests {
     fn a_video_that_cannot_be_decoded_is_copied_and_never_failed_silently() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("phone.mov");
-        let made = Command::new("/usr/bin/ffmpeg")
+        let Some([other, _]) = other_programs() else { return };
+        let made = Command::new(other)
             .args([
                 "-v",
                 "quiet",

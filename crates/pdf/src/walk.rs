@@ -71,7 +71,15 @@ pub struct Tag {
     pub rest: Dictionary,
 }
 /// Words a tag stands for, with their number, and the tag.
-type Said = ((usize, Rc<str>), Rc<Tag>);
+type Said = (Option<(usize, Rc<str>)>, Rc<Tag>);
+
+/// Deeply nested spans repeated over many objects must fit the page budget.
+fn tags(marked: &[Option<Said>], budget: &mut usize) -> Result<Vec<Rc<Tag>>> {
+    *budget = budget
+        .checked_sub(marked.len())
+        .ok_or_else(|| FfError::damaged("the page is too complex"))?;
+    Ok(marked.iter().flatten().map(|s| s.1.clone()).collect())
+}
 /// Where an operator sits: enough to repeat it elsewhere in the same stream.
 #[derive(Clone)]
 pub struct Place {
@@ -106,6 +114,7 @@ impl Look {
 /// A painted path.
 #[derive(Clone)]
 pub struct Shape {
+    pub tags: Vec<Rc<Tag>>,
     pub path: Vec<usize>,
     /// Operators before the painting one that belong to the path.
     pub lead: usize,
@@ -198,6 +207,7 @@ fn cut(ops: &[Operation], i: usize, stack: &[(usize, State)], at: &Place) -> Opt
     })
 }
 pub struct Picture {
+    pub tags: Vec<Rc<Tag>>,
     pub at: Place,
     pub path: Vec<usize>,
     pub id: Option<ObjectId>,
@@ -717,7 +727,7 @@ impl Walker<'_> {
                         let d = listed.or_else(|| o.as_dict().ok())?;
                         Some((crate::doc::read_text(self.doc.key(d, "ActualText")?)?, d))
                     });
-                    let said = tag.filter(|t| t.0.len() <= 4096).map(|(text, d)| {
+                    let said = tag.map(|(text, d)| {
                         self.spans += 1;
                         let mut rest = d.clone();
                         rest.remove(b"ActualText");
@@ -725,7 +735,9 @@ impl Walker<'_> {
                             path: path.iter().copied().chain([i]).collect(),
                             rest,
                         };
-                        ((self.spans, Rc::from(text)), Rc::new(tag))
+                        // Even a tag too long to use for reading becomes stale after an edit.
+                        let words = (text.len() <= 4096).then(|| (self.spans, Rc::from(text)));
+                        (words, Rc::new(tag))
                     });
                     self.marked.push(said);
                 }
@@ -914,8 +926,8 @@ impl Walker<'_> {
                         at: s.at.clone(),
                         tm,
                         tlm,
-                        said: self.marked.iter().rev().flatten().next().map(|s| s.0.clone()),
-                        tags: self.marked.iter().flatten().map(|s| s.1.clone()).collect(),
+                        said: self.marked.iter().rev().flatten().find_map(|s| s.0.clone()),
+                        tags: tags(&self.marked, &mut self.budget)?,
                     };
                     let mut x = 0.0;
                     let mut put = |b: &[u8], x: &mut f64| {
@@ -953,6 +965,7 @@ impl Walker<'_> {
                 }
                 "BI" => {
                     self.out.pictures.push(Picture {
+                        tags: tags(&self.marked, &mut self.budget)?,
                         at: s.at.clone(),
                         path: path.iter().copied().chain([i]).collect(),
                         id: None,
@@ -971,6 +984,7 @@ impl Walker<'_> {
                         }
                         let k = s.ctm.0;
                         self.out.shapes.push(Shape {
+                            tags: tags(&self.marked, &mut self.budget)?,
                             path: path.iter().copied().chain([i]).collect(),
                             lead: if t.whole { t.count + t.clips as usize } else { 0 },
                             bounds: b,
@@ -994,6 +1008,7 @@ impl Walker<'_> {
                     let c = cut(&ops, i, &stack, &s.at);
                     if let (Some(b), Some(c)) = (s.at.clip.filter(|b| b[2] > b[0] && b[3] > b[1]), c) {
                         self.out.shapes.push(Shape {
+                            tags: tags(&self.marked, &mut self.budget)?,
                             path: path.iter().copied().chain([i]).collect(),
                             lead: c.lead,
                             bounds: b,
@@ -1027,6 +1042,7 @@ impl Walker<'_> {
                         Some(b"Image") => {
                             let g = |k| self.doc.key(&st.dict, k).and_then(num).unwrap_or(0.0) as u32;
                             self.out.pictures.push(Picture {
+                                tags: tags(&self.marked, &mut self.budget)?,
                                 at: s.at.clone(),
                                 path: here,
                                 id,

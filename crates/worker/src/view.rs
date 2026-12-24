@@ -474,7 +474,7 @@ fn picture_of(input: &Input, page: usize) -> Result<(DynamicImage, f32)> {
     if page >= p.frames.len() {
         return Err(FfError::invalid("that page does not exist"));
     }
-    Ok((p.frames.swap_remove(page).image, 300.0))
+    Ok((p.frames.swap_remove(page).image, ocr::image_dpi(p.ppi)))
 }
 
 impl Viewer {

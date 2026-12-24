@@ -1,5 +1,7 @@
 # Coverage
 
+See [release readiness](level5-progress.md) for the current working tree, individual checks and outstanding platform tests.
+
 Every requirement of the brief, checked on 22 December 2026 against the tests in this repository.
 
 - **Done:** works and has automatic tests on Linux.
@@ -378,7 +380,7 @@ Re-checked on this Mac on 24 December 2026 against baseline `8bea814`. Desktop v
 
 | ID | Requirement | Status | Evidence and what was implemented | Still missing |
 | --- | --- | --- | --- | --- |
-| N1 | Five destinations and optional pins | Partial | A fresh default pins nothing and uses the new Home list. Older settings that never had pins keep the five workspace pins and the old Home list. The pin button, both Home lists and opening Settings while an update is offered passed in vitest. All tools shows “Use current file” and Choose another | A real upgraded profile and a fresh window were not opened |
+| N1 | Five destinations and optional pins | Partial | A fresh default and older settings that never had pins pin nothing by default and use the new Home list. The pin button, both Home lists and opening Settings while an update is offered passed in vitest. All tools shows “Use current file” and Choose another | A real upgraded profile and a fresh window were not opened |
 | N2 | Every previous action still has a destination | Partial | The frozen inventory of 97 tools still matches id, name, group and mode. Search by each name returns that tool. “compare folders” opens Files on that panel. “Fill & Sign” finds Fill or build a form, and “sign” still finds Sign with a certificate. Rename stays disabled until the preview matches the rule that would be written | Not every control was clicked |
 | N3 | PDF journey in one tab | Untested | The bar is Read, Edit, Comment, Fill & Sign, Pages, Redact and Protect. A mode change waits until pending text is kept, including leaving the page grid and dragging pages onto another PDF. A unit test leaves the recorded mode unchanged when that step fails. Fill and sign separates a visual mark, a certificate and verification. Pages can turn a selection, including upside down, and open crop, split or a rotated copy of the edited session | Edit, fill, initials, page order and a saved copy were not done in a window |
 | N4 | Certificate signing safeguards | Partial | The sign form asks for confirmation of this version. A unit test blocks signing when that revision changes or the document tab has closed. The form is given the open session | No test certificate was used, signing was not cancelled in a window, and no signature was checked independently |

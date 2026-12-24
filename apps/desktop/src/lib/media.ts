@@ -21,11 +21,12 @@ const pick = (key: string, label: string, options: [string, string][], more: Par
 /** A time as people write it: seconds, or minutes and hours with colons. */
 export function readTime(text: string): number | null {
   const t = text.trim();
-  if (!/^\d+(?::\d{1,2}){0,2}(?:[.,]\d+)?$/.test(t)) return null;
-  return t
+  if (!/^\d+(?::[0-5]?\d){0,2}(?:[.,]\d+)?$/.test(t)) return null;
+  const seconds = t
     .replace(',', '.')
     .split(':')
     .reduce((sum, part) => sum * 60 + Number(part), 0);
+  return seconds <= Number.MAX_SAFE_INTEGER ? seconds : null;
 }
 export function writeTime(time: number): string {
   const cents = Math.max(0, Math.round(time * 100));
@@ -36,20 +37,45 @@ export function writeTime(time: number): string {
 /** Parts written as `0:05-0:09, 1:20-1:31`, or nothing when one of them makes no sense. */
 export function readParts(text: string): [number, number][] | null {
   const out: [number, number][] = [];
-  for (const part of text.split(/[,;\n]\s*(?=\d+(?::\d+)*(?:\.\d+)?\s*[-–])/)) {
-    if (!part.trim()) continue;
-    const [a, b, more] = part.split(/\s*[-–]\s*/).map(readTime);
-    if (a == null || b == null || more !== undefined || b <= a) return null;
-    out.push([a, b]);
+  if (!text.trim()) return out;
+  for (const group of text.trim().split(/(?:;|,\s|\n)\s*/)) {
+    const parts = group.split(/[-–]/);
+    let start = readTime(parts[0]!);
+    if (start === null || parts.length < 2) return null;
+    for (let i = 1; i < parts.length; i++) {
+      const part = parts[i]!;
+      if (i === parts.length - 1) {
+        const end = readTime(part);
+        if (end === null || end <= start) return null;
+        out.push([start, end]);
+        break;
+      }
+      // Between two dashes a comma may separate ranges or mark decimals.
+      // Refuse ambiguous boundaries such as 1-2,3,5-6.
+      const fields = part.split(',');
+      if (fields.length < 2 || fields.length > 4) return null;
+      let boundary: [number, number] | null = null;
+      for (let j = 1; j < fields.length; j++) {
+        const end = readTime(fields.slice(0, j).join(','));
+        const next = readTime(fields.slice(j).join(','));
+        if (end === null || next === null) continue;
+        if (boundary) return null;
+        boundary = [end, next];
+      }
+      if (!boundary || boundary[0] <= start) return null;
+      out.push([start, boundary[0]]);
+      start = boundary[1];
+    }
   }
   return out;
 }
 export const writeParts = (parts: [number, number][]): string =>
   parts.map(([a, b]) => `${writeTime(a)}-${writeTime(b)}`).join(', ');
 export function readTimes(text: string): number[] | null {
+  // A comma between digits is decimal. Separate positions with spaces or semicolons.
   const all = text
-    .split(/[\s;]+|,(?!\d{1,3}(?:\D|$))/)
-    .filter(Boolean)
+    .trim()
+    .split(/(?:,\s+|[\s;]+)/)
     .map(readTime);
   return all.every((t) => t !== null) ? all : null;
 }
@@ -466,7 +492,15 @@ function splitting(video: boolean): Tool {
       decimal: true,
       when: by('size'),
     },
-    { key: 'times', label: 'Times', type: 'text', value: '', placeholder: '1:30 4:05.5 12:00', when: by('times') },
+    {
+      key: 'times',
+      label: 'Times',
+      hint: 'Separate times with spaces. A comma between digits is a decimal point.',
+      type: 'text',
+      value: '',
+      placeholder: '1:30 4:05.5 12:00',
+      when: by('times'),
+    },
     {
       key: 'silenceSeconds',
       label: 'Shortest silence',
@@ -695,7 +729,15 @@ function pictures(): Tool {
       decimal: true,
       when: (v) => v.by === 'duration',
     },
-    { key: 'times', label: 'Times', type: 'text', value: '', placeholder: '0:12 1:30.5', when: (v) => v.by === 'times' },
+    {
+      key: 'times',
+      label: 'Times',
+      hint: 'Separate times with spaces. A comma between digits is a decimal point.',
+      type: 'text',
+      value: '',
+      placeholder: '0:12 1:30.5',
+      when: (v) => v.by === 'times',
+    },
     { key: 'columns', label: 'Pictures in a row', type: 'number', value: 4, min: 1, max: 10, when: sheet },
     saveAs(['jpg', 'png']),
     knob('start', 'Start at', 's', 0, undefined, true),

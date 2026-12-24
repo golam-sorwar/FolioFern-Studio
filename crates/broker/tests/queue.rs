@@ -371,12 +371,8 @@ fn stopping_a_running_task_is_heard_at_once() {
 
 const REST: usize = 40;
 /// Runs in a process of its own, which the test below kills.
-#[test]
-fn child_that_is_killed() {
-    let Ok(home) = std::env::var("FF_KILLED_AT") else {
-        return;
-    };
-    let a = open(Path::new(&home));
+fn child_that_is_killed(home: &Path) {
+    let a = open(home);
     a.start(
         json!([{"op":"resize","width":300},{"op":"encode","format":"png"}]),
         "balanced",
@@ -386,6 +382,9 @@ fn child_that_is_killed() {
 }
 #[test]
 fn a_batch_goes_on_after_the_application_was_killed() {
+    if let Some(home) = std::env::var_os("FF_KILLED_AT") {
+        return child_that_is_killed(Path::new(&home));
+    }
     let t = tempfile::tempdir().unwrap();
     let out = t.path().join("out");
     fs::create_dir_all(t.path().join("in")).unwrap();
@@ -393,7 +392,7 @@ fn a_batch_goes_on_after_the_application_was_killed() {
         fs::write(t.path().join(format!("in/p{i:02}.jpg")), picture(900, 600)).unwrap();
     }
     let mut child = Process::new(std::env::current_exe().unwrap())
-        .args(["--exact", "child_that_is_killed"])
+        .args(["--exact", "a_batch_goes_on_after_the_application_was_killed"])
         .env("FF_KILLED_AT", t.path())
         .stdout(std::process::Stdio::null())
         .spawn()
@@ -612,4 +611,29 @@ fn thirty_starts_leave_nothing_behind() {
     );
     assert!(open_files() <= first + 8, "{} then {}", first, open_files());
     assert_eq!(fs::read_dir(t.path().join("cache/work")).unwrap().count(), 0);
+}
+
+#[test]
+fn replacement_review_is_bound_to_the_folder_and_can_only_be_used_once() {
+    let t = tempfile::tempdir().unwrap();
+    let a = open(t.path());
+    fs::write(a.at("in/item"), b"new").unwrap();
+    fs::create_dir_all(a.at("out/in")).unwrap();
+    fs::write(a.at("out/in/item"), b"old").unwrap();
+    let mut r = json!({"from":a.grant("in"),"to":a.grant("out"),"conflict":"replace"});
+    let start = |r: &Value| a.call(json!({"do":"startTransfer","request":r}));
+    assert!(start(&r).is_err());
+    let p = a.call(json!({"do":"planTransfer","request":r})).unwrap();
+    assert_eq!(p["conflicts"], json!(["in/item"]));
+    r["review"] = p["review"].clone();
+    let mut wrong = r.clone();
+    wrong["remove"] = json!(true);
+    assert!(start(&wrong).is_err());
+    fs::write(a.at("out/in/item"), b"mod").unwrap();
+    assert!(start(&r).is_err());
+    fs::write(a.at("out/in/item"), b"old").unwrap();
+    assert!(start(&r).is_err());
+    assert_eq!(fs::read(a.at("in/item")).unwrap(), b"new");
+    assert_eq!(fs::read(a.at("out/in/item")).unwrap(), b"old");
+    assert_eq!(a.call(json!({"do":"transfers"})).unwrap(), json!([]));
 }

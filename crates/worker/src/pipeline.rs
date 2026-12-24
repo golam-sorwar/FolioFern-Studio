@@ -483,8 +483,9 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 if p.source_format != "tiff" {
                     frames.truncate(1);
                 }
+                let dpi = ocr::image_dpi(p.ppi);
                 recognised_text(c, &o, *format, frames.len(), &mut |i| {
-                    Ok((frames[i].image.clone(), 300.0))
+                    Ok((frames[i].image.clone(), dpi))
                 })?;
                 Ok(Value::Nothing)
             }
@@ -603,10 +604,6 @@ fn publish(c: &mut Context, b: &[u8], stem: &str, op: &Operation) -> Result<()> 
     let paper = [*width as f64, *height as f64, *margin as f64];
     let d = markup::read_markdown(b, settings)?;
     let mut beside = beside(c, files)?;
-    let bundle = |all: &markdown::web::Files| {
-        let parts: Vec<_> = all.iter().map(|f| (f.0.clone(), f.1.clone())).collect();
-        ooxml::package(&parts)
-    };
     let (made, mut told) = match format {
         MdFormat::Docx => {
             let (b, w) = markdown::word::to_docx(
@@ -624,14 +621,15 @@ fn publish(c: &mut Context, b: &[u8], stem: &str, op: &Operation) -> Result<()> 
         }
         MdFormat::HtmlFiles => {
             let (f, w) = markdown::web::to_html_files(&d, stem, settings, &mut beside)?;
-            (vec![(bundle(&f)?, "zip")], w)
+            (vec![(ooxml::package(&f)?, "zip")], w)
         }
         MdFormat::Markdown => {
-            let (mut f, w) = markdown::web::to_bundle(&d, stem, &beside)?;
+            let (mut f, mut w) = markdown::web::to_bundle(&d, stem, &beside)?;
             if f.len() == 1 {
                 (vec![(f.remove(0).1, "md")], w)
             } else {
-                (vec![(bundle(&f)?, "zip")], w)
+                w.extend(f.iter().map(|(name, _)| Warning::new("bundle-entry", name.clone())));
+                (vec![(ooxml::package(&f)?, "zip")], w)
             }
         }
         MdFormat::Svg => {
@@ -952,7 +950,7 @@ fn recognised_text(c: &mut Context, o: &ocr::Options, format: OcrFormat, pages: 
         c.say("recognising", i, Some(pages));
         let (img, dpi) = at(i)?;
         if matches!(format, OcrFormat::Text | OcrFormat::Hocr | OcrFormat::Tsv) {
-            let mut r = ocr::report(&img, o, format)?;
+            let mut r = ocr::report_at_dpi(&img, o, format, dpi)?;
             let blank = format == OcrFormat::Text && r.iter().all(|b| b.is_ascii_whitespace());
             found |= !blank;
             if blank {

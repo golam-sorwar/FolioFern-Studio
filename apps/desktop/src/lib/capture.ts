@@ -354,6 +354,7 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
     recorder = null;
     release();
     id = '';
+    writes = Promise.resolve();
     Object.assign(state, { phase: 'idle', elapsed: 0, bytes: 0, problem: '', note: '', result: null });
     Object.assign(state, { computer: 'off', microphone: false });
     before = 0;
@@ -361,9 +362,10 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
   }
   /** Gives up and removes what was recorded. */
   async function cancel(): Promise<void> {
-    const drop = id || state.result?.take;
+    const drop = id || state.result?.take,
+      pending = writes;
     reset();
-    await writes.catch(() => undefined);
+    await pending.catch(() => undefined);
     if (drop) await sink.drop(drop).catch(() => undefined);
   }
   function fail(problem: string): void {
@@ -378,7 +380,13 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
     state.phase = 'saving';
     if (note) state.note = note;
     halt();
-    await Promise.race([stopped, pause(PATIENCE)]);
+    const ended = await Promise.race([stopped.then(() => true), pause(PATIENCE).then(() => false)]);
+    if (mine !== round) return;
+    if (recorder) recorder.ondataavailable = null;
+    if (!ended)
+      state.note = [state.note, 'The recorder did not finish in time. The recording may be incomplete.']
+        .filter(Boolean)
+        .join(' ');
     release();
     await writes;
     if (mine !== round) return;
@@ -407,6 +415,7 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
           return;
         }
         await handOver(sink, id, state.bytes, bytes);
+        if (mine !== round) return;
         state.bytes += bytes.length;
       } catch (e) {
         if (mine !== round) return;
@@ -476,8 +485,8 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
         state.phase = 'choosing';
         // Never answered when the choice is given up, and nothing more happens then.
         const area = await new Promise<Area>((ok) => (chosen = ok));
-        chosen = null;
         if (mine !== round) return;
+        chosen = null;
         state.phase = 'starting';
         state.live = state.size = null;
         cut = seen.cut(area);

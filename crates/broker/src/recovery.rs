@@ -345,7 +345,11 @@ impl Recovery {
                     if let Some(r) = read_up_to::<Review>(&f.path(), LIMIT) {
                         out.push(Unsaved {
                             id: format!("{name}/{s}"),
-                            name: r.name,
+                            name: if r.decisions.is_empty() {
+                                format!("{} (no decisions)", r.name)
+                            } else {
+                                r.name
+                            },
                             changes: r.decisions.len(),
                             when: r.when * 1000,
                         });

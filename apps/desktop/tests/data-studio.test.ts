@@ -251,6 +251,17 @@ function buildNineRowFixture(): ReconcileReport {
 }
 
 describe('a reviewed PDF table', () => {
+  it('keeps the last reviewed cell in a large PDF without spreading every cell as a call argument', () => {
+    const cells = Array.from({ length: 160000 }, (_, i) => ({
+      row: Math.floor(i / 16),
+      column: i % 16,
+      text: String(i),
+      doubt: '',
+    }));
+    const table = tableFromPdf({ name: 'large', columns: 16, parts: [], cells }, 'large.pdf');
+    expect(table.rows[9999]?.cells[15]).toBe('159999');
+  });
+
   it('keeps every cell and names the pages it came from', () => {
     const table = tableFromPdf(
       {

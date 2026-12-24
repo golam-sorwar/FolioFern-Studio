@@ -275,10 +275,7 @@ fn a_full_drive_halts_the_rest_and_goes_on_after_space_is_made() {
 
 const FILES: usize = 60;
 /// Runs in a process of its own, which the test below kills.
-#[test]
-fn child_that_is_killed() {
-    let Ok(at) = std::env::var("FF_KILLED_AT") else { return };
-    let at = PathBuf::from(at);
+fn child_that_is_killed(at: PathBuf) {
     let t = Transfers::new(Some(notes(&at, "run1")), Box::new(|_| {}));
     let (p, _) = prepare(
         &From::Folder(at.join("card")),
@@ -293,10 +290,13 @@ fn child_that_is_killed() {
 }
 #[test]
 fn work_goes_on_after_the_application_was_killed() {
+    if let Some(at) = std::env::var_os("FF_KILLED_AT") {
+        return child_that_is_killed(at.into());
+    }
     for kill_after in [3, 11] {
         let p = Place::new(FILES, 3 << 20);
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "child_that_is_killed"])
+            .args(["--exact", "work_goes_on_after_the_application_was_killed"])
             .env("FF_KILLED_AT", p.dir.path())
             .stdout(std::process::Stdio::null())
             .spawn()
@@ -332,4 +332,113 @@ fn work_goes_on_after_the_application_was_killed() {
         assert!(fs::read_dir(next.at("card/in")).unwrap().count() <= 1);
         assert!(next.t.interrupted().is_empty() && !next.at("notes").exists());
     }
+}
+
+#[test]
+fn retry_rechecks_copies_after_an_interrupted_hundred_file_batch() {
+    let p = Place::new(100, 1024);
+    fs::create_dir_all(p.at("disk/card/in/099.bin")).unwrap();
+    let id = p.start(Conflict::Ask, false);
+    assert_eq!(p.over(&id).failed, 1);
+    fs::remove_dir(p.at("disk/card/in/099.bin")).unwrap();
+    fs::remove_file(p.at("disk/card/in/002.bin")).unwrap();
+    fs::write(p.at("disk/card/in/003.bin"), vec![123; 1024]).unwrap();
+    p.t.retry(&id, None).unwrap();
+    let result = p.over(&id);
+    assert_eq!(result.state, TransferState::Failed);
+    assert_eq!(result.failed, 1);
+    assert_eq!(fs::read(p.at("disk/card/in/003.bin")).unwrap(), vec![123; 1024]);
+    fs::remove_file(p.at("disk/card/in/003.bin")).unwrap();
+    p.t.retry(&id, None).unwrap();
+    assert_eq!(p.over(&id).state, TransferState::Completed);
+    for i in 0..100 {
+        let path = format!("card/in/{i:03}.bin");
+        assert_eq!(fs::read(p.at(&path)).unwrap(), vec![i as u8; 1024]);
+        assert_eq!(fs::read(p.at(&format!("disk/{path}"))).unwrap(), vec![i as u8; 1024]);
+    }
+    assert_eq!(p.copies(), 100);
+}
+
+#[test]
+fn a_failed_recovery_checkpoint_leaves_the_previous_note_available() {
+    let p = Place::new(2, 1024);
+    fs::create_dir_all(p.at("disk/card/in/001.bin")).unwrap();
+    let id = p.start(Conflict::Ask, false);
+    assert_eq!(p.over(&id).state, TransferState::Failed);
+    let next = Transfers::new(Some(notes(p.dir.path(), "run2")), Box::new(|_| {}));
+    let before = next.interrupted();
+    assert_eq!(before.len(), 1);
+    fs::write(p.at("notes/run2"), "cannot create the replacement notes directory").unwrap();
+    assert!(next.resume(&before[0].id).is_err());
+    assert_eq!(next.interrupted()[0].id, before[0].id);
+    assert!(next.list().is_empty());
+}
+
+#[test]
+fn retry_rejects_a_replaced_destination_even_if_the_last_name_exists() {
+    let p = Place::new(2, 1024);
+    fs::create_dir_all(p.at("disk/card/in/001.bin")).unwrap();
+    let id = p.start(Conflict::Ask, false);
+    assert_eq!(p.over(&id).state, TransferState::Failed);
+    fs::rename(p.at("disk"), p.at("unplugged")).unwrap();
+    fs::create_dir_all(p.at("disk/card/in")).unwrap();
+    fs::write(p.at("disk/card/in/000.bin"), vec![17; 1024]).unwrap();
+    assert!(p.t.retry(&id, None).is_err());
+    assert_eq!(p.copies(), 1);
+}
+
+#[test]
+fn replacing_never_reuses_approval_for_changed_copies() {
+    for restart in [false, true] {
+        let p = Place::new(2, 1024);
+        fs::create_dir_all(p.at("disk/card/in/001.bin")).unwrap();
+        let id = p.start(Conflict::Replace, false);
+        assert_eq!(p.over(&id).failed, 1);
+        let saved = p.at("disk/card/in/000.bin");
+        fs::write(&saved, vec![49; 1024]).unwrap();
+        fs::remove_dir(p.at("disk/card/in/001.bin")).unwrap();
+        let (next, id) = if restart {
+            let t = Transfers::new(Some(notes(p.dir.path(), "run2")), Box::new(|_| {}));
+            let id = t.resume(&t.interrupted()[0].id).unwrap();
+            (
+                Place {
+                    t,
+                    heard: Heard::default(),
+                    dir: p.dir,
+                },
+                id,
+            )
+        } else {
+            p.t.retry(&id, None).unwrap();
+            (p, id)
+        };
+        let status = next.over(&id);
+        assert_eq!(fs::read(&saved).unwrap().first(), Some(&49));
+        assert_eq!(status.failed, 1);
+        assert_eq!(fs::read(next.at("disk/card/in/001.bin")).unwrap(), vec![1; 1024]);
+    }
+}
+
+#[test]
+fn replacing_is_limited_to_the_files_reviewed_before_start() {
+    let p = Place::new(3, 32);
+    fs::create_dir_all(p.at("disk/card/in")).unwrap();
+    let dest = |i| p.at(&format!("disk/card/in/{i:03}.bin"));
+    fs::write(dest(0), b"older").unwrap();
+    fs::write(dest(1), b"older").unwrap();
+    let (plan, _) = prepare(
+        &From::Folder(p.at("card")),
+        &p.at("disk"),
+        Conflict::Replace,
+        false,
+        false,
+    )
+    .unwrap();
+    fs::write(dest(1), b"new edit").unwrap();
+    fs::write(dest(2), b"new file").unwrap();
+    let status = p.over(&p.t.start(plan).unwrap());
+    assert_eq!(fs::read(dest(0)).unwrap(), vec![0; 32]);
+    assert_eq!(fs::read(dest(1)).unwrap(), b"new edit");
+    assert_eq!(fs::read(dest(2)).unwrap(), b"new file");
+    assert_eq!(status.failed, 2);
 }

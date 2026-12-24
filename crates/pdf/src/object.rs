@@ -448,7 +448,42 @@ fn carry(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change, each: Optio
             }
         }
     }
-    checked(doc, id, &c, &touched, |doc| apply(doc, id, patches))?;
+    // A tilt can move a bracket into the reading direction of another line.
+    // The operators and their tags still agree, so verify what a reader copies.
+    let verify = !q.copy
+        && goes.iter().any(|(items, m)| {
+            !rests(*m)
+                && items.iter().any(|i| {
+                    let Item::Text(k) = i else {
+                        return false;
+                    };
+                    let text = all[*k].text();
+                    text.chars().any(crate::bidi::is_rtl) && text.chars().any(|c| crate::bidi::mirrored(c).is_some())
+                })
+        });
+    let brackets = |d: &Doc| -> Result<_> {
+        let bytes = d.single(page)?.save_quickly()?;
+        let read = crate::Pdfium::get()?.open(bytes, None)?.text(0)?;
+        let mut marks = std::collections::BTreeMap::<char, usize>::new();
+        for (c, _) in read.chars {
+            if crate::bidi::mirrored(c).is_some() {
+                *marks.entry(c).or_default() += 1;
+            }
+        }
+        Ok(marks)
+    };
+    let original = verify.then(|| brackets(doc)).transpose()?;
+    checked(doc, id, &c, &touched, |doc| {
+        apply(doc, id, patches)?;
+        if let Some(before) = original {
+            if brackets(doc)? != before {
+                return Err(FfError::edit(
+                    "this position changes a bracket when copied. Move the text away from nearby lines or turn it less",
+                ));
+            }
+        }
+        Ok(())
+    })?;
     let (w, h) = geo.size();
     let mut past = false;
     for (list, u) in &goes {
@@ -509,8 +544,14 @@ pub fn delete(doc: &mut Doc, page: usize, items: &[Item]) -> Result<()> {
             }
         }
     }
+    let tags = touched
+        .shows
+        .iter()
+        .flat_map(|&k| &c.shows[k].tags)
+        .chain(touched.pictures.iter().flat_map(|&k| &c.pictures[k].tags))
+        .chain(touched.shapes.iter().flat_map(|&k| &c.shapes[k].tags));
+    patches.extend(Patch::unsay_all(tags));
     checked(doc, id, &c, &touched, |doc| apply(doc, id, patches))?;
-    doc.drop_actual_text(id)?;
     for (path, old) in pictures {
         release_picture(doc, id, &path, old)?;
     }

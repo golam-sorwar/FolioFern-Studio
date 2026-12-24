@@ -29,12 +29,7 @@ pub fn import_json(bytes: &[u8], name: &str, options: &DataImportOptions) -> Res
         ));
     }
     let (text, encoding) = decode_utf8_strict(bytes, "JSON")?;
-    let damaged = |_| FfError::damaged("JSON input is not valid JSON");
-    let mut root: Value = serde_json::from_str(text).map_err(damaged)?;
-    if let Some(quoted) = quote_inexact_numbers(text) {
-        root = serde_json::from_str(&quoted).map_err(damaged)?;
-    }
-
+    let root = json_records(text)?;
     let target = match options.record_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         Some(path) => navigate_json_path(&root, path)?,
         None => &root,
@@ -238,6 +233,13 @@ fn import_json_arrays(
         raw_rows,
         warnings,
     )
+}
+
+pub(crate) fn json_records(text: &str) -> Result<Value> {
+    crate::devtools::structured::unique_json(text, false)?;
+    let quoted = quote_inexact_numbers(text);
+    serde_json::from_str(quoted.as_deref().unwrap_or(text))
+        .map_err(|_| FfError::damaged("JSON input is not valid JSON"))
 }
 
 /// A number that would come back with other digits is read as the text it was written as, so long
@@ -1581,6 +1583,12 @@ fn line_number_at(line_starts: &[usize], byte_offset: usize) -> usize {
 mod tests {
     use super::*;
     use ff_core::{CellKind, TableCell};
+
+    #[test]
+    fn exact_json_import_refuses_duplicate_headers_in_one_record() {
+        let data = br#"[{"id":123,"\u0069d":456}]"#;
+        assert!(import_json(data, "ids.json", &DataImportOptions::default()).is_err());
+    }
 
     #[test]
     fn json_nested_record_path_imports_and_flags_stringified_and_ragged_cells() {

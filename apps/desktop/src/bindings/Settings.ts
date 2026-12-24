@@ -40,7 +40,7 @@ sizes: Array<SavedSize>,
  */
 prints: Array<SavedPrint>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, clipEmail: ClipLimit, clipMessaging: ClipLimit, markdown: MarkdownView, 
 /**
- * Sidebar shortcuts. A new profile starts with none. Missing on an older file, which keeps the five workspaces.
+ * Sidebar shortcuts. Nothing is pinned unless the person chooses it.
  */
 pins: Array<string>, 
 /**

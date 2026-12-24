@@ -422,6 +422,31 @@ fn redaction_leaves_no_secret_in_any_place() {
     .unwrap();
     assert_eq!(marks.len(), 3);
     let terms: Vec<String> = PLACES.map(String::from).to_vec();
+    // The form answer would still be legible as pixels even when the text layer is gone.
+    assert!(matches!(
+        redact::redact(&src, &marks, 100.0, "#000000", &["ANSWER-14".into()]),
+        Err(FfError::VerificationFailed { .. })
+    ));
+    let mut marks = marks;
+    marks.push(RedactMark {
+        page: 1,
+        area: Area {
+            x: 60.0,
+            y: 400.0,
+            w: 200.0,
+            h: 20.0,
+        },
+    });
+    // The accessible description of "Regards" is also in the forbidden list.
+    marks.push(RedactMark {
+        page: 0,
+        area: Area {
+            x: 55.0,
+            y: 380.0,
+            w: 125.0,
+            h: 28.0,
+        },
+    });
     let (out, _) = redact::redact(&src, &marks, 100.0, "#000000", &terms).unwrap();
     let after = decoded(&out);
     for s in PLACES {
@@ -462,6 +487,21 @@ fn whole_pages_go_and_doubtful_requests_give_no_file() {
     };
     assert!(redact::marks(&src, &[], &[far], "").is_err());
     assert!(redact::redact(&src, &[], 72.0, "#000000", &[]).is_err());
+}
+
+#[test]
+fn empty_marks_and_visible_unmarked_copies_withhold_the_file() {
+    let src = planted();
+    for area in [Area { w: 0.0, ..BOX }, Area { y: 600.0, ..BOX }] {
+        let marks = [RedactMark { page: 0, area }];
+        assert!(redact::redact(&src, &marks, 72.0, "#000000", &[]).is_err());
+    }
+    // Both pages show the same word. Removing just one would leave the other readable as an image.
+    let marks = [RedactMark { page: 0, area: BOX }];
+    assert!(matches!(
+        redact::redact(&src, &marks, 72.0, "#000000", &["shared-01".into()]),
+        Err(ff_core::FfError::VerificationFailed { .. })
+    ));
 }
 
 #[test]

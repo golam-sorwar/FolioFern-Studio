@@ -1,6 +1,16 @@
 # Performance
 
-Measured on 22 December 2026. These are results from a virtual Linux machine without a graphics card. **The reference Mac and Windows laptop have not been measured**, so the brief's targets are not confirmed there.
+The [mixed order benchmark](benchmarks.md#mixed-order-on-macos) took 4.98 s on macOS arm64. The maximum resident set reported by `/usr/bin/time -l` was 327,254,016 bytes. This is a debug process measurement and does not establish a combined peak for all processes.
+
+## macOS engine sample
+
+Run `FF_PROFILE=debug node scripts/measure.mjs` after `cargo all`. On the same Mac, resizing a 12 MP JPEG to 1920 pixels took 0.34 s. Encoding to at most 200 KB took 2.85 s. The highest sampled combined resident memory of the harness and direct workers was 276 MiB. The first tile of a 100-page scan took 0.03 s. Cancelling AVIF took 0.01 s. Resident memory rose from 165 to 175 MiB over 30 further openings and closes. Two endpoints cannot establish whether growth continues. Repeat on release builds and measure native startup and idle CPU separately.
+
+A local development launch on the same host reached a visible 1254 × 784 window in 4.468 s including the build and development server. The window appeared 1.309 s after first observing the native process. A single sample 12 s later showed 0.0% CPU and 134,240 KiB RSS for that process. This sample excludes WebKit helpers. Packaged startup and sustained idle CPU still need separate measurement.
+
+## Earlier Linux measurements
+
+Measured on 22 December 2026. These are results from a virtual Linux machine without a graphics card. **Release results on the reference Mac and Windows laptop are pending**, so the brief's targets are not confirmed there.
 
 ## Engine
 

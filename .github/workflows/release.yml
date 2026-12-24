@@ -1,14 +1,18 @@
-# Builds installers for every system, installs each one and tries it. On request it also puts them in a draft release.
+# Trials can omit Intel. Drafts and published releases require every installer and its tests.
 name: release
 on:
   workflow_dispatch:
     inputs:
+      intel:
+        description: Include Intel Mac in a trial (always included for drafts and publishing)
+        type: boolean
+        default: false
       draft:
-        description: Put the installers in a draft release
+        description: Create a draft only (leave Publish unchecked)
         type: boolean
         default: false
       publish:
-        description: Publish that draft when every test and installer passed (owner only)
+        description: Publish a new version from main after all checks pass (includes draft creation)
         type: boolean
         default: false
 permissions:
@@ -16,14 +20,32 @@ permissions:
 # Files of a run are kept for 7 days. Published files belong to the release and stay.
 # A newer trial build replaces an older one. A build for a draft is never stopped, also not by a trial.
 concurrency:
-  group: release-${{ github.ref }}-${{ (inputs.draft || inputs.publish) && 'draft' || 'trial' }}
+  group: release-${{ github.ref }}-${{ (inputs.draft || inputs.publish) && 'draft' || inputs.intel && 'trial-intel' || 'trial' }}
   cancel-in-progress: ${{ !inputs.draft && !inputs.publish }}
 env:
   RUSTUP_TOOLCHAIN: 1.100.1
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Show the selected release mode
+        run: echo "### ${{ inputs.publish && 'Publish after CI and all installer checks' || inputs.draft && 'Draft only, publication skipped' || inputs.intel && 'Trial including Intel Mac' || 'Trial without Intel Mac' }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Exercise publishing checks offline
+        run: bash scripts/test-publish.sh
+      - name: Check release version before starting the builds
+        if: inputs.draft || inputs.publish
+        run: scripts/publish.sh ${{ inputs.publish && '--check-publish' || '--check-draft' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
   # The media engine for Windows is built on Linux. The other systems build their own below. Its sources
   # are published beside the installers, as its licence asks.
   media:
+    needs: plan
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -58,13 +80,13 @@ jobs:
           retention-days: 7
   # Windows waits for its media engine. The others don't, since Mac machines are often queued for.
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, name: linux-x64 }
           - { os: macos-15, name: macos-apple-silicon }
-          - { os: macos-15-intel, name: macos-intel }
     runs-on: ${{ matrix.os }}
     defaults: &defaults
       run:
@@ -77,40 +99,83 @@ jobs:
         with: { node-version: 26 }
       - if: runner.os == 'Linux'
         run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libheif-dev nasm meson ninja-build pkgconf xvfb python3-gi gir1.2-gtk-3.0
-      - if: runner.os == 'macOS'
-        # Homebrew compiles Meson's Python for Intel, which takes longer than everything else here.
-        run: |
-          # Intel has no ready pkgconf any more, and compiling it takes a minute. The machine often brings one.
-          brew install nasm $(command -v pkg-config > /dev/null || echo pkgconf)
-          python3 -m venv "$RUNNER_TEMP/meson"
-          "$RUNNER_TEMP/meson/bin/pip" install meson==1.9.1 ninja==1.13.0
-          echo "$RUNNER_TEMP/meson/bin" >> "$GITHUB_PATH"
       - if: runner.os == 'Windows'
         run: choco install -y nasm && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
       - run: rustup toolchain install 1.100.1 --profile minimal
       # Libraries that did not change are taken from the last trial build of main. The application is always compiled.
       - uses: Swatinem/rust-cache@v2
         with:
+          # Keep the existing Intel cache namespace after moving it out of the build matrix.
+          shared-key: ${{ matrix.name == 'macos-intel' && 'macos-intel-build' || '' }}
           key: ${{ matrix.name }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Windows'
         uses: actions/download-artifact@v8
         with: { name: media-windows-x64, path: vendor/ffmpeg }
-      - if: runner.os != 'Windows'
-        name: The media engine, unless it was built before
-        uses: actions/cache@v6
+      - name: Restore the media engine
+        if: runner.os != 'Windows'
+        id: media
+        uses: actions/cache/restore@v6
         with:
           path: vendor/ffmpeg
           key: media-${{ matrix.name }}-${{ hashFiles('scripts/ffmpeg.mjs', 'packaging/engines.json') }}
-      - name: The other engines, unless they were made before
+      - name: Identify missing Mac tools
+        if: runner.os == 'macOS'
+        id: tools
+        run: |
+          if ! command -v pkg-config >/dev/null || { [[ "$RUNNER_ARCH" == X64 ]] && ! command -v nasm >/dev/null; }; then
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache locally built Mac tools
+        if: steps.tools.outputs.missing == 'true'
         uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/quirehut-tools/bin
+          key: mac-tools-${{ matrix.os }}-${{ hashFiles('scripts/mac-build-tools.sh') }}
+      - name: Check Mac build tools
+        if: runner.os == 'macOS'
+        run: bash scripts/mac-build-tools.sh
+      - name: Install Mac tools for compiling FFmpeg
+        if: runner.os == 'macOS' && steps.media.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/meson"
+          "$RUNNER_TEMP/meson/bin/pip" install meson==1.9.1 ninja==1.13.0
+          echo "$RUNNER_TEMP/meson/bin" >> "$GITHUB_PATH"
+      # Save each completed engine before compiling Rust, signing or testing the installer.
+      - name: Build the media engine
+        if: runner.os != 'Windows' && steps.media.outputs.cache-hit != 'true'
+        run: node scripts/ffmpeg.mjs
+      - name: Save the media engine
+        if: runner.os != 'Windows' && steps.media.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: vendor/ffmpeg
+          key: ${{ steps.media.outputs.cache-primary-key }}
+      - name: Restore PDF, OCR and model files
+        id: engines
+        uses: actions/cache/restore@v6
         with:
           path: |
             vendor/tesseract
             vendor/pdfium
             vendor/models
           key: engines-${{ matrix.name }}-${{ hashFiles('scripts/setup.mjs', 'scripts/tesseract.mjs', 'scripts/languages.mjs', 'scripts/models.mjs', 'packaging/engines.json', 'crates/core/assets/languages.tsv', 'crates/core/assets/component*') }}
+      - name: Prepare PDF, OCR and model files
+        if: steps.engines.outputs.cache-hit != 'true'
+        run: |
+          node scripts/setup.mjs
+          node scripts/tesseract.mjs
+          node scripts/models.mjs bundle vendor/models restore restore-gentle
+      - name: Save PDF, OCR and model files
+        if: steps.engines.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            vendor/tesseract
+            vendor/pdfium
+            vendor/models
+          key: ${{ steps.engines.outputs.cache-primary-key }}
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - name: Build the installer
@@ -214,6 +279,16 @@ jobs:
           path: installers/
           if-no-files-found: error
           retention-days: 7
+  build-intel:
+    needs: plan
+    if: inputs.intel || inputs.draft || inputs.publish
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15-intel, name: macos-intel }
+    runs-on: ${{ matrix.os }}
+    defaults: *defaults
+    steps: *steps
   build-windows:
     needs: media
     strategy:
@@ -227,7 +302,7 @@ jobs:
   # The owner looks at the draft and publishes it on GitHub, which also creates the version tag.
   draft:
     if: inputs.draft || inputs.publish
-    needs: [media, build, build-windows]
+    needs: [media, build, build-intel, build-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -235,9 +310,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: installer-*, path: all, merge-multiple: true }
+      - name: Require the Intel Mac installer
+        run: test -s all/QuireHut-macos-intel.dmg
       - name: Generate the signed-release manifest before checksums
         run: node scripts/updates.mjs all
-      - run: cd all && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - run: cd all && export LC_ALL=C && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Make the draft, or replace an earlier one
         run: |
           tag="v$(jq -r .version apps/desktop/package.json)"
@@ -258,7 +335,7 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
-  # Only when the owner chose it. If the tests are not finished yet, the draft stays and this job can be run again.
+  # Only an explicit publish request can make the draft public.
   publish:
     if: inputs.publish
     needs: draft
@@ -270,9 +347,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: installer-*, path: all, merge-multiple: true }
+      - name: Require the Intel Mac installer
+        run: test -s all/QuireHut-macos-intel.dmg
       - name: Generate the signed-release manifest before checksums
         run: node scripts/updates.mjs all
-      - run: cd all && sha256sum -- * > SHA256SUMS.txt
+      - run: cd all && export LC_ALL=C && sha256sum -- * > SHA256SUMS.txt
       - run: scripts/publish.sh all
         env:
           GH_TOKEN: ${{ github.token }}

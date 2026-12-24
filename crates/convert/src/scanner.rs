@@ -113,6 +113,10 @@ impl Sane {
     }
 
     pub fn abilities(&self, scratch: &Path, device: &str) -> Result<ScannerAbilities> {
+        // SANE may load a backend named explicitly even when it is disabled in dll.conf.
+        if !self.list(scratch)?.iter().any(|d| d.id == device) {
+            return Err(FfError::invalid("the scanner is busy or was disconnected"));
+        }
         let t = self.ask(scratch, &["--device-name", device, "--all-options"])?;
         if !t.contains("--") {
             return Err(FfError::invalid("the scanner is busy or was disconnected"));
@@ -311,7 +315,7 @@ mod tests {
         std::fs::write(
             &exe,
             format!(
-                "#!/bin/sh\ncase \"$*\" in\n*--all-options*) echo '    --source ADF [ADF]'; exit;;\nesac\n\
+                "#!/bin/sh\ncase \"$*\" in\n-f*) printf 'x\\001Simulated\\001scanner\\n'; exit;;\n*--all-options*) echo '    --source ADF [ADF]'; exit;;\nesac\n\
                  for a in \"$@\"; do case \"$a\" in --batch=*) to=${{a#--batch=}};; esac; done\n\
                  for n in 00001 00002; do f=$(echo \"$to\" | sed \"s/%05d/$n/\"); cp '{}' \"$f\"; echo \"$f\"; done\n{end}\n",
                 page.display()

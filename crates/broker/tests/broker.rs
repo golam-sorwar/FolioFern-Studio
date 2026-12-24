@@ -645,10 +645,14 @@ fn languages_are_added_used_and_removed() {
         Ok(_) => assert!(here("cym")),
         o => panic!("{o:?}"),
     }
-    let model = std::path::PathBuf::from("/usr/share/tesseract-ocr/5/tessdata/eng.traineddata");
-    if !model.is_file() {
+    let Some(model) = ["/usr/share/tesseract-ocr/5", "/opt/homebrew/share", "/usr/local/share"]
+        .iter()
+        .map(|dir| PathBuf::from(dir).join("tessdata/eng.traineddata"))
+        .find(|file| file.is_file())
+    else {
+        eprintln!("SKIP OCR import: eng.traineddata unavailable");
         return;
-    }
+    };
     // The copy gets its place from its content, whatever the file is called.
     let mine = a.path("somebody.traineddata");
     std::fs::copy(&model, &mine).unwrap();
@@ -2185,6 +2189,28 @@ fn review_decisions_survive_a_crash() {
     );
     a.call(json!({"do":"forgetUnsaved","id":l[0]["id"]})).unwrap();
     assert!(!kept.exists(), "{:?}", parts(&a));
+
+    // Undoing a saved decision returns to zero decisions, but the review is still unsaved.
+    let mut reversed = from(json!([]));
+    reversed["left"]["handle"] = a.file("again.csv", b"id,amount\nA1,10\n")["handle"].clone();
+    assert_eq!(keep(&a, vec![], Some(reversed)), true);
+    restart(&mut a);
+    let list = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["changes"], 0);
+    assert_eq!(
+        list[0]["name"],
+        "Comparison of again.csv and Pasted cells (no decisions)"
+    );
+    let recovered = a.call(json!({"do":"recover","id":list[0]["id"]})).unwrap();
+    assert_eq!(recovered["review"]["decisions"], json!([]));
+    assert_eq!(recovered["review"]["check"], "7:abc");
+    assert_eq!(
+        recovered["review"]["right"]["table"]["rows"][0]["cells"],
+        json!(["A1", "11"])
+    );
+    a.call(json!({"do":"forgetUnsaved","id":list[0]["id"]})).unwrap();
+    assert!(!kept.exists());
 }
 
 #[test]
