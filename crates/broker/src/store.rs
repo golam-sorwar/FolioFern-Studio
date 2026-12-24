@@ -690,6 +690,12 @@ impl Broker {
     }
     fn open(&self, handle: &str, edits: Vec<Edit>, at: usize) -> Result<(String, Answer)> {
         let f = self.file(handle)?;
+        let path = f.path.clone();
+        let opened = self.open_file(f, edits, at, 0)?;
+        self.history.add(&[path], Visit::Opened);
+        Ok(opened)
+    }
+    fn open_file(&self, f: FileRef, edits: Vec<Edit>, at: usize, saved_at: usize) -> Result<(String, Answer)> {
         f.identity.check(&f.path)?;
         let s = id();
         let input = Self::input(&f);
@@ -708,19 +714,33 @@ impl Broker {
                 at,
             },
         )?;
-        self.history.add(std::slice::from_ref(&f.path), Visit::Opened);
         self.lock().sessions.insert(
             s.clone(),
             Sess {
                 file: f,
                 edits,
                 at,
-                saved_at: 0,
+                saved_at,
                 version: 1,
                 saving: false,
             },
         );
         Ok((s, a))
+    }
+    /// Opens a file, or a second view of a document as it is now. Tools get the latter from an open document.
+    fn open_again(&self, handle: &str) -> Result<(String, Answer)> {
+        let now = self
+            .lock()
+            .sessions
+            .get(handle)
+            .map(|x| (x.file.clone(), x.edits[..x.at].to_vec()));
+        match now {
+            Some((f, edits)) => {
+                let at = edits.len();
+                self.open_file(f, edits, at, at)
+            }
+            None => self.open(handle, vec![], 0),
+        }
     }
     /// The present state, unless it is being saved and so must not change.
     fn editable(&self, s: &str) -> Result<Doc> {
@@ -1462,7 +1482,7 @@ impl Broker {
             }
 
             Command::Open { handle } => {
-                let (s, a) = self.open(&handle, vec![], 0)?;
+                let (s, a) = self.open_again(&handle)?;
                 self.show(&s, a)
             }
             Command::Unsaved => to_json(self.recovery.list(&self.places.cache.join("work"))),

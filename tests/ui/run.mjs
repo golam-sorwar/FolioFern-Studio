@@ -22,6 +22,14 @@ const helpers = (app) => {
     ...app,
     view,
     shot: async (name) => shots && page.screenshot({ path: join(shots, `${name}.png`) }),
+    /** The start page of Markdown Studio, or its next tab. */
+    studio: async () => {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type('Markdown Studio');
+      await page.waitForTimeout(150);
+      await page.keyboard.press('Enter');
+      await view().getByRole('heading', { level: 1, name: 'Markdown Studio' }).waitFor();
+    },
     /** Opens a tool the way a person would: through the search box. */
     tool: async (name, heading = name, level = 1) => {
       await page.keyboard.press('Control+k');
@@ -84,7 +92,7 @@ async function reachable(page, what) {
 }
 
 const flows = {
-  async images({ page, answer, shot, fx, view }) {
+  async images({ page, answer, shot, fx, view, notices }) {
     const before = digest(join(fx, 'hills.jpg'));
     await shot('home');
     await answer('hills.jpg');
@@ -103,6 +111,10 @@ const flows = {
       .locator('.favs')
       .getByRole('button', { name: /Compress image/ })
       .click();
+    // The open picture comes along and is shown, until another one is chosen.
+    await view().locator('canvas').first().waitFor();
+    assert.deepEqual(notices.filter((n) => /no longer available/.test(n)), []);
+    await view().getByRole('button', { name: 'Choose another image' }).click();
     await answer('portrait.jpg');
     await view().getByRole('button', { name: 'Choose a file' }).click();
     await page.waitForTimeout(3000);
@@ -140,7 +152,7 @@ const flows = {
     await settle();
     await shot('studio-curve');
 
-    await tab('Mark up');
+    await tab('Annotate');
     await page.getByRole('radio', { name: 'Picture' }).click();
     await answer('mark.png');
     await page.getByRole('button', { name: 'Choose a picture' }).click();
@@ -294,7 +306,7 @@ print(i.format, *i.size, os.path.getsize(sys.argv[1]) < 200000, len(i.getexif())
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Pick a colour from the picture', pressed: true }).click();
 
-    await page.getByRole('tab', { name: 'Format', exact: true }).click();
+    await page.getByRole('tab', { name: 'Export', exact: true }).click();
     await page.getByRole('radio', { name: 'PNG', exact: true }).click();
     const to = join(out, 'wall.png');
     await answer(to);
@@ -356,7 +368,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.locator('.pages canvas').first().waitFor();
     await page.waitForTimeout(900);
     await shot('read');
-    await mode('Edit original');
+    await mode('Edit');
     await page.getByRole('radio', { name: 'Lines' }).click();
     await page.getByRole('button', { name: /Edit text: Annual report/ }).click();
     await page.keyboard.type('Yearly report for the walking routes');
@@ -391,7 +403,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       .map((c) => c.style.cssText + c.toDataURL()).sort().join()`;
     await page.waitForTimeout(400);
     const seen = await page.evaluate(pixels);
-    await mode('Edit original');
+    await mode('Edit');
     // A double-click on text starts typing at that place, and nothing on the page moves.
     await page.getByRole('button', { name: /^Text: Fern cover/ }).dblclick();
     const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
@@ -476,7 +488,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer('survey.pdf');
     await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
-    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     await page.locator('.inspector').getByRole('radio', { name: 'Type', exact: true }).click();
     const wheel = async (sel) => {
       for (let i = 0; i < 20 && !(await page.getByRole('button', { name: sel }).isVisible()); i++) {
@@ -530,7 +542,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.locator('.pages canvas').first().waitFor();
     const compare = page.getByRole('button', { name: 'Compare with the original' });
     assert.ok(await compare.isDisabled(), 'nothing to compare yet');
-    await mode('Edit original');
+    await mode('Edit');
     await page.getByRole('button', { name: /^Text: Annual report/ }).click();
     await page.keyboard.press('Delete');
     await page.getByRole('button', { name: /^Text: Annual report/ }).waitFor({ state: 'detached' });
@@ -565,7 +577,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.getByRole('button', { name: 'Open survey.pdf with its changes' }).click();
     await page.locator('.pages canvas').first().waitFor();
     await page.getByText('Unsaved changes', { exact: true }).waitFor();
-    await mode('Edit original');
+    await mode('Edit');
     await page.getByRole('button', { name: /^Text: Valley Survey/ }).waitFor();
     assert.equal(await page.getByRole('button', { name: /^Text: Annual report/ }).count(), 0);
     await page.getByRole('button', { name: 'Undo' }).click();
@@ -580,7 +592,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   async rebuild({ page, answer, shot, out }) {
     await answer('scans.pdf');
     await page.keyboard.press('Control+o');
-    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     await page.getByRole('button', { name: 'Turn into editable text…' }).click();
     await page.getByRole('button', { name: 'Find text' }).click();
     const parts = page.getByRole('button', { name: /^Scanned text/ });
@@ -616,7 +628,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer(join(root, 'crates/pdf/tests/made/columns.pdf'));
     await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
-    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     const text = (start) => page.getByRole('button', { name: new RegExp(`^Text: ${start}`) });
     // Chosen in any order; they are read by column.
     await text('northern').click();
@@ -649,7 +661,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer('survey.pdf');
     await page.keyboard.press('Control+o');
     await page.locator('.pages canvas').first().waitFor();
-    await page.locator('.strip').getByRole('tab', { name: 'Edit original', exact: true }).click();
+    await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
     const title = page.getByRole('button', { name: /^Text: / }).first();
     await pic.waitFor();
@@ -785,6 +797,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer(join(home, 'ada.p12'));
     await press('Choose…');
     await view().getByLabel('Certificate password').fill('synthetic');
+    assert.ok(await view().getByRole('button', { name: 'Sign', exact: true }).isDisabled(), 'signing waits for the confirmation');
+    await view()
+      .getByLabel(/I have checked this version/)
+      .check();
     await press('Sign');
     const signed = await saveAs('signed.pdf');
     await tool('Check document');
@@ -844,7 +860,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await shot('scan');
     await page.getByRole('tab', { name: 'Rotate' }).click();
     await view().getByRole('button', { name: 'Right' }).click();
-    await page.getByRole('tab', { name: 'Mark up' }).click();
+    await page.getByRole('tab', { name: 'Annotate' }).click();
     await view().getByRole('radio', { name: 'Shapes' }).click();
     await view().getByRole('radio', { name: 'Circle' }).click();
     const box = await view().locator('.marks').boundingBox();
@@ -860,7 +876,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     for (let i = 0; i < 60 && !existsSync(join(out, 'flat.jpg')); i++) await page.waitForTimeout(100);
     assert.ok(existsSync(join(out, 'flat.jpg')));
     assert.equal(digest(join(fx, 'page-photo.jpg')), before);
+    // The open picture comes along. Here the pictures are chosen anew.
     await tool('Images to PDF');
+    await view().getByRole('button', { name: 'Remove page-photo.jpg' }).click();
     await choose('page-photo.jpg', 'fax.tif');
     await view()
       .getByRole('switch', { name: /Straighten photographed pages/ })
@@ -2350,7 +2368,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** Finding with patterns, several cursors, blocks by a slash, links, pictures, checks and the switcher. */
-  async studio({ page, answer, home, view, shot, clip }) {
+  async studio({ studio, page, answer, home, view, shot, clip }) {
     const file = join(home, 'words.md');
     writeFileSync(
       file,
@@ -2456,7 +2474,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       '<div>One <svg><script>hidden()</script><text>hidden</text></svg><a href="javascript:x()">two</a></div>\n\nThree <svg><script>hidden()</script></svg>[four](javascript:x) [five](#one)\n',
     );
     await answer(join(home, 'idle.md'));
-    await page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
+    await studio();
     await view().getByRole('button', { name: 'Open…' }).click();
     await live.getByText('Three').waitFor();
     assert.match(await live.textContent(), /^\s*One\s+two\s*Three four five\s*$/);
@@ -2480,7 +2498,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
           last = performance.now();
         }, 20);
       });
-      await page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
+      await studio();
       await view().getByRole('button', { name: 'Open…' }).click();
       await live.locator('p.lengthy').first().waitFor({ timeout: 60000 });
       await page.waitForTimeout(200);
@@ -2641,8 +2659,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** A new document from a template, a folder of documents with links between them, pictures, sections and the look. */
-  async papers({ page, answer, home, view, shot, fx, told }) {
-    const studio = () => page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
+  async papers({ studio, page, answer, home, view, shot, fx, told }) {
     const text = view().getByRole('textbox', { name: 'Markdown source' }),
       live = view().getByRole('document'),
       value = () => text.inputValue(),

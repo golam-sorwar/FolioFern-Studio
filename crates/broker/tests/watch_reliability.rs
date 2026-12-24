@@ -115,6 +115,29 @@ fn wait_for_watch_state(
     }
 }
 
+/// Lets files be made in a folder, or not.
+#[cfg(unix)]
+fn writable(folder: &Path, yes: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if yes { 0o700 } else { 0o500 };
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+/// The read-only mark of a folder means nothing on Windows, so everyone is refused by the access rules.
+#[cfg(windows)]
+fn writable(folder: &Path, yes: bool) {
+    let rule: &[&str] = if yes {
+        &["/remove:d", "*S-1-1-0"]
+    } else {
+        &["/deny", "*S-1-1-0:(WD,AD)"]
+    };
+    let done = std::process::Command::new("icacls")
+        .arg(folder)
+        .args(rule)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
 /// Q01: Force the first submission to fail, restore access, and observe exactly one output
 /// from the unchanged input.
 #[test]
@@ -164,11 +187,7 @@ fn q01_recovers_failed_watched_submission_with_single_output() {
     std::fs::write(&img_path, photo(400, 300)).unwrap();
 
     // Temporarily make output folder read-only so the first job fails to publish with a temporary IO error.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o500)).unwrap();
-    }
+    writable(&out, false);
 
     // Look 1: Watching. Look 2: submits job.
     b.poll_watches_at(t0 + Duration::from_secs(1));
@@ -187,11 +206,7 @@ fn q01_recovers_failed_watched_submission_with_single_output() {
     );
 
     // Restore write access to output folder WITHOUT modifying the input file!
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    writable(&out, true);
 
     // Advance past backoff window and poll: unchanged file is re-submitted and succeeds!
     let done = wait_for_watch_state(&b, "arrival.jpg", t0 + Duration::from_secs(30), |s| {

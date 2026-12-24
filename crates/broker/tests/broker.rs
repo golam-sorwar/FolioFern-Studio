@@ -393,6 +393,31 @@ fn document_sessions() {
     }
 }
 
+/// Tools that show a document get the open one as it is now, and working in one view leaves the other alone.
+#[test]
+fn an_open_document_opens_again_as_it_is_now() {
+    let a = app();
+    let f = a.file("source.pdf", &document(3));
+    let first = a.call(json!({"do":"open","handle":f["handle"]})).unwrap()["session"].clone();
+    let pages = |v: &Value| v["info"]["pages"].as_array().unwrap().len();
+    let cut = |s: &Value| {
+        let op = json!({"op":"delete-pages","pages":"1"});
+        a.call(json!({"do":"edit","session":s,"op":op,"extras":[]})).unwrap()
+    };
+    assert_eq!(pages(&cut(&first)), 2);
+    let again = a.call(json!({"do":"open","handle":first})).unwrap();
+    assert_ne!(again["session"], first);
+    assert_eq!((pages(&again), again["dirty"].as_bool()), (2, Some(false)));
+    assert_eq!(pages(&cut(&again["session"])), 1);
+    a.call(json!({"do":"close","session":again["session"]})).unwrap();
+    // What was undone is not carried along.
+    let back = a.call(json!({"do":"undo","session":first})).unwrap();
+    assert_eq!((pages(&back), back["dirty"].as_bool()), (3, Some(false)));
+    let third = a.call(json!({"do":"open","handle":first})).unwrap();
+    assert_eq!((pages(&third), third["redo"].is_null()), (3, true));
+    assert!(a.call(json!({"do":"open","handle":"0".repeat(32)})).is_err());
+}
+
 /// A source changed by another program is noticed before saving, and kept as a working copy instead.
 #[test]
 fn a_changed_source_is_reported_and_kept_as_a_working_copy() {

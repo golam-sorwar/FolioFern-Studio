@@ -413,6 +413,21 @@ fn markdown_files_become_other_documents_and_the_losses_are_said_first() {
     assert_eq!(std::fs::read_to_string(d.join("One.md")).unwrap(), src);
 }
 
+/// Windows gives the first thread 1 MB, so the command must not depend on it. A quarter of that shows it everywhere.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_command_needs_little_room_on_the_first_stack() {
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -s 256; exec \"$0\" --version",
+            env!("CARGO_BIN_EXE_quirehut-cli"),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 #[test]
 fn the_command_reports_its_installed_name() {
     let output = Command::new(env!("CARGO_BIN_EXE_quirehut-cli"))

@@ -556,7 +556,19 @@ fn secret(prompt: &str) -> Result<Secret> {
         .map_err(|_| FfError::invalid("a password prompt needs a terminal"))
 }
 
+/// The commands need more room on the stack than the 1 MB that Windows gives to the first thread of a program.
 fn main() -> ExitCode {
+    match std::thread::Builder::new().stack_size(16 << 20).spawn(start) {
+        // A panic has printed its message already. This is the code Rust ends with after one.
+        Ok(work) => work.join().unwrap_or(ExitCode::from(101)),
+        Err(e) => {
+            eprintln!("Error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn start() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),

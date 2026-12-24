@@ -58,7 +58,10 @@ const all = () => ({
 async function open(name, text) {
   const file = join(home, name);
   writeFileSync(file, text);
-  await page.getByRole('button', { name: 'Markdown Studio', exact: true }).click();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('Markdown Studio');
+  await page.waitForTimeout(150);
+  await page.keyboard.press('Enter');
   await answer(file);
   const from = Date.now();
   await view().getByRole('button', { name: 'Open…' }).click();
