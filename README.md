@@ -19,7 +19,7 @@ Free and open source. No account, no uploads, no watermarks, no tracking.
 
 ![Rewriting a paragraph in a PDF, with the page list on the left and text settings on the right](docs/screenshots/edit-pdf.webp)
 
-<sub>The pictures on this page show the next version. The tools of 0.4.0 are the same unless [listed below](#in-the-next-version), but its sidebar and toolbars look different.</sub>
+<sub>The pictures on this page show the next version. The tools of 0.4.1 are the same unless [listed below](#in-the-next-version), but its sidebar and toolbars look different.</sub>
 
 ## Why QuireHut
 
@@ -34,7 +34,7 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 
 ## Download
 
-This is version 0.4.0. [What is new in it](CHANGELOG.md#040--markdown-studio)
+This is version 0.4.1. [What is new in it](CHANGELOG.md#041)
 
 | Your computer | Download | Then |
 | --- | --- | --- |
@@ -62,12 +62,8 @@ GitHub counts how often a file was fetched, not who fetched it. The application 
 
 </details>
 
-> [!WARNING]
-> **Three things to watch in 0.4.0.** They are fixed in the next version.
->
-> - **Redaction:** marking an area removes nothing by itself. Press **Remove marked content** before you save, then open the saved file and search for what should be gone.
-> - **Adding to a page:** text or a drawing you have prepared is left out of the saved file until you press **Add to page**, or **Add** for a comment.
-> - **Page numbers** print as 000001. Write the text as `{bates} / {total}` and set **Bates digits**, which then appears, to 1.
+> [!IMPORTANT]
+> **Still on 0.4.0? Update.** Version 0.4.1 fixes three faults: areas marked for redaction could stay readable, added text could be left out of a saved file, and page numbers printed as 000001.
 
 <a id="opening-it-on-a-mac"></a>
 
@@ -95,7 +91,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 <details>
 <summary><b>Update, remove, or solve a problem</b></summary>
 
-**Update:** download the new version and install it over the old one. Version 0.4.0 keeps the settings, history and recipes of earlier versions. It never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
+**Update:** download the new version and install it over the old one. Version 0.4.1 keeps the settings, history and recipes of earlier versions. It never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
 
 **Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove quire-hut`.
 
@@ -138,7 +134,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 
 ### In the next version
 
-These are in the source code and not in the 0.4.0 downloads yet. You can try them if you [build it yourself](#build-it-yourself).
+These are in the source code and not in the 0.4.1 downloads yet. You can try them if you [build it yourself](#build-it-yourself).
 
 | | |
 | --- | --- |
@@ -178,7 +174,7 @@ quirehut-cli help
 ```
 
 > [!NOTE]
-> In version 0.4.0 the command is still called `foliofern`. Use that name in its place. The commands in the second block below come with the next version.
+> In version 0.4.1 the command is still called `foliofern`. Use that name in its place. The commands in the second block below come with the next version.
 
 ```sh
 quirehut-cli compare old.docx new.docx

@@ -82,6 +82,12 @@
 - Arabic taken from a PDF made by LibreOffice keeps its commas and question marks in place, and the editor no longer shows them as separate paragraphs
 - Markdown made into PDF draws brackets around Arabic the right way round
 
+## 0.4.1
+
+- Saving, printing or handing a PDF to another tool no longer leaves out typed text or a drawing that was not added yet
+- Areas marked for redaction can't be left readable without your knowing: QuireHut asks whether to remove them first
+- Page numbers read 1, 2, 3 again instead of 000001. Zeros are only added to Bates numbers
+
 ## 0.4.0 · Markdown Studio
 
 **Markdown**

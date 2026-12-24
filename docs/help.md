@@ -2,9 +2,9 @@
 
 Everything happens on this computer. Results are new files unless you choose Replace.
 
-This page describes the next version. In 0.4.0 the sidebar looks different, **Edit** is called **Edit original**, the command is `foliofern` instead of `quirehut-cli`, and [Data Studio](#data-studio), [Files](#files), [Developer Tools](#developer-tools), [Capture](#capture), [Updates](#updates) and the reading tools are missing.
+This page describes the next version. In 0.4.1 the sidebar looks different, **Edit** is called **Edit original**, the command is `foliofern` instead of `quirehut-cli`, and [Data Studio](#data-studio), [Files](#files), [Developer Tools](#developer-tools), [Capture](#capture), [Updates](#updates) and the reading tools are missing.
 
-Before you rely on 0.4.0, read [the three things to watch](../README.md#download).
+If you still have 0.4.0, [update to 0.4.1](../README.md#download) before you rely on redaction.
 
 **Jump to:** [Edit a PDF](#edit-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
 
@@ -137,7 +137,7 @@ Press **Ctrl+K** (**⌘K**) and type a request, such as "compress below 2 MB" or
 
 Text that can't be changed safely says why.
 
-Saving or printing adds what you have typed or drawn but not yet added. If areas are still marked for redaction, QuireHut asks first whether to remove their content. In 0.4.0 it does neither, so press **Add to page** or **Remove marked content** yourself and check the saved file.
+Saving or printing adds what you have typed or drawn but not yet added. If areas are still marked for redaction, QuireHut asks first whether to remove their content. Version 0.4.0 did neither.
 
 **Covering is not removing.** A black box or a highlight leaves the text in the file. Only Redact removes it. Redacted documents become pictures, so they can't be searched afterwards.
 
