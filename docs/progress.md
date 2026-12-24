@@ -4,14 +4,14 @@ Last updated 24 December 2026. Every requirement is listed in [coverage.md](cove
 
 ## Where things stand
 
-[Version 0.3.0](https://github.com/golam-sorwar/QuireHut/releases/tag/v0.3.0) is the first one named QuireHut. The table describes it. What was added since then is in the [changelog](../CHANGELOG.md#next-version).
+[Version 0.3.0](https://github.com/golam-sorwar/QuireHut/releases/tag/v0.3.0) is the first one named QuireHut. The table describes it. What was added since then is in the [changelog](../CHANGELOG.md#unreleased).
 
 | Area | State on Linux |
 | --- | --- |
-| Editing original text and objects | Done, but text does not flow to the next page |
+| Editing original text and objects | Done. One paragraph at the end of a page can go on the next page |
 | Pages, review, comparing, printing | Done, but tabs do not exchange pages by dragging |
 | Recognising text | Done, but no word lists or curved pages |
-| Forms, signatures, redaction | Done, but no OCSP and no system key stores |
+| Forms, signatures, redaction | Done, but no system key stores. OCSP answers are read only from the file |
 | Conversion and scanning | Done; not opened in Microsoft Office, no real scanner |
 | Pictures and exact sizes | Done, but camera RAW is refused |
 | Translation and questions | Done with models you add; no written answers |

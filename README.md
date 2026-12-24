@@ -4,45 +4,63 @@
 
 # QuireHut
 
-**Edit PDFs, pictures and documents on your own computer.**<br>
+**Work with PDFs, pictures, documents and tables on your own computer.**<br>
 Free and open source. No account, no uploads, no watermarks, no tracking.
 
 [![Version](https://img.shields.io/github/v/release/golam-sorwar/QuireHut?color=0D5C36&label=version)](https://github.com/golam-sorwar/QuireHut/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/total?color=0D5C36&label=downloads)](https://github.com/golam-sorwar/QuireHut/releases)
 [![Tests](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
-**[Download](#download)** · [What it does](#what-it-does) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
+**[Download](#download)** · [What it does](#what-it-does) · [Next version](#in-the-next-version) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
 
 </div>
 
-![Rewriting a paragraph in a PDF, with the page list on the left and text settings on the right](docs/screenshots/edit-pdf.png)
+![Rewriting a paragraph in a PDF, with the page list on the left and text settings on the right](docs/screenshots/edit-pdf.webp)
+
+<sub>The pictures on this page show the next version. The tools of 0.4.0 are the same unless [listed below](#in-the-next-version), but its sidebar and toolbars look different.</sub>
 
 ## Why QuireHut
 
 Most PDF websites ask you to send them your file. QuireHut does the work on your computer instead.
 
-- **Private.** Your files never leave your computer. The application works without a connection and collects nothing.
+- **Private.** Your files never leave your computer. Every tool works without a connection, and the application collects nothing.
 - **Careful.** Your original is never changed unless you choose *Replace*. When something can't be done without a loss, QuireHut says so before or after saving.
-- **Complete.** More than 60 tools for PDFs, pictures, scans and documents in one window, for one file or a whole folder.
+- **Complete.** More than 70 tools for PDFs, pictures, scans, Markdown, video and sound in one window, for one file or a whole folder.
 - **Free.** No paid version, no page limits, and nothing added to your files.
 
 <a id="install"></a>
 
 ## Download
 
-> [!NOTE]
-> On macOS, the application appears as **QuireHut** in the Dock.
+This is version 0.4.0. [What is new in it](CHANGELOG.md#040--markdown-studio)
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows** 10 or 11, 64-bit | [**Installer** (.exe, 421 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) | Open the file and follow the steps |
-| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg, 143 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg, 150 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb, 154 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
-| **Other recent Linux**, 64-bit | [**AppImage** (224 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows** 10 or 11, 64-bit | [**Installer** (.exe, 425 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) | Open the file and follow the steps |
+| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg, 147 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg, 155 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb, 159 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
+| **Other recent Linux**, 64-bit | [**AppImage** (229 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon. On Linux there is also a [graphical setup](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64-setup.tar.gz): extract it and run `python3 QuireHut-Setup/install.py`.
+
+<details>
+<summary><b>How often it was downloaded</b></summary>
+
+| File | Downloads of the latest version |
+| --- | --- |
+| Windows | ![Windows: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-windows-x64-setup.exe?label=&color=0D5C36) |
+| Mac, Apple silicon | ![Mac, Apple silicon: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-macos-apple-silicon.dmg?label=&color=0D5C36) |
+| Mac, Intel | ![Mac, Intel: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-macos-intel.dmg?label=&color=0D5C36) |
+| Ubuntu and Debian | ![Ubuntu and Debian: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-linux-x64.deb?label=&color=0D5C36) |
+| Linux AppImage | ![Linux AppImage: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-linux-x64.AppImage?label=&color=0D5C36) |
+| Linux graphical setup | ![Linux graphical setup: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-linux-x64-setup.tar.gz?label=&color=0D5C36) |
+
+GitHub counts how often a file was fetched, not who fetched it. The application itself reports nothing.
+
+</details>
 
 <a id="opening-it-on-a-mac"></a>
 
@@ -70,7 +88,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 <details>
 <summary><b>Update, remove, or solve a problem</b></summary>
 
-**Update:** download the new version and install it over the old one. This version uses a new settings folder named `studio.quirehut.desktop`. Back up your previous settings and recipes before upgrading. The application never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
+**Update:** download the new version and install it over the old one. Version 0.4.0 keeps the settings, history and recipes of earlier versions. It never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
 
 **Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove quire-hut`.
 
@@ -88,23 +106,45 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 
 | | |
 | --- | --- |
-| **Edit PDFs** | Rewrite text in its own font, and move, resize, restyle or delete text, pictures and shapes. Find and replace, page numbers, watermarks and bookmarks |
+| **Edit PDFs** | Rewrite paragraphs in their own font, also onto the next page, and move, resize, restyle or delete text, pictures and shapes. Find and replace, page numbers, watermarks and bookmarks |
 | **Review and sign** | Comment, highlight, compare two versions, build and fill forms, sign with a certificate |
 | **Protect** | Redact so that the content is really gone, set passwords, remove hidden details before sharing |
 | **Organise** | Merge, split, extract, rotate, crop and reorder pages. Booklets, posters and several pages on a sheet |
-| **Read scans** | Turn scanned pages into text you can search, copy and edit |
+| **Scan and read** | Scan on Linux, with profiles for ID cards, receipts and books. Clean pages, and turn them into text you can search, copy and edit, in 60 languages |
 | **Convert** | Bank statements and other tables to Excel. PDF to Word, PowerPoint, CSV, Markdown, web page and PDF/A. Office files, web pages, Markdown and pictures to PDF |
+| **Markdown** | [Markdown Studio](docs/help.md#markdown-studio): write with a live preview, tables, formulas, [diagrams, charts and maps](docs/diagrams.md). Save as PDF, Word, web page or pictures, with templates, a cover and numbered contents |
 | **Pictures** | Resize to exact sizes, compress below an exact number of bytes, crop, adjust, enlarge, remove backgrounds. JPG, PNG, WebP, AVIF, TIFF, SVG and more |
 | **Prepare for upload** | Meet the size, format and dimensions a website asks for, checked on the saved file |
-| **Video and sound** | Convert, trim, crop, compress, or save the sound of a video |
-| **Many files** | Batches, saved recipes, folders that are watched, and a [command line](#command-line) |
+| **Print** | Booklets, posters, several pages on a sheet, and both sides on a one-sided printer |
+| **Video and sound** | Convert, trim, crop, compress, divide, join and repair. Subtitles, watermarks, stills, and the sound of a video |
+| **Many files** | Batches, saved recipes, folders that are watched, copies that are read back and compared, and a [command line](#command-line) |
 
 [Every format](docs/formats.md) · [What it can't do yet](docs/limitations.md)
 
 | | |
 | --- | --- |
-| ![The home page with its favourite tools](docs/screenshots/home-light.png) | ![The home page in dark colours](docs/screenshots/home-dark.png) |
-| ![Making a PDF smaller](docs/screenshots/compress.png) | ![Resizing a picture, in dark colours](docs/screenshots/resize-dark.png) |
+| ![The home page with a search box and everyday tools](docs/screenshots/home-light.webp) | ![The home page in dark colours](docs/screenshots/home-dark.webp) |
+| ![Markdown Studio with the source, a table and a diagram beside their preview](docs/screenshots/markdown.webp) | ![All tools, sorted by kind](docs/screenshots/all-tools.webp) |
+| ![Making a picture smaller, compared with the original](docs/screenshots/compress.webp) | ![Resizing a picture, in dark colours](docs/screenshots/resize-dark.webp) |
+
+<a id="in-the-next-version"></a>
+
+### In the next version
+
+These are in the source code and not in the 0.4.0 downloads yet. You can try them if you [build it yourself](#build-it-yourself).
+
+| | |
+| --- | --- |
+| **A calmer window** | Home, All tools, Batch, History and Settings in the sidebar, with your own pinned tools below. An open file stays in its tab from one tool to the next |
+| **[Data Studio](docs/help.md#data-studio)** | Compare two tables from Excel, CSV, JSON, XML, web pages or Markdown, and save the rows that differ |
+| **[Files](docs/help.md#files)** | Rename many files, compare and sync two folders, and pack or open ZIP and TAR, each with a preview first |
+| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours and QR codes, without a website |
+| **Reading** | Read aloud with the voices of your computer, focus mode, a magnifier, and search in every open PDF |
+| **Scanning and printing** | Choose the output apart from the profile, scan one page again, print several files in order with a proof copy |
+| **[Updates](docs/help.md#updates)** | Look for a new version when you ask. Checking by itself is off until you turn it on |
+
+> [!IMPORTANT]
+> The next version starts with new settings, because it keeps them in a folder of its own. History, recipes and presets of 0.4.0 don't appear in it, so note down what you need first.
 
 ## First steps
 
@@ -114,7 +154,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 
 Three things to try:
 
-- **Change a word in a PDF:** open it, choose **Edit original** and **Type**, click a paragraph and write.
+- **Change a word in a PDF:** open it, choose **Edit original** and **Type** (in the next version, **Edit** and **Type**), click a paragraph and write.
 - **Make a file fit an upload limit:** choose **Compress PDF** or **Compress image** and give the largest size, such as 200 KB.
 - **Search a scan:** choose **Recognise text**. The page looks the same, and its words can be found and copied.
 
@@ -127,11 +167,23 @@ The same engine works in scripts:
 ```sh
 quirehut-cli compress --max 200KB scan.pdf -o out
 quirehut-cli resize --width 600 --height 600 --mode cover photo.jpg -o out
+quirehut-cli markdown README.md --contents -o out
+quirehut-cli recognise scan.pdf -o out
 quirehut-cli run --recipe recipe.json *.jpg -o out --dry-run
 quirehut-cli help
 ```
 
-After installing the `.deb`, `quirehut-cli` is ready to use. On other systems it stands beside the application:
+> [!NOTE]
+> In version 0.4.0 the command is still called `foliofern`. Use that name in its place. The commands in the second block below come with the next version.
+
+```sh
+quirehut-cli compare old.docx new.docx
+quirehut-cli data --help            # compare two spreadsheets
+quirehut-cli folders --help         # compare two folders
+quirehut-cli rename --help          # rename many files, with a preview
+```
+
+After installing the `.deb`, the command is ready to use. On other systems it stands beside the application:
 
 | System | Path |
 | --- | --- |

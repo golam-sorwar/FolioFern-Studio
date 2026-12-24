@@ -6,7 +6,7 @@
 - **Files** compares two folders, plans a sync, packs ZIP, TAR and TAR.GZ, and prepares an offline copy from a list of checksums. 7z is not available. A password is used once and not kept.
 - **Data Studio** opens CSV, TSV, Excel, JSON, XML, HTML and Markdown, matches columns and saves the rows that differ. Pasted cells open from the left or right table card, read only when you choose a side. Wide previews and mapping lists scroll without stretching the page or slowing down. HTML and Markdown use the first table. A reviewed PDF table can be opened there with its cells.
 - **Settings → Updates** checks GitHub Releases by hand or once a day, can download in the background with progress and Cancel, shows release notes, verifies the signed package before asking to install and restart, and stops when unsaved work or a running job would be lost. Both network options are off by default.
-- **Capture** and **Developer Tools** are in the sidebar. Developer Tools stay on this computer. The capture screen does not grab the screen or save a recording; it says so. Developer Tools still preview in the page, and Save is the step that writes.
+- **Capture** and **Developer Tools** are under **All tools**. Developer Tools stay on this computer. The capture screen does not grab the screen or save a recording; it says so. Developer Tools still preview in the page, and Save is the step that writes.
 - **Scan** chooses its output separately from the scan profile: PDF, searchable PDF, PDF/A, JPG, PNG, WebP, OCR text or Word, and tables, with Test connection, custom profiles, split previews and suspect-page rescanning
 - **Print** adds page shortcuts, collation, orientation, borders, photo layouts, an independent Form values toggle, manual-duplex calibration, a batch queue with proof copies, and clipping/sheet previews
 - **Read** adds offline read-aloud with installed voices, focus mode, view history, temporary rotation, auto-scroll, a magnifier, copy area, private reading places and search across open PDFs
@@ -15,6 +15,9 @@
 - **Home** has a search box for tools and typed requests, with everyday tools such as **Edit PDF**, **Compress PDF**, **Split**, **PDF to Word** and **Compare documents** beside your favourites
 - The desktop executable and macOS Dock now show QuireHut. The command-line tool is `quirehut-cli`.
 - Batch is the one place for a new batch and for work that is already running. Settings is plainer, and its icon is a gear.
+- A tool opened from a document you are editing works on it as you see it. Before, some said that the file was no longer available
+- `quirehut-cli` starts on Windows again. It needed more room than Windows gives a program at first
+- The settings are in a new folder, so those of 0.4.0 are not taken over
 - Diagrams have a calmer, softer look: rounded cards with a subtle shadow, quieter lines and labels on small pills. The grey print theme stays flat.
 
 ## 0.4.0 · Markdown Studio

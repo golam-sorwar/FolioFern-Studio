@@ -2,15 +2,17 @@
 
 Everything happens on this computer. Results are new files unless you choose Replace.
 
-## Start
+This page describes the next version. In 0.4.0 the sidebar looks different, **Edit** is called **Edit original**, the command is `foliofern` instead of `quirehut-cli`, and [Data Studio](#data-studio), [Files](#files), [Developer Tools](#developer-tools), [Capture](#capture), [Updates](#updates) and the reading tools are missing.
 
-On a Mac, look for **QuireHut** in the Dock.
+**Jump to:** [Edit a PDF](#edit-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
+
+## Start
 
 Drop a file on the window, or press **Ctrl+O** (**⌘O** on a Mac). On **Home**, type in the search box to find a tool or say what to do, such as "smaller" or "PDF to Word". Your favourites and everyday tools such as **Edit PDF**, **Compress PDF**, **Split** and **Compare documents** are one click away. The same search opens anywhere with **Ctrl+K** (**⌘K** on a Mac).
 
 The sidebar is **Home**, **All tools**, **Batch**, **History** and **Settings**. Shortcuts you pin sit under those. Unpinning only removes the shortcut. **All tools** still lists every operation. An open PDF or picture stays in its tab when the next action fits it.
 
-![QuireHut home and tool shortcuts](screenshots/home-light.png)
+![QuireHut home and tool shortcuts](screenshots/home-light.webp)
 
 ## Compress a PDF
 
@@ -22,7 +24,7 @@ For a size limit, press one of the common sizes or type your own, and choose **A
 
 ## Let a paragraph go on the next page
 
-Under **Edit original → Type**, a note above the paragraph says when lines have no room at the end of the page. Choose **Continue on page…**, then the place: above a paragraph, or joined with the one that carries on the sentence. Both pages show the result before you press Apply. Nothing goes to the next page unless you choose it.
+Under **Edit → Type**, a note above the paragraph says when lines have no room at the end of the page. Choose **Continue on page…**, then the place: above a paragraph, or joined with the one that carries on the sentence. Both pages show the result before you press Apply. Nothing goes to the next page unless you choose it.
 
 ## Compress a picture
 
@@ -42,7 +44,7 @@ Under **Background**, **Remove the background** finds the subject with a model o
 
 **Copy picture** puts the pixels on the clipboard, **Copy file** the finished file. Copy the file again if you close QuireHut before pasting something you have not saved.
 
-![Image compression settings and preview](screenshots/compress.png)
+![Image compression settings and preview](screenshots/compress.webp)
 
 ## Convert video or extract audio
 
@@ -123,12 +125,13 @@ Press **Ctrl+K** (**⌘K**) and type a request, such as "compress below 2 MB" or
 | Mode | Use it to |
 | --- | --- |
 | Read | Search, select and copy. **Two pages** and **Full screen** are at the bottom right |
-| Edit original | Change what is already on the page. See below |
-| Add | Place new text, shapes, pictures or a drawn signature |
+| Edit | **Edit text** changes what is already on the page, see below. **Add** places new text, shapes, pictures or a drawn signature |
 | Comment | Highlight, underline or write notes |
-| Form | Fill in fields or add new ones |
+| Fill & Sign | Fill in fields, add new ones, put your signature on the page or sign with a certificate |
 | Redact | Mark what must disappear, then **Remove marked content** |
 | Pages | Drag to reorder, rotate, delete or insert |
+
+**Protect** and **More** beside the modes hold passwords, compression and the other tools for the open document. They work on the document as you see it, also before you save it.
 
 Text that can't be changed safely says why.
 
@@ -157,7 +160,7 @@ If a row or column is divided in the wrong place, use **Choose tables in a PDF**
 
 ## Markdown Studio
 
-Choose **Markdown Studio** in the sidebar, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. The place you were at stays.
+Choose **Markdown Studio** on **Home** or under **All tools**, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. The place you were at stays.
 
 - **Write:** colours, lists that go on with Enter, Tab to indent, and `/` in an empty line for tables, code, boxes and more. `Ctrl K` finds every command. Shortcuts can be changed in Settings.
 - **Tables:** with the cursor in a table, the table button sorts, adds, moves and aligns rows and columns, and copies them for a spreadsheet. Tab goes to the next cell. Cells copied from a spreadsheet are shown as a table before they are put in, and every value stays as it was. **Repair…** shows each mistake beside its repair and changes only what you confirm.
@@ -239,7 +242,14 @@ When filling a form in the document, the panel lists required fields, values tha
 
 ## Data Studio
 
-Open two tables, match the columns, review what differs, and save the exceptions. A table can be CSV, TSV, Excel, JSON, XML, HTML, Markdown, or cells you paste. HTML and Markdown use the first table. For nested JSON or XML, set Records are under after the file opens. Rules for dates, amounts and phone numbers stay folded until you open them.
+Finds what differs between two tables, such as a bank export and your own list. A table can be CSV, TSV, Excel, JSON, XML, HTML, Markdown, or cells you paste.
+
+1. **Open** a left and a right table. HTML and Markdown use the first table. For nested JSON or XML, set **Records are under** after the file opens.
+2. **Match columns.** Mark at least one column as the key that says which rows belong together. Rows are compared exactly unless you open the rules for dates, amounts and phone numbers.
+3. **Review** the rows that changed, are missing or can't be matched for sure. Nothing is decided for you.
+4. **Save** the exceptions as CSV or an Excel workbook, or the rules, to compare the same way next time.
+
+A table you checked under **Choose tables in a PDF** can be opened here with its cells. The other tabs join, filter and clean a table. Your files are never changed.
 
 ## Updates
 
@@ -251,15 +261,31 @@ GitHub sees your IP address when QuireHut checks for an update. No account is ne
 
 ## Files
 
-Preview a rename before anything is renamed. Compare two folders, then sync only after you accept the plan. Pack and open ZIP, TAR and TAR.GZ. 7z is not available here. An offline transfer is a list of files and their checksums that you copy yourself. A password is used once and not kept.
+Every change is shown first, and nothing happens until you agree.
+
+- **Rename:** find and replace, numbers, dates or a pattern for many files. **Undo last rename** takes it back.
+- **Compare and sync:** see what differs between two folders, then update the second one or both. Files are only deleted when you ask for it and confirm it again.
+- **Pack and open** ZIP, TAR and TAR.GZ. 7z can't be read or written. A password is used once and not kept.
+- **Offline transfer:** a list of files with their checksums that travels with them on a drive. On the other computer it shows whether everything arrived whole.
+
+To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-safely).
 
 ## Developer Tools
 
-These run on this computer. Nothing is sent.
+Small tools for text you would otherwise paste into a website. Everything stays on this computer, nothing is opened or sent, and secrets are hidden until you show them.
+
+| Group | For example |
+| --- | --- |
+| Structured data, schema and code | Format and convert JSON, make types from a sample |
+| Text and encoding | Base64, URLs, HTML letters, sorting lines, code points |
+| Utilities | Regular expressions, UUIDs, times, cron |
+| Logs and .env | Filter a log, compare two .env files |
+| HAR and JWT | Read a recording of web traffic or a token. A token is read, not verified |
+| Design, QR and barcodes | Contrast of two colours, gradients, sizes, QR codes for links and Wi-Fi, EAN-13 |
 
 ## Capture
 
-The capture, annotate, measure and record tabs are here. Taking a real screen still needs the system's permission, and that path is not finished.
+Annotate, measure and read the text of a picture you already have. **Taking the screen and recording it don't work yet**, and the page says so. Take the picture with your system, then open it here.
 
 ## When something is missing
 

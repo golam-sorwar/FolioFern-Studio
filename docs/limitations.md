@@ -1,5 +1,7 @@
 # QuireHut limits
 
+This page describes the source code, which is ahead of the 0.4.0 downloads. [What only the next version has](../README.md#in-the-next-version)
+
 ## Not built
 
 | Requirement | Why | Next step |
@@ -58,7 +60,7 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 | Pictures | A result can't be dragged out of the window, because this needs another component; Copy file does the same through the clipboard. HEIC is read, not written. The extra brightness of phone photos for HDR screens, and the movement of a Live Photo, are left out, which is said. AVIF animations are read, not written. An HDR picture is previewed as an ordinary one. Tried with made-up pictures, not with files of a real phone |
 | Cutting out a subject | Glass, smoke and hair in front of a busy background are guesses. The colour of a wall is told apart only from other colours: green clothes before a green wall become transparent, and need the brush |
 | Photoshop files | The finished picture is read, not single layers |
-| Signatures | Trust, revocation lists and time stamps are judged from files you add, never through the internet. Without them the answer is “unknown”. OCSP answers aren't read |
+| Signatures | Trust, revocation lists and time stamps are judged from files you add, never through the internet. Without them the answer is “unknown”. OCSP answers are read only when the file holds them |
 | Translation | Small models, added by you. Numbers, references and lost text are checked, wrong words are not. Not fit for contracts or medicine without a person who reads both languages. The page layout is not rebuilt |
 | Enlarging with a model | Fine detail is made up, and it is slow without a graphics card. Every result says so |
 | Prepare for upload | Checks files on this computer only and can't promise acceptance. Page corners can't be corrected there. Recognised words need a person's check |
@@ -75,8 +77,9 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 ## Not verified
 
 - **Network block on Windows:** Linux and macOS refuse connections to the process that opens documents. Windows has no such block yet; building one needs a Windows computer to test it. That process contains no code for networking, and every build checks this.
-- **macOS and Windows:** the 0.3.0 packages passed automatic checks of installing, updating, converting and opening a PDF. Nobody has used the application there by hand.
+- **macOS and Windows:** the 0.4.0 packages passed automatic checks of installing, updating, converting and opening a PDF. Nobody has used the application there by hand.
 - **Linux with a broken desktop portal:** when `xdg-desktop-portal` is installed but never answers, the window appears after about 30 seconds. GTK waits for it before QuireHut has any say.
+- **Settings of 0.4.0 and earlier** are not taken over by the next version, which keeps its settings in another folder.
 - **Installers** are not signed or notarised, so both systems ask for confirmation at the first start.
 - **Screen readers:** names, roles and keyboard order are tested automatically. VoiceOver and NVDA have not been used.
 - **Printing** on a real printer.

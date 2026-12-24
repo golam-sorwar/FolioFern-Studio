@@ -101,11 +101,11 @@ const page = join(root, 'crates/pdf/tests/made/browser.pdf');
 const before = readFileSync(page);
 run(cli, ['inspect', page]);
 run(cli, ['compress', page, '-o', work]);
-run(cli, ['convert', '--to', 'webp', join(root, 'docs/screenshots/home-light.png'), '-o', work]);
+run(cli, ['convert', '--to', 'png', join(root, 'docs/screenshots/home-light.webp'), '-o', work]);
 // Reading a scan needs nothing but the installer: no system engine and no language files.
 const scan = join(work, 'scan');
 mkdirSync(scan);
-run(cli, ['recognise', join(root, 'docs/screenshots/home-light.png'), '--to', 'text', '-o', scan]);
+run(cli, ['recognise', join(root, 'docs/screenshots/home-light.webp'), '--to', 'text', '-o', scan]);
 const words = readFileSync(join(scan, readdirSync(scan)[0]), 'utf8');
 assert.match(words, /PDF/, 'the words of a picture were not read');
 // Video and sound need nothing but the installer either.
