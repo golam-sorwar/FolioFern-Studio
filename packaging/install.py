@@ -13,6 +13,9 @@ SOURCE = Path(__file__).resolve().parent
 DATA = Path(GLib.get_user_data_dir())
 APP = DATA / "QuireHut" / "QuireHut.AppImage"
 ENTRY = DATA / "applications" / "studio.quirehut.AppImage.desktop"
+# Where earlier versions of this setup put the application and its menu entry.
+EARLIER = (DATA / "applications" / "studio.foliofern.AppImage.desktop",
+           DATA / "foliofern-studio" / "FolioFern-Studio.AppImage")
 
 
 def install():
@@ -39,6 +42,9 @@ def install():
         artwork.replace(icon)
         binary.replace(APP)
     entry.save_to_file(str(ENTRY))
+    # Only once the new one is in place, so that the menu keeps one entry.
+    for path in EARLIER:
+        path.unlink(missing_ok=True)
 
 
 class Setup(Gtk.Window):

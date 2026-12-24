@@ -632,7 +632,7 @@ fn shared(what: &str) -> Option<PathBuf> {
     } else {
         var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
     };
-    config.map(|c| c.join("studio.quirehut.desktop").join(what))
+    config.map(|c| c.join("studio.foliofern.desktop").join(what))
 }
 
 /// Puts the files of folders in the place of the folders, without earlier results.

@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 # Tests that hold a fixed fault in place. A fault can come back unnoticed once its test is gone, so one that is
 # removed, renamed or ignored fails the run. They are looked for in the source, as some run on one system only.
 rust_tests="
+the_desktop_executable_matches_the_product_name
 a_name_has_no_loose_mark_where_there_was_nothing_to_say
 only_screen_and_microphone_are_allowed_by_the_window
 a_package_that_cannot_fit_is_not_downloaded

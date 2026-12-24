@@ -17,8 +17,8 @@ const run = (f, a, o = {}) => execFileSync(f, a, { stdio: 'inherit', ...o });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const { platform } = process;
 
-// Install the previous QuireHut release, then check files in the current settings directory survive installation.
-const former = 'https://github.com/golam-sorwar/QuireHut/releases/download/v0.3.0';
+// A person who updates has an earlier version, with settings and a list of files. Both must survive.
+const former = 'https://github.com/golam-sorwar/QuireHut/releases/download/v0.4.0';
 const earlier = mkdtempSync(join(tmpdir(), 'ff-old-'));
 const old = async (end) => {
   const n = `QuireHut-${name}${end}`;
@@ -43,7 +43,7 @@ const image = (f, app) => {
   run('hdiutil', ['detach', at]);
 };
 const base = { linux: join(homedir(), '.config'), darwin: join(homedir(), 'Library/Application Support'), win32: process.env.APPDATA }[platform];
-const config = join(base, 'studio.quirehut.desktop');
+const config = join(base, 'studio.foliofern.desktop');
 const kept = { theme: 'dark', keepRecents: true, author: 'Reviewer' };
 const listed = join(root, 'crates/pdf/tests/made/writer.pdf');
 if (platform === 'linux') run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', await old('.deb')]);
@@ -135,7 +135,7 @@ for (const [format, video, sound] of [
   assert.deepEqual(codecs, [video, sound].filter(Boolean), `${format} holds ${codecs}`);
 }
 const made = readdirSync(work);
-assert.ok(made.some((f) => f.endsWith('.pdf')) && made.some((f) => f.endsWith('.webp')), `missing results: ${made}`);
+assert.ok(made.some((f) => f.endsWith('.pdf')) && made.some((f) => f.endsWith('.png')), `missing results: ${made}`);
 assert.ok(readFileSync(page).equals(before), 'the original changed');
 
 // The window opens and stays open.
@@ -206,5 +206,5 @@ for (const [k, v] of Object.entries(kept))
   assert.deepEqual(JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))[k], v, `the update lost the setting ${k}`);
 const seen = history().map((e) => e.path);
 assert.ok(seen.includes(page) && seen.includes(listed), `the update lost the history: ${seen}`);
-console.log('Updated from 0.3.0, preserved the current settings folder, converted, opened and stayed open.');
+console.log('Updated from 0.4.0 with its settings and history, converted, opened and stayed open.');
 process.exit(0);

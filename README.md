@@ -150,9 +150,6 @@ These are in the source code and not in the 0.4.0 downloads yet. You can try the
 | **Scanning and printing** | Choose the output apart from the profile, scan one page again, print several files in order with a proof copy |
 | **[Updates](docs/help.md#updates)** | Look for a new version when you ask. Checking by itself is off until you turn it on |
 
-> [!IMPORTANT]
-> The next version starts with new settings, because it keeps them in a folder of its own. History, recipes and presets of 0.4.0 don't appear in it, so note down what you need first.
-
 ## First steps
 
 1. **Open** QuireHut and drop a file anywhere in the window, or choose **Open files**.

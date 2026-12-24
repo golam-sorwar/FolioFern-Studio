@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 · Data, files and capture
 
 - Saving, printing or passing a PDF on no longer leaves out typed text or a drawing that was not added yet
 - Areas marked for redaction can't be left readable without your knowing: QuireHut asks whether to remove them first
@@ -21,7 +21,7 @@
 - Batch is the one place for a new batch and for work that is already running. Settings is plainer, and its icon is a gear.
 - A tool opened from a document you are editing works on it as you see it. Before, some said that the file was no longer available
 - `quirehut-cli` starts on Windows again. It needed more room than Windows gives a program at first
-- The settings are in a new folder, so those of 0.4.0 are not taken over
+- Settings, recipes, history and unsaved work of earlier versions are kept
 - Diagrams have a calmer, softer look: rounded cards with a subtle shadow, quieter lines and labels on small pills. The grey print theme stays flat.
 
 **Data Studio**

@@ -281,5 +281,6 @@ fn the_desktop_executable_matches_the_product_name() {
     assert_eq!(env!("CARGO_BIN_NAME"), "QuireHut");
     assert_eq!(config["productName"], env!("CARGO_BIN_NAME"));
     assert_eq!(config["mainBinaryName"], env!("CARGO_BIN_NAME"));
-    assert_eq!(config["identifier"], "studio.quirehut.desktop");
+    // Settings, history and unsaved work stand in folders of this name. A new name would leave them behind.
+    assert_eq!(config["identifier"], "studio.foliofern.desktop");
 }
