@@ -60,7 +60,18 @@ pub struct Show {
     /// What the file says these letters stand for, with a number for the stretch of the page that says it.
     /// Letters put in another order for drawing, as in Indic scripts, are only read right with this.
     pub said: Option<(usize, Rc<str>)>,
+    /// The tags that say so, outermost first.
+    pub tags: Vec<Rc<Tag>>,
 }
+/// The opening of a marked stretch that stands for other words than it shows.
+pub struct Tag {
+    /// Like [`Show::path`].
+    pub path: Vec<usize>,
+    /// Its properties without those words.
+    pub rest: Dictionary,
+}
+/// Words a tag stands for, with their number, and the tag.
+type Said = ((usize, Rc<str>), Rc<Tag>);
 /// Where an operator sits: enough to repeat it elsewhere in the same stream.
 #[derive(Clone)]
 pub struct Place {
@@ -391,6 +402,10 @@ impl Font {
             .cloned()
             .unwrap_or_else(|| "\u{FFFD}".into())
     }
+    /// Whether the document says that a code has no text of its own, as the later shapes of one letter do not.
+    pub fn silent(&self, code: u32) -> bool {
+        self.to_unicode.get(&code).is_some_and(|t| t == "\0")
+    }
     /// What a code stands for, when the document says so.
     pub(crate) fn meaning(&self, code: u32) -> Option<&str> {
         self.to_unicode.get(&code).map(String::as_str)
@@ -671,7 +686,7 @@ struct Walker<'a> {
     out: Contents,
     budget: usize,
     /// The marked stretches that are open, with the words each stands for.
-    marked: Vec<Option<(usize, Rc<str>)>>,
+    marked: Vec<Option<Said>>,
     spans: usize,
 }
 impl Walker<'_> {
@@ -694,17 +709,23 @@ impl Walker<'_> {
             match op.operator.as_str() {
                 "BMC" => self.marked.push(None),
                 "BDC" => {
-                    let said = op.operands.get(1).and_then(|o| {
+                    let tag = op.operands.get(1).and_then(|o| {
                         let listed = o.as_name().ok().and_then(|k| {
                             let k = std::str::from_utf8(k).ok()?;
                             self.doc.sub(self.doc.sub(res, "Properties")?, k)
                         });
                         let d = listed.or_else(|| o.as_dict().ok())?;
-                        crate::doc::read_text(self.doc.key(d, "ActualText")?)
+                        Some((crate::doc::read_text(self.doc.key(d, "ActualText")?)?, d))
                     });
-                    let said = said.filter(|t| t.len() <= 4096).map(|t| {
+                    let said = tag.filter(|t| t.0.len() <= 4096).map(|(text, d)| {
                         self.spans += 1;
-                        (self.spans, Rc::from(t))
+                        let mut rest = d.clone();
+                        rest.remove(b"ActualText");
+                        let tag = Tag {
+                            path: path.iter().copied().chain([i]).collect(),
+                            rest,
+                        };
+                        ((self.spans, Rc::from(text)), Rc::new(tag))
                     });
                     self.marked.push(said);
                 }
@@ -893,7 +914,8 @@ impl Walker<'_> {
                         at: s.at.clone(),
                         tm,
                         tlm,
-                        said: self.marked.iter().rev().find_map(Clone::clone),
+                        said: self.marked.iter().rev().flatten().next().map(|s| s.0.clone()),
+                        tags: self.marked.iter().flatten().map(|s| s.1.clone()).collect(),
                     };
                     let mut x = 0.0;
                     let mut put = |b: &[u8], x: &mut f64| {

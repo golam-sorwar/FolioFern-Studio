@@ -141,6 +141,37 @@ fn pages(d: &Document) -> Vec<(ObjectId, Dictionary)> {
     out
 }
 
+/// Pages that still show something although a part of them, such as a font or a picture, is no longer there.
+pub fn incomplete(doc: &Doc) -> usize {
+    let gone = |page: &ObjectId| {
+        let Ok(p) = doc.dict(*page) else { return false };
+        // A list of contents with a hole in it shows only the other parts.
+        let holed = p
+            .get(b"Contents")
+            .ok()
+            .and_then(|c| doc.get(c).as_array().ok())
+            .is_some_and(|a| a.iter().any(|c| doc.get(c).is_null()) && !a.iter().all(|c| doc.get(c).is_null()));
+        let mut todo: Vec<&Object> = p.get(b"Resources").into_iter().collect();
+        let mut seen = HashSet::new();
+        while let Some(o) = todo.pop() {
+            match o {
+                Object::Reference(r) if seen.insert(*r) => todo.push(doc.get(o)),
+                Object::Array(a) => todo.extend(a),
+                Object::Dictionary(d) => {
+                    if d.iter().any(|e| e.1.is_null()) {
+                        return true;
+                    }
+                    todo.extend(d.iter().filter(|e| e.0 != b"Parent" && e.0 != b"P").map(|e| e.1));
+                }
+                Object::Stream(s) => todo.extend(s.dict.iter().map(|e| e.1)),
+                _ => {}
+            }
+        }
+        holed || p.get(b"Resources").is_ok_and(|r| doc.get(r).is_null())
+    };
+    doc.page_ids().iter().filter(|p| gone(p)).count()
+}
+
 /// Puts a document together from the pages that survive in a file that can't be opened any more.
 pub fn salvage(bytes: &[u8]) -> Result<Salvaged> {
     let has = |word: &[u8]| bytes.windows(word.len()).any(|w| w == word);
@@ -175,6 +206,8 @@ pub fn salvage(bytes: &[u8]) -> Result<Salvaged> {
     let mut d = Document::load_mem_with_options(&made, options).map_err(|_| nothing())?;
     d.objects.remove(&(first, 0));
     d.objects.remove(&(first + 1, 0));
+    // What the pages refer to and the cut took away must not come to mean the list made here.
+    crate::doc::reserve_named(&mut d);
     let root = d.new_object_id();
     let (mut kept, mut lost, mut incomplete, mut unsized_pages) = (vec![], 0, 0, 0);
     for (id, inherited) in pages(&d) {

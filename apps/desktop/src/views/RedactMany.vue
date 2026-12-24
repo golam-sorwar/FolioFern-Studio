@@ -20,7 +20,7 @@ import { plural } from '@/lib/format';
 import { useJob } from '@/lib/job';
 import { kindName, kinds } from '@/lib/sharing';
 import { useSome } from '@/lib/some';
-import { report, settings } from '@/lib/store';
+import { report, settings, unsaved } from '@/lib/store';
 import { forget } from '@/lib/tiles';
 const props = defineProps<{ id: string; files: OpenedFile[] }>();
 const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
@@ -38,7 +38,11 @@ const repeat = ref(false),
   languages = ref([...settings.ocrLanguages]),
   dpi = ref(200),
   session = shallowRef<Session | null>(null);
-const { job, starting, run, again } = useJob(props.id);
+const { job, starting, outputs, run, again } = useJob(props.id);
+// The places a person went through are work, until a copy was made from them.
+unsaved.set(props.id, () =>
+  job.value ? outputs.value.some((o) => !o.saved) : off.value.size > 0 || !!words.value.trim() || !!whole.value.trim(),
+);
 const file = computed(() => files.value.find((f) => f.handle && !f.error));
 const terms = computed(() =>
   words.value
@@ -127,7 +131,7 @@ function redact() {
 <template>
   <ToolShell title="Find and redact" summary="Review names, numbers and places, then remove them for good">
     <FileList v-model="files" :kinds="['pdf']" />
-    <div class="found scroll">
+    <div v-if="hits || (repeat && session && sheet)" class="found scroll">
       <section v-if="repeat && session && sheet" aria-label="Repeated place">
         <div class="paper" :style="{ width: `${sheet.width * zoom}px`, height: `${sheet.height * zoom}px` }">
           <TileSurface

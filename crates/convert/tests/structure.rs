@@ -519,3 +519,115 @@ fn what_a_page_says_its_letters_stand_for_is_what_is_read() {
     let found = text::plain(&layout::pages(&page).unwrap());
     assert_eq!(found.trim(), "\u{995}\u{9BF}");
 }
+
+#[test]
+fn mixed_writing_made_from_markdown_reads_back_as_it_was_typed() {
+    let lines = [
+        "يغطي المسح عام 2024، وقاست الأمطار (النباتات)، ثم عادت.",
+        "الرقم 555-0100، والمكتب Fern Hill، مفتوح.",
+        "מרץ, לספטמבר (2024), וכלל אתרים.",
+        "লেখা এবং পড়া ভালো অভ্যাস। কোথায় যাবেন?",
+    ];
+    let src = lines.join("\n\n");
+    let mut beside = markup::Beside::default();
+    let page = [595.0, 842.0, 56.0];
+    let (pdf, _) = markup::markdown_to_pdf(src.as_bytes(), page, &MarkdownOptions::default(), &mut beside).unwrap();
+    let found = text::plain(&layout::pages(&pdf).unwrap());
+    let found: Vec<&str> = found.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(found, lines);
+}
+
+#[test]
+fn text_of_any_writing_can_be_typed_onto_a_page_and_made_into_one() {
+    // The bundled fonts hold the first line only; the others need fonts from this computer.
+    let lines = [
+        "Fern Hill (north) 3.14",
+        "يغطي المسح عام 2024، وقاست الأمطار (النباتات)، ثم عادت.",
+        "מרץ, לספטמבר (2024), וכלל אתרים.",
+        "日本語の文章、そして中文。 ✓ 😀",
+        "The word سلام means peace (שלום).",
+    ];
+    let read = |pdf: &[u8]| {
+        let t = text::plain(&layout::pages(pdf).unwrap());
+        t.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let want = lines.join(" ");
+
+    let (made, _) = markup::to_pdf(&lines.join("\n"), false, 595.0, 842.0, 56.0).unwrap();
+    assert_eq!(read(&made), want);
+
+    let mut d = ff_pdf::Doc::blank();
+    let p = ff_pdf::pages::blank_page(&mut d, 595.0, 842.0, None).unwrap();
+    d.set_pages(&[p]).unwrap();
+    let area = Area {
+        x: 56.0,
+        y: 56.0,
+        w: 480.0,
+        h: 400.0,
+    };
+    ff_pdf::draw::add_text(&mut d, 0, &area, &lines.join("\n\n"), 11.0, "#000000", false).unwrap();
+    let added = d.save().unwrap();
+    assert_eq!(read(&added), want);
+
+    // A line from the right stands against the right edge, and what is read first is on the right.
+    let mut book = scene::Book::open(&added).unwrap();
+    let found = book.scene(0, scene::Want::TEXT).unwrap().segs;
+    let x = |w: &str| {
+        found
+            .iter()
+            .flat_map(|s| &s.words)
+            .find(|f| f.0.contains(w))
+            .map(|f| f.1.x)
+    };
+    let (first, last) = (x("מרץ").unwrap(), x("אתרים").unwrap());
+    assert!(first > last && first > 450.0, "{first} {last}");
+}
+
+#[test]
+fn a_small_drawn_signature_is_not_taken_for_decoration() {
+    let (b, _) = markup::to_pdf("Agreement for the garden.\n\nSigned:", false, 595.0, 842.0, 56.0).unwrap();
+    let mut d = ff_pdf::Doc::open(&b, None).unwrap();
+    // A pen's line, sixteen points high.
+    let points: Vec<Point> = (0..40)
+        .map(|i| Point {
+            x: 60.0 + 2.0 * i as f32,
+            y: 170.0 + 8.0 * (i as f32 / 3.0).sin(),
+        })
+        .collect();
+    ff_pdf::draw::add_shape(&mut d, 0, ShapeKind::Polyline, &points, &[], "#16325c", 1.0, None, 1.0).unwrap();
+    let mut book = scene::Book::open(&d.save().unwrap()).unwrap();
+    let s = book.scene(0, scene::Want::ALL).unwrap();
+    assert_eq!((s.figures.len(), s.skipped), (1, 0));
+}
+
+#[test]
+fn a_heading_in_two_tiers_on_painted_bands_stays_with_its_table() {
+    // The name of the group stands between the two columns it names, over neither.
+    let mut page = String::from("0.87 g 60 720 460 20 re f 60 700 460 19 re f 0 g ");
+    let mut write = |font: &str, x: f32, y: f32, t: &str| {
+        page += &format!("BT /{font} 11 Tf {x} {y} Td ({t}) Tj ET ");
+    };
+    write("B", 66.0, 726.0, "Item");
+    write("B", 305.0, 726.0, "Stock");
+    for (x, t) in [(250.0, "Opening"), (350.0, "Closing"), (450.0, "Change")] {
+        write("B", x, 706.0, t);
+    }
+    for (r, row) in [["Bolts", "100", "80", "-20"], ["Nuts", "250", "260", "10"]]
+        .iter()
+        .enumerate()
+    {
+        for (x, t) in [66.0, 250.0, 350.0, 450.0].into_iter().zip(row) {
+            write("F", x, 682.0 - 18.0 * r as f32, t);
+        }
+    }
+    let l = layout::pages(&drawn_with(&page, None)).unwrap();
+    let t = tables::collect(&l, &Default::default());
+    assert_eq!(t.len(), 1);
+    let want = [
+        ["Item", "Stock", "", ""],
+        ["", "Opening", "Closing", "Change"],
+        ["Bolts", "100", "80", "-20"],
+        ["Nuts", "250", "260", "10"],
+    ];
+    assert_eq!(tables::rows(&t[0]), want);
+}

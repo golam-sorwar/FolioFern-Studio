@@ -1,9 +1,9 @@
 //! State behind the interface and the handling of every command.
 use crate::{
-    command::{Command, Event, Grant, RecipeList, Reply, Saved, ScratchPlace},
+    command::{Command, Compared, ComparedSide, Event, Grant, RecipeList, Reply, Saved, ScratchPlace},
     history::{self, History, Visit},
     markdown::{self, Papers},
-    recovery::Recovery,
+    recovery::{self, Recovery, Review, Side},
     settings::{self, read, write, Settings},
     unfinished, watch, Places, Shell,
 };
@@ -16,7 +16,7 @@ use ff_export::{files, is_one_of, publish, Identity, Outcome};
 use ff_jobs::{
     id, profile,
     transfer::{self, From as Origin},
-    viewer::Doc,
+    viewer::{reads_whole_files, Doc},
     Item, Notes, Program, Queue, Scanning, Target, Transfers, Viewer,
 };
 use serde_json::{json, Value};
@@ -99,6 +99,8 @@ pub struct Broker {
     pub(crate) writer: Viewer,
     /// Goes through whole documents, so that pictures never wait for it.
     checks: Viewer,
+    /// Comparisons and data tools, which may take minutes, so that nothing else waits for them.
+    compares: Viewer,
     /// The file being checked, then those whose check was given up before it began.
     checking: Mutex<(String, HashSet<String>)>,
     /// Recognition takes long, so it never holds up the other two.
@@ -106,6 +108,8 @@ pub struct Broker {
     scanning: Scanning,
     /// Pages scanned since the start, for their names.
     scanned: AtomicU32,
+    /// What a rename cut off by a crash got back at this start, until the window has been told.
+    restored: Mutex<ff_export::rename::Restored>,
     pub(crate) watch_state: Mutex<watch::Tracker>,
     program: Program,
 }
@@ -151,18 +155,28 @@ fn sweep(root: &Path) {
 /// Folders with a rename under way, so that one cut off by a crash is put back at the next start.
 const RENAMING: &str = "renaming.json";
 /// The record beside the files is what restores them; this list only says where to look.
-fn recover_renames(config: &Path) {
+fn recover_renames(config: &Path) -> ff_export::rename::Restored {
     let note = config.join(RENAMING);
+    let mut all = ff_export::rename::Restored::default();
     let Some(mut folders) = read::<Vec<PathBuf>>(&note) else {
-        return;
+        return all;
     };
     for folder in &folders {
-        // One that can't be read now is looked at again next time.
-        let _ = ff_export::rename::recover(folder);
+        match ff_export::rename::recover(folder) {
+            Ok(done) => {
+                all.restored += done.restored;
+                all.left.extend(done.left);
+            }
+            // Looked at again next time.
+            Err(_) => all
+                .left
+                .push("a folder with an unfinished rename could not be read".into()),
+        }
     }
     // A folder that isn't there may be on a drive that is away.
     folders.retain(|f| !f.is_dir() || ff_export::rename::unfinished(f));
     let _ = write(&note, &folders);
+    all
 }
 /// Private working folder.
 fn workspace(root: &Path) -> Result<(PathBuf, fs::File)> {
@@ -198,7 +212,7 @@ impl Broker {
     pub fn new(shell: Arc<dyn Shell>, places: Places) -> Result<Arc<Self>> {
         let work = places.cache.join("work");
         let (scratch, lock) = workspace(&work)?;
-        recover_renames(&places.config);
+        let restored = recover_renames(&places.config);
         let settings: Settings = read(&places.config.join("settings.json"))
             .filter(|s: &Settings| s.check().is_ok())
             .unwrap_or_default();
@@ -249,10 +263,12 @@ impl Broker {
             stages: Default::default(),
             writer: viewer(&scratch),
             checks: viewer(&scratch),
+            compares: viewer(&scratch),
             checking: Mutex::default(),
             reader: viewer(&scratch),
             scanning: Scanning::default(),
             scanned: AtomicU32::new(0),
+            restored: Mutex::new(restored),
             watch_state: Mutex::default(),
             program: program.clone(),
             shell,
@@ -280,7 +296,7 @@ impl Broker {
             match w.upgrade() {
                 Some(b) => {
                     let idle = profile::idle(b.lock().settings.resource);
-                    for v in [&b.viewer, &b.thumbs, &b.writer, &b.checks, &b.reader] {
+                    for v in [&b.viewer, &b.thumbs, &b.writer, &b.checks, &b.compares, &b.reader] {
                         v.tend(idle);
                     }
                 }
@@ -857,6 +873,114 @@ impl Broker {
             return Err(FfError::WorkerCrashed);
         };
         to_json(json!({ "file": file, "session": s }))
+    }
+    /// Writes down the decisions on a comparison. Answers `false` when what was compared is needed first,
+    /// which includes the rows of a side whose file no longer reads as it did.
+    fn keep_review(&self, review: &str, decisions: Vec<ManualDecision>, from: Option<&Compared>) -> Result<bool> {
+        if !recovery::plain(review) {
+            return Err(FfError::invalid("unsaved comparison"));
+        }
+        if decisions.is_empty() || !self.keeps_unsaved() {
+            self.recovery.drop(review);
+            return Ok(true);
+        }
+        let Some(from) = from else {
+            let Some(mut kept) = self.recovery.own_review(review) else {
+                return Ok(false);
+            };
+            kept.decisions = decisions;
+            self.recovery.keep_review(review, &mut kept)?;
+            return Ok(true);
+        };
+        let handles = [&from.left.handle, &from.right.handle];
+        let mut used = from.origins.iter().chain(handles.into_iter().flatten());
+        if used.any(|h| self.file(h).is_ok_and(|f| !f.password.0.is_empty())) {
+            self.recovery.drop(review);
+            return Ok(true);
+        }
+        for s in [&from.left, &from.right] {
+            if s.table.is_none() {
+                let f = self.file(s.handle.as_deref().ok_or_else(|| missing("file"))?)?;
+                if f.identity.check(&f.path).is_err() {
+                    return Ok(false);
+                }
+            }
+        }
+        let side = |s: &ComparedSide| -> Result<(Side, String)> {
+            let unchanged = s.handle.as_deref().and_then(|h| self.file(h).ok());
+            let unchanged = unchanged.filter(|f| f.identity.check(&f.path).is_ok());
+            if let (None, Some(table)) = (&unchanged, &s.table) {
+                let to = self.recovery.keep_part(review, |p| write(p, table))?;
+                let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                return Ok((Side::Table(name), table.source_name.clone()));
+            }
+            let f = unchanged.ok_or_else(|| missing("file"))?;
+            let (mut path, mut seen) = (f.path.clone(), revision(&f.identity));
+            // What lies in a working folder goes with it, so it is kept along.
+            if self.scratches().iter().any(|d| path.starts_with(d)) {
+                path = self
+                    .recovery
+                    .keep_part(review, |p| Ok(fs::copy(&f.path, p).map(|_| ())?))?;
+                seen = revision(&Identity::of(&path)?);
+            }
+            let kept = Side::File {
+                path,
+                name: f.name.clone(),
+                revision: seen,
+                options: s.import.clone(),
+            };
+            Ok((kept, f.name))
+        };
+        let ((left, a), (right, b)) = (side(&from.left)?, side(&from.right)?);
+        let mut kept = Review {
+            name: format!("Comparison of {a} and {b}"),
+            left,
+            right,
+            options: from.options.clone(),
+            check: from.check.clone(),
+            decisions,
+            when: 0,
+        };
+        self.recovery.keep_review(review, &mut kept)?;
+        Ok(true)
+    }
+    /// What was compared and decided. The notes stay until the page has made new ones of its own.
+    fn recover_review(&self, id: &str) -> Result<Reply> {
+        let (r, dir) = self.recovery.review(id)?;
+        let side = |s: Side| -> Result<Value> {
+            let (path, name, seen, options) = match s {
+                Side::Table(t) => return Ok(json!({ "table": Recovery::table(&dir, &t)? })),
+                Side::File {
+                    path,
+                    name,
+                    revision,
+                    options,
+                } => (path, name, revision, options),
+            };
+            let mut file = self.add(vec![path.clone()]).pop().ok_or_else(|| missing("file"))?;
+            if let Some(e) = file.error {
+                return Err(e);
+            }
+            if file.revision != seen {
+                return Err(FfError::InputChanged);
+            }
+            let mut st = self.lock();
+            let f = st.files.get_mut(&file.handle).ok_or_else(|| missing("file"))?;
+            // A copy that was kept along moves to the working folder of this run.
+            if path.starts_with(self.recovery.root()) {
+                let to = self.scratch.join(ff_jobs::id());
+                fs::copy(&path, &to)?;
+                (f.identity, f.path) = (Identity::of(&to)?, to);
+                file.revision = revision(&f.identity);
+            }
+            f.name.clone_from(&name);
+            file.name = name;
+            Ok(json!({ "file": file, "options": options }))
+        };
+        let (left, right) = (side(r.left)?, side(r.right)?);
+        to_json(json!({ "review": {
+            "id": id, "left": left, "right": right, "options": r.options, "decisions": r.decisions, "check": r.check,
+        } }))
     }
     fn goto(&self, s: &str, step: isize) -> Result<Reply> {
         let d = self.editable(s)?;
@@ -1462,7 +1586,7 @@ impl Broker {
                 c.platform = std::env::consts::OS.into();
                 to_json(c)
             }
-            Command::PickFiles { many, kinds } => {
+            Command::PickFiles { many, kinds, any } => {
                 let mut e: Vec<&str> = vec![];
                 if kinds.is_empty() || kinds.contains(&Kind::Pdf) {
                     e.push("pdf");
@@ -1480,6 +1604,9 @@ impl Broker {
                     e.extend(files::CERTIFICATES);
                     e.extend(files::DATA);
                     e.extend(files::ARCHIVES);
+                }
+                if any == Some(true) {
+                    e.clear();
                 }
                 to_json(self.add(self.shell.pick_files(many, &e)))
             }
@@ -1535,7 +1662,13 @@ impl Broker {
             }
             Command::Unsaved => to_json(self.recovery.list(&self.places.cache.join("work"))),
             Command::Recover { id } if self.recovery.has_draft(&id) => self.recover_draft(&id),
+            Command::Recover { id } if self.recovery.has_review(&id) => self.recover_review(&id),
             Command::Recover { id } => self.recover(&id),
+            Command::KeepReview {
+                review,
+                decisions,
+                from,
+            } => to_json(self.keep_review(&review, decisions, from.as_deref())?),
             Command::Markdown { ask } => self.markdown(ask),
             Command::RunTool {
                 kind,
@@ -1554,13 +1687,18 @@ impl Broker {
                 let guards: Vec<(PathBuf, Identity)> =
                     refs.iter().map(|f| (f.path.clone(), f.identity.clone())).collect();
                 let staged = save_grant.as_ref().map(|_| self.scratch.join(id()));
+                let worker = if reads_whole_files(&kind) {
+                    &self.compares
+                } else {
+                    &self.thumbs
+                };
                 let ask = Ask::RunTool {
                     kind,
                     inputs,
                     params,
                     out: staged.clone(),
                 };
-                let result = self.thumbs.ask(None, ask);
+                let result = worker.ask(None, ask);
                 for f in &refs {
                     if f.copy {
                         let _ = fs::remove_file(&f.path);
@@ -1610,6 +1748,11 @@ impl Broker {
                 let paths: Vec<PathBuf> = manifest.entries.iter().map(|e| PathBuf::from(&e.to)).collect();
                 to_json(self.noting_rename(&paths, || ff_export::rename::undo(&manifest))?)
             }
+            Command::RestoredNames => {
+                let told = std::mem::take(&mut *self.restored.lock().unwrap_or_else(|e| e.into_inner()));
+                to_json(json!({ "restored": told.restored, "left": told.left }))
+            }
+            Command::OpenTransferManifest { handle } => self.open_transfer_manifest(&handle),
             Command::CompareFolders { left, right, options } => self.compare_folders(&left, &right, &options),
             Command::PlanSync { left, right, options } => self.plan_sync(&left, &right, &options),
             Command::ApplySync { plan_id } => self.apply_sync(&plan_id),
@@ -1990,7 +2133,7 @@ impl Broker {
             Command::Compare { left, right, options } => {
                 let r = self.briefly(left, |left| {
                     self.briefly(right, |right| {
-                        self.thumbs.ask(None, Ask::Compare { left, right, options })
+                        self.compares.ask(None, Ask::Compare { left, right, options })
                     })
                 })?;
                 match r.0 {
@@ -2001,7 +2144,7 @@ impl Broker {
             Command::ComparePictures { left, right } => {
                 let r = self.briefly(left, |left| {
                     self.briefly(right, |right| {
-                        self.thumbs.ask(None, Ask::ComparePictures { left, right })
+                        self.compares.ask(None, Ask::ComparePictures { left, right })
                     })
                 })?;
                 match r.0 {
@@ -2479,6 +2622,7 @@ impl Broker {
                 self.thumbs.release();
                 self.writer.release();
                 self.checks.release();
+                self.compares.release();
                 self.reader.release();
                 let drafts = self.queue.drafts();
                 let used: Vec<PathBuf> = {
@@ -2515,6 +2659,7 @@ impl Broker {
                 self.thumbs.release();
                 self.writer.release();
                 self.checks.release();
+                self.compares.release();
                 self.reader.release();
                 done()
             }
@@ -2530,6 +2675,7 @@ impl Broker {
         self.writer.end();
         self.recovery.end();
         self.checks.end();
+        self.compares.end();
         self.reader.end();
         for d in self.scratches() {
             let _ = fs::remove_dir_all(&d);

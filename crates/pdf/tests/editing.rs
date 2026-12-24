@@ -773,3 +773,98 @@ fn linked_columns_share_their_text() {
         );
     }
 }
+
+/// A page with Arabic and Hebrew, whose own tags say what many of its letters stand for.
+fn right_to_left() -> Doc {
+    let _ = made("writer");
+    Doc::open(include_bytes!("made/arabic.pdf"), None).unwrap()
+}
+
+#[test]
+fn brackets_in_right_to_left_text_stay_the_right_way_round() {
+    let count = |t: &str| (t.matches('(').count(), t.matches(')').count());
+    for (find, with) in [
+        // A word from the left between brackets, among letters from the right.
+        ("לספטמבר (2024)", "לספטמבר (note)"),
+        // A word from the left after a bracketed number.
+        ("(2024) וכלל", "(2024) harbour וכלל"),
+        ("בין מרץ לספטמבר (2024)", "בין מרץ in (2024)"),
+        ("(2024) וכלל", "(2024) (note) new וכלל"),
+    ] {
+        let mut d = right_to_left();
+        let old = block(&d, find);
+        let text = old.text.replace(find, with);
+        write(
+            &mut d,
+            &old,
+            &text,
+            &Ask {
+                substitute: true,
+                ..PLAIN
+            },
+        )
+        .unwrap();
+        let saved = d.save().unwrap();
+        let d = Doc::open(&saved, None).unwrap();
+        assert_eq!(block(&d, with).text, text, "{with}");
+        let seen = Pdfium::get()
+            .unwrap()
+            .open(saved, None)
+            .unwrap()
+            .text(0)
+            .unwrap()
+            .plain();
+        // No other paragraph of the page has brackets.
+        assert_eq!(count(&seen), count(&text), "{with}: {seen}");
+    }
+}
+
+#[test]
+fn lines_that_stay_keep_what_their_tags_say() {
+    let mut d = right_to_left();
+    let tags = |d: &Doc| {
+        let page = d.page(0).unwrap();
+        String::from_utf8_lossy(&d.page_content(page).unwrap())
+            .matches("ActualText")
+            .count()
+    };
+    let all = tags(&d);
+    swap(
+        &mut d,
+        "עשר",
+        "חמישה",
+        &Ask {
+            substitute: true,
+            ..PLAIN
+        },
+    );
+    assert_eq!(tags(&d), all, "no tagged word was on the changed lines");
+}
+
+#[test]
+fn letters_painted_one_by_one_are_shaped_together_in_a_new_style() {
+    let width = |content: &str| {
+        let mut d = hand(content, 0, None);
+        let b = block(&d, "AVAVAV");
+        let bold = TextStyle {
+            bold: Some(true),
+            ..style(0, 6)
+        };
+        let styles = [bold];
+        write(
+            &mut d,
+            &b,
+            &b.text,
+            &Ask {
+                styles: &styles,
+                substitute: true,
+                ..PLAIN
+            },
+        )
+        .unwrap();
+        block(&d, "AVAVAV").area.w
+    };
+    let whole = width("BT /F1 24 Tf 40 300 Td (AVAVAV) Tj ET");
+    let single = width("BT /F1 24 Tf 40 300 Td (A) Tj (V) Tj (A) Tj (V) Tj (A) Tj (V) Tj ET");
+    assert!((whole - single).abs() < 0.2, "{whole} and {single}");
+}

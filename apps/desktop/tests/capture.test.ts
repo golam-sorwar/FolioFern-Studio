@@ -843,6 +843,27 @@ describe('the page', () => {
     expect(sink.drop).toHaveBeenCalledWith('take1');
   });
 
+  it('asks before Cancel throws away what was recorded', async () => {
+    const { host } = world(),
+      sink = store();
+    const w = page(host, sink);
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    Recorder.made[0]!.give(1);
+    await settle();
+    await at(w, 'record-cancel').trigger('click');
+    await settle();
+    expect(sink.drop).not.toHaveBeenCalled();
+    expect(w.text()).toContain('Discard this recording?');
+    await button(w, 'Keep recording').trigger('click');
+    expect(at(w, 'recording-state').attributes('data-phase')).toBe('recording');
+    await at(w, 'record-cancel').trigger('click');
+    await button(w, 'Discard it').trigger('click');
+    await settle();
+    expect(sink.drop).toHaveBeenCalledWith('take1');
+    w.unmount();
+  });
+
   it('does not remove a recording that was handed to another tool', async () => {
     const { host } = world(),
       sink = store();

@@ -432,4 +432,132 @@ mod tests {
         });
         thread.join().unwrap();
     }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn an_interrupted_or_failed_update_leaves_the_program_as_it_was() {
+        use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, process::Command};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/update-fixture.mjs");
+        assert!(Command::new("node")
+            .arg(fixture)
+            .arg("linux")
+            .current_dir(path)
+            .status()
+            .unwrap()
+            .success());
+        let program = path.join("installed/QuireHut.AppImage");
+        let untouched = || fs::read(&program).unwrap() == b"old program";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let manifest = fs::read(path.join("latest.json")).unwrap();
+        let package = fs::read(path.join("update.bin")).unwrap();
+        let size = package.len();
+        let mut altered = package.clone();
+        altered[size / 2] ^= 1;
+        let half = package[..size / 2].to_vec();
+        let thread = std::thread::spawn(move || {
+            // Each answer: the announced size, what is sent, and whether the line is then held open.
+            for (announced, body, hold) in [
+                (manifest.len(), manifest, false),
+                (size, half.clone(), false),
+                (size, half, true),
+                (size, altered, false),
+                (size, package, false),
+            ] {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut buf = [0; 4096];
+                assert!(client.read(&mut buf).unwrap() > 0);
+                write!(
+                    client,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {announced}\r\n\r\n"
+                )
+                .unwrap();
+                // A stopped download closes its end while this is still being written.
+                let _ = client.write_all(&body);
+                if hold {
+                    let _ = client.read(&mut buf);
+                }
+            }
+        });
+        let updater = |installed: &str| {
+            let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
+            ctx.package_info_mut().version = installed.parse().unwrap();
+            ctx.config_mut().plugins.0.insert(
+                "updater".into(),
+                serde_json::json!({
+                    "pubkey": fs::read_to_string(path.join("test.pub")).unwrap(),
+                    "endpoints": [format!("{base}/latest.json")],
+                    "requireSignedVersion": true,
+                    "dangerousInsecureTransportProtocol": true
+                }),
+            );
+            let app = tauri::test::mock_builder()
+                .plugin(tauri_plugin_updater::Builder::new().build())
+                .build(ctx)
+                .unwrap();
+            let updater = app
+                .updater_builder()
+                .executable_path(&program)
+                .no_proxy()
+                .timeout(Duration::from_secs(20))
+                .build()
+                .unwrap();
+            (app, updater)
+        };
+        tauri::async_runtime::block_on(async {
+            let (_app, old) = updater("0.0.1");
+            let mut release = old.check().await.unwrap().unwrap();
+            assert!(allowed(&release.version, &release.download_url));
+            release.download_url = format!("{base}/package").parse().unwrap();
+
+            // The line breaks, the person stops it, the bytes are not the signed ones.
+            let (_tx, rx) = oneshot::channel();
+            assert_eq!(fetch(&release, rx, |_, _| {}, fits).await.unwrap_err(), "network");
+            let (tx, rx) = oneshot::channel();
+            let mut stop = Some(tx);
+            let part = |_, _| {
+                if let Some(stop) = stop.take() {
+                    let _ = stop.send(());
+                }
+            };
+            assert_eq!(fetch(&release, rx, part, fits).await.unwrap_err(), "cancelled");
+            let (_tx, rx) = oneshot::channel();
+            assert_eq!(fetch(&release, rx, |_, _| {}, fits).await.unwrap_err(), "signature");
+            assert!(untouched());
+
+            let (_tx, rx) = oneshot::channel();
+            let mut file = fetch(&release, rx, |_, _| {}, fits).await.unwrap();
+            let mut bytes = Vec::new();
+            file.rewind().unwrap();
+            file.read_to_end(&mut bytes).unwrap();
+
+            let mut other_version = release.clone();
+            other_version.version = "99.0.0".into();
+            assert!(other_version.install(&bytes).is_err());
+            assert!(release.install(b"tampered").is_err());
+            // Properly signed, and still nothing that can be installed. The second one fails only after
+            // the program was moved aside, so it has to be put back.
+            for file in ["notes.txt", "empty.tar.gz"] {
+                let mut bad = release.clone();
+                bad.signature = fs::read_to_string(path.join(format!("{file}.sig"))).unwrap();
+                let failed = bad.install(fs::read(path.join(file)).unwrap()).unwrap_err();
+                assert_ne!(failure(failed), "signature", "{file}");
+                assert!(untouched(), "{file}");
+            }
+
+            release.install(&bytes).unwrap();
+            assert_eq!(fs::read(&program).unwrap(), bytes);
+            assert_eq!(fs::metadata(&program).unwrap().permissions().mode() & 0o777, 0o755);
+            // The version that is now installed is not offered again, and nothing older either.
+            let (_app, new) = updater(env!("CARGO_PKG_VERSION"));
+            for version in [env!("CARGO_PKG_VERSION"), "0.0.1"] {
+                let mut listed = release.raw_json.clone();
+                listed["version"] = version.into();
+                assert!(new.restore_update(listed).unwrap().is_none(), "{version}");
+            }
+        });
+        thread.join().unwrap();
+    }
 }

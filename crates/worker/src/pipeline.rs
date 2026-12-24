@@ -387,6 +387,11 @@ fn mend(b: &[u8], pw: Option<&str>) -> Result<(Doc, bool)> {
     if blank > 0 {
         left += &format!(". Blank because their content is gone: {blank}");
     }
+    // The pages put together from a cut file have been counted already.
+    let partly = if whole { salvage::incomplete(&d) } else { 0 };
+    if partly > 0 {
+        left += &format!(". Missing a part, such as a font or a picture: {partly}");
+    }
     let recovered = if n == 1 {
         "1 page was recovered".into()
     } else {
@@ -460,6 +465,11 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
             Operation::Translate { .. } => Err(FfError::invalid(
                 "recognise the text of this picture first, then translate the result",
             )),
+            // A searchable copy of a picture is a PDF with the picture on its page.
+            Operation::Ocr { .. } => {
+                let d = picture_document(&p, &b)?;
+                step(c, Value::Pdf(Box::new(d)), op)
+            }
             Operation::OcrData {
                 languages,
                 format,
@@ -714,6 +724,30 @@ fn picture_page(into: &mut Doc, b: &[u8], paper: &Paper) -> Result<lopdf::Object
         &|| false,
     )?;
     images::image_page(into, &e.bytes, paper.size, paper.margin)
+}
+
+/// A PDF showing a picture, with one page for each page of a scan.
+fn picture_document(p: &Picture, b: &[u8]) -> Result<Doc> {
+    let mut d = Doc::blank();
+    let mut ids = vec![];
+    let scan = p.source_format == "tiff" && p.frames.len() > 1;
+    // The file's own bytes keep it as it is, unless an earlier step changed the picture.
+    if !scan && !p.touched && !b.trim_ascii_start().starts_with(b"<") {
+        ids.push(images::image_page(&mut d, b, None, 0.0)?);
+    } else {
+        let ppi = p.ppi.filter(|v| (30.0..=2400.0).contains(v)).unwrap_or(96.0);
+        for frame in p.frames.iter().take(if scan { p.frames.len() } else { 1 }) {
+            let mut png = std::io::Cursor::new(vec![]);
+            let shown = &frame.image;
+            shown
+                .write_to(&mut png, image::ImageFormat::Png)
+                .map_err(|_| FfError::damaged("the picture could not be written"))?;
+            let paper = [shown.width() as f32, shown.height() as f32].map(|v| v * 72.0 / ppi);
+            ids.push(images::image_page(&mut d, &png.into_inner(), Some(paper), 0.0)?);
+        }
+    }
+    d.set_pages(&ids)?;
+    Ok(d)
 }
 
 /// Bookmarks with the pages they moved to; those that lost their page go.

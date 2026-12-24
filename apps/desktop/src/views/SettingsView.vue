@@ -949,7 +949,7 @@ const parts = computed(() => {
   }
   .tabs {
     grid-auto-flow: row;
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     overflow-x: visible;
   }
   .item {

@@ -531,6 +531,8 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
     /** Puts what is prepared on a page, but not yet added, into the document. */
     pendingContent = shallowRef<(() => Promise<boolean>) | null>(null),
+    /** Words typed into a box that have no place on a page yet, so no saved file would hold them. */
+    unplaced = ref<'' | 'text' | 'comment'>(''),
     /** Set while the person is asked what to do with areas marked for redaction. */
     askRedaction = shallowRef<((answer: 'remove' | 'keep' | 'cancel') => void) | null>(null),
     /** Resolution of the pages that redaction rebuilds. */
@@ -805,6 +807,14 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
    */
   async function ready(): Promise<boolean> {
     if (!(await settle())) return false;
+    if (unplaced.value) {
+      notify(
+        `Your typed ${unplaced.value} isn’t on a page yet`,
+        'Click the page where it belongs and add it, or clear the box. Then try again.',
+        'error',
+      );
+      return false;
+    }
     if (!marks.value.length) return true;
     askRedaction.value?.('cancel');
     const answer = await new Promise<'remove' | 'keep' | 'cancel'>((r) => (askRedaction.value = r));
@@ -883,10 +893,17 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   // A paragraph that is only open for typing is not a change yet.
   const typed = () => !!pendingText.value && (!text.value || text.value.state.dirty),
     pending = computed(
-      () => tab.session.dirty || Object.keys(entries).length > 0 || typed() || !!pendingContent.value || marks.value.length > 0,
+      () =>
+        tab.session.dirty ||
+        Object.keys(entries).length > 0 ||
+        typed() ||
+        !!pendingContent.value ||
+        !!unplaced.value ||
+        marks.value.length > 0,
     ),
     /** Something on screen that the document itself does not hold yet. */
-    unfinished = () => typed() || !!pendingContent.value || marks.value.length > 0 || Object.keys(entries).length > 0;
+    unfinished = () =>
+      typed() || !!pendingContent.value || !!unplaced.value || marks.value.length > 0 || Object.keys(entries).length > 0;
   const author = () => settings.author || 'Reviewer';
   const turnOf = (page: number) => normTurn(turns.get(page) ?? 0);
   const turnPage = (page: number, by: number) => {
@@ -984,6 +1001,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     ready,
     unfinished,
     pendingContent,
+    unplaced,
     askRedaction,
     redactDpi,
     open: ref(true),

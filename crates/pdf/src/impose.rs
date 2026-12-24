@@ -51,6 +51,7 @@ pub(crate) fn sheet(doc: &mut Doc, w: f64, h: f64, items: &[Placed], extra: &str
 }
 fn forms(doc: &mut Doc) -> Result<Vec<(ObjectId, f64, f64)>> {
     // Comments and field values are painted into the sheets.
+    annot::draw_missing(doc)?;
     annot::flatten(doc, true, true)?;
     doc.page_ids().into_iter().map(|p| as_form(doc, p)).collect()
 }
@@ -213,6 +214,9 @@ pub fn print(doc: &mut Doc, s: &PrintSetup) -> Result<()> {
         crate::compress::grayscale(doc)?;
     }
     // Comments that are not wanted stay behind, because only what is painted into a page moves to the sheet.
+    if s.comments {
+        annot::draw_missing(doc)?;
+    }
     annot::flatten(doc, s.comments, s.forms)?;
     if !s.forms {
         annot::hide_forms(doc)?;

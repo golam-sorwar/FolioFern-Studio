@@ -991,7 +991,8 @@ pub fn sign_with(source: &[u8], who: &Identity, note: &Note, extra: &Extra) -> R
     let before = verify(source);
     // A damaged or offset cross-reference cannot be extended, so such files are rewritten first.
     let base = base_for_signing(source, &view)?;
-    let raw = lopdf::Document::load_mem(&base).map_err(err)?;
+    let mut raw = lopdf::Document::load_mem(&base).map_err(err)?;
+    crate::doc::reserve_named(&mut raw);
     let known = raw.max_id;
     let mut doc = Doc {
         d: raw,

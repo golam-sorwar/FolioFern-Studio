@@ -12,7 +12,7 @@ import { asError, call } from '@/lib/bridge';
 import { pageRuns } from '@/lib/findings';
 import { explain, plural } from '@/lib/format';
 import { useJob } from '@/lib/job';
-import { report } from '@/lib/store';
+import { report, unsaved } from '@/lib/store';
 const props = defineProps<{ id: string; files: OpenedFile[] }>();
 const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   data = ref<OpenedFile | null>(null),
@@ -22,7 +22,11 @@ const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   lock = ref(false),
   view = ref<DataPreview | null>(null),
   problem = ref('');
-const { job, starting, run, again } = useJob(props.id);
+const { job, starting, outputs, run, again } = useJob(props.id);
+// Columns matched by hand are lost with the tab until copies were made from them.
+unsaved.set(props.id, () =>
+  job.value ? outputs.value.some((o) => !o.saved) : !!data.value && (uses.value.length > 0 || !!name.value.trim()),
+);
 const COLUMN_PAGE = 50;
 const page = ref(0);
 const form = computed(() => files.value.find((f) => f.handle && !f.error));

@@ -36,6 +36,47 @@ pub fn num(o: &Object) -> Option<f64> {
 pub fn rect(v: [f64; 4]) -> Object {
     Object::Array(v.iter().map(|x| Object::Real((x * 1000.0).round() / 1000.0)).collect())
 }
+/// Calls `f` on every reference held by an object.
+fn references(o: &mut Object, f: &mut dyn FnMut(&mut Object, ObjectId)) {
+    let mut todo = vec![o];
+    while let Some(o) = todo.pop() {
+        match o {
+            Object::Reference(r) => {
+                let r = *r;
+                f(o, r);
+            }
+            Object::Array(a) => todo.extend(a),
+            Object::Dictionary(d) => todo.extend(d.iter_mut().map(|e| e.1)),
+            Object::Stream(s) => todo.extend(s.dict.iter_mut().map(|e| e.1)),
+            _ => {}
+        }
+    }
+}
+/// A reference to an object that is not there reads as nothing. Left in place it would come to mean whatever is
+/// written under its number next, so it is replaced by what it reads as.
+fn drop_missing(d: &mut Document) {
+    let there: HashSet<ObjectId> = d.objects.keys().copied().collect();
+    let mut drop = |o: &mut Object, r: ObjectId| {
+        if !there.contains(&r) {
+            *o = Object::Null;
+        }
+    };
+    for o in d.objects.values_mut() {
+        references(o, &mut drop);
+    }
+    for (_, o) in d.trailer.iter_mut() {
+        references(o, &mut drop);
+    }
+}
+/// Keeps new objects away from numbers that are referred to, for a file that is extended without rewriting it.
+pub(crate) fn reserve_named(d: &mut Document) {
+    let mut most = d.max_id;
+    let mut see = |_: &mut Object, r: ObjectId| most = most.max(r.0);
+    for o in d.objects.values_mut() {
+        references(o, &mut see);
+    }
+    d.max_id = most;
+}
 pub fn name(s: &str) -> Object {
     Object::Name(s.as_bytes().to_vec())
 }
@@ -99,7 +140,7 @@ impl Doc {
             max_decompressed_size: Some(STREAM_LIMIT),
             ..Default::default()
         };
-        let d = match Document::load_mem_with_options(bytes, opts) {
+        let mut d = match Document::load_mem_with_options(bytes, opts) {
             Ok(d) => d,
             Err(lopdf::Error::InvalidPassword | lopdf::Error::Decryption(_)) => {
                 return Err(if password.is_some_and(|p| !p.is_empty()) {
@@ -126,6 +167,7 @@ impl Doc {
             }
         };
         let recovered = d.xref_recovery.is_some();
+        drop_missing(&mut d);
         let mut doc = Self {
             d,
             warnings: vec![],
@@ -270,12 +312,18 @@ impl Doc {
                 }
             }
             match node.get(b"Kids").map(|k| self.get(k)) {
-                Ok(Object::Array(kids)) => stack.extend(
-                    kids.iter()
-                        .rev()
-                        .filter_map(|k| k.as_reference().ok())
-                        .map(|k| (k, inh.clone())),
-                ),
+                Ok(Object::Array(kids)) => {
+                    let lost = kids.iter().any(Object::is_null);
+                    stack.extend(
+                        kids.iter()
+                            .rev()
+                            .filter_map(|k| k.as_reference().ok())
+                            .map(|k| (k, inh.clone())),
+                    );
+                    if lost {
+                        self.warn("missing-pages", "a page object could not be read");
+                    }
+                }
                 _ => out.push((id, inh)),
             }
             if seen.len() > 2_000_000 {
@@ -283,7 +331,15 @@ impl Doc {
             }
         }
         for (id, inh) in &out {
+            // An object that was cut off half way can be read as something a page can't show.
+            let odd = self
+                .dict(*id)?
+                .get(b"Contents")
+                .is_ok_and(|c| !matches!(self.get(c), Object::Stream(_) | Object::Array(_) | Object::Null));
             let p = self.d.get_dictionary_mut(*id).map_err(err)?;
+            if odd {
+                p.set("Contents", Object::Null);
+            }
             for (k, v) in inh.iter() {
                 p.set(k.clone(), v.clone());
             }

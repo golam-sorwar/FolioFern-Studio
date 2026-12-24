@@ -103,7 +103,13 @@ async function replace() {
   <section class="stack" aria-label="Find and replace">
     <div class="head">
       <h3>Find and replace</h3>
-      <button type="button" class="icon-btn" aria-label="Close find and replace" @click="$emit('close')">
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Close find and replace"
+        title="Close find and replace"
+        @click="$emit('close')"
+      >
         <AppIcon name="close" :size="16" />
       </button>
     </div>

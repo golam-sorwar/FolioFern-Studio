@@ -26,10 +26,10 @@ import {
   type RenameRuleKind,
 } from '@/lib/local_ops';
 import { keepDraft } from '@/lib/navigate';
-import { notify, report } from '@/lib/store';
+import { notify, report, running } from '@/lib/store';
 import { underway } from '@/lib/updates';
 
-const props = defineProps<{ section?: string; incoming?: OpenedFile[] }>();
+const props = defineProps<{ id?: string; section?: string; incoming?: OpenedFile[] }>();
 const tab = ref<LocalOpsTab>('rename');
 watch(
   () => props.section,
@@ -54,6 +54,8 @@ const busy = computed({
     working.value = now;
   },
 });
+
+if (props.id) running.set(props.id, () => working.value);
 
 const files = ref<OpenedFile[]>(keepDraft([], props.incoming));
 watch(
@@ -84,6 +86,10 @@ const rightFolder = ref<Grant | null>(null);
 const compareContent = ref(true);
 const folderSummary = ref('');
 const folderRows = ref<{ path: string; status: string }[]>([]);
+/** How many lines of a long list are drawn at a time. */
+const PAGE = 200;
+const compareLimit = ref(PAGE);
+const syncLimit = ref(PAGE);
 const unreadable = ref<string[]>([]);
 
 const syncDirection = ref<'oneWayUpdate' | 'twoWayReviewed'>('oneWayUpdate');
@@ -107,6 +113,13 @@ const syncInputs = computed(() =>
   ]),
 );
 watch(syncInputs, () => (syncPlan.value = null), { flush: 'sync' });
+/** Deletions and conflicts come first and are all listed, however long the plan is. */
+const syncShown = computed(() => {
+  const items = syncPlan.value?.items ?? [];
+  const risky = (i: (typeof items)[number]) =>
+    i.requiresDeleteConfirmation || i.action.startsWith('delete') || i.action === 'conflict';
+  return [...items.filter(risky), ...items.filter((i) => !risky(i)).slice(0, syncLimit.value)];
+});
 
 const archiveFile = ref<OpenedFile | null>(null);
 const archivePassword = ref('');
@@ -139,7 +152,7 @@ function currentRule(): RenameRule {
 
 async function chooseFiles() {
   try {
-    const picked = await call('pickFiles', { many: true, kinds: ['file'] });
+    const picked = await call('pickFiles', { many: true, kinds: ['file'], any: true });
     if (!picked.length) return;
     files.value = picked.filter((f) => f.handle);
     preview.value = [];
@@ -227,9 +240,11 @@ async function compareFolders() {
     );
     const s = report.summary;
     folderSummary.value = `${s.identical} identical, ${s.changed} changed, ${s.leftOnly} only on the left, ${s.rightOnly} only on the right.`;
-    folderRows.value = filterCompareEntries(report.entries, ['changed', 'left-only', 'right-only'], '')
-      .slice(0, 40)
-      .map((row) => ({ path: row.relativePath, status: row.status }));
+    compareLimit.value = PAGE;
+    folderRows.value = filterCompareEntries(report.entries, ['changed', 'left-only', 'right-only'], '').map((row) => ({
+      path: row.relativePath,
+      status: row.status,
+    }));
     unreadable.value = report.inaccessible.map((item) => `${item.relativePath}: ${item.reason}`);
   } catch (e) {
     report(e);
@@ -259,7 +274,9 @@ async function previewSync() {
       }),
     );
     // A choice may have changed while the folders were read.
-    if (asked === syncInputs.value) syncPlan.value = plan;
+    if (asked !== syncInputs.value) return;
+    syncLimit.value = PAGE;
+    syncPlan.value = plan;
   } catch (e) {
     report(e);
   } finally {
@@ -377,7 +394,7 @@ async function extractArchive() {
 
 async function choosePackFiles() {
   try {
-    const picked = await call('pickFiles', { many: true, kinds: ['file'] });
+    const picked = await call('pickFiles', { many: true, kinds: ['file'], any: true });
     packFiles.value = picked.filter((file) => file.handle);
   } catch (e) {
     report(e);
@@ -420,6 +437,23 @@ async function buildManifest() {
     const made = await call('buildTransferManifest', { folder: sourceFolder.value.grant });
     transfer.value = made;
     transferNote.value = `${made.totalFiles} files, ${made.totalBytes} bytes. Review the destination before copying.`;
+  } catch (e) {
+    report(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function openManifest() {
+  if (busy.value) return;
+  try {
+    const picked = await call('pickFiles', { many: false, kinds: ['file'] });
+    const file = picked.find((item) => item.handle);
+    if (!file) return;
+    busy.value = true;
+    const list = await call('openTransferManifest', { handle: file.handle });
+    transfer.value = list;
+    transferNote.value = `${list.totalFiles} files, ${list.totalBytes} bytes, listed in ${file.name}. Choose the folder the files are in and the destination, then review.`;
   } catch (e) {
     report(e);
   } finally {
@@ -491,18 +525,16 @@ async function reviewOrCopy(apply: boolean) {
 <template>
   <section class="files scroll" aria-label="Files">
     <header>
-      <h2>Files</h2>
+      <h1>Files</h1>
       <p class="muted">Preview first. Originals stay until you confirm, and a changed file is left alone.</p>
     </header>
-    <div class="row" role="tablist" aria-label="File tasks">
+    <div class="seg tasks" role="tablist" aria-label="File tasks">
       <button
         v-for="item in LOCAL_OPS_TABS"
         :key="item.id"
         type="button"
-        class="btn"
         role="tab"
         :aria-selected="tab === item.id"
-        :class="{ primary: tab === item.id }"
         @click="tab = item.id"
       >
         {{ item.label }}
@@ -518,7 +550,7 @@ async function reviewOrCopy(apply: boolean) {
         <legend>How to rename</legend>
         <label class="field"
           >Rule
-          <select v-model="kind" class="input" aria-label="How to rename">
+          <select v-model="kind" class="select" aria-label="How to rename">
             <option v-for="item in RENAME_RULE_KINDS" :key="item.kind" :value="item.kind">{{ item.label }}</option>
           </select>
         </label>
@@ -541,7 +573,7 @@ async function reviewOrCopy(apply: boolean) {
         </div>
         <label v-else-if="kind === 'case'" class="field"
           >Case
-          <select v-model="caseMode" class="input" aria-label="Case">
+          <select v-model="caseMode" class="select" aria-label="Case">
             <option value="lower">lower</option>
             <option value="upper">UPPER</option>
             <option value="title">Title</option>
@@ -587,10 +619,14 @@ async function reviewOrCopy(apply: boolean) {
       </button>
       <p>{{ folderSummary || 'Nothing to show yet.' }}</p>
       <ul v-if="folderRows.length" class="names">
-        <li v-for="row in folderRows" :key="row.path">
+        <li v-for="row in folderRows.slice(0, compareLimit)" :key="row.path">
           <span>{{ row.path }}</span> <span class="muted">{{ row.status }}</span>
         </li>
       </ul>
+      <div v-if="folderRows.length > compareLimit" class="row">
+        <span class="muted">Showing {{ compareLimit }} of {{ folderRows.length }}.</span>
+        <button type="button" class="btn" @click="compareLimit += PAGE">Show more</button>
+      </div>
       <p v-for="line in unreadable" :key="line" class="bad">{{ line }}</p>
     </template>
 
@@ -604,14 +640,14 @@ async function reviewOrCopy(apply: boolean) {
       <div class="row">
         <label class="field"
           >Direction
-          <select v-model="syncDirection" class="input" aria-label="Sync direction">
+          <select v-model="syncDirection" class="select" aria-label="Sync direction">
             <option value="oneWayUpdate">Update the second folder</option>
             <option value="twoWayReviewed">Review both ways</option>
           </select>
         </label>
         <label class="field"
           >Conflicts
-          <select v-model="syncPolicy" class="input" aria-label="Conflict choice">
+          <select v-model="syncPolicy" class="select" aria-label="Conflict choice">
             <option value="preview">Leave conflicts for review</option>
             <option value="keepBoth">Keep both</option>
             <option value="preferLeft">Prefer the first folder</option>
@@ -631,10 +667,17 @@ async function reviewOrCopy(apply: boolean) {
         {{ syncPlan.deleteCount }} deletions.
       </p>
       <ul v-if="syncPlan" class="names">
-        <li v-for="item in syncPlan.items.slice(0, 40)" :key="item.relativePath">
-          <span>{{ item.relativePath }}</span> <span class="muted">{{ item.action }}</span>
+        <li v-for="item in syncShown" :key="item.relativePath">
+          <span>{{ item.relativePath }}</span>
+          <span class="muted">{{ item.requiresDeleteConfirmation ? 'deletion not confirmed' : item.action }}</span>
         </li>
       </ul>
+      <div v-if="syncPlan && syncPlan.items.length > syncShown.length" class="row">
+        <span class="muted"
+          >Showing {{ syncShown.length }} of {{ syncPlan.items.length }}. Every deletion and conflict is listed.</span
+        >
+        <button type="button" class="btn" @click="syncLimit += PAGE">Show more</button>
+      </div>
     </template>
 
     <template v-else-if="tab === 'archives'">
@@ -673,7 +716,7 @@ async function reviewOrCopy(apply: boolean) {
         <span class="muted">{{ packFiles.length ? `${packFiles.length} chosen` : 'None' }}</span>
         <label class="field"
           >Format
-          <select v-model="packFormat" class="input" aria-label="Archive format">
+          <select v-model="packFormat" class="select" aria-label="Archive format">
             <option value="zip">ZIP</option>
             <option value="tar">TAR</option>
             <option value="tar-gz">TAR.GZ</option>
@@ -694,10 +737,11 @@ async function reviewOrCopy(apply: boolean) {
       </div>
       <div class="row">
         <button type="button" class="btn" :disabled="!sourceFolder || busy" @click="buildManifest">Build manifest</button>
+        <button type="button" class="btn" :disabled="busy" @click="openManifest">Open a saved list</button>
         <button type="button" class="btn" :disabled="!transfer || busy" @click="saveManifest">Save manifest</button>
         <label class="field"
           >When a file is already there
-          <select v-model="transferPolicy" class="input" aria-label="Destination conflict">
+          <select v-model="transferPolicy" class="select" aria-label="Destination conflict">
             <option value="review">Ask by leaving it</option>
             <option value="skip">Skip it</option>
             <option value="keepBoth">Keep both</option>
@@ -725,9 +769,10 @@ async function reviewOrCopy(apply: boolean) {
   flex-direction: column;
   gap: 14px;
 }
-h2 {
-  margin: 0;
-  font-size: 1.25rem;
+.tasks {
+  align-self: start;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 fieldset {
   border: 1px solid var(--line);
@@ -749,7 +794,8 @@ fieldset {
   gap: 4px;
   font-size: 0.85rem;
 }
-.input {
+.input,
+.select {
   min-width: 8rem;
 }
 .names {

@@ -18,6 +18,7 @@ import {
   openSearched,
   openTool,
   openTransfer,
+  offeredFiles,
   recover,
   history,
   refreshHistory,
@@ -29,6 +30,7 @@ import {
 } from '@/lib/store';
 import { findAnything, type SearchRow } from '@/lib/search';
 import { homeTools } from '@/lib/tools';
+import { openUpdates } from '@/lib/updates';
 const query = ref('');
 const searching = computed(() => query.value.trim().length > 0);
 const found = computed(() => findAnything(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
@@ -36,9 +38,22 @@ const home = computed(() => homeTools(settings.favourites, settings.homeSet));
 const toolsShown = computed(() => [...home.value.chosen, ...home.value.popular]);
 function openRow(r: SearchRow) {
   if ('tool' in r) openSearched(query.value, r.tool.id);
-  else openCommand(query.value, r.option, []);
+  else if ('place' in r) r.place === 'updates' ? openUpdates() : show(r.place);
+  else
+    openCommand(
+      query.value,
+      r.option,
+      offeredFiles().filter((f) => f.info?.type === r.command.kind),
+    );
   query.value = '';
 }
+/** What a result says, whichever kind of row it is. */
+const said = (r: SearchRow) =>
+  'tool' in r
+    ? { icon: r.tool.icon, name: r.tool.name, summary: r.tool.summary }
+    : 'place' in r
+      ? { icon: r.place === 'history' ? ('history' as const) : ('settings' as const), name: r.name, summary: r.summary }
+      : { icon: 'play' as const, name: r.command.title, summary: `${r.command.steps.join(', then ')}. ${r.command.output}.` };
 function openFirst() {
   if (found.value.rows[0]) openRow(found.value.rows[0]);
 }
@@ -123,7 +138,7 @@ onMounted(refreshHistory);
     </section>
     <section v-if="leftovers.length" aria-labelledby="kept" class="kept">
       <h2 id="kept">Changes that weren’t saved</h2>
-      <p class="muted">QuireHut ended before these documents were saved. The original files haven’t changed.</p>
+      <p class="muted">QuireHut ended before this work was saved. The original files haven’t changed.</p>
       <ul>
         <li v-for="u in leftovers" :key="u.id" class="row wrap">
           <AppIcon name="page" :size="20" />
@@ -186,10 +201,10 @@ onMounted(refreshHistory);
       <ul v-if="found.rows.length" class="favs">
         <li v-for="r in found.rows" :key="r.key">
           <button type="button" class="card" @click="openRow(r)">
-            <span class="ic"><AppIcon :name="'tool' in r ? r.tool.icon : 'play'" :size="22" /></span
+            <span class="ic"><AppIcon :name="said(r).icon" :size="22" /></span
             ><span class="grow"
-              ><strong>{{ 'tool' in r ? r.tool.name : r.command.title }}</strong
-              ><span>{{ 'tool' in r ? r.tool.summary : `${r.command.steps.join(', then ')}. ${r.command.output}.` }}</span></span
+              ><strong>{{ said(r).name }}</strong
+              ><span>{{ said(r).summary }}</span></span
             >
           </button>
         </li>

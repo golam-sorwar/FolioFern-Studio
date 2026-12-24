@@ -231,3 +231,50 @@ fn checks_report_what_is_there() {
     assert!(!has("scripts") && !has("fonts-missing") && !has("earlier-versions") && c.signatures.is_empty());
     assert!(c.findings.is_sorted_by_key(|f| std::cmp::Reverse(f.level)));
 }
+
+#[test]
+fn a_standard_font_with_its_own_list_of_signs_is_archived_as_it_reads() {
+    // As some form libraries write it: exceptions to the standard encoding, which has other quotation marks.
+    let mut d = Doc::blank();
+    let id = pages::blank_page(&mut d, 400.0, 600.0, None).unwrap();
+    d.set_pages(&[id]).unwrap();
+    let list: Vec<Object> = vec![
+        24.into(),
+        name("breve"),
+        127.into(),
+        name(".notdef"),
+        128.into(),
+        name("bullet"),
+    ];
+    let f = Object::Dictionary(Dictionary::from_iter([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Helvetica")),
+        (
+            "Encoding",
+            Dictionary::from_iter([("Type", name("Encoding")), ("Differences", Object::Array(list))]).into(),
+        ),
+    ]));
+    let n = d.add_resource(id, "Font", "F", f).unwrap();
+    d.draw(
+        id,
+        &format!("BT /{n} 14 Tf 40 300 Td (\\200 the club's \\140open day') Tj ET"),
+        false,
+    )
+    .unwrap();
+    let src = d.save().unwrap();
+    let read = |b: &[u8]| {
+        let v = ff_pdf::Pdfium::get().unwrap().open(b.to_vec(), None).unwrap();
+        v.text(0).unwrap().plain()
+    };
+
+    let mut a = Doc::open(&src, None).unwrap();
+    archive::convert(&mut a, true).unwrap();
+    let out = a.save().unwrap();
+    assert_eq!(archive::faults(&out).unwrap(), Vec::<String>::new());
+    assert!(
+        read(&out).contains("• the club\u{2019}s \u{2018}open day\u{2019}"),
+        "{}",
+        read(&out)
+    );
+}

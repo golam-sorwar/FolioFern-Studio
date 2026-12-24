@@ -28,10 +28,12 @@ import {
   rememberClips,
   rememberLanguages,
   report,
+  running,
   settings,
   show,
   tabs,
   track,
+  underWay,
   unsaved,
 } from '@/lib/store';
 import { signAllowed } from '@/lib/navigate';
@@ -291,6 +293,7 @@ watch([left, outputs], async ([show, list], [, old]) => {
 const stale = ref(false);
 const drafts = computed(() => outputs.value.some((o) => !o.saved));
 unsaved.set(props.id, () => drafts.value);
+running.set(props.id, () => starting.value || underWay(job.value));
 watch(files, () => {
   // A finished result that nobody saved is worth more than an up-to-date form.
   if (drafts.value) stale.value = true;

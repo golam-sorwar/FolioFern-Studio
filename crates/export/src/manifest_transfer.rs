@@ -272,7 +272,7 @@ pub fn review_receive_plan(
                 expected_sha256: expected_sha,
                 state: ReceiveItemState::AlreadyVerified,
                 destination_path: Some(saved),
-                detail: Some("the copy here was read again and matches".into()),
+                detail: Some("the file here was read and matches".into()),
             });
             continue;
         }
@@ -507,7 +507,7 @@ pub fn execute_receive_session(
                 verified_sha256: Some(expected_sha),
                 state: ReceiveItemState::AlreadyVerified,
                 saved_relative_path: Some(saved),
-                detail: Some("the copy here was read again and matches".into()),
+                detail: Some("the file here was read and matches".into()),
             });
             continue;
         }
@@ -975,7 +975,8 @@ fn validate_relative_path(rel: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
-fn validate_manifest(manifest: &TransferManifest) -> Result<()> {
+/// Refuses a list that this version can't follow safely: its size, its names and its checksums.
+pub fn validate_manifest(manifest: &TransferManifest) -> Result<()> {
     if manifest.version != MANIFEST_VERSION {
         return Err(FfError::invalid("unsupported transfer manifest version"));
     }
@@ -1040,24 +1041,31 @@ fn destination_key(canonical_dest: &Path) -> String {
     canonical_dest.to_string_lossy().into_owned()
 }
 
-/// Where the copy of `entry` is in `canonical_dest`, if one was saved there and the file that is
-/// there now still has the size and checksum the manifest gives.
+/// Where the copy of `entry` is in `canonical_dest`, if a file that is there now has the size and
+/// checksum the manifest gives: at the name it was saved under, or else at its own. Saved progress
+/// only says where to look, so a run without it finds the same copies.
 fn verified_copy(
     state: Option<&ReceiveSessionState>,
     canonical_dest: &Path,
     entry: &TransferManifestEntry,
     cancel: Option<&dyn Fn() -> bool>,
 ) -> Option<String> {
-    let saved = state?
-        .destinations
-        .get(&destination_key(canonical_dest))?
-        .get(&entry.relative_path)?;
-    let rel = validate_relative_path(saved).ok()?;
+    let noted = state
+        .and_then(|s| s.destinations.get(&destination_key(canonical_dest)))
+        .and_then(|d| d.get(&entry.relative_path));
     let expected_sha = entry.sha256.to_ascii_lowercase();
-    match open_source_verified(canonical_dest, &rel, entry.bytes, &expected_sha, cancel) {
-        OpenSourceResult::Verified(_) => Some(saved.clone()),
-        _ => None,
-    }
+    noted
+        .into_iter()
+        .chain([&entry.relative_path])
+        .find(|name| {
+            validate_relative_path(name).is_ok_and(|rel| {
+                matches!(
+                    open_source_verified(canonical_dest, &rel, entry.bytes, &expected_sha, cancel),
+                    OpenSourceResult::Verified(_)
+                )
+            })
+        })
+        .cloned()
 }
 
 fn resolve_existing_no_symlink(canonical_root: &Path, rel: &Path) -> Result<PathBuf> {
@@ -1675,6 +1683,30 @@ mod tests {
             load_session_state(&state).unwrap().unwrap().version,
             SESSION_STATE_VERSION
         );
+    }
+
+    #[test]
+    fn copies_made_before_are_found_without_any_saved_progress() {
+        let (t, manifest) = one_file(b"the bytes");
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        fs::write(dst.join("alpha.bin"), b"the bytes").unwrap();
+        for policy in [ReceiveConflictPolicy::Review, ReceiveConflictPolicy::KeepBoth] {
+            let plan = review_receive_plan(&manifest, &src, &dst, None, policy).unwrap();
+            assert_eq!(
+                (plan.already_verified_files, plan.conflict_files, plan.pending_files),
+                (1, 0, 0)
+            );
+            let run = execute_receive_session(&manifest, &src, &dst, &t.path().join("state.json"), policy, &|| false);
+            let run = run.unwrap();
+            assert_eq!(
+                (run.already_verified_files, run.copied_files, run.conflict_files),
+                (1, 0, 0)
+            );
+        }
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 1);
+        // A folder that was received can be checked against its list, as source and destination.
+        let checked = review_receive_plan(&manifest, &dst, &dst, None, ReceiveConflictPolicy::Review).unwrap();
+        assert_eq!(checked.already_verified_files, 1);
     }
 
     /// One source file, its manifest, and a place for the saved progress.

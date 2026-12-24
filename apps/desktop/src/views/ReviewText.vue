@@ -17,7 +17,20 @@ import { call } from '@/lib/bridge';
 import { plural } from '@/lib/format';
 import { isReady, languageName, profiles } from '@/lib/languages';
 import { addWord, checked, nextUnsure, settle, unsure } from '@/lib/review';
-import { dropJob, ended, finished, jobs, notify, rememberLanguages, report, settings, track, unsaved } from '@/lib/store';
+import {
+  dropJob,
+  ended,
+  finished,
+  jobs,
+  notify,
+  rememberLanguages,
+  report,
+  running,
+  settings,
+  track,
+  underWay,
+  unsaved,
+} from '@/lib/store';
 import { forget, tile } from '@/lib/tiles';
 const props = defineProps<{ id: string; files: OpenedFile[] }>();
 const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
@@ -49,6 +62,7 @@ const saved = computed(() => {
   return !!s && ended(s.state) && s.items.flatMap((i) => i.outputs).some((o) => o.saved);
 });
 unsaved.set(props.id, () => corrected.size > 0 && !saved.value);
+running.set(props.id, () => underWay(job.value));
 
 const room = ref(800),
   zoom = computed(() => Math.min(2, Math.max(0.3, (room.value - 40) / (pages.value[page.value]?.width ?? 600))));
@@ -353,13 +367,21 @@ onUnmounted(() => {
       <ResultPanel v-if="job" :job="job" @again="back" />
       <div v-else class="stack form">
         <div class="row pager">
-          <button type="button" class="icon-btn" aria-label="Previous page" :disabled="page === 0" @click="go(page - 1)">
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Previous page"
+            title="Previous page"
+            :disabled="page === 0"
+            @click="go(page - 1)"
+          >
             <AppIcon name="left" /></button
           ><strong class="num grow">Page {{ page + 1 }} of {{ pages.length }}</strong
           ><button
             type="button"
             class="icon-btn"
             aria-label="Next page"
+            title="Next page"
             :disabled="page + 1 >= pages.length"
             @click="go(page + 1)"
           >

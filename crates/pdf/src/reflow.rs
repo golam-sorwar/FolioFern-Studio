@@ -125,6 +125,8 @@ struct Cell {
     code: Option<u32>,
     /// The original font has no code for this shape.
     unshaped: bool,
+    /// Set for a bracket where text reads from the right: whether its mirror image stands in `text`.
+    turned: Option<bool>,
 }
 /// Where the glyphs of a cell come from.
 #[derive(Clone)]
@@ -153,6 +155,8 @@ struct Glyph {
     advance: f64,
     /// First character in the new text.
     at: usize,
+    /// Like [`Cell::turned`].
+    turned: Option<bool>,
 }
 #[derive(Clone)]
 enum Ink {
@@ -269,6 +273,31 @@ impl Editor<'_> {
             self.looks.push(l);
             self.looks.len() - 1
         })
+    }
+    /// Whether two looks set letters the same way, whichever operators they were taken from. Letters that join
+    /// have to be shaped together even where the file painted each on its own.
+    fn alike(&self, a: usize, b: usize) -> bool {
+        if a == b {
+            return true;
+        }
+        let (x, y) = (&self.looks[a], &self.looks[b]);
+        let (s, t) = (&self.c.shows[x.show], &self.c.shows[y.show]);
+        let line = |r: Option<Rule>| r.map(|r| (r.y, r.thick));
+        let plain = |l: &Look| Look {
+            show: 0,
+            under: None,
+            strike: None,
+            ..l.clone()
+        };
+        plain(x) == plain(y)
+            && line(x.under) == line(y.under)
+            && line(x.strike) == line(y.strike)
+            && s.font.id == t.font.id
+            && s.font.name == t.font.name
+            && s.matrix.0[..4] == t.matrix.0[..4]
+            && s.at.fill == t.at.fill
+            && [s.size, s.stretch, s.char_space, s.rise] == [t.size, t.stretch, t.char_space, t.rise]
+            && s.mode == t.mode
     }
     /// Horizontal scale from text space to the turned frame.
     fn ux(&self, l: &Look) -> f64 {
@@ -450,7 +479,10 @@ impl Editor<'_> {
             }
             // One word in one look.
             let mut j = i;
-            while j < cells.len() && cells[j].look == cells[i].look && !cells[j].text.chars().all(char::is_whitespace) {
+            while j < cells.len()
+                && self.alike(cells[j].look, cells[i].look)
+                && !cells[j].text.chars().all(char::is_whitespace)
+            {
                 j += 1;
             }
             let l = self.looks[cells[i].look].clone();
@@ -569,6 +601,7 @@ impl Editor<'_> {
                     ink,
                     advance,
                     at: 0,
+                    turned: c.turned,
                 });
             };
             if c.text == "\n" {
@@ -626,11 +659,13 @@ impl Editor<'_> {
                     i += 1;
                 }
                 Source::Face(face) => {
-                    // Neighbouring characters are shaped together.
+                    // Neighbouring characters are shaped together. A bracket already has the side it is seen
+                    // from, which shaping it with letters from the right would turn once more.
                     let mut j = i;
                     let mut t = String::new();
                     while j < cells.len()
-                        && cells[j].look == c.look
+                        && (j == i || c.turned.is_none() && cells[j].turned.is_none())
+                        && self.alike(cells[j].look, c.look)
                         && cells[j].face.as_ref().is_some_and(|x| x.same(&Source::Face(face)))
                     {
                         t += &cells[j].text;
@@ -644,6 +679,7 @@ impl Editor<'_> {
                             look: c.look,
                             from: None,
                             at: 0,
+                            turned: c.turned,
                             advance: ((g.advance / 1000.0 * size + tc) * th * ux).max(0.0),
                             ink: Ink::Shaped {
                                 face,
@@ -811,6 +847,7 @@ impl Editor<'_> {
             at: 0,
             code: None,
             unshaped: false,
+            turned: None,
         }];
         // Without a hyphen in the font the word stays whole.
         if self.choose(doc, &mut dash, false).is_err() {
@@ -865,13 +902,63 @@ impl Editor<'_> {
         for (c, shape) in cells.iter_mut().zip(shapes) {
             let l = &self.looks[c.look];
             let joins = bidi::is_joining(&c.text);
-            let special = joins || c.text.chars().any(|c| bidi::is_mark(c) || "()[]{}«»<>".contains(c));
+            let special = joins || c.text.chars().any(bidi::is_mark);
             if l.new_font() || !special || c.from.is_some_and(|(r, k)| !joins || old[r][k] == shape) {
                 continue;
             }
             c.from = None;
             c.code = known.get(&(font(l.show), c.text.clone(), shape)).copied();
             c.unshaped = c.code.is_none() && (joins || self.b.rtl);
+        }
+    }
+    /// Brackets among text read from the right are drawn as their mirror image, and one that changes sides of
+    /// the reading direction needs the other glyph.
+    fn mirror_brackets(&self, doc: &Doc, all: &[Block], cells: &mut [Cell]) {
+        let font = |show: usize| {
+            let f = &self.c.shows[show].font;
+            (f.id, f.name.clone())
+        };
+        let bracket = |t: &str| {
+            let mut c = t.chars();
+            c.next()
+                .filter(|_| c.next().is_none())
+                .and_then(|a| Some((a, bidi::mirrored(a)?)))
+        };
+        // For each piece of a straightened row, whether it is read from the right.
+        let back = |texts: &[&str], rtl: bool| -> Vec<bool> {
+            bidi::against(texts, rtl).into_iter().map(|a| a != rtl).collect()
+        };
+        let texts = |r: &Row| -> Vec<String> { r.items.iter().map(|i| i.text.clone()).collect() };
+        let of = |v: &[String], rtl: bool| back(&v.iter().map(String::as_str).collect::<Vec<_>>(), rtl);
+        // The code that draws each shape, whatever the file says it means.
+        let mut known = HashMap::new();
+        for a in all {
+            let straight = a.straight();
+            let b = straight.as_ref().unwrap_or(a);
+            for r in &b.rows {
+                for (i, turned) in r.items.iter().zip(of(&texts(r), b.rtl)) {
+                    if let (Some((c, m)), Some(code)) = (bracket(&i.text), i.code) {
+                        known.entry((font(i.show), if turned { m } else { c })).or_insert(code);
+                    }
+                }
+            }
+        }
+        let old: Vec<Vec<bool>> = self.b.rows.iter().map(|r| of(&texts(r), self.b.rtl)).collect();
+        let now: Vec<String> = cells.iter().map(|c| c.text.clone()).collect();
+        for (c, turned) in cells.iter_mut().zip(of(&now, self.b.rtl)) {
+            let Some((typed, mirror)) = bracket(&c.text) else {
+                continue;
+            };
+            let shown = if turned { mirror } else { typed };
+            c.turned = Some(turned);
+            c.text = shown.into();
+            let l = &self.looks[c.look];
+            if !l.new_font() && c.from.is_some_and(|(r, k)| old[r][k] == turned) {
+                continue;
+            }
+            c.from = None;
+            c.code = known.get(&(font(l.show), shown)).copied().filter(|_| !l.new_font());
+            c.unshaped = c.code.is_none() && !l.new_font() && !self.own(doc, l, shown);
         }
     }
     /// Whether the program that made the paragraph narrowed spaces to fit a line.
@@ -1249,6 +1336,17 @@ impl Editor<'_> {
             op("Ts", vec![0.into()]),
         ];
         let mut colour = base.to_owned();
+        // Readers turn brackets back by the letters around them. Where those mislead, the file has to say which
+        // bracket is meant.
+        let mirrors = bidi::mirrored_by_readers(&g.iter().map(|g| g.text.as_str()).collect::<Vec<_>>());
+        let meant: Vec<Option<char>> = g
+            .iter()
+            .zip(mirrors)
+            .map(|(g, mirrors)| {
+                let c = g.text.chars().next().filter(|_| g.turned == Some(true) && !mirrors);
+                c.and_then(bidi::mirrored)
+            })
+            .collect();
         let mut i = 0;
         while i < g.len() {
             let l = self.looks[g[i].look].clone();
@@ -1327,9 +1425,20 @@ impl Editor<'_> {
                 if (tx - pen).abs() > 0.0005 * size.abs() {
                     arr.push(per(tx - pen));
                 }
+                if let Some(c) = meant[k] {
+                    if !arr.is_empty() {
+                        out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                    }
+                    let said = Dictionary::from_iter([("ActualText", lopdf::text_string(&c.to_string()))]);
+                    out.push(op("BDC", vec!["Span".into(), Object::Dictionary(said)]));
+                }
                 match arr.last_mut() {
                     Some(Object::String(b, _)) => b.extend(bytes),
                     _ => arr.push(Object::String(bytes, lopdf::StringFormat::Hexadecimal)),
+                }
+                if meant[k].is_some() {
+                    out.push(op("TJ", vec![Object::Array(std::mem::take(&mut arr))]));
+                    out.push(op("EMC", vec![]));
                 }
                 pen = tx + natural / 1000.0 * size * th;
             }
@@ -1688,6 +1797,7 @@ fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
                     at: k,
                     code: None,
                     unshaped: false,
+                    turned: None,
                 });
                 k += m.max(1);
             }
@@ -1702,6 +1812,7 @@ fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
                     at: k,
                     code: None,
                     unshaped: false,
+                    turned: None,
                 });
                 k += m;
             }
@@ -1715,6 +1826,7 @@ fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
     }
     if straight.is_some() {
         ed.join(&all, &mut cells);
+        ed.mirror_brackets(doc, &all, &mut cells);
     }
     ed.choose(doc, &mut cells, q.substitute)?;
     let align = q.align.map_or(b.align, |a| block::seen(a, b.rtl));
@@ -1999,6 +2111,15 @@ fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
             })
         }
     };
+    // A tag around words that change would keep the old ones; the others say what they said.
+    // New lines are painted beside a text operator that stays, inside whatever tag holds that one.
+    let mut tags: Vec<&Vec<usize>> = vec![];
+    for t in gone.iter().chain(heads.keys()).flat_map(|k| &c.shows[*k].tags) {
+        if !tags.contains(&&t.path) {
+            tags.push(&t.path);
+            patches.push(Patch::unsay(t));
+        }
+    }
     for &k in &gone {
         let s = &c.shows[k];
         let new = match heads.remove(&k) {
@@ -2090,7 +2211,6 @@ fn rewrite(doc: &mut Doc, q: &Request, strict: bool) -> Result<TextDraft> {
             changed,
         });
     }
-    doc.drop_actual_text(page)?;
     if let Some(f) = &follow {
         f.annotations(doc, page)?;
     }
@@ -2456,6 +2576,12 @@ fn place(b: &Block, g: &[Glyph], lines: &mut [Line]) {
             continue;
         }
         l.against = bidi::against(&texts, b.rtl);
+        // Which side a bracket stands on was settled over the whole paragraph, and its shape follows that.
+        for (a, g) in l.against.iter_mut().zip(gs) {
+            if let Some(back) = g.turned {
+                *a = back != b.rtl;
+            }
+        }
         if l.kept.is_none() {
             let mut v: Vec<[f64; 2]> = l.x.iter().zip(gs).map(|(x, g)| [*x, x + g.advance]).collect();
             bidi::mirror(&mut v, &l.against, b.rtl, true);

@@ -401,7 +401,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     };
     const written = async (name) => {
       const f = join(out, name);
-      await until(async () => existsSync(f), `${name} is written`);
+      // Removing content draws the pages again, which takes a busy machine longer than a plain save.
+      await until(async () => existsSync(f), `${name} is written`, 600);
       await page.waitForTimeout(300);
       return read(f);
     };
@@ -1608,7 +1609,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       .first()
       .click();
     await view().getByRole('heading', { name: 'Prepare for upload' }).waitFor();
-    assert.equal(await field('Largest file').inputValue(), '59.999');
+    // The values arrive a moment after the page does.
+    await until(async () => (await field('Largest file').inputValue()) === '59.999', 'the preset fills the size limit');
     await page.setViewportSize({ width: 900, height: 600 });
     await page.waitForTimeout(300);
     await shot('prepare-small');
@@ -1891,7 +1893,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await dialog.getByRole('button', { name: 'Add files…' }).click();
     await dialog.getByText('model.bin wasn’t added').waitFor();
     await shot('models-dialog');
-    if (!real) return;
+    if (!real) return console.log('     models: stopped before adding a real model, because FF_COMPONENT_TESTS is not set');
     await answer(real);
     await dialog.getByRole('button', { name: 'Add a folder…' }).click();
     await dialog.getByRole('button', { name: 'Remove English to German' }).waitFor({ timeout: 60000 });
@@ -3378,7 +3380,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
   async clips({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
     const system = (name, args) => execFileSync(`/usr/bin/${name}`, ['-v', 'error', ...args], { encoding: 'utf8' });
-    if (!existsSync('/usr/bin/ffmpeg')) return;
+    if (!existsSync('/usr/bin/ffmpeg')) return console.log('     clips: not run, because ffmpeg is not installed');
     const file = (n) => join(home, n);
     const picture = (s, more = '') => ['-f', 'lavfi', '-i', `testsrc2=s=640x360:r=25:d=${s}${more}`];
     const tone = (s, hz) => ['-f', 'lavfi', '-i', `sine=${hz}:d=${s}`];
@@ -3589,6 +3591,52 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       'The search box can’t be reached with Tab',
     );
   },
+  async 'small-window'({ page, answer, shot, tool, view }) {
+    await page.setViewportSize({ width: 900, height: 600 });
+    // Reading that takes a moment is shown, by name.
+    let release;
+    const held = new Promise((done) => (release = done));
+    await page.route('**/call', async (route) => {
+      if (route.request().postDataJSON().do === 'open') await held;
+      await route.continue();
+    });
+    await answer('survey.pdf');
+    await page.keyboard.press('Control+o');
+    await page.getByText('Opening survey.pdf…').waitFor();
+    await shot('opening');
+    release();
+    await page.getByRole('toolbar', { name: 'PDF tools' }).waitFor();
+    await page.getByText('Opening survey.pdf…').waitFor({ state: 'detached' });
+    await page.unroute('**/call');
+    const modes = page.getByRole('tablist', { name: 'Mode' });
+    await modes.getByRole('tab', { name: 'Edit', exact: true }).click();
+    const bar = await page.getByRole('toolbar', { name: 'PDF tools' }).boundingBox();
+    assert.ok(bar.height <= 50, `the PDF tools take ${bar.height}px, a second row`);
+    await shot('small-edit');
+    await modes.getByRole('tab', { name: 'Pages', exact: true }).click();
+    const cut = await view()
+      .locator('.inspector')
+      .evaluate((e) => e.scrollWidth - e.clientWidth);
+    assert.ok(cut <= 0, `the page tools are cut off by ${cut}px`);
+    await shot('small-pages');
+    await page.getByRole('button', { name: 'Close survey.pdf' }).click();
+    await tool('Find and redact');
+    const [box, add] = [
+      await view().locator('.files.empty').boundingBox(),
+      await view().getByRole('button', { name: 'Choose a file' }).boundingBox(),
+    ];
+    assert.ok(add.y + add.height <= box.y + box.height, 'the button hangs out of the file area');
+    // The tab that was just opened is on screen, and the keyboard goes on in it.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    for (const name of ['Compress PDF', 'Check document', 'Compress image', 'Scan from a device', 'Copy files safely', 'Build a form', 'Compare documents', 'Prepare for upload', 'Clean before sharing']) await tool(name);
+    await page.waitForTimeout(300);
+    const [row, last] = [
+      await page.getByRole('tablist', { name: 'Open work' }).boundingBox(),
+      await page.getByRole('tab', { name: 'Clean before sharing' }).boundingBox(),
+    ];
+    assert.ok(last.x >= row.x && last.x + last.width <= row.x + row.width + 1, 'the open tab is out of sight');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'main');
+  },
 };
 
 // SANE brings a simulated scanner; its settings are kept apart from those of this computer.
@@ -3670,6 +3718,23 @@ const apart = (name, port) =>
 // A name used twice would drop the first flow without a word.
 const written = readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/^  async '?[\w-]+'?\(/gm);
 assert.equal(written.length, Object.keys(flows).length, 'two flows have the same name');
+// Every flow there is. One that is lost or renamed, or added without being named here, fails the run.
+const expected = `
+  images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
+  objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
+  languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
+  studio drawings papers device profiles jam clips access small-window
+`
+  .trim()
+  .split(/\s+/);
+assert.deepEqual(
+  {
+    missing: expected.filter((n) => !(n in flows)),
+    unlisted: Object.keys(flows).filter((n) => !expected.includes(n)),
+  },
+  { missing: [], unlisted: [] },
+  'the flows are not the ones listed above',
+);
 const wanted = process.argv.slice(2);
 const unknown = wanted.filter((n) => !(n in flows));
 assert.deepEqual(unknown, [], 'there are no such flows');
@@ -3684,7 +3749,9 @@ if (process.env.FF_ALONE) {
     [0, 1].map(async () => {
       while (next < list.length) {
         const i = next++;
-        failed += await apart(list[i], first + i);
+        // Added after the wait: another loop counts into the same total meanwhile.
+        const code = await apart(list[i], first + i);
+        failed += code;
       }
     }),
   );

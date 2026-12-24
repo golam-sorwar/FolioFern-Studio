@@ -41,6 +41,31 @@ pub struct Draft {
     /// Seconds since 1970.
     pub when: u64,
 }
+/// One side of a comparison under review: the file it was read from, or the name under which the
+/// table itself is kept when no file holds it.
+#[derive(Serialize, Deserialize)]
+pub enum Side {
+    File {
+        path: PathBuf,
+        name: String,
+        revision: String,
+        options: DataImportOptions,
+    },
+    Table(String),
+}
+/// The decisions on a comparison that were not saved, and what to compare again to apply them.
+#[derive(Serialize, Deserialize)]
+pub struct Review {
+    pub name: String,
+    pub left: Side,
+    pub right: Side,
+    pub options: ReconcileOptions,
+    pub decisions: Vec<ManualDecision>,
+    /// The page's mark of the result the decisions were made on.
+    pub check: String,
+    /// Seconds since 1970.
+    pub when: u64,
+}
 /// A document whose changes were kept after the application ended unexpectedly.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -66,7 +91,7 @@ fn line(v: &impl Serialize) -> Result<Vec<u8>> {
     l.push(b'\n');
     Ok(l)
 }
-fn plain(n: &str) -> bool {
+pub(crate) fn plain(n: &str) -> bool {
     !n.is_empty() && n.len() <= 64 && n.bytes().all(|c| c.is_ascii_alphanumeric())
 }
 impl Recovery {
@@ -159,6 +184,65 @@ impl Recovery {
         })
     }
 
+    /// A copy of a file that would not outlive a crash, or a table that no file holds.
+    pub fn keep_part(&self, s: &str, put: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+        self.ready()?;
+        let n = ff_jobs::id();
+        // Under another name until it is whole, so that a full disk leaves no half of it.
+        let (part, to) = (
+            self.own().join(format!("{s}-part-{n}")),
+            self.own().join(format!("{s}-{n}")),
+        );
+        if let Err(e) = put(&part).and_then(|()| Ok(fs::rename(&part, &to)?)) {
+            let _ = fs::remove_file(&part);
+            return Err(e);
+        }
+        Ok(to)
+    }
+    /// Notes a review. The notes before stay until these are on the disk, and only then do the parts
+    /// that nothing refers to any more go.
+    pub fn keep_review(&self, s: &str, r: &mut Review) -> Result<()> {
+        self.ready()?;
+        r.when = now();
+        write(&self.own().join(format!("{s}.review")), r)?;
+        self.settle(s)?;
+        let used: Vec<PathBuf> = [&r.left, &r.right]
+            .iter()
+            .map(|side| match side {
+                Side::File { path, .. } => path.clone(),
+                Side::Table(name) => self.own().join(name),
+            })
+            .collect();
+        for e in fs::read_dir(self.own())?.flatten() {
+            if e.file_name().to_string_lossy().starts_with(&format!("{s}-")) && !used.contains(&e.path()) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+        Ok(())
+    }
+    /// The notes of this run on a review.
+    pub fn own_review(&self, s: &str) -> Option<Review> {
+        read_up_to(&self.own().join(format!("{s}.review")), LIMIT)
+    }
+    pub fn has_review(&self, id: &str) -> bool {
+        self.split(id)
+            .is_ok_and(|(dir, s)| dir.join(format!("{s}.review")).is_file())
+    }
+    /// A review that an earlier run left, and the folder its parts are in.
+    pub fn review(&self, id: &str) -> Result<(Review, PathBuf)> {
+        let (dir, s) = self.split(id)?;
+        let r = read_up_to(&dir.join(format!("{s}.review")), LIMIT)
+            .ok_or_else(|| FfError::invalid("the comparison is no longer available"))?;
+        Ok((r, dir))
+    }
+    /// A table that was kept for a review.
+    pub fn table(dir: &Path, name: &str) -> Result<DataTable> {
+        Some(name)
+            .filter(|n| n.split('-').all(plain))
+            .and_then(|n| read_up_to(&dir.join(n), LIMIT))
+            .ok_or_else(|| FfError::invalid("the comparison is no longer available"))
+    }
+
     /// Keeps the edits up to the first one that may not be written down.
     pub fn keep(&self, s: &str, input: &Input, revision: String, edits: &[Edit], scratch: &Path) -> Result<()> {
         let secret = |e: &Edit| e.op.holds_secret() || e.extras.iter().any(|i| !i.password.0.is_empty());
@@ -233,6 +317,7 @@ impl Recovery {
     }
     fn remove(dir: &Path, s: &str) {
         let _ = fs::remove_file(dir.join(format!("{s}.json")));
+        let _ = fs::remove_file(dir.join(format!("{s}.review")));
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             if e.file_name().to_string_lossy().starts_with(&format!("{s}-")) {
                 let _ = fs::remove_file(e.path());
@@ -254,6 +339,17 @@ impl Recovery {
                 let file = f.file_name().to_string_lossy().into_owned();
                 if let Some(s) = file.strip_suffix("-log").filter(|s| plain(s)) {
                     out.extend(Self::draft_shown(&f.path(), format!("{name}/{s}")));
+                    continue;
+                }
+                if let Some(s) = file.strip_suffix(".review").filter(|s| plain(s)) {
+                    if let Some(r) = read_up_to::<Review>(&f.path(), LIMIT) {
+                        out.push(Unsaved {
+                            id: format!("{name}/{s}"),
+                            name: r.name,
+                            changes: r.decisions.len(),
+                            when: r.when * 1000,
+                        });
+                    }
                     continue;
                 }
                 let Some(s) = file.strip_suffix(".json").filter(|s| plain(s)) else {

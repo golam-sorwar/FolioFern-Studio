@@ -83,6 +83,7 @@ const form = computed(() => {
         :id="tab.id"
         :files="tab.files" /><FilesView
         v-else-if="tab.tool === 'files'"
+        :id="tab.id"
         :section="String(tab.values?.section ?? '')"
         :incoming="tab.files" /><DevToolsView
         v-else-if="tab.tool === 'developer-tools'"

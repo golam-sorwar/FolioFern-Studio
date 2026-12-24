@@ -64,13 +64,13 @@ onUnmounted(() => {
         {{ linked ? 'Linked scroll on' : 'Linked scroll off' }}
       </button>
       <span class="grow" />
-      <button type="button" class="icon-btn" aria-label="Zoom out" @click="changeZoom(-1)">
+      <button type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out" @click="changeZoom(-1)">
         <AppIcon name="minus" :size="14" />
       </button>
       <button type="button" class="link num" title="Fit pages to each side" @click="zoom = null">
         {{ Math.round(shown * 75) }}%
       </button>
-      <button type="button" class="icon-btn" aria-label="Zoom in" @click="changeZoom(1)">
+      <button type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in" @click="changeZoom(1)">
         <AppIcon name="plus" :size="14" />
       </button>
       <button type="button" class="btn small" @click="emit('close')">Close compare</button>

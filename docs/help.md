@@ -271,10 +271,10 @@ GitHub sees your IP address when QuireHut checks for an update. No account is ne
 
 Every change is shown first, and nothing happens until you agree.
 
-- **Rename:** find and replace, numbers, dates or a pattern for many files. **Undo last rename** takes it back. If a rename is cut off, the old names are put back when QuireHut next starts, or before the next rename in that folder. A newer file with an old name is never written over; the other one is kept beside it with a number.
-- **Compare and sync:** see what differs between two folders, then update the second one or both. Files are only deleted when you ask for it and confirm it again. Changing a folder or a choice clears the preview, so press **Preview** again before **Sync**.
+- **Rename:** find and replace, numbers, dates or a pattern for many files. **Undo last rename** takes it back. If a rename is cut off, the old names are put back when QuireHut next starts, or before the next rename in that folder. A newer file with an old name is never written over; the other one is kept beside it with a number. At the next start, a message says what was put back.
+- **Compare and sync:** see what differs between two folders, then update the second one or both. Files are only deleted when you ask for it and confirm it again. Changing a folder or a choice clears the preview, so press **Preview** again before **Sync**. A sync preview lists every deletion and conflict; other long lists show more when you ask.
 - **Pack and open** ZIP, TAR and TAR.GZ. 7z can't be read or written. A password is used once and not kept.
-- **Offline transfer:** make a list of files with their checksums, then copy the files to another folder, each checked against the list. The window can save the list but not open a saved one, so checking on another computer needs the command line. A file counted as verified is read again every time. If the copy was changed or deleted, or you choose another folder, it is copied or reported again. The window shows how many files were in conflict, skipped or could not be copied.
+- **Offline transfer:** make a list of files with their checksums, then copy the files to another folder, each checked against the list. **Open a saved list** to use it later or on another computer. Files in the destination that match the list count as verified. To check a folder you received, choose it as both source and destination and press **Review**. A file counted as verified is read again every time. If the copy was changed or deleted, or you choose another folder, it is copied or reported again. The window shows how many files were in conflict, skipped or could not be copied.
 
 To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-safely).
 
@@ -310,4 +310,4 @@ Small tools for text you would otherwise paste into a website. Everything stays 
 
 ## Your data
 
-Unsaved results are kept in a private folder and removed when you close the tab or the application. **Settings** can clear them now. **History** lists the files you opened and saved. You can open them again, remove one, clear the list, or turn it off under **Settings**, **Privacy**. Clearing does not securely erase a disk or backups.
+Unsaved results are kept in a private folder and removed when you close the tab or the application. **Settings** can clear them now. If QuireHut closes unexpectedly, review decisions you had not saved in Data Studio are offered on Home; opening them compares the same data again and applies them. Saving an Excel or JSON report, closing the tab or turning off **Keep unfinished work** removes them. **History** lists the files you opened and saved. You can open them again, remove one, clear the list, or turn it off under **Settings**, **Privacy**. Clearing does not securely erase a disk or backups.

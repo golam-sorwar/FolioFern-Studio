@@ -5,6 +5,7 @@ use crate::{
 };
 use ff_core::{FfError, MarkdownOptions, MdExtensions, Result, Warning};
 use ff_pdf::{
+    bidi,
     draw::{self, Canvas},
     font::{Fonts, Style},
     geom::Matrix,
@@ -64,18 +65,29 @@ pub fn to_pdf(src: &str, markdown: bool, w: f64, h: f64, margin: f64) -> Result<
         Ok(())
     };
     let (style, size) = (Style::default(), 11.0);
+    f.installed_too = true;
     for l in lines.split('\n') {
-        for t in draw::wrap(&mut f, l, style, size, w - 2.0 * margin)? {
+        let rtl = bidi::reads_from_right([l].into_iter());
+        let wrapped = draw::wrap(&mut f, l, style, size, w - 2.0 * margin)?;
+        f.from_right = Some(rtl);
+        for t in wrapped {
             if y - size * 1.35 < margin {
                 flush(&mut d, &mut c, &mut ids)?;
                 y = h - margin;
             }
             y -= size * 1.35;
             if !t.trim().is_empty() {
-                let at = Matrix::translate(margin, y + size * 0.3);
+                // Lines from the right stand against the right margin.
+                let room = if rtl {
+                    w - 2.0 * margin - f.width(&t, style)? * size
+                } else {
+                    0.0
+                };
+                let at = Matrix::translate(margin + room, y + size * 0.3);
                 c.line(&mut d, &mut f, &t, style, size, "0.1 0.1 0.1", at)?;
             }
         }
+        f.from_right = None;
     }
     flush(&mut d, &mut c, &mut ids)?;
     f.finish(&mut d)?;

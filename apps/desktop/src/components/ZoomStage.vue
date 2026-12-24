@@ -132,11 +132,11 @@ defineExpose({ root, fit, zoomTo, fitted, size });
     </div>
     <slot name="over" :size="size" />
     <div v-if="!led" class="zoom" role="group" aria-label="Zoom">
-      <button type="button" class="icon-btn" aria-label="Zoom out" @click="zoomTo(zoom / 1.25)">
+      <button type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out" @click="zoomTo(zoom / 1.25)">
         <AppIcon name="minus" :size="16" />
       </button>
       <button type="button" class="pct num" title="Show at actual size" @click="zoomTo(1)">{{ Math.round(zoom * 100) }}%</button>
-      <button type="button" class="icon-btn" aria-label="Zoom in" @click="zoomTo(zoom * 1.25)">
+      <button type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in" @click="zoomTo(zoom * 1.25)">
         <AppIcon name="plus" :size="16" />
       </button>
       <button type="button" class="fit" :aria-pressed="fitted" @click="fit">Fit</button>

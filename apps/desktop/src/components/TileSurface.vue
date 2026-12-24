@@ -153,6 +153,8 @@ onBeforeUnmount(() => {
   watcher?.disconnect();
   props.root?.removeEventListener('scroll', onScroll);
   clearTimeout(timer);
+  // The picture cache holds these canvases; one left in place would keep the whole closed page alive.
+  layer.value?.replaceChildren();
 });
 defineExpose({ refresh: () => soon(0) });
 </script>

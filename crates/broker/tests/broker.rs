@@ -2032,3 +2032,222 @@ fn pages_comments_and_printing_through_the_whole_application() {
         .unwrap();
     assert_eq!(plan.as_array().unwrap().len(), 2, "{plan}");
 }
+
+#[test]
+fn a_long_comparison_does_not_hold_up_other_clicks() {
+    let a = app();
+    let table = |changed: usize| {
+        let rows: String = (0..30_000)
+            .map(|i| {
+                format!(
+                    "K{i:06},{},row {i} of the list\n",
+                    if i % 97 == 0 { i + changed } else { i }
+                )
+            })
+            .collect();
+        format!("id,amount,note\n{rows}")
+    };
+    let l = a.file("left.csv", table(0).as_bytes())["handle"].clone();
+    let r = a.file("right.csv", table(1).as_bytes())["handle"].clone();
+    let pic = a.file("photo.jpg", &photo(400, 300))["handle"].clone();
+    let map = |c: &str| {
+        json!({"left":c,"right":c,"isKey":c == "id","isAmount":false,"isDate":false,
+            "isCurrency":false,"isPhone":false})
+    };
+    let options = json!({"version":1,"trim":false,"ignoreCase":false,"normalizePhone":false,
+        "requireMatchingCurrency":false,"mappings":[map("id"), map("amount"), map("note")]});
+    let ask = json!({"do":"runTool","kind":"data.reconcile","handles":[l, r],"params":{"options":options}});
+    let b = a.b.clone();
+    let long = std::thread::spawn(move || {
+        let began = Instant::now();
+        b.run(serde_json::from_value(ask).unwrap()).map(|_| began.elapsed())
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let asked = Instant::now();
+    a.call(json!({"do":"capabilities"})).unwrap();
+    a.raw(json!({"do":"thumb","handle":pic,"max":64}));
+    let waited = asked.elapsed();
+    let took = long.join().unwrap().unwrap();
+    // Waiting behind the comparison would take almost as long as the comparison itself.
+    assert!(waited * 2 < took, "waited {waited:?} beside a comparison of {took:?}");
+}
+
+/// Review decisions on a comparison outlive a run that ended without closing, and are kept no
+/// longer than they are unsaved.
+#[test]
+fn review_decisions_survive_a_crash() {
+    let mut a = app();
+    let kept = a.path("cache/unsaved");
+    let parts = |a: &App| {
+        let mut n: Vec<String> = std::fs::read_dir(a.path("cache/unsaved"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|run| std::fs::read_dir(run.path()).into_iter().flatten().flatten())
+            .map(|e| e.file_name().into_string().unwrap())
+            .collect();
+        n.sort();
+        n
+    };
+    let left = a.file("left.csv", b"id,amount\nA1,10\n")["handle"].clone();
+    let table = |name: &str| {
+        json!({"sourceName":name,"sourceKind":"clipboard","sheetName":null,"availableSheets":[],
+            "delimiter":null,"encoding":"utf-8","dateConvention":"ymd","headers":["id","amount"],
+            "columns":[],"rows":[{"sourceRow":2,"cells":["A1","11"]}],"warnings":[]})
+    };
+    let import = json!({"sheet":null,"delimiter":",","encoding":null,"headerRow":null,"hasHeader":true,
+        "recordPath":null,"dateConvention":null});
+    let options = json!({"version":1,"mappings":[{"left":"id","right":"id","isKey":true,"isAmount":false,
+        "isDate":false,"isCurrency":false,"isPhone":false}],"trim":true,"ignoreCase":false,"normalizePhone":false,
+        "defaultCountryCode":null,"dateWindowDays":null,"amountTolerance":null,"defaultCurrency":null,
+        "requireMatchingCurrency":false});
+    let from = |origins: Value| {
+        json!({"left":{"handle":left,"import":import,"table":null},
+            "right":{"handle":null,"import":import,"table":table("Pasted cells")},
+            "options":options,"check":"7:abc","origins":origins})
+    };
+    let decided = |n: usize| {
+        (1..=n)
+            .map(|i| json!({"entryId":format!("entry-{i:06}"),"action":"accept-left","note":"seen"}))
+            .collect::<Vec<_>>()
+    };
+    let keep = |a: &App, decisions: Vec<Value>, from: Option<Value>| {
+        let mut ask = json!({"do":"keepReview","review":"r1","decisions":decisions});
+        if let Some(from) = from {
+            ask["from"] = from;
+        }
+        a.call(ask).unwrap()
+    };
+
+    assert_eq!(keep(&a, decided(1), None), false, "what was compared comes first");
+    assert_eq!(keep(&a, decided(1), Some(from(json!([])))), true);
+    // A later decision only replaces the notes, and the table is not written again.
+    let first = parts(&a);
+    assert_eq!(keep(&a, decided(2), None), true);
+    assert_eq!(parts(&a), first);
+    assert_eq!(first.len(), 2, "the notes and the pasted table: {first:?}");
+    // Another comparison takes the place of the table that was kept.
+    keep(&a, decided(2), Some(from(json!([]))));
+    let second = parts(&a);
+    assert!(second.len() == 2 && second != first, "{second:?}");
+    // A file that changed after it was compared can't stand for its rows, so they are asked for.
+    let other = a.file("other.csv", b"id,amount\nB1,1\n")["handle"].clone();
+    std::fs::write(a.path("other.csv"), b"id,amount\nB1,2000\n").unwrap();
+    let mut changed = from(json!([]));
+    changed["right"] = json!({"handle":other,"import":import,"table":null});
+    let ask = |from: &Value| json!({"do":"keepReview","review":"r2","decisions":decided(1),"from":from});
+    assert_eq!(a.call(ask(&changed)).unwrap(), false);
+    changed["right"]["table"] = table("other.csv");
+    assert_eq!(a.call(ask(&changed)).unwrap(), true);
+    assert_eq!(parts(&a).len(), 4, "its rows are kept instead: {:?}", parts(&a));
+    a.call(json!({"do":"keepReview","review":"r2","decisions":[]})).unwrap();
+    assert_eq!(parts(&a), second);
+    assert_eq!(
+        a.call(json!({"do":"unsaved"})).unwrap(),
+        json!([]),
+        "this run is still at work"
+    );
+
+    let restart = |a: &mut App| {
+        let aside = a.path("aside");
+        std::fs::rename(&kept, &aside).unwrap();
+        a.b.close();
+        let _ = std::fs::remove_dir_all(&kept);
+        std::fs::rename(&aside, &kept).unwrap();
+        a.b = start(a.shell.clone(), a.dir.path());
+    };
+    restart(&mut a);
+    let l = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(
+        (l[0]["name"].as_str(), l[0]["changes"].as_u64()),
+        (Some("Comparison of left.csv and Pasted cells"), Some(2))
+    );
+    let r = a.call(json!({"do":"recover","id":l[0]["id"]})).unwrap()["review"].clone();
+    assert_eq!(r["decisions"], json!(decided(2)));
+    assert_eq!(r["options"], options);
+    assert_eq!(r["check"], "7:abc");
+    assert_eq!(r["right"]["table"]["rows"][0]["cells"], json!(["A1", "11"]));
+    assert_eq!(r["left"]["options"]["delimiter"], ",");
+    // The file is read again from the handle that came back.
+    let read = a
+        .call(json!({"do":"runTool","kind":"data.import","handles":[r["left"]["file"]["handle"]],"params":{}}))
+        .unwrap();
+    assert_eq!(read["rows"][0]["cells"], json!(["A1", "10"]));
+    // Opening them again does not throw the notes away; the page does once it has made its own.
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap()[0]["id"], l[0]["id"]);
+
+    std::fs::write(a.path("left.csv"), b"id,amount\nA1,12\n").unwrap();
+    assert_eq!(
+        a.call(json!({"do":"recover","id":l[0]["id"]})),
+        Err(FfError::InputChanged)
+    );
+    a.call(json!({"do":"forgetUnsaved","id":l[0]["id"]})).unwrap();
+    assert!(!kept.exists(), "{:?}", parts(&a));
+}
+
+#[test]
+fn review_decisions_are_not_written_down_when_they_may_not_be() {
+    let a = app();
+    let kept = a.path("cache/unsaved");
+    let import = json!({"sheet":null,"delimiter":null,"encoding":null,"headerRow":null,"hasHeader":true,
+        "recordPath":null,"dateConvention":null});
+    let left = a.file("left.csv", b"id\nA1\n")["handle"].clone();
+    let side = json!({"handle":left,"import":import,"table":null});
+    let decisions = json!([{"entryId":"entry-000001","action":"ignore","note":""}]);
+    let ask = |origins: Value| {
+        json!({"do":"keepReview","review":"r1","decisions":decisions,
+            "from":{"left":side,"right":side,"options":{},"check":"","origins":origins}})
+    };
+    a.call(ask(json!([]))).unwrap();
+    assert!(kept.exists());
+    // Saved, or undone to nothing.
+    a.call(json!({"do":"keepReview","review":"r1","decisions":[]})).unwrap();
+    assert!(!kept.exists());
+
+    // Cells that came out of a protected document.
+    let plain = a.file("plain.pdf", &document(1));
+    let s = a.job(
+        json!([plain]),
+        json!([{"op":"protect","user":"open sesame","owner":""}]),
+        json!({"destination":{"grant":a.folder()},"pattern":"locked.pdf"}),
+    );
+    assert_eq!(s.state, JobState::Completed, "{s:?}");
+    let locked = a.pick(&[a.path("out/locked.pdf")])["handle"].clone();
+    let r = a
+        .call(json!({"do":"inspect","handle":locked,"password":"open sesame"}))
+        .unwrap();
+    assert!(r["error"].is_null(), "{r}");
+    assert_eq!(a.call(ask(json!([locked]))).unwrap(), true);
+    assert!(!kept.exists());
+
+    // The setting is off: what was kept goes, and nothing new is written.
+    a.call(ask(json!([]))).unwrap();
+    let mut settings = a.call(json!({"do":"settings"})).unwrap();
+    settings["keepUnsaved"] = false.into();
+    a.call(json!({"do":"setSettings","settings":settings})).unwrap();
+    assert!(!kept.exists());
+    a.call(ask(json!([]))).unwrap();
+    assert!(!kept.exists());
+    assert!(a
+        .call(json!({"do":"keepReview","review":"../x","decisions":decisions}))
+        .is_err());
+}
+
+#[test]
+fn updates_are_not_looked_for_until_asked_and_the_choice_survives_a_restart() {
+    let mut a = app();
+    let mut settings = a.call(json!({"do":"settings"})).unwrap();
+    assert_eq!(
+        (&settings["checkUpdates"], &settings["downloadUpdates"]),
+        (&json!(false), &json!(false))
+    );
+    settings["checkUpdates"] = true.into();
+    a.call(json!({"do":"setSettings","settings":settings})).unwrap();
+    a.b.close();
+    a.b = start(a.shell.clone(), a.dir.path());
+    let after = a.call(json!({"do":"settings"})).unwrap();
+    assert_eq!(
+        (&after["checkUpdates"], &after["downloadUpdates"]),
+        (&json!(true), &json!(false))
+    );
+}

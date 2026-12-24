@@ -13,9 +13,12 @@ struct Fake {
     files: Mutex<Vec<PathBuf>>,
     folder: Mutex<Option<PathBuf>>,
     save: Mutex<Option<PathBuf>>,
+    /// The file types the last file window was limited to.
+    types: Mutex<Vec<String>>,
 }
 impl Shell for Fake {
-    fn pick_files(&self, _: bool, _: &[&str]) -> Vec<PathBuf> {
+    fn pick_files(&self, _: bool, types: &[&str]) -> Vec<PathBuf> {
+        *self.types.lock().unwrap() = types.iter().map(|t| t.to_string()).collect();
         self.files.lock().unwrap().clone()
     }
     fn pick_folder(&self) -> Option<PathBuf> {
@@ -79,6 +82,19 @@ fn open_files(b: &Broker, shell: &Fake, paths: &[PathBuf]) -> Vec<String> {
         .iter()
         .map(|v| v["handle"].as_str().unwrap().to_string())
         .collect()
+}
+
+#[test]
+fn rename_and_pack_can_choose_any_file() {
+    let (b, shell, _dir) = setup();
+    call(&b, json!({"do": "pickFiles", "many": true, "kinds": ["file"]})).unwrap();
+    assert!(!shell.types.lock().unwrap().is_empty());
+    call(
+        &b,
+        json!({"do": "pickFiles", "many": true, "kinds": ["file"], "any": true}),
+    )
+    .unwrap();
+    assert!(shell.types.lock().unwrap().is_empty(), "no kind of file is hidden");
 }
 
 #[test]
@@ -221,7 +237,7 @@ fn a_rename_cut_off_by_a_crash_is_put_back_at_the_next_start() {
     let since = stamp.duration_since(std::time::UNIX_EPOCH).unwrap();
     let temporary = ".quirehut-rename-0000000000000001-0.tmp";
     fs::rename(folder.join("n_a.txt"), folder.join(temporary)).unwrap();
-    let record = json!({"version": 1, "files": [{
+    let record = json!({"version": 2, "files": [{
         "original": "a.txt", "temporary": temporary, "renamed": "n_a.txt",
         "bytes": 1, "modifiedSecs": since.as_secs(), "modifiedNanos": since.subsec_nanos(),
     }]});
@@ -230,7 +246,7 @@ fn a_rename_cut_off_by_a_crash_is_put_back_at_the_next_start() {
     fs::write(dir.path().join("config/renaming.json"), json!([folder]).to_string()).unwrap();
 
     drop(b);
-    let _again = Broker::new(
+    let again = Broker::new(
         shell.clone(),
         Places {
             worker: dir.path().join("missing-worker"),
@@ -243,6 +259,44 @@ fn a_rename_cut_off_by_a_crash_is_put_back_at_the_next_start() {
     assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "A");
     assert!(!record_at.exists() && !folder.join(temporary).exists());
     assert_eq!(serde_json::from_str::<Value>(&noted()).unwrap(), json!([]));
+    let told = || call(&again, json!({"do": "restoredNames"})).unwrap();
+    assert_eq!(told(), json!({"restored": 1, "left": []}));
+    assert_eq!(told(), json!({"restored": 0, "left": []}), "told once");
+}
+
+#[test]
+fn a_saved_transfer_list_can_be_opened_later_and_used() {
+    let (b, shell, dir) = setup();
+    let (send, receive) = (dir.path().join("send"), dir.path().join("receive"));
+    fs::create_dir_all(&send).unwrap();
+    fs::create_dir_all(&receive).unwrap();
+    fs::write(send.join("note.txt"), "hello").unwrap();
+    let folder = grant_folder(&b, &shell, &send);
+    let made = call(&b, json!({"do": "buildTransferManifest", "folder": folder})).unwrap();
+    let list = dir.path().join("list.json");
+    *shell.save.lock().unwrap() = Some(list.clone());
+    let to = call(&b, json!({"do": "pickSave", "name": "list.json"})).unwrap();
+    call(
+        &b,
+        json!({"do": "saveTransferManifest", "destination": to["grant"], "manifest": made}),
+    )
+    .unwrap();
+
+    let handle = open_files(&b, &shell, std::slice::from_ref(&list))[0].clone();
+    let opened = call(&b, json!({"do": "openTransferManifest", "handle": handle})).unwrap();
+    assert_eq!(opened, made);
+    let (from, into) = (grant_folder(&b, &shell, &send), grant_folder(&b, &shell, &receive));
+    let copied = call(
+        &b,
+        json!({"do": "receiveTransfer", "source": from, "destination": into, "manifest": opened}),
+    )
+    .unwrap();
+    assert_eq!(copied["copiedFiles"], 1);
+
+    fs::write(&list, r#"{"version": 1}"#).unwrap();
+    let handle = open_files(&b, &shell, std::slice::from_ref(&list))[0].clone();
+    let refused = call(&b, json!({"do": "openTransferManifest", "handle": handle})).unwrap_err();
+    assert!(refused.to_string().contains("not a saved transfer list"), "{refused}");
 }
 
 #[test]

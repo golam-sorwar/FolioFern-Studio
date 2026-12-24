@@ -598,6 +598,11 @@ fn collect(base: &Path, p: &Path, out: &mut Vec<(PathBuf, String, bool)>, empty_
 
 /// Writes a ZIP, TAR or TAR.GZ. The file appears only when complete.
 pub fn create_archive(sources: &[PathBuf], base_dir: &Path, out_path: &Path, options: &CreateOptions) -> Result<usize> {
+    if out_path.is_dir() {
+        return Err(FfError::invalid(
+            "give the name of the archive file, such as files.zip; what was given is a folder",
+        ));
+    }
     let mut items = vec![];
     for s in sources {
         collect(base_dir, s, &mut items, options.include_empty_dirs)?;

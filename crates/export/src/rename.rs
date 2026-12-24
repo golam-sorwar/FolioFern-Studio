@@ -2,7 +2,8 @@
 //!
 //! Before the first file moves, each folder gets a small record of what is about to happen. A
 //! finished or cleanly undone rename removes it. A rename that was killed leaves it, and [`recover`]
-//! puts the files back under their old names. Nothing here ever writes over a file.
+//! puts the files back under their old names; the record's own name says whether any may have its new
+//! one yet. Nothing here ever writes over a file.
 use crate::{names::numbered, publish::Identity};
 use ff_core::{FfError, RenameCase, RenamePreviewItem, RenameRule, RenameUndoEntry, RenameUndoManifest, Result};
 use regex::{NoExpand, Regex, RegexBuilder};
@@ -24,7 +25,8 @@ const MAX_NUMBER_PAD: usize = 16;
 const MAX_SAFE_UNIX_DAYS: i64 = 3_652_425;
 const TEMPORARY_PREFIX: &str = ".quirehut-rename-";
 const RECORD_PREFIX: &str = "quirehut-unfinished-rename-";
-const RECORD_VERSION: u32 = 1;
+const RECORD_VERSION: u32 = 2;
+const PLACING_END: &str = "-placing.json";
 const MAX_RECORD_BYTES: u64 = 64 << 20;
 const MAX_PROBLEMS_SHOWN: usize = 5;
 
@@ -905,7 +907,14 @@ fn is_mapping_header(old: &str, new: &str) -> bool {
 }
 
 fn execute_two_phase(ops: &[(PathBuf, PathBuf)]) -> Result<()> {
-    execute_with(ops, rename_no_replace)
+    execute_with(ops, step)
+}
+
+/// One move made by a rename or by putting it back. Tests stop the program at any of them.
+fn step(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    tests::count_step();
+    rename_no_replace(from, to)
 }
 
 /// `commit` moves a staged file to its new name. It is a parameter so that tests can stop there.
@@ -918,13 +927,15 @@ fn execute_with(ops: &[(PathBuf, PathBuf)], mut commit: impl FnMut(&Path, &Path)
             folder_of(src).join(format!("{TEMPORARY_PREFIX}{token:016x}-{idx}.tmp"))
         })
         .collect();
-    let records = write_records(ops, &staged)?;
+    let mut records = write_records(ops, &staged)?;
 
     // Phase 1 moves every changing file to its hidden sibling name. Phase 2 gives it the new one.
     let moved = ops
         .iter()
         .zip(&staged)
-        .try_for_each(|((src, _), tmp)| rename_no_replace(src, tmp))
+        .try_for_each(|((src, _), tmp)| step(src, tmp))
+        // Noted before the first new name, so that putting back never has to guess from the files.
+        .and_then(|()| records.iter_mut().try_for_each(|r| r.set_placing(true)))
         .and_then(|()| ops.iter().zip(&staged).try_for_each(|((_, dst), tmp)| commit(tmp, dst)));
 
     if let Err(e) = moved {
@@ -1072,7 +1083,7 @@ fn write_record(folder: &Path, record: Record) -> Result<OpenRecord> {
         let _ = file.try_lock();
         file.write_all(&payload)?;
         file.sync_all()?;
-        rename_no_replace(&part, &path)?;
+        step(&part, &path)?;
         Ok(file)
     })();
     match written {
@@ -1136,8 +1147,37 @@ impl OpenRecord {
         let _ = fs::remove_file(&self.path);
     }
 
+    /// Whether files may be at their new names. Until this is noted, and again once it is taken
+    /// back, a file that is not at its temporary name has its old one.
+    fn placing(&self) -> bool {
+        self.path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(PLACING_END))
+    }
+
+    /// Notes the stage in the record's name, which changes in one step and keeps the lock.
+    fn set_placing(&mut self, placing: bool) -> io::Result<()> {
+        let Some(name) = self.path.file_name().and_then(|n| n.to_str()) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let end = if placing { PLACING_END } else { ".json" };
+        let base = name.strip_suffix(PLACING_END).or_else(|| name.strip_suffix(".json"));
+        let to = self.path.with_file_name(format!("{}{end}", base.unwrap_or(name)));
+        let folder = folder_of(&self.path);
+        // The moves before this note must reach the disk before it does, and it before those after.
+        sync_dir(&folder);
+        step(&self.path, &to)?;
+        self.path = to;
+        sync_dir(&folder);
+        Ok(())
+    }
+
     /// Gives every file its old name again. The record stays only while a file is still hidden.
-    fn put_back(self) -> Restored {
+    ///
+    /// Which file is which follows from the names that exist and the noted stage, never from size
+    /// or date: files of a batch can share both.
+    fn put_back(mut self) -> Restored {
         #[derive(Clone, Copy, PartialEq)]
         enum At {
             Temporary,
@@ -1160,6 +1200,7 @@ impl OpenRecord {
             .filter_map(|e| e.file_name().into_string().ok())
             .collect();
         let there = |name: &str| names.contains(name);
+        let placing = self.placing();
         let mut at: Vec<At> = self
             .record
             .files
@@ -1167,10 +1208,15 @@ impl OpenRecord {
             .map(|f| {
                 if there(&f.temporary) {
                     At::Temporary
-                } else if there(&f.original) && f.is_at(&folder.join(&f.original)) {
+                } else if placing {
+                    // The stamp only guards against a file that was changed after the rename stopped.
+                    if there(&f.renamed) && f.is_at(&folder.join(&f.renamed)) {
+                        At::Renamed
+                    } else {
+                        At::Elsewhere
+                    }
+                } else if there(&f.original) {
                     At::Original
-                } else if there(&f.renamed) && f.is_at(&folder.join(&f.renamed)) {
-                    At::Renamed
                 } else {
                     At::Elsewhere
                 }
@@ -1183,7 +1229,7 @@ impl OpenRecord {
         for (f, at) in self.record.files.iter().zip(&mut at) {
             match *at {
                 At::Renamed => {
-                    if rename_no_replace(&folder.join(&f.renamed), &folder.join(&f.temporary)).is_ok() {
+                    if step(&folder.join(&f.renamed), &folder.join(&f.temporary)).is_ok() {
                         *at = At::Temporary;
                     } else {
                         done.left
@@ -1198,13 +1244,19 @@ impl OpenRecord {
                 At::Temporary | At::Original => {}
             }
         }
+        // Old names are given back only under a record that says no file is at a new one.
+        if placing && self.set_placing(false).is_err() {
+            done.left
+                .push("the files are kept under temporary names until this folder can be changed".into());
+            return done;
+        }
         for (f, at) in self.record.files.iter().zip(&at) {
             if *at != At::Temporary {
                 continue;
             }
             let temporary = folder.join(&f.temporary);
             let original = folder.join(&f.original);
-            match rename_no_replace(&temporary, &original) {
+            match step(&temporary, &original) {
                 Ok(()) => done.restored += 1,
                 Err(_) => {
                     // A newer file has the old name. Keep both, and keep this one in sight.
@@ -1214,7 +1266,7 @@ impl OpenRecord {
                         .then(|| {
                             (2..1000)
                                 .map(|n| numbered(&f.original, n))
-                                .find(|name| rename_no_replace(&temporary, &folder.join(name)).is_ok())
+                                .find(|name| step(&temporary, &folder.join(name)).is_ok())
                         })
                         .flatten();
                     done.left.push(match beside {
@@ -1296,10 +1348,12 @@ fn recover_first<'a>(paths: impl Iterator<Item = &'a Path>) -> Result<()> {
     if all.restored == 0 && all.left.is_empty() {
         return Ok(());
     }
-    let mut text = String::from(if all.restored > 0 {
-        "an interrupted rename in this folder has been undone. Check the names, then choose the files again"
-    } else {
-        "an interrupted rename in this folder needs attention before files are renamed again"
+    let mut text = String::from(match (all.restored, all.left.is_empty()) {
+        (0, _) => "an interrupted rename in this folder needs attention before files are renamed again",
+        (_, true) => "an interrupted rename in this folder has been undone. Check the names, then choose the files again",
+        (_, false) => {
+            "an interrupted rename in this folder has been undone only in part. Check the names, then choose the files again"
+        }
     });
     if !all.left.is_empty() {
         let _ = write!(text, ". {}", listed(&all.left));
@@ -1698,6 +1752,91 @@ mod tests {
 
     fn read(dir: &Path, name: &str) -> String {
         fs::read_to_string(dir.join(name)).unwrap()
+    }
+
+    thread_local! {
+        /// How many moves this thread may still make before it is stopped.
+        static STEPS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn count_step() {
+        STEPS.with(|left| match left.get() {
+            Some(0) => {
+                left.set(None);
+                panic!("stopped here on purpose");
+            }
+            Some(n) => left.set(Some(n - 1)),
+            None => {}
+        });
+    }
+
+    /// Runs `work`, stopping it where its move number `moves + 1` would be made. `true` if it got that far.
+    fn stopped_after(moves: usize, work: impl FnOnce()) -> bool {
+        STEPS.with(|left| left.set(Some(moves)));
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err();
+        STEPS.with(|left| left.set(None));
+        stopped
+    }
+
+    /// Four files that nothing but their contents tells apart, renamed in a circle and one onwards.
+    fn alike(d: &Path) -> Vec<(PathBuf, PathBuf)> {
+        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for name in ["a", "b", "c", "d"] {
+            put(d, &format!("{name}.txt"), name);
+            let file = fs::OpenOptions::new().write(true).open(d.join(format!("{name}.txt")));
+            file.unwrap().set_modified(when).unwrap();
+        }
+        [("a", "b"), ("b", "c"), ("c", "a"), ("d", "e")]
+            .iter()
+            .map(|(from, to)| (d.join(format!("{from}.txt")), d.join(format!("{to}.txt"))))
+            .collect()
+    }
+
+    fn assert_as_before(d: &Path, when: &str) {
+        assert_eq!(dir_names(d), ["a.txt", "b.txt", "c.txt", "d.txt"], "{when}");
+        for name in ["a", "b", "c", "d"] {
+            assert_eq!(read(d, &format!("{name}.txt")), name, "{when}");
+        }
+    }
+
+    #[test]
+    fn files_of_one_size_and_date_get_their_own_names_back_wherever_the_rename_stops() {
+        for moves in 0.. {
+            let dir = tempfile::tempdir().unwrap();
+            let d = dir.path();
+            let ops = alike(d);
+            if !stopped_after(moves, || execute_two_phase(&ops).unwrap()) {
+                assert!(moves >= 10, "the rename was never stopped");
+                break;
+            }
+            let done = recover(d).unwrap();
+            assert_eq!(done.left, Vec::<String>::new(), "stopped after {moves} moves");
+            assert_as_before(d, &format!("stopped after {moves} moves"));
+        }
+    }
+
+    #[test]
+    fn putting_names_back_can_itself_be_stopped_and_done_again() {
+        for moves in 0..12 {
+            for again in 0.. {
+                let dir = tempfile::tempdir().unwrap();
+                let d = dir.path();
+                let ops = alike(d);
+                if !stopped_after(moves, || execute_two_phase(&ops).unwrap()) {
+                    return;
+                }
+                let stopped = stopped_after(again, || {
+                    recover(d).unwrap();
+                });
+                let done = recover(d).unwrap();
+                let when = format!("stopped after {moves} moves, then after {again}");
+                assert_eq!(done.left, Vec::<String>::new(), "{when}");
+                assert_as_before(d, &when);
+                if !stopped {
+                    break;
+                }
+            }
+        }
     }
 
     /// Stops at the second new name, after `meanwhile` has had its way with the folder.

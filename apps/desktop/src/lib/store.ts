@@ -15,9 +15,10 @@ import { asError, call, listen, windowDo, windowStays } from './bridge';
 import { explain, note } from './format';
 import type { IconName } from './icons';
 import { remembered } from './languages';
+import { forget } from './tiles';
 import { moving, refreshTransfers, transfers } from './transfers';
 import { carriedFile, decideOpen, directAction, type DocRef } from './navigate';
-import type { DataTable } from './data';
+import type { DataTable, RecoveredReview } from './data';
 import { start as first, toolById, type Field, type Values } from './tools';
 
 export type Tab =
@@ -70,11 +71,12 @@ export interface Notice {
 }
 export const notices = reactive<Notice[]>([]);
 let count = 0;
-export function notify(title: string, text = '', tone: Notice['tone'] = 'info', action?: Notice['action']): void {
+export function notify(title: string, text = '', tone: Notice['tone'] = 'info', action?: Notice['action'], stays = false): void {
   const id = ++count;
   notices.push({ id, title, text, tone, action });
   if (notices.length > 4) notices.shift();
-  setTimeout(() => dismiss(id), tone === 'error' ? 12000 : 5000);
+  // A message that names files stays until the person has dealt with it.
+  if (!stays) setTimeout(() => dismiss(id), tone === 'error' ? 12000 : 5000);
 }
 export function dismiss(id: number): void {
   const i = notices.findIndex((n) => n.id === id);
@@ -84,7 +86,7 @@ export function report(e: unknown): void {
   const info = asError(e);
   if (info.code === 'cancelled') return;
   const x = explain(info);
-  notify(x.title, x.next, 'error');
+  notify(x.title, x.next, 'error', undefined, x.stays);
 }
 
 export function show(kind: 'tools' | 'batch' | 'history' | 'settings' | 'home'): void {
@@ -114,6 +116,12 @@ export const currentOffer = computed(() => {
 });
 export function chooseAnother(): void {
   offerCurrent.value = false;
+}
+/** The document offered by name on Home and All tools, as input for a typed request. */
+export function offeredFiles(): OpenedFile[] {
+  const id = currentOffer.value?.id;
+  const t = tabs.find((t) => t.id === id);
+  return t?.kind === 'document' ? [carryDocument(t)] : [];
 }
 /**
  * Sets the mode of an open PDF without remounting it.
@@ -278,7 +286,8 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
 /** Search that names a panel inside a workspace opens that panel. */
 export function openSearched(query: string, toolId?: string): void {
   const direct = directAction(query);
-  if (direct) {
+  // Another row that was chosen on purpose wins over what the words name.
+  if (direct && (!toolId || toolId === direct.tool)) {
     openTool(direct.tool, [], direct.values);
     return;
   }
@@ -313,6 +322,14 @@ export function openReviewedTable(table: DataTable, file?: OpenedFile): void {
     tool: 'data-studio',
     files: file ? [file] : [],
   });
+  activeId.value = id;
+}
+/** Comparisons that came back from a crash and wait for their tab. */
+export const recoveredReviews = new Map<string, RecoveredReview>();
+export function openReview(review: RecoveredReview): void {
+  const id = `tool-${++next}`;
+  recoveredReviews.set(id, review);
+  tabs.push({ id, kind: 'tool', title: 'Data Studio', tool: 'data-studio', files: [] });
   activeId.value = id;
 }
 /** Markdown documents that are already open and wait for their tab, by its name. */
@@ -364,6 +381,19 @@ export async function identify(f: OpenedFile): Promise<OpenedFile> {
   return r;
 }
 
+/** Files that are being read, by their handle, with the name to show. */
+export const opening = shallowReactive(new Map<string, string>());
+/** Shows that a file is being read. A second request for it, such as from a double click, does nothing. */
+export async function whileOpening(key: string, name: string, work: () => Promise<void>): Promise<void> {
+  if (opening.has(key)) return;
+  opening.set(key, name);
+  try {
+    await work();
+  } finally {
+    opening.delete(key);
+  }
+}
+
 export async function openFiles(files: OpenedFile[], mode = '', again = false): Promise<void> {
   const documents: OpenedFile[] = [],
     video: OpenedFile[] = [],
@@ -379,29 +409,23 @@ export async function openFiles(files: OpenedFile[], mode = '', again = false): 
           continue;
         }
       }
-      const f = await identify(raw);
-      if (f.error) {
-        const x = explain(f.error);
-        if (f.error.code !== 'passwordRequired')
-          notify(
-            `${f.name}: ${x.title}`,
-            x.next,
-            'error',
-            f.error.code === 'damaged' && /\.pdf$/i.test(f.name)
-              ? { label: 'Repair', run: () => openTool('repair-pdf', [raw]) }
-              : undefined,
-          );
-        continue;
-      }
-      if (f.info?.type === 'media') {
-        (f.info.details.width ? video : audio).push(f);
-        continue;
-      }
-      if (f.info?.type === 'document') {
-        documents.push(f);
-        continue;
-      }
-      await openDocument(f, mode);
+      await whileOpening(raw.handle || raw.name, raw.name, async () => {
+        const f = await identify(raw);
+        if (f.error) {
+          const x = explain(f.error);
+          if (f.error.code !== 'passwordRequired')
+            notify(
+              `${f.name}: ${x.title}`,
+              x.next,
+              'error',
+              f.error.code === 'damaged' && /\.pdf$/i.test(f.name)
+                ? { label: 'Repair', run: () => openTool('repair-pdf', [raw]) }
+                : undefined,
+            );
+        } else if (f.info?.type === 'media') (f.info.details.width ? video : audio).push(f);
+        else if (f.info?.type === 'document') documents.push(f);
+        else await openDocument(f, mode);
+      });
     } catch (e) {
       report(e);
     }
@@ -428,10 +452,13 @@ function adopt(f: OpenedFile, session: Session, mode = ''): void {
 export const leftovers = ref<Unsaved[]>([]);
 export async function recover(u: Unsaved): Promise<void> {
   try {
-    const r = await call('recover', { id: u.id });
-    leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
-    if ('markdown' in r) openMarkdown(r.markdown);
-    else adopt(r.file, r.session);
+    await whileOpening(`recover:${u.id}`, u.name, async () => {
+      const r = await call('recover', { id: u.id });
+      leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
+      if ('markdown' in r) openMarkdown(r.markdown);
+      else if ('review' in r) openReview(r.review);
+      else adopt(r.file, r.session);
+    });
   } catch (e) {
     report(e);
   }
@@ -452,12 +479,21 @@ export async function pickAndOpen(): Promise<void> {
   }
 }
 
+/** Tabs with work under way that closing them would stop or lose sight of. */
+export const running = shallowReactive(new Map<string, () => boolean>());
+export const isRunning = (t: Tab): boolean => !!running.get(t.id)?.();
+/** True while a job has not come to an end. */
+export function underWay(job: string): boolean {
+  const s = jobs.get(job);
+  return !!s && !ended(s.state);
+}
+
 export const closing = ref<Tab | null>(null);
 export function closeTab(id: string, sure = false): void {
   const i = tabs.findIndex((t) => t.id === id),
     t = tabs[i];
   if (!t || t.id === 'home') return;
-  if (hasUnsaved(t) && !sure) {
+  if ((hasUnsaved(t) || isRunning(t)) && !sure) {
     activeId.value = id;
     closing.value = t;
     return;
@@ -465,16 +501,21 @@ export function closeTab(id: string, sure = false): void {
   // The tab goes first, so a second click can't reach its neighbour while the engine closes the file.
   tabs.splice(i, 1);
   unsaved.delete(id);
+  running.delete(id);
   savers.delete(id);
   actions.delete(id);
   modeSetters.delete(id);
   handovers.delete(id);
   reviewedTables.delete(id);
+  recoveredReviews.delete(id);
   if (originId.value === id) {
     originId.value = '';
     offerCurrent.value = false;
   }
-  if (t.kind === 'document') void call('close', { session: t.session.session }).catch(report);
+  if (t.kind === 'document') {
+    forget(t.session.session);
+    void call('close', { session: t.session.session }).catch(report);
+  }
   if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
 }
 
@@ -494,7 +535,10 @@ export async function refreshHistory(): Promise<void> {
 export async function reopen(h: HistoryItem): Promise<void> {
   if (!h.file) return;
   if (/\.(pdf|jpe?g|png|webp|avif|hei[cf]|tiff?|bmp|gif|ico|md|markdown|mdown|mkd)$/i.test(h.name)) await openFiles([h.file]);
-  else await call('openFile', { handle: h.file.handle }).catch(report);
+  else {
+    const handle = h.file.handle;
+    await whileOpening(handle, h.name, async () => void (await call('openFile', { handle }))).catch(report);
+  }
 }
 
 /** Live state of every job started in this window, updated from events. */
@@ -546,12 +590,13 @@ export const working = computed(
 /** Closing the window: at once when nothing would be lost, otherwise after a question. */
 export const leaving = ref<{ unsaved: string[]; working: boolean; background?: boolean } | null>(null);
 function leave() {
-  const names = tabs.filter(hasUnsaved).map((t) => t.title);
-  if (!names.length && !working.value) {
+  const names = tabs.filter(hasUnsaved).map((t) => t.title),
+    busy = working.value > 0 || tabs.some(isRunning);
+  if (!names.length && !busy) {
     void windowDo('leave');
     return;
   }
-  leaving.value = { unsaved: names, working: working.value > 0 };
+  leaving.value = { unsaved: names, working: busy };
   void windowStays().then((can) => {
     if (leaving.value) leaving.value.background = can && leaving.value.working;
   }, report);
@@ -614,8 +659,25 @@ export async function start(): Promise<void> {
   void windowDo('ready');
   void refreshHistory();
   leftovers.value = await call('unsaved').catch(() => []);
+  await tellRestoredNames();
   await refreshTransfers().catch(report);
   capabilities.value = await call('capabilities').catch(() => null);
+}
+/** Says what a rename that was cut off got back at this start. It stays until it is dismissed. */
+export async function tellRestoredNames(): Promise<void> {
+  const names = await call('restoredNames').catch(() => null);
+  if (!names || (!names.restored && !names.left.length)) return;
+  const count = names.restored === 1 ? '1 file has its old name' : `${names.restored} files have their old names`;
+  const back = names.restored ? `${count} again.` : '';
+  notify(
+    names.left.length ? 'An interrupted rename needs a look' : 'An interrupted rename was undone',
+    [back, ...names.left.slice(0, 5).map((line) => `${line}.`), names.left.length > 5 ? `And ${names.left.length - 5} more.` : '']
+      .filter(Boolean)
+      .join(' '),
+    names.left.length ? 'error' : 'info',
+    undefined,
+    true,
+  );
 }
 export const savingSettings = ref(0);
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {

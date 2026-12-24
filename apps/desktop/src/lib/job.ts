@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import { call } from './bridge';
-import { dropJob, ended, finished, jobs, report, settings, track, unsaved } from './store';
+import { dropJob, ended, finished, jobs, report, running, settings, track, underWay, unsaved } from './store';
 
 export function useJob(tab: string) {
   const job = ref(''),
@@ -13,6 +13,7 @@ export function useJob(tab: string) {
     return s && ended(s.state) ? s.items.flatMap((i) => i.outputs) : [];
   });
   unsaved.set(tab, () => outputs.value.some((o) => !o.saved));
+  running.set(tab, () => starting.value || underWay(job.value));
   const again = () => {
     if (job.value) void dropJob(job.value);
     job.value = '';

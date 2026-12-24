@@ -283,9 +283,65 @@ describe('what Data Studio shows and saves', () => {
     await click(w, 'Choose right file');
     await click(w, '2. Match columns');
     await click(w, 'Compare tables');
-    const sent = runs.at(-1)!;
-    expect(sent.handles).toEqual(['picked']);
+    const sent = runs.find((r) => r.kind === 'data.reconcile')!;
+    expect(sent.handles).toEqual([]);
     expect(sent.params.leftTable.rows[0].cells[0]).toBe('R1');
+    expect(sent.params.rightTable.rows[0].cells[0]).toBe('P1');
+    w.unmount();
+  });
+
+  const twoFiles = [
+    { handle: 'L', name: 'left.csv' },
+    { handle: 'R', name: 'right.csv' },
+  ];
+
+  it('compares the rows that are shown, and offers to reload a file that has changed since', async () => {
+    let onDisk = 'OPENED';
+    application({
+      'data.import': (run) => (run.handles[0] === 'L' ? table('left.csv', onDisk) : table('right.csv', 'R1')),
+    });
+    const w = mount(DataStudio, { props: { files: twoFiles as never } });
+    await flushPromises();
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    expect(w.text()).not.toContain('has changed');
+
+    onDisk = 'REWRITTEN';
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    const sent = runs.filter((r) => r.kind === 'data.reconcile').at(-1)!;
+    expect(sent.handles).toEqual([]);
+    expect(sent.params.leftTable.rows[0].cells[0]).toBe('OPENED');
+    expect(w.get('[role="alert"]').text()).toContain('left.csv has changed');
+
+    await click(w, 'Reload left table');
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+    await click(w, '1. Open');
+    expect(w.text()).toContain('REWRITTEN');
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    expect(runs.filter((r) => r.kind === 'data.reconcile').at(-1)!.params.leftTable.rows[0].cells[0]).toBe('REWRITTEN');
+    w.unmount();
+  });
+
+  it('joins two files that were each read with their own delimiter', async () => {
+    application({
+      'data.import': (run) =>
+        run.handles[0] === 'L' ? table('left.csv', 'A1') : { ...table('right.csv', 'B1'), delimiter: ';' },
+      'data.transform': () => table('left.csv', 'joined'),
+    });
+    const w = mount(DataStudio, { props: { files: twoFiles as never } });
+    await flushPromises();
+    await click(w, 'Left');
+    await click(w, 'Transform (0)');
+    await w.get('[aria-label="Transform operation"]').setValue('join');
+    await click(w, 'Add step');
+    await click(w, 'Apply preview');
+    // Had the right file been read again with the left one's delimiter, its columns would be lost.
+    const sent = runs.find((r) => r.kind === 'data.transform')!;
+    expect(sent.handles).toEqual([]);
+    expect(sent.params.table.headers).toEqual(['id', 'amount', 'date', 'ref']);
+    expect(sent.params.rightTable).toEqual({ ...table('right.csv', 'B1'), delimiter: ';' });
     w.unmount();
   });
 

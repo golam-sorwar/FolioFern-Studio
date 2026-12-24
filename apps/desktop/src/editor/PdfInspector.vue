@@ -824,7 +824,16 @@ const waiting = computed<(() => Promise<boolean>) | null>(() => {
   return mode.value === 'form' && ed.formTool.value !== 'fill' && field.value.name.trim() ? addField : null;
 });
 watch(waiting, (now) => (ed.pendingContent.value = now), { immediate: true });
-onUnmounted(() => (ed.pendingContent.value = null));
+// The boxes keep their words when the tool is changed, so this does not depend on which one is open.
+watch(
+  () => (style.text.trim() ? 'text' : comment.value.trim() ? 'comment' : ''),
+  (now) => (ed.unplaced.value = now),
+  { immediate: true },
+);
+onUnmounted(() => {
+  ed.pendingContent.value = null;
+  ed.unplaced.value = '';
+});
 </script>
 <template>
   <aside class="inspector scroll stack" aria-label="Inspector">
@@ -1441,5 +1450,14 @@ dd {
 .marks .grow {
   text-align: left;
   min-height: 32px;
+}
+/* The narrow panel: the longest button still fits on one line. */
+@media (max-width: 1100px) {
+  .inspector {
+    padding: 20px 12px;
+  }
+  .inspector .btn {
+    padding: 0 8px;
+  }
 }
 </style>

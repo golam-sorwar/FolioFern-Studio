@@ -75,7 +75,7 @@ export function differs(d: PictureDifference): string[] {
 }
 
 /** What went wrong and what to do next, for every error the application can report. */
-export function explain(e: FfError): { title: string; next: string } {
+export function explain(e: FfError): { title: string; next: string; stays?: boolean } {
   switch (e.code) {
     case 'unsupportedFormat':
       if (e.what === 'camera raw')
@@ -168,7 +168,7 @@ export function explain(e: FfError): { title: string; next: string } {
     case 'signedDocument':
       return { title: 'This document is signed', next: 'Save your changes as a new copy. The signed original stays as it is.' };
     case 'invalidRequest':
-      return { title: capital(e.detail), next: 'Change the setting and try again.' };
+      return renaming(e.detail) ?? { title: capital(e.detail), next: 'Check what you chose and try again.' };
     case 'workerCrashed':
       return { title: 'Processing stopped unexpectedly', next: 'Your original is unchanged. Try again.' };
     case 'io':
@@ -182,6 +182,33 @@ export function explain(e: FfError): { title: string; next: string } {
         next: `Check that the folder is available and you have permission (${e.detail}).`,
       };
   }
+}
+/** A rename that stopped or was put back names files, so it says what to do with those and stays on screen. */
+function renaming(detail: string): { title: string; next: string; stays: boolean } | undefined {
+  const [, why, kept] = /^the rename stopped \((.*?)\)\. (.+)$/s.exec(detail) ?? [];
+  if (kept)
+    return {
+      title: 'The rename stopped',
+      next: `${kept}. Check these files in their folder, then preview again. (${why})`,
+      stays: true,
+    };
+  const [, state, left] =
+    /^an interrupted rename in this folder (has been undone|needs attention)[^.]*(?:\. Check [^.]*)?(?:\. (.+))?$/s.exec(
+      detail,
+    ) ?? [];
+  if (!state) return undefined;
+  const files = left ? `${left}. ` : '';
+  return state === 'has been undone'
+    ? {
+        title: 'An interrupted rename was undone',
+        next: `${files}Check the names in this folder, then choose the files again.`,
+        stays: true,
+      }
+    : {
+        title: 'An interrupted rename needs attention',
+        next: `${files}Check the names in this folder, then rename again.`,
+        stays: true,
+      };
 }
 /** `ocr` is the engine; `ocr-ben` and `ocr-ben (fast)` name a language and the kind of file. */
 function recognition(p: string): string {

@@ -748,12 +748,13 @@ useShortcuts({
         <AppIcon name="print" />
       </button>
       <div class="save">
-        <button type="button" class="btn primary" :title="hint('save')" @click="save">
+        <button type="button" class="btn primary" aria-label="Save a copy" :title="hint('save')" @click="save">
           <AppIcon name="save" :size="18" /><span>Save a copy</span></button
         ><button
           type="button"
           class="btn primary arrow"
           aria-label="More save options"
+          title="More save options"
           :aria-expanded="menu"
           @click="menu = !menu"
         >
@@ -868,7 +869,7 @@ useShortcuts({
           ><button type="button" class="icon-btn" aria-label="Previous match" @click="next(-1)">
             <AppIcon name="up" :size="16" /></button
           ><button type="submit" class="icon-btn" aria-label="Next match"><AppIcon name="down" :size="16" /></button
-          ><button type="button" class="icon-btn" aria-label="Close search" @click="closeSearch">
+          ><button type="button" class="icon-btn" aria-label="Close search" title="Close search" @click="closeSearch">
             <AppIcon name="close" :size="16" />
           </button>
         </form>
@@ -958,9 +959,11 @@ useShortcuts({
         gate ? 'Unsaved changes' : 'No changes'
       }}</span>
       <div class="zoom">
-        <button type="button" aria-label="Zoom out" @click="manual(zoom / 1.2)"><AppIcon name="minus" :size="14" /></button
+        <button type="button" aria-label="Zoom out" title="Zoom out" @click="manual(zoom / 1.2)">
+          <AppIcon name="minus" :size="14" /></button
         ><button type="button" title="Actual size" @click="manual(PX)">{{ Math.round((zoom / PX) * 100) }}%</button
-        ><button type="button" aria-label="Zoom in" @click="manual(zoom * 1.2)"><AppIcon name="plus" :size="14" /></button
+        ><button type="button" aria-label="Zoom in" title="Zoom in" @click="manual(zoom * 1.2)">
+          <AppIcon name="plus" :size="14" /></button
         ><button
           type="button"
           title="Drag over a part of the page to enlarge it"
@@ -1444,6 +1447,16 @@ useShortcuts({
   }
   .save .btn span {
     display: none;
+  }
+  .strip {
+    gap: 2px;
+    padding: 0 6px;
+  }
+  .strip .btn:not(.primary) {
+    padding: 0 9px;
+  }
+  .save {
+    margin-left: 2px;
   }
 }
 </style>

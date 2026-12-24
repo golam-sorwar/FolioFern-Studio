@@ -396,7 +396,7 @@ export const tools: Tool[] = [
     view: 'document',
     mode: 'add',
     name: 'Add text and pictures',
-    summary: 'Place new text, shapes, pictures or a signature',
+    summary: 'Draw or type your signature, or place text, shapes and pictures',
     icon: 'text',
     group: 'Edit PDF',
     aliases: 'insert type shape arrow logo sign signature initials',

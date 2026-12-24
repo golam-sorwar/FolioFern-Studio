@@ -944,3 +944,79 @@ fn a_ticked_box_that_text_cannot_show_is_named() {
     let said = text("filled/order.pdf", "ticked");
     assert!(said.contains("ticks-not-written paid"), "{said}");
 }
+
+#[test]
+fn a_run_that_was_cut_off_does_not_make_the_finished_files_again() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    let img = image::RgbImage::from_fn(1600, 1200, |x, y| image::Rgb([x as u8, y as u8, (x * y % 251) as u8]));
+    let names: Vec<String> = (1..=12).map(|n| format!("p{n:02}.jpg")).collect();
+    img.save(d.join(&names[0])).unwrap();
+    for name in &names[1..] {
+        std::fs::copy(d.join(&names[0]), d.join(name)).unwrap();
+    }
+    let made = || std::fs::read_dir(d.join("out")).map_or(0, |all| all.count());
+    let mut args = vec![
+        "convert",
+        "--to",
+        "png",
+        "-o",
+        "out",
+        "--speed",
+        "eco",
+        "--state",
+        "state.json",
+    ];
+    args.extend(names.iter().map(String::as_str));
+    let mut first = Command::new(env!("CARGO_BIN_EXE_quirehut-cli"))
+        .args(&args)
+        .current_dir(d)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    while made() < 3 && first.try_wait().unwrap().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // Long enough for the third file to be noted, far shorter than the nine that are left take.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    first.kill().unwrap();
+    first.wait().unwrap();
+    assert!(made() < names.len(), "the run ended before it could be stopped");
+
+    let mut args = vec!["convert", "--to", "png", "-o", "out", "--retry-failed", "state.json"];
+    args.extend(names.iter().map(String::as_str));
+    let again = run(d, &args);
+    assert_eq!(
+        again.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(made(), names.len(), "one result for each file, and no second copies");
+    assert!(!d.join("state.json.done").exists());
+    let state = json(&Output {
+        stdout: std::fs::read(d.join("state.json")).unwrap(),
+        ..again
+    });
+    let items = state["items"].as_array().unwrap();
+    assert_eq!(items.len(), names.len());
+    assert!(items.iter().all(|i| i["state"] == "completed"));
+}
+
+#[test]
+fn a_folder_given_as_the_archive_name_is_answered_plainly() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir_all(d.join("photos")).unwrap();
+    std::fs::write(d.join("photos/a.txt"), "a").unwrap();
+    std::fs::create_dir(d.join("packed")).unwrap();
+    let refused = run(d, &["archive", "create", "photos", "-o", "packed"]);
+    assert_eq!(refused.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("such as files.zip"), "{said}");
+    // A folder to pack is taken with everything in it.
+    let done = run(d, &["archive", "create", "photos", "-o", "packed/photos.zip", "--json"]);
+    assert_eq!(json(&done)["files"], 1);
+}

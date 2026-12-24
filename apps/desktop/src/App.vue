@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { batchPane, openTool, showRunning, working as busy } from '@/lib/store';
 import AmbientBackdrop from '@/components/AmbientBackdrop.vue';
 import AppIcon from '@/components/AppIcon.vue';
@@ -21,7 +21,10 @@ import {
   closing,
   dismiss,
   hasUnsaved,
+  isRunning,
   leaving,
+  locked,
+  opening,
   notices,
   palette,
   pickAndOpen,
@@ -81,6 +84,16 @@ onUnmounted(() => {
   query.removeEventListener('change', measure);
   window.removeEventListener('dragover', block);
   window.removeEventListener('drop', block);
+});
+// A tab that was just opened may lie past the edge of the row.
+const row = useTemplateRef<HTMLElement>('row');
+watch(activeId, async () => {
+  await nextTick();
+  row.value?.querySelector('.tab.on')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+});
+const reading = computed(() => {
+  const [first, ...rest] = [...opening.values()];
+  return first === undefined ? '' : rest.length ? `${first} and ${rest.length} more` : first;
 });
 // Pages dragged from one PDF onto the tab of another: dropping copies them, waiting opens that tab.
 const target = ref('');
@@ -188,7 +201,7 @@ function openBatch() {
     </nav>
     <div class="main">
       <AmbientBackdrop />
-      <div v-if="files.length" class="tabs scroll" role="tablist" aria-label="Open work">
+      <div v-if="files.length" ref="row" class="tabs scroll" role="tablist" aria-label="Open work">
         <div
           v-for="t in files"
           :key="t.id"
@@ -208,9 +221,15 @@ function openBatch() {
               ><span class="sr">, unsaved changes</span></i
             >
           </button>
-          <button type="button" class="x" :aria-label="`Close ${t.title}`" @click="closeTab(t.id)">
+          <button type="button" class="x" :aria-label="`Close ${t.title}`" :title="`Close ${t.title}`" @click="closeTab(t.id)">
             <AppIcon name="close" :size="14" />
           </button>
+        </div>
+      </div>
+      <div role="status" aria-live="polite">
+        <div v-if="reading && !locked" class="opening">
+          <span class="clip">Opening {{ reading }}…</span>
+          <div class="progress unknown"><i /></div>
         </div>
       </div>
       <main id="main" tabindex="-1">
@@ -239,7 +258,9 @@ function openBatch() {
             {{ n.action.label }}
           </button>
         </div>
-        <button type="button" class="x" aria-label="Dismiss" @click="dismiss(n.id)"><AppIcon name="close" :size="15" /></button>
+        <button type="button" class="x" aria-label="Dismiss" title="Dismiss" @click="dismiss(n.id)">
+          <AppIcon name="close" :size="15" />
+        </button>
       </div>
     </TransitionGroup>
     <CommandPalette v-if="palette" />
@@ -268,8 +289,15 @@ function openBatch() {
         ><button type="button" class="btn primary" autofocus @click="leaving = null">Keep open</button>
       </div>
     </ModalDialog>
-    <ModalDialog v-if="closing" title="Close without saving?" @close="closing = null">
-      <p class="muted">
+    <ModalDialog
+      v-if="closing"
+      :title="isRunning(closing) ? 'Close while it is working?' : 'Close without saving?'"
+      @close="closing = null"
+    >
+      <p v-if="isRunning(closing)" class="muted">
+        <strong>{{ closing.title }}</strong> is still working. Closing the tab can stop it or lose its result.
+      </p>
+      <p v-else class="muted">
         {{ closing.kind === 'document' || savers.has(closing.id) ? 'Your changes to' : 'The work in' }}
         <strong>{{ closing.title }}</strong>
         {{
@@ -287,8 +315,7 @@ function openBatch() {
             closing = null;
           "
         >
-          Discard</button
-        ><button
+          {{ isRunning(closing) ? 'Close anyway' : 'Discard' }}</button><button
           type="button"
           class="btn"
           :class="{ primary: !savers.has(closing.id) }"
@@ -426,6 +453,28 @@ main {
   flex: 1;
   min-height: 0;
   outline: none;
+}
+/* Shown only when reading takes long enough to be noticed. */
+.opening {
+  position: absolute;
+  left: 50%;
+  top: 46px;
+  translate: -50% 0;
+  z-index: 40;
+  display: grid;
+  gap: 8px;
+  width: min(320px, calc(100% - 24px));
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--raised);
+  box-shadow: var(--shadow-2);
+  animation: appear 1ms linear 250ms backwards;
+}
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
 }
 .tabs {
   display: flex;

@@ -236,10 +236,10 @@ const label = (d: PageDifference) =>
         />
         <SliderField v-if="how === 'over'" v-model="fade" class="fade" label="Later version" unit="%" />
         <span class="grow" />
-        <button type="button" class="icon-btn" aria-label="Zoom out" @click="grow(1 / 1.25)">
+        <button type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out" @click="grow(1 / 1.25)">
           <AppIcon name="minus" :size="16" /></button
         ><button type="button" class="link num" title="Fit the window" @click="grown = null">{{ Math.round(zoom * 75) }}%</button
-        ><button type="button" class="icon-btn" aria-label="Zoom in" @click="grow(1.25)">
+        ><button type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in" @click="grow(1.25)">
           <AppIcon name="plus" :size="16" />
         </button>
       </div>

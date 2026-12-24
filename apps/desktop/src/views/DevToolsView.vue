@@ -595,7 +595,7 @@ defineExpose({
             v-model="searchQuery"
             type="search"
             class="input"
-            placeholder="Filter tools (JSON, JWT, .env…)"
+            placeholder="Filter tools"
             data-testid="devtools-search-input"
           />
         </div>
@@ -617,7 +617,6 @@ defineExpose({
             @keydown="onSidebarKeydown($event, index)"
           >
             <span class="tool-head">
-              <span class="tool-code">{{ tool.code }}</span>
               <span class="tool-title">{{ tool.title }}</span>
             </span>
             <span class="tool-cat">{{ tool.category }}</span>
@@ -638,7 +637,7 @@ defineExpose({
         <div class="tool-topbar">
           <div class="stack topbar-info">
             <div class="row wrap">
-              <h3>{{ activeTool.code }} · {{ activeTool.title }}</h3>
+              <h3>{{ activeTool.title }}</h3>
               <span v-if="activeTool.id === 'logs-env'" class="privacy-badge warn" data-testid="env-privacy-badge">
                 {{ u05RevealSecrets ? 'Secrets revealed locally' : 'Secrets masked by default' }}
               </span>
@@ -1329,20 +1328,6 @@ defineExpose({
   gap: 6px;
   font-weight: 550;
   font-size: 13px;
-}
-
-.tool-code {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 5px;
-  border-radius: var(--r-s);
-  background: var(--sunken);
-  color: var(--muted);
-}
-
-.tool-item.active .tool-code {
-  background: var(--panel);
-  color: var(--tint-ink);
 }
 
 .tool-cat {

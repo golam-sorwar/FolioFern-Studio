@@ -85,9 +85,11 @@ import {
   openFiles,
   openTool,
   report,
+  running,
   scanned,
   settings,
   track,
+  underWay,
   unsaved,
 } from '@/lib/store';
 const props = defineProps<{ id: string }>();
@@ -181,6 +183,7 @@ const saved = computed(() => {
   return !!s && ended(s.state) && s.items.flatMap((i) => i.outputs).some((o) => o.saved);
 });
 unsaved.set(props.id, () => sheets.value.length > 0 && !saved.value);
+running.set(props.id, () => busy.value === 'scanning' || underWay(job.value));
 
 /** Looks for scanners again while keeping the device and settings that were chosen. */
 async function search() {

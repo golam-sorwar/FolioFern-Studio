@@ -3,11 +3,12 @@ import { computed, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { familyOf } from '@/lib/navigate';
 import { chooseAnother, currentOffer, openSearched, openTool, saveSettings, settings, togglePin } from '@/lib/store';
-import { findTools, groups } from '@/lib/tools';
+import { searchTools } from '@/lib/search';
+import { groups } from '@/lib/tools';
 const query = ref('');
 const families = ['All', 'PDF', 'Image', 'Media', 'Markdown', 'Data', 'Files', 'Capture', 'Developer', 'Batch'] as const;
 const family = ref<(typeof families)[number]>('All');
-const found = computed(() => findTools(query.value));
+const found = computed(() => searchTools(query.value));
 const visible = computed(() => {
   if (query.value.trim() || family.value === 'All') return found.value;
   return found.value.filter((t) => familyOf(t.id, t.group) === family.value);

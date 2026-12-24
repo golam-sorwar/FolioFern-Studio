@@ -56,7 +56,7 @@ impl Canvas {
     ) -> Result<()> {
         let mut glyphs = fonts.shape(text, style)?;
         // Glyphs come in the order they are read, and a page is painted from the left.
-        if text.chars().any(bidi::is_rtl) {
+        if fonts.from_right == Some(true) || text.chars().any(bidi::is_rtl) {
             let mut said = "";
             // What a cluster stands for is named on its first glyph only; the others go where it goes.
             let texts: Vec<&str> = glyphs
@@ -68,7 +68,10 @@ impl Canvas {
                     said
                 })
                 .collect();
-            let order = bidi::reading(&texts, bidi::reads_from_right([text].into_iter())).0;
+            let rtl = fonts
+                .from_right
+                .unwrap_or_else(|| bidi::reads_from_right([text].into_iter()));
+            let order = bidi::reading(&texts, rtl).0;
             glyphs = order.into_iter().map(|i| glyphs[i].clone()).collect();
         }
         if glyphs.is_empty() {
@@ -153,21 +156,43 @@ impl Canvas {
     }
 }
 
+/// The parts of a word that may stand on lines of their own. Chinese and Japanese are written without spaces and
+/// break between any two characters, though not before a mark that closes or after one that opens.
+fn parts(word: &str) -> Vec<&str> {
+    let wide = |c: char| matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FF9F}' | '\u{20000}'..='\u{3FFFF}');
+    let (mut out, mut start, mut last) = (vec![], 0, None);
+    for (i, c) in word.char_indices() {
+        let held = "、。，．・：；？！）」』】〉》〕｝ー々".contains(c)
+            || last.is_some_and(|l| "（「『【〈《〔｛".contains(l));
+        if i > 0 && !held && (wide(c) || last.is_some_and(wide)) {
+            out.push(&word[start..i]);
+            start = i;
+        }
+        last = Some(c);
+    }
+    out.push(&word[start..]);
+    out
+}
+
 /// Breaks text at spaces to fit a width; explicit line breaks are kept.
 pub fn wrap(fonts: &mut Fonts, text: &str, style: Style, size: f64, width: f64) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for para in text.split('\n') {
         let mut line = String::new();
         for word in para.split(' ') {
-            let cand = if line.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{line} {word}")
-            };
-            if !line.is_empty() && fonts.width(&cand, style)? * size > width {
-                out.push(std::mem::replace(&mut line, word.to_owned()));
-            } else {
-                line = cand;
+            for (i, part) in parts(word).into_iter().enumerate() {
+                let cand = if line.is_empty() {
+                    part.to_owned()
+                } else if i == 0 {
+                    format!("{line} {part}")
+                } else {
+                    format!("{line}{part}")
+                };
+                if !line.is_empty() && fonts.width(&cand, style)? * size > width {
+                    out.push(std::mem::replace(&mut line, part.to_owned()));
+                } else {
+                    line = cand;
+                }
             }
         }
         out.push(line);
@@ -186,20 +211,23 @@ pub fn add_text(doc: &mut Doc, page: usize, a: &Area, text: &str, size: f64, col
     let id = doc.page(page)?;
     let h = doc.geo(id)?.size().1;
     let (mut f, st, col) = (Fonts::default(), Style::bold(bold), rgb(colour)?);
+    f.installed_too = true;
     let mut c = Canvas::default();
-    let lines = wrap(&mut f, text, st, size, a.w as f64)?;
-    for (i, l) in lines.iter().enumerate() {
-        c.line(
-            doc,
-            &mut f,
-            l,
-            st,
-            size,
-            &col,
-            Matrix::translate(a.x as f64, h - a.y as f64 - size * (0.9 + 1.2 * i as f64)),
-        )?;
+    let mut n = 0;
+    for para in text.split('\n') {
+        let rtl = bidi::reads_from_right([para].into_iter());
+        let lines = wrap(&mut f, para, st, size, a.w as f64)?;
+        f.from_right = Some(rtl);
+        for l in lines {
+            // Text from the right stands against the right edge of its box.
+            let room = if rtl { a.w as f64 - f.width(&l, st)? * size } else { 0.0 };
+            let at = Matrix::translate(a.x as f64 + room, h - a.y as f64 - size * (0.9 + 1.2 * n as f64));
+            c.line(doc, &mut f, &l, st, size, &col, at)?;
+            n += 1;
+        }
+        f.from_right = None;
     }
-    if lines.len() as f64 * size * 1.2 > a.h as f64 + size {
+    if n as f64 * size * 1.2 > a.h as f64 + size {
         doc.warn("text-overflow", "the text is taller than its box");
     }
     f.finish(doc)?;
@@ -229,6 +257,7 @@ pub fn stamp(doc: &mut Doc, pages: &[usize], s: &Stamp) -> Result<()> {
     }
     let ids = doc.page_ids();
     let (total, col, mut f) = (pages.len(), rgb(s.colour)?, Fonts::default());
+    f.installed_too = true;
     // Only a Bates number is filled up with zeros; a page number stays as it is said.
     let number = |n: i64, width: usize| match s.style {
         NumberStyle::Arabic => format!("{n:0width$}"),

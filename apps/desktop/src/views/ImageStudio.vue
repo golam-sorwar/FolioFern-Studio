@@ -1911,4 +1911,14 @@ footer {
     display: none;
   }
 }
+/* A very short window, such as at 200% zoom: the panel scrolls as one, or the choices are squeezed away. */
+@media (max-height: 480px) {
+  .panel {
+    overflow-y: auto;
+  }
+  .settings {
+    flex: none;
+    overflow: visible;
+  }
+}
 </style>

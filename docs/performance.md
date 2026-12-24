@@ -44,6 +44,8 @@ The first five are printed by `FF_FULL=1 cargo test -p ff-broker --test queue --
 
 Memory is proportional set size: 101 MiB web view page, 78 MiB application, 21 MiB web view network process, 9 MiB worker. Without a graphics device the web view emulated one, which took 382 MiB in total. The application now turns that off in this case only. Figures with a real graphics card will differ.
 
+The background shapes move only when **Movement** is set to **More**. Moving all the time, they kept a processor core busy where there is no graphics card.
+
 ## Writing Markdown
 
 Measured on 23 December 2026 with `FF_PROFILE=release node tests/ui/writing-speed.mjs` on 4 × Intel(R) Xeon(R) Processor @ 2.10GHz, 16 GiB, linux x64, in Chromium with source and preview side by side. Other programs were running on this machine. “Key” is the time from pressing a key to the end of the next drawn frame, over 120 keys (60 for 10 MB).

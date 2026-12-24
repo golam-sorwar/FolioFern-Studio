@@ -18,7 +18,7 @@ import { call } from '@/lib/bridge';
 import { describe } from '@/lib/describe';
 import { plural } from '@/lib/format';
 import { checkNames, fieldOf, fromNeeds, needFields, parseRatio, summarise, toNeeds } from '@/lib/ready';
-import { dropJob, ended, finished, jobs, notify, report, settings, track, unsaved } from '@/lib/store';
+import { dropJob, ended, finished, jobs, notify, report, running, settings, track, underWay, unsaved } from '@/lib/store';
 import { problems, start } from '@/lib/tools';
 const props = defineProps<{ id: string; files: OpenedFile[]; preset: string }>();
 const files = ref<OpenedFile[]>([...props.files]),
@@ -92,6 +92,7 @@ const snap = computed(() => (job.value ? jobs.get(job.value) : undefined));
 const outputs = computed(() => (snap.value && ended(snap.value.state) ? snap.value.items.flatMap((i) => i.outputs) : []));
 const drafts = computed(() => outputs.value.some((o) => !o.saved));
 unsaved.set(props.id, () => drafts.value);
+running.set(props.id, () => starting.value || underWay(job.value));
 const used = ref(needs.value);
 async function run() {
   tried.value = true;

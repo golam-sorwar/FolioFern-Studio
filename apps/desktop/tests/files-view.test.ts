@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const bridge = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('@/lib/bridge', async (real) => ({ ...(await real<typeof import('@/lib/bridge')>()), call: bridge.call }));
 import { underway } from '@/lib/updates';
-import { notices } from '@/lib/store';
+import { notices, tellRestoredNames } from '@/lib/store';
 import FilesView from '@/views/FilesView.vue';
 
 type Answer = (args: Record<string, unknown>) => unknown;
@@ -122,4 +122,82 @@ it('holds back an update restart while a sync runs', async () => {
   done();
   await flushPromises();
   expect(underway.value).toBe(0);
+});
+
+const item = (action: string, n: number, more = {}) => ({ relativePath: `${action}-${n}.txt`, action, ...more });
+const many = (action: string, count: number) => Array.from({ length: count }, (_, n) => item(action, n));
+const lines = (page: ReturnType<typeof mount>) => page.findAll('ul.names li').length;
+
+it('lists every deletion and conflict of a long sync plan before it can be applied', async () => {
+  const items = [
+    ...many('copy-left-to-right', 450),
+    ...many('delete-right', 60),
+    item('conflict', 0),
+    item('skip', 0, { requiresDeleteConfirmation: true }),
+  ];
+  answers.planSync = () => ({ ...plan({ copyCount: 450, deleteCount: 60 }), items });
+  const page = await syncPage();
+  await press(page, 'Preview');
+  expect(lines(page)).toBe(262);
+  for (const name of ['delete-right-0.txt', 'delete-right-59.txt', 'conflict-0.txt']) expect(page.text()).toContain(name);
+  expect(page.text()).toContain('deletion not confirmed');
+  expect(page.text()).toContain('Showing 262 of 512');
+  await press(page, 'Show more');
+  await press(page, 'Show more');
+  expect(lines(page)).toBe(512);
+  expect(page.text()).toContain('copy-left-to-right-449.txt');
+});
+
+it('lets the whole of a long folder comparison be read', async () => {
+  const entries = Array.from({ length: 450 }, (_, n) => ({ relativePath: `file-${n}.txt`, status: 'changed' }));
+  answers.compareFolders = () => ({ summary: { changed: 450 }, entries, inaccessible: [] });
+  const page = mount(FilesView, { props: { section: 'compare-folders' } });
+  await press(page, 'Left folder');
+  await press(page, 'Right folder');
+  await press(page, 'Compare');
+  expect(lines(page)).toBe(200);
+  await press(page, 'Show more');
+  await press(page, 'Show more');
+  expect(lines(page)).toBe(450);
+  expect(page.text()).toContain('file-449.txt');
+});
+
+it('opens a saved transfer list and copies from it', async () => {
+  const list = { sessionId: 's', totalFiles: 2, totalBytes: 9, entries: [] };
+  answers.pickFiles = () => [{ handle: 'h', name: 'list.json' }];
+  answers.openTransferManifest = () => list;
+  answers.receiveTransfer = () => ({ copiedFiles: 2 });
+  const page = mount(FilesView, { props: { section: 'transfer-manifest' } });
+  await press(page, 'Source folder');
+  await press(page, 'Destination folder');
+  expect(enabled(page, 'Copy verified files')).toBe(false);
+  await press(page, 'Open a saved list');
+  expect(bridge.call).toHaveBeenCalledWith('openTransferManifest', { handle: 'h' });
+  expect(page.text()).toContain('2 files, 9 bytes, listed in list.json');
+  await press(page, 'Copy verified files');
+  expect(bridge.call).toHaveBeenCalledWith('receiveTransfer', expect.objectContaining({ manifest: list }));
+});
+
+it('tells the person about a rename that was put back at the start, until they dismiss it', async () => {
+  vi.useFakeTimers();
+  notices.length = 0;
+  answers.restoredNames = () => ({ restored: 2, left: ['c.txt is taken, so your file is now c (2).txt'] });
+  await tellRestoredNames();
+  vi.advanceTimersByTime(60_000);
+  expect(notices).toHaveLength(1);
+  expect(notices[0]!.title).toBe('An interrupted rename needs a look');
+  expect(notices[0]!.text).toBe('2 files have their old names again. c.txt is taken, so your file is now c (2).txt.');
+  notices.length = 0;
+  answers.restoredNames = () => ({ restored: 0, left: [] });
+  await tellRestoredNames();
+  expect(notices).toHaveLength(0);
+  vi.useRealTimers();
+});
+
+it('lets rename and pack choose any kind of file', async () => {
+  const asked: unknown[] = [];
+  answers.pickFiles = (args) => (asked.push(args.any), []);
+  await press(mount(FilesView, { props: { section: 'rename' } }), 'Choose files');
+  await press(mount(FilesView, { props: { section: 'archives' } }), 'Files to pack');
+  expect(asked).toEqual([true, true]);
 });

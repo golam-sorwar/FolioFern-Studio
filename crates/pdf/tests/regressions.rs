@@ -3,7 +3,7 @@ use ff_core::*;
 use ff_pdf::{
     annot, archive, compress,
     doc::{name, rect, text},
-    draw, edit, forms, images, outline, pages, redact, render, salvage, split, Doc, Pdfium,
+    draw, edit, forms, images, impose, outline, pages, redact, render, salvage, split, Doc, Pdfium,
 };
 use lopdf::{Dictionary, Object, ObjectId, Stream};
 
@@ -717,4 +717,80 @@ fn added_hebrew_is_painted_from_its_first_letter_at_the_right() {
     let seen: String = painted.into_iter().map(|p| p.1).collect();
     // The number between the words keeps its own direction.
     assert_eq!(seen, "\u{5D3}\u{5D2} 12 \u{5D1}\u{5D0}");
+}
+
+#[test]
+fn a_part_that_is_gone_is_never_taken_over_by_another() {
+    let mut d = blank(3);
+    // As in a file that was cut off: the pages are there, what some of them show is not.
+    let missing = d.d.max_id;
+    for (i, p) in d.page_ids().into_iter().enumerate() {
+        let gone: ObjectId = (missing + 1 + i as u32, 0);
+        d.dict_mut(p).unwrap().set("Contents", gone);
+    }
+    let mut cut = vec![];
+    d.d.save_to(&mut cut).unwrap();
+
+    let mut d = Doc::open(&cut, None).unwrap();
+    d.draw(d.page(0).unwrap(), "0 0 10 10 re f", false).unwrap();
+    let d = Doc::open(&d.save().unwrap(), None).unwrap();
+    for p in &d.page_ids()[1..] {
+        let shown = d.dict(*p).unwrap().get(b"Contents").map(|c| d.get(c));
+        assert!(!matches!(shown, Ok(Object::Stream(_))), "{shown:?}");
+    }
+}
+
+#[test]
+fn a_page_that_lost_a_font_is_counted_as_incomplete() {
+    let mut d = blank(2);
+    let gone: ObjectId = (d.d.max_id + 9, 0);
+    let page = d.page(0).unwrap();
+    let fonts = dict([("F1", gone.into())]);
+    let res = dict([("Font", fonts.into())]);
+    d.dict_mut(page).unwrap().set("Resources", res);
+    let mut cut = vec![];
+    d.d.save_to(&mut cut).unwrap();
+
+    assert_eq!(salvage::incomplete(&Doc::open(&cut, None).unwrap()), 1);
+}
+
+#[test]
+fn comments_without_a_drawing_reach_the_sheets_they_are_printed_on() {
+    let mut d = blank(2);
+    for i in 0..2 {
+        let page = d.page(i).unwrap();
+        // A note and a highlight as some programs write them, with nothing to paint them by.
+        let note = d.d.add_object(dict([
+            ("Type", name("Annot")),
+            ("Subtype", name("Text")),
+            ("Rect", rect([200.0, 300.0, 220.0, 320.0])),
+            ("Contents", Object::string_literal("Check this")),
+        ]));
+        let mark = d.d.add_object(dict([
+            ("Type", name("Annot")),
+            ("Subtype", name("Highlight")),
+            ("Rect", rect([40.0, 300.0, 140.0, 320.0])),
+            ("C", Object::Array(vec![0.into(), 1.into(), 0.into()])),
+        ]));
+        d.dict_mut(page)
+            .unwrap()
+            .set("Annots", Object::Array(vec![note.into(), mark.into()]));
+    }
+    let src = d.save().unwrap();
+
+    let mut n = Doc::open(&src, None).unwrap();
+    impose::n_up(&mut n, 2, 1, 600.0, 400.0, 0.0).unwrap();
+    assert!(
+        n.warnings.iter().all(|w| w.code != "comments-without-appearance"),
+        "{:?}",
+        n.warnings
+    );
+    // The pages fit their halves as they are: green where the highlight was, a sign where the note was.
+    let shot = view(&n.save().unwrap()).render(0, 72.0).unwrap();
+    for half in [0, 300] {
+        let p = shot.get_pixel(half + 90, 90).0;
+        assert!(p[0] < 100 && p[1] > 200 && p[2] < 100, "{p:?}");
+        let n = shot.get_pixel(half + 203, 82).0;
+        assert!(n[0] > 200 && n[2] < 100, "{n:?}");
+    }
 }

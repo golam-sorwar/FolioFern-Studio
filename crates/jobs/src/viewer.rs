@@ -51,8 +51,16 @@ pub struct Viewer {
 const HANG: u64 = 120_000;
 /// Requests that go through whole documents may legitimately take minutes.
 const LONG: u64 = 30 * 60_000;
+/// Data tools and file comparisons read whole files, so they may take as long as the other long requests.
+pub fn reads_whole_files(kind: &str) -> bool {
+    matches!(
+        kind,
+        "data.import" | "data.reconcile" | "data.transform" | "data.export" | "compare.files"
+    )
+}
 fn limit(a: &Ask) -> u64 {
     match a {
+        Ask::RunTool { kind, .. } if reads_whole_files(kind) => LONG,
         Ask::Open { .. }
         | Ask::Edit { .. }
         | Ask::Goto { .. }

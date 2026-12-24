@@ -13,7 +13,7 @@ mod store;
 mod unfinished;
 mod watch;
 
-pub use command::{Command, Event, Reply, Saved, ScratchPlace};
+pub use command::{Command, Compared, ComparedSide, Event, Reply, Saved, ScratchPlace};
 pub use ff_export::files::natural;
 pub use history::{HistoryItem, Visit};
 pub use markdown::{MarkdownAsk, MarkdownChange, MarkdownFile, MarkdownOpened, MarkdownReply, MarkdownSaved};

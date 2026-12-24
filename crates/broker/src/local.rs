@@ -202,14 +202,20 @@ impl Broker {
         to_json(serde_json::json!({ "bytes": bytes.len(), "files": manifest.total_files }))
     }
 
+    pub(crate) fn open_transfer_manifest(&self, handle: &str) -> Result<Reply> {
+        let manifest = self.load_manifest(Some(handle), &Value::Null)?;
+        manifest_transfer::validate_manifest(&manifest)?;
+        to_json(manifest)
+    }
+
     fn load_manifest(&self, handle: Option<&str>, inline: &Value) -> Result<TransferManifest> {
         if let Some(h) = handle.filter(|h| !h.is_empty()) {
             let file = self.file(h)?;
-            let bytes = fs::read(&file.path)?;
-            if bytes.len() > 32 << 20 {
+            if fs::metadata(&file.path)?.len() > 32 << 20 {
                 return Err(FfError::invalid("the manifest is too large"));
             }
-            return serde_json::from_slice(&bytes).map_err(|e| FfError::invalid(format!("transfer manifest: {e}")));
+            return serde_json::from_slice(&fs::read(&file.path)?)
+                .map_err(|_| FfError::invalid("that file is not a saved transfer list"));
         }
         if inline.is_null() {
             return Err(FfError::invalid("choose a transfer manifest"));

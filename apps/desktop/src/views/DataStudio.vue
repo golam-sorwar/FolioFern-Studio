@@ -24,12 +24,16 @@ import {
   redoDecision,
   redoStep,
   removeStep,
+  reviewCheck,
+  reviewKeeper,
   sliceWindow,
   suggestMappings,
   undoDecision,
   undoStep,
   validateRequiredHeaders,
   type ColumnMapping,
+  type ComparedFrom,
+  type ComparedSide,
   type DataImportOptions,
   type DataTable,
   type DecisionAction,
@@ -41,10 +45,11 @@ import {
   type ReconcileOptions,
   type ReconcileProfile,
   type ReconcileReport,
+  type RecoveredReview,
   type TransformStack,
   type TransformStep,
 } from '@/lib/data';
-import { notify, report, unsaved } from '@/lib/store';
+import { notify, recoveredReviews, report, unsaved } from '@/lib/store';
 
 type StepId = 'open' | 'match' | 'review' | 'save';
 type Side = 'left' | 'right';
@@ -85,8 +90,6 @@ const leftOptions = reactive<DataImportOptions>(defaultImportOptions());
 const rightOptions = reactive<DataImportOptions>(defaultImportOptions());
 const leftTable = shallowRef<DataTable | null>(props.initialLeft ?? null);
 const rightTable = shallowRef<DataTable | null>(props.initialRight ?? null);
-const leftChanged = ref(false);
-const rightChanged = ref(false);
 /** Each table as it was opened, which is what its steps start from. */
 const opened: Record<Side, DataTable | null> = { left: leftTable.value, right: rightTable.value };
 
@@ -260,7 +263,23 @@ const unsavedDecisions = computed(() => {
   const stack = decisionStack.value;
   return stack && stack !== savedStack.value ? stack.decisions.length : 0;
 });
-if (props.id) unsaved.set(props.id, () => unsavedDecisions.value > 0);
+/** The steps that change the tables, as they were when a report was last written. */
+const savedSteps = shallowRef<Record<Side, TransformStack> | null>(null);
+if (props.id)
+  unsaved.set(
+    props.id,
+    () =>
+      unsavedDecisions.value > 0 ||
+      (transformStacks.value !== savedSteps.value && Object.values(transformStacks.value).some((s) => s.steps.length)),
+  );
+
+// Decisions that are not in a report yet are also written down, for the case that the application ends.
+const keeper = reviewKeeper(crypto.randomUUID().replaceAll('-', ''));
+/** What the decisions on screen were made on. */
+let comparedFrom: ComparedFrom | null = null;
+const keepDecisions = () => keeper(unsavedDecisions.value ? decisionStack.value!.decisions : [], comparedFrom);
+watch([decisionStack, savedStack], () => void keepDecisions().catch(report));
+onBeforeUnmount(() => void keeper([], null).catch(report));
 
 const discard = shallowRef<{ go: () => void; stay?: () => void } | null>(null);
 /** Runs `go` at once, or after a question when it would lose review decisions. */
@@ -347,18 +366,43 @@ watch(
 
 if (props.initialReport) compared.value = inputs();
 
+/** Sides whose file no longer reads as it did when it was opened. */
+const changedFiles = ref<Side[]>([]);
+
+/** Reads each file again, only to say whether it still holds the rows that are on screen. */
+async function checkFiles() {
+  const found: Side[] = [];
+  for (const side of ['left', 'right'] as const) {
+    const file = side === 'left' ? leftFile.value : rightFile.value;
+    const was = opened[side];
+    if (!file || !was) continue;
+    try {
+      const options = { ...(side === 'left' ? leftOptions : rightOptions) };
+      const now = await invokeDataCommand<DataTable>('dataLoad', { handle: file.handle, options });
+      if (JSON.stringify([now.headers, now.rows]) !== JSON.stringify([was.headers, was.rows])) found.push(side);
+    } catch {
+      found.push(side);
+    }
+  }
+  changedFiles.value = found;
+}
+
+function reloadChanged(side: Side) {
+  const file = side === 'left' ? leftFile.value : rightFile.value;
+  if (file && !busy.value) mayDiscard(() => void loadSide(side, file));
+}
+
 /** Takes a newly read table as one side. Decisions about the old one cannot apply to it. */
 function setTable(side: Side, table: DataTable, file: OpenedFile | null) {
   opened[side] = table;
   decisionStack.value = null;
+  changedFiles.value = changedFiles.value.filter((s) => s !== side);
   if (side === 'left') {
     leftTable.value = table;
     leftFile.value = file;
-    leftChanged.value = !file;
   } else {
     rightTable.value = table;
     rightFile.value = file;
-    rightChanged.value = !file;
   }
 }
 
@@ -473,6 +517,8 @@ function changeImport(choice: ImportChoice, event: Event) {
 
 if (leftFile.value && !leftTable.value) void loadSide('left', leftFile.value);
 if (rightFile.value && !rightTable.value) void loadSide('right', rightFile.value);
+const recovered = props.id ? recoveredReviews.get(props.id) : undefined;
+if (recovered) void restore(recovered);
 
 function inspectTable(side: Side) {
   inspectSide.value = side;
@@ -560,23 +606,69 @@ function setOptionalText(raw: string): string | null {
   return trimmed ? trimmed : null;
 }
 
+/** A side as it goes into a comparison. Changed or pasted rows have no file that says the same. */
+function comparedSide(side: Side): ComparedSide {
+  const table = (side === 'left' ? leftTable.value : rightTable.value)!;
+  const file = side === 'left' ? leftFile.value : rightFile.value;
+  return {
+    handle: file && table === opened[side] ? file.handle : null,
+    import: { ...(side === 'left' ? leftOptions : rightOptions) },
+    table,
+  };
+}
+
+/** Puts back what a crash interrupted: the same tables, the same comparison, then the decisions. */
+async function restore(from: RecoveredReview) {
+  Object.assign(reconcileOptions, from.options);
+  for (const side of ['left', 'right'] as const) {
+    const was = from[side];
+    if ('table' in was) setTable(side, was.table, null);
+    else {
+      Object.assign(side === 'left' ? leftOptions : rightOptions, was.options);
+      if (!(await loadSide(side, was.file))) return;
+    }
+  }
+  await runCompare();
+  const stack = decisionStack.value;
+  if (!stack) return;
+  if (reviewCheck(stack.base) !== from.check) {
+    notify(
+      'The earlier decisions were not applied',
+      'The comparison no longer comes out the same. They are offered again at the next start.',
+      'error',
+    );
+    return;
+  }
+  decisionStack.value = createDecisionStack(stack.base, from.decisions);
+  try {
+    // The new notes are written before the old ones go.
+    await keepDecisions();
+    await call('forgetUnsaved', { id: from.id });
+  } catch (e) {
+    report(e);
+  }
+}
+
 async function runCompare() {
   if (!bothLoaded.value || mappingErrors.value.length || busy.value) return;
   busy.value = 'Comparing tables';
   const from = inputs();
+  const sides = {
+    left: comparedSide('left'),
+    right: comparedSide('right'),
+    origins: (props.files ?? []).map((f) => f.handle),
+  };
   try {
+    // The rows on screen are sent, so a file that changed since cannot slip into the comparison.
     const result = await invokeDataCommand<ReconcileReport>('dataReconcile', {
-      leftHandle: leftFile.value?.handle ?? null,
-      rightHandle: rightFile.value?.handle ?? null,
-      leftTable: leftFile.value && !leftChanged.value ? null : leftTable.value,
-      rightTable: rightFile.value && !rightChanged.value ? null : rightTable.value,
-      leftOptions: { ...leftOptions },
-      rightOptions: { ...rightOptions },
+      leftTable: leftTable.value,
+      rightTable: rightTable.value,
       options: {
         ...reconcileOptions,
         mappings: reconcileOptions.mappings.map((m) => ({ ...m })),
       },
     });
+    comparedFrom = { ...sides, base: result };
     decisionStack.value = createDecisionStack(result);
     compared.value = from;
     statusFilter.value = 'all';
@@ -584,6 +676,7 @@ async function runCompare() {
     reviewScrollTop.value = 0;
     if (currentReport.value) step.value = 'review';
     statusNote.value = `Compared ${result.summary.leftTotalRows.toLocaleString()} left and ${result.summary.rightTotalRows.toLocaleString()} right rows.`;
+    await checkFiles();
   } catch (e) {
     report(e);
   } finally {
@@ -700,29 +793,20 @@ function redoTransform() {
 
 async function applyTransforms() {
   const side = inspectSide.value;
-  const file = side === 'left' ? leftFile.value : rightFile.value;
   const current = side === 'left' ? leftTable.value : rightTable.value;
   if (!current || busy.value) return;
-  const original = file ? null : opened[side];
+  const original = opened[side];
   busy.value = 'Applying transforms';
   try {
     const transformed = await invokeDataCommand<DataTable>('dataTransform', {
-      handle: file?.handle ?? null,
       table: original,
-      rightHandle: rightFile.value?.handle ?? null,
       // Adding the right table to itself starts from the opened one too.
-      rightTable: side === 'right' ? original : rightFile.value && !rightChanged.value ? null : rightTable.value,
-      options: { ...activeImportOptions.value },
+      rightTable: side === 'right' ? original : rightTable.value,
       steps: transformStack.value.steps,
     });
     decisionStack.value = null;
-    if (side === 'left') {
-      leftTable.value = transformed;
-      leftChanged.value = true;
-    } else {
-      rightTable.value = transformed;
-      rightChanged.value = true;
-    }
+    if (side === 'left') leftTable.value = transformed;
+    else rightTable.value = transformed;
     previewScrollTop.value = 0;
     previewScrollLeft.value = 0;
     if (previewScroller.value) {
@@ -730,6 +814,7 @@ async function applyTransforms() {
       previewScroller.value.scrollLeft = 0;
     }
     statusNote.value = `Preview updated (${transformed.rows.length.toLocaleString()} rows).`;
+    await checkFiles();
   } catch (e) {
     report(e);
   } finally {
@@ -802,7 +887,10 @@ async function exportResult(format: 'xlsx' | 'csv' | 'json') {
       decisions: stack?.decisions ?? [],
     });
     // The exceptions file leaves matched rows out, so it does not hold every decision.
-    if (format !== 'csv') savedStack.value = stack;
+    if (format !== 'csv') {
+      savedStack.value = stack;
+      savedSteps.value = transformStacks.value;
+    }
     notify('Saved', `${defaultName} was written.`);
   } catch (e) {
     report(e);
@@ -860,6 +948,16 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
       </nav>
     </header>
 
+    <ul v-if="changedFiles.length" class="warning-list" role="alert">
+      <li v-for="side in changedFiles" :key="side" class="warning-item row between wrap">
+        <span>
+          {{ (side === 'left' ? leftFile : rightFile)?.name }} has changed, or can no longer be read, since it was opened. The
+          rows here are the ones that were opened.
+        </span>
+        <button type="button" class="btn" :disabled="!!busy" @click="reloadChanged(side)">Reload {{ side }} table</button>
+      </li>
+    </ul>
+
     <!-- Step 1: Open & Transform -->
     <div v-if="step === 'open'" class="stage" role="tabpanel" aria-label="Open tables">
       <div class="source-grid">
@@ -867,7 +965,9 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           <div class="row between card-head">
             <div class="grow">
               <h2>Left table</h2>
-              <p class="hint clip">{{ leftTable ? leftTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}</p>
+              <p class="hint" :class="{ clip: leftTable }">
+                {{ leftTable ? leftTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}
+              </p>
             </div>
             <div class="row wrap card-actions">
               <button type="button" class="btn primary" :disabled="!!busy" @click="mayDiscard(() => pickSideFile('left'))">
@@ -896,7 +996,9 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           <div class="row between card-head">
             <div class="grow">
               <h2>Right table</h2>
-              <p class="hint clip">{{ rightTable ? rightTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}</p>
+              <p class="hint" :class="{ clip: rightTable }">
+                {{ rightTable ? rightTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}
+              </p>
             </div>
             <div class="row wrap card-actions">
               <button type="button" class="btn primary" :disabled="!!busy" @click="mayDiscard(() => pickSideFile('right'))">
@@ -2221,12 +2323,6 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   flex: none;
   justify-content: flex-end;
   max-width: 100%;
-}
-.card-head .hint {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .paste-label {
   font-size: 0.85rem;

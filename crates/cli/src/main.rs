@@ -14,7 +14,7 @@ use ff_export::{files::collect, names::forecast, publish, Identity, Outcome};
 use ff_jobs::{Item, Program, Queue, Target, Viewer};
 use serde_json::json;
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::mpsc,
@@ -1234,6 +1234,17 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             }
         }
     }
+    if let Some(state_path) = &c.retry_failed {
+        // What finished in a run that was cut off before it could write its state.
+        for line in std::fs::read_to_string(done_list(state_path))
+            .unwrap_or_default()
+            .lines()
+        {
+            if let Ok(path) = serde_json::from_str::<String>(line) {
+                previous_completed.insert(PathBuf::from(path));
+            }
+        }
+    }
     let beside = beside.iter().map(identify).collect::<Result<Vec<_>>>()?;
     if !c.dry_run {
         std::fs::create_dir_all(&c.out)?;
@@ -1261,7 +1272,14 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         }
     };
     let items: Vec<Item> = if combine {
-        vec![make(own, &steps[0])]
+        let made = own
+            .first()
+            .is_some_and(|(input, _)| previous_completed.contains(&input.path));
+        if made {
+            vec![]
+        } else {
+            vec![make(own, &steps[0])]
+        }
     } else {
         own.into_iter()
             .enumerate()
@@ -1309,24 +1327,36 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         })
         .collect();
     // Write initial interrupted/queued state before running so a crash can resume failed/pending items.
-    if let Some(state_path) = &c.state {
+    let keep = c.state.as_ref().or(c.retry_failed.as_ref());
+    if let Some(state_path) = keep {
+        let queued = items.iter().zip(&item_paths).map(|(i, path)| {
+            json!({
+                "input": i.name,
+                "path": path,
+                "state": "queued",
+                "errorCode": serde_json::Value::Null,
+                "warnings": []
+            })
+        });
         let initial = json!({
             "version": 1,
             "state": "running",
             "params": recipe_params,
-            "items": items.iter().enumerate().map(|(idx, i)| json!({
-                "input": i.name,
-                "path": item_paths[idx],
-                "state": "queued",
-                "errorCode": serde_json::Value::Null,
-                "warnings": []
-            })).collect::<Vec<_>>()
+            "items": previous_completed.iter().map(|p| finished_before(p)).chain(queued).collect::<Vec<_>>()
         });
-        if let Some(parent) = state_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
+        // A list left by another run must be gone before this state can be read with it. The list
+        // of the run being retried goes only after what it holds is in the state.
+        let retried = c.retry_failed.as_ref() == Some(state_path);
+        if !retried {
+            let _ = std::fs::remove_file(done_list(state_path));
         }
-        std::fs::write(state_path, serde_json::to_vec_pretty(&initial).unwrap_or_default())?;
+        save_state(state_path, &initial)?;
+        if retried {
+            let _ = std::fs::remove_file(done_list(state_path));
+        }
     }
+    // Results that only go into an archive are not saved until it is written.
+    let done = keep.filter(|_| c.zip.is_none()).map(|p| done_list(p));
     let s = scratch()?;
     let (tx, rx) = mpsc::channel();
     let q = Queue::new(
@@ -1339,6 +1369,11 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     q.set_limit(speed);
     let job = q.submit(items)?;
     for e in rx {
+        if let (Some(list), Some(path), JobState::Completed) = (&done, item_paths.get(e.index), e.item.state) {
+            if let Err(x) = note_done(list, path) {
+                eprintln!("note: progress could not be saved: {x}");
+            }
+        }
         if !c.json && e.item.state.finished() {
             match &e.item.error {
                 Some(x) => eprintln!("{}: {x}", e.item.name),
@@ -1423,18 +1458,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         .collect();
     if let Some(state_path) = c.state.as_ref().or(c.retry_failed.as_ref()) {
         // Persist resumable state without credentials or raw document content.
-        let mut state_items: Vec<serde_json::Value> = previous_completed
-            .iter()
-            .map(|p| {
-                json!({
-                    "input": p.file_name().unwrap_or_default().to_string_lossy(),
-                    "path": p.to_string_lossy(),
-                    "state": "completed",
-                    "errorCode": serde_json::Value::Null,
-                    "warnings": []
-                })
-            })
-            .collect();
+        let mut state_items: Vec<serde_json::Value> = previous_completed.iter().map(|p| finished_before(p)).collect();
         for (idx, i) in r.items.iter().enumerate() {
             let item_warnings: Vec<&Warning> = i.outputs.iter().flat_map(|o| &o.facts.warnings).collect();
             state_items.push(json!({
@@ -1451,10 +1475,8 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             "params": recipe_params,
             "items": state_items
         });
-        if let Some(parent) = state_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(state_path, serde_json::to_vec_pretty(&saved).unwrap_or_default())?;
+        save_state(state_path, &saved)?;
+        let _ = std::fs::remove_file(done_list(state_path));
     }
     if c.json {
         println!(
@@ -1474,6 +1496,41 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     }
     q.close();
     Ok(r.state == JobState::Completed && met)
+}
+
+/// Where finished files are listed one by one, so that a run cut off midway does not make them again.
+fn done_list(state: &Path) -> PathBuf {
+    let mut name = state.as_os_str().to_owned();
+    name.push(".done");
+    PathBuf::from(name)
+}
+
+fn note_done(list: &Path, input: &str) -> std::io::Result<()> {
+    let line = format!("{}\n", serde_json::Value::from(input));
+    let mut file = std::fs::OpenOptions::new().append(true).create(true).open(list)?;
+    file.write_all(line.as_bytes())
+}
+
+fn finished_before(input: &Path) -> serde_json::Value {
+    json!({
+        "input": input.file_name().unwrap_or_default().to_string_lossy(),
+        "path": input.to_string_lossy(),
+        "state": "completed",
+        "errorCode": serde_json::Value::Null,
+        "warnings": []
+    })
+}
+
+/// Replaces the state file in one step, so that a run cut off while saving leaves the earlier one.
+fn save_state(path: &Path, state: &serde_json::Value) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    std::fs::write(&part, serde_json::to_vec_pretty(state).unwrap_or_default())?;
+    std::fs::rename(&part, path)?;
+    Ok(())
 }
 
 fn components(action: Option<ComponentCmd>, search: String, only: bool, as_json: bool) -> Result<bool> {

@@ -226,3 +226,27 @@ fn a_workbook_fills_one_form_per_row_and_problems_are_named() {
         "{e}"
     );
 }
+
+#[test]
+fn a_picture_of_a_page_becomes_a_searchable_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, _) = markup::to_pdf("Members of the garden", false, 400.0, 300.0, 56.0).unwrap();
+    let v = Pdfium::get().unwrap().open(page, None).unwrap();
+    let mut png = std::io::Cursor::new(vec![]);
+    let shot = v.render(0, 200.0).unwrap();
+    shot.write_to(&mut png, image::ImageFormat::Png).unwrap();
+
+    let step = Operation::Ocr {
+        languages: vec!["eng".into()],
+        mode: OcrMode::Missing,
+        profile: Default::default(),
+        detect: false,
+        pages: vec![],
+        reviewed: vec![],
+    };
+    let picture = input(dir.path(), "picture.png", &png.into_inner());
+    let made = job(dir.path(), vec![picture], vec![step]).unwrap();
+    assert_eq!(made[0].ext, "pdf");
+    let found = words(&std::fs::read(&made[0].file).unwrap());
+    assert!(found.contains("Members of the garden"), "{found}");
+}

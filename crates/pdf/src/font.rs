@@ -138,6 +138,12 @@ pub struct Fonts {
     extra: Vec<Installed>,
     /// Letters stand side by side without pair adjustments or ligatures, as office programs set them.
     pub plain: bool,
+    /// Letters that no bundled font has are taken from a font on this computer.
+    pub installed_too: bool,
+    /// The way a line reads when it is part of a longer paragraph. The line's own letters say otherwise.
+    pub from_right: Option<bool>,
+    /// Faces taken from this computer for letters the bundled ones lack.
+    taken: Vec<usize>,
 }
 
 impl Fonts {
@@ -181,13 +187,29 @@ impl Fonts {
         })
     }
     pub fn shape(&mut self, text: &str, style: Style) -> Result<Vec<Glyph>> {
-        self.shape_parts(itemise(text, style)?)
+        let faces = self.itemise(text, style)?;
+        // Direction belongs to the line as a whole, whatever fonts its letters come from.
+        let line: String = faces.iter().map(|f| f.1).collect();
+        let mut back = runs(&line, self.from_right)
+            .into_iter()
+            .flat_map(|(run, back)| run.chars().map(move |_| back));
+        let mut parts: Vec<(usize, String, bool)> = vec![];
+        for (face, c) in faces {
+            let back = back.next().unwrap_or_default();
+            match parts.last_mut() {
+                Some(l) if l.0 == face && l.2 == back => l.1.push(c),
+                _ => parts.push((face, c.into(), back)),
+            }
+        }
+        self.shape_parts(parts)
     }
     /// Shapes text in one face; the caller has checked that it holds every character.
     pub fn shape_in(&mut self, text: &str, face: usize) -> Result<Vec<Glyph>> {
-        self.shape_parts(vec![(face, text.to_owned())])
+        let parts = runs(text, self.from_right);
+        self.shape_parts(parts.into_iter().map(|(t, back)| (face, t.to_owned(), back)).collect())
     }
-    fn shape_parts(&mut self, parts: Vec<(usize, String)>) -> Result<Vec<Glyph>> {
+    /// Parts of a text in one face and one direction each.
+    fn shape_parts(&mut self, parts: Vec<(usize, String, bool)>) -> Result<Vec<Glyph>> {
         let mut out = Vec::new();
         let off = |t: &[u8; 4]| rustybuzz::Feature::new(ttf_parser::Tag::from_bytes(t), 0, ..);
         let features = if self.plain {
@@ -195,37 +217,31 @@ impl Fonts {
         } else {
             vec![]
         };
-        for (face, part) in parts {
+        for (face, part, back) in parts {
             let own = face.checked_sub(FACES.len()).map(|i| self.extra[i].clone());
             let (data, index) = own
                 .as_ref()
                 .map_or_else(|| (FACES[face].1, 0), |x| (&x.data[..], x.index));
             let f = rustybuzz::Face::from_slice(data, index).ok_or_else(|| FfError::damaged("font"))?;
             let k = 1000.0 / f.units_per_em() as f64;
-            let mut shaped = vec![];
-            let mut rtl = vec![];
-            for (start, run, back) in runs(&part) {
-                let mut b = UnicodeBuffer::new();
-                b.push_str(run);
-                b.set_direction(if back {
-                    rustybuzz::Direction::RightToLeft
-                } else {
-                    rustybuzz::Direction::LeftToRight
-                });
-                // Switched-off pair adjustments make the shaper return some fonts' Hebrew in the wrong order.
-                let s = rustybuzz::shape(&f, if back { &[] } else { &features }, b);
-                let mut v: Vec<_> = s
-                    .glyph_infos()
-                    .iter()
-                    .zip(s.glyph_positions())
-                    .map(|(g, p)| (start + g.cluster as usize, g.glyph_id, *p))
-                    .collect();
-                // Always in reading order; whoever places the glyphs turns them round.
-                if back {
-                    v.reverse();
-                }
-                rtl.resize(rtl.len() + v.len(), back);
-                shaped.extend(v);
+            let mut b = UnicodeBuffer::new();
+            b.push_str(&part);
+            b.set_direction(if back {
+                rustybuzz::Direction::RightToLeft
+            } else {
+                rustybuzz::Direction::LeftToRight
+            });
+            // Switched-off pair adjustments make the shaper return some fonts' Hebrew in the wrong order.
+            let s = rustybuzz::shape(&f, if back { &[] } else { &features }, b);
+            let mut shaped: Vec<_> = s
+                .glyph_infos()
+                .iter()
+                .zip(s.glyph_positions())
+                .map(|(g, p)| (g.cluster as usize, g.glyph_id, *p))
+                .collect();
+            // Always in reading order; whoever places the glyphs turns them round.
+            if back {
+                shaped.reverse();
             }
             let u = self.used.entry(face).or_default();
             // Only this kind of font has a table from codes to glyphs.
@@ -253,7 +269,7 @@ impl Fonts {
                     let all = n + shaped[i..].iter().take_while(|g| g.0 == from).count();
                     let own = || part[from..to].chars().zip(&shaped[i - n..i - n + all]);
                     let apart = all > 1
-                        && !rtl[i]
+                        && !back
                         && part[from..to].chars().count() == all
                         && own().all(|(c, g)| f.glyph_index(c).is_some_and(|x| x.0 as u32 == g.1));
                     match part[from..to].chars().nth(n) {
@@ -281,10 +297,68 @@ impl Fonts {
     }
     /// The bundled face for each character of a text.
     pub fn faces(&self, text: &str, style: Style) -> Result<Vec<usize>> {
-        Ok(itemise(text, style)?
-            .into_iter()
-            .flat_map(|(f, t)| t.chars().map(move |_| f).collect::<Vec<_>>())
-            .collect())
+        Ok(Self::default().itemise(text, style)?.into_iter().map(|f| f.0).collect())
+    }
+    /// The face for each character of a text; fails for a character that no font to be had holds.
+    fn itemise(&mut self, text: &str, style: Style) -> Result<Vec<(usize, char)>> {
+        let base = style.face();
+        let beng = 9 + style.bold as usize;
+        let covers = |f: usize, c: char| {
+            ttf_parser::Face::parse(FACES[f].1, 0)
+                .ok()
+                .and_then(|x| x.glyph_index(c))
+                .is_some()
+        };
+        let shown = |c: &(usize, char)| !c.1.is_control() && !matches!(c.1, '\u{FEFF}' | '\u{FE0E}' | '\u{FE0F}');
+        let mut out: Vec<(usize, char)> = Vec::new();
+        for (at, c) in text.char_indices().filter(shown) {
+            let bengali = matches!(c, '\u{0964}' | '\u{0965}' | '\u{0980}'..='\u{09FF}');
+            // Neutral characters continue the current run so conjuncts and spaces shape together.
+            let neutral = matches!(c, ' ' | '\u{200C}' | '\u{200D}');
+            // A mark stays with its letter wherever that letter's font has it.
+            let before = out
+                .last()
+                .map(|l| l.0)
+                .filter(|f| neutral || unicode_normalization::char::is_combining_mark(c) && self.has(*f, c));
+            let face = match before {
+                Some(f) => f,
+                None if bengali && covers(beng, c) => beng,
+                None if neutral || covers(base, c) => base,
+                None if self.installed_too => self.borrow(&text[at..], c, style).ok_or_else(|| {
+                    let detail = format!("no font on this computer has “{c}”");
+                    FfError::UnsupportedFont {
+                        font: FACES[base].0.into(),
+                        detail,
+                    }
+                })?,
+                None => {
+                    return Err(FfError::UnsupportedFont {
+                        font: FACES[base].0.into(),
+                        detail: format!("no bundled font contains “{c}”"),
+                    })
+                }
+            };
+            out.push((face, c));
+        }
+        Ok(out)
+    }
+    /// A face from this computer for a letter. Neighbours in the same script share one where a font has them all.
+    fn borrow(&mut self, from: &str, c: char, style: Style) -> Option<usize> {
+        if let Some(&f) = self.taken.iter().find(|f| self.has(**f, c)) {
+            return Some(f);
+        }
+        let foreign = |c: &char| !c.is_ascii() && !c.is_whitespace() && !matches!(c, '\u{FE0E}' | '\u{FE0F}');
+        let near: String = from.chars().take_while(foreign).take(40).collect();
+        for text in [near, c.to_string()] {
+            for (_, found) in covering(&text, style) {
+                let i = self.install(found);
+                if self.has(i, c) && self.usable(i) {
+                    self.taken.push(i);
+                    return Some(i);
+                }
+            }
+        }
+        None
     }
     /// Width in units of the font size.
     pub fn width(&mut self, text: &str, style: Style) -> Result<f64> {
@@ -491,24 +565,24 @@ impl Fonts {
     }
 }
 
-/// Parts of a text that read in one direction: start, text, and whether they read from the right.
-fn runs(t: &str) -> Vec<(usize, &str, bool)> {
-    if !t.chars().any(crate::bidi::is_rtl) {
-        return vec![(0, t, false)];
+/// Parts of a text that read in one direction, and whether they read from the right.
+fn runs(t: &str, from_right: Option<bool>) -> Vec<(&str, bool)> {
+    if from_right != Some(true) && !t.chars().any(crate::bidi::is_rtl) {
+        return vec![(t, false)];
     }
     let at: Vec<(usize, &str)> = t.char_indices().map(|(i, c)| (i, &t[i..i + c.len_utf8()])).collect();
     let texts: Vec<&str> = at.iter().map(|a| a.1).collect();
-    let rtl = crate::bidi::reads_from_right([t].into_iter());
+    let rtl = from_right.unwrap_or_else(|| crate::bidi::reads_from_right([t].into_iter()));
     let against = crate::bidi::against(&texts, rtl);
-    let mut out: Vec<(usize, &str, bool)> = vec![];
+    let mut out: Vec<(usize, usize, bool)> = vec![];
     for (k, (i, s)) in at.iter().enumerate() {
         let back = against[k] != rtl;
         match out.last_mut() {
-            Some(l) if l.2 == back => l.1 = &t[l.0..i + s.len()],
-            _ => out.push((*i, s, back)),
+            Some(l) if l.2 == back => l.1 = i + s.len(),
+            _ => out.push((*i, i + s.len(), back)),
         }
     }
-    out
+    out.into_iter().map(|(a, b, back)| (&t[a..b], back)).collect()
 }
 
 /// The table that turns two-byte codes back into characters.
@@ -810,6 +884,99 @@ pub fn draws(doc: &Doc, font: &Dictionary, code: u32, ch: char, wide: bool) -> O
     Some(t.glyph_index_by_name(&name).is_some())
 }
 
+/// What a list of exceptions says, written over an encoding that an archive may name. Where the list has no base of
+/// its own the standard one is meant, whose punctuation and accents sit elsewhere.
+fn listed(doc: &Doc, e: &Dictionary) -> Option<Object> {
+    let base = doc.key(e, "BaseEncoding").and_then(|n| n.as_name().ok());
+    if base == Some(b"MacExpertEncoding") {
+        return None;
+    }
+    let mut to: std::collections::BTreeMap<u8, &[u8]> = Default::default();
+    if base.is_none() {
+        to.extend(STANDARD.iter().map(|(c, n)| (*c, n.as_bytes())));
+    }
+    let mut code = 0u8;
+    let list = doc.key(e, "Differences").and_then(|a| a.as_array().ok());
+    for o in list.into_iter().flatten() {
+        match doc.get(o) {
+            Object::Integer(c) => code = u8::try_from(*c).ok()?,
+            Object::Name(n) => {
+                // A code that stands for no glyph is one the text does not use.
+                if n != b".notdef" {
+                    to.insert(code, n);
+                }
+                code = code.wrapping_add(1);
+            }
+            _ => return None,
+        }
+    }
+    let base = Object::Name(base.unwrap_or(b"WinAnsiEncoding").to_vec());
+    if to.is_empty() {
+        return Some(base);
+    }
+    let differences = to
+        .into_iter()
+        .flat_map(|(c, n)| [Object::Integer(c.into()), Object::Name(n.to_vec())])
+        .collect();
+    Some(Object::Dictionary(Dictionary::from_iter([
+        ("Type", name("Encoding")),
+        ("BaseEncoding", base),
+        ("Differences", Object::Array(differences)),
+    ])))
+}
+
+/// The codes of the standard Latin encoding that mean something else in the Windows one.
+const STANDARD: [(u8, &str); 48] = [
+    (39, "quoteright"),
+    (96, "quoteleft"),
+    (164, "fraction"),
+    (166, "florin"),
+    (168, "currency"),
+    (169, "quotesingle"),
+    (170, "quotedblleft"),
+    (172, "guilsinglleft"),
+    (173, "guilsinglright"),
+    (174, "fi"),
+    (175, "fl"),
+    (177, "endash"),
+    (178, "dagger"),
+    (179, "daggerdbl"),
+    (180, "periodcentered"),
+    (182, "paragraph"),
+    (183, "bullet"),
+    (184, "quotesinglbase"),
+    (185, "quotedblbase"),
+    (186, "quotedblright"),
+    (188, "ellipsis"),
+    (189, "perthousand"),
+    (193, "grave"),
+    (194, "acute"),
+    (195, "circumflex"),
+    (196, "tilde"),
+    (197, "macron"),
+    (198, "breve"),
+    (199, "dotaccent"),
+    (200, "dieresis"),
+    (202, "ring"),
+    (203, "cedilla"),
+    (205, "hungarumlaut"),
+    (206, "ogonek"),
+    (207, "caron"),
+    (208, "emdash"),
+    (225, "AE"),
+    (227, "ordfeminine"),
+    (232, "Lslash"),
+    (233, "Oslash"),
+    (234, "OE"),
+    (235, "ordmasculine"),
+    (241, "ae"),
+    (245, "dotlessi"),
+    (248, "lslash"),
+    (249, "oslash"),
+    (250, "oe"),
+    (251, "germandbls"),
+];
+
 /// Embeds a complete face under an existing simple font whose file is missing. The Latin faces share the
 /// standard fonts' measurements, so nothing on the page moves.
 pub fn embed_standard(doc: &mut Doc, font: ObjectId) -> Result<()> {
@@ -837,26 +1004,21 @@ pub fn embed_standard(doc: &mut Doc, font: ObjectId) -> Result<()> {
     let (ps, data) = FACES[face];
     let f = ttf_parser::Face::parse(data, 0).map_err(|_| FfError::damaged("bundled font"))?;
     let k = 1000.0 / f.units_per_em() as f64;
-    // Only the plain Latin encodings map to the replacement without guesswork.
+    // Only encodings named from the Latin lists map to the replacement without guesswork.
     let enc = match doc.key(&d, "Encoding") {
-        Some(Object::Name(n)) if n == b"WinAnsiEncoding" || n == b"MacRomanEncoding" => n.clone(),
-        None => b"WinAnsiEncoding".to_vec(),
-        Some(Object::Dictionary(e)) if !e.has(b"Differences") => doc
-            .key(e, "BaseEncoding")
-            .and_then(|n| n.as_name().ok())
-            .filter(|n| *n != b"MacExpertEncoding")
-            .unwrap_or(b"WinAnsiEncoding")
-            .to_vec(),
+        Some(Object::Name(n)) if n == b"WinAnsiEncoding" || n == b"MacRomanEncoding" => Object::Name(n.clone()),
+        None => name("WinAnsiEncoding"),
+        Some(Object::Dictionary(e)) => listed(doc, e).ok_or_else(missing)?,
         _ => return Err(missing()),
     };
     let probe = Dictionary::from_iter([
         ("Type", name("Font")),
         ("Subtype", name("TrueType")),
-        ("Encoding", Object::Name(enc.clone())),
+        ("Encoding", enc.clone()),
     ]);
     let table = probe.get_font_encoding(&doc.d).map_err(|_| missing())?;
     let mut widths = vec![];
-    for c in 32..=255u8 {
+    for c in 0..=255u8 {
         let g = table
             .bytes_to_string(&[c])
             .ok()
@@ -894,8 +1056,8 @@ pub fn embed_standard(doc: &mut Doc, font: ObjectId) -> Result<()> {
     for (k, v) in [
         ("Subtype", name("TrueType")),
         ("BaseFont", name(ps)),
-        ("Encoding", Object::Name(enc)),
-        ("FirstChar", 32.into()),
+        ("Encoding", enc),
+        ("FirstChar", 0.into()),
         ("LastChar", 255.into()),
         ("Widths", Object::Array(widths)),
         ("FontDescriptor", desc.into()),
@@ -907,38 +1069,4 @@ pub fn embed_standard(doc: &mut Doc, font: ObjectId) -> Result<()> {
         format!("{base} was missing and {ps} was embedded in its place"),
     );
     Ok(())
-}
-
-/// Splits text into runs per face; fails for characters no bundled face covers.
-fn itemise(text: &str, style: Style) -> Result<Vec<(usize, String)>> {
-    let base = style.face();
-    let beng = 9 + style.bold as usize;
-    let covers = |f: usize, c: char| {
-        ttf_parser::Face::parse(FACES[f].1, 0)
-            .ok()
-            .and_then(|x| x.glyph_index(c))
-            .is_some()
-    };
-    let mut out: Vec<(usize, String)> = Vec::new();
-    for c in text.chars().filter(|c| !c.is_control()) {
-        let bengali = matches!(c, '\u{0964}' | '\u{0965}' | '\u{0980}'..='\u{09FF}');
-        // Neutral characters continue the current run so conjuncts and spaces shape together.
-        let neutral = matches!(c, ' ' | '\u{200C}' | '\u{200D}');
-        let f = match (bengali, neutral, out.last()) {
-            (true, ..) => beng,
-            (_, true, Some(l)) => l.0,
-            _ => base,
-        };
-        if !neutral && !covers(f, c) {
-            return Err(FfError::UnsupportedFont {
-                font: FACES[f].0.into(),
-                detail: format!("no bundled font contains “{c}”"),
-            });
-        }
-        match out.last_mut() {
-            Some(l) if l.0 == f => l.1.push(c),
-            _ => out.push((f, c.to_string())),
-        }
-    }
-    Ok(out)
 }

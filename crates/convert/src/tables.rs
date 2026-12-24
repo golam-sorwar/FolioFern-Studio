@@ -465,13 +465,23 @@ pub fn headed(mut grids: Vec<Grid>, fills: &[(Area, String)], segs: &[Seg]) -> V
         let (x, y) = centre(&s.area);
         inside(a, x, y)
     };
-    let banded = |g: &Grid| {
+    let mostly_painted = |g: &Grid| {
         let on: f32 = painted.iter().map(|f| shared(f, &g.area)).sum();
-        g.rows() == 1
-            && g.cols() > 1
-            && g.cells.iter().filter(|c| !c.spans.is_empty()).count() > 1
-            && on > g.area.w * g.area.h * 0.6
+        on > g.area.w * g.area.h * 0.6
     };
+    let banded = |g: &Grid| {
+        g.rows() == 1 && g.cols() > 1 && g.cells.iter().filter(|c| !c.spans.is_empty()).count() > 1 && mostly_painted(g)
+    };
+    // Bands painted one above another have edges at their ends only, which makes them a table of one column.
+    // Where the words on them plainly stand in several, they are a heading, to be read with the rows under it.
+    grids.retain(|g| {
+        let words = || {
+            let on = flat.iter().copied().filter(|s| inside_of(&g.area, s));
+            crate::layout::lines(on.cloned().collect())
+        };
+        let apart = |l: &Line| l.windows(2).any(|w| w[1].area.x - w[0].area.right() > w[1].size * 2.0);
+        g.cols() > 1 || !mostly_painted(g) || !words().iter().any(apart)
+    });
     grids.sort_by(|a, b| a.area.y.total_cmp(&b.area.y));
     // A heading with lines of its own, standing just above lines with the same columns.
     let mut i = 0;

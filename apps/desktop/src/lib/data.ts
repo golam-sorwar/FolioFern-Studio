@@ -1,4 +1,5 @@
 /** Pure data types, column mapping, virtual windowing, and reversible stacks for Data Studio. */
+import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Warning } from '@/bindings/Warning';
 import { call } from '@/lib/bridge';
 
@@ -842,8 +843,8 @@ function recalculateReport(base: ReconcileReport, decisions: ManualDecision[]): 
 }
 
 /** Creates an immutable decision history rooted at the base reconcile report. */
-export function createDecisionStack(base: ReconcileReport): DecisionStack {
-  const initialDecisions = base.entries.map((entry) => entry.decision).filter((d): d is ManualDecision => d !== null);
+export function createDecisionStack(base: ReconcileReport, kept?: ManualDecision[]): DecisionStack {
+  const initialDecisions = kept ?? base.entries.map((entry) => entry.decision).filter((d): d is ManualDecision => d !== null);
   return {
     base,
     past: [],
@@ -1005,4 +1006,75 @@ export function formatRowLocations(leftRows: RowLocation[], rightRows: RowLocati
   if (leftRows.length) parts.push(fmt('Left', leftRows));
   if (rightRows.length) parts.push(fmt('Right', rightRows));
   return parts.join(' / ') || 'No source row';
+}
+
+/** One side of a comparison: the file its rows were read from, if they still are what that file held. */
+export interface ComparedSide {
+  handle: string | null;
+  import: DataImportOptions;
+  table: DataTable;
+}
+
+export interface ComparedFrom {
+  left: ComparedSide;
+  right: ComparedSide;
+  /** Files the tables were taken from. */
+  origins: string[];
+  /** The result as compared, which the decisions belong to. */
+  base: ReconcileReport;
+}
+
+/** What was compared and decided when the application last ended unexpectedly. */
+export interface RecoveredReview {
+  id: string;
+  left: { file: OpenedFile; options: DataImportOptions } | { table: DataTable };
+  right: { file: OpenedFile; options: DataImportOptions } | { table: DataTable };
+  options: ReconcileOptions;
+  decisions: ManualDecision[];
+  check: string;
+}
+
+/** A short mark of a result. Decisions name its entries, so they are only applied to the same ones again. */
+export function reviewCheck(base: ReconcileReport): string {
+  const text = JSON.stringify(base.entries);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return `${base.entries.length}:${(hash >>> 0).toString(16)}`;
+}
+
+/**
+ * Has the unsaved decisions of one studio written down, so they survive if the application ends
+ * unexpectedly. One request follows another, so that an older state never lands after a newer one.
+ */
+export function reviewKeeper(review: string): (decisions: ManualDecision[], from: ComparedFrom | null) => Promise<void> {
+  /** The comparison that was described already. */
+  let described: ComparedFrom | null = null;
+  let queue: Promise<void> = Promise.resolve();
+  async function send(decisions: ManualDecision[], from: ComparedFrom | null): Promise<void> {
+    if (!decisions.length || !from) {
+      if (described) await call('keepReview', { review, decisions: [] });
+      described = null;
+      return;
+    }
+    if (described === from && (await call('keepReview', { review, decisions }))) return;
+    // A file is named, not copied. Its rows go along only if it no longer reads as it did.
+    const say = (rows: boolean) => {
+      const side = (s: ComparedSide) => ({ ...s, table: s.handle && !rows ? null : s.table });
+      return {
+        left: side(from.left),
+        right: side(from.right),
+        options: from.base.options,
+        check: reviewCheck(from.base),
+        origins: from.origins,
+      };
+    };
+    if (!(await call('keepReview', { review, decisions, from: say(false) })))
+      await call('keepReview', { review, decisions, from: say(true) });
+    described = from;
+  }
+  return (decisions, from) => {
+    const done = queue.then(() => send(decisions, from));
+    queue = done.catch(() => {});
+    return done;
+  };
 }

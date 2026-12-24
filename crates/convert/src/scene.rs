@@ -353,7 +353,7 @@ impl Book {
             }
         }
         // Drawings: painted paths that touch each other and hold little text.
-        let mut groups: Vec<(Area, usize, bool)> = vec![];
+        let mut groups: Vec<(Area, usize, bool, bool)> = vec![];
         for x in c.shapes.iter().take(if figures { 20_000 } else { 0 }) {
             let a = g.user_to_area(x.bounds);
             let rule = a.w.min(a.h) < 3.0 && x.simple;
@@ -362,21 +362,24 @@ impl Book {
                 continue;
             }
             let wide = grown(&a, 3.0);
-            let mut all = (a, 1, !x.simple || x.shade);
+            // A long run of curves or short strokes is a pen's, as a signature is, however small.
+            let pen = x.stroked && x.lead >= 12;
+            let mut all = (a, 1, !x.simple || x.shade || pen, pen);
             groups.retain(|o| {
                 let hit = shared(&wide, &grown(&o.0, 0.1)) > 0.0;
                 if hit {
-                    all = (union(&all.0, &o.0), all.1 + o.1, all.2 | o.2);
+                    all = (union(&all.0, &o.0), all.1 + o.1, all.2 | o.2, all.3 | o.3);
                 }
                 !hit
             });
             groups.push(all);
         }
         let grid = crate::tables::ruled(&s.level, &s.upright, segs);
-        for (a, n, odd) in groups {
+        for (a, n, odd, pen) in groups {
             let words: f32 = segs.iter().map(|t| shared(&t.area, &a)).sum();
             let table = grid.iter().any(|t| shared(&t.area, &a) > 0.5 * a.w * a.h);
-            if a.w < 20.0 || a.h < 20.0 || n < 3 && !odd || words > a.w * a.h * 0.22 || table {
+            let small = (a.w < 20.0 || a.h < 20.0) && !(pen && a.w >= 10.0 && a.h >= 5.0);
+            if small || n < 3 && !odd || words > a.w * a.h * 0.22 || table {
                 s.skipped += (odd || a.w > 20.0 && a.h > 20.0 && !table) as usize;
                 continue;
             }
@@ -562,10 +565,120 @@ fn turn(s: &walk::Show, g: &PageGeo) -> i32 {
     }
 }
 
+/// Bold, italic and colour of a piece of text.
+fn style(s: &walk::Show) -> (bool, bool, String) {
+    let n = s.font.name.to_ascii_lowercase();
+    (
+        n.contains("bold") || n.contains("black") || n.contains("heavy") || s.font.style.bold,
+        n.contains("italic") || n.contains("oblique") || s.font.style.italic,
+        if s.mode == 3 {
+            String::new()
+        } else {
+            s.at.fill.to_string()
+        },
+    )
+}
+
+/// The lines of a page. A change of font ends a line, but text that runs from the right can only be put in order
+/// as a whole, so there the parts that stand side by side in one style are one line again.
+fn whole_lines(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<walk::Line> {
+    let lines = walk::lines(c);
+    let from_right = |l: &walk::Line| {
+        l.shows.iter().any(|s| {
+            let s = &c.shows[*s];
+            let said = s.said.iter().flat_map(|w| w.1.chars());
+            said.chain(s.glyphs.iter().flat_map(|g| g.text.chars()))
+                .any(bidi::is_rtl)
+        })
+    };
+    if !lines.iter().any(from_right) {
+        return lines;
+    }
+    struct Place {
+        line: walk::Line,
+        /// Direction of the baseline, how far it is from the origin, and where the line starts and ends on it.
+        turn: i32,
+        off: f64,
+        from: f64,
+        to: f64,
+        unit: f64,
+        em: f64,
+        look: (bool, bool, String, Option<String>),
+    }
+    let mut at: Vec<Place> = lines
+        .into_iter()
+        .map(|line| {
+            let s = &c.shows[line.shows[0]];
+            let m = s.matrix.0;
+            let unit = m[0].hypot(m[1]).max(1e-9);
+            let (x, y) = (m[0] / unit, m[1] / unit);
+            let start = m[4] * x + m[5] * y;
+            let ends = line.glyphs.iter().fold((f64::MAX, f64::MIN), |e, g| {
+                (e.0.min(g.x * unit), e.1.max((g.x + g.advance) * unit))
+            });
+            let (cx, cy) = centre(&g.user_to_area(walk::line_box(c, &line, 0..line.glyphs.len())));
+            let (bold, italic, colour) = style(s);
+            let link = links.iter().find(|l| inside(&l.0, cx, cy)).map(|l| l.1.clone());
+            Place {
+                turn: y.atan2(x).to_degrees().round() as i32,
+                off: m[5] * x - m[4] * y,
+                from: start + ends.0,
+                to: start + ends.1,
+                unit,
+                em: s.size.abs() * s.stretch.abs() * unit,
+                look: (bold, italic, colour, link),
+                line,
+            }
+        })
+        .collect();
+    at.sort_by(|a, b| a.turn.cmp(&b.turn).then(a.off.total_cmp(&b.off)));
+    // Number the baselines, so that the parts of each can be taken from its start.
+    let mut base = (i32::MIN, 0.0, 0usize);
+    let mut at: Vec<(usize, Place)> = at
+        .into_iter()
+        .map(|p| {
+            if p.turn != base.0 || p.off - base.1 > 0.05 * p.em {
+                base = (p.turn, p.off, base.2 + 1);
+            }
+            (base.2, p)
+        })
+        .collect();
+    at.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.from.total_cmp(&b.1.from)));
+    let mut out: Vec<(usize, Place)> = vec![];
+    for (n, p) in at {
+        if let Some((_, l)) = out.last_mut().filter(|l| l.0 == n) {
+            let gap = p.from - l.to;
+            let f = &c.shows[l.line.shows[0]];
+            let s = &c.shows[p.line.shows[0]];
+            if gap > -0.3 * l.em
+                && gap < l.em
+                && l.look == p.look
+                && f.mode == s.mode
+                && (l.unit - p.unit).abs() < 1e-3 * l.unit
+                && (from_right(&l.line) || from_right(&p.line))
+            {
+                let m = f.matrix.0;
+                let (dx, dy) = (s.matrix.0[4] - m[4], s.matrix.0[5] - m[5]);
+                let along = (dx * m[0] + dy * m[1]) / (l.unit * l.unit);
+                l.line.glyphs.extend(p.line.glyphs.into_iter().map(|mut g| {
+                    g.x += along;
+                    g
+                }));
+                l.line.shows.extend(p.line.shows);
+                l.line.text += &p.line.text;
+                l.to = l.to.max(p.to);
+                continue;
+            }
+        }
+        out.push((n, p));
+    }
+    out.into_iter().map(|p| p.1.line).collect()
+}
+
 fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
     let mut out: Vec<Seg> = vec![];
     let mut spoken = HashSet::new();
-    for l in walk::lines(c) {
+    for l in whole_lines(c, g, links) {
         let first = &c.shows[l.shows[0]];
         let m = first.matrix.0;
         let size = (first.size.abs() * m[2].hypot(m[3]) * g.unit) as f32;
@@ -583,21 +696,42 @@ fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
             .zip(&owner)
             .map(|(g, s)| match &c.shows[*s].said {
                 Some((n, words)) => spoken.insert(*n).then_some(&**words),
-                None => Some(g.text.as_str()),
+                None => (!c.shows[*s].font.silent(g.code)).then_some(g.text.as_str()),
             })
             .collect();
         let texts: Vec<&str> = said.iter().map(|t| t.unwrap_or("")).collect();
         let rtl = texts.iter().any(|t| t.chars().any(bidi::is_rtl));
         // Letters that run from the right are mostly painted from the left, so they are put in reading order.
-        let order: Vec<usize> = if rtl {
+        // A blank between them has its place in that order too, so it is noted before they are moved.
+        let mut order: Vec<Option<usize>> = (0..texts.len()).map(Some).collect();
+        let mut turned: HashMap<usize, String> = HashMap::new();
+        if rtl {
             let mut seen: Vec<usize> = (0..texts.len()).collect();
             seen.sort_by(|a, b| l.glyphs[*a].x.total_cmp(&l.glyphs[*b].x));
-            let shown: Vec<&str> = seen.iter().map(|i| texts[*i]).collect();
-            let read = bidi::reading(&shown, bidi::reads_from_right(shown.iter().copied())).0;
-            read.into_iter().map(|i| seen[i]).collect()
-        } else {
-            (0..texts.len()).collect()
-        };
+            let mut shown: Vec<(Option<usize>, &str)> = vec![];
+            for (k, &i) in seen.iter().enumerate() {
+                if let Some(&p) = k.checked_sub(1).and_then(|k| seen.get(k)) {
+                    let (p, n) = (&l.glyphs[p], &l.glyphs[i]);
+                    if n.x - (p.x + p.advance) > 0.18 * em {
+                        shown.push((None, " "));
+                    }
+                }
+                shown.push((Some(i), texts[i]));
+            }
+            let plain: Vec<&str> = shown.iter().map(|s| s.1).collect();
+            let right = bidi::reads_from_right(plain.iter().copied());
+            let (read, against) = bidi::reading(&plain, right);
+            order = read.iter().map(|&k| shown[k].0).collect();
+            // Some files name a bracket among these letters after its look rather than its meaning.
+            let back = || read.iter().zip(&against).filter(|r| *r.1 != right).map(|r| shown[*r.0]);
+            if bidi::brackets_by_look(back().map(|s| s.1)) {
+                for (i, text) in back().filter_map(|s| Some((s.0?, s.1))) {
+                    if text.chars().any(|c| bidi::mirrored(c).is_some()) {
+                        turned.insert(i, text.chars().map(|c| bidi::mirrored(c).unwrap_or(c)).collect());
+                    }
+                }
+            }
+        }
         let unseen = first.at.clip.is_some_and(|k| {
             let b = walk::line_box(c, &l, 0..l.glyphs.len());
             b[2] <= k[0] || b[0] >= k[2] || b[3] <= k[1] || b[1] >= k[3]
@@ -607,35 +741,38 @@ fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
         }
         let look = |i: usize, a: &Area| {
             let s = &c.shows[owner[i]];
-            let n = s.font.name.to_ascii_lowercase();
+            let (bold, italic, colour) = style(s);
             let (x, y) = centre(a);
             Look {
-                bold: n.contains("bold") || n.contains("black") || n.contains("heavy") || s.font.style.bold,
-                italic: n.contains("italic") || n.contains("oblique") || s.font.style.italic,
+                bold,
+                italic,
                 font: s.font.name.clone(),
-                colour: if s.mode == 3 {
-                    String::new()
-                } else {
-                    s.at.fill.to_string()
-                },
+                colour,
                 link: links.iter().find(|l| inside(&l.0, x, y)).map(|l| l.1.clone()),
             }
         };
         let mut cur: Option<Seg> = None;
         let mut word = true;
         let mut before: Option<usize> = None;
-        for &i in &order {
+        let mut spaced = false;
+        for i in order {
+            let Some(i) = i else {
+                (word, spaced) = (true, true);
+                if let Some(s) = cur.as_mut().filter(|s| !s.text.ends_with(' ')) {
+                    s.text.push(' ');
+                }
+                continue;
+            };
             let x = &l.glyphs[i];
-            let gap = before.is_some_and(|p| {
-                let p = &l.glyphs[p];
-                let ahead = x.x - (p.x + p.advance);
-                let behind = if rtl { p.x - (x.x + x.advance) } else { f64::MIN };
-                ahead.max(behind) > 0.18 * em
-            });
-            let spaced = before.is_some_and(|p| said[p].is_some_and(|t| t.trim().is_empty()));
-            before = Some(i);
+            let gap = !rtl
+                && before.is_some_and(|p| {
+                    let p = &l.glyphs[p];
+                    x.x - (p.x + p.advance) > 0.18 * em
+                });
+            let led = spaced || before.is_some_and(|p| said[p].is_some_and(|t| t.trim().is_empty()));
+            (before, spaced) = (Some(i), false);
             // A letter whose words were already said only widens what stands there.
-            let text = said[i].unwrap_or("");
+            let text = turned.get(&i).map_or(said[i].unwrap_or(""), String::as_str);
             let blank = said[i].is_some() && text.trim().is_empty();
             if blank || gap {
                 word = true;
@@ -654,7 +791,7 @@ fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
             }
             let s = cur.get_or_insert_with(|| Seg {
                 // A leading space marks a word break that the box alone would hide.
-                text: if spaced || gap { " ".into() } else { String::new() },
+                text: if led || gap { " ".into() } else { String::new() },
                 area,
                 size,
                 look: Rc::new(k),

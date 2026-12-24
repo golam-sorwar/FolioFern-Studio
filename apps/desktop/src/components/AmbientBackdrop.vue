@@ -150,8 +150,14 @@
     transform: translate3d(22px, -14px, 0);
   }
 }
-:global(:root[data-theme='contrast']) .ambient {
+/* The whole selector goes inside: what follows a :global() is dropped, and the rule would hide the page. */
+:global(:root[data-theme='contrast'] .ambient) {
   display: none;
+}
+/* Endless movement keeps a computer without a graphics card busy all the time, so it is only for those who ask. */
+:global(:root:not([data-motion='full']) .ambient *) {
+  animation: none !important;
+  will-change: auto !important;
 }
 @media (max-width: 900px) {
   .sheet.one,

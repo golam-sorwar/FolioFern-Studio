@@ -32,7 +32,8 @@ pub fn against(t: &[&str], rtl: bool) -> Vec<bool> {
             None
         }
     };
-    let k: Vec<Option<bool>> = t.iter().map(kind).collect();
+    let mut k: Vec<Option<bool>> = t.iter().map(kind).collect();
+    pairs(t, &mut k, rtl);
     // After Arabic letters a dash separates numbers instead of joining them.
     let arabic = t.iter().flat_map(|s| s.chars()).any(|c| is_rtl(c) && c > '\u{5FF}');
     let mut out = vec![false; t.len()];
@@ -58,6 +59,41 @@ pub fn against(t: &[&str], rtl: bool) -> Vec<bool> {
         i = j;
     }
     out
+}
+/// Settles the direction of bracket pairs before what stands around them, so that one bracket of a pair is never
+/// drawn the other way round from its partner.
+fn pairs(t: &[&str], k: &mut [Option<bool>], rtl: bool) {
+    let mut open: Vec<(usize, char)> = vec![];
+    for (i, s) in t.iter().enumerate() {
+        let mut chars = s.chars();
+        let Some((c, m)) = chars
+            .next()
+            .filter(|_| chars.next().is_none())
+            .and_then(|c| Some((c, mirrored(c)?)))
+        else {
+            continue;
+        };
+        // Either bracket may open: text may be given as it is seen or as it is meant.
+        let Some(at) = open.iter().rposition(|o| o.1 == m) else {
+            open.push((i, c));
+            continue;
+        };
+        let from = open[at].0;
+        open.truncate(at);
+        let mut inside = t[from + 1..i].iter().flat_map(|s| s.chars());
+        // As Unicode has it, numbers count with the letters from the right.
+        let along = |c: char| if rtl { is_rtl(c) || c.is_numeric() } else { is_ltr(c) };
+        if inside.clone().any(along) {
+            (k[from], k[i]) = (Some(rtl), Some(rtl));
+        } else if inside.any(|c| is_rtl(c) || is_ltr(c)) {
+            // Against the paragraph only between letters that run that way too; digits don't say.
+            let letter = |c: &char| is_rtl(*c) || is_ltr(*c) && !c.is_numeric();
+            let before = t[..from].iter().rev().flat_map(|s| s.chars().rev()).find(letter);
+            let after = t[i + 1..].iter().flat_map(|s| s.chars()).find(letter);
+            let apart = [before, after].iter().all(|c| c.is_some_and(|c| is_rtl(c) != rtl));
+            (k[from], k[i]) = (Some(rtl != apart), Some(rtl != apart));
+        }
+    }
 }
 /// Turns boxes along a line from where they stand into reading distances, or back. The boxes are in reading order.
 pub fn mirror(boxes: &mut [[f64; 2]], against: &[bool], rtl: bool, back: bool) {
@@ -107,6 +143,58 @@ pub fn reading(t: &[&str], rtl: bool) -> (Vec<usize>, Vec<bool>) {
         i = j;
     }
     (order, a)
+}
+
+/// Which pieces of a line, given from left to right, a reader takes for text from the right and therefore
+/// mirrors. This is the rule PDFium follows: letters give the direction, digits keep it, and what has none of its
+/// own goes with what was met before it, going the way the line reads.
+pub fn mirrored_by_readers(t: &[&str]) -> Vec<bool> {
+    #[derive(PartialEq, Clone, Copy)]
+    enum Kind {
+        Right,
+        Left,
+        Weak,
+        Neutral,
+    }
+    let kind = |c: char| {
+        if c.is_numeric() || is_mark(c) || "+-,.:/#$%\u{A0}\u{60C}".contains(c) {
+            Kind::Weak
+        } else if is_rtl(c) {
+            Kind::Right
+        } else if c.is_alphabetic() {
+            Kind::Left
+        } else {
+            Kind::Neutral
+        }
+    };
+    // Stretches of one kind, as the first and last piece they touch.
+    let mut runs: Vec<(Kind, usize, usize)> = vec![];
+    for (i, s) in t.iter().enumerate() {
+        for k in s.chars().map(kind) {
+            match runs.last_mut() {
+                Some(r) if r.0 == k => r.2 = i,
+                _ => runs.push((k, i, i)),
+            }
+        }
+    }
+    let count = |k: Kind| runs.iter().filter(|r| r.0 == k).count();
+    let right = count(Kind::Right) > count(Kind::Left);
+    if right {
+        runs.reverse();
+    }
+    let mut out = vec![false; t.len()];
+    let mut now = right;
+    for (k, from, to) in runs {
+        match k {
+            Kind::Right => now = true,
+            Kind::Left => now = false,
+            _ => {}
+        }
+        if k == Kind::Right || k == Kind::Neutral && now {
+            out[from..=to].fill(true);
+        }
+    }
+    out
 }
 
 /// The bracket seen where the other one is meant, or none for other characters.
@@ -222,6 +310,24 @@ mod tests {
         assert_eq!(read("0100-555 רפסמ", true), "מספר 0100-555");
         assert_eq!(read("Say םולש now", false), "Say שלום now");
         assert_eq!(read("plain text", false), "plain text");
+    }
+    #[test]
+    fn brackets_of_a_pair_keep_to_one_side() {
+        let sides = |t: &str, rtl: bool| {
+            let w = words(t);
+            let a = against(&w.iter().map(String::as_str).collect::<Vec<_>>(), rtl);
+            t.chars()
+                .zip(a)
+                .filter(|(c, _)| mirrored(*c).is_some())
+                .map(|(_, a)| a != rtl)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sides("אב (2024) harbour", true), [true, true]);
+        assert_eq!(sides("אב in (2024) וג", true), [true, true]);
+        assert_eq!(sides("אב (note) x", true), [true, true]);
+        assert_eq!(sides("Fern (Hill) x אב", true), [false, false]);
+        assert_eq!(sides("אב Fern (Hill) Fern וג", true), [false, false]);
+        assert_eq!(sides("say (שלום) now", false), [false, false]);
     }
     #[test]
     fn places_survive_the_way_there_and_back() {

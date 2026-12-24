@@ -53,6 +53,33 @@
 - Photos stored in an unusual wrapping can be compressed, and flattening keeps comments it can't draw
 - No more names like `survey-.csv`, and notes say what their numbers count
 
+**Finding your way and staying safe**
+
+- Search understands everyday words, such as “make smaller”, “join files”, “rotate a picture” and “dark mode”, on Home, All tools and the search box
+- Closing a tab or QuireHut while something is still working, or with form fields, review choices or table steps not saved, asks first
+- Words typed in a box but not yet put on a page are no longer left out of a saved copy without notice
+- A file that takes a moment to open is named on screen, and a double click opens it once
+- The PDF tools stay on one row and panels fit in the smallest window
+- A long comparison no longer holds up other clicks, and closing a document frees its pages
+- Choosing high contrast no longer hides the window
+- The background stays still unless Movement is set to More, so an idle window no longer keeps the processor busy
+- Review decisions in Data Studio come back after a crash
+- The rows you compare are the rows you see, you are told when a file changed since it was opened, and files with different delimiters can be joined
+- An interrupted rename gives every file its own name back and says so at the next start. Rename and Pack accept any kind of file
+- A sync preview and a folder comparison are no longer cut off at 40 lines, and a saved transfer list can be opened in the window
+- After a stopped command-line run, `--retry-failed` makes only what is missing
+
+**Right-to-left text, repair and printing**
+
+- Editing right-to-left text no longer mirrors or doubles brackets
+- Repairing a cut file no longer fills empty pages with unrelated data
+- Arabic, Hebrew and Bengali text made from Markdown is drawn and read back in the right order
+- Added text, stamps and plain-text files accept any writing that a font on this computer has
+- PDF/A accepts forms whose standard fonts list their own signs
+- Small drawn signatures are kept in Word and HTML, and printed sheets show notes and marks that carry no drawing
+- Two-tier table headings stay with their table in Excel
+- `quirehut-cli recognise` makes a searchable PDF from a picture
+
 ## 0.4.0 · Markdown Studio
 
 **Markdown**

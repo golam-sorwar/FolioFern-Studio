@@ -185,7 +185,7 @@ defineExpose({ start });
       ><button type="button" class="icon-btn" aria-label="Previous match" @click="step(-1)">
         <AppIcon name="up" :size="16" /></button
       ><button type="button" class="icon-btn" aria-label="Next match" @click="step(1)"><AppIcon name="down" :size="16" /></button
-      ><button type="button" class="icon-btn" aria-label="Close search" @click="emit('close')">
+      ><button type="button" class="icon-btn" aria-label="Close search" title="Close search" @click="emit('close')">
         <AppIcon name="close" :size="16" />
       </button>
     </div>

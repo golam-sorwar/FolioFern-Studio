@@ -374,6 +374,8 @@ describe('the guided fill panel', () => {
         entries,
         pendingText: shallowRef(null),
         pendingContent: shallowRef(null),
+        unplaced: ref(''),
+        style: reactive({ text: '' }),
         redactDpi: ref(200),
         draft: ref(null),
         busy: ref(false),

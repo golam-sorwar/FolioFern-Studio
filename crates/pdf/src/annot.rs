@@ -213,6 +213,189 @@ fn appearance(doc: &mut Doc, c: Canvas, b: [f64; 4], page: ObjectId) -> Result<O
     Ok(Object::Dictionary(Dictionary::from_iter([("N", id.into())])))
 }
 
+fn highlight(c: &mut Canvas, boxes: &[[f64; 4]], col: &str) {
+    let n = add_named(
+        &mut c.states,
+        "Gm",
+        Object::Dictionary(Dictionary::from_iter([("BM", name("Multiply"))])),
+    );
+    let _ = writeln!(c.ops, "/{n} gs {col} rg");
+    for b in boxes {
+        let _ = writeln!(
+            c.ops,
+            "{:.2} {:.2} {:.2} {:.2} re f",
+            b[0],
+            b[1],
+            b[2] - b[0],
+            b[3] - b[1]
+        );
+    }
+}
+
+/// The lines of an underline, a strike through or a wavy underline.
+fn rule(c: &mut Canvas, k: AnnotKind, boxes: &[[f64; 4]], col: &str) {
+    let _ = writeln!(c.ops, "{col} RG");
+    for b in boxes {
+        let t = b[3] - b[1];
+        let w = (t * 0.06).max(0.5);
+        let _ = write!(c.ops, "{w:.2} w ");
+        let y = if k == AnnotKind::StrikeOut {
+            b[1] + t * 0.42
+        } else {
+            b[1] + t * 0.08
+        };
+        if k == AnnotKind::Squiggly {
+            let s = (t * 0.12).max(1.0);
+            let _ = write!(c.ops, "{:.2} {y:.2} m ", b[0]);
+            let (mut x, mut i) = (b[0] + s, 1);
+            while x < b[2] && i < 10_000 {
+                let _ = write!(c.ops, "{x:.2} {:.2} l ", y + if i % 2 == 1 { s } else { 0.0 });
+                x += s;
+                i += 1;
+            }
+            c.ops += "S\n";
+        } else {
+            let _ = writeln!(c.ops, "{:.2} {y:.2} m {:.2} {y:.2} l S", b[0], b[2]);
+        }
+    }
+}
+
+/// The small sheet that stands for a note, with its top left corner given. Returns the room it takes.
+fn note_icon(c: &mut Canvas, x: f64, y: f64, col: &str) -> [f64; 4] {
+    // The writing on it has to show whatever colour the note is.
+    let dark = col.split(' ').filter_map(|v| v.parse::<f64>().ok()).sum::<f64>() < 1.2;
+    let ink = if dark { "1" } else { "0.2" };
+    let _ = write!(
+        c.ops,
+        "{col} rg 0.2 G 0.8 w {:.2} {:.2} 18 18 re B {ink} G 1.2 w ",
+        x + 1.0,
+        y - 19.0
+    );
+    for i in 0..3 {
+        let at = y - 6.0 - 4.0 * i as f64;
+        let _ = write!(c.ops, "{:.2} {at:.2} m {:.2} {at:.2} l S ", x + 5.0, x + 15.0);
+    }
+    [x, y - 20.0, x + 20.0, y]
+}
+
+/// Gives comments that bring no drawing the one a reader would show for them, so that they can be painted into a
+/// page. Those whose look can't be told from what they hold, such as free text and stamps, are left as they are.
+pub(crate) fn draw_missing(doc: &mut Doc) -> Result<()> {
+    for page in doc.page_ids() {
+        let mut list = ids(doc, page);
+        let up = doc.geo(page)?.to_upright();
+        let mut changed = false;
+        for o in list.iter_mut() {
+            let Ok(d) = doc.get(o).as_dict() else { continue };
+            let flags = doc.key(d, "F").and_then(crate::doc::num).unwrap_or(0.0) as i64;
+            let drawn = doc.sub(d, "AP").is_some_and(|a| a.has(b"N"));
+            // A reply belongs to the comment it answers and has no mark of its own.
+            if drawn || flags & (2 | 32) != 0 || d.has(b"IRT") {
+                continue;
+            }
+            let Some(area) = doc.rect_of(d, "Rect") else { continue };
+            let mut bb = up.bounds(area);
+            let kind = kind(d);
+            let colour = |key: &str| match doc.key(d, key).map(|c| doc.numbers(c)).as_deref() {
+                Some([g]) => Some(format!("{g:.4} {g:.4} {g:.4}")),
+                Some([r, g, b]) => Some(format!("{r:.4} {g:.4} {b:.4}")),
+                _ => None,
+            };
+            let points = |o: &Object| -> Vec<(f64, f64)> {
+                let n = doc.numbers(o);
+                n.as_chunks::<2>().0.iter().map(|p| up.apply(p[0], p[1])).collect()
+            };
+            let marked = || -> Vec<[f64; 4]> {
+                let quads = doc.key(d, "QuadPoints").map(&points).unwrap_or_default();
+                let boxes: Vec<_> = quads
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|q| {
+                        q.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, p| {
+                            [a[0].min(p.0), a[1].min(p.1), a[2].max(p.0), a[3].max(p.1)]
+                        })
+                    })
+                    .collect();
+                if boxes.is_empty() {
+                    vec![bb]
+                } else {
+                    boxes
+                }
+            };
+            let width = doc
+                .sub(d, "BS")
+                .and_then(|b| doc.key(b, "W"))
+                .and_then(crate::doc::num)
+                .unwrap_or(1.0)
+                .clamp(0.0, 100.0);
+            let line = colour("C").unwrap_or_else(|| "0 0 0".into());
+            let mut c = Canvas::default();
+            if let Some(a) = doc.key(d, "CA").and_then(crate::doc::num) {
+                c.alpha(a as f32);
+            }
+            match kind.as_str() {
+                "Text" => {
+                    let col = colour("C").unwrap_or_else(|| "1 0.85 0.2".into());
+                    bb = note_icon(&mut c, bb[0], bb[3], &col);
+                }
+                "Highlight" => highlight(&mut c, &marked(), &colour("C").unwrap_or_else(|| "1 1 0".into())),
+                "Underline" => rule(&mut c, AnnotKind::Underline, &marked(), &line),
+                "StrikeOut" => rule(&mut c, AnnotKind::StrikeOut, &marked(), &line),
+                "Squiggly" => rule(&mut c, AnnotKind::Squiggly, &marked(), &line),
+                "Square" | "Circle" => {
+                    let shape = if kind == "Square" {
+                        ShapeKind::Rectangle
+                    } else {
+                        ShapeKind::Ellipse
+                    };
+                    let h = width / 2.0;
+                    let corners = [(bb[0] + h, bb[1] + h), (bb[2] - h, bb[3] - h)];
+                    let fill = colour("IC");
+                    if let Some(f) = &fill {
+                        let _ = writeln!(c.ops, "{f} rg");
+                    }
+                    let paint = match (fill.is_some(), colour("C").is_some() && width > 0.0) {
+                        (true, true) => "B",
+                        (true, false) => "f",
+                        (false, _) => "S",
+                    };
+                    let path = draw::path(shape, &corners, &[], width)?;
+                    let _ = writeln!(c.ops, "{line} RG {width:.2} w {path} {paint}");
+                }
+                "Line" | "Ink" => {
+                    let strokes: Vec<Vec<(f64, f64)>> = match doc.key(d, "InkList").and_then(|a| a.as_array().ok()) {
+                        Some(a) => a.iter().map(&points).collect(),
+                        None => doc.key(d, "L").map(&points).into_iter().collect(),
+                    };
+                    if strokes.iter().all(|s| s.len() < 2) {
+                        continue;
+                    }
+                    for s in strokes.iter().filter(|s| s.len() > 1) {
+                        let path = draw::path(ShapeKind::Polyline, s, &[], width)?;
+                        let _ = writeln!(c.ops, "{line} RG {width:.2} w 1 J 1 j {path} S");
+                    }
+                }
+                _ => continue,
+            }
+            let mut d = d.clone();
+            d.set("Rect", rect(doc.geo(page)?.from_upright().bounds(bb)));
+            d.set("AP", appearance(doc, c, bb, page)?);
+            match o {
+                Object::Reference(id) => {
+                    doc.d.objects.insert(*id, Object::Dictionary(d));
+                }
+                _ => *o = Object::Dictionary(d),
+            }
+            changed = true;
+        }
+        if changed {
+            doc.dict_mut(page)?.set("Annots", Object::Array(list));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn add(
     doc: &mut Doc,
@@ -275,49 +458,11 @@ pub fn add_drawn(
     });
     let sub = match k {
         AnnotKind::Highlight => {
-            let n = add_named(
-                &mut c.states,
-                "Gm",
-                Object::Dictionary(Dictionary::from_iter([("BM", name("Multiply"))])),
-            );
-            let _ = writeln!(c.ops, "/{n} gs {col} rg");
-            for b in &boxes {
-                let _ = writeln!(
-                    c.ops,
-                    "{:.2} {:.2} {:.2} {:.2} re f",
-                    b[0],
-                    b[1],
-                    b[2] - b[0],
-                    b[3] - b[1]
-                );
-            }
+            highlight(&mut c, &boxes, &col);
             "Highlight"
         }
         AnnotKind::Underline | AnnotKind::StrikeOut | AnnotKind::Squiggly => {
-            let _ = writeln!(c.ops, "{col} RG");
-            for b in &boxes {
-                let t = b[3] - b[1];
-                let w = (t * 0.06).max(0.5);
-                let _ = write!(c.ops, "{w:.2} w ");
-                let y = if k == AnnotKind::StrikeOut {
-                    b[1] + t * 0.42
-                } else {
-                    b[1] + t * 0.08
-                };
-                if k == AnnotKind::Squiggly {
-                    let s = (t * 0.12).max(1.0);
-                    let _ = write!(c.ops, "{:.2} {y:.2} m ", b[0]);
-                    let (mut x, mut i) = (b[0] + s, 1);
-                    while x < b[2] {
-                        let _ = write!(c.ops, "{x:.2} {:.2} l ", y + if i % 2 == 1 { s } else { 0.0 });
-                        x += s;
-                        i += 1;
-                    }
-                    c.ops += "S\n";
-                } else {
-                    let _ = writeln!(c.ops, "{:.2} {y:.2} m {:.2} {y:.2} l S", b[0], b[2]);
-                }
-            }
+            rule(&mut c, k, &boxes, &col);
             match k {
                 AnnotKind::Underline => "Underline",
                 AnnotKind::StrikeOut => "StrikeOut",
@@ -325,24 +470,7 @@ pub fn add_drawn(
             }
         }
         AnnotKind::Note => {
-            let (x, y) = (bb[0], bb[3]);
-            bb = [x, y - 20.0, x + 20.0, y];
-            let _ = write!(
-                c.ops,
-                "{col} rg 0.2 G 0.8 w {:.2} {:.2} 18 18 re B 0.2 g 1.2 w ",
-                x + 1.0,
-                y - 19.0
-            );
-            for i in 0..3 {
-                let _ = write!(
-                    c.ops,
-                    "{:.2} {:.2} m {:.2} {:.2} l S ",
-                    x + 5.0,
-                    y - 6.0 - 4.0 * i as f64,
-                    x + 15.0,
-                    y - 6.0 - 4.0 * i as f64
-                );
-            }
+            bb = note_icon(&mut c, bb[0], bb[3], &col);
             d.set("Name", name("Note"));
             "Text"
         }

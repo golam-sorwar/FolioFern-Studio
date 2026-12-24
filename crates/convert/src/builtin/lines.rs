@@ -307,6 +307,42 @@ fn chunks(t: &str) -> Vec<(String, bool, bool)> {
     out
 }
 
+/// Cuts a word where its direction may change, so that punctuation next to letters or numbers of the other
+/// direction takes its own place on the line. Brackets stay with what they enclose, and the signs of a figure,
+/// such as a percentage, stay with its digits.
+fn sides(t: String, rtl: bool) -> Vec<String> {
+    if !rtl && !t.chars().any(bidi::is_rtl) {
+        return vec![t];
+    }
+    let kind = |c: char| {
+        if bidi::is_rtl(c) {
+            Some(0)
+        } else if c.is_alphanumeric() {
+            Some(1)
+        } else if (c.is_ascii_punctuation() || matches!(c, '\u{2010}'..='\u{2027}'))
+            && bidi::mirrored(c).is_none()
+            && !matches!(c, '%' | '$' | '#')
+        {
+            Some(2)
+        } else {
+            None
+        }
+    };
+    let mut out = vec![String::new()];
+    let mut now = None;
+    for c in t.chars() {
+        let k = kind(c);
+        if k.is_some() && now.is_some() && k != now {
+            out.push(String::new());
+        }
+        now = k.or(now);
+        if let Some(l) = out.last_mut() {
+            l.push(c);
+        }
+    }
+    out
+}
+
 impl Ink {
     fn heights(&mut self, l: &Look) -> (f64, f64) {
         let p = self.primary(&l.family, l.bold, l.italic);
@@ -354,7 +390,12 @@ impl Ink {
                     l.brk = true;
                 }
             }
-            for (t, space, brk) in chunks(&text) {
+            let parts = chunks(&text).into_iter().flat_map(|(t, space, brk)| {
+                let mut v = if space { vec![t] } else { sides(t, look.rtl) };
+                let last = v.pop().map(|t| (t, space, brk));
+                v.into_iter().map(move |t| (t, space, false)).chain(last)
+            });
+            for (t, space, brk) in parts {
                 let atom = Atom {
                     kind: if space { Kind::Space } else { Kind::Word },
                     w: 0.0,

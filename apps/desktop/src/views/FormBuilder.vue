@@ -265,7 +265,7 @@ import ToolShell from '@/components/ToolShell.vue';
 import { call } from '@/lib/bridge';
 import { plural } from '@/lib/format';
 import { useJob } from '@/lib/job';
-import { notify, report, settings } from '@/lib/store';
+import { notify, report, settings, unsaved } from '@/lib/store';
 import { forget } from '@/lib/tiles';
 const props = defineProps<{ id: string; files: OpenedFile[] }>();
 interface Item extends Required<Omit<NewField, 'rule'>> {
@@ -320,7 +320,11 @@ const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   undoStack = ref<{ items: Item[]; gone: string[] }[]>([]);
 let keys = 0,
   restoring = false;
-const { job, starting, run, again } = useJob(props.id);
+const { job, starting, outputs, run, again } = useJob(props.id);
+/** The fields as they were read from the file, to tell whether anything was laid out since. */
+const asRead = ref('');
+const layout = () => JSON.stringify([items.value, gone.value]);
+unsaved.set(props.id, () => (job.value ? outputs.value.some((o) => !o.saved) : !!asRead.value && layout() !== asRead.value));
 const file = computed(() => files.value.find((f) => f.handle && !f.error));
 const sheets = computed(() => (session.value?.info.type === 'pdf' ? session.value.info.pages : [])),
   sheet = computed(() => sheets.value[page.value]),
@@ -340,6 +344,7 @@ function close() {
   session.value = null;
   items.value = [];
   gone.value = [];
+  asRead.value = '';
   at.value = -1;
   page.value = 0;
   baselines.value = {};
@@ -450,6 +455,7 @@ watch(
           items.value.push(item);
         }
       }
+      asRead.value = layout();
     } catch (e) {
       if (mine === turn) report(e);
     } finally {
@@ -927,10 +933,24 @@ function save() {
     <p v-if="busy && !session" class="muted" role="status">Reading the document…</p>
     <template v-if="session && sheet">
       <div class="row bar">
-        <button type="button" class="icon-btn" aria-label="Previous page" :disabled="page === 0" @click="page--">
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Previous page"
+          title="Previous page"
+          :disabled="page === 0"
+          @click="page--"
+        >
           <AppIcon name="left" :size="18" /></button
         ><span class="num">Page {{ page + 1 }} of {{ sheets.length }}</span
-        ><button type="button" class="icon-btn" aria-label="Next page" :disabled="page + 1 >= sheets.length" @click="page++">
+        ><button
+          type="button"
+          class="icon-btn"
+          aria-label="Next page"
+          title="Next page"
+          :disabled="page + 1 >= sheets.length"
+          @click="page++"
+        >
           <AppIcon name="chevron" :size="18" /></button
         ><span class="grow" /><button type="button" class="link" @click="files = []">Use another file</button>
       </div>

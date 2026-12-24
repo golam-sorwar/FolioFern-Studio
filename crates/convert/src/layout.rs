@@ -935,6 +935,7 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
     let mut found = vec![lead];
     let mut steps: Vec<f32> = vec![];
     let mut wide = 0;
+    let mut tiered = false;
     for (i, r) in rows.iter().enumerate().skip(1) {
         let gap = r.area.y - rows[i - 1].area.bottom();
         if gap > r.area.h * 2.2 || r.segs[0].thing.is_some() {
@@ -975,7 +976,24 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
             wide += 1;
             continue;
         }
-        if over > 0 || hits == 0 || segs.len() < 2 && !(after && gap < r.area.h) {
+        // A heading in two tiers may have nothing of its second under anything of its first, as when one names
+        // a group of columns and stands between them. The row after then lines up with both.
+        let under = |row: &[Seg], of: &[Seg]| {
+            row.iter()
+                .filter(|s| {
+                    of.iter()
+                        .any(|o| s.area.x < o.area.right() && s.area.right() > o.area.x)
+                })
+                .count()
+        };
+        tiered |= i == 1
+            && hits == 0
+            && segs.len() > found[0].len()
+            && rows.get(2).is_some_and(|x| {
+                let next = cells(x);
+                under(&next, &found[0]) > 0 && under(&next, &segs) > 1
+            });
+        if over > 0 || hits == 0 && !(tiered && i == 1) || segs.len() < 2 && !(after && gap < r.area.h) {
             break;
         }
         cols = next;
@@ -988,7 +1006,12 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
     if found.len() < 2 + wide.min(1) {
         return None;
     }
-    let g = tables::aligned(&found, None, None).filter(|g| g.cols() > 1)?;
+    // The name over a group says nothing about where the columns are.
+    let edges = tiered
+        .then(|| tables::aligned(&found[1..], None, None))
+        .flatten()
+        .map(|g| g.xs[1..g.xs.len() - 1].to_vec());
+    let g = tables::aligned(&found, edges.as_deref(), None).filter(|g| g.cols() > 1)?;
     Some((found.len(), g))
 }
 

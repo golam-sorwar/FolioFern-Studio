@@ -1,4 +1,5 @@
 /** The only door to the native side. It carries typed commands and opaque handles, never paths. */
+import type { RecoveredReview } from './data';
 import type { AddedModel } from '@/bindings/AddedModel';
 import type { Capabilities } from '@/bindings/Capabilities';
 import type { Components } from '@/bindings/Components';
@@ -68,8 +69,9 @@ interface Results {
   open: Session;
   close: null;
   unsaved: Unsaved[];
-  recover: { file: OpenedFile; session: Session } | { markdown: MarkdownOpened };
+  recover: { file: OpenedFile; session: Session } | { markdown: MarkdownOpened } | { review: RecoveredReview };
   forgetUnsaved: null;
+  keepReview: boolean;
   edit: Session;
   undo: Session;
   redo: Session;
@@ -198,6 +200,8 @@ interface Results {
     entries: { relativePath: string; bytes: number; sha256: string }[];
   };
   saveTransferManifest: { bytes: number; files: number };
+  restoredNames: { restored: number; left: string[] };
+  openTransferManifest: Results['buildTransferManifest'];
   reviewTransfer: unknown;
   receiveTransfer: unknown;
 }
@@ -239,11 +243,29 @@ async function send(command: object, binary: boolean): Promise<unknown> {
   return binary ? r.arrayBuffer() : r.json();
 }
 
+/** What each system file window answers when nothing is chosen. */
+const chosenNothing: Partial<Record<Command['do'], unknown>> = {
+  pickFiles: [],
+  pickInputFolder: [],
+  pickFolder: null,
+  pickSave: null,
+  pickTransfer: null,
+};
+let choosing = false;
+
 export async function call<K extends Exclude<Command['do'], Drawn>>(
   name: K,
   ...args: object extends Args<K> ? [Args<K>?] : [Args<K>]
 ): Promise<Results[K]> {
-  return (await send({ do: name, ...args[0] }, false)) as Results[K];
+  if (!(name in chosenNothing)) return (await send({ do: name, ...args[0] }, false)) as Results[K];
+  // A second click while the window is on its way must not put another one behind it.
+  if (choosing) return chosenNothing[name] as Results[K];
+  choosing = true;
+  try {
+    return (await send({ do: name, ...args[0] }, false)) as Results[K];
+  } finally {
+    choosing = false;
+  }
 }
 export async function draw<K extends Drawn>(name: K, args: Args<K>): Promise<Pixels> {
   return unpack((await send({ do: name, ...args }, true)) as ArrayBuffer);

@@ -19,7 +19,20 @@ import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { plural } from '@/lib/format';
 import { tableFromPdf } from '@/lib/data';
-import { dropJob, ended, finished, firstValues, jobs, openReviewedTable, report, settings, track, unsaved } from '@/lib/store';
+import {
+  dropJob,
+  ended,
+  finished,
+  firstValues,
+  jobs,
+  openReviewedTable,
+  report,
+  running,
+  settings,
+  track,
+  underWay,
+  unsaved,
+} from '@/lib/store';
 import { addLine, moveLine, putLine, type Lines } from '@/lib/tables';
 import { forget } from '@/lib/tiles';
 import { tableFields, tableOptions, type Values } from '@/lib/tools';
@@ -50,6 +63,7 @@ const saved = computed(() => {
   return !!s && ended(s.state) && s.items.flatMap((i) => i.outputs).some((o) => o.saved);
 });
 unsaved.set(props.id, () => changed.value && !saved.value);
+running.set(props.id, () => underWay(job.value));
 function toStudio() {
   const found = table.value;
   const source = file.value;
@@ -454,10 +468,24 @@ onUnmounted(() => {
       <ResultPanel v-if="job" :job="job" @again="back" />
       <div v-else class="stack form">
         <div class="row pager">
-          <button type="button" class="icon-btn" aria-label="Previous page" :disabled="page === 0" @click="page--">
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Previous page"
+            title="Previous page"
+            :disabled="page === 0"
+            @click="page--"
+          >
             <AppIcon name="left" /></button
           ><strong class="num grow">Page {{ page + 1 }} of {{ pages.length }}</strong
-          ><button type="button" class="icon-btn" aria-label="Next page" :disabled="page + 1 >= pages.length" @click="page++">
+          ><button
+            type="button"
+            class="icon-btn"
+            aria-label="Next page"
+            title="Next page"
+            :disabled="page + 1 >= pages.length"
+            @click="page++"
+          >
             <AppIcon name="chevron" />
           </button>
         </div>

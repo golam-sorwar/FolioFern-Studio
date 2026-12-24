@@ -23,6 +23,9 @@ pub enum Command {
         many: bool,
         #[serde(default)]
         kinds: Vec<Kind>,
+        /// Every file can be chosen, for work that treats files as they are, like renaming and packing.
+        #[serde(default)]
+        any: Option<bool>,
     },
     PickInputFolder {
         #[serde(default)]
@@ -59,6 +62,16 @@ pub enum Command {
     },
     ForgetUnsaved {
         id: String,
+    },
+    /// Notes the decisions on a comparison that were not saved, so they survive if the application
+    /// ends unexpectedly. No decisions takes the notes away. Answers `false` when `from`, which says
+    /// what was compared, is needed first.
+    KeepReview {
+        review: String,
+        decisions: Vec<ManualDecision>,
+        #[serde(default)]
+        #[ts(optional, type = "Record<string, unknown>")]
+        from: Option<Box<Compared>>,
     },
     Edit {
         session: String,
@@ -531,6 +544,8 @@ pub enum Command {
     UndoRename {
         manifest: RenameUndoManifest,
     },
+    /// What a rename cut off by a crash got back when this run started. Told once.
+    RestoredNames,
     /// Compares two chosen folders. Names in the reply stay inside those folders.
     CompareFolders {
         left: String,
@@ -586,6 +601,10 @@ pub enum Command {
         #[ts(type = "Record<string, unknown>")]
         manifest: serde_json::Value,
     },
+    /// Reads a transfer manifest that was saved earlier.
+    OpenTransferManifest {
+        handle: String,
+    },
     /// Reviews a receive without copying.
     ReviewTransfer {
         source: String,
@@ -610,6 +629,28 @@ pub enum Command {
         #[serde(default)]
         policy: String,
     },
+}
+
+/// What a comparison under review was made from.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Compared {
+    pub left: ComparedSide,
+    pub right: ComparedSide,
+    pub options: ReconcileOptions,
+    /// A mark of the result, so that decisions are only applied to the same one again.
+    pub check: String,
+    /// Files the tables were taken from, so that nothing of a protected one is written down.
+    #[serde(default)]
+    pub origins: Vec<String>,
+}
+/// The opened file that a side was read from, or its table when the file no longer says what was compared.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComparedSide {
+    pub handle: Option<String>,
+    pub import: DataImportOptions,
+    pub table: Option<DataTable>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

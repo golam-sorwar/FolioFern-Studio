@@ -1,35 +1,45 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { noun, understand, type Command } from '@/lib/commands';
-import { actions, active, capabilities, openCommand, openSearched, palette, settings, type Action } from '@/lib/store';
-import { findTools, suited, type Tool } from '@/lib/tools';
+import { computed, nextTick, ref, watch } from 'vue';
+import { noun, type Command } from '@/lib/commands';
+import { findAnything, type SearchRow } from '@/lib/search';
+import {
+  actions,
+  active,
+  capabilities,
+  offeredFiles,
+  openCommand,
+  openSearched,
+  palette,
+  settings,
+  show,
+  type Action,
+} from '@/lib/store';
+import { findTools, suited } from '@/lib/tools';
+import { openUpdates } from '@/lib/updates';
 import AppIcon from './AppIcon.vue';
 import ModalDialog from './ModalDialog.vue';
 const query = ref(''),
   at = ref(0);
-const reading = computed(() => understand(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
-type Row = { key: string; command: Command; option: number } | { key: string; tool: Tool } | { key: string; action: Action };
+const searched = computed(() => findAnything(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
+type Row = SearchRow | { key: string; action: Action };
 /** A tool whose name is being typed comes first, then what the words ask for. */
 const found = computed<Row[]>(() => {
+  const typed = query.value.trim().toLowerCase();
   // Before anything is typed, tools that suit the open file come first.
-  const fit = query.value.trim() || !present.value[0] ? [] : suited(present.value[0]);
-  const list: Row[] = [...new Set([...fit, ...findTools(query.value)])].map((tool) => ({ key: tool.id, tool })),
-    asked: Row[] = reading.value.commands.map((command, option) => ({ key: `ask-${option}`, command, option }));
-  const typed = query.value.trim().toLowerCase(),
+  if (!typed)
+    return [...new Set([...(present.value[0] ? suited(present.value[0]) : []), ...findTools('')])]
+      .slice(0, 9)
+      .map((tool) => ({ key: tool.id, tool }));
+  const list = searched.value.rows,
     first = list[0];
   const named = !!first && 'tool' in first && first.tool.name.toLowerCase().startsWith(typed);
-  const own: Row[] = typed
-    ? (actions.get(active.value.id) ?? [])
-        .filter((a) => typed.split(/\s+/).every((w) => `${a.label} ${a.words ?? ''}`.toLowerCase().includes(w)))
-        .slice(0, 5)
-        .map((action, i) => ({ key: `do-${i}`, action }))
-    : [];
-  if (own.length)
-    return (named ? [...list.slice(0, 1), ...own, ...asked, ...list.slice(1)] : [...own, ...asked, ...list]).slice(0, 9);
-  return (named ? [...list, ...asked] : [...asked, ...list]).slice(0, 9);
+  const own: Row[] = (actions.get(active.value.id) ?? [])
+    .filter((a) => typed.split(/\s+/).every((w) => `${a.label} ${a.words ?? ''}`.toLowerCase().includes(w)))
+    .slice(0, 5)
+    .map((action, i) => ({ key: `do-${i}`, action }));
+  return (named ? [...list.slice(0, 1), ...own, ...list.slice(1)] : [...own, ...list]).slice(0, 9);
 });
-/** Words that name a tool are a search that succeeded, not an instruction that failed. */
-const missed = computed(() => (findTools(query.value).length ? '' : reading.value.missed));
+const missed = computed(() => searched.value.missed);
 /** The document in front is what a request about it means, with its unsaved changes. */
 const present = computed(() => {
   const t = active.value;
@@ -37,7 +47,7 @@ const present = computed(() => {
     ? [{ handle: t.session.session, revision: '', name: t.file.name, bytes: t.session.bytes, info: t.session.info, error: null }]
     : t.kind === 'tool'
       ? t.files
-      : [];
+      : offeredFiles();
 });
 const filesFor = (c: Command) => present.value.filter((f) => f.info?.type === c.kind);
 const scope = (c: Command) => {
@@ -49,10 +59,16 @@ watch(query, () => {
 });
 function go(r?: Row) {
   if (!r) return;
+  // Read before closing: what the box found is gone with it.
+  const asked = query.value,
+    files = 'command' in r ? filesFor(r.command) : [];
   palette.value = false;
   if ('action' in r) r.action.run();
-  else if ('tool' in r) openSearched(query.value, r.tool.id);
-  else openCommand(query.value, r.option, filesFor(r.command));
+  else if ('tool' in r) openSearched(asked, r.tool.id);
+  else if ('place' in r) r.place === 'updates' ? openUpdates() : show(r.place);
+  else openCommand(asked, r.option, files);
+  // The keyboard goes on in what was opened, not on the button the box was opened from.
+  if (!('action' in r)) void nextTick(() => document.getElementById('main')?.focus());
 }
 </script>
 <template>
@@ -81,7 +97,12 @@ function go(r?: Row) {
         @pointermove="at = i"
         @click="go(r)"
       >
-        <template v-if="'tool' in r"
+        <template v-if="'place' in r"
+          ><AppIcon :name="r.place === 'history' ? 'history' : 'settings'" /><span class="grow"
+            ><strong>{{ r.name }}</strong
+            ><span class="muted clip">{{ r.summary }}</span></span
+          ></template
+        ><template v-else-if="'tool' in r"
           ><AppIcon :name="r.tool.icon" /><span class="grow"
             ><strong>{{ r.tool.name }}</strong
             ><span class="muted clip">{{ r.tool.summary }}</span></span

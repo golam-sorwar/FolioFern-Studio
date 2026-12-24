@@ -82,6 +82,8 @@ pub struct Patch {
     act: Act,
 }
 enum Act {
+    /// Takes the replacement text from a tag.
+    Unsay(Dictionary),
     /// Swaps a text operator for others, keeping the line movement it implies.
     Show(Ops),
     /// Puts operators around a range, or replaces it when `keep` is false.
@@ -100,6 +102,16 @@ enum Act {
     After(Ops),
 }
 impl Patch {
+    /// For a tag whose contents change: what it says they stand for would no longer be true.
+    pub fn unsay(t: &walk::Tag) -> Self {
+        let (last, home) = t.path.split_last().map_or((0, &[][..]), |(l, h)| (*l, h));
+        Self {
+            home: home.to_vec(),
+            first: last,
+            last,
+            act: Act::Unsay(t.rest.clone()),
+        }
+    }
     pub fn show(s: &Show, new: Ops) -> Self {
         let (last, home) = s.path.split_last().map_or((0, &[][..]), |(l, h)| (*l, h));
         Self {
@@ -195,6 +207,11 @@ pub fn apply(doc: &mut Doc, page: ObjectId, patches: Vec<Patch>) -> Result<()> {
                 }
                 match &p.act {
                     Act::Show(v) => splice(ops, p.first, v.clone()),
+                    Act::Unsay(rest) => {
+                        if let Some(o) = ops[p.first].operands.get_mut(1) {
+                            *o = Object::Dictionary(rest.clone());
+                        }
+                    }
                     Act::Around {
                         before,
                         after,

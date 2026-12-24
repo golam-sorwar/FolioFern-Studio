@@ -7,6 +7,7 @@ import type { Operation } from '@/bindings/Operation';
 import type { Point } from '@/bindings/Point';
 import AreaDraw from '@/components/AreaDraw.vue';
 import LanguageField from '@/components/LanguageField.vue';
+import ModalDialog from '@/components/ModalDialog.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import ToolShell from '@/components/ToolShell.vue';
@@ -132,10 +133,22 @@ const says = computed(
     })[rec.phase],
 );
 let timer = 0;
+/** Set while the person is asked whether what was recorded may go. */
+const dropping = ref(false);
+function cancelRecording() {
+  if (rec.phase === 'recording' || rec.phase === 'paused') dropping.value = true;
+  else void recorder.cancel();
+}
+function dropRecording() {
+  dropping.value = false;
+  void recorder.cancel();
+}
 watch(
   () => rec.phase,
   (phase) => {
     clearInterval(timer);
+    // It can end by itself while the question is up, and is then kept.
+    if (phase !== 'recording' && phase !== 'paused') dropping.value = false;
     if (phase === 'recording') timer = window.setInterval(recorder.tick, 250);
     // The tab says so too, because recording goes on while another tab is in front.
     const tab = tabs.find((t) => t.id === props.id);
@@ -575,7 +588,7 @@ if (props.files?.[0]) void show(props.files[0]);
           “Area”.
         </p>
         <button type="button" class="btn" disabled>Scrolling picture</button>
-        <p class="muted">A web view can’t scroll another program. Take several pictures instead.</p>
+        <p class="muted">QuireHut can’t scroll another program. Take several pictures instead.</p>
 
         <h2>Recording</h2>
         <ToggleSwitch
@@ -639,7 +652,7 @@ if (props.files?.[0]) void show(props.files[0]);
             type="button"
             class="btn quiet"
             data-testid="record-cancel"
-            @click="recorder.cancel"
+            @click="cancelRecording"
           >
             Cancel
           </button>
@@ -736,6 +749,13 @@ if (props.files?.[0]) void show(props.files[0]);
       </div>
     </template>
   </ToolShell>
+  <ModalDialog v-if="dropping" title="Discard this recording?" @close="dropping = false">
+    <p class="muted">What was recorded so far will be deleted.</p>
+    <div class="actions">
+      <button type="button" class="btn danger" @click="dropRecording">Discard it</button
+      ><button type="button" class="btn primary" autofocus @click="dropping = false">Keep recording</button>
+    </div>
+  </ModalDialog>
 </template>
 
 <style scoped>
