@@ -326,10 +326,9 @@ fn parse_fixed_offset(s: &str) -> Option<i32> {
     let body = s.strip_prefix("UTC").or_else(|| s.strip_prefix("GMT")).unwrap_or(s);
     let (sign, rest) = if let Some(r) = body.strip_prefix('+') {
         (1i32, r)
-    } else if let Some(r) = body.strip_prefix('-') {
-        (-1i32, r)
     } else {
-        return None;
+        let r = body.strip_prefix('-')?;
+        (-1i32, r)
     };
     let (hh, mm) = if let Some((h, m)) = rest.split_once(':') {
         if h.len() != 2 || m.len() != 2 {

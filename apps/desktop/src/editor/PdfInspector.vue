@@ -337,10 +337,12 @@ import SliderField from '@/components/SliderField.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
 import { exportOnce } from '@/lib/candidate';
-import { editorKey, moved, ranges, type AddTool, type NoteTool } from '@/lib/editor';
+import { editorKey, handoffValues, moved, ranges, type AddTool, type NoteTool } from '@/lib/editor';
 import { bytes, explain, fromPt, plural, stem } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
-import { notify, openTool, report, settings } from '@/lib/store';
+import { carriedFile } from '@/lib/navigate';
+import { modeSetters, notify, openTool, report, settings } from '@/lib/store';
+import { toolById } from '@/lib/tools';
 import CommentPanel from './CommentPanel.vue';
 import DocumentPanel from './DocumentPanel.vue';
 import EditPanel from './EditPanel.vue';
@@ -779,10 +781,19 @@ const checks = computed(() => {
 /** Other tools read the document as it is now, unsaved changes included. */
 const openWith = async (tool: string) => {
   if (!(await ed.settle())) return;
-  openTool(tool, [
-    { handle: ed.id, revision: '', name: ed.tab.file.name, bytes: ed.tab.session.bytes, info: ed.tab.session.info, error: null },
-  ]);
+  const found = toolById(tool);
+  const fields = found?.view === 'form' ? found.fields : [];
+  openTool(
+    tool,
+    [carriedFile({ handle: ed.id, name: ed.tab.file.name, bytes: ed.tab.session.bytes, info: ed.tab.session.info })],
+    handoffValues(fields, { page: ed.current.value, chosen: [...ed.chosen.value] }),
+  );
 };
+async function visualMark() {
+  const ok = await modeSetters.get(ed.tab.id)?.('add');
+  if (!ok) return;
+  ed.addTool.value = 'signature';
+}
 </script>
 <template>
   <aside class="inspector scroll stack" aria-label="Inspector">
@@ -1001,7 +1012,13 @@ const openWith = async (tool: string) => {
     </template>
 
     <template v-else-if="mode === 'form'">
-      <h2>Form</h2>
+      <h2>Fill and sign</h2>
+      <div class="row wrap">
+        <button type="button" class="btn" @click="visualMark">Add a visual signature or initials</button>
+        <button type="button" class="btn" @click="openWith('sign')">Sign with a certificate</button>
+        <button type="button" class="btn" @click="openWith('check')">Verify signatures</button>
+      </div>
+      <button type="button" class="link start" @click="openWith('build-form')">Design form</button>
       <SegmentedControl
         :model-value="ed.formTool.value === 'fill' ? 'fill' : 'build'"
         label="Form task"
@@ -1045,7 +1062,9 @@ const openWith = async (tool: string) => {
               <button v-if="summary.nextMissing" type="button" class="btn" @click="goNext">
                 Next missing: {{ summary.nextMissing.name }}
               </button>
-              <button v-if="summary.unsigned.length" type="button" class="btn" @click="openWith('sign')">Open Sign tool</button>
+              <button v-if="summary.unsigned.length" type="button" class="btn" @click="openWith('sign')">
+                Sign with a certificate
+              </button>
             </div>
             <p class="hint">Tab moves between fields. Enter or Alt with an arrow key goes to the next or previous field.</p>
           </div>
@@ -1236,6 +1255,13 @@ const openWith = async (tool: string) => {
           type="button"
           class="btn"
           :disabled="!some || ed.busy.value"
+          @click="act({ op: 'rotate-pages', pages: list, degrees: 180 })"
+        >
+          Upside down</button
+        ><button
+          type="button"
+          class="btn"
+          :disabled="!some || ed.busy.value"
           @click="act({ op: 'duplicate-pages', pages: list })"
         >
           Duplicate</button
@@ -1252,6 +1278,9 @@ const openWith = async (tool: string) => {
       <button type="button" class="btn" :disabled="!some || ed.busy.value" @click="extract">
         <AppIcon name="extract" :size="18" />Save selected as new PDF…
       </button>
+      <button type="button" class="btn" :disabled="ed.busy.value" @click="openWith('crop-pdf')">Crop pages…</button>
+      <button type="button" class="btn" :disabled="ed.busy.value" @click="openWith('split')">Split…</button>
+      <button type="button" class="btn" :disabled="ed.busy.value" @click="openWith('rotate-pdf')">Save a rotated copy…</button>
       <hr class="rule" />
       <h3>Insert {{ some ? `after page ${after}` : 'at the end' }}</h3>
       <div class="two">

@@ -245,10 +245,7 @@ function handleRedo() {
 }
 
 function handleExport(format: CaptureExportFormat) {
-  const cleanNote = history.value.metadataStripped
-    ? 'Flattened pixels with EXIF, layers, and thumbnails removed.'
-    : 'Saved offline without watermarks.';
-  lastExportNotice.value = `Exported ${format.toUpperCase()}. ${cleanNote}`;
+  lastExportNotice.value = 'Nothing was saved. Open a picture to export it.';
   emit('export', { format, history: history.value });
 }
 
@@ -359,7 +356,7 @@ function handleStopRecording() {
   next = stopRecording(next, now);
   emit('record-stop', next);
   recording.value = finishStoppingRecording(next);
-  recordingNotice.value = `Saved ${recording.value.format.toUpperCase()} recording (${formatRecordingTimer(next.elapsedMs)}).`;
+  recordingNotice.value = 'Nothing was recorded. A real recording needs the system capture tool.';
 }
 
 function handleToggleAudio(id: string) {
@@ -374,7 +371,7 @@ function handleRecoverSegments() {
   const { state, recovered } = recoverInterruptedSegments(recording.value);
   recording.value = state;
   if (recovered.length > 0) {
-    recordingNotice.value = `Recovered ${recovered.length} saved segment(s).`;
+    recordingNotice.value = 'No recording was saved, so there is nothing to recover.';
     emit('recover-segments', recovered);
   }
 }
@@ -523,8 +520,8 @@ defineExpose({
           >
             <strong>Capture stopped:</strong> {{ captureOutcome.message }}
           </div>
-          <div v-else-if="captureOutcome && captureOutcome.savedPixels" class="banner ok" role="status">
-            {{ captureOutcome.message }} ({{ capturedAssets.length }} captured in session)
+          <div v-else-if="captureOutcome && captureOutcome.savedPixels" class="banner warn" role="status">
+            This preview does not grab the screen. Open a picture to annotate it.
           </div>
         </div>
 

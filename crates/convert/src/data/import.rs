@@ -1,5 +1,8 @@
-//! Lossless CSV, TSV and XLSX table import for Data Studio.
+//! Lossless table import for Data Studio.
+//! CSV, TSV and XLSX keep leading zeros, long digit IDs and quoted newlines.
+//! JSON, XML, HTML and Markdown use the readers in `sources`.
 //! Formulas are never evaluated and external workbook links are never followed.
+use super::sources::{import_html_tables, import_json, import_markdown_tables, import_xml};
 use ff_core::{
     DataCellType, DataColumnMeta, DataImportOptions, DataRow, DataSourceKind, DataTable, FfError, Result, Warning,
 };
@@ -48,8 +51,9 @@ struct TableMeta<'a> {
     date_convention: String,
 }
 
-/// Imports CSV, TSV or XLSX bytes into a raw-string `DataTable` preserving leading zeros,
-/// long digit IDs, quoted newlines, Unicode text and 1-based physical source row numbers.
+/// Imports a table from bytes. The extension chooses the reader.
+/// CSV, TSV and XLSX preserve leading zeros, long digit IDs, quoted newlines and Unicode.
+/// JSON, XML, HTML and Markdown use the same readers as the library calls.
 pub fn import_bytes(bytes: &[u8], file_name: &str, options: &DataImportOptions) -> Result<DataTable> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(FfError::invalid(
@@ -57,6 +61,13 @@ pub fn import_bytes(bytes: &[u8], file_name: &str, options: &DataImportOptions) 
         ));
     }
     let ext = file_extension(file_name);
+    match ext.as_deref() {
+        Some("json") => return import_json(bytes, file_name, options),
+        Some("xml") => return import_xml(bytes, file_name, options),
+        Some("html" | "htm") => return import_html_tables(bytes, file_name, 0),
+        Some("md" | "markdown" | "mdown" | "mkd") => return import_markdown_tables(bytes, file_name, 0),
+        _ => {}
+    }
     let is_zip_magic = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     if matches!(ext.as_deref(), Some("xlsx" | "xlsm"))
         || (is_zip_magic && !matches!(ext.as_deref(), Some("csv" | "tsv" | "tab" | "txt")))
@@ -127,13 +138,13 @@ fn decode_text(bytes: &[u8], requested: Option<&str>, warnings: &mut Vec<Warning
 }
 
 fn decode_utf16(bytes: &[u8], little_endian: bool, warnings: &mut Vec<Warning>) -> String {
-    let chunks = bytes.chunks_exact(2);
-    let mut had_error = !chunks.remainder().is_empty();
-    let units = chunks.map(|pair| {
+    let (chunks, rest) = bytes.as_chunks::<2>();
+    let mut had_error = !rest.is_empty();
+    let units = chunks.iter().map(|pair| {
         if little_endian {
-            u16::from_le_bytes([pair[0], pair[1]])
+            u16::from_le_bytes(*pair)
         } else {
-            u16::from_be_bytes([pair[0], pair[1]])
+            u16::from_be_bytes(*pair)
         }
     });
     let mut out = String::with_capacity(bytes.len() / 2);
@@ -889,8 +900,34 @@ fn build_table(
     }
 
     let use_header = options.has_header || options.header_row.is_some();
+    let mut header_idx = options.header_row.unwrap_or(0);
+    if use_header
+        && options.header_row.is_none()
+        && matches!(meta.source_kind, DataSourceKind::Csv | DataSourceKind::Tsv)
+    {
+        // Spreadsheet exports sometimes put a title or link on its own line before the headings.
+        let mut skip = 0;
+        while skip + 1 < parsed.len()
+            && parsed[skip].cells.len() <= 1
+            && parsed[skip + 1].cells.len() > 1
+            && parsed[skip + 1..]
+                .iter()
+                .take(20)
+                .filter(|r| r.cells.len() == parsed[skip + 1].cells.len())
+                .count()
+                >= parsed[skip + 1..].iter().take(20).count().min(2)
+        {
+            skip += 1;
+        }
+        if skip > 0 {
+            header_idx = skip;
+            warnings.push(Warning::new(
+                "preamble_skipped",
+                format!("{skip} line(s) before the headings were skipped."),
+            ));
+        }
+    }
     let (mut headers, data_slice) = if use_header {
-        let header_idx = options.header_row.unwrap_or(0);
         if header_idx >= parsed.len() {
             return Err(FfError::invalid(format!(
                 "header row {header_idx} is past the end of the table ({} rows)",
@@ -1264,5 +1301,63 @@ mod tests {
         assert_eq!(table.rows[0].cells[1], "a\nb\nc");
         assert_eq!(table.rows[1].source_row, 5);
         assert_eq!(table.rows[1].cells[1], "plain");
+    }
+
+    #[test]
+    fn json_xml_html_and_markdown_use_the_same_import() {
+        let opts = opts_with_header();
+        let json = import_bytes(br#"[{"Name":"Ada","Qty":"2"}]"#, "people.json", &opts).unwrap();
+        assert_eq!(json.source_kind, DataSourceKind::Json);
+        assert_eq!(json.headers, vec!["Name", "Qty"]);
+        assert_eq!(json.rows[0].cells, vec!["Ada", "2"]);
+
+        let xml = import_bytes(
+            br#"<rows><row><Name>Ada</Name><Qty>2</Qty></row></rows>"#,
+            "people.xml",
+            &DataImportOptions {
+                record_path: Some("row".into()),
+                ..opts_with_header()
+            },
+        )
+        .unwrap();
+        assert_eq!(xml.source_kind, DataSourceKind::Xml);
+        assert_eq!(xml.rows[0].cells, vec!["Ada", "2"]);
+
+        let html = import_bytes(
+            b"<table><tr><th>Name</th></tr><tr><td>Ada</td></tr></table>",
+            "people.html",
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(html.source_kind, DataSourceKind::Html);
+        assert_eq!(html.headers, vec!["Name"]);
+        assert_eq!(html.rows[0].cells, vec!["Ada"]);
+
+        let md = import_bytes(b"| Name |\n| --- |\n| Ada |\n", "people.md", &opts).unwrap();
+        assert_eq!(md.source_kind, DataSourceKind::Markdown);
+        assert_eq!(md.rows[0].cells, vec!["Ada"]);
+
+        let csv = import_bytes(b"Name\nAda\n", "people.csv", &opts).unwrap();
+        assert_eq!(csv.source_kind, DataSourceKind::Csv);
+    }
+
+    #[test]
+    fn a_link_before_the_headings_is_skipped_with_a_note() {
+        let csv = "https://example.test/export\nTitle,URL,Reason,Owner\nFile,https://example.test/f,Blocked,Ann\n";
+        let table = import_bytes(csv.as_bytes(), "export.csv", &opts_with_header()).unwrap();
+        assert_eq!(table.headers, vec!["Title", "URL", "Reason", "Owner"]);
+        assert_eq!(table.rows[0].source_row, 3);
+        assert_eq!(table.rows[0].cells[0], "File");
+        assert!(table.warnings.iter().any(|w| w.code == "preamble_skipped"));
+        let explicit = import_bytes(
+            csv.as_bytes(),
+            "export.csv",
+            &DataImportOptions {
+                header_row: Some(0),
+                ..opts_with_header()
+            },
+        )
+        .unwrap();
+        assert_eq!(explicit.headers[0], "https://example.test/export");
     }
 }

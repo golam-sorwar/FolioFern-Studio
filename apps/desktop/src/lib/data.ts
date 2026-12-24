@@ -47,6 +47,67 @@ export interface DataTable {
   warnings: Warning[];
 }
 
+/** Reviewed PDF table cells, kept in order, with the pages they came from. */
+export function tableFromPdf(
+  found: {
+    name: string;
+    columns: number;
+    cells: { row: number; column: number; text: string; doubt: string }[];
+    parts: { page: number }[];
+  },
+  sourceName: string,
+): DataTable {
+  const columns = Math.max(0, found.columns, ...found.cells.map((c) => c.column + 1));
+  const rowCount = found.cells.reduce((max, c) => Math.max(max, c.row + 1), 0);
+  const grid = Array.from({ length: rowCount }, () => Array<string>(columns).fill(''));
+  const doubts = new Map<number, number[]>();
+  for (const cell of found.cells) {
+    const row = grid[cell.row];
+    if (!row || cell.column < 0 || cell.column >= columns) continue;
+    row[cell.column] = cell.text;
+    if (cell.doubt) {
+      const at = doubts.get(cell.row) ?? [];
+      at.push(cell.column);
+      doubts.set(cell.row, at);
+    }
+  }
+  const headers = Array.from({ length: columns }, (_, i) => `Column ${i + 1}`);
+  const pages = [...new Set(found.parts.map((p) => p.page + 1))].filter((p) => p > 0).sort((a, b) => a - b);
+  let doubtCount = 0;
+  const rows: DataRow[] = grid.map((cells, row) => {
+    const doubtful = doubts.get(row);
+    doubtCount += doubtful?.length ?? 0;
+    return { sourceRow: row + 1, cells, ...(doubtful ? { doubtful } : {}) };
+  });
+  const where = pages.length ? `pages ${pages.join(', ')} of ${sourceName}` : sourceName;
+  const look = doubtCount === 1 ? '1 cell still needs a look' : `${doubtCount} cells still need a look`;
+  return {
+    sourceName,
+    sourceKind: 'pdf-table',
+    sheetName: found.name,
+    availableSheets: found.name ? [found.name] : [],
+    delimiter: null,
+    encoding: 'utf-8',
+    dateConvention: 'ymd',
+    headers,
+    columns: headers.map((name, index) => ({
+      index,
+      name,
+      inferred: 'text',
+      emptyCount: rows.filter((r) => !r.cells[index]).length,
+      hasLeadingZeros: false,
+      hasLongDigits: false,
+    })),
+    rows,
+    warnings: [
+      {
+        code: 'Source',
+        detail: doubtCount ? `${where}. ${look}.` : `${where}.`,
+      },
+    ],
+  };
+}
+
 export interface ColumnMapping {
   left: string;
   right: string;
@@ -220,6 +281,11 @@ export async function invokeDataCommand<T>(name: string, args?: Record<string, u
       handles: a.handle ? [String(a.handle)] : [],
       params: { options: a.options ?? {} },
     },
+    dataPaste: {
+      kind: 'data.paste',
+      handles: [],
+      params: { text: a.text ?? '' },
+    },
     dataReconcile: {
       kind: 'data.reconcile',
       handles: [a.leftHandle, a.rightHandle].filter(Boolean).map(String),
@@ -234,7 +300,7 @@ export async function invokeDataCommand<T>(name: string, args?: Record<string, u
     dataTransform: {
       kind: 'data.transform',
       handles: [a.handle, a.rightHandle].filter(Boolean).map(String),
-      params: { steps: a.steps ?? [], options: a.options ?? {}, table: a.table ?? null },
+      params: { steps: a.steps ?? [], options: a.options ?? {}, table: a.table ?? null, rightTable: a.rightTable ?? null },
     },
     dataLoadProfile: {
       kind: 'data.loadProfile',

@@ -41,12 +41,7 @@ export interface DocumentTemplate {
 }
 
 export type RecordWarningCode =
-  | 'missing_field'
-  | 'missing_image'
-  | 'overflow'
-  | 'font_fallback'
-  | 'invalid_code'
-  | 'script_rejected';
+  'missing_field' | 'missing_image' | 'overflow' | 'font_fallback' | 'invalid_code' | 'script_rejected';
 
 export interface RecordWarning {
   code: RecordWarningCode;
@@ -94,8 +89,7 @@ export const TEMPLATE_FIELD_PALETTE: ReadonlyArray<TemplateFieldSnippet> = [
   { kind: 'barcode', label: 'Barcode', token: '{{barcode:reference_id}}', description: 'Declarative Code-128 barcode' },
 ];
 
-export const OPTIONAL_SECTION_SNIPPET =
-  '\n{{#if discount_note}}\n> **Note:** {{discount_note}}\n{{/if}}\n';
+export const OPTIONAL_SECTION_SNIPPET = '\n{{#if discount_note}}\n> **Note:** {{discount_note}}\n{{/if}}\n';
 
 export const REPEATED_TABLE_SNIPPET =
   '\n| Item | Qty | Total |\n| --- | ---: | ---: |\n{{#each line_items}}\n| {{item_name}} | {{item_qty}} | {{item_total | currency}} |\n{{/each}}\n';
@@ -397,12 +391,15 @@ export function evaluateRecordPreviews(
     }
 
     const renderedSnippet = template.markdown
-      .replace(/\{\{\s*(?:(?:image|qr|barcode)\s*:\s*)?([A-Za-z_][A-Za-z0-9_.-]*)(?:\s*\|[^}]+)?\s*\}\}/g, (full, key: string) => {
-        if (key in resolved) {
-          return resolved[key] || `[missing:${key}]`;
-        }
-        return full;
-      })
+      .replace(
+        /\{\{\s*(?:(?:image|qr|barcode)\s*:\s*)?([A-Za-z_][A-Za-z0-9_.-]*)(?:\s*\|[^}]+)?\s*\}\}/g,
+        (full, key: string) => {
+          if (key in resolved) {
+            return resolved[key] || `[missing:${key}]`;
+          }
+          return full;
+        },
+      )
       .slice(0, 260);
 
     const hasError = warnings.some((w) => w.severity === 'error');
@@ -929,7 +926,11 @@ export function buildHtmlSrcsetSnippet(opts: WebBundleOptions): string {
   const slug = safeAssetSlug(opts.baseName, 'asset');
   const widths = Array.from(new Set(opts.widths.filter((w) => w >= 16))).sort((a, b) => a - b);
   const formats = Array.from(new Set(opts.formats));
-  const fallbackFormat: WebImageFormat = formats.includes('jpeg') ? 'jpeg' : formats.includes('png') ? 'png' : (formats[0] ?? 'webp');
+  const fallbackFormat: WebImageFormat = formats.includes('jpeg')
+    ? 'jpeg'
+    : formats.includes('png')
+      ? 'png'
+      : (formats[0] ?? 'webp');
   const fallbackExt = formatExtension(fallbackFormat);
   const largest = widths[widths.length - 1] ?? 1280;
 
@@ -1065,9 +1066,7 @@ export function parseAssetProfile(json: string): { ok: true; profile: AssetProfi
           icns: typeof rawTargets.icns === 'boolean' ? rawTargets.icns : base.iconPack.targets.icns,
           ios: typeof rawTargets.ios === 'boolean' ? rawTargets.ios : base.iconPack.targets.ios,
           androidAdaptive:
-            typeof rawTargets.androidAdaptive === 'boolean'
-              ? rawTargets.androidAdaptive
-              : base.iconPack.targets.androidAdaptive,
+            typeof rawTargets.androidAdaptive === 'boolean' ? rawTargets.androidAdaptive : base.iconPack.targets.androidAdaptive,
           pwa: typeof rawTargets.pwa === 'boolean' ? rawTargets.pwa : base.iconPack.targets.pwa,
         },
       },

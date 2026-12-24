@@ -2,15 +2,7 @@
 import { call } from '@/lib/bridge';
 import { copyText } from '@/lib/clipboard';
 
-export type DevToolId =
-  | 'structured'
-  | 'codegen'
-  | 'text'
-  | 'utilities'
-  | 'logs-env'
-  | 'http-jwt'
-  | 'design'
-  | 'codes';
+export type DevToolId = 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes';
 
 export type DevToolCode = 'U01' | 'U02' | 'U03' | 'U04' | 'U05' | 'U06' | 'U07' | 'U08';
 
@@ -425,7 +417,14 @@ export interface GradientOptions {
 }
 
 export function buildCssGradient(options: GradientOptions): string {
-  const safeStops = (options.stops.length >= 2 ? options.stops : [{ color: '#0d5c36', position: 0 }, { color: '#4ed98a', position: 100 }])
+  const safeStops = (
+    options.stops.length >= 2
+      ? options.stops
+      : [
+          { color: '#0d5c36', position: 0 },
+          { color: '#4ed98a', position: 100 },
+        ]
+  )
     .map((stop) => {
       const color = normalizeHex(stop.color) ?? '#0d5c36';
       const pos = Math.max(0, Math.min(100, Math.round(Number.isFinite(stop.position) ? stop.position : 0)));
@@ -569,11 +568,7 @@ export interface EnvDiffRow {
   rightDisplay: string | null;
 }
 
-export function compareEnvTexts(
-  leftText: string,
-  rightText: string,
-  options: { revealSecrets?: boolean } = {},
-): EnvDiffRow[] {
+export function compareEnvTexts(leftText: string, rightText: string, options: { revealSecrets?: boolean } = {}): EnvDiffRow[] {
   const reveal = options.revealSecrets === true;
   const left = parseEnvText(leftText);
   const right = parseEnvText(rightText);
@@ -710,10 +705,24 @@ export function inspectHar(
   const revealSecrets = options.revealSecrets === true;
   const revealBodies = options.revealBodies === true;
   if (!rawJson.trim()) {
-    return { ok: false, error: 'Paste a local HAR JSON file to inspect.', entries: [], maskedHeaderCount: 0, maskedQueryCount: 0, maskedBodyCount: 0 };
+    return {
+      ok: false,
+      error: 'Paste a local HAR JSON file to inspect.',
+      entries: [],
+      maskedHeaderCount: 0,
+      maskedQueryCount: 0,
+      maskedBodyCount: 0,
+    };
   }
   if (rawJson.length > 5_000_000) {
-    return { ok: false, error: 'HAR input exceeds 5 MB local preview limit.', entries: [], maskedHeaderCount: 0, maskedQueryCount: 0, maskedBodyCount: 0 };
+    return {
+      ok: false,
+      error: 'HAR input exceeds 5 MB local preview limit.',
+      entries: [],
+      maskedHeaderCount: 0,
+      maskedQueryCount: 0,
+      maskedBodyCount: 0,
+    };
   }
   let parsed: unknown;
   try {
@@ -730,7 +739,14 @@ export function inspectHar(
   }
   const log = (parsed as { log?: { entries?: unknown } })?.log;
   if (!log || !Array.isArray(log.entries)) {
-    return { ok: false, error: 'Expected a HAR object with log.entries[].', entries: [], maskedHeaderCount: 0, maskedQueryCount: 0, maskedBodyCount: 0 };
+    return {
+      ok: false,
+      error: 'Expected a HAR object with log.entries[].',
+      entries: [],
+      maskedHeaderCount: 0,
+      maskedQueryCount: 0,
+      maskedBodyCount: 0,
+    };
   }
 
   let maskedHeaderCount = 0;
@@ -909,7 +925,12 @@ function escapeWifiField(value: string): string {
   return value.replace(/([\\;,:"])/g, '\\$1');
 }
 
-export function buildWifiPayload(ssid: string, password: string, security: 'WPA' | 'WEP' | 'nopass' = 'WPA', hidden = false): string {
+export function buildWifiPayload(
+  ssid: string,
+  password: string,
+  security: 'WPA' | 'WEP' | 'nopass' = 'WPA',
+  hidden = false,
+): string {
   const safeSsid = escapeWifiField(ssid.trim());
   const safePass = security === 'nopass' ? '' : escapeWifiField(password);
   return `WIFI:T:${security};S:${safeSsid};P:${safePass};H:${hidden ? 'true' : 'false'};;`;

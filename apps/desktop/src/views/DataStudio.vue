@@ -2,6 +2,7 @@
 /** Offline table preparation, column mapping, comparison review, and export. */
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
+import ModalDialog from '@/components/ModalDialog.vue';
 import { call } from '@/lib/bridge';
 import {
   addStep,
@@ -66,10 +67,16 @@ const STEPS: Array<{ id: StepId; label: string }> = [
 
 const ROW_HEIGHT = 32;
 const ENTRY_HEIGHT = 148;
+const COLUMN_WIDTH = 180;
+const ROW_NUMBER_WIDTH = 56;
+const MAPPING_HEIGHT = 46;
 
 const step = ref<StepId>('open');
 const busy = ref('');
 const statusNote = ref('');
+const pasteText = ref('');
+const pasteOpen = ref(false);
+const pasteSide = ref<Side>('left');
 
 const leftFile = ref<OpenedFile | null>(props.files?.[0] ?? null);
 const rightFile = ref<OpenedFile | null>(props.files?.[1] ?? null);
@@ -77,6 +84,8 @@ const leftOptions = reactive<DataImportOptions>(defaultImportOptions());
 const rightOptions = reactive<DataImportOptions>(defaultImportOptions());
 const leftTable = shallowRef<DataTable | null>(props.initialLeft ?? null);
 const rightTable = shallowRef<DataTable | null>(props.initialRight ?? null);
+const leftChanged = ref(false);
+const rightChanged = ref(false);
 
 const inspectSide = ref<Side>('left');
 const openMode = ref<'preview' | 'transform'>('preview');
@@ -119,20 +128,29 @@ const draftTransform = reactive({
 
 const previewScroller = ref<HTMLElement | null>(null);
 const previewScrollTop = ref(0);
+const previewScrollLeft = ref(0);
 const previewViewportHeight = ref(280);
+const previewViewportWidth = ref(600);
 
 const reviewScroller = ref<HTMLElement | null>(null);
 const reviewScrollTop = ref(0);
 const reviewViewportHeight = ref(340);
 
+const mappingScroller = ref<HTMLElement | null>(null);
+const mappingScrollTop = ref(0);
+const mappingViewportHeight = ref(320);
+
 const resizeObserver =
   typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver((entries) => {
         for (const entry of entries) {
-          if (entry.target === previewScroller.value && entry.contentRect.height > 0) {
-            previewViewportHeight.value = entry.contentRect.height;
+          if (entry.target === previewScroller.value) {
+            if (entry.contentRect.height > 0) previewViewportHeight.value = entry.contentRect.height;
+            if (entry.contentRect.width > 0) previewViewportWidth.value = entry.contentRect.width;
           } else if (entry.target === reviewScroller.value && entry.contentRect.height > 0) {
             reviewViewportHeight.value = entry.contentRect.height;
+          } else if (entry.target === mappingScroller.value && entry.contentRect.height > 0) {
+            mappingViewportHeight.value = entry.contentRect.height;
           }
         }
       })
@@ -143,6 +161,7 @@ watch(previewScroller, (el, prev) => {
   if (el) {
     resizeObserver?.observe(el);
     if (el.clientHeight > 0) previewViewportHeight.value = el.clientHeight;
+    if (el.clientWidth > 0) previewViewportWidth.value = el.clientWidth;
   }
 });
 
@@ -151,6 +170,14 @@ watch(reviewScroller, (el, prev) => {
   if (el) {
     resizeObserver?.observe(el);
     if (el.clientHeight > 0) reviewViewportHeight.value = el.clientHeight;
+  }
+});
+
+watch(mappingScroller, (el, prev) => {
+  if (prev) resizeObserver?.unobserve(prev);
+  if (el) {
+    resizeObserver?.observe(el);
+    if (el.clientHeight > 0) mappingViewportHeight.value = el.clientHeight;
   }
 });
 
@@ -167,6 +194,32 @@ const visiblePreviewRows = computed(() =>
 );
 const previewBottomSpacer = computed(() =>
   Math.max(0, previewWindow.value.totalHeight - previewWindow.value.offsetY - visiblePreviewRows.value.length * ROW_HEIGHT),
+);
+const previewColumnWindow = computed(() =>
+  sliceWindow(
+    activeTable.value?.headers.length ?? 0,
+    previewScrollLeft.value,
+    Math.max(COLUMN_WIDTH, previewViewportWidth.value - ROW_NUMBER_WIDTH),
+    COLUMN_WIDTH,
+    2,
+  ),
+);
+const visibleColumns = computed(() =>
+  (activeTable.value?.headers ?? []).slice(previewColumnWindow.value.start, previewColumnWindow.value.end).map((header, at) => {
+    const index = previewColumnWindow.value.start + at;
+    return { index, header, meta: activeTable.value?.columns[index] };
+  }),
+);
+const previewLeadingWidth = computed(() => previewColumnWindow.value.offsetY);
+const previewTrailingWidth = computed(() =>
+  Math.max(
+    0,
+    previewColumnWindow.value.totalHeight - previewColumnWindow.value.offsetY - visibleColumns.value.length * COLUMN_WIDTH,
+  ),
+);
+const previewTableWidth = computed(() => ROW_NUMBER_WIDTH + (activeTable.value?.headers.length ?? 0) * COLUMN_WIDTH);
+const previewColumnSpan = computed(
+  () => 1 + visibleColumns.value.length + (previewLeadingWidth.value > 0 ? 1 : 0) + (previewTrailingWidth.value > 0 ? 1 : 0),
 );
 
 const bothLoaded = computed(() => Boolean(leftTable.value && rightTable.value));
@@ -192,6 +245,18 @@ const reviewWindow = computed(() =>
 const visibleEntries = computed(() => filteredEntries.value.slice(reviewWindow.value.start, reviewWindow.value.end));
 const reviewBottomSpacer = computed(() =>
   Math.max(0, reviewWindow.value.totalHeight - reviewWindow.value.offsetY - visibleEntries.value.length * ENTRY_HEIGHT),
+);
+const mappingWindow = computed(() =>
+  sliceWindow(reconcileOptions.mappings.length, mappingScrollTop.value, mappingViewportHeight.value, MAPPING_HEIGHT, 3),
+);
+const visibleMappings = computed(() =>
+  reconcileOptions.mappings.slice(mappingWindow.value.start, mappingWindow.value.end).map((mapping, at) => ({
+    mapping,
+    index: mappingWindow.value.start + at,
+  })),
+);
+const mappingBottomSpacer = computed(() =>
+  Math.max(0, mappingWindow.value.totalHeight - mappingWindow.value.offsetY - visibleMappings.value.length * MAPPING_HEIGHT),
 );
 
 const summaryBalanced = computed(() => (currentReport.value ? reconcileSummaryInvariant(currentReport.value.summary) : true));
@@ -242,16 +307,64 @@ async function loadSide(side: Side, file: OpenedFile) {
       handle: file.handle,
       options: { ...opts },
     });
-    if (side === 'left') leftTable.value = loaded;
-    else rightTable.value = loaded;
+    if (side === 'left') {
+      leftTable.value = loaded;
+      leftChanged.value = false;
+    } else {
+      rightTable.value = loaded;
+      rightChanged.value = false;
+    }
     inspectSide.value = side;
     previewScrollTop.value = 0;
-    if (previewScroller.value) previewScroller.value.scrollTop = 0;
+    previewScrollLeft.value = 0;
+    mappingScrollTop.value = 0;
+    if (previewScroller.value) {
+      previewScroller.value.scrollTop = 0;
+      previewScroller.value.scrollLeft = 0;
+    }
+    if (mappingScroller.value) mappingScroller.value.scrollTop = 0;
     if (loaded.sheetName && !opts.sheet) opts.sheet = loaded.sheetName;
     if (loaded.delimiter && !opts.delimiter) opts.delimiter = loaded.delimiter;
     if (loaded.encoding && !opts.encoding) opts.encoding = loaded.encoding;
     if (loaded.dateConvention && !opts.dateConvention) opts.dateConvention = loaded.dateConvention;
     statusNote.value = `Loaded ${loaded.rows.length.toLocaleString()} rows from ${loaded.sourceName}.`;
+  } catch (e) {
+    report(e);
+  } finally {
+    busy.value = '';
+  }
+}
+
+function openPaste(side: Side) {
+  pasteSide.value = side;
+  pasteOpen.value = true;
+}
+
+async function usePasted(side: Side) {
+  const text = pasteText.value;
+  if (!text.trim() || busy.value) return;
+  busy.value = 'Reading pasted cells';
+  try {
+    const loaded = await invokeDataCommand<DataTable>('dataPaste', { text });
+    if (side === 'left') {
+      leftTable.value = loaded;
+      leftFile.value = null;
+      leftChanged.value = true;
+    } else {
+      rightTable.value = loaded;
+      rightFile.value = null;
+      rightChanged.value = true;
+    }
+    inspectSide.value = side;
+    previewScrollTop.value = 0;
+    previewScrollLeft.value = 0;
+    if (previewScroller.value) {
+      previewScroller.value.scrollTop = 0;
+      previewScroller.value.scrollLeft = 0;
+    }
+    pasteOpen.value = false;
+    pasteText.value = '';
+    statusNote.value = `Loaded ${loaded.rows.length.toLocaleString()} rows from pasted cells.`;
   } catch (e) {
     report(e);
   } finally {
@@ -287,14 +400,29 @@ async function reloadActiveSide() {
 if (leftFile.value && !leftTable.value) void loadSide('left', leftFile.value);
 if (rightFile.value && !rightTable.value) void loadSide('right', rightFile.value);
 
+function inspectTable(side: Side) {
+  inspectSide.value = side;
+  previewScrollTop.value = 0;
+  previewScrollLeft.value = 0;
+  if (previewScroller.value) {
+    previewScroller.value.scrollTop = 0;
+    previewScroller.value.scrollLeft = 0;
+  }
+}
+
 function onPreviewScroll(event: Event) {
   const el = event.target as HTMLElement;
   previewScrollTop.value = el.scrollTop;
+  previewScrollLeft.value = el.scrollLeft;
 }
 
 function onReviewScroll(event: Event) {
   const el = event.target as HTMLElement;
   reviewScrollTop.value = el.scrollTop;
+}
+
+function onMappingScroll(event: Event) {
+  mappingScrollTop.value = (event.target as HTMLElement).scrollTop;
 }
 
 function goStep(target: StepId) {
@@ -355,6 +483,8 @@ async function runCompare() {
     const result = await invokeDataCommand<ReconcileReport>('dataReconcile', {
       leftHandle: leftFile.value?.handle ?? null,
       rightHandle: rightFile.value?.handle ?? null,
+      leftTable: leftFile.value && !leftChanged.value ? null : leftTable.value,
+      rightTable: rightFile.value && !rightChanged.value ? null : rightTable.value,
       leftOptions: { ...leftOptions },
       rightOptions: { ...rightOptions },
       options: {
@@ -483,19 +613,33 @@ function redoTransform() {
 }
 
 async function applyTransforms() {
-  const file = inspectSide.value === 'left' ? leftFile.value : rightFile.value;
-  if (!file || busy.value) return;
+  const side = inspectSide.value;
+  const file = side === 'left' ? leftFile.value : rightFile.value;
+  const current = side === 'left' ? leftTable.value : rightTable.value;
+  if (!current || busy.value) return;
   busy.value = 'Applying transforms';
   try {
     const transformed = await invokeDataCommand<DataTable>('dataTransform', {
-      handle: file.handle,
+      handle: file?.handle ?? null,
+      table: file ? null : current,
       rightHandle: rightFile.value?.handle ?? null,
+      rightTable: rightFile.value && !rightChanged.value ? null : rightTable.value,
       options: { ...activeImportOptions.value },
       steps: transformStack.value.steps,
     });
-    if (inspectSide.value === 'left') leftTable.value = transformed;
-    else rightTable.value = transformed;
+    if (side === 'left') {
+      leftTable.value = transformed;
+      leftChanged.value = true;
+    } else {
+      rightTable.value = transformed;
+      rightChanged.value = true;
+    }
     previewScrollTop.value = 0;
+    previewScrollLeft.value = 0;
+    if (previewScroller.value) {
+      previewScroller.value.scrollTop = 0;
+      previewScroller.value.scrollLeft = 0;
+    }
     statusNote.value = `Preview updated (${transformed.rows.length.toLocaleString()} rows).`;
   } catch (e) {
     report(e);
@@ -621,14 +765,25 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
     <div v-if="step === 'open'" class="stage" role="tabpanel" aria-label="Open tables">
       <div class="source-grid">
         <article class="card">
-          <div class="row between">
-            <div>
+          <div class="row between card-head">
+            <div class="grow">
               <h2>Left table</h2>
-              <p class="hint">{{ leftTable ? leftTable.sourceName : 'CSV, TSV, XLSX, JSON, XML, HTML, or Markdown' }}</p>
+              <p class="hint clip">{{ leftTable ? leftTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}</p>
             </div>
-            <button type="button" class="btn primary" :disabled="!!busy" @click="pickSideFile('left')">
-              {{ leftTable ? 'Change file' : 'Choose left file' }}
-            </button>
+            <div class="row wrap card-actions">
+              <button type="button" class="btn primary" :disabled="!!busy" @click="pickSideFile('left')">
+                {{ leftTable ? 'Change file' : 'Choose left file' }}
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="!!busy"
+                :aria-label="'Paste cells into left table'"
+                @click="openPaste('left')"
+              >
+                Paste cells
+              </button>
+            </div>
           </div>
           <div v-if="leftTable" class="meta-strip">
             <span class="badge">{{ leftTable.sourceKind.toUpperCase() }}</span>
@@ -639,14 +794,25 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
         </article>
 
         <article class="card">
-          <div class="row between">
-            <div>
+          <div class="row between card-head">
+            <div class="grow">
               <h2>Right table</h2>
-              <p class="hint">{{ rightTable ? rightTable.sourceName : 'CSV, TSV, XLSX, JSON, XML, HTML, or Markdown' }}</p>
+              <p class="hint clip">{{ rightTable ? rightTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}</p>
             </div>
-            <button type="button" class="btn primary" :disabled="!!busy" @click="pickSideFile('right')">
-              {{ rightTable ? 'Change file' : 'Choose right file' }}
-            </button>
+            <div class="row wrap card-actions">
+              <button type="button" class="btn primary" :disabled="!!busy" @click="pickSideFile('right')">
+                {{ rightTable ? 'Change file' : 'Choose right file' }}
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="!!busy"
+                :aria-label="'Paste cells into right table'"
+                @click="openPaste('right')"
+              >
+                Paste cells
+              </button>
+            </div>
           </div>
           <div v-if="rightTable" class="meta-strip">
             <span class="badge">{{ rightTable.sourceKind.toUpperCase() }}</span>
@@ -665,7 +831,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
               role="tab"
               :aria-selected="inspectSide === 'left'"
               :disabled="!leftTable"
-              @click="inspectSide = 'left'"
+              @click="inspectTable('left')"
             >
               Left
             </button>
@@ -674,7 +840,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
               role="tab"
               :aria-selected="inspectSide === 'right'"
               :disabled="!rightTable"
-              @click="inspectSide = 'right'"
+              @click="inspectTable('right')"
             >
               Right
             </button>
@@ -760,6 +926,19 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                 <option value="1904">Excel 1904</option>
               </select>
             </label>
+
+            <label v-if="activeTable.sourceKind === 'json' || activeTable.sourceKind === 'xml'" class="inline-field">
+              <span class="hint">Records are under</span>
+              <input
+                class="compact-input"
+                aria-label="Records are under"
+                :value="activeImportOptions.recordPath ?? ''"
+                @change="
+                  activeImportOptions.recordPath = ($event.target as HTMLInputElement).value.trim() || null;
+                  void reloadActiveSide();
+                "
+              />
+            </label>
           </div>
         </div>
 
@@ -780,38 +959,74 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           @scroll="onPreviewScroll"
         >
           <p v-if="!activeTable" class="empty-note muted">Choose a file above to inspect rows and column types.</p>
-          <table v-else class="data-table">
+          <table
+            v-else
+            class="data-table"
+            :style="{ width: `${previewTableWidth}px`, minWidth: '100%' }"
+            :aria-colcount="activeTable.headers.length + 1"
+          >
             <thead>
               <tr>
-                <th scope="col" class="row-num">#</th>
-                <th v-for="(header, colIdx) in activeTable.headers" :key="`${header}-${colIdx}`" scope="col">
+                <th scope="col" class="row-num" :style="{ width: `${ROW_NUMBER_WIDTH}px` }">#</th>
+                <th
+                  v-if="previewLeadingWidth > 0"
+                  class="col-spacer"
+                  aria-hidden="true"
+                  :style="{ width: `${previewLeadingWidth}px` }"
+                ></th>
+                <th
+                  v-for="col in visibleColumns"
+                  :key="col.index"
+                  scope="col"
+                  class="data-col"
+                  :style="{ width: `${COLUMN_WIDTH}px` }"
+                >
                   <div class="col-head">
-                    <span>{{ header || `Column ${colIdx + 1}` }}</span>
-                    <span v-if="activeTable.columns[colIdx]" class="type-pill">
-                      {{ activeTable.columns[colIdx]?.inferred }}
-                    </span>
-                    <span v-if="activeTable.columns[colIdx]?.hasLeadingZeros" class="type-pill">0-padded</span>
-                    <span v-if="activeTable.columns[colIdx]?.hasLongDigits" class="type-pill">long ID</span>
+                    <span class="col-name" :title="col.header">{{ col.header || `Column ${col.index + 1}` }}</span>
+                    <span v-if="col.meta" class="type-pill">{{ col.meta.inferred }}</span>
+                    <span v-if="col.meta?.hasLeadingZeros" class="type-pill">0-padded</span>
+                    <span v-if="col.meta?.hasLongDigits" class="type-pill">long ID</span>
                   </div>
                 </th>
+                <th
+                  v-if="previewTrailingWidth > 0"
+                  class="col-spacer"
+                  aria-hidden="true"
+                  :style="{ width: `${previewTrailingWidth}px` }"
+                ></th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="previewWindow.offsetY > 0" class="spacer-row" aria-hidden="true">
-                <td :colspan="activeTable.headers.length + 1" :style="{ height: `${previewWindow.offsetY}px` }"></td>
+                <td :colspan="previewColumnSpan" :style="{ height: `${previewWindow.offsetY}px` }"></td>
               </tr>
               <tr v-for="row in visiblePreviewRows" :key="row.sourceRow" class="data-row">
-                <th scope="row" class="row-num num">{{ row.sourceRow }}</th>
+                <th scope="row" class="row-num num" :style="{ width: `${ROW_NUMBER_WIDTH}px` }">{{ row.sourceRow }}</th>
                 <td
-                  v-for="(_, colIdx) in activeTable.headers"
-                  :key="colIdx"
-                  :class="{ doubtful: row.doubtful?.includes(colIdx) }"
+                  v-if="previewLeadingWidth > 0"
+                  class="col-spacer"
+                  aria-hidden="true"
+                  :style="{ width: `${previewLeadingWidth}px` }"
+                ></td>
+                <td
+                  v-for="col in visibleColumns"
+                  :key="col.index"
+                  class="data-col"
+                  :class="{ doubtful: row.doubtful?.includes(col.index) }"
+                  :title="row.cells[col.index] ?? ''"
+                  :style="{ width: `${COLUMN_WIDTH}px` }"
                 >
-                  {{ row.cells[colIdx] ?? '' }}
+                  {{ row.cells[col.index] ?? '' }}
                 </td>
+                <td
+                  v-if="previewTrailingWidth > 0"
+                  class="col-spacer"
+                  aria-hidden="true"
+                  :style="{ width: `${previewTrailingWidth}px` }"
+                ></td>
               </tr>
               <tr v-if="previewBottomSpacer > 0" class="spacer-row" aria-hidden="true">
-                <td :colspan="activeTable.headers.length + 1" :style="{ height: `${previewBottomSpacer}px` }"></td>
+                <td :colspan="previewColumnSpan" :style="{ height: `${previewBottomSpacer}px` }"></td>
               </tr>
             </tbody>
           </table>
@@ -1016,91 +1231,111 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           <li v-for="err in mappingErrors" :key="err">{{ err }}</li>
         </ul>
 
-        <table class="mapping-table" aria-label="Column mappings">
-          <thead>
-            <tr>
-              <th scope="col">Left column</th>
-              <th scope="col">Right column</th>
-              <th scope="col">Key</th>
-              <th scope="col">Amount</th>
-              <th scope="col">Date</th>
-              <th scope="col">Currency</th>
-              <th scope="col">Phone</th>
-              <th scope="col"><span class="sr">Remove</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(mapping, idx) in reconcileOptions.mappings" :key="idx">
-              <td>
-                <select
-                  class="select"
-                  :aria-label="`Left column for row ${idx + 1}`"
-                  :value="mapping.left"
-                  @change="updateMapping(idx, { left: ($event.target as HTMLSelectElement).value })"
-                >
-                  <option value="">Choose column</option>
-                  <option v-for="h in leftTable?.headers ?? []" :key="h" :value="h">{{ h }}</option>
-                </select>
-              </td>
-              <td>
-                <select
-                  class="select"
-                  :aria-label="`Right column for row ${idx + 1}`"
-                  :value="mapping.right"
-                  @change="updateMapping(idx, { right: ($event.target as HTMLSelectElement).value })"
-                >
-                  <option value="">Choose column</option>
-                  <option v-for="h in rightTable?.headers ?? []" :key="h" :value="h">{{ h }}</option>
-                </select>
-              </td>
-              <td class="center">
-                <input
-                  type="checkbox"
-                  :aria-label="`Key toggle for row ${idx + 1}`"
-                  :checked="mapping.isKey"
-                  @change="updateMapping(idx, { isKey: ($event.target as HTMLInputElement).checked })"
-                />
-              </td>
-              <td class="center">
-                <input
-                  type="checkbox"
-                  :aria-label="`Amount toggle for row ${idx + 1}`"
-                  :checked="mapping.isAmount"
-                  @change="updateMapping(idx, { isAmount: ($event.target as HTMLInputElement).checked })"
-                />
-              </td>
-              <td class="center">
-                <input
-                  type="checkbox"
-                  :aria-label="`Date toggle for row ${idx + 1}`"
-                  :checked="mapping.isDate"
-                  @change="updateMapping(idx, { isDate: ($event.target as HTMLInputElement).checked })"
-                />
-              </td>
-              <td class="center">
-                <input
-                  type="checkbox"
-                  :aria-label="`Currency toggle for row ${idx + 1}`"
-                  :checked="mapping.isCurrency"
-                  @change="updateMapping(idx, { isCurrency: ($event.target as HTMLInputElement).checked })"
-                />
-              </td>
-              <td class="center">
-                <input
-                  type="checkbox"
-                  :aria-label="`Phone toggle for row ${idx + 1}`"
-                  :checked="mapping.isPhone"
-                  @change="updateMapping(idx, { isPhone: ($event.target as HTMLInputElement).checked })"
-                />
-              </td>
-              <td>
-                <button type="button" class="btn quiet" :aria-label="`Remove mapping ${idx + 1}`" @click="removeMappingRow(idx)">
-                  Remove
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <div
+          ref="mappingScroller"
+          class="mapping-viewport scroll"
+          tabindex="0"
+          role="region"
+          aria-label="Column mappings"
+          @scroll="onMappingScroll"
+        >
+          <table class="mapping-table" aria-label="Column mappings">
+            <thead>
+              <tr>
+                <th scope="col">Left column</th>
+                <th scope="col">Right column</th>
+                <th scope="col">Key</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Date</th>
+                <th scope="col">Currency</th>
+                <th scope="col">Phone</th>
+                <th scope="col"><span class="sr">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="mappingWindow.offsetY > 0" class="spacer-row" aria-hidden="true">
+                <td colspan="8" :style="{ height: `${mappingWindow.offsetY}px` }"></td>
+              </tr>
+              <tr v-for="{ mapping, index: idx } in visibleMappings" :key="idx">
+                <td>
+                  <select
+                    class="select"
+                    :aria-label="`Left column for row ${idx + 1}`"
+                    :value="mapping.left"
+                    @change="updateMapping(idx, { left: ($event.target as HTMLSelectElement).value })"
+                  >
+                    <option value="">Choose column</option>
+                    <option v-for="h in leftTable?.headers ?? []" :key="h" :value="h">{{ h }}</option>
+                  </select>
+                </td>
+                <td>
+                  <select
+                    class="select"
+                    :aria-label="`Right column for row ${idx + 1}`"
+                    :value="mapping.right"
+                    @change="updateMapping(idx, { right: ($event.target as HTMLSelectElement).value })"
+                  >
+                    <option value="">Choose column</option>
+                    <option v-for="h in rightTable?.headers ?? []" :key="h" :value="h">{{ h }}</option>
+                  </select>
+                </td>
+                <td class="center">
+                  <input
+                    type="checkbox"
+                    :aria-label="`Key toggle for row ${idx + 1}`"
+                    :checked="mapping.isKey"
+                    @change="updateMapping(idx, { isKey: ($event.target as HTMLInputElement).checked })"
+                  />
+                </td>
+                <td class="center">
+                  <input
+                    type="checkbox"
+                    :aria-label="`Amount toggle for row ${idx + 1}`"
+                    :checked="mapping.isAmount"
+                    @change="updateMapping(idx, { isAmount: ($event.target as HTMLInputElement).checked })"
+                  />
+                </td>
+                <td class="center">
+                  <input
+                    type="checkbox"
+                    :aria-label="`Date toggle for row ${idx + 1}`"
+                    :checked="mapping.isDate"
+                    @change="updateMapping(idx, { isDate: ($event.target as HTMLInputElement).checked })"
+                  />
+                </td>
+                <td class="center">
+                  <input
+                    type="checkbox"
+                    :aria-label="`Currency toggle for row ${idx + 1}`"
+                    :checked="mapping.isCurrency"
+                    @change="updateMapping(idx, { isCurrency: ($event.target as HTMLInputElement).checked })"
+                  />
+                </td>
+                <td class="center">
+                  <input
+                    type="checkbox"
+                    :aria-label="`Phone toggle for row ${idx + 1}`"
+                    :checked="mapping.isPhone"
+                    @change="updateMapping(idx, { isPhone: ($event.target as HTMLInputElement).checked })"
+                  />
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn quiet"
+                    :aria-label="`Remove mapping ${idx + 1}`"
+                    @click="removeMappingRow(idx)"
+                  >
+                    Remove
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="mappingBottomSpacer > 0" class="spacer-row" aria-hidden="true">
+                <td colspan="8" :style="{ height: `${mappingBottomSpacer}px` }"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <details class="advanced">
           <summary>Advanced matching rules</summary>
@@ -1380,6 +1615,18 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
         <span class="hint">Exports contain only your table data and decisions.</span>
       </footer>
     </div>
+
+    <ModalDialog v-if="pasteOpen" :title="`Paste cells into ${pasteSide} table`" @close="pasteOpen = false">
+      <p class="hint">Paste from a spreadsheet. Nothing is read until you choose a side.</p>
+      <label class="paste-label" for="pasted-cells">Pasted cells</label>
+      <textarea id="pasted-cells" v-model="pasteText" rows="8" spellcheck="false"></textarea>
+      <div class="actions">
+        <button type="button" class="btn" @click="pasteOpen = false">Cancel</button>
+        <button type="button" class="btn primary" :disabled="!!busy || !pasteText.trim()" @click="usePasted(pasteSide)">
+          Use as {{ pasteSide }} table
+        </button>
+      </div>
+    </ModalDialog>
   </section>
 </template>
 
@@ -1387,10 +1634,12 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 .studio {
   height: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   gap: 12px;
   padding: 16px 20px;
   min-height: 0;
+  overflow: hidden;
 }
 
 .topbar {
@@ -1407,10 +1656,13 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 
 .steps {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
   border-radius: var(--r);
   background: var(--sunken);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .step-btn {
@@ -1437,6 +1689,8 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  min-width: 0;
+  overflow: auto;
 }
 
 .source-grid,
@@ -1444,6 +1698,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  min-width: 0;
 }
 
 .card,
@@ -1455,8 +1710,9 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 }
 
 .workspace-card {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 0%;
+  min-height: 320px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1521,6 +1777,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .seg.compact {
@@ -1533,12 +1790,15 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   align-items: center;
   gap: 8px;
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .inline-field {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .compact-input {
@@ -1571,6 +1831,17 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 .entries-viewport {
   flex: 1;
   min-height: 180px;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--sunken);
+}
+
+.mapping-viewport {
+  min-width: 0;
+  max-width: 100%;
+  max-height: min(360px, 46vh);
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--sunken);
@@ -1594,11 +1865,39 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   text-align: left;
   white-space: nowrap;
 }
+.data-table th,
+.data-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.data-table .col-spacer {
+  padding: 0;
+  border: 0;
+}
+.data-table .col-head {
+  min-width: 0;
+  max-width: 100%;
+}
+.data-table .col-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .data-table thead th {
   position: sticky;
   top: 0;
   z-index: 1;
+  background: var(--raised);
+}
+.data-table .row-num {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+.data-table thead .row-num {
+  z-index: 2;
   background: var(--raised);
 }
 
@@ -1621,6 +1920,8 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .type-pill {
@@ -1810,6 +2111,35 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
   color: var(--muted);
 }
 
+.card-head {
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.card-actions {
+  flex: none;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+.card-head .hint {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paste-label {
+  font-size: 0.85rem;
+}
+.dialog textarea {
+  width: 100%;
+  min-height: 160px;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--panel);
+  user-select: text;
+}
 .decision-bar {
   flex-wrap: wrap;
   padding-top: 4px;
@@ -1831,6 +2161,27 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .values-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 860px) {
+  .summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .topbar {
+    align-items: flex-start;
+  }
+  .footer-bar {
+    flex-wrap: wrap;
+  }
+  .search-input,
+  .note-input {
+    width: min(100%, 210px);
+  }
+}
+@media (max-width: 720px) {
+  .source-grid,
+  .save-grid {
     grid-template-columns: 1fr;
   }
 }

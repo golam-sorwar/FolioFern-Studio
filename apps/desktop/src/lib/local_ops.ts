@@ -119,6 +119,11 @@ export function canApplyRename(items: readonly RenamePreviewItem[]): boolean {
   return items.length > 0 && !hasPreviewErrors(items) && countChanges(items) > 0;
 }
 
+/** The preview on screen is the rule that would be written. */
+export function previewMatches(shown: string, rule: RenameRule): boolean {
+  return shown !== '' && shown === JSON.stringify(rule);
+}
+
 export interface CsvMappingResult {
   pairs: Record<string, string>;
   errors: string[];

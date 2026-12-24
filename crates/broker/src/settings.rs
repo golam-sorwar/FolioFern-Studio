@@ -98,6 +98,8 @@ pub struct Settings {
     pub keep_recents: bool,
     /// Keeps the list of unsaved edits until a document is saved or closed, so a crash loses nothing.
     pub keep_unsaved: bool,
+    pub check_updates: bool,
+    pub download_updates: bool,
     pub favourites: Vec<String>,
     /// Name written on new comments.
     pub author: String,
@@ -116,6 +118,12 @@ pub struct Settings {
     pub clip_email: ClipLimit,
     pub clip_messaging: ClipLimit,
     pub markdown: MarkdownView,
+    /// Sidebar shortcuts. A new profile starts with none. Missing on an older file, which keeps the five workspaces.
+    #[serde(default = "legacy_pins")]
+    pub pins: Vec<String>,
+    /// `kept` is an older Home. `fresh` is a profile created with the newer shortcuts.
+    #[serde(default = "kept_home")]
+    pub home_set: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -128,6 +136,8 @@ impl Default for Settings {
             conflict: Conflict::Number,
             keep_recents: true,
             keep_unsaved: true,
+            check_updates: false,
+            download_updates: false,
             favourites: [
                 "edit-pdf",
                 "merge",
@@ -156,8 +166,20 @@ impl Default for Settings {
                 height: 720,
             },
             markdown: MarkdownView::default(),
+            pins: Vec::new(),
+            home_set: "fresh".into(),
         }
     }
+}
+
+fn legacy_pins() -> Vec<String> {
+    ["markdown-studio", "data-studio", "capture", "files", "developer-tools"]
+        .map(String::from)
+        .to_vec()
+}
+
+fn kept_home() -> String {
+    "kept".into()
 }
 /// How Markdown documents are shown, as last chosen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -227,6 +249,12 @@ impl Settings {
             && self.prints.len() <= 100
             && self.prints.iter().all(SavedPrint::fits)
             && self.language.len() <= 12
+            && matches!(self.home_set.as_str(), "kept" | "fresh")
+            && self.pins.len() <= 40
+            && self
+                .pins
+                .iter()
+                .all(|id| (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
             && [&self.ocr_languages, &self.ocr_favourites, &self.ocr_recent]
                 .iter()
                 .all(|l| l.len() <= 400 && l.iter().all(|i| ff_core::languages::valid_id(i)));
@@ -331,6 +359,21 @@ mod tests {
         let s: Settings = serde_json::from_str(old).unwrap();
         assert!(s.check().is_ok() && s.prints.is_empty());
         assert_eq!((s.theme, s.sizes.len(), s.keep_recents), (Theme::Dark, 1, true));
+        assert!(!s.check_updates && !s.download_updates);
+        let opted_in = Settings {
+            check_updates: true,
+            download_updates: true,
+            ..s.clone()
+        };
+        let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&opted_in).unwrap()).unwrap();
+        assert_eq!(restored, opted_in);
+        assert_eq!(s.home_set, "kept");
+        assert_eq!(
+            s.pins,
+            ["markdown-studio", "data-studio", "capture", "files", "developer-tools"]
+        );
+        assert_eq!(Settings::default().home_set, "fresh");
+        assert!(Settings::default().pins.is_empty());
     }
     #[test]
     fn a_way_of_printing_is_kept_whole() {

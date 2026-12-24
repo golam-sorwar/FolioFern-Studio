@@ -120,6 +120,14 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             }
             serde_json::to_value(table).map_err(|_| FfError::invalid("transformed table"))
         }
+        "data.paste" => {
+            let text = params.get("text").and_then(Value::as_str).unwrap_or("");
+            if text.trim().is_empty() {
+                return Err(FfError::invalid("paste a table first"));
+            }
+            let table = data::import_clipboard_cells(text)?;
+            serde_json::to_value(table).map_err(|_| FfError::invalid("data table"))
+        }
         "devtools.save" => {
             let dest = out.ok_or_else(|| FfError::invalid("missing output staging path"))?;
             let content = params

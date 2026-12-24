@@ -691,7 +691,7 @@ mod tests {
             tree(&src);
             let out = t.path().join(format!("a.{ext}"));
             create_archive(
-                &[src.clone()],
+                std::slice::from_ref(&src),
                 t.path(),
                 &out,
                 &CreateOptions {

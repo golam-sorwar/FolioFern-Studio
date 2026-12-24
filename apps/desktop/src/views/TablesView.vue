@@ -18,7 +18,8 @@ import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { plural } from '@/lib/format';
-import { dropJob, ended, finished, firstValues, jobs, report, settings, track, unsaved } from '@/lib/store';
+import { tableFromPdf } from '@/lib/data';
+import { dropJob, ended, finished, firstValues, jobs, openReviewedTable, report, settings, track, unsaved } from '@/lib/store';
 import { addLine, moveLine, putLine, type Lines } from '@/lib/tables';
 import { forget } from '@/lib/tiles';
 import { tableFields, tableOptions, type Values } from '@/lib/tools';
@@ -49,6 +50,12 @@ const saved = computed(() => {
   return !!s && ended(s.state) && s.items.flatMap((i) => i.outputs).some((o) => o.saved);
 });
 unsaved.set(props.id, () => changed.value && !saved.value);
+function toStudio() {
+  const found = table.value;
+  const source = file.value;
+  if (!found || !source) return;
+  openReviewedTable(tableFromPdf(found, source.name), source);
+}
 const MOST = 200;
 /** Cells by row; those covered by a merged one are not in the list. */
 const rows = computed(() => {
@@ -501,6 +508,7 @@ onUnmounted(() => {
           Create Excel file
         </button>
         <button type="button" class="btn wide" :disabled="!!busy || !found.length" @click="save('csv')">Create CSV</button>
+        <button type="button" class="btn wide" :disabled="!!busy || !table" @click="toStudio">Open in Data Studio</button>
       </div>
     </aside>
   </div>

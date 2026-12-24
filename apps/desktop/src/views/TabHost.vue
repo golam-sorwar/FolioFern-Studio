@@ -3,7 +3,7 @@
 import { computed, defineAsyncComponent, provide } from 'vue';
 import { tabVisible } from '@/lib/shortcuts';
 import { commandTool, understand } from '@/lib/commands';
-import { activeId, capabilities, settings, type Tab } from '@/lib/store';
+import { activeId, capabilities, notify, reviewedTables, settings, type Tab } from '@/lib/store';
 import { toolById } from '@/lib/tools';
 const BatchView = defineAsyncComponent(() => import('./BatchView.vue')),
   PrepareView = defineAsyncComponent(() => import('./PrepareView.vue')),
@@ -35,6 +35,32 @@ const asked = props.tab.kind === 'tool' && props.tab.tool === 'command' ? props.
 const command = asked
   ? understand(String(asked.text), capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages).commands[Number(asked.option)]
   : undefined;
+const devIds = new Set(['structured', 'codegen', 'text', 'utilities', 'logs-env', 'http-jwt', 'design', 'codes']);
+function devTool(
+  tab: Tab,
+): 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes' | undefined {
+  const id = tab.kind === 'tool' ? String(tab.values?.utility ?? '') : '';
+  return devIds.has(id)
+    ? (id as 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes')
+    : undefined;
+}
+function onCapture(payload: { outcome: { savedPixels: boolean; message: string } }) {
+  notify(
+    'Capture stays on this computer',
+    payload.outcome.savedPixels
+      ? 'A real screen still needs the system capture tool. Open a picture to annotate it.'
+      : payload.outcome.message || 'Nothing was captured.',
+  );
+}
+function onTable() {
+  notify(
+    'Review the table here',
+    'A simulated table is not sent on as a finished import. Open Data Studio with a saved table when you are ready.',
+  );
+}
+function onRecord() {
+  notify('Recording stays in this tab', 'Saving a real recording needs the system capture tool.');
+}
 const form = computed(() => {
   if (command) return commandTool(command);
   const t = props.tab.kind === 'tool' ? toolById(props.tab.tool) : undefined;
@@ -68,8 +94,18 @@ const form = computed(() => {
         :id="tab.id" /><MarkdownStudio v-else-if="tab.tool === 'markdown-studio'" :id="tab.id" :files="tab.files" /><DataStudio
         v-else-if="tab.tool === 'data-studio'"
         :id="tab.id"
-        :files="tab.files" /><CaptureView v-else-if="tab.tool === 'capture'" :id="tab.id" /><FilesView
-        v-else-if="tab.tool === 'files'" /><DevToolsView v-else-if="tab.tool === 'developer-tools'" /><TransferView
+        :files="tab.files"
+        :initial-left="reviewedTables.get(tab.id) ?? null" /><CaptureView
+        v-else-if="tab.tool === 'capture'"
+        :id="tab.id"
+        @capture="onCapture"
+        @send-to-data-studio="onTable"
+        @record-stop="onRecord" /><FilesView
+        v-else-if="tab.tool === 'files'"
+        :section="String(tab.values?.section ?? '')"
+        :incoming="tab.files" /><DevToolsView
+        v-else-if="tab.tool === 'developer-tools'"
+        :initial-tool="devTool(tab) ?? 'structured'" /><TransferView
         v-else-if="tab.tool === 'copy-files'"
         :id="tab.id" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files" :values="tab.values ?? {}"
     /></template>

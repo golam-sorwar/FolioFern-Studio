@@ -16,6 +16,8 @@ import { explain, note } from './format';
 import type { IconName } from './icons';
 import { remembered } from './languages';
 import { moving, refreshTransfers, transfers } from './transfers';
+import { carriedFile, decideOpen, directAction, type DocRef } from './navigate';
+import type { DataTable } from './data';
 import { start as first, toolById, type Field, type Values } from './tools';
 
 export type Tab =
@@ -32,6 +34,8 @@ const defaults: Settings = {
   conflict: 'number',
   keepRecents: true,
   keepUnsaved: true,
+  checkUpdates: false,
+  downloadUpdates: false,
   favourites: [],
   author: 'Reviewer',
   shortcuts: {},
@@ -45,6 +49,8 @@ const defaults: Settings = {
   clipEmail: { bytes: 20_000_000, height: 480 },
   clipMessaging: { bytes: 16_000_000, height: 720 },
   markdown: { mode: 'split', size: 15, leading: 1.6, width: 80, side: true, typewriter: false, focus: false },
+  pins: [],
+  homeSet: 'kept',
 };
 export const settings = reactive<Settings>({ ...defaults });
 export const capabilities = ref<Capabilities | null>(null);
@@ -82,9 +88,53 @@ export function report(e: unknown): void {
 }
 
 export function show(kind: 'tools' | 'batch' | 'history' | 'settings' | 'home'): void {
+  const now = active.value;
+  if (
+    (kind === 'home' || kind === 'tools') &&
+    (now.kind === 'document' || (now.kind === 'tool' && now.tool === 'markdown-studio'))
+  ) {
+    originId.value = now.id;
+    offerCurrent.value = true;
+  }
+  if (kind !== 'home' && kind !== 'tools') offerCurrent.value = false;
   const title = { tools: 'All tools', batch: 'Batch', history: 'History', settings: 'Settings', home: 'Home' }[kind];
   if (!tabs.some((t) => t.id === kind)) tabs.push({ id: kind, kind, title });
   activeId.value = kind;
+}
+/** The document named on Home and All Tools, when the person left one open. */
+export const originId = ref('');
+/** True while that name is on screen. A hidden document is never used. */
+export const offerCurrent = ref(false);
+export const currentOffer = computed(() => {
+  if (!offerCurrent.value) return null;
+  const t = tabs.find((t) => t.id === originId.value);
+  if (t?.kind === 'document') return { id: t.id, name: t.title, type: t.session.info.type, handle: t.file.handle };
+  if (t?.kind === 'tool') return { id: t.id, name: t.title, type: 'markdown', handle: '' };
+  return null;
+});
+export function chooseAnother(): void {
+  offerCurrent.value = false;
+}
+/**
+ * Sets the mode of an open PDF without remounting it.
+ * Resolves false when pending text could not be kept. The recorded mode stays as it was.
+ */
+export const modeSetters = new Map<string, (mode: string) => void | Promise<boolean>>();
+/** Opens export for the Markdown document already on screen, including unsaved text. */
+export const studioActions = new Map<string, { export: () => void }>();
+function openMarkdownExport(): boolean {
+  const here = active.value;
+  const id =
+    here.kind === 'tool' && here.tool === 'markdown-studio'
+      ? here.id
+      : offerCurrent.value && tabs.some((t) => t.id === originId.value && t.kind === 'tool' && t.tool === 'markdown-studio')
+        ? originId.value
+        : '';
+  const act = id ? studioActions.get(id) : undefined;
+  if (!id || !act) return false;
+  activeId.value = id;
+  act.export();
+  return true;
 }
 /** Set up a batch, or look at work that is already running. Both live in Batch. */
 export const batchPane = ref<'setup' | 'running'>('setup');
@@ -93,16 +143,75 @@ export function showRunning(): void {
   show('batch');
 }
 let next = 0;
+const docRef = (t: Extract<Tab, { kind: 'document' }>): DocRef => ({
+  id: t.id,
+  handle: t.file.handle,
+  type: t.session.info.type,
+});
+function focusMode(tab: Extract<Tab, { kind: 'document' }>, mode: string): void {
+  activeId.value = tab.id;
+  if (!mode) return;
+  const set = modeSetters.get(tab.id);
+  // The editor applies the mode only after pending text is kept. A picture has no such step.
+  if (set) void set(mode);
+  else tab.mode = mode;
+}
+/** The session the person is editing, never the copy first opened from disk. */
+function carryDocument(tab: Extract<Tab, { kind: 'document' }>): OpenedFile {
+  return carriedFile({
+    handle: tab.session.session,
+    name: tab.file.name,
+    bytes: tab.session.bytes,
+    info: tab.session.info,
+  });
+}
+/** An explicit file that is already open is the edited session, matched by handle only. */
+function preferSessions(list: OpenedFile[]): OpenedFile[] {
+  return list.map((f) => {
+    const doc = tabs.find((t) => t.kind === 'document' && t.file.handle && t.file.handle === f.handle);
+    return doc?.kind === 'document' ? carryDocument(doc) : f;
+  });
+}
 /** Opens a tool with files and, where a form is concerned, values already filled in. */
 export function openTool(tool: string, files: OpenedFile[] = [], values: Values = {}): void {
   const t = toolById(tool);
   if (!t) return;
-  if (t.view === 'batch') {
+  if (tool === 'markdown-to-pdf' && openMarkdownExport()) return;
+  const documents = tabs.flatMap((tab) => (tab.kind === 'document' ? [docRef(tab)] : []));
+  const activeTab = active.value;
+  const origin = documents.find((d) => d.id === originId.value) ?? null;
+  const decision = decideOpen(
+    {
+      view: t.view,
+      mode: t.view === 'document' ? t.mode : undefined,
+      panel: t.view === 'image' ? t.panel : undefined,
+      kinds: t.kinds,
+    },
+    {
+      active:
+        activeTab.kind === 'document'
+          ? { kind: 'document', id: activeTab.id, handle: activeTab.file.handle, type: activeTab.session.info.type }
+          : { kind: activeTab.kind, id: activeTab.id },
+      origin,
+      offerCurrent: offerCurrent.value,
+      documents,
+      files: files.map((f) => ({ handle: f.handle })),
+      held: locked.value !== null || closing.value !== null,
+    },
+  );
+  if (decision.do === 'stay') return;
+  if (decision.do === 'batch') {
     show('batch');
     return;
   }
-  if (t.view === 'document' || t.view === 'image') {
-    const mode = t.view === 'document' ? t.mode : t.panel;
+  if (decision.do === 'switch') {
+    const tab = tabs.find((x) => x.id === decision.tabId);
+    if (tab?.kind === 'document') focusMode(tab, decision.mode);
+    return;
+  }
+  if (decision.do === 'pick' || decision.do === 'open-files') {
+    const mode =
+      decision.do === 'open-files' ? decision.mode : t.view === 'document' ? t.mode : t.view === 'image' ? t.panel : '';
     void (async () => {
       try {
         await openFiles(files.length ? files : await call('pickFiles', { many: true, kinds: t.kinds }), mode);
@@ -112,23 +221,53 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
     })();
     return;
   }
+  const from = decision.filesFrom ? tabs.find((x) => x.id === decision.filesFrom) : undefined;
+  const chosen = preferSessions(files.length ? files : from?.kind === 'document' ? [carryDocument(from)] : []);
   const same = tabs.find(
     (x) =>
       x.kind === 'tool' &&
       x.tool === tool &&
       !x.files.length &&
-      !files.length &&
+      !chosen.length &&
       !Object.keys(values).length &&
       // Its start page may have become a document since.
       (tool !== 'markdown-studio' || x.title === t.name),
   );
-  if (same) {
+  if (same?.kind === 'tool') {
+    if (Object.keys(values).length) same.values = { ...same.values, ...values };
     activeId.value = same.id;
     return;
   }
+  // A workspace that is already open keeps its draft and only changes panel.
+  const open = tabs.find((x) => x.kind === 'tool' && x.tool === tool && !chosen.length);
+  if (open?.kind === 'tool' && (tool === 'files' || tool === 'developer-tools' || tool === 'data-studio' || tool === 'capture')) {
+    if (Object.keys(values).length) open.values = { ...open.values, ...values };
+    activeId.value = open.id;
+    return;
+  }
   const id = `tool-${++next}`;
-  tabs.push({ id, kind: 'tool', title: tool === 'markdown-studio' ? (files[0]?.name ?? t.name) : t.name, tool, files, values });
+  tabs.push({
+    id,
+    kind: 'tool',
+    title: tool === 'markdown-studio' ? (chosen[0]?.name ?? t.name) : t.name,
+    tool,
+    files: chosen,
+    values,
+  });
   activeId.value = id;
+}
+/** Search that names a panel inside a workspace opens that panel. */
+export function openSearched(query: string, toolId?: string): void {
+  const direct = directAction(query);
+  if (direct) {
+    openTool(direct.tool, [], direct.values);
+    return;
+  }
+  if (toolId) openTool(toolId);
+}
+export function togglePin(id: string): void {
+  const pins = settings.pins.includes(id) ? settings.pins.filter((x) => x !== id) : [...settings.pins, id];
+  void saveSettings({ pins });
 }
 
 /** Shows the steps of a typed request together with the files it will work on. */
@@ -142,6 +281,21 @@ export function openCommand(text: string, option: number, files: OpenedFile[]): 
 export const unsaved = shallowReactive(new Map<string, () => boolean>());
 export const hasUnsaved = (t: Tab): boolean => (t.kind === 'document' && t.session.dirty) || !!unsaved.get(t.id)?.();
 
+/** Reviewed tables waiting for the Data Studio tab that was opened for them. */
+export const reviewedTables = new Map<string, DataTable>();
+/** Opens Data Studio on reviewed cells. An existing studio keeps its own work. */
+export function openReviewedTable(table: DataTable, file?: OpenedFile): void {
+  const id = `tool-${++next}`;
+  reviewedTables.set(id, table);
+  tabs.push({
+    id,
+    kind: 'tool',
+    title: table.sheetName || 'Data Studio',
+    tool: 'data-studio',
+    files: file ? [file] : [],
+  });
+  activeId.value = id;
+}
 /** Markdown documents that are already open and wait for their tab, by its name. */
 export const written = new Map<string, MarkdownOpened>();
 /** Opens a tab for a Markdown document that came from a crash or from another tab. */
@@ -191,12 +345,21 @@ export async function identify(f: OpenedFile): Promise<OpenedFile> {
   return r;
 }
 
-export async function openFiles(files: OpenedFile[], mode = ''): Promise<void> {
+export async function openFiles(files: OpenedFile[], mode = '', again = false): Promise<void> {
   const documents: OpenedFile[] = [],
     video: OpenedFile[] = [],
     audio: OpenedFile[] = [];
   for (const raw of files) {
     try {
+      // The same handle is the document already open, including unsaved edits.
+      // `again` is the explicit "open the file on disk" action.
+      if (!again && raw.handle) {
+        const existing = tabs.find((t) => t.kind === 'document' && t.file.handle === raw.handle);
+        if (existing?.kind === 'document') {
+          focusMode(existing, mode);
+          continue;
+        }
+      }
       const f = await identify(raw);
       if (f.error) {
         const x = explain(f.error);
@@ -285,6 +448,12 @@ export function closeTab(id: string, sure = false): void {
   unsaved.delete(id);
   savers.delete(id);
   actions.delete(id);
+  modeSetters.delete(id);
+  reviewedTables.delete(id);
+  if (originId.value === id) {
+    originId.value = '';
+    offerCurrent.value = false;
+  }
   if (t.kind === 'document') void call('close', { session: t.session.session }).catch(report);
   if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
 }
@@ -428,7 +597,9 @@ export async function start(): Promise<void> {
   await refreshTransfers().catch(report);
   capabilities.value = await call('capabilities').catch(() => null);
 }
+export const savingSettings = ref(0);
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
+  savingSettings.value++;
   const old = { ...settings };
   Object.assign(settings, patch);
   try {
@@ -436,6 +607,8 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   } catch (e) {
     Object.assign(settings, old);
     report(e);
+  } finally {
+    savingSettings.value--;
   }
 }
 

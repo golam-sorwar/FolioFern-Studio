@@ -107,8 +107,8 @@ fn evaluate_overlap(prev: &RgbaImage, next: &RgbaImage, overlap: u32, max_rows: 
     let prev_h = prev.height();
     let start_y = prev_h.saturating_sub(overlap);
 
-    let row_step = if max_rows == 0 { 1 } else { (overlap / max_rows).max(1) };
-    let col_step = if max_cols == 0 { 1 } else { (width / max_cols).max(1) };
+    let row_step = overlap.checked_div(max_rows).unwrap_or(1).max(1);
+    let col_step = width.checked_div(max_cols).unwrap_or(1).max(1);
 
     let prev_raw = prev.as_raw();
     let next_raw = next.as_raw();

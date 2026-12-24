@@ -9,10 +9,13 @@ import { bytes, plural } from '@/lib/format';
 import { interrupted, refreshTransfers, unfinished } from '@/lib/transfers';
 import {
   capabilities,
+  chooseAnother,
+  currentOffer,
   notify,
   openCommand,
   forgetUnsaved,
   leftovers,
+  openSearched,
   openTool,
   openTransfer,
   recover,
@@ -29,10 +32,10 @@ import { homeTools } from '@/lib/tools';
 const query = ref('');
 const searching = computed(() => query.value.trim().length > 0);
 const found = computed(() => findAnything(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
-const home = computed(() => homeTools(settings.favourites));
+const home = computed(() => homeTools(settings.favourites, settings.homeSet));
 const toolsShown = computed(() => [...home.value.chosen, ...home.value.popular]);
 function openRow(r: SearchRow) {
-  if ('tool' in r) openTool(r.tool.id);
+  if ('tool' in r) openSearched(query.value, r.tool.id);
   else openCommand(query.value, r.option, []);
   query.value = '';
 }
@@ -113,6 +116,10 @@ onMounted(refreshHistory);
       <div class="art" aria-hidden="true">
         <BrandMark :size="156" class="mark" />
       </div>
+    </section>
+    <section v-if="currentOffer" class="row">
+      <p class="grow clip">Use current file {{ currentOffer.name }}</p>
+      <button type="button" class="btn" @click="chooseAnother()">Choose another</button>
     </section>
     <section v-if="leftovers.length" aria-labelledby="kept" class="kept">
       <h2 id="kept">Changes that weren’t saved</h2>

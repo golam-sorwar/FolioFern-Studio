@@ -1,5 +1,5 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { describe, expect, it, vi } from 'vitest';
 import {
   addStep,
   canRedoDecision,
@@ -17,6 +17,7 @@ import {
   removeStep,
   sliceWindow,
   suggestMappings,
+  tableFromPdf,
   undoDecision,
   undoStep,
   validateRequiredHeaders,
@@ -25,6 +26,7 @@ import {
   type ReconcileReport,
   type TransformStep,
 } from '@/lib/data';
+import { call } from '@/lib/bridge';
 import DataStudio from '@/views/DataStudio.vue';
 
 function buildNineRowFixture(): ReconcileReport {
@@ -248,6 +250,33 @@ function buildNineRowFixture(): ReconcileReport {
   };
 }
 
+describe('a reviewed PDF table', () => {
+  it('keeps every cell and names the pages it came from', () => {
+    const table = tableFromPdf(
+      {
+        name: 'Prices',
+        columns: 2,
+        parts: [{ page: 0 }, { page: 2 }],
+        cells: [
+          { row: 0, column: 0, text: 'Paper', doubt: '' },
+          { row: 0, column: 1, text: '4', doubt: '' },
+          { row: 1, column: 0, text: 'Ink', doubt: 'unclear' },
+          { row: 1, column: 1, text: '', doubt: '' },
+        ],
+      },
+      'scan.pdf',
+    );
+    expect(table.sourceKind).toBe('pdf-table');
+    expect(table.headers).toEqual(['Column 1', 'Column 2']);
+    expect(table.rows.map((r) => r.cells)).toEqual([
+      ['Paper', '4'],
+      ['Ink', ''],
+    ]);
+    expect(table.rows[1]?.doubtful).toEqual([0]);
+    expect(table.warnings[0]?.detail).toContain('pages 1, 3 of scan.pdf');
+    expect(table.warnings[0]?.detail).toContain('1 cell still needs a look');
+  });
+});
 describe('column mapping suggestions and validation', () => {
   it('maps reordered and differently named headers and guesses roles accurately', () => {
     const leftHeaders = ['Invoice Date', 'Invoice_No', 'Total', 'Ccy', 'Contact Phone', 'Customer'];
@@ -508,6 +537,7 @@ describe('DataStudio component', () => {
     const renderedDataRows = wrapper.findAll('tbody tr.data-row');
     expect(renderedDataRows.length).toBeGreaterThan(0);
     expect(renderedDataRows.length).toBeLessThanOrEqual(40);
+    expect(wrapper.findAll('thead th.data-col').length).toBeLessThanOrEqual(12);
 
     // Move to Step 2 and confirm Advanced matching rules is collapsed by default.
     const matchTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('2. Match columns'));
@@ -517,6 +547,74 @@ describe('DataStudio component', () => {
     const details = wrapper.find('details.advanced');
     expect(details.exists()).toBe(true);
     expect(details.attributes('open')).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it('reads pasted cells only after a side is chosen, and leaves the other side alone', async () => {
+    const pasted: DataTable = {
+      sourceName: 'clipboard',
+      sourceKind: 'clipboard',
+      sheetName: null,
+      availableSheets: [],
+      delimiter: '\t',
+      encoding: 'utf-8',
+      dateConvention: 'ymd',
+      headers: ['Name'],
+      columns: [{ index: 0, name: 'Name', inferred: 'text', emptyCount: 0, hasLeadingZeros: false, hasLongDigits: false }],
+      rows: [{ sourceRow: 2, cells: ['Ada'] }],
+      warnings: [],
+    };
+    const bridge = await import('@/lib/bridge');
+    const run = vi.spyOn(bridge, 'call').mockImplementation(((name: string, args?: Record<string, unknown>) => {
+      expect(name).toBe('runTool');
+      expect(args).toMatchObject({ kind: 'data.paste', handles: [], params: { text: 'Name\nAda\n' } });
+      return Promise.resolve(pasted);
+    }) as typeof call);
+    const wrapper = mount(DataStudio, { props: {} });
+    expect(run).not.toHaveBeenCalled();
+    expect(wrapper.find('#pasted-cells').exists()).toBe(false);
+    await wrapper.get('button[aria-label="Paste cells into left table"]').trigger('click');
+    const useLeft = () => wrapper.findAll('button').find((b) => b.text() === 'Use as left table');
+    expect(useLeft()?.attributes('disabled')).toBeDefined();
+    await wrapper.get('#pasted-cells').setValue('Name\nAda\n');
+    expect(useLeft()?.attributes('disabled')).toBeUndefined();
+    await useLeft()!.trigger('click');
+    await flushPromises();
+    expect(run).toHaveBeenCalledOnce();
+    expect(wrapper.find('#pasted-cells').exists()).toBe(false);
+    expect(wrapper.text()).toContain('clipboard');
+    expect(wrapper.text()).toContain('JSON, XML, HTML or Markdown');
+    run.mockRestore();
+    wrapper.unmount();
+  });
+
+  it('virtualizes columns and mapping rows for a very wide table', async () => {
+    const headers = Array.from({ length: 600 }, (_, i) => `Column_${i + 1}`);
+    const wide: DataTable = {
+      sourceName: 'wide.csv',
+      sourceKind: 'csv',
+      sheetName: null,
+      availableSheets: [],
+      delimiter: ',',
+      encoding: 'utf-8',
+      dateConvention: 'ymd',
+      headers,
+      columns: headers.map((name, index) => ({
+        index,
+        name,
+        inferred: 'text',
+        emptyCount: 0,
+        hasLeadingZeros: false,
+        hasLongDigits: false,
+      })),
+      rows: Array.from({ length: 5 }, (_, i) => ({ sourceRow: i + 2, cells: headers.map((_, c) => `${i}:${c}`) })),
+      warnings: [],
+    };
+    const wrapper = mount(DataStudio, { props: { initialLeft: wide, initialRight: wide } });
+    expect(wrapper.findAll('thead th.data-col').length).toBeLessThanOrEqual(12);
+    const matchTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('2. Match columns'));
+    await matchTab!.trigger('click');
+    expect(wrapper.findAll('table.mapping-table tbody tr:not(.spacer-row)').length).toBeLessThanOrEqual(15);
     wrapper.unmount();
   });
 });

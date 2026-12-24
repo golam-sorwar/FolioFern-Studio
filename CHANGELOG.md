@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+- The sidebar is Home, All tools, Batch, History and Settings. Pinned shortcuts sit under those, and every tool remains in All tools. An open PDF or picture stays in its tab when you choose an action that fits it. Home and All tools name that file before using it. Search for “compare folders” opens that panel in Files.
 - **Files** compares two folders, plans a sync, packs ZIP, TAR and TAR.GZ, and prepares an offline copy from a list of checksums. 7z is not available. A password is used once and not kept.
-- **Data Studio** opens spreadsheets, matches columns and saves the rows that differ. JSON, XML, HTML, Markdown, a paste, and a PDF or OCR table are read by the engine and are not offered in the window yet.
-- **Capture** and **Developer Tools** are in the sidebar. Developer Tools stay on this computer. The capture screen is not connected to the system capture tool yet.
+- **Data Studio** opens CSV, TSV, Excel, JSON, XML, HTML and Markdown, matches columns and saves the rows that differ. Pasted cells open from the left or right table card, read only when you choose a side. Wide previews and mapping lists scroll without stretching the page or slowing down. HTML and Markdown use the first table. A reviewed PDF table can be opened there with its cells.
+- **Settings → Updates** checks GitHub Releases by hand or once a day, can download in the background with progress and Cancel, shows release notes, verifies the signed package before asking to install and restart, and stops when unsaved work or a running job would be lost. Both network options are off by default.
+- **Capture** and **Developer Tools** are in the sidebar. Developer Tools stay on this computer. The capture screen does not grab the screen or save a recording; it says so. Developer Tools still preview in the page, and Save is the step that writes.
 - **Scan** chooses its output separately from the scan profile: PDF, searchable PDF, PDF/A, JPG, PNG, WebP, OCR text or Word, and tables, with Test connection, custom profiles, split previews and suspect-page rescanning
 - **Print** adds page shortcuts, collation, orientation, borders, photo layouts, an independent Form values toggle, manual-duplex calibration, a batch queue with proof copies, and clipping/sheet previews
 - **Read** adds offline read-aloud with installed voices, focus mode, view history, temporary rotation, auto-scroll, a magnifier, copy area, private reading places and search across open PDFs

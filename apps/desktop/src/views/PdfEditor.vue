@@ -22,6 +22,7 @@ import {
   duplicate,
   editorKey,
   groupSearchHits,
+  handoffValues,
   textInArea,
   toDisplayPoint,
   trailPush,
@@ -31,20 +32,45 @@ import {
 import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { hint, typing, useShortcuts, useVisible } from '@/lib/shortcuts';
-import { notify, openFiles, openTool, unsaved, type Tab } from '@/lib/store';
+import { carriedFile } from '@/lib/navigate';
+import { modeSetters, notify, openFiles, openTool, unsaved, type Tab } from '@/lib/store';
 import { paint } from '@/lib/tiles';
-import type { Mode } from '@/lib/tools';
+import { toolById, type Mode } from '@/lib/tools';
 const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
 const modes: { id: Mode; label: string; icon: IconName }[] = [
   { id: 'view', label: 'Read', icon: 'book' },
-  { id: 'edit', label: 'Edit original', icon: 'pen' },
-  { id: 'add', label: 'Add', icon: 'text' },
+  { id: 'edit', label: 'Edit', icon: 'pen' },
   { id: 'annotate', label: 'Comment', icon: 'highlight' },
-  { id: 'form', label: 'Form', icon: 'form' },
+  { id: 'form', label: 'Fill & Sign', icon: 'form' },
   { id: 'redact', label: 'Redact', icon: 'redact' },
   { id: 'pages', label: 'Pages', icon: 'grid' },
 ];
-const ed = createEditor(props.tab, modes.find((m) => m.id === props.tab.mode)?.id ?? 'view');
+const editModes: { id: 'edit' | 'add'; label: string; icon: IconName }[] = [
+  { id: 'edit', label: 'Edit text', icon: 'pen' },
+  { id: 'add', label: 'Add', icon: 'text' },
+];
+const moreTools = (
+  [
+    ['ocr', 'Recognise text'],
+    ['pdf-details', 'Inspect'],
+    ['sign', 'Sign with a certificate'],
+    ['check', 'Check signatures'],
+    ['sanitise', 'Remove hidden data'],
+    ['build-form', 'Design form'],
+  ] as const
+).flatMap(([id, label]) => (toolById(id) ? [{ id, label }] : []));
+/** The bar lists main controls only. A document opened on Add still starts there. */
+const openedMode = (mode: string): Mode =>
+  mode === 'view' ||
+  mode === 'edit' ||
+  mode === 'add' ||
+  mode === 'annotate' ||
+  mode === 'form' ||
+  mode === 'redact' ||
+  mode === 'pages'
+    ? mode
+    : 'view';
+const ed = createEditor(props.tab, openedMode(props.tab.mode));
 provide(editorKey, ed);
 editors.set(props.tab.id, ed);
 unsaved.set(props.tab.id, () => ed.pending.value);
@@ -133,22 +159,27 @@ function here(): Visit {
     y = r ? Math.max(0, (r.scrollTop - ((tops.value[page] ?? 0) - 12)) / zoom.value) : 0;
   return { page, y };
 }
-function jumpTo(i: number, y = 0) {
-  if (ed.mode.value === 'pages') ed.mode.value = 'view';
-  void nextTick(() => root.value?.scrollTo({ top: (tops.value[i] ?? 0) - 12 + y * zoom.value }));
+function jumpTo(i: number, y = 0): Promise<boolean> {
+  const scroll = () => {
+    void nextTick(() => root.value?.scrollTo({ top: (tops.value[i] ?? 0) - 12 + y * zoom.value }));
+    return true;
+  };
+  if (ed.mode.value !== 'pages') return Promise.resolve(scroll());
+  const set = modeSetters.get(props.tab.id);
+  if (!set) return Promise.resolve(false);
+  return Promise.resolve(set('view')).then((ok) => (ok ? scroll() : false));
 }
 function goTo(i: number, y = 0) {
   if (!pages.value[i]) return;
   const now = here(),
     offset = Math.max(0, y);
-  if (now.page === i && Math.abs(now.y - offset) < 2) {
-    jumpTo(i, offset);
-    return;
-  }
-  const list = trail.value.list.slice(0, trail.value.at + 1);
-  list[trail.value.at] = now;
-  trail.value = trailPush({ list, at: trail.value.at }, { page: i, y: offset });
-  jumpTo(i, offset);
+  const same = now.page === i && Math.abs(now.y - offset) < 2;
+  void jumpTo(i, offset).then((ok) => {
+    if (!ok || same) return;
+    const list = trail.value.list.slice(0, trail.value.at + 1);
+    list[trail.value.at] = now;
+    trail.value = trailPush({ list, at: trail.value.at }, { page: i, y: offset });
+  });
 }
 ed.goTo = goTo;
 ed.reveal = jumpTo;
@@ -295,14 +326,17 @@ watch(ed.mode, (m) => {
     compareId.value = null;
   }
 });
-function toggleReflow() {
+async function toggleReflow() {
   if (reflow.value) {
     const target = reflowFrom.value;
     reflow.value = false;
     void nextTick(() => jumpTo(target.page, target.y));
     return;
   }
-  if (ed.mode.value !== 'view') ed.mode.value = 'view';
+  if (ed.mode.value !== 'view') {
+    const ok = await modeSetters.get(props.tab.id)?.('view');
+    if (!ok) return;
+  }
   stopAuto();
   ed.copying.value = false;
   magnifier.value = false;
@@ -399,7 +433,7 @@ function checkSource() {
   if (visible.value) void ed.checkSource();
 }
 function reopenSource() {
-  void openFiles([props.tab.file]);
+  void openFiles([props.tab.file], '', true);
   notify('Opened the file on disk again', 'Your changes stay in this tab until you close it.');
 }
 watch(
@@ -516,14 +550,38 @@ function pair() {
   });
 }
 const menu = ref(false),
+  more = ref(false),
   replacing = ref(false),
   gate = ed.pending;
 async function save() {
   menu.value = false;
   await ed.save();
 }
+function chooseMode(id: string) {
+  modeSetters.get(props.tab.id)?.(id);
+}
+/** Other tools read the document as it is now, unsaved edits included. */
+async function useMore(id: string) {
+  more.value = false;
+  const tool = toolById(id);
+  if (!tool || !(await ed.settle())) return;
+  const fields = tool.view === 'form' ? tool.fields : [];
+  openTool(
+    id,
+    [
+      carriedFile({
+        handle: ed.id,
+        name: props.tab.file.name,
+        bytes: props.tab.session.bytes,
+        info: props.tab.session.info,
+      }),
+    ],
+    handoffValues(fields, { page: ed.current.value, chosen: [...ed.chosen.value] }),
+  );
+}
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
+    more.value = false;
     if (panel.value?.playing()) panel.value.stop();
     if (auto.value) stopAuto();
     if (reflow.value) toggleReflow();
@@ -602,12 +660,39 @@ useShortcuts({
           type="button"
           role="tab"
           :class="`m-${m.id}`"
-          :aria-selected="ed.mode.value === m.id"
+          :aria-selected="m.id === 'edit' ? ed.mode.value === 'edit' || ed.mode.value === 'add' : ed.mode.value === m.id"
+          :aria-label="m.label"
           :title="m.label"
-          @click="ed.mode.value = m.id"
+          @click="chooseMode(m.id)"
         >
           <AppIcon :name="m.icon" :size="18" /><span>{{ m.label }}</span>
         </button>
+      </div>
+      <button type="button" class="btn protect" aria-label="Protect" title="Protect" @click="useMore('protect')">
+        <AppIcon name="lock" :size="18" /><span>Protect</span>
+      </button>
+      <div v-if="ed.mode.value === 'edit' || ed.mode.value === 'add'" class="seg" role="group" aria-label="Editing">
+        <button
+          v-for="m in editModes"
+          :key="m.id"
+          type="button"
+          :aria-pressed="ed.mode.value === m.id"
+          :aria-label="m.label"
+          :title="m.label"
+          @click="chooseMode(m.id)"
+        >
+          <AppIcon :name="m.icon" :size="18" /><span>{{ m.label }}</span>
+        </button>
+      </div>
+      <div class="more">
+        <button type="button" class="btn" aria-label="More" aria-haspopup="menu" :aria-expanded="more" @click="more = !more">
+          <span>More</span><AppIcon name="chevron-down" :size="16" />
+        </button>
+        <div v-if="more" class="menu" role="menu" aria-label="More" @keydown.esc.stop="more = false">
+          <button v-for="item in moreTools" :key="item.id" type="button" role="menuitem" @click="useMore(item.id)">
+            {{ item.label }}
+          </button>
+        </div>
       </div>
       <span class="grow" />
       <button type="button" class="icon-btn" aria-label="Find" :title="hint('find')" @click="openSearch">
@@ -960,7 +1045,7 @@ useShortcuts({
   position: relative;
   height: 100%;
   display: grid;
-  grid-template: 48px minmax(0, 1fr) 30px / 176px minmax(0, 1fr) 296px;
+  grid-template: auto minmax(0, 1fr) 30px / 176px minmax(0, 1fr) 296px;
 }
 .norail {
   grid-template-columns: minmax(0, 1fr) 296px;
@@ -985,7 +1070,9 @@ useShortcuts({
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
+  min-height: 48px;
   padding: 0 12px 0 8px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
@@ -998,9 +1085,27 @@ useShortcuts({
   gap: 7px;
   padding: 0 9px;
 }
+.strip .seg button[aria-pressed='true'] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
+}
+[data-theme='contrast'] .strip .seg button[aria-pressed='true'] {
+  background: #000;
+  color: #fff;
+}
 .strip .seg .m-redact[aria-selected='true'] {
   background: var(--redact);
   color: #fff;
+}
+.more {
+  position: relative;
+}
+.more .menu {
+  left: 0;
+  right: auto;
+  width: max-content;
+  min-width: 220px;
 }
 .save {
   position: relative;
@@ -1302,7 +1407,7 @@ useShortcuts({
   background: var(--tint);
 }
 @media (max-width: 1360px) {
-  .strip .seg button:not([aria-selected='true']) span {
+  .strip .seg button:not([aria-selected='true']):not([aria-pressed='true']) span {
     display: none;
   }
 }

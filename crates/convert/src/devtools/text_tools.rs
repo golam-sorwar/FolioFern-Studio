@@ -417,7 +417,7 @@ pub fn decode_with_encoding(bytes: &[u8], encoding: TextEncoding) -> Result<(Str
             Ok((cow.into_owned(), warnings))
         }
         TextEncoding::Utf16Le => {
-            if bytes.len() % 2 != 0 {
+            if !bytes.len().is_multiple_of(2) {
                 warnings.push(Warning::new(
                     "encoding-odd-utf16",
                     "UTF-16LE input has an odd number of bytes; trailing byte was replaced",
@@ -434,7 +434,7 @@ pub fn decode_with_encoding(bytes: &[u8], encoding: TextEncoding) -> Result<(Str
             Ok((cow.into_owned(), warnings))
         }
         TextEncoding::Utf16Be => {
-            if bytes.len() % 2 != 0 {
+            if !bytes.len().is_multiple_of(2) {
                 warnings.push(Warning::new(
                     "encoding-odd-utf16",
                     "UTF-16BE input has an odd number of bytes; trailing byte was replaced",

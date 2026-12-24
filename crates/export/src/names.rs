@@ -164,6 +164,12 @@ pub fn sanitise(name: &str) -> String {
     }
 }
 
+/// A short random token for private working names.
+pub fn unique_token() -> String {
+    use rand::Rng;
+    format!("{:016x}", rand::rng().random::<u64>())
+}
+
 /// `name (2).ext`, `name (3).ext`, …
 pub fn numbered(name: &str, n: usize) -> String {
     let (s, e) = (stem(name), ext(name));
@@ -245,10 +251,4 @@ mod tests {
         assert!(sanitise(&("é".repeat(400) + ".pdf")).len() <= 206);
         assert_eq!(numbered("invoice.pdf", 2), "invoice (2).pdf");
     }
-}
-
-/// A short random token for private working names.
-pub fn unique_token() -> String {
-    use rand::Rng;
-    format!("{:016x}", rand::rng().random::<u64>())
 }

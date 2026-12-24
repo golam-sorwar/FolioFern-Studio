@@ -23,8 +23,17 @@ const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   view = ref<DataPreview | null>(null),
   problem = ref('');
 const { job, starting, run, again } = useJob(props.id);
+const COLUMN_PAGE = 50;
+const page = ref(0);
 const form = computed(() => files.value.find((f) => f.handle && !f.error));
 const uses = computed(() => Object.entries(map.value).map(([column, field]) => ({ column, field })));
+const columnPages = computed(() => {
+  const all = view.value?.columns ?? [];
+  const pages = Math.max(1, Math.ceil(all.length / COLUMN_PAGE));
+  const current = Math.min(page.value, pages - 1);
+  const start = current * COLUMN_PAGE;
+  return { rows: all.slice(start, start + COLUMN_PAGE), current, pages, start, end: Math.min(all.length, start + COLUMN_PAGE) };
+});
 async function pick() {
   try {
     const f = (await call('pickFiles', { many: false, kinds: ['document', 'file'] }))[0];
@@ -38,39 +47,64 @@ async function pick() {
   }
 }
 let turn = 0,
-  wait = 0;
-watch(
-  [form, data, map, name, sheet],
-  () => {
-    const mine = ++turn;
-    clearTimeout(wait);
-    if (!form.value || !data.value) {
-      view.value = null;
-      return;
-    }
-    const ask = {
+  wait = 0,
+  active = false,
+  queued = false;
+async function requestPreview() {
+  if (active) {
+    queued = true;
+    return;
+  }
+  const mine = turn;
+  if (!form.value || !data.value) {
+    view.value = null;
+    problem.value = '';
+    return;
+  }
+  active = true;
+  queued = false;
+  try {
+    const r = await call('previewData', {
       form: form.value.handle,
       data: data.value.handle,
       map: uses.value,
       nameBy: name.value.trim() || undefined,
       sheet: sheet.value ?? undefined,
-    };
-    wait = window.setTimeout(async () => {
-      try {
-        const r = await call('previewData', ask);
-        if (mine !== turn) return;
-        view.value = r;
-        problem.value = '';
-      } catch (e) {
-        if (mine !== turn) return;
-        const x = explain(asError(e));
-        problem.value = x.title;
-      }
-    }, 200);
-  },
-  { deep: true },
-);
-watch([form, data], again);
+    });
+    if (mine !== turn) return;
+    view.value = r;
+    problem.value = '';
+  } catch (e) {
+    if (mine !== turn) return;
+    problem.value = explain(asError(e)).title;
+  } finally {
+    active = false;
+    if (queued || mine !== turn) {
+      queued = false;
+      wait = window.setTimeout(() => {
+        wait = 0;
+        void requestPreview();
+      }, 120);
+    }
+  }
+}
+watch([form, data, map, name, sheet], () => {
+  turn++;
+  clearTimeout(wait);
+  if (!form.value || !data.value) {
+    view.value = null;
+    problem.value = '';
+    return;
+  }
+  wait = window.setTimeout(() => {
+    wait = 0;
+    void requestPreview();
+  }, 200);
+});
+watch([form, data], () => {
+  page.value = 0;
+  again();
+});
 const rows = (v: number[]) => `${v.length === 1 ? 'Row' : 'Rows'} ${pageRuns(v.map((n) => n - 1))}`;
 const issues = computed(() => {
   const v = view.value;
@@ -116,6 +150,22 @@ function fill() {
     <FileList v-model="files" :kinds="['pdf']" />
     <section v-if="view && !problem" class="plan scroll" aria-label="How the data fits">
       <h2>{{ plural(view.rows, 'row') }}, {{ plural(view.rows, 'copy', 'copies') }}</h2>
+      <div v-if="columnPages.pages > 1" class="row between pager">
+        <span class="hint">Columns {{ columnPages.start + 1 }}–{{ columnPages.end }} of {{ view.columns.length }}</span>
+        <div class="row">
+          <button type="button" class="btn quiet" :disabled="columnPages.current === 0" @click="page = columnPages.current - 1">
+            Previous columns
+          </button>
+          <button
+            type="button"
+            class="btn quiet"
+            :disabled="columnPages.current >= columnPages.pages - 1"
+            @click="page = columnPages.current + 1"
+          >
+            Next columns
+          </button>
+        </div>
+      </div>
       <table>
         <thead>
           <tr>
@@ -125,7 +175,7 @@ function fill() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="c in view.columns" :key="c.name">
+          <tr v-for="c in columnPages.rows" :key="c.name">
             <th scope="row">
               {{ c.name }}<span v-if="c.empty" class="hint">{{ c.empty.toLocaleString() }} empty</span>
             </th>
@@ -204,6 +254,12 @@ function fill() {
   gap: 14px;
   align-content: start;
   min-height: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pager {
+  gap: 10px;
+  flex-wrap: wrap;
 }
 table {
   width: 100%;

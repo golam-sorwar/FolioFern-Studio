@@ -248,7 +248,7 @@ impl<'a> Container<'a> {
             _ => None,
         })
     }
-    #[cfg(any(test, target_os = "macos", windows))]
+    #[cfg(any(test, all(not(feature = "heif"), any(target_os = "macos", windows))))]
     pub fn depth(&self, id: u32) -> u8 {
         self.properties(id)
             .find_map(|p| match p {
@@ -373,7 +373,7 @@ impl<'a> Container<'a> {
         }))
     }
     /// Size as a person sees it, after clipping and turning.
-    #[cfg(any(test, target_os = "macos", windows))]
+    #[cfg(any(test, all(not(feature = "heif"), any(target_os = "macos", windows))))]
     pub fn shown(&self, id: u32) -> Option<(u32, u32)> {
         let (mut w, mut h) = self.size(id)?;
         for p in self.properties(id) {

@@ -640,11 +640,11 @@ fn decode_utf16(bytes: &[u8], big_endian: bool) -> Result<String> {
     if !bytes.len().is_multiple_of(2) {
         return Err(FfError::damaged("UTF-16 text has an odd number of bytes"));
     }
-    let units = bytes.chunks_exact(2).map(|c| {
+    let units = bytes.as_chunks::<2>().0.iter().map(|c| {
         if big_endian {
-            u16::from_be_bytes([c[0], c[1]])
+            u16::from_be_bytes(*c)
         } else {
-            u16::from_le_bytes([c[0], c[1]])
+            u16::from_le_bytes(*c)
         }
     });
     char::decode_utf16(units)

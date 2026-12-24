@@ -1044,10 +1044,7 @@ fn format_decimal_string(raw: &str, decimals: Option<usize>) -> Option<String> {
 }
 
 fn format_currency_string(raw: &str, decimals: Option<usize>, currency: Option<&str>) -> Option<String> {
-    let stripped = raw
-        .trim()
-        .trim_start_matches(|c: char| matches!(c, '$' | '€' | '£' | '¥' | '৳'))
-        .trim();
+    let stripped = raw.trim().trim_start_matches(['$', '€', '£', '¥', '৳']).trim();
     let (negative, int_digits, frac_digits) = parse_exact_decimal(stripped)?;
     let places = decimals.unwrap_or(2);
     let (rounded_int, rounded_frac) = round_decimal_digits(&int_digits, &frac_digits, places);
@@ -1156,7 +1153,7 @@ fn insert_thousands_commas(int_digits: &str) -> String {
     }
     let mut out = String::with_capacity(len + len / 3);
     for (idx, ch) in int_digits.chars().enumerate() {
-        if idx > 0 && (len - idx) % 3 == 0 {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -1235,7 +1232,7 @@ fn days_in_month(year: u32, month: u32) -> u32 {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
         2 => {
-            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
             if leap {
                 29
             } else {
@@ -1719,7 +1716,7 @@ fn encode_qr_codewords(data: &[u8], spec: &QrVersionSpec) -> Vec<u8> {
     let capacity_bits = spec.data_codewords * 8;
     let term = capacity_bits.saturating_sub(bits.len()).min(4);
     push_bits(&mut bits, 0, term);
-    while bits.len() % 8 != 0 {
+    while !bits.len().is_multiple_of(8) {
         bits.push(false);
     }
     let mut data_cw: Vec<u8> = bits
@@ -1913,7 +1910,7 @@ fn build_qr_matrix(codewords: &[u8], spec: &QrVersionSpec) -> Vec<Vec<bool>> {
                     false
                 };
                 // Mask 0 flips modules where (r + c) % 2 == 0.
-                let masked = bit ^ ((r + c) % 2 == 0);
+                let masked = bit ^ (r + c).is_multiple_of(2);
                 if let Some(row) = modules.get_mut(r) {
                     if let Some(cell) = row.get_mut(c) {
                         *cell = masked;
@@ -2267,7 +2264,7 @@ Account: {{account_id}}
 
         for out in &report.outputs {
             let doc = Doc::open(&out.pdf_bytes, None).expect("valid output PDF");
-            assert!(doc.page_ids().len() >= 1);
+            assert!(!doc.page_ids().is_empty());
         }
         let combined = report.combined_pdf.expect("combined PDF requested");
         let combined_doc = Doc::open(&combined, None).expect("open combined PDF");

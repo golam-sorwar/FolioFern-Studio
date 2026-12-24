@@ -59,6 +59,12 @@ watch(
     isHidden.value = next;
   },
 );
+watch(
+  () => props.initialTool,
+  (next) => {
+    if (next) activeToolId.value = next;
+  },
+);
 
 function toggleHidden() {
   isHidden.value = !isHidden.value;

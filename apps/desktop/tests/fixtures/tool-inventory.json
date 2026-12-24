@@ -1,0 +1,781 @@
+{
+  "groups": ["Edit PDF", "Organise pages", "Convert", "Images", "Video Tools", "Audio Tools", "Protect and review", "Automate"],
+  "tools": [
+    {
+      "id": "convert-video",
+      "name": "Convert and compress video",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "mp4 mov mkv avi webm m4v mpeg ts flv gif rotate flip crop portrait landscape speed trim encode compress batch extract sound film movie",
+      "mode": ""
+    },
+    {
+      "id": "convert-audio",
+      "name": "Convert and extract audio",
+      "group": "Audio Tools",
+      "view": "form",
+      "aliases": "mp3 wav flac aiff aac m4a ogg opus artist album title metadata speed trim encode compress batch extract sound film movie",
+      "mode": ""
+    },
+    {
+      "id": "split-video",
+      "name": "Split video",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "divide cut parts pieces segments chapters silence duration size count film movie",
+      "mode": ""
+    },
+    {
+      "id": "merge-video",
+      "name": "Join videos",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "merge combine join concatenate append gapless film movie clips",
+      "mode": ""
+    },
+    {
+      "id": "video-sound",
+      "name": "Add sound to a video",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "music voice background audio mix dub soundtrack replace",
+      "mode": ""
+    },
+    {
+      "id": "video-pictures",
+      "name": "Pictures from a video",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "still frame screenshot thumbnail contact sheet extract images capture",
+      "mode": ""
+    },
+    {
+      "id": "watermark-video",
+      "name": "Watermark video",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "logo stamp brand copyright overlay text",
+      "mode": ""
+    },
+    {
+      "id": "video-subtitles",
+      "name": "Subtitles",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "captions srt vtt ass burn hardcode extract sync delay timing",
+      "mode": ""
+    },
+    {
+      "id": "video-background",
+      "name": "Replace a green screen",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "chroma key greenscreen bluescreen background transparent alpha",
+      "mode": ""
+    },
+    {
+      "id": "repair-media",
+      "name": "Repair video or audio",
+      "group": "Video Tools",
+      "view": "form",
+      "aliases": "fix broken damaged corrupt recover restore video audio",
+      "mode": ""
+    },
+    {
+      "id": "split-audio",
+      "name": "Split audio",
+      "group": "Audio Tools",
+      "view": "form",
+      "aliases": "divide cut parts pieces segments chapters silence duration size count music podcast track",
+      "mode": ""
+    },
+    {
+      "id": "merge-audio",
+      "name": "Join audio",
+      "group": "Audio Tools",
+      "view": "form",
+      "aliases": "merge combine join concatenate append gapless music songs album",
+      "mode": ""
+    },
+    {
+      "id": "data-studio",
+      "name": "Data Studio",
+      "group": "Automate",
+      "view": "page",
+      "aliases": "csv tsv xlsx excel reconcile compare spreadsheets exceptions table clean transform",
+      "mode": ""
+    },
+    {
+      "id": "capture",
+      "name": "Capture and record",
+      "group": "Images",
+      "view": "page",
+      "aliases": "screenshot snip screen record annotate blur redact colour picker ruler scroll ocr",
+      "mode": ""
+    },
+    {
+      "id": "files",
+      "name": "Files",
+      "group": "Automate",
+      "view": "page",
+      "aliases": "rename batch prefix suffix number files",
+      "mode": ""
+    },
+    {
+      "id": "developer-tools",
+      "name": "Developer Tools",
+      "group": "Automate",
+      "view": "page",
+      "aliases": "json xml yaml toml base64 uuid cron jwt har regex qr barcode developer",
+      "mode": ""
+    },
+    {
+      "id": "edit-pdf",
+      "name": "Edit PDF",
+      "group": "Edit PDF",
+      "view": "document",
+      "aliases": "modify correct original text typo replace",
+      "mode": "edit"
+    },
+    {
+      "id": "view-pdf",
+      "name": "Read and search",
+      "group": "Edit PDF",
+      "view": "document",
+      "aliases": "open viewer reader find",
+      "mode": "view"
+    },
+    {
+      "id": "add-content",
+      "name": "Add text and pictures",
+      "group": "Edit PDF",
+      "view": "document",
+      "aliases": "insert type shape arrow logo sign signature initials",
+      "mode": "add"
+    },
+    {
+      "id": "annotate",
+      "name": "Highlight and comment",
+      "group": "Edit PDF",
+      "view": "document",
+      "aliases": "note underline strikeout draw ink markup",
+      "mode": "annotate"
+    },
+    {
+      "id": "fill-form",
+      "name": "Fill or build a form",
+      "group": "Edit PDF",
+      "view": "document",
+      "aliases": "fields checkbox acroform",
+      "mode": "form"
+    },
+    {
+      "id": "build-form",
+      "name": "Build a form",
+      "group": "Edit PDF",
+      "view": "page",
+      "aliases": "create fields tab order tooltip radio list date signature calculate suggest detect acroform",
+      "mode": ""
+    },
+    {
+      "id": "fill-copies",
+      "name": "Fill many copies of a form",
+      "group": "Edit PDF",
+      "view": "page",
+      "aliases": "mail merge bulk xlsx excel csv json xfdf import certificates data",
+      "mode": ""
+    },
+    {
+      "id": "form-data",
+      "name": "Form data to a file",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "export fields answers csv json xfdf fdf",
+      "mode": ""
+    },
+    {
+      "id": "redact",
+      "name": "Redact",
+      "group": "Protect and review",
+      "view": "document",
+      "aliases": "black out hide censor gdpr",
+      "mode": "redact"
+    },
+    {
+      "id": "find-redact",
+      "name": "Find and redact",
+      "group": "Protect and review",
+      "view": "page",
+      "aliases": "pattern search black out pii personal data gdpr iban card phone repeated header whole page",
+      "mode": ""
+    },
+    {
+      "id": "organise",
+      "name": "Organise pages",
+      "group": "Organise pages",
+      "view": "document",
+      "aliases": "move delete remove sort arrange duplicate blank",
+      "mode": "pages"
+    },
+    {
+      "id": "find-replace",
+      "name": "Find and replace text",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "replace all wording",
+      "mode": ""
+    },
+    {
+      "id": "merge",
+      "name": "Merge",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "join combine append bind together",
+      "mode": ""
+    },
+    {
+      "id": "interleave",
+      "name": "Combine front and back scans",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "duplex interleave alternate mix odd even",
+      "mode": ""
+    },
+    {
+      "id": "split",
+      "name": "Split",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "separate divide cut burst spreads bookmarks chapters",
+      "mode": ""
+    },
+    {
+      "id": "extract",
+      "name": "Extract pages",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "pull take keep subset",
+      "mode": ""
+    },
+    {
+      "id": "remove-pages",
+      "name": "Remove pages",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "delete drop",
+      "mode": ""
+    },
+    {
+      "id": "rotate-pdf",
+      "name": "Rotate pages",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "turn orientation",
+      "mode": ""
+    },
+    {
+      "id": "crop-pdf",
+      "name": "Crop pages",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "trim margins cut",
+      "mode": ""
+    },
+    {
+      "id": "page-size",
+      "name": "Change page size",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "resize scale paper a4 letter",
+      "mode": ""
+    },
+    {
+      "id": "imposition",
+      "name": "Several pages per sheet",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "n-up 2-up booklet poster handout tile imposition",
+      "mode": ""
+    },
+    {
+      "id": "new-pdf",
+      "name": "New PDF",
+      "group": "Organise pages",
+      "view": "form",
+      "aliases": "blank create empty grid graph",
+      "mode": ""
+    },
+    {
+      "id": "number-pages",
+      "name": "Page numbers",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "bates header footer numbering",
+      "mode": ""
+    },
+    {
+      "id": "page-labels",
+      "name": "Page labels",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "roman numerals logical numbers sections front matter",
+      "mode": ""
+    },
+    {
+      "id": "watermark-pdf",
+      "name": "Watermark PDF",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "draft confidential overlay stamp",
+      "mode": ""
+    },
+    {
+      "id": "picture-watermark",
+      "name": "Picture watermark for PDF",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "logo stamp letterhead background overlay image",
+      "mode": ""
+    },
+    {
+      "id": "comments",
+      "name": "List comments",
+      "group": "Protect and review",
+      "view": "form",
+      "aliases": "annotations review summary export xfdf csv replies",
+      "mode": ""
+    },
+    {
+      "id": "pdf-details",
+      "name": "Title and details",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "metadata properties author language",
+      "mode": ""
+    },
+    {
+      "id": "flatten",
+      "name": "Flatten",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "merge layers lock form print",
+      "mode": ""
+    },
+    {
+      "id": "compress-pdf",
+      "name": "Compress PDF",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "shrink reduce smaller under 200 kb email optimise size",
+      "mode": ""
+    },
+    {
+      "id": "grayscale-pdf",
+      "name": "PDF to greyscale",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "black white grey gray ink",
+      "mode": ""
+    },
+    {
+      "id": "repair-pdf",
+      "name": "Repair PDF",
+      "group": "Edit PDF",
+      "view": "form",
+      "aliases": "fix broken corrupt recover",
+      "mode": ""
+    },
+    {
+      "id": "ocr",
+      "name": "Recognise text",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "ocr make searchable scan text recognition",
+      "mode": ""
+    },
+    {
+      "id": "review-ocr",
+      "name": "Check recognised text",
+      "group": "Convert",
+      "view": "review",
+      "aliases": "ocr review correct proofread uncertain words confidence",
+      "mode": ""
+    },
+    {
+      "id": "ocr-data",
+      "name": "Text and positions from scans",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "ocr hocr tsv json markdown html docx word data recognise receipt",
+      "mode": ""
+    },
+    {
+      "id": "archive-pdf",
+      "name": "PDF for archiving",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "pdf/a pdfa pdf-a long term preservation iso 19005",
+      "mode": ""
+    },
+    {
+      "id": "key-sentences",
+      "name": "Key sentences",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "summary summarise summarize digest overview extract",
+      "mode": ""
+    },
+    {
+      "id": "ask-pdf",
+      "name": "Ask a document",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "question answer find passage quote research where",
+      "mode": ""
+    },
+    {
+      "id": "translate",
+      "name": "Translate",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "translation language bilingual english german french spanish bengali arabic chinese",
+      "mode": ""
+    },
+    {
+      "id": "scan",
+      "name": "Scan from a device",
+      "group": "Convert",
+      "view": "scan",
+      "aliases": "scanner sane twain wia feeder duplex flatbed paper",
+      "mode": ""
+    },
+    {
+      "id": "images-to-pdf",
+      "name": "Images to PDF",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "jpg png heic webp photo scan scanner receipt",
+      "mode": ""
+    },
+    {
+      "id": "office-to-pdf",
+      "name": "Documents to PDF",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "word excel powerpoint docx xlsx pptx odt rtf office",
+      "mode": ""
+    },
+    {
+      "id": "sheets-to-pdf",
+      "name": "Spreadsheet to PDF",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "excel xlsx xls ods csv print range area fit width landscape headings",
+      "mode": ""
+    },
+    {
+      "id": "slides-to-pdf",
+      "name": "Slides to PDF",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "powerpoint pptx ppt odp notes hidden speaker presentation",
+      "mode": ""
+    },
+    {
+      "id": "markdown-to-pdf",
+      "name": "Markdown to PDF",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "md markdown readme md to pdf mdown commonmark github notes documentation markdown to word docx html markdown to html png",
+      "mode": ""
+    },
+    {
+      "id": "markdown-studio",
+      "name": "Markdown Studio",
+      "group": "Convert",
+      "view": "page",
+      "aliases": "md markdown editor write readme notes source preview outline mdown",
+      "mode": ""
+    },
+    {
+      "id": "text-to-pdf",
+      "name": "Web page or text to PDF",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "html markdown md txt saved page offline",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-jpg",
+      "name": "PDF to JPG",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "jpeg picture export pages",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-png",
+      "name": "PDF to PNG",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "picture export pages transparent",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-webp",
+      "name": "PDF to WebP",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "picture export pages web",
+      "mode": ""
+    },
+    {
+      "id": "extract-images",
+      "name": "Extract pictures",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "photos embedded",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-word",
+      "name": "PDF to Word",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "docx",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-excel",
+      "name": "PDF to Excel",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "xlsx spreadsheet",
+      "mode": ""
+    },
+    {
+      "id": "tables",
+      "name": "Choose tables in a PDF",
+      "group": "Convert",
+      "view": "tables",
+      "aliases": "xlsx csv excel columns area region extract merged totals",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-csv",
+      "name": "PDF to CSV",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "data",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-powerpoint",
+      "name": "PDF to PowerPoint",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "pptx slides",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-text",
+      "name": "PDF to text",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "txt plain extract copy",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-markdown",
+      "name": "PDF to Markdown",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "md notes",
+      "mode": ""
+    },
+    {
+      "id": "pdf-to-html",
+      "name": "PDF to web page",
+      "group": "Convert",
+      "view": "form",
+      "aliases": "html",
+      "mode": ""
+    },
+    {
+      "id": "resize-image",
+      "name": "Resize image",
+      "group": "Images",
+      "view": "image",
+      "aliases": "scale dimensions id passport photo width height upscale enlarge",
+      "mode": "resize"
+    },
+    {
+      "id": "compress-image",
+      "name": "Compress image",
+      "group": "Images",
+      "view": "compress",
+      "aliases": "shrink reduce smaller under 200 kb target size optimise",
+      "mode": ""
+    },
+    {
+      "id": "convert",
+      "name": "Convert",
+      "group": "Images",
+      "view": "image",
+      "aliases": "heic format jpg png webp avif svg tiff ico change",
+      "mode": "export"
+    },
+    {
+      "id": "crop-image",
+      "name": "Crop image",
+      "group": "Images",
+      "view": "image",
+      "aliases": "cut trim ratio square",
+      "mode": "crop"
+    },
+    {
+      "id": "scan-page",
+      "name": "Straighten a page photo",
+      "group": "Images",
+      "view": "image",
+      "aliases": "scan scanner perspective corners receipt document whiteboard deskew keystone",
+      "mode": "page"
+    },
+    {
+      "id": "clean-scans",
+      "name": "Clean up scans",
+      "group": "Images",
+      "view": "form",
+      "aliases": "scan shadow receipt perspective black white threshold",
+      "mode": ""
+    },
+    {
+      "id": "rotate-image",
+      "name": "Rotate and flip",
+      "group": "Images",
+      "view": "image",
+      "aliases": "straighten mirror turn",
+      "mode": "rotate"
+    },
+    {
+      "id": "adjust-image",
+      "name": "Light and colour",
+      "group": "Images",
+      "view": "image",
+      "aliases": "enhance exposure saturation grayscale black white sharpen denoise blur",
+      "mode": "adjust"
+    },
+    {
+      "id": "mark-image",
+      "name": "Text, shapes and blur",
+      "group": "Images",
+      "view": "image",
+      "aliases": "watermark caption hide face pixelate censor arrow circle draw rectangle line",
+      "mode": "mark"
+    },
+    {
+      "id": "remove-background",
+      "name": "Remove background",
+      "group": "Images",
+      "view": "form",
+      "aliases": "cut out transparent subject passport white backdrop replace green screen blue wall chroma key",
+      "mode": ""
+    },
+    {
+      "id": "restore",
+      "name": "Enlarge and restore",
+      "group": "Images",
+      "view": "form",
+      "aliases": "upscale super resolution enlarge denoise sharpen old photo bigger quality",
+      "mode": ""
+    },
+    {
+      "id": "contact-sheet",
+      "name": "Contact sheet",
+      "group": "Images",
+      "view": "form",
+      "aliases": "proof thumbnails grid collage index overview",
+      "mode": ""
+    },
+    {
+      "id": "image-privacy",
+      "name": "Remove photo details",
+      "group": "Images",
+      "view": "form",
+      "aliases": "exif gps metadata location privacy strip",
+      "mode": ""
+    },
+    {
+      "id": "protect",
+      "name": "Protect PDF",
+      "group": "Protect and review",
+      "view": "form",
+      "aliases": "encrypt password secure permissions restrict",
+      "mode": ""
+    },
+    {
+      "id": "sign",
+      "name": "Sign with a certificate",
+      "group": "Protect and review",
+      "view": "form",
+      "aliases": "digital signature certificate pkcs12 p12 pfx pades",
+      "mode": ""
+    },
+    {
+      "id": "check",
+      "name": "Check document",
+      "group": "Protect and review",
+      "view": "check",
+      "aliases": "accessibility preflight verify signature inspect audit fonts dpi properties facts",
+      "mode": ""
+    },
+    {
+      "id": "unlock",
+      "name": "Remove password",
+      "group": "Protect and review",
+      "view": "form",
+      "aliases": "decrypt unlock password",
+      "mode": ""
+    },
+    {
+      "id": "sanitise",
+      "name": "Clean before sharing",
+      "group": "Protect and review",
+      "view": "page",
+      "aliases": "sanitize sanitise remove hidden data metadata gps privacy javascript attachments layers versions",
+      "mode": ""
+    },
+    {
+      "id": "compare",
+      "name": "Compare documents",
+      "group": "Protect and review",
+      "view": "compare",
+      "aliases": "diff difference changes versions",
+      "mode": ""
+    },
+    {
+      "id": "prepare-upload",
+      "name": "Prepare for upload",
+      "group": "Automate",
+      "view": "prepare",
+      "aliases": "requirements form portal application photo passport visa id size limit under kb scan rules preset",
+      "mode": ""
+    },
+    {
+      "id": "batch",
+      "name": "Batch and recipes",
+      "group": "Automate",
+      "view": "batch",
+      "aliases": "bulk many folder automate recipe watch hot folder",
+      "mode": ""
+    },
+    {
+      "id": "copy-files",
+      "name": "Copy files safely",
+      "group": "Automate",
+      "view": "page",
+      "aliases": "transfer move backup usb sd card camera drive stick verify checksum hash digest folder import",
+      "mode": ""
+    }
+  ]
+}

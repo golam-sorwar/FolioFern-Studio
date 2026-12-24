@@ -17,14 +17,18 @@ defineProps<{ title: string; summary: string }>();
 <style scoped>
 .tool {
   height: 100%;
+  min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+  overflow: hidden;
 }
 .work {
   display: flex;
   flex-direction: column;
   gap: 18px;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   padding: 28px 32px 32px;
 }
 header {
@@ -33,13 +37,17 @@ header {
   flex: none;
 }
 .inspector {
+  min-height: 0;
+  min-width: 0;
   padding: 28px 20px;
   background: var(--panel);
   border-left: 1px solid var(--line);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 @media (max-width: 1100px) {
   .tool {
-    grid-template-columns: minmax(0, 1fr) 288px;
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 288px);
   }
   .work {
     padding: 20px;

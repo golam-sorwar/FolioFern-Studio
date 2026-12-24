@@ -13,7 +13,12 @@ use ff_core::{
 use ff_export::{files::collect, names::forecast, publish, Identity, Outcome};
 use ff_jobs::{Item, Program, Queue, Target, Viewer};
 use serde_json::json;
-use std::{io::Read, path::PathBuf, process::ExitCode, sync::mpsc};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::mpsc,
+};
 
 #[derive(Parser)]
 #[command(
@@ -1676,7 +1681,7 @@ fn canonical_input(f: &PathBuf) -> Result<Input> {
     })
 }
 
-fn stage_publish(tmp: &PathBuf, dest: &PathBuf) -> Result<()> {
+fn stage_publish(tmp: &Path, dest: &Path) -> Result<()> {
     let dir = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

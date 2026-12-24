@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { ScratchPlace } from '@/bindings/ScratchPlace';
 import type { Settings } from '@/bindings/Settings';
+import UpdatesPanel from '@/components/UpdatesPanel.vue';
+import { updates } from '@/lib/updates';
 import AddedFonts from '@/components/AddedFonts.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import BrandMark from '@/components/BrandMark.vue';
@@ -18,17 +20,18 @@ import { languages, refreshLanguages } from '@/lib/languages';
 import { combo, commands, label, pressed, type CommandName } from '@/lib/shortcuts';
 import { capabilities, notify, refreshHistory, report, saveSettings, settings } from '@/lib/store';
 import { forgetAll } from '@/lib/tiles';
-const sections = ['General', 'Privacy', 'Shortcuts', 'Text recognition', 'Extras', 'About'] as const,
+const sections = ['General', 'Privacy', 'Shortcuts', 'Text recognition', 'Extras', 'Updates', 'About'] as const,
   section = ref<(typeof sections)[number]>('General'),
   languagesOpen = ref(false),
   cache = ref(0),
   author = ref(settings.author);
 const info: Record<(typeof sections)[number], { icon: IconName; summary: string }> = {
   General: { icon: 'sliders', summary: 'Appearance, measurements and the defaults for your files.' },
-  Privacy: { icon: 'shield', summary: 'Everything is processed on this computer. Nothing leaves it.' },
+  Privacy: { icon: 'shield', summary: 'Your files are processed on this computer and stay here.' },
   Shortcuts: { icon: 'cursor', summary: 'Change the keys you use most so they fit the way you work.' },
   'Text recognition': { icon: 'scan-text', summary: 'Choose the languages QuireHut reads in scans and pictures.' },
   Extras: { icon: 'layers', summary: 'Optional translation and picture models, and fonts you have added.' },
+  Updates: { icon: 'updates', summary: 'Check for new versions and choose when to download them.' },
   About: { icon: 'info', summary: 'Version, licence and what this app stands for.' },
 };
 watch(
@@ -188,7 +191,8 @@ const parts = computed(() => {
         <aside class="nav-panel">
           <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Sections">
             <button v-for="s in sections" :key="s" type="button" role="tab" :aria-selected="section === s" @click="section = s">
-              <AppIcon :name="info[s].icon" :size="18" /><span>{{ s }}</span>
+              <AppIcon :name="info[s].icon" :size="18" /><span>{{ s }}</span
+              ><small v-if="s === 'Updates' && updates.offer" class="badge">New</small>
             </button>
           </div>
           <div class="nav-foot">
@@ -448,6 +452,7 @@ const parts = computed(() => {
                 <AddedFonts />
               </div>
             </template>
+            <UpdatesPanel v-else-if="section === 'Updates'" />
             <template v-else>
               <div class="about-card">
                 <div class="about-top">

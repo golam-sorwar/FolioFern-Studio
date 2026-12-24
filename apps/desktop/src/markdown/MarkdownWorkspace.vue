@@ -38,6 +38,7 @@ import {
   openTool,
   outside,
   report,
+  studioActions,
   savers,
   saveSettings,
   settings,
@@ -648,6 +649,8 @@ const switching = ref(false),
   publishing = ref(false),
   /** The selected text that becomes a picture. */
   picturing = ref<[number, number]>();
+onMounted(() => studioActions.set(props.id, { export: () => void show('print') }));
+onUnmounted(() => studioActions.delete(props.id));
 function picture() {
   const { start, end } = d.selection.value;
   if (!shows.value.source || !l.slice(start, end).trim())

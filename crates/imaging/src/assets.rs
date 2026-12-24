@@ -1318,7 +1318,9 @@ fn build_srcset_html(
     responsive_by_format: &BTreeMap<usize, Vec<ResponsiveVariant>>,
     assets: &[GeneratedAsset],
 ) -> Option<String> {
-    let mut groups: Vec<(ImageFormat, Vec<(u32, u32, String)>)> = Vec::new();
+    type SrcsetEntry = (u32, u32, String);
+    type SrcsetGroups = Vec<(ImageFormat, Vec<SrcsetEntry>)>;
+    let mut groups: SrcsetGroups = Vec::new();
     for (&fmt_idx, items) in responsive_by_format {
         let Some(&fmt) = formats.get(fmt_idx) else {
             continue;
@@ -1334,7 +1336,7 @@ fn build_srcset_html(
                 by_width.insert(item.width, (item.height, item.path.clone(), item.density));
             }
         }
-        let entries: Vec<(u32, u32, String)> = by_width.into_iter().map(|(w, (h, p, _))| (w, h, p)).collect();
+        let entries: Vec<SrcsetEntry> = by_width.into_iter().map(|(w, (h, p, _))| (w, h, p)).collect();
         if !entries.is_empty() {
             groups.push((fmt, entries));
         }
@@ -1753,9 +1755,9 @@ fn sha256_hex(data: &[u8]) -> String {
     padded.extend_from_slice(&bit_len.to_be_bytes());
 
     let mut w = [0u32; 64];
-    for chunk in padded.chunks_exact(64) {
-        for (slot, word) in w[..16].iter_mut().zip(chunk.chunks_exact(4)) {
-            *slot = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+    for chunk in padded.as_chunks::<64>().0 {
+        for (slot, word) in w[..16].iter_mut().zip(chunk.as_chunks::<4>().0) {
+            *slot = u32::from_be_bytes(*word);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

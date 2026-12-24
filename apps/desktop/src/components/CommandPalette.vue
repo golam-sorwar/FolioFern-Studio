@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { noun, understand, type Command } from '@/lib/commands';
-import { actions, active, capabilities, openCommand, openTool, palette, settings, type Action } from '@/lib/store';
+import { actions, active, capabilities, openCommand, openSearched, palette, settings, type Action } from '@/lib/store';
 import { findTools, suited, type Tool } from '@/lib/tools';
 import AppIcon from './AppIcon.vue';
 import ModalDialog from './ModalDialog.vue';
@@ -49,7 +49,7 @@ function go(r?: Row) {
   if (!r) return;
   palette.value = false;
   if ('action' in r) r.action.run();
-  else if ('tool' in r) openTool(r.tool.id);
+  else if ('tool' in r) openSearched(query.value, r.tool.id);
   else openCommand(query.value, r.option, filesFor(r.command));
 }
 </script>

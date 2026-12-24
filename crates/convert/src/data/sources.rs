@@ -14,6 +14,9 @@ const MAX_ROWS: usize = 1_000_000;
 const MAX_CELLS: usize = 5_000_000;
 const MAX_CELL_BYTES: usize = 10 << 20;
 
+/// One imported row: the source line, its cells, and columns that still need a look.
+type SourcedRow = (usize, Vec<String>, Vec<usize>);
+
 // ---- JSON import ----
 
 /// Imports a JSON array of records (or nested array addressed by `options.record_path`)
@@ -187,7 +190,7 @@ fn import_json_arrays(
     mut warnings: Vec<Warning>,
 ) -> Result<DataTable> {
     let mut stringified_count = 0usize;
-    let mut raw_rows: Vec<(usize, Vec<String>, Vec<usize>)> = Vec::with_capacity(records.len());
+    let mut raw_rows: Vec<SourcedRow> = Vec::with_capacity(records.len());
 
     for (idx, item) in records.iter().enumerate() {
         let Some(arr) = item.as_array() else {
@@ -745,12 +748,7 @@ fn extract_html_table_spans(html: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-fn extract_html_rows(
-    html: &str,
-    start: usize,
-    end: usize,
-    line_starts: &[usize],
-) -> Result<Vec<(usize, Vec<String>, Vec<usize>)>> {
+fn extract_html_rows(html: &str, start: usize, end: usize, line_starts: &[usize]) -> Result<Vec<SourcedRow>> {
     let bytes = html.as_bytes();
     let mut rows = Vec::new();
     let mut total_cells = 0usize;
@@ -942,8 +940,8 @@ pub fn import_markdown_tables(bytes: &[u8], name: &str, table_index: usize) -> R
     let (text, encoding) = decode_utf8_strict(bytes, "Markdown")?;
     let line_starts = compute_line_starts(text);
 
-    let mut tables: Vec<Vec<(usize, Vec<String>, Vec<usize>)>> = Vec::new();
-    let mut current_table: Option<Vec<(usize, Vec<String>, Vec<usize>)>> = None;
+    let mut tables: Vec<Vec<SourcedRow>> = Vec::new();
+    let mut current_table: Option<Vec<SourcedRow>> = None;
     let mut current_row: Option<(usize, Vec<String>)> = None;
     let mut current_cell: Option<String> = None;
     let mut total_cells = 0usize;
@@ -1090,15 +1088,11 @@ fn detect_clipboard_delimiter(text: &str) -> char {
     best_delim
 }
 
-fn parse_delimited_records(text: &str, delimiter: char) -> Result<(Vec<(usize, Vec<String>, Vec<usize>)>, bool)> {
+fn parse_delimited_records(text: &str, delimiter: char) -> Result<(Vec<SourcedRow>, bool)> {
     parse_delimited_sample(text, delimiter, usize::MAX)
 }
 
-fn parse_delimited_sample(
-    text: &str,
-    delimiter: char,
-    max_records: usize,
-) -> Result<(Vec<(usize, Vec<String>, Vec<usize>)>, bool)> {
+fn parse_delimited_sample(text: &str, delimiter: char, max_records: usize) -> Result<(Vec<SourcedRow>, bool)> {
     let mut rows = Vec::new();
     let mut chars = text.chars().peekable();
     let mut line_no = 1usize;
@@ -1366,7 +1360,7 @@ struct TableShell<'a> {
 
 fn finalize_raw_rows(
     shell: TableShell<'_>,
-    raw_rows: Vec<(usize, Vec<String>, Vec<usize>)>,
+    raw_rows: Vec<SourcedRow>,
     mut warnings: Vec<Warning>,
 ) -> Result<DataTable> {
     if raw_rows.is_empty() {

@@ -67,7 +67,8 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 | Folder rules | Run only while the application is open, and don't check requirements |
 | Language | English only |
 | Archives | ZIP, TAR and TAR.GZ can be listed, extracted and created. A lone .gz file is one stream, not a folder of files. 7z is named as unavailable and nothing is written |
-| Data Studio | The window opens CSV, TSV and XLSX. The engine also reads JSON, XML, HTML, Markdown, a paste, and a PDF or OCR table, and those are not offered in the window |
+| Data Studio | The window can open CSV, TSV, Excel, JSON, XML, HTML and Markdown, and paste cells from the left or right table card. Wide previews and mapping lists show a window at a time. HTML and Markdown use the first table. Nested JSON or XML can name where the records are after the file opens. A single line before CSV headings is skipped with a note. A PDF or OCR table comes from the table review |
+| Updates | Checks GitHub Releases only when you ask, or once a day if enabled. Both network options start off. Installation needs a packaged build and a signed published release; this development copy stays unchanged. The local update download, signature check and disposable macOS install passed; a published feed and Windows or Linux packages were not tried |
 | Developer Tools | The tested engines live in the program. The page still previews with its own copy, so the two can disagree |
 | Screen capture | The page can annotate a picture you already have. It does not call the system capture tool, and it does not record a microphone |
 

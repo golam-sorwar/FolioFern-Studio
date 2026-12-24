@@ -1,5 +1,6 @@
 /** One drawn icon family: 24 px grid, 1.6 px round strokes. */
 export const icons = {
+  updates: 'M12 3v12m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
   video: 'M3 5h12v14H3zM15 10l6-4v12l-6-4z',
   audio: 'M9 17V6l11-3v12M9 17a3 3 0 1 1-3-3h3M20 15a3 3 0 1 1-3-3h3',
   home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z',

@@ -132,8 +132,28 @@ pub fn plan(t: Table, fields: &[FormField], map: &[ColumnUse], name_by: Option<&
         .filter(|f| !used.contains(f.as_str()))
         .cloned()
         .collect();
+    let column_index: HashMap<&str, usize> = columns.iter().enumerate().map(|(i, c)| (c.as_str(), i)).collect();
+    let mut non_empty = vec![0usize; columns.len()];
+    let mut samples: Vec<Option<String>> = vec![None; columns.len()];
+    let mut first_seen = vec![usize::MAX; columns.len()];
     let (mut taken, mut rows, mut copies) = (HashSet::new(), HashSet::new(), vec![]);
     for (n, r) in t.records.iter().enumerate() {
+        for cell in r {
+            let Some(&idx) = column_index.get(cell.name.as_str()) else {
+                continue;
+            };
+            if first_seen[idx] == n {
+                continue;
+            }
+            first_seen[idx] = n;
+            let text = cell.value.trim();
+            if !text.is_empty() {
+                non_empty[idx] += 1;
+                if samples[idx].is_none() {
+                    samples[idx] = Some(text.chars().take(80).collect());
+                }
+            }
+        }
         let value = |c: &str| r.iter().find(|v| v.name == c).map_or("", |v| v.value.trim());
         let mut part = String::new();
         let mut lacks = false;
@@ -187,18 +207,82 @@ pub fn plan(t: Table, fields: &[FormField], map: &[ColumnUse], name_by: Option<&
     }
     p.columns = columns
         .iter()
-        .map(|c| {
-            let mut v = t
-                .records
-                .iter()
-                .map(|r| r.iter().find(|v| v.name == *c).map_or("", |v| v.value.trim()));
-            DataColumn {
-                name: c.clone(),
-                field: to.get(c.as_str()).map(|f| (*f).to_owned()),
-                empty: v.clone().filter(|v| v.is_empty()).count(),
-                sample: v.find(|v| !v.is_empty()).unwrap_or("").chars().take(80).collect(),
-            }
+        .enumerate()
+        .map(|(i, c)| DataColumn {
+            name: c.clone(),
+            field: to.get(c.as_str()).map(|f| (*f).to_owned()),
+            empty: total - non_empty[i],
+            sample: samples[i].clone().unwrap_or_default(),
         })
         .collect();
     Ok(Plan { copies, preview: p })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formdata::Table;
+
+    fn field(name: &str, value: &str) -> FieldValue {
+        FieldValue {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
+    fn form_field(name: &str) -> FormField {
+        FormField {
+            name: name.into(),
+            label: name.into(),
+            kind: Some(ff_core::FieldKind::Text),
+            type_name: "text".into(),
+            value: String::new(),
+            options: vec![],
+            page: None,
+            area: ff_core::Area::default(),
+            required: false,
+            read_only: false,
+            rule: None,
+            script: false,
+        }
+    }
+
+    #[test]
+    fn a_wide_table_counts_empty_cells_and_keeps_the_first_sample() {
+        let records = (0..200)
+            .map(|row| {
+                (0..300)
+                    .map(|column| {
+                        let value = match (row, column) {
+                            (0, 0) => "  first  ",
+                            (1, 0) => "second",
+                            (_, c) if c % 7 == 0 => "",
+                            (r, _c) => {
+                                if r < 2 || r == 199 {
+                                    "x"
+                                } else {
+                                    ""
+                                }
+                            }
+                        };
+                        field(&format!("c{column}"), value)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let table = Table {
+            records,
+            ..Default::default()
+        };
+        let fields = vec![form_field("c0")];
+        let plan = plan(table, &fields, &[], None).unwrap();
+        let zero = &plan.preview.columns[0];
+        assert_eq!(zero.empty, 198);
+        assert_eq!(zero.sample, "first");
+        assert_eq!(zero.field.as_deref(), Some("c0"));
+        let seven = &plan.preview.columns[7];
+        assert_eq!(seven.empty, 200);
+        assert_eq!(seven.sample, "");
+        assert_eq!((plan.preview.rows, plan.copies.len()), (200, 200));
+    }
 }

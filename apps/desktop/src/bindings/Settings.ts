@@ -18,7 +18,7 @@ keepRecents: boolean,
 /**
  * Keeps the list of unsaved edits until a document is saved or closed, so a crash loses nothing.
  */
-keepUnsaved: boolean, favourites: Array<string>, 
+keepUnsaved: boolean, checkUpdates: boolean, downloadUpdates: boolean, favourites: Array<string>, 
 /**
  * Name written on new comments.
  */
@@ -38,4 +38,12 @@ sizes: Array<SavedSize>,
 /**
  * Ways of printing kept under a name.
  */
-prints: Array<SavedPrint>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, clipEmail: ClipLimit, clipMessaging: ClipLimit, markdown: MarkdownView, };
+prints: Array<SavedPrint>, ocrFavourites: Array<string>, ocrRecent: Array<string>, ocrProfile: OcrProfile, clipEmail: ClipLimit, clipMessaging: ClipLimit, markdown: MarkdownView, 
+/**
+ * Sidebar shortcuts. A new profile starts with none. Missing on an older file, which keeps the five workspaces.
+ */
+pins: Array<string>, 
+/**
+ * `kept` is an older Home. `fresh` is a profile created with the newer shortcuts.
+ */
+homeSet: string, };

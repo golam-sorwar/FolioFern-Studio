@@ -135,6 +135,61 @@ jobs:
           unset CERTIFICATE CERTIFICATE_PASSWORD ACCOUNT ACCOUNT_PASSWORD TEAM
           node scripts/package.mjs
       - run: node scripts/collect.mjs ${{ matrix.name }}
+      # Sign the final updater payload only. No signing secrets reach the build or the installer tests.
+      - name: Sign the Tauri updater package
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TARGET_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" || -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
+            echo "::error::Missing Tauri updater signing secrets."
+            exit 1
+          fi
+          base="installers/QuireHut-$TARGET_NAME"
+          case "$RUNNER_OS" in
+            macOS)
+              asset="$base.app.tar.gz"
+              COPYFILE_DISABLE=1 tar -czf "$asset" -C target/release/bundle/macos QuireHut.app
+              ;;
+            Linux) asset="$base.AppImage" ;;
+            Windows) asset="$base-setup.exe" ;;
+            *) exit 1 ;;
+          esac
+          assets=("$asset")
+          if [[ "$RUNNER_OS" == Linux ]]; then assets+=("$base.deb"); fi
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+            if ! node apps/desktop/node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$version" "$asset" >/dev/null 2>&1; then
+              echo "::error::Tauri updater signing failed."
+              exit 1
+            fi
+          done
+          unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          for asset in "${assets[@]}"; do
+          test -s "$asset.sig"
+          node --input-type=module - "$asset" <<'NODE'
+          import { createHash, verify } from 'node:crypto';
+          import { createReadStream, readFileSync } from 'node:fs';
+          const asset = process.argv[2];
+          const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.conf.json'));
+          const decode = s => Buffer.from(s, 'base64');
+          const lines = s => decode(s).toString().split(/\r?\n/);
+          const pub = decode(lines(config.plugins.updater.pubkey)[1]);
+          const [, record, comment, seal] = lines(readFileSync(asset + '.sig', 'utf8'));
+          const signature = decode(record);
+          const key = { key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), pub.subarray(10)]), type: 'spki', format: 'der' };
+          const hash = createHash('blake2b512');
+          for await (const bytes of createReadStream(asset)) hash.update(bytes);
+          const signed = Buffer.concat([signature.subarray(10), Buffer.from(comment.replace(/^trusted comment: /, ''))]);
+          if (signature.toString('ascii', 0, 2) !== 'ED' || !pub.subarray(2, 10).equals(signature.subarray(2, 10)) ||
+              !verify(null, hash.digest(), key, signature.subarray(10)) || !verify(null, signed, key, decode(seal))) {
+            throw new Error('Updater signature does not match the QuireHut public key');
+          }
+          NODE
+          done
       - name: Test the Linux setup wizard
         if: runner.os == 'Linux'
         run: |
@@ -175,6 +230,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: installer-*, path: all, merge-multiple: true }
+      - name: Generate the signed-release manifest before checksums
+        run: node scripts/updates.mjs all
       - run: cd all && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Make the draft, or replace an earlier one
         run: |
@@ -208,6 +265,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: installer-*, path: all, merge-multiple: true }
+      - name: Generate the signed-release manifest before checksums
+        run: node scripts/updates.mjs all
       - run: cd all && sha256sum -- * > SHA256SUMS.txt
       - run: scripts/publish.sh all
         env:

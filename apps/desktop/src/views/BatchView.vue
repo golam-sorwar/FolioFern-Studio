@@ -768,7 +768,10 @@ watch(
                 <AppIcon name="trash" :size="16" />
               </button>
             </div>
-            <div v-if="watchStatuses.some((s) => s.error || s.state === 'failed' || s.state === 'backing-off')" class="stack tight">
+            <div
+              v-if="watchStatuses.some((s) => s.error || s.state === 'failed' || s.state === 'backing-off')"
+              class="stack tight"
+            >
               <div
                 v-for="st in watchStatuses.filter((s) => s.error || s.state === 'failed' || s.state === 'backing-off')"
                 :key="`${st.ruleId}:${st.fileName}`"

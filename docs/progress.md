@@ -1,6 +1,6 @@
 # QuireHut progress
 
-Last updated 23 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md). The later scan, print, reader and signing brief is tracked there ID by ID with its evidence and open work.
+Last updated 24 December 2026. Every requirement is listed in [coverage.md](coverage.md), and gaps in [limitations.md](limitations.md). The later scan, print, reader and signing brief is tracked there ID by ID with its evidence and open work.
 
 ## Where things stand
 
@@ -79,7 +79,7 @@ Tracked against the 44-ID brief. The states match [coverage.md](coverage.md). Wo
 | D03 | Lane A | Partial | Window not used | apps/desktop | d03_resolve_ambiguity_and_undo | working tree | Walk the window |
 | D04 | Lane A | Done | – | crates/convert/src/data/export.rs | d04_multisheet_xlsx_reopens_cleanly | working tree | – |
 | D05 | Lane A | Partial | No worker-path test for data.transform | crates/convert/src/data/transform.rs | page_rows_slices_fifty_thousand_row_table_safely | working tree | Test the worker path |
-| D06 | Lane A | Partial | Window opens CSV, TSV and XLSX only | crates/convert/src/data/sources.rs | sources tests | working tree | Offer the other families in the window |
+| D06 | Lane A | Partial | Not walked with a real file. HTML and Markdown use the first table | crates/convert/src/data/import.rs, DataStudio.vue | json_xml_html_and_markdown_use_the_same_import | working tree | Open a real file in the window and compare it with the command line |
 | C01 | Lane B | Done | – | crates/convert/src/diff.rs | CLI equal and differ exits | working tree | – |
 | C02 | Lane B | Done | – | crates/convert/src/diff.rs | docx_inserting_one_paragraph | working tree | – |
 | C03 | Lane B | Partial | Video compare untested | crates/imaging/src/visual_diff.rs | changed_logo_is_located | working tree | Test compare_videos |
@@ -115,3 +115,22 @@ Tracked against the 44-ID brief. The states match [coverage.md](coverage.md). Wo
 | V03 | Lead | Partial | No full privacy and drive matrix | crates/broker/tests | zip slip, watch recovery | working tree | – |
 | V04 | Lead | Untested | This Mac only. No package, no measurements | – | library and CLI tests | working tree | Do not label other systems |
 | V05 | Lead | Untested | Full gates not run | docs/coverage.md | – | working tree | Run scripts/test.sh and the window suite |
+
+## Navigation
+
+N1–N8 from the navigation brief. States match the Navigation table in [coverage.md](coverage.md). Re-checked against baseline `8bea814` on this Mac on 24 December 2026. Desktop vitest (319) and vue-tsc passed. `json_xml_html_and_markdown_use_the_same_import` passed, and `cargo check -p ff-worker` passed. No window journey, no `scripts/test.sh`, and no other system.
+
+| ID | State | What was checked | Still open |
+| --- | --- | --- | --- |
+| N1 | Partial | Source: five destinations, pins, collapse and the credit. Vitest: both Home lists, pin, and Settings still opens when an update is offered. All tools shows the current file name | A real upgraded profile and a fresh window |
+| N2 | Partial | The frozen 97-tool inventory still matches id, name, group and mode. “compare folders” opens that Files panel. “Fill & Sign” finds Fill or build a form, and “sign” still finds Sign with a certificate. A rename cannot apply a rule that was not previewed | Not every control was clicked |
+| N3 | Untested | The bar has Read, Edit, Comment, Fill & Sign, Pages, Redact and Protect. A mode change waits until pending text is kept, including leaving the page grid and dragging pages onto another PDF. A unit test leaves the recorded mode unchanged when that step fails. Fill and sign separates a visual mark, a certificate and verification. Pages can turn, crop, split and save a rotated copy of the edited session | The edit, fill, pages and save journey was not done in a window |
+| N4 | Partial | Signing asks for confirmation, and a unit test refuses it after the revision changes or the document closes. The form receives the open session, not the first file from disk | No test certificate, no cancelled signing in a window, and no independent check of a signature |
+| N5 | Partial | An open picture follows the requested panel, and the panel click is remembered. Markdown to PDF opens the print view of the text on screen. Audio tools do not include the video-only fields | Saved image, media and Markdown outputs were not compared |
+| N6 | Partial | Routing tests cover no file, the active file, two handles and a question that must not move the document. The same file handle focuses the open document. Opening the disk file again is a separate request and keeps the edited tab. A reviewed PDF table keeps its cells. Data Studio offers JSON, XML, HTML, Markdown and a paste; the paste test stubs the bridge. Files can be given the already chosen handles, and only an empty list is filled. Capture states that it did not grab the screen | A real file was not opened in the window. Real capture handoff, merge, an explicit drop and a closed tab were not walked |
+| N7 | Untested | The shortcut map is unchanged from the baseline | Keyboard-only use, focus return, a narrow window and themes were not walked |
+| N8 | Partial | On this Mac, vue-tsc passed and desktop vitest passed, 30 files and 319 tests. The JSON, XML, HTML and Markdown import test passed, and the worker typecheck passed. Broker settings tests were not re-run in this pass | `scripts/test.sh`, the window suite and other systems |
+
+## Updates
+
+Added a dedicated **Settings → Updates** section using Tauri Updater and the existing signed GitHub Releases workflow. Manual checks, optional daily checks, optional background downloads, release notes, update badge, progress, cancellation, signature verification, safe install/restart checks and recovery are implemented. Desktop updater tests passed including a disposable macOS install; no published feed or other packaged system was tried.

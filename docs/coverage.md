@@ -332,7 +332,7 @@ Tracked against the 44-ID everyday and developer tools brief. Library and comman
 | D03 | Review differences | Partial | d03_resolve_ambiguity_and_undo_recovers_identical_summary_counts and a page test for undo passed | The window was not used |
 | D04 | Export and repeat | Done | d04_multisheet_xlsx_reopens_cleanly and the CLI wrote exceptions and failed a missing header | – |
 | D05 | Clean and transform | Partial | Undo, a 50,000-row page, and a page virtualization test passed | data.transform has no worker-path test |
-| D06 | More inputs | Partial | Engine tests cover clipboard, JSON, XML with external entities refused, HTML, Markdown, and PDF or OCR tables | The window opens CSV, TSV and XLSX only |
+| D06 | More inputs | Partial | `json_xml_html_and_markdown_use_the_same_import` passed. The window offers those files, a paste box, and “Records are under” for JSON and XML. The paste test stubs the bridge. HTML and Markdown use the first table | A real file was not opened in the window, and the result was not compared with the command line |
 | C01 | Text and structured files | Done | Diff tests passed. CLI JSON equal and differ exit 0 and 1, and a Markdown report was written | – |
 | C02 | Documents | Done | docx_inserting_one_paragraph_keeps_later_paragraphs_unchanged_and_flags_format_and_warnings passed | – |
 | C03 | Images and video | Partial | Equal images, a changed-logo heatmap and a size mismatch passed | compare_videos has no test. Sampled and exhaustive video were not checked |
@@ -368,3 +368,32 @@ Tracked against the 44-ID everyday and developer tools brief. Library and comman
 | V03 | Resilience and privacy | Partial | Wrong zip password, zip slip, watch recovery and undo-if-modified passed | No full privacy, network and drive matrix |
 | V04 | Platform matrix | Untested | Library and CLI tests on this Mac only | No packaged app, no other system, no measurements |
 | V05 | Integration and closure | Untested | These rows match the tests named above | scripts/test.sh, cargo check-all, the window suite and notices were not run |
+
+## Navigation
+
+Re-checked on this Mac on 24 December 2026 against baseline `8bea814`. Desktop vitest passed (30 files, 319 tests) and vue-tsc passed. The JSON, XML, HTML and Markdown import test passed, and `cargo check -p ff-worker` passed. No window walk-through, no `scripts/test.sh`, and no other system. Broker settings tests were not re-run in this pass.
+
+<!-- totals -->
+8 entries: 6 partial, 2 untested.
+
+| ID | Requirement | Status | Evidence and what was implemented | Still missing |
+| --- | --- | --- | --- | --- |
+| N1 | Five destinations and optional pins | Partial | A fresh default pins nothing and uses the new Home list. Older settings that never had pins keep the five workspace pins and the old Home list. The pin button, both Home lists and opening Settings while an update is offered passed in vitest. All tools shows “Use current file” and Choose another | A real upgraded profile and a fresh window were not opened |
+| N2 | Every previous action still has a destination | Partial | The frozen inventory of 97 tools still matches id, name, group and mode. Search by each name returns that tool. “compare folders” opens Files on that panel. “Fill & Sign” finds Fill or build a form, and “sign” still finds Sign with a certificate. Rename stays disabled until the preview matches the rule that would be written | Not every control was clicked |
+| N3 | PDF journey in one tab | Untested | The bar is Read, Edit, Comment, Fill & Sign, Pages, Redact and Protect. A mode change waits until pending text is kept, including leaving the page grid and dragging pages onto another PDF. A unit test leaves the recorded mode unchanged when that step fails. Fill and sign separates a visual mark, a certificate and verification. Pages can turn a selection, including upside down, and open crop, split or a rotated copy of the edited session | Edit, fill, initials, page order and a saved copy were not done in a window |
+| N4 | Certificate signing safeguards | Partial | The sign form asks for confirmation of this version. A unit test blocks signing when that revision changes or the document tab has closed. The form is given the open session | No test certificate was used, signing was not cancelled in a window, and no signature was checked independently |
+| N5 | Image, media and unsaved Markdown export | Partial | An open picture follows the requested panel, and choosing a panel is stored on the tab. The picture bar is Adjust, Crop, Rotate, Resize, Background, Annotate, Export and Scan. Markdown to PDF opens the print view of the text already on screen. Audio tools are built without the video-only fields | The saved image, media and Markdown files were not compared with the working state |
+| N6 | Right inputs, including Files, Data and Capture | Partial | Routing tests cover no file, the active file, two handles, and a question that must not move the document. The same file handle focuses the open document, and opening the disk file again is separate. A reviewed PDF table keeps every cell and its page numbers. Data Studio offers JSON, XML, HTML, Markdown and a paste; the paste test stubs the bridge. Files receives handles already chosen and does not replace a list the person started. Capture tells you it did not grab the screen or save a recording | A real file was not opened in the window. A real capture was not handed to Image Studio, media or Data Studio. Merge, an explicit drop and a closed tab were not walked |
+| N7 | Keyboard, narrow window, themes, one session | Untested | The shortcut list is unchanged from the baseline | Keyboard-only use, focus return, a narrow window and themes were not walked |
+| N8 | Repository checks on this machine | Partial | vue-tsc passed. Desktop vitest passed: 30 files, 319 tests, on this Mac. `json_xml_html_and_markdown_use_the_same_import` passed and `cargo check -p ff-worker` passed | scripts/test.sh, the window suite, broker settings tests in this pass, and other systems were not run |
+
+## Updates
+
+Re-checked on this Mac on 24 December 2026. The desktop unit tests passed, including the disposable macOS update test that checks the manifest, verifies the signature and version, downloads, cancels and installs a replacement app. Desktop vitest passed for manual checks, automatic checks, progress, cancellation, failure recovery and unsaved-work blocking.
+
+<!-- totals -->
+1 entries: 1 partial.
+
+| ID | Requirement | Status | Evidence and what was implemented | Still missing |
+| --- | --- | --- | --- | --- |
+| UP1 | Dedicated Settings → Updates using Tauri Updater and GitHub Releases | Partial | Settings → Updates panel: manual check, off-by-default automatic daily check and background download, release notes as plain text, sidebar/settings badge, progress, cancel, signature and signed-version verification, confirmation before install, unsaved-work/running-job/settings-save guards, restart, local error recovery. Native Help menu shortcuts invoke the panel or check. Existing signed-release workflow and manifest script reused. Rust updater tests (6 passed) include local end-to-end download, tamper refusal, wrong-version refusal and installation in a disposable macOS app; desktop updates tests passed. | A real published GitHub release feed and packaged Windows/Linux installations were not tried |

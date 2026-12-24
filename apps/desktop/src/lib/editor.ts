@@ -25,7 +25,7 @@ import { asError, call } from './bridge';
 import { explain, fromPt, note, stem } from './format';
 import { follow, known, matches, things as thingsOf, union, type Known } from './objects';
 import type { Look } from './richtext';
-import { notify, report, settings, type Tab } from './store';
+import { modeSetters, notify, report, settings, type Tab } from './store';
 import { forget } from './tiles';
 import type { Mode } from './tools';
 
@@ -886,6 +886,24 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     const p = info.value.pages[page];
     return p ? turnSize(p.width, p.height, turnOf(page)) : { width: 1, height: 1 };
   };
+  modeSetters.set(tab.id, (next) => {
+    if (
+      next !== 'view' &&
+      next !== 'edit' &&
+      next !== 'add' &&
+      next !== 'annotate' &&
+      next !== 'form' &&
+      next !== 'redact' &&
+      next !== 'pages'
+    )
+      return Promise.resolve(false);
+    return settle().then((ok) => {
+      if (!ok) return false;
+      mode.value = next;
+      tab.mode = next;
+      return true;
+    });
+  });
   return {
     tab,
     id,

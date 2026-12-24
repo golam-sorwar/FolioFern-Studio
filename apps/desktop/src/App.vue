@@ -9,6 +9,7 @@ import CommandPalette from '@/components/CommandPalette.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import PasswordDialog from '@/components/PasswordDialog.vue';
 import type { IconName } from '@/lib/icons';
+import { updates, openUpdates } from '@/lib/updates';
 import { windowDo } from '@/lib/bridge';
 import { carried, editors, send } from '@/lib/carry';
 import { hint, useShortcuts } from '@/lib/shortcuts';
@@ -16,6 +17,7 @@ import {
   active,
   activeId,
   closeTab,
+  modeSetters,
   closing,
   dismiss,
   hasUnsaved,
@@ -43,6 +45,12 @@ const nav: { id: 'home' | 'tools' | 'batch' | 'history' | 'settings'; label: str
   { id: 'batch', label: 'Batch', icon: 'batch' },
   { id: 'history', label: 'History', icon: 'history' },
 ];
+const pins = computed(() =>
+  settings.pins.flatMap((id) => {
+    const tool = toolById(id);
+    return tool ? [tool] : [];
+  }),
+);
 const narrow = ref(false),
   collapsed = computed(() => settings.sidebarCollapsed || narrow.value);
 const query = matchMedia('(max-width: 1100px)'),
@@ -86,7 +94,9 @@ function hover(e: DragEvent, t: Tab) {
   target.value = t.id;
   wait = window.setTimeout(() => {
     activeId.value = t.id;
-    to.mode.value = 'pages';
+    const set = modeSetters.get(t.id);
+    if (set) void set('pages');
+    else to.mode.value = 'pages';
   }, 900);
 }
 function away() {
@@ -140,73 +150,30 @@ function openBatch() {
         <li>
           <button
             type="button"
-            :class="{ on: active.kind === 'tool' && active.tool === 'markdown-studio' }"
-            aria-label="Markdown Studio"
-            :title="collapsed ? 'Markdown Studio' : undefined"
-            @click="openTool('markdown-studio')"
+            :class="{ on: activeId === 'settings' }"
+            :aria-current="activeId === 'settings' ? 'page' : undefined"
+            :aria-label="updates.offer ? 'Settings, update available' : 'Settings'"
+            :title="updates.offer ? 'Update available' : hint('settings')"
+            @click="updates.offer ? openUpdates() : show('settings')"
           >
-            <AppIcon name="markdown" /><span v-if="!collapsed">Markdown Studio</span>
+            <AppIcon name="settings" /><span v-if="!collapsed">Settings</span
+            ><strong v-if="updates.offer" class="count" aria-hidden="true">1</strong>
           </button>
         </li>
-        <li>
+        <li v-for="tool in pins" :key="tool.id">
           <button
             type="button"
-            :class="{ on: active.kind === 'tool' && active.tool === 'data-studio' }"
-            aria-label="Data Studio"
-            :title="collapsed ? 'Data Studio' : undefined"
-            @click="openTool('data-studio')"
+            :class="{ on: active.kind === 'tool' && active.tool === tool.id }"
+            :aria-label="tool.name"
+            :title="collapsed ? tool.name : undefined"
+            @click="openTool(tool.id)"
           >
-            <AppIcon name="table" /><span v-if="!collapsed">Data Studio</span>
-          </button>
-        </li>
-        <li>
-          <button
-            type="button"
-            :class="{ on: active.kind === 'tool' && active.tool === 'capture' }"
-            aria-label="Capture"
-            :title="collapsed ? 'Capture' : undefined"
-            @click="openTool('capture')"
-          >
-            <AppIcon name="crop" /><span v-if="!collapsed">Capture</span>
-          </button>
-        </li>
-        <li>
-          <button
-            type="button"
-            :class="{ on: active.kind === 'tool' && active.tool === 'files' }"
-            aria-label="Files"
-            :title="collapsed ? 'Files' : undefined"
-            @click="openTool('files')"
-          >
-            <AppIcon name="open" /><span v-if="!collapsed">Files</span>
-          </button>
-        </li>
-        <li>
-          <button
-            type="button"
-            :class="{ on: active.kind === 'tool' && active.tool === 'developer-tools' }"
-            aria-label="Developer Tools"
-            :title="collapsed ? 'Developer Tools' : undefined"
-            @click="openTool('developer-tools')"
-          >
-            <AppIcon name="code" /><span v-if="!collapsed">Developer Tools</span>
+            <AppIcon :name="tool.icon" /><span v-if="!collapsed">{{ tool.name }}</span>
           </button>
         </li>
       </ul>
-      <ul class="low">
+      <ul v-if="!narrow" class="low">
         <li>
-          <button
-            type="button"
-            :class="{ on: activeId === 'settings' }"
-            :aria-current="activeId === 'settings' ? 'page' : undefined"
-            aria-label="Settings"
-            :title="hint('settings')"
-            @click="show('settings')"
-          >
-            <AppIcon name="settings" /><span v-if="!collapsed">Settings</span>
-          </button>
-        </li>
-        <li v-if="!narrow">
           <button
             type="button"
             :aria-label="collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'"
@@ -368,7 +335,7 @@ function openBatch() {
   min-width: 0;
   min-height: 0;
 }
-/* Only the places scroll, so settings and the credit stay reachable in a low window. */
+/* Only the places scroll, so Collapse and the credit stay reachable in a low window. */
 .side > :not(.places) {
   flex: none;
 }

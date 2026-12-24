@@ -31,6 +31,13 @@
       "freezePrototype": true
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/golam-sorwar/QuireHut/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhFQjIzRjc2OUVDMkZDQTYKUldTbS9NS2Vkait5amdNd3VlTzl5WGFKUTVMa3NwMTFGTTQ4TzJXZFAyOG5Hd0ZrTDE2K1NJTnMK"
+    }
+  },
   "bundle": {
     "active": true,
     "targets": [

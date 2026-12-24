@@ -3,6 +3,7 @@
 mod preview;
 mod shell;
 mod tray;
+mod updates;
 use ff_broker::{Broker, Command, Places, Reply};
 use ff_core::FfError;
 use shell::Desktop;
@@ -25,7 +26,14 @@ async fn run(b: Arc<Broker>, command: serde_json::Value) -> Result<Reply, FfErro
         .map_err(|_| FfError::WorkerCrashed)?
 }
 #[tauri::command]
-async fn call(app: App<'_>, command: serde_json::Value) -> Result<serde_json::Value, FfError> {
+async fn call(
+    app: App<'_>,
+    updates: State<'_, updates::Updates>,
+    command: serde_json::Value,
+) -> Result<serde_json::Value, FfError> {
+    if updates.installing.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(FfError::invalid("installing update"));
+    }
     match run(app.inner().clone(), command).await? {
         Reply::Json(v) => Ok(v),
         Reply::Pixels(_) => Err(FfError::invalid("command")),
@@ -123,6 +131,10 @@ fn main() {
             tray::show(app);
             hand_over(app, arguments(args.into_iter(), folder.into()));
         }))
+        .manage(updates::Updates::default())
+        .menu(updates::menu)
+        .on_menu_event(updates::menu_event)
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
@@ -153,6 +165,13 @@ fn main() {
         .on_window_event(|w, e| match e {
             WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => hand_over(w.app_handle(), paths.clone()),
             WindowEvent::CloseRequested { api, .. } => {
+                if w.state::<updates::Updates>()
+                    .installing
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    api.prevent_close();
+                    return;
+                }
                 // The interface checks for unsaved work and answers with `leave` or `stay`.
                 // If it is stuck and does not answer, asking a second time closes the window.
                 let state = w.state::<Leaving>();
@@ -166,7 +185,19 @@ fn main() {
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![call, pixels, ready, leave, stay, hide, print])
+        .invoke_handler(tauri::generate_handler![
+            call,
+            pixels,
+            ready,
+            leave,
+            stay,
+            hide,
+            print,
+            updates::check_update,
+            updates::download_update,
+            updates::cancel_update,
+            updates::install_update
+        ])
         .build(tauri::generate_context!())
         .expect("the application could not start");
     app.run(|app, event| match event {

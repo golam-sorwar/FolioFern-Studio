@@ -24,7 +24,10 @@ const tick = () => new Promise((r) => setTimeout(r));
 
 beforeEach(() => {
   store.tabs.splice(1);
+  store.activeId.value = 'home';
   store.closing.value = null;
+  store.offerCurrent.value = false;
+  store.reviewedTables.clear();
   bridge.reply = {};
 });
 describe('tabs', () => {
@@ -63,6 +66,64 @@ describe('jobs', () => {
       new Promise<string>((r) => setTimeout(() => r('never ended'), 200)),
     ]);
     expect(s).toMatchObject({ state: 'completed' });
+  });
+});
+describe('opening a tool on a document that is already open', () => {
+  const file = { handle: 'disk', revision: 'old', name: 'a.pdf', bytes: 10, info: { type: 'pdf' }, error: null };
+  function live() {
+    store.tabs.push({
+      id: 'doc-1',
+      kind: 'document',
+      title: 'a.pdf',
+      mode: 'view',
+      file,
+      session: { session: 'live', bytes: 24, info: { type: 'pdf' }, dirty: true, version: 3 },
+    } as unknown as store.Tab);
+    store.activeId.value = 'doc-1';
+  }
+  it('gives the form the edited session, and the same handle when the file is chosen again', () => {
+    live();
+    store.openTool('rotate-pdf');
+    const opened = store.tabs.find((t) => t.kind === 'tool' && t.tool === 'rotate-pdf');
+    expect(opened?.kind === 'tool' ? opened.files[0] : null).toMatchObject({ handle: 'live', bytes: 24, revision: '' });
+    store.openTool('crop-pdf', [file as unknown as OpenedFile]);
+    const crop = store.tabs.find((t) => t.kind === 'tool' && t.tool === 'crop-pdf');
+    expect(crop?.kind === 'tool' ? crop.files[0]?.handle : '').toBe('live');
+  });
+  it('does not open another tool while a close question is waiting', () => {
+    live();
+    store.closing.value = store.tabs[1] ?? null;
+    const before = store.tabs.length;
+    store.openTool('edit-pdf');
+    expect(store.tabs).toHaveLength(before);
+    expect(store.activeId.value).toBe('doc-1');
+  });
+  it('focuses the open document instead of reading the disk file again', async () => {
+    live();
+    let opened = false;
+    bridge.reply.open = () => {
+      opened = true;
+      return { session: 'other', warnings: [] };
+    };
+    store.modeSetters.set('doc-1', () => Promise.resolve(false));
+    await store.openFiles([file as unknown as OpenedFile], 'form');
+    expect(opened).toBe(false);
+    expect(store.tabs.filter((t) => t.kind === 'document')).toHaveLength(1);
+    const tab = store.tabs.find((t) => t.id === 'doc-1');
+    expect(tab?.kind === 'document' ? tab.mode : '').toBe('view');
+    store.modeSetters.delete('doc-1');
+  });
+  it('opens the disk file when that is asked for', async () => {
+    live();
+    bridge.reply.open = () => ({ session: 'disk', warnings: [], bytes: 10, info: { type: 'pdf' }, dirty: false, version: 1 });
+    await store.openFiles([file as unknown as OpenedFile], '', true);
+    expect(store.tabs.filter((t) => t.kind === 'document').map((t) => t.id)).toEqual(['doc-1', 'doc-disk']);
+  });
+  it('opens reviewed cells in a new Data Studio tab', () => {
+    store.openReviewedTable({ sheetName: 'Prices', sourceName: 'a.pdf' } as never);
+    const tab = store.tabs.at(-1);
+    expect(tab).toMatchObject({ kind: 'tool', tool: 'data-studio', title: 'Prices' });
+    expect(tab && store.reviewedTables.get(tab.id)).toMatchObject({ sourceName: 'a.pdf' });
   });
 });
 describe('passwords', () => {

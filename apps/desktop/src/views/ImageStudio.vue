@@ -35,16 +35,26 @@ const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
 const info = props.tab.session.info as ImageInfo & { type: 'image' },
   session = props.tab.session.session;
 const panels: { id: Panel; label: string; icon: IconName }[] = [
-  { id: 'resize', label: 'Resize', icon: 'resize' },
+  { id: 'adjust', label: 'Adjust', icon: 'sliders' },
   { id: 'crop', label: 'Crop', icon: 'crop' },
   { id: 'rotate', label: 'Rotate', icon: 'rotate' },
+  { id: 'resize', label: 'Resize', icon: 'resize' },
   { id: 'cutout', label: 'Background', icon: 'cutout' },
-  { id: 'adjust', label: 'Adjust', icon: 'sliders' },
-  { id: 'mark', label: 'Mark up', icon: 'stamp' },
+  { id: 'mark', label: 'Annotate', icon: 'stamp' },
+  { id: 'export', label: 'Export', icon: 'convert' },
   { id: 'page', label: 'Scan', icon: 'scan' },
-  { id: 'export', label: 'Format', icon: 'convert' },
 ];
 const panel = ref<Panel>(panels.find((p) => p.id === props.tab.mode)?.id ?? 'resize');
+watch(
+  () => props.tab.mode,
+  (mode) => {
+    const next = panels.find((p) => p.id === mode);
+    if (next && panel.value !== next.id) panel.value = next.id;
+  },
+);
+watch(panel, (id) => {
+  if (props.tab.mode !== id) props.tab.mode = id;
+});
 const s = reactive<Studio>(studio.fresh(info.format, info.alpha));
 if (info.format === 'svg') s.format = 'png';
 

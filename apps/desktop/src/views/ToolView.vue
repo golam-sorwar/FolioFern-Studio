@@ -30,9 +30,11 @@ import {
   report,
   settings,
   show,
+  tabs,
   track,
   unsaved,
 } from '@/lib/store';
+import { signAllowed } from '@/lib/navigate';
 import { asked as sizeAsk, ways, type Way } from '@/lib/size';
 import { problems, type Tool, type Values } from '@/lib/tools';
 const props = defineProps<{ id: string; tool: Extract<Tool, { view: 'form' }>; files: OpenedFile[]; values: Values }>();
@@ -173,8 +175,62 @@ function addModels() {
   settingsAt.value = 'Extras';
   show('settings');
 }
+const signHandle = ref('');
+const signConfirmed = ref(false);
+const signAccepted = ref<number | null>(null);
+const signNote = ref('');
+const signVersion = computed(() => {
+  if (!signHandle.value) return null;
+  const open = tabs.find((t) => t.kind === 'document' && t.session.session === signHandle.value);
+  return open?.kind === 'document' ? open.session.version : null;
+});
+const signClosed = computed(
+  () => !!signHandle.value && !tabs.some((t) => t.kind === 'document' && t.session.session === signHandle.value),
+);
+watch(
+  usable,
+  (list) => {
+    const handle = list[0]?.handle ?? '';
+    const live = tabs.some((t) => t.kind === 'document' && t.session.session === handle);
+    signHandle.value = live ? handle : '';
+    signConfirmed.value = false;
+    signAccepted.value = null;
+    signNote.value = '';
+  },
+  { immediate: true },
+);
+watch(signVersion, (now, was) => {
+  if (was === undefined || now === was || signClosed.value || signAccepted.value === null || now === signAccepted.value) return;
+  signConfirmed.value = false;
+  signAccepted.value = null;
+  signNote.value = 'The document changed. Check it again, then confirm the signature.';
+});
+watch(signClosed, (gone) => {
+  if (!gone) return;
+  signConfirmed.value = false;
+  signAccepted.value = null;
+  signNote.value = 'The document was closed. Open it again before signing. Nothing was signed.';
+});
+function setSignConfirmed(on: boolean) {
+  if (signClosed.value) return;
+  signConfirmed.value = on;
+  signAccepted.value = on ? signVersion.value : null;
+  if (on) signNote.value = '';
+}
 async function run() {
   tried.value = true;
+  if (props.tool.id === 'sign') {
+    const reason = signAllowed({
+      confirmed: signConfirmed.value,
+      accepted: signAccepted.value,
+      current: signVersion.value,
+      closed: signClosed.value,
+    });
+    if (reason) {
+      signNote.value = reason;
+      return;
+    }
+  }
   if (need.value || Object.keys(wrong.value).length) return;
   starting.value = true;
   try {
@@ -345,10 +401,27 @@ onUnmounted(() => {
           :file="current"
           :step="asked?.step ?? null"
         />
+        <label v-if="tool.id === 'sign'" class="field">
+          <span class="label">Confirmation</span>
+          <span class="row"
+            ><input
+              type="checkbox"
+              :checked="signConfirmed"
+              :disabled="signClosed"
+              @change="setSignConfirmed(($event.target as HTMLInputElement).checked)"
+            />
+            I have checked this version and want to sign it</span
+          >
+        </label>
+        <p v-if="tool.id === 'sign' && signNote" class="note warn" role="status">{{ signNote }}</p>
         <div v-if="caution" class="note"><AppIcon name="info" :size="18" />{{ caution }}</div>
         <div v-if="missing" class="note warn"><AppIcon name="warning" :size="18" />{{ missing }}</div>
         <button v-if="missing" type="button" class="link start" @click="addModels">Add models from this computer</button>
-        <button type="submit" class="btn primary big wide" :disabled="starting || !!need">
+        <button
+          type="submit"
+          class="btn primary big wide"
+          :disabled="starting || !!need || (tool.id === 'sign' && (!signConfirmed || signClosed))"
+        >
           {{ typeof tool.button === 'string' ? tool.button : tool.button(values) }}
         </button>
         <button

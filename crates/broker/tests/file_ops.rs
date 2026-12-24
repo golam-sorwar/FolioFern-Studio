@@ -139,7 +139,7 @@ fn folder_sync_archive_and_transfer_keep_places_off_the_reply() {
         json!({"do": "createArchive", "handles": handles, "destination": saved["grant"], "format": "zip"}),
     )
     .unwrap();
-    let zip_handles = open_files(&b, &shell, &[zip.clone()]);
+    let zip_handles = open_files(&b, &shell, std::slice::from_ref(&zip));
     let listing = call(&b, json!({"do": "listArchive", "handle": zip_handles[0]})).unwrap();
     assert!(listing["entries"]
         .as_array()

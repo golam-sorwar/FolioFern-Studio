@@ -1,20 +1,31 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
-import { openTool, saveSettings, settings } from '@/lib/store';
+import { familyOf } from '@/lib/navigate';
+import { chooseAnother, currentOffer, openSearched, openTool, saveSettings, settings, togglePin } from '@/lib/store';
 import { findTools, groups } from '@/lib/tools';
 const query = ref('');
+const families = ['All', 'PDF', 'Image', 'Media', 'Markdown', 'Data', 'Files', 'Capture', 'Developer', 'Batch'] as const;
+const family = ref<(typeof families)[number]>('All');
 const found = computed(() => findTools(query.value));
-const sections = computed(() =>
-  query.value.trim()
-    ? [{ name: found.value.length ? 'Best matches' : 'Nothing found', list: found.value }]
-    : groups.map((name) => ({ name, list: found.value.filter((t) => t.group === name) })),
-);
+const visible = computed(() => {
+  if (query.value.trim() || family.value === 'All') return found.value;
+  return found.value.filter((t) => familyOf(t.id, t.group) === family.value);
+});
+const sections = computed(() => {
+  if (query.value.trim()) return [{ name: visible.value.length ? 'Best matches' : 'Nothing found', list: visible.value }];
+  const grouped = groups.map((name) => ({ name, list: visible.value.filter((t) => t.group === name) }));
+  return family.value === 'All' ? grouped : grouped.filter((s) => s.list.length);
+});
 function toggleFavourite(id: string) {
   const favourites = settings.favourites.includes(id)
     ? settings.favourites.filter((x) => x !== id)
     : [...settings.favourites, id];
   void saveSettings({ favourites });
+}
+function openFound(id: string) {
+  if (query.value.trim()) openSearched(query.value, id || undefined);
+  else if (id) openTool(id);
 }
 </script>
 <template>
@@ -31,9 +42,18 @@ function toggleFavourite(id: string) {
           type="search"
           placeholder="Search by what you want to do"
           aria-label="Search tools"
-          @keydown.enter="found[0] && openTool(found[0].id)"
+          @keydown.enter="openFound((query.trim() ? found[0]?.id : visible[0]?.id) ?? '')"
       /></label>
     </header>
+    <section v-if="currentOffer" class="row">
+      <p class="grow clip">Use current file {{ currentOffer.name }}</p>
+      <button type="button" class="btn" @click="chooseAnother()">Choose another</button>
+    </section>
+    <div class="filters" role="group" aria-label="Filter tools">
+      <button v-for="name in families" :key="name" type="button" :aria-pressed="family === name" @click="family = name">
+        {{ name }}
+      </button>
+    </div>
     <section v-for="s in sections" :key="s.name">
       <h2>
         {{ s.name }}<span v-if="s.list.length" class="badge num">{{ s.list.length }}</span>
@@ -41,12 +61,21 @@ function toggleFavourite(id: string) {
       <p v-if="!s.list.length" class="muted">Try a simpler word, such as “shrink”, “join” or “scan”.</p>
       <ul v-else class="cards">
         <li v-for="t in s.list" :key="t.id" class="tool-item">
-          <button type="button" class="card" @click="openTool(t.id)">
+          <button type="button" class="card" @click="openFound(t.id)">
             <span class="ic"><AppIcon :name="t.icon" :size="22" /></span
             ><span class="grow"
               ><strong>{{ t.name }}</strong
               ><span>{{ t.summary }}</span></span
             >
+          </button>
+          <button
+            type="button"
+            class="pin"
+            :aria-pressed="settings.pins.includes(t.id)"
+            :aria-label="`${settings.pins.includes(t.id) ? 'Unpin' : 'Pin'} ${t.name}`"
+            @click="togglePin(t.id)"
+          >
+            {{ settings.pins.includes(t.id) ? 'Unpin' : 'Pin' }}
           </button>
           <button
             type="button"
@@ -102,6 +131,30 @@ header p {
   padding-left: 40px;
   border-radius: 12px;
 }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.filters button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+}
+.filters button:hover {
+  border-color: color-mix(in srgb, var(--action) 35%, var(--line));
+  color: var(--ink);
+}
+.filters button[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--action) 45%, var(--line));
+  color: var(--tint-ink);
+}
 section {
   display: grid;
   gap: 10px;
@@ -132,7 +185,7 @@ h2 .badge {
   align-items: center;
   width: 100%;
   height: 100%;
-  padding: 14px;
+  padding: 28px 14px 14px;
   text-align: left;
   border-radius: var(--r-l);
   background: var(--panel);
@@ -172,6 +225,30 @@ h2 .badge {
 }
 .star[aria-pressed='true'] svg {
   fill: currentColor;
+}
+.pin {
+  position: absolute;
+  top: -7px;
+  right: 30px;
+  z-index: 2;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pin:hover {
+  border-color: color-mix(in srgb, var(--action) 35%, var(--line));
+  color: var(--ink);
+}
+.pin[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--action) 35%, var(--line));
+  background: var(--tint);
+  color: var(--action);
 }
 .card:hover {
   border-color: color-mix(in srgb, var(--action) 45%, var(--line));

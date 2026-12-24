@@ -1,4 +1,5 @@
 import { mediaTools, readParts, readTimes } from './media';
+import { FRESH_HOME, KEPT_HOME } from './navigate';
 /** Every tool in the catalogue. Form tools describe their settings and the operations they build. */
 import type { Anchor } from '@/bindings/Anchor';
 import type { CommentFormat } from '@/bindings/CommentFormat';
@@ -354,7 +355,7 @@ export const tools: Tool[] = [
     summary: 'Rename, compare, sync, pack and prepare an offline transfer after a preview',
     icon: 'open',
     group: 'Automate',
-    aliases: 'rename batch prefix suffix number files',
+    aliases: 'rename batch prefix suffix number files compare folders sync archives zip tar offline transfer manifest',
     kinds: ['file'],
     many: true,
   },
@@ -420,7 +421,7 @@ export const tools: Tool[] = [
     summary: 'Complete fields or add new ones',
     icon: 'form',
     group: 'Edit PDF',
-    aliases: 'fields checkbox acroform',
+    aliases: 'fields checkbox acroform fill & sign fill and sign',
     kinds: P,
   },
   {
@@ -2269,10 +2270,10 @@ export function findTools(query: string): Tool[] {
 }
 
 /** Tools most people need on Home, beside their own favourites. */
-const everyday = ['edit-pdf', 'compress-pdf', 'merge', 'split', 'organise', 'pdf-to-word', 'pdf-to-excel', 'compare'];
-export function homeTools(ids: string[]): { chosen: Tool[]; popular: Tool[] } {
+export function homeTools(ids: string[], homeSet = 'kept'): { chosen: Tool[]; popular: Tool[] } {
   const chosen = ids.map(toolById).filter((t): t is Tool => !!t);
   const shown = new Set(chosen.map((t) => t.id));
+  const everyday = homeSet === 'fresh' ? FRESH_HOME : KEPT_HOME;
   const popular = everyday.map(toolById).filter((t): t is Tool => !!t && !shown.has(t.id));
   return { chosen, popular };
 }

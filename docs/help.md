@@ -8,6 +8,8 @@ On a Mac, look for **QuireHut** in the Dock.
 
 Drop a file on the window, or press **Ctrl+O** (**⌘O** on a Mac). On **Home**, type in the search box to find a tool or say what to do, such as "smaller" or "PDF to Word". Your favourites and everyday tools such as **Edit PDF**, **Compress PDF**, **Split** and **Compare documents** are one click away. The same search opens anywhere with **Ctrl+K** (**⌘K** on a Mac).
 
+The sidebar is **Home**, **All tools**, **Batch**, **History** and **Settings**. Shortcuts you pin sit under those. Unpinning only removes the shortcut. **All tools** still lists every operation. An open PDF or picture stays in its tab when the next action fits it.
+
 ![QuireHut home and tool shortcuts](screenshots/home-light.png)
 
 ## Compress a PDF
@@ -31,7 +33,7 @@ Choose **Compress image** and open a picture. Compare the preview with the origi
 ## A picture for a website that sets rules
 
 1. Open **Resize image** and choose a ready-made size, such as the ID photo of 600 × 600 pixels under 200 KB, or enter your own.
-2. Choose the limit and what happens to the photo details under **Format**. The place where a photo was taken is removed unless you keep everything.
+2. Choose the limit and what happens to the photo details under **Export**. The place where a photo was taken is removed unless you keep everything.
 3. **Save … for later** keeps the size under a name, with its format, limit and details if you like.
 
 ## Change the background of a picture
@@ -93,7 +95,7 @@ From the command line: `quirehut-cli copy /media/card --to ~/Pictures --report c
 1. Open the photo and choose **Resize**.
 2. Type a width and height in pixels, %, mm, cm or inches, or pick a ready-made size.
 3. If the shape is different, choose **Fill and crop**, **Add borders**, **Fit inside** or **Stretch**.
-4. For a limit such as "under 200 KB", open **Format** and set **Size limit**. If the photo cannot fit, you see the smallest size reached.
+4. For a limit such as "under 200 KB", open **Export** and set **Size limit**. If the photo cannot fit, you see the smallest size reached.
 5. **Save a copy**.
 
 Check the rules of whoever asked for the photo. The passport sizes are common sizes, not official approval.
@@ -237,7 +239,15 @@ When filling a form in the document, the panel lists required fields, values tha
 
 ## Data Studio
 
-Open two spreadsheets, match the columns, review what differs, and save the exceptions. Rules for dates, amounts and phone numbers stay folded until you open them.
+Open two tables, match the columns, review what differs, and save the exceptions. A table can be CSV, TSV, Excel, JSON, XML, HTML, Markdown, or cells you paste. HTML and Markdown use the first table. For nested JSON or XML, set Records are under after the file opens. Rules for dates, amounts and phone numbers stay folded until you open them.
+
+## Updates
+
+Open **Settings → Updates** to check for a newer version by hand. QuireHut contacts GitHub Releases only when you ask, or once a day if **Check automatically** is on. Both network options are off by default. **Download in the background** downloads an offered update while you keep working; you still choose when to install it.
+
+The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut verifies the package signature and signed version, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an install fails, the current copy stays in place and says what to do next. The native menu has **Help → Update Settings…** and **Help → Check for Updates…** with keyboard shortcuts.
+
+GitHub sees your IP address when QuireHut checks for an update. No account is needed, your files, history and settings are never sent, and no check happens while you work offline.
 
 ## Files
 

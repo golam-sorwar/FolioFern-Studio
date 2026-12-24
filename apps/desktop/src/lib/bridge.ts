@@ -293,3 +293,23 @@ export async function windowDo(what: 'ready' | 'leave' | 'hide' | 'print'): Prom
 export async function windowStays(): Promise<boolean> {
   return native ? (await import('@tauri-apps/api/core')).invoke<boolean>('stay') : false;
 }
+
+/** Only names of actions cross this bridge. Download URLs and signed bytes stay native. */
+export interface UpdateOffer {
+  version: string;
+  notes: string;
+  canInstall: boolean;
+}
+export async function updater(action: 'check' | 'download' | 'cancel' | 'install'): Promise<UpdateOffer | null> {
+  if (!native) throw 'desktop';
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<UpdateOffer | null>(action + '_update');
+}
+export async function updateEvents(open: (check: boolean) => void, progress: (bytes: number, total: number | null) => void) {
+  const { listen: on } = await import('@tauri-apps/api/event');
+  const stop = await Promise.all([
+    on<boolean>('open-updates', (e) => open(e.payload)),
+    on<[number, number | null]>('update-progress', (e) => progress(...e.payload)),
+  ]);
+  return () => stop.forEach((f) => f());
+}

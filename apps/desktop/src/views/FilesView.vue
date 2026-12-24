@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Rename, compare, sync, archives and offline transfer. The page keeps grants, never places. */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { Grant } from '@/bindings/Grant';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { RenameCase } from '@/bindings/RenameCase';
@@ -12,6 +12,7 @@ import {
   ARCHIVE_FORMAT_MATRIX,
   canApplyRename,
   canExecuteSync,
+  previewMatches,
   clearPasswordAfterCall,
   countChanges,
   filterCompareEntries,
@@ -24,12 +25,35 @@ import {
   type LocalOpsTab,
   type RenameRuleKind,
 } from '@/lib/local_ops';
+import { keepDraft } from '@/lib/navigate';
 import { notify, report } from '@/lib/store';
 
+const props = defineProps<{ section?: string; incoming?: OpenedFile[] }>();
 const tab = ref<LocalOpsTab>('rename');
+watch(
+  () => props.section,
+  (section) => {
+    if (
+      section === 'rename' ||
+      section === 'compare-folders' ||
+      section === 'sync' ||
+      section === 'archives' ||
+      section === 'transfer-manifest'
+    )
+      tab.value = section;
+  },
+  { immediate: true },
+);
 const busy = ref(false);
 
-const files = ref<OpenedFile[]>([]);
+const files = ref<OpenedFile[]>(keepDraft([], props.incoming));
+watch(
+  () => props.incoming,
+  (next) => {
+    const kept = keepDraft(files.value, next);
+    if (kept !== files.value) files.value = kept;
+  },
+);
 const kind = ref<RenameRuleKind>('prefix');
 const text = ref('');
 const find = ref('');
@@ -42,8 +66,9 @@ const mappingText = ref('');
 const start = ref(1);
 const pad = ref(3);
 const preview = ref<RenamePreviewItem[]>([]);
+const previewed = ref('');
 const manifest = ref<RenameUndoManifest | null>(null);
-const ready = computed(() => canApplyRename(preview.value));
+const ready = computed(() => canApplyRename(preview.value) && previewMatches(previewed.value, currentRule()));
 
 const leftFolder = ref<Grant | null>(null);
 const rightFolder = ref<Grant | null>(null);
@@ -94,6 +119,7 @@ async function chooseFiles() {
     if (!picked.length) return;
     files.value = picked.filter((f) => f.handle);
     preview.value = [];
+    previewed.value = '';
   } catch (e) {
     report(e);
   }
@@ -107,8 +133,10 @@ async function look() {
     return;
   }
   busy.value = true;
+  const rule = currentRule();
   try {
-    preview.value = await call('previewRename', { handles: files.value.map((f) => f.handle), rules: [currentRule()] });
+    preview.value = await call('previewRename', { handles: files.value.map((f) => f.handle), rules: [rule] });
+    previewed.value = JSON.stringify(rule);
   } catch (e) {
     report(e);
   } finally {
@@ -117,13 +145,15 @@ async function look() {
 }
 
 async function applyRename() {
-  if (!ready.value || busy.value) return;
+  const rule = currentRule();
+  if (!ready.value || busy.value || !previewMatches(previewed.value, rule)) return;
   busy.value = true;
   try {
-    manifest.value = await call('applyRename', { handles: files.value.map((f) => f.handle), rules: [currentRule()] });
+    manifest.value = await call('applyRename', { handles: files.value.map((f) => f.handle), rules: [rule] });
     const n = countChanges(preview.value);
     files.value = [];
     preview.value = [];
+    previewed.value = '';
     notify('Names updated', `${n} ${n === 1 ? 'file' : 'files'}. Undo is available until a file changes again.`);
   } catch (e) {
     report(e);

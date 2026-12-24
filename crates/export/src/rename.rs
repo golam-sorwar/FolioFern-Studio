@@ -394,7 +394,7 @@ fn apply_rules(
                 stem = format!("{text}{stem}");
             }
             CompiledRule::Suffix(text) => {
-                stem.push_str(*text);
+                stem.push_str(text);
             }
             CompiledRule::Number {
                 start,
@@ -415,7 +415,7 @@ fn apply_rules(
                 }
             }
             CompiledRule::ReplaceLiteral { find, replace } => {
-                stem = stem.replace(*find, *replace);
+                stem = stem.replace(*find, replace);
             }
             CompiledRule::ReplaceRegex {
                 regex,
@@ -425,7 +425,7 @@ fn apply_rules(
                 if *expand_captures {
                     stem = regex.replace_all(&stem, *replace).into_owned();
                 } else {
-                    stem = regex.replace_all(&stem, NoExpand(*replace)).into_owned();
+                    stem = regex.replace_all(&stem, NoExpand(replace)).into_owned();
                 }
             }
             CompiledRule::Case(mode) => {
@@ -435,7 +435,7 @@ fn apply_rules(
                 let date = mtime
                     .map(|t| format_date("YYYY-MM-DD", system_time_to_date(t)))
                     .unwrap_or_else(|| "undated".into());
-                let mut rendered = expand_pattern(*template, &stem, &ext, idx.saturating_add(1), &date, file_size);
+                let mut rendered = expand_pattern(template, &stem, &ext, idx.saturating_add(1), &date, file_size);
                 if !template.is_empty() && !template.contains("{ext}") && !template.contains('.') && !ext.is_empty() {
                     rendered.push('.');
                     rendered.push_str(&ext);
@@ -446,7 +446,7 @@ fn apply_rules(
             }
             CompiledRule::DatePrefix(fmt) => {
                 let prefix = mtime
-                    .map(|t| format_date(*fmt, system_time_to_date(t)))
+                    .map(|t| format_date(fmt, system_time_to_date(t)))
                     .unwrap_or_else(|| "undated".into());
                 if prefix.ends_with(['_', '-', ' ']) {
                     stem = format!("{prefix}{stem}");
@@ -1244,7 +1244,7 @@ mod tests {
         assert!(items.iter().all(|i| i.error.is_none()));
 
         let pattern_items = preview(
-            &[a.clone()],
+            std::slice::from_ref(&a),
             &[RenameRule::Pattern {
                 template: "{n}_{stem}_{size}.{ext}".into(),
             }],
@@ -1315,7 +1315,11 @@ mod tests {
         let a = dir.path().join("orig.txt");
         fs::write(&a, b"old data").unwrap();
 
-        let manifest = apply(&[a.clone()], &[RenameRule::Prefix { text: "moved_".into() }]).unwrap();
+        let manifest = apply(
+            std::slice::from_ref(&a),
+            &[RenameRule::Prefix { text: "moved_".into() }],
+        )
+        .unwrap();
         fs::write(&a, b"unrelated newcomer").unwrap();
 
         let err = undo(&manifest).unwrap_err();

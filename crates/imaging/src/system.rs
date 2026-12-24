@@ -1,4 +1,6 @@
 //! Picture decoding by the operating system, for formats whose codecs come with it.
+//! Linux has no system decoder here, so this file stays out of that build.
+#![cfg(all(not(feature = "heif"), any(target_os = "macos", windows)))]
 use ff_core::{FfError, Result};
 use image::{DynamicImage, ImageBuffer};
 
