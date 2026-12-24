@@ -5,6 +5,10 @@
 - Add a local Email Sandbox in Developer Tools: loopback SMTP capture, SQLite inbox, projects, failure simulations, email validation, responsive previews, setup examples, REST API and `quirehut-cli mail`.
 - Edit, merge and remove the password from PDFs with author restrictions without the permissions password.
 - Preview sanitized HTML in Developer Tools with device widths, source, text, line-numbered local checks, email headers and tech info.
+- Keep striped, wrapped and multi-page PDF tables together, keep dark header colours in Word, preserve merged cells and column widths in Excel, and name content left outside the tables for review with **Choose tables in a PDF**.
+- Keep the picture stream as it is when adding or replacing a video's sound if the output format can hold it; a size limit, picture edit or incompatible format still converts the picture.
+- Compare calendar dates using the chosen date convention and read plain thousands in Data Studio, while keeping ambiguous amounts such as `13,734` out of totals and transforms.
+- Count every missing file in a folder comparison even when duplicate content hides it, block sync deletions when the source is unreadable or unexpectedly empty, and protect path conflicts, newer files, existing command-line outputs and source names.
 
 - Restore queued and applied Data Studio steps separately after an interruption. Find and replace can target all columns.
 - Report unreadable audio instead of displaying a silent waveform. Limit decoder threads for each input.
@@ -13,7 +17,8 @@
 - Switch Mac app bundles in one step when updating from the terminal.
 - Use the scan resolution or rendered PDF resolution for OCR previews and reports.
 - Keep unrelated accessibility descriptions when changing PDF text or removing an object. Keep word boundaries and brackets when rotating mixed-direction text. Refuse changes that cannot preserve them.
-- Mask sensitive HAR addresses on both sides of a request. Review every page of entries and save or copy the masked set. Inspect a local file with `quirehut-cli har`.
+- Keep Bengali, Hindi, Arabic and mixed-direction clusters together when editing PDF text, refuse unsupported emoji and glyphs instead of dropping them, keep multiple signature strokes apart, and refuse to sign over a damaged signature or a certification that forbids the changes already made.
+- Mask HAR addresses on both sides of a request, webhook and reset-token URLs, and credentials under unexpected field names; report invisible, white, tiny, clipped, covered and transparent PDF text while marking OCR layers apart. Review every page of entries and save or copy the masked set. Inspect a local file with `quirehut-cli har`.
 - Check the files in a Markdown ZIP and leave out names mentioned only in prose or ordinary code.
 - Confirm replacements against reviewed copies. Protect batch recovery files and prevent manifest files from overwriting inputs.
 - Keep Data Studio steps separate from reports, finish opening inputs before editing and recover an undo of the last saved decision.

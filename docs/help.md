@@ -74,6 +74,8 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 
 **Original** copies without loss, so it is quick, but parts then begin at the nearest key frame. The other choices cut exactly.
 
+**Add sound to a video** copies the picture stream as it is when the output format can hold its video codec, so only the sound is written again. Another output format that cannot hold the video codec, a quality choice that resizes the picture, or a picture setting converts the picture. **Original** is refused for adding, mixing or replacing sound because the new sound still has to be written.
+
 ## See work that is running
 
 **Batch** in the sidebar is one place for both. **Set up** runs the same steps on many files. **What’s running** lists what works and what waits, with speed and remaining time once they can be told. A number on Batch means something is still going. **Ctrl+J** (**⌘J** on a Mac) opens What’s running.
@@ -123,7 +125,7 @@ Open it and choose **Scan**, then **Straighten the page**. Drag the corners if n
 
 Press **Ctrl+K** (**⌘K**) and type a request, such as "compress below 2 MB" or "extract pages 5-12". The steps are shown before anything runs.
 
-**Check document** shows what is in a PDF or picture. Choose **Check every page** for scans, resolution, missing letters and signatures.
+**Check document** shows what is in a PDF or picture. Choose **Check every page** for scans, resolution, missing letters, hidden text and signatures. A hidden-text finding names the page and kind, including invisible, white, tiny, clipped, covered and transparent text; text-recognition layers are marked apart.
 
 ## Edit a PDF
 
@@ -154,6 +156,8 @@ Saving or printing adds what you have typed or drawn but not yet added. If areas
 
 - **Ctrl+Enter** (⌘ Return) applies a paragraph and **Escape** leaves it unchanged. Arrow keys move a chosen item by one point, or ten with Shift.
 - When a letter is in neither the document nor your computer in the right font, you see a similar one and decide. You can also add the font from a file.
+- Joined letters in Bengali, Hindi, Arabic and mixed direction stay together when a line is rewritten. Characters with no available glyph, including most emoji, are refused instead of being left out; form fields show a warning when they use `?` instead.
+- Signing refuses a document with a broken signature or an existing certification that forbids changes already in the file.
 - **Find and replace** shows every match. Untick those you want to keep.
 - On a scan, choose **Turn into editable text…**, pick the paragraphs and check the words. The old letters are taken out of the picture.
 
@@ -162,6 +166,8 @@ Saving or printing adds what you have typed or drawn but not yet added. If areas
 Choose **PDF to Excel** and open the statement. All pages become one sheet called Transactions, with one row for each entry. Wrapped descriptions are joined, and a date printed once a day is repeated on each entry.
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
+
+Striped, wrapped and multi-page tables stay together. In Word, dark header shading is kept. In Excel, header text, merged cells and printed column widths are kept without cell shading or font colours. When text inside a table or around it is left out, the result names it so you can check the table with **Choose tables in a PDF**.
 
 If a row or column is divided in the wrong place, use **Choose tables in a PDF**. Switch between **Columns** and **Rows**, then drag a line, double-click it to remove it, or double-click a free place to add one. On the keyboard, the arrow keys move a line and Delete removes it. **Goes on with the table before it** joins or separates the parts on two pages.
 
@@ -272,7 +278,7 @@ Finds what differs between two tables, such as a bank export and your own list. 
 
 A table you checked under **Choose tables in a PDF** can be opened here with its cells. The other tabs join, filter and clean a table. Your files are never changed.
 
-Amounts such as 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 2,300 or 12,50, is left out of the totals and listed. Review decisions are kept while the tab is open, so save an Excel or JSON report to keep them.
+Dates follow the chosen date convention, so `01/02/2025` read as day/month or month/day is compared by calendar day, not by its letters. Amounts such as 1,234.50, 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 13,734 or 12,50, is left out of the totals and transforms and listed rather than guessed as 13.734. Review decisions are kept while the tab is open, so save an Excel or JSON report to keep them.
 
 ## Updates
 
@@ -301,7 +307,7 @@ To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-
 
 ## Developer Tools
 
-In **HAR Inspector**, move between pages to inspect requests. Revealing values affects the preview only. Copy and Save use the masked report across all pages. From a terminal, `quirehut-cli har session.har` prints a masked JSON report. Check for private details in paths and custom fields before sharing.
+In **HAR Inspector**, move between pages to inspect requests. Revealing values affects the preview only. Copy and Save use the masked report across all pages, including webhook addresses, reset links and credentials under unexpected field names. From a terminal, `quirehut-cli har session.har` prints a masked JSON report. Check for private details in paths and custom fields before sharing.
 
 Small tools for text you would otherwise paste into a website. Everything stays on this computer, nothing is opened or sent, and secrets are hidden until you show them.
 
