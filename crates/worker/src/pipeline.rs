@@ -785,9 +785,6 @@ fn append(into: &mut Doc, i: &Input, paper: &Paper) -> Result<(Vec<lopdf::Object
         return Ok((ids, vec![]));
     }
     let mut d = Doc::open(&b, i.key())?;
-    if !d.may_edit {
-        return Err(FfError::PermissionDenied);
-    }
     inspect::strip_signatures(&mut d)?;
     let o = outline::read(&d);
     Ok((into.absorb(d)?, o))
@@ -1012,9 +1009,6 @@ fn unprotect(d: &mut Doc) {
 
 fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
     use Operation::*;
-    if op.needs_edit_permission() && !d.may_edit {
-        return Err(FfError::PermissionDenied);
-    }
     if d.was_encrypted && matches!(op, Split { .. } | ArchivePdf { .. }) {
         unprotect(&mut d);
     }
@@ -1743,9 +1737,6 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
 /// Document-to-document steps, shared with the interactive editor.
 pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
     use Operation::*;
-    if op.needs_edit_permission() && !d.may_edit {
-        return Err(FfError::PermissionDenied);
-    }
     inspect::strip_signatures(&mut d)?;
     if d.was_encrypted {
         unprotect(&mut d);

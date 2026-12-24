@@ -537,6 +537,91 @@ fn merge_protect_unlock_split() {
     }
 }
 
+/// A file that opens without a password but restricts editing can be saved without restrictions.
+#[test]
+fn unlock_removes_restrictions_from_a_file_that_opens_freely() {
+    let a = app();
+    let f = a.file("statement.pdf", &document(2));
+    let g = a.folder();
+    let p = a.job(
+        json!([f]),
+        json!([{"op":"protect","user":"","owner":"owner","allow":{"print":true,"copy":true,"edit":false}}]),
+        json!({"destination":{"grant":g},"pattern":"restricted.pdf"}),
+    );
+    assert_eq!(p.state, JobState::Completed, "{p:?}");
+    let before = std::fs::read(a.path("out/restricted.pdf")).unwrap();
+    let opened = ff_pdf::Doc::open(&before, None).unwrap();
+    assert!(opened.was_encrypted && !opened.may_edit);
+    let locked = a.pick(&[a.path("out/restricted.pdf")]);
+    let info = a.call(json!({"do":"inspect","handle":locked["handle"]})).unwrap();
+    assert_eq!(info["info"]["mayEdit"], false, "{info}");
+    let u = a.job(
+        json!([locked]),
+        json!([{"op":"unlock"}]),
+        json!({"destination":{"grant":g},"pattern":"{stem}-unlocked.pdf"}),
+    );
+    assert_eq!(u.state, JobState::Completed, "{u:?}");
+    let after = std::fs::read(a.path("out/restricted-unlocked.pdf")).unwrap();
+    let plain = ff_pdf::Doc::open(&after, None).unwrap();
+    assert!(!plain.was_encrypted && plain.may_edit && plain.page_ids().len() == 2);
+    assert_eq!(ff_pdf::Pdfium::get().unwrap().open(after, None).unwrap().pages, 2);
+}
+
+/// Restricted files can be edited and merged without the permissions password.
+#[test]
+fn editing_and_merging_work_on_a_file_with_author_restrictions() {
+    let a = app();
+    let f = a.file("statement.pdf", &document(2));
+    let g = a.folder();
+    let p = a.job(
+        json!([f]),
+        json!([{"op":"protect","user":"","owner":"owner","allow":{"print":true,"copy":true,"edit":false}}]),
+        json!({"destination":{"grant":g},"pattern":"restricted.pdf"}),
+    );
+    assert_eq!(p.state, JobState::Completed, "{p:?}");
+    let locked = a.pick(&[a.path("out/restricted.pdf")]);
+    let info = a.call(json!({"do":"inspect","handle":locked["handle"]})).unwrap();
+    assert_eq!(info["info"]["mayEdit"], false, "{info}");
+
+    let rotated = a.job(
+        json!([locked]),
+        json!([{"op":"rotate-pages","pages":"all","degrees":90}]),
+        json!({"destination":{"grant":g},"pattern":"{stem}-turned.pdf"}),
+    );
+    assert_eq!(rotated.state, JobState::Completed, "{rotated:?}");
+    let turned = std::fs::read(a.path("out/restricted-turned.pdf")).unwrap();
+    let d = ff_pdf::Doc::open(&turned, None).unwrap();
+    assert!(!d.was_encrypted && d.page_ids().len() == 2);
+
+    let merged = a.job(
+        json!([locked]),
+        json!([{"op":"assemble","items":[{"input":0,"pages":"all","rotate":0}]}]),
+        json!({"destination":{"grant":g},"pattern":"{stem}-merged.pdf"}),
+    );
+    assert_eq!(merged.state, JobState::Completed, "{merged:?}");
+
+    let s = a.call(json!({"do":"open","handle":locked["handle"]})).unwrap();
+    let id = s["session"].clone();
+    let draft = a.call(json!({
+        "do":"draft","session":id,
+        "op":{"op":"edit-text","page":0,"block":0,"old":"Page 1 text","text":"Page A text"}
+    }));
+    assert!(draft.is_ok(), "{draft:?}");
+    let e = a
+        .call(json!({"do":"edit","session":id,"op":{"op":"rotate-pages","pages":"1","degrees":90},"extras":[]}))
+        .unwrap();
+    assert_eq!(e["dirty"], true, "{e:?}");
+    *a.shell.save.lock().unwrap() = Some(a.path("out/edited.pdf"));
+    let grant = a.call(json!({"do":"pickSave","name":"edited.pdf"})).unwrap()["grant"].clone();
+    let saved = a
+        .call(json!({"do":"saveSession","session":id,"grant":grant,"replaceOriginal":false}))
+        .unwrap();
+    assert_eq!(saved["dirty"], false, "{saved:?}");
+    let edited = std::fs::read(a.path("out/edited.pdf")).unwrap();
+    let d = ff_pdf::Doc::open(&edited, None).unwrap();
+    assert!(!d.was_encrypted && d.page_ids().len() == 2);
+}
+
 /// The Email Sandbox commands start a loopback listener, capture real SMTP mail and expose it to the interface.
 #[test]
 fn email_sandbox_commands_capture_messages_and_never_deliver() {

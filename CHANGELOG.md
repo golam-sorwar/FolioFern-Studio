@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add a local Email Sandbox in Developer Tools: loopback SMTP capture, SQLite inbox, projects, failure simulations, email validation, responsive previews, setup examples, REST API and `quirehut-cli mail`.
+- Edit, merge and remove the password from PDFs with author restrictions without the permissions password.
 - Preview sanitized HTML in Developer Tools with device widths, source, text, line-numbered local checks, email headers and tech info.
 
 - Restore queued and applied Data Studio steps separately after an interruption. Find and replace can target all columns.

@@ -93,9 +93,8 @@ describe('form checks before saving', () => {
     expect(byName('long')).toContain('overflow');
     expect(byName('tax')).toEqual(['script']);
     expect(issues.some((x) => x.kind === 'signed' && /signature/.test(x.text))).toBe(false);
-    const extra = reviewForm(fields, {}, { signed: true, encrypted: true, mayEdit: false, xfa: true });
+    const extra = reviewForm(fields, {}, { signed: true, xfa: true });
     expect(extra.some((x) => x.kind === 'xfa')).toBe(true);
-    expect(extra.some((x) => x.kind === 'locked')).toBe(true);
     expect(extra.some((x) => x.kind === 'signed')).toBe(true);
     expect(estimateOverflow(field('code', { typeName: 'comb', rule: { longest: 4 } }), '12345')).toBe(true);
   });

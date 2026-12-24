@@ -40,7 +40,7 @@ pub fn protect(doc: &mut Doc, user: &str, owner: &str, allow: Permissions) -> Re
     let random: String;
     let owner = if owner.is_empty() {
         random = (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
-        doc.warn("no-permissions-password", "the limits cannot be lifted later");
+        doc.warn("no-permissions-password", "the limits can be removed from a copy");
         &random
     } else {
         owner

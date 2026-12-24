@@ -276,9 +276,6 @@ impl PdfDoc {
             });
         }
         let draft = self.draft.as_mut().ok_or(FfError::WorkerCrashed)?;
-        if !draft.base.may_edit {
-            return Err(FfError::PermissionDenied);
-        }
         let mut d = draft.base.copy();
         // The caller learns which fonts were replaced and asks before it saves.
         (q.page, q.substitute) = (0, true);
