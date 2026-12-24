@@ -608,3 +608,22 @@ it('passes PDF quality controls through target searches and requires reconstruct
   expect(problems(t.fields, { ...v, preset: 'reconstruct' })).toHaveProperty('approve');
   expect(byteLimit(1.25, 'GB')).toBe(1250000000);
 });
+
+describe('what a person is told', () => {
+  it('never leaves a bare number or size without saying what it counts', () => {
+    const said = (code: string, detail: string) => note({ code, detail });
+    expect(said('blank-pages-added', '1')).toBe('1 empty page added to fill the last sheet');
+    expect(said('broken-links', '2')).toContain('2 links or bookmarks removed');
+    expect(said('upscaled', '150%')).toContain('Enlarged to 150%');
+    expect(said('already-that-size', '800 × 600')).toContain('wasn’t resized');
+    expect(said('calculations-not-run', 'total')).toContain('needs a script: total');
+  });
+
+  it('names what a repair and an unfinished conversion left out', () => {
+    expect(note({ code: 'repaired', detail: '2 pages were recovered' })).toBe('2 pages were recovered');
+    expect(note({ code: 'formulas-empty', detail: '“Budget” D2' })).toContain('Cells left empty: “Budget” D2');
+    const lost = explain({ code: 'damaged', detail: 'nothing could be recovered: no complete page is left in the file' });
+    expect(lost.title).toBe('Nothing could be recovered from this file');
+    expect(lost.next).not.toContain('Repair');
+  });
+});

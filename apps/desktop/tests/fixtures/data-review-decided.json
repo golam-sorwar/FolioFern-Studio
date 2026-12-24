@@ -1,0 +1,571 @@
+{
+  "entries": [
+    {
+      "currency": null,
+      "decision": null,
+      "diffs": [],
+      "id": "entry-000001",
+      "keyValues": ["000123"],
+      "leftAmount": "10.00",
+      "leftRows": [
+        {
+          "rowIndex": 0,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 2
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "10.00",
+          "date": "2025-01-31",
+          "id": "000123",
+          "ref": "0042"
+        }
+      ],
+      "reason": "Matched",
+      "rightAmount": "10.00",
+      "rightRows": [
+        {
+          "rowIndex": 0,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 2
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "10.00",
+          "date": "2025-01-31",
+          "id": "000123",
+          "ref": "0042"
+        }
+      ],
+      "status": "matched"
+    },
+    {
+      "currency": null,
+      "decision": null,
+      "diffs": [],
+      "id": "entry-000002",
+      "keyValues": ["000124"],
+      "leftAmount": "2300.00",
+      "leftRows": [
+        {
+          "rowIndex": 1,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 3
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "2,300.00",
+          "date": "2025-02-01",
+          "id": "000124",
+          "ref": "B"
+        }
+      ],
+      "reason": "Matched",
+      "rightAmount": "2300.00",
+      "rightRows": [
+        {
+          "rowIndex": 1,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 3
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "$2300",
+          "date": "2025-02-01",
+          "id": "000124",
+          "ref": "B"
+        }
+      ],
+      "status": "matched"
+    },
+    {
+      "currency": null,
+      "decision": {
+        "entryId": "entry-000003",
+        "action": "ignore",
+        "note": ""
+      },
+      "diffs": [
+        {
+          "delta": "0.000001",
+          "leftColumn": "amount",
+          "leftValue": "0.000001",
+          "reason": "Amount differs",
+          "rightColumn": "amount",
+          "rightValue": "0.000002"
+        }
+      ],
+      "id": "entry-000003",
+      "keyValues": ["12345678901234567890"],
+      "leftAmount": "0.000001",
+      "leftRows": [
+        {
+          "rowIndex": 2,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 4
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "0.000001",
+          "date": "2025-03-01",
+          "id": "12345678901234567890",
+          "ref": "C"
+        }
+      ],
+      "reason": "1 field(s) differ",
+      "rightAmount": "0.000002",
+      "rightRows": [
+        {
+          "rowIndex": 2,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 4
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "0.000002",
+          "date": "2025-03-01",
+          "id": "12345678901234567890",
+          "ref": "C"
+        }
+      ],
+      "status": "changed"
+    },
+    {
+      "currency": null,
+      "decision": {
+        "entryId": "entry-000004",
+        "action": "mark-matched",
+        "note": ""
+      },
+      "diffs": [],
+      "id": "entry-000004",
+      "keyValues": ["DUP"],
+      "leftAmount": null,
+      "leftRows": [
+        {
+          "rowIndex": 3,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 5
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "5.00",
+          "date": "2025-04-01",
+          "id": "DUP",
+          "ref": "D"
+        }
+      ],
+      "reason": "Paired from a repeated key",
+      "rightAmount": null,
+      "rightRows": [
+        {
+          "rowIndex": 3,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 5
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "5.00",
+          "date": "2025-04-01",
+          "id": "DUP",
+          "ref": "D"
+        }
+      ],
+      "status": "matched",
+      "split": true
+    },
+    {
+      "currency": null,
+      "decision": {
+        "entryId": "entry-000004-2",
+        "action": "mark-matched",
+        "note": ""
+      },
+      "diffs": [],
+      "id": "entry-000004-2",
+      "keyValues": ["DUP"],
+      "leftAmount": null,
+      "leftRows": [
+        {
+          "rowIndex": 4,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 6
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "5.00",
+          "date": "2025-04-01",
+          "id": "DUP",
+          "ref": "D"
+        }
+      ],
+      "reason": "Repeated key with no partner on the right",
+      "rightAmount": null,
+      "rightRows": [],
+      "rightValues": [],
+      "status": "left-only",
+      "split": true
+    },
+    {
+      "currency": null,
+      "decision": {
+        "entryId": "entry-000005",
+        "action": "accept-left",
+        "note": ""
+      },
+      "diffs": [],
+      "id": "entry-000005",
+      "keyValues": ["TWO"],
+      "leftAmount": null,
+      "leftRows": [
+        {
+          "rowIndex": 5,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 7
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "1.00",
+          "date": "2025-04-02",
+          "id": "TWO",
+          "ref": "E"
+        }
+      ],
+      "reason": "Paired from a repeated key",
+      "rightAmount": null,
+      "rightRows": [
+        {
+          "rowIndex": 5,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 7
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "1.00",
+          "date": "2025-04-02",
+          "id": "TWO",
+          "ref": "E"
+        }
+      ],
+      "status": "matched",
+      "split": true
+    },
+    {
+      "currency": null,
+      "decision": {
+        "entryId": "entry-000005-2",
+        "action": "accept-left",
+        "note": ""
+      },
+      "diffs": [
+        {
+          "delta": "1.00",
+          "leftColumn": "amount",
+          "leftValue": "2.00",
+          "reason": "Amount differs",
+          "rightColumn": "amount",
+          "rightValue": "3.00"
+        }
+      ],
+      "id": "entry-000005-2",
+      "keyValues": ["TWO"],
+      "leftAmount": null,
+      "leftRows": [
+        {
+          "rowIndex": 6,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 8
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "2.00",
+          "date": "2025-04-02",
+          "id": "TWO",
+          "ref": "E"
+        }
+      ],
+      "reason": "Paired from a repeated key; 1 field(s) differ",
+      "rightAmount": null,
+      "rightRows": [
+        {
+          "rowIndex": 4,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 6
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "3.00",
+          "date": "2025-04-02",
+          "id": "TWO",
+          "ref": "E"
+        }
+      ],
+      "status": "changed",
+      "split": true
+    },
+    {
+      "currency": null,
+      "decision": {
+        "entryId": "entry-000006",
+        "action": "ignore",
+        "note": ""
+      },
+      "diffs": [],
+      "id": "entry-000006",
+      "keyValues": ["IGN"],
+      "leftAmount": "15.00",
+      "leftRows": [
+        {
+          "rowIndex": 7,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 9
+        },
+        {
+          "rowIndex": 8,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 10
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "7.00",
+          "date": "2025-04-03",
+          "id": "IGN",
+          "ref": "F"
+        },
+        {
+          "amount": "8.00",
+          "date": "2025-04-03",
+          "id": "IGN",
+          "ref": "F"
+        }
+      ],
+      "pairs": [
+        {
+          "diffs": [],
+          "left": 0,
+          "right": 0
+        },
+        {
+          "diffs": [
+            {
+              "delta": "1.00",
+              "leftColumn": "amount",
+              "leftValue": "8.00",
+              "reason": "Amount differs",
+              "rightColumn": "amount",
+              "rightValue": "9.00"
+            }
+          ],
+          "left": 1,
+          "right": 1
+        }
+      ],
+      "reason": "Duplicate key (2 left, 2 right)",
+      "rightAmount": "16.00",
+      "rightRows": [
+        {
+          "rowIndex": 6,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 8
+        },
+        {
+          "rowIndex": 7,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 9
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "7.00",
+          "date": "2025-04-03",
+          "id": "IGN",
+          "ref": "F"
+        },
+        {
+          "amount": "9.00",
+          "date": "2025-04-03",
+          "id": "IGN",
+          "ref": "F"
+        }
+      ],
+      "status": "ambiguous"
+    },
+    {
+      "currency": null,
+      "decision": null,
+      "diffs": [],
+      "id": "entry-000007",
+      "keyValues": ["ONLY"],
+      "leftAmount": "-40.00",
+      "leftRows": [
+        {
+          "rowIndex": 9,
+          "sheet": null,
+          "side": "left",
+          "sourceRow": 11
+        }
+      ],
+      "leftValues": [
+        {
+          "amount": "(40.00)",
+          "date": "2025-04-04",
+          "id": "ONLY",
+          "ref": "G"
+        }
+      ],
+      "reason": "Present only on left",
+      "rightAmount": null,
+      "rightRows": [],
+      "rightValues": [],
+      "status": "left-only"
+    },
+    {
+      "currency": null,
+      "decision": null,
+      "diffs": [],
+      "id": "entry-000008",
+      "keyValues": ["NEW"],
+      "leftAmount": null,
+      "leftRows": [],
+      "leftValues": [],
+      "reason": "Present only on right",
+      "rightAmount": "250.00",
+      "rightRows": [
+        {
+          "rowIndex": 8,
+          "sheet": null,
+          "side": "right",
+          "sourceRow": 10
+        }
+      ],
+      "rightValues": [
+        {
+          "amount": "$250",
+          "date": "2025-04-05",
+          "id": "NEW",
+          "ref": "H"
+        }
+      ],
+      "status": "right-only"
+    }
+  ],
+  "leftSource": "left.csv",
+  "options": {
+    "amountTolerance": null,
+    "dateWindowDays": null,
+    "defaultCountryCode": null,
+    "defaultCurrency": null,
+    "ignoreCase": false,
+    "mappings": [
+      {
+        "isAmount": false,
+        "isCurrency": false,
+        "isDate": false,
+        "isKey": true,
+        "isPhone": false,
+        "left": "id",
+        "right": "id"
+      },
+      {
+        "isAmount": true,
+        "isCurrency": false,
+        "isDate": false,
+        "isKey": false,
+        "isPhone": false,
+        "left": "amount",
+        "right": "amount"
+      },
+      {
+        "isAmount": false,
+        "isCurrency": false,
+        "isDate": true,
+        "isKey": false,
+        "isPhone": false,
+        "left": "date",
+        "right": "date"
+      },
+      {
+        "isAmount": false,
+        "isCurrency": false,
+        "isDate": false,
+        "isKey": false,
+        "isPhone": false,
+        "left": "ref",
+        "right": "ref"
+      }
+    ],
+    "normalizePhone": false,
+    "requireMatchingCurrency": false,
+    "trim": false,
+    "version": 1
+  },
+  "rightSource": "right.csv",
+  "summary": {
+    "ambiguousGroups": 1,
+    "ambiguousLeftRows": 2,
+    "ambiguousRightRows": 2,
+    "changed": 2,
+    "currencyTotals": [
+      {
+        "changedLeftTotal": "0.000001",
+        "changedRightTotal": "0.000002",
+        "currency": "UNSPECIFIED",
+        "difference": "287.000001",
+        "leftTotal": "2298.000001",
+        "matchedTotal": "2310.00",
+        "rightTotal": "2585.000002"
+      }
+    ],
+    "invalidLeftRows": 0,
+    "invalidRightRows": 0,
+    "leftAccountedRows": 10,
+    "leftOnly": 2,
+    "leftTotalRows": 10,
+    "matched": 4,
+    "rightAccountedRows": 9,
+    "rightOnly": 1,
+    "rightTotalRows": 9
+  },
+  "version": 1,
+  "warnings": [
+    {
+      "code": "ambiguous_keys",
+      "detail": "Duplicate keys were grouped as ambiguous and require manual review."
+    },
+    {
+      "code": "assumed_number_format",
+      "detail": "Amounts such as 2,300.00 were read with a dot for decimals, commas between thousands and brackets as minus."
+    }
+  ]
+}

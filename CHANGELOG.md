@@ -9,7 +9,8 @@
 - **Files** compares two folders, plans a sync, packs ZIP, TAR and TAR.GZ, and prepares an offline copy from a list of checksums. 7z is not available. A password is used once and not kept.
 - **Data Studio** opens CSV, TSV, Excel, JSON, XML, HTML and Markdown, matches columns and saves the rows that differ. Pasted cells open from the left or right table card, read only when you choose a side. Wide previews and mapping lists scroll without stretching the page or slowing down. HTML and Markdown use the first table. A reviewed PDF table can be opened there with its cells.
 - **Settings → Updates** checks GitHub Releases by hand or once a day, can download in the background with progress and Cancel, shows release notes, verifies the signed package before asking to install and restart, and stops when unsaved work or a running job would be lost. Both network options are off by default.
-- **Capture** and **Developer Tools** are under **All tools**. Developer Tools stay on this computer. The capture screen does not grab the screen or save a recording; it says so. Developer Tools still preview in the page, and Save is the step that writes.
+- **Capture and record** takes a picture or recording of a screen or window, with the microphone if you turn it on. It opens pictures so you can annotate them, permanently cover or cut out an area, read text, pick colours and measure. On Windows it can also record only an area, and the computer's sound where the system offers it
+- **Developer Tools** are under **All tools** and stay on this computer. They draw real QR codes and EAN-13 and Code 128 barcodes, keep every digit and every key of JSON, and ask before typed text is lost
 - **Scan** chooses its output separately from the scan profile: PDF, searchable PDF, PDF/A, JPG, PNG, WebP, OCR text or Word, and tables, with Test connection, custom profiles, split previews and suspect-page rescanning
 - **Print** adds page shortcuts, collation, orientation, borders, photo layouts, an independent Form values toggle, manual-duplex calibration, a batch queue with proof copies, and clipping/sheet previews
 - **Read** adds offline read-aloud with installed voices, focus mode, view history, temporary rotation, auto-scroll, a magnifier, copy area, private reading places and search across open PDFs
@@ -22,6 +23,35 @@
 - `quirehut-cli` starts on Windows again. It needed more room than Windows gives a program at first
 - The settings are in a new folder, so those of 0.4.0 are not taken over
 - Diagrams have a calmer, softer look: rounded cards with a subtle shadow, quieter lines and labels on small pills. The grey print theme stays flat.
+
+**Data Studio**
+
+- Deciding on a repeated key accounts for every row. Rows without a partner are listed as left only or right only and saved with the exceptions
+- Ignoring a difference or a repeated key no longer counts it as matched
+- A comparison can't be saved after its tables, matching rules or transforms changed, and transform steps start from the table as opened
+- Reviewed PDF cells are compared as reviewed, and columns that share a name are numbered
+- Amounts such as 2,300.00, $250, USD 250 and (40.00) are compared and totalled. Different currencies are never matched or added together, and an amount that could mean two numbers is left out and listed
+- Long numbers in JSON files keep every digit
+
+**Files, recovery and updates**
+
+- A copy counts as verified only after the file in the chosen folder was read again. Transfers say what was in conflict, skipped or failed, and `quirehut-cli` ends with an error when something did not arrive
+- Folder sync never acts on an old preview, runs plans that only delete or keep both, and copies a file again when it changed without changing size
+- A rename that is stopped or cut off puts the old names back without writing over newer files
+- Recovered work stays on offer until its new copy is safely written
+- A cancelled update download stays cancelled, idle pages no longer hold back the restart, and too little disk space is said plainly
+
+**Conversion, repair and editing**
+
+- PDF to Excel and CSV keep a table's dark header row and its columns
+- Spreadsheet conversion names the formula cells it had to leave empty
+- A typed signature is filled instead of striped
+- Repair PDF recovers the whole pages of a cut-off file
+- Text from Bengali and right-to-left pages reads much better, and says when to compare it. Added Hebrew text is no longer mirrored
+- Sideways pages are turned before recognition. `quirehut-cli recognise --as-it-is` leaves them
+- Old .doc, .xls, .ppt and .odp files that can't be read here say so when they are chosen
+- Photos stored in an unusual wrapping can be compressed, and flattening keeps comments it can't draw
+- No more names like `survey-.csv`, and notes say what their numbers count
 
 ## 0.4.0 · Markdown Studio
 

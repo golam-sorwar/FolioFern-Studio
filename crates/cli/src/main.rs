@@ -207,8 +207,11 @@ enum Cmd {
         /// Which files to use: any, fast, accurate or own
         #[arg(long, default_value = "any")]
         profile: String,
-        /// Find out which way up each page is
+        /// Take each page as it lies instead of finding out which way up it is
         #[arg(long)]
+        as_it_is: bool,
+        /// Find out which way up each page is, which is done anyway
+        #[arg(long, hide = true, conflicts_with = "as_it_is")]
         detect: bool,
         /// Read pages again that already have recognised text
         #[arg(long)]
@@ -806,10 +809,12 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             languages,
             to,
             profile,
-            detect,
+            as_it_is,
+            detect: _,
             again,
             c,
         } => {
+            let detect = !as_it_is;
             if let Some(l) = languages.iter().find(|l| !languages::valid_id(l)) {
                 return Err(FfError::invalid(format!("{l} is not a recognition language")));
             }
@@ -1945,6 +1950,18 @@ fn batch_rename(
     as_json: bool,
 ) -> Result<bool> {
     if let Some(mp) = undo_path {
+        if ff_export::rename::is_record(&mp) {
+            let done = ff_export::rename::restore(&mp)?;
+            if as_json {
+                println!("{}", json!({"version": 1, "undone": done.restored, "left": done.left}));
+            } else {
+                println!("Restored {} files", done.restored);
+                for line in &done.left {
+                    println!("{line}");
+                }
+            }
+            return Ok(done.left.is_empty());
+        }
         let raw =
             std::fs::read_to_string(&mp).map_err(|_| FfError::invalid(format!("{} cannot be read", mp.display())))?;
         let manifest: RenameUndoManifest =

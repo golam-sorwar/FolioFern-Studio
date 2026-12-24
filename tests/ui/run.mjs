@@ -123,7 +123,7 @@ const flows = {
   },
 
   /** Curves, colours, the brush, a logo and a saved size, up to the pixels of the exported file. */
-  async studio({ page, answer, shot, fx, out, tool, view }) {
+  async 'picture-studio'({ page, answer, shot, fx, out, tool, view }) {
     const tab = (name) => page.getByRole('tab', { name, exact: true }).click();
     const settle = () => page.waitForTimeout(2500);
     await answer('hills.jpg');
@@ -187,7 +187,7 @@ const flows = {
     await page.mouse.click(...at(0.2, 0.1));
     await page.getByRole('radio', { name: 'Colour', exact: true, checked: true }).waitFor();
 
-    await tab('Format');
+    await tab('Export');
     await page.getByRole('radio', { name: 'PNG', exact: true }).click();
     await answer(join(out, 'studio.png'));
     const save = page.getByRole('button', { name: 'Save a copy' });
@@ -460,6 +460,173 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const numbered = await written('numbered.pdf');
     assert.match(numbered, /(^|\n)2 ?\/ ?6/);
     assert.doesNotMatch(numbered, /000002/);
+  },
+
+  /** A screen picture and a recording, saved, then read back and marked. */
+  async capture({ page, answer, tool, view, out, shot }) {
+    // A drawn screen stands in for the system's, so that its pixels are known. Everything after it is real.
+    await page.evaluate(() => {
+      // Two tones stand in for the computer's sound and the microphone.
+      const tone = async (hertz) => {
+        const sound = new AudioContext(),
+          out = sound.createMediaStreamDestination(),
+          source = new OscillatorNode(sound, { frequency: hertz });
+        source.connect(out);
+        source.start();
+        await sound.resume();
+        return out.stream.getAudioTracks()[0];
+      };
+      navigator.mediaDevices.getUserMedia = async () => new MediaStream([await tone(1000)]);
+      navigator.mediaDevices.getDisplayMedia = async (asked) => {
+        const c = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+        const g = c.getContext('2d');
+        let turn = 0;
+        const paint = () => {
+          g.fillStyle = 'rgb(13, 92, 54)';
+          g.fillRect(0, 0, 640, 360);
+          g.fillStyle = 'rgb(255, 0, 0)';
+          g.fillRect(240, 150, 160, 60);
+          g.fillStyle = turn++ % 2 ? '#fff' : '#eee';
+          g.fillRect(600, 320, 20, 20);
+        };
+        paint();
+        setInterval(paint, 40);
+        const screen = c.captureStream(30);
+        if (asked.audio) screen.addTrack(await tone(440));
+        return screen;
+      };
+    });
+    // Decoded by the browser, apart from the engine that wrote the file.
+    const pixels = (file) =>
+      page.evaluate(async (data) => {
+        const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
+        const c = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        c.drawImage(image, 0, 0);
+        const all = c.getImageData(0, 0, image.width, image.height).data;
+        let red = 0;
+        for (let i = 0; i < all.length; i += 4) if (all[i] > 180 && all[i + 1] < 80) red++;
+        return { size: [image.width, image.height], red, corner: [...all.slice(0, 3)] };
+      }, readFileSync(file).toString('base64'));
+
+    await tool('Capture and record');
+    await view().getByRole('button', { name: 'Take a screen picture' }).click();
+    await view().getByText('640 × 360 pixels').waitFor();
+    const box = await view().locator('.frame canvas').boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await view().getByText('#FF0000', { exact: true }).waitFor();
+    await shot('capture-picture');
+    await answer(join(out, 'screen.png'));
+    await view().getByRole('button', { name: 'Save picture…' }).click();
+    await until(() => existsSync(join(out, 'screen.png')), 'the saved picture', 100);
+    assert.deepEqual(await pixels(join(out, 'screen.png')), { size: [640, 360], red: 160 * 60, corner: [13, 92, 54] });
+
+    // An area of the picture is saved by itself: here it holds a quarter of the red.
+    const drag = async (over, [x, y, w, h], [width, height]) => {
+      const b = await over.boundingBox();
+      await page.mouse.move(b.x + (x / width) * b.width, b.y + (y / height) * b.height);
+      await page.mouse.down();
+      await page.mouse.move(b.x + ((x + w) / width) * b.width, b.y + ((y + h) / height) * b.height, { steps: 4 });
+      await page.mouse.up();
+    };
+    await view().getByRole('radio', { name: 'Area', exact: true }).click();
+    await drag(view().locator('.frame .region'), [320, 160, 160, 90], [640, 360]);
+    await view().getByText('160 × 90 pixels at 320, 160').waitFor();
+    await shot('capture-area');
+    await answer(join(out, 'area.png'));
+    await view().getByRole('button', { name: 'Save area…' }).click();
+    await until(() => existsSync(join(out, 'area.png')), 'the saved area', 300);
+    assert.deepEqual(await pixels(join(out, 'area.png')), { size: [160, 90], red: 80 * 50, corner: [255, 0, 0] });
+
+    // Covering the red part leaves none of it in the saved file.
+    await view().getByRole('button', { name: 'Annotate or redact' }).click();
+    await page.getByRole('button', { name: 'Add an area' }).click();
+    await page.getByRole('tab', { name: 'Export', exact: true }).click();
+    await page.getByRole('radio', { name: 'PNG', exact: true }).click();
+    await answer(join(out, 'covered.png'));
+    await page.getByRole('button', { name: 'Save a copy' }).click({ timeout: 90000 });
+    await until(() => existsSync(join(out, 'covered.png')), 'the covered picture', 300);
+    assert.deepEqual(await pixels(join(out, 'covered.png')), { size: [640, 360], red: 0, corner: [13, 92, 54] });
+
+    await tool('Capture and record');
+    await view().getByRole('radio', { name: 'Screen' }).click();
+    const state = view().getByTestId('recording-state');
+    await view().getByRole('button', { name: 'Start recording' }).click();
+    await state.getByText('Recording', { exact: true }).waitFor();
+    await page.waitForTimeout(2500);
+    await view().getByRole('button', { name: 'Pause' }).click();
+    await state.getByText('Paused').waitFor();
+    await page.waitForTimeout(1500);
+    await view().getByRole('button', { name: 'Resume' }).click();
+    await page.waitForTimeout(1500);
+    await shot('capture-recording');
+    await view().getByRole('button', { name: 'Stop' }).click();
+    await state.getByText('Recorded').waitFor();
+    // It plays in the page, from the file that the application holds.
+    const played = await view()
+      .locator('video[aria-label="The recording"]')
+      .evaluate(async (v) => {
+        v.muted = true;
+        await v.play();
+        await new Promise((ok) => setTimeout(ok, 500));
+        const c = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d');
+        c.drawImage(v, 0, 0);
+        return { size: [v.videoWidth, v.videoHeight], at: v.currentTime, corner: [...c.getImageData(5, 5, 1, 1).data] };
+      });
+    assert.deepEqual(played.size, [640, 360]);
+    assert.ok(played.at > 0 && Math.abs(played.corner[1] - 92) < 20, JSON.stringify(played));
+    await answer(join(out, 'screen.mp4'));
+    await view().getByRole('button', { name: 'Save recording…' }).click();
+    await until(() => existsSync(join(out, 'screen.mp4')), 'the saved recording', 100);
+    const film = readFileSync(join(out, 'screen.mp4'));
+    assert.equal(film.toString('latin1', 4, 8), 'ftyp');
+    await shot('capture-recorded');
+
+    // Only the red area, with both sounds in one track.
+    for (const name of ['Record only an area', 'Record computer sound', 'Record the microphone'])
+      await view().getByRole('switch', { name }).click();
+    await view().getByRole('button', { name: 'Start recording' }).click();
+    await state.getByText('Choose the area to record.').waitFor();
+    await drag(view().locator('.chooser .region'), [240, 150, 160, 60], [640, 360]);
+    await shot('capture-choosing');
+    await view().getByRole('button', { name: 'Record this area' }).click();
+    await state.getByText('Recording', { exact: true }).waitFor();
+    await view().getByText('Computer sound: being recorded · Microphone: on').waitFor();
+    await page.waitForTimeout(3000);
+    await view().getByRole('button', { name: 'Stop' }).click();
+    await state.getByText('Recorded').waitFor();
+    await answer(join(out, 'area.mp4'));
+    await view().getByRole('button', { name: 'Save recording…' }).click();
+    await until(() => existsSync(join(out, 'area.mp4')), 'the saved area recording', 100);
+    const heard = await page.evaluate(async (data) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      // Frames are read from the page's own player, which shows the file the application holds.
+      const player = document.querySelector('video[aria-label="The recording"]');
+      player.muted = true;
+      await player.play();
+      await new Promise((ok) => setTimeout(ok, 500));
+      const c = new OffscreenCanvas(player.videoWidth, player.videoHeight).getContext('2d');
+      c.drawImage(player, 0, 0);
+      const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes.buffer);
+      const all = sound.getChannelData(0).subarray(24000, 72000);
+      // How loud one pitch is in one second of the decoded sound.
+      const at = (hertz) => {
+        const k = 2 * Math.cos((2 * Math.PI * hertz) / sound.sampleRate);
+        let a = 0,
+          b = 0;
+        for (const v of all) [a, b] = [v + k * a - b, a];
+        return Math.sqrt(a * a + b * b - k * a * b) / (all.length / 2);
+      };
+      return {
+        size: [player.videoWidth, player.videoHeight],
+        middle: [...c.getImageData(80, 30, 1, 1).data],
+        computer: at(440),
+        microphone: at(1000),
+        neither: at(2500),
+      };
+    }, readFileSync(join(out, 'area.mp4')).toString('base64'));
+    assert.deepEqual(heard.size, [160, 60]);
+    assert.ok(heard.middle[0] > 180 && heard.middle[1] < 80, JSON.stringify(heard));
+    assert.ok(heard.computer > 0.1 && heard.microphone > 0.1 && heard.neither < 0.02, JSON.stringify(heard));
   },
 
   async edit({ page, answer, shot, out }) {
@@ -3500,6 +3667,9 @@ const apart = (name, port) =>
     child.on('error', (e) => done(console.log(`FAIL ${name}: ${e.message}`) ?? 1));
     child.on('exit', (code) => done(code === 0 ? 0 : 1));
   });
+// A name used twice would drop the first flow without a word.
+const written = readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/^  async '?[\w-]+'?\(/gm);
+assert.equal(written.length, Object.keys(flows).length, 'two flows have the same name');
 const wanted = process.argv.slice(2);
 const unknown = wanted.filter((n) => !(n in flows));
 assert.deepEqual(unknown, [], 'there are no such flows');

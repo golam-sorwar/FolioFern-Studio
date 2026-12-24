@@ -282,8 +282,8 @@ pub fn to_pdf(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec<W
     Ok((d.save()?, warnings))
 }
 
-/// Converts without another program.
-pub fn built_in(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec<Warning>)> {
+/// Refuses the kinds that only another program can read.
+pub fn readable_alone(kind: &str) -> Result<()> {
     if let "doc" | "xls" | "ppt" = kind {
         return Err(FfError::unsupported(format!(
             "the old .{kind} format; save the file as .{kind}x first"
@@ -294,6 +294,12 @@ pub fn built_in(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec
             "OpenDocument presentations; save the file as .pptx first",
         ));
     }
+    Ok(())
+}
+
+/// Converts without another program.
+pub fn built_in(b: &[u8], kind: &str, o: &OfficeOptions) -> Result<(Vec<u8>, Vec<Warning>)> {
+    readable_alone(kind)?;
     if !builtin::reads(kind) {
         return Err(FfError::unsupported("this file type"));
     }

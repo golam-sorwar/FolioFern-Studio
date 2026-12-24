@@ -1,1409 +1,835 @@
 <script setup lang="ts">
-/** Offline capture, annotation/permanent removal, extraction/measurement, and screen recording workspace. */
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import type { DataTable } from '@/lib/data';
+/** Screen pictures and recordings, and reading, measuring and covering up what is in a picture. */
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import type { Area } from '@/bindings/Area';
+import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { Operation } from '@/bindings/Operation';
+import type { Point } from '@/bindings/Point';
+import AreaDraw from '@/components/AreaDraw.vue';
+import LanguageField from '@/components/LanguageField.vue';
+import SegmentedControl from '@/components/SegmentedControl.vue';
+import ToggleSwitch from '@/components/ToggleSwitch.vue';
+import ToolShell from '@/components/ToolShell.vue';
+import { call, draw } from '@/lib/bridge';
 import {
-  addAnnotation,
-  canRedoAnnotation,
-  canUndoAnnotation,
-  commitPermanentRemoval,
-  createAnnotationHistory,
-  createRecordingState,
-  defaultAudioSources,
-  defaultCaptureOptions,
-  discardInterruptedSegments,
-  extractTableFromOcrRows,
-  finishStoppingRecording,
-  formatRecordingTimer,
-  handleRecordingInterruption,
-  isDestructiveTool,
-  logicalToPhysicalRect,
-  measureSpan,
-  ocrTableToDataTable,
-  pauseRecording,
-  recordSegment,
-  recoverInterruptedSegments,
-  redoAnnotation,
-  resolveCapturePermission,
-  resumeRecording,
-  sampleRgba,
-  startRecording,
-  stopRecording,
-  tickRecording,
-  toggleAudioSource,
-  undoAnnotation,
-  validateShortcut,
-  type AnnotationHistory,
-  type AnnotationTool,
-  type AudioSourceOption,
-  type CaptureExportFormat,
-  type CaptureMode,
-  type CaptureOptions,
-  type CaptureOutcome,
-  type DisplayInfo,
-  type OcrCaptureMode,
-  type PermissionState,
-  type RecordingFormat,
-  type RecordingState,
-  type ReversibleTool,
-  type ScrollStitchSeam,
+  application,
+  colourAt,
+  createRecorder,
+  distance,
+  duration,
+  mediaProblem,
+  support,
+  takePicture,
+  textOf,
+  webview,
+  type Colour,
+  type Host,
+  type Sink,
 } from '@/lib/capture';
+import { exportOnce } from '@/lib/candidate';
+import { mediaUrl } from '@/lib/clip';
+import { bytes, explain } from '@/lib/format';
+import { unsure } from '@/lib/review';
+import {
+  dropJob,
+  finished,
+  identify,
+  notify,
+  openFiles,
+  openTool,
+  rememberLanguages,
+  report,
+  settings,
+  tabs,
+  track,
+  unsaved,
+} from '@/lib/store';
 
-export type CaptureTabId = 'capture' | 'annotate' | 'extract' | 'record';
-
-const props = withDefaults(
-  defineProps<{
-    initialTab?: CaptureTabId;
-    displays?: DisplayInfo[];
-    permissionState?: PermissionState;
-    scrollSupported?: boolean;
-    scrollUnsupportedReason?: string;
-    initialSeams?: ScrollStitchSeam[];
-    initialOcrLines?: string[];
-    initialRecordingState?: RecordingState | null;
-    audioSources?: AudioSourceOption[];
-    hidden?: boolean;
-  }>(),
-  {
-    initialTab: 'capture',
-    displays: () => [
-      { id: 'disp-1', name: 'Built-in Retina Display', x: 0, y: 0, width: 1512, height: 982, scaleFactor: 2, primary: true },
-      { id: 'disp-2', name: 'External 27" Monitor', x: 1512, y: 0, width: 2560, height: 1440, scaleFactor: 1.5, primary: false },
-    ],
-    permissionState: 'granted',
-    scrollSupported: true,
-    scrollUnsupportedReason: 'Scrolling capture is unavailable for hardware-protected or non-scrollable windows.',
-    initialSeams: () => [
-      { frameIndex: 1, overlapRows: 42, confidence: 0.99, uncertain: false },
-      { frameIndex: 2, overlapRows: 38, confidence: 0.84, uncertain: true },
-    ],
-    initialOcrLines: () => [
-      'Item\tQty\tUnit Price\tTotal',
-      'Paper A4\t4\t6.50\t26.00',
-      'Ink Cartridge\t2\t[?]\t48.00',
-      'Folder Pack\t10\t1.20\t12.00',
-    ],
-    initialRecordingState: null,
-    audioSources: () => defaultAudioSources(),
-    hidden: false,
-  },
-);
-
-const emit = defineEmits<{
-  capture: [payload: { options: CaptureOptions; outcome: CaptureOutcome }];
-  export: [payload: { format: CaptureExportFormat; history: AnnotationHistory }];
-  'send-to-data-studio': [table: DataTable];
-  'record-start': [state: RecordingState];
-  'record-stop': [state: RecordingState];
-  'recover-segments': [segments: RecordingState['segments']];
-  'update:hidden': [hidden: boolean];
-}>();
-
-const TABS: Array<{ id: CaptureTabId; label: string }> = [
-  { id: 'capture', label: 'Screen Capture' },
-  { id: 'annotate', label: 'Annotate & Conceal' },
-  { id: 'extract', label: 'Extract & Measure' },
-  { id: 'record', label: 'Record' },
-];
-
-const REVERSIBLE_TOOLS: Array<{ id: ReversibleTool; label: string }> = [
-  { id: 'arrow', label: 'Arrow' },
-  { id: 'step', label: 'Step number' },
-  { id: 'highlight', label: 'Highlight' },
-  { id: 'box', label: 'Box' },
-  { id: 'text', label: 'Text' },
-  { id: 'crop', label: 'Crop' },
-  { id: 'blur', label: 'Blur' },
-  { id: 'pixelate', label: 'Pixelate' },
-];
-
-const EXPORT_FORMATS: Array<{ id: CaptureExportFormat; label: string }> = [
-  { id: 'png', label: 'PNG' },
-  { id: 'jpeg', label: 'JPEG' },
-  { id: 'webp', label: 'WebP' },
-  { id: 'pdf', label: 'PDF' },
-  { id: 'clipboard', label: 'Clipboard' },
-];
-
-const RECORDING_FORMATS: Array<{ id: RecordingFormat; label: string }> = [
-  { id: 'mp4', label: 'MP4' },
-  { id: 'webm', label: 'WebM' },
-  { id: 'gif', label: 'GIF' },
-];
-
-const DELAY_OPTIONS = [0, 3, 5, 10];
-
-const activeTab = ref<CaptureTabId>(props.initialTab);
-const isHidden = ref<boolean>(props.hidden);
-
-watch(
-  () => props.hidden,
-  (next) => {
-    isHidden.value = next;
-  },
-);
-
-function toggleHidden() {
-  isHidden.value = !isHidden.value;
-  emit('update:hidden', isHidden.value);
-}
-
-function onTabKeydown(event: KeyboardEvent, index: number) {
-  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-  event.preventDefault();
-  const delta = event.key === 'ArrowRight' ? 1 : -1;
-  const nextIndex = (index + delta + TABS.length) % TABS.length;
-  const nextTab = TABS[nextIndex];
-  if (nextTab) activeTab.value = nextTab.id;
-}
-
-/* ─────────────────────────── S01: Screen Capture state ─────────────────────────── */
-
-const captureOptions = reactive<CaptureOptions>(defaultCaptureOptions(props.displays[0]?.id ?? null));
-const currentPermission = ref<PermissionState>(props.permissionState);
-const captureOutcome = ref<CaptureOutcome | null>(null);
-const capturedAssets = ref<string[]>([]);
-
-watch(
-  () => props.permissionState,
-  (next) => {
-    currentPermission.value = next;
-  },
-);
-
-const shortcutCheck = computed(() => validateShortcut(captureOptions.shortcut));
-
-const selectedDisplay = computed(
-  () => props.displays.find((d) => d.id === captureOptions.displayId) ?? props.displays[0] ?? null,
-);
-
-function setCaptureMode(mode: CaptureMode) {
-  captureOptions.mode = mode;
-}
-
-function runCapture(overridePermission?: PermissionState) {
-  const permission = overridePermission ?? currentPermission.value;
-  const display = selectedDisplay.value;
-  const rect = display
-    ? logicalToPhysicalRect({ x: 0, y: 0, width: display.width, height: display.height }, display.scaleFactor)
-    : null;
-  const candidateId = `capture-${Date.now()}-${capturedAssets.value.length + 1}`;
-  const outcome = resolveCapturePermission(permission, candidateId, rect);
-  captureOutcome.value = outcome;
-  if (outcome.savedPixels && outcome.assetId) {
-    capturedAssets.value = [...capturedAssets.value, outcome.assetId];
-  }
-  emit('capture', { options: { ...captureOptions }, outcome });
-}
-
-/* ─────────────────────────── S02: Annotate & Conceal state ─────────────────────────── */
-
-const activeTool = ref<AnnotationTool>('arrow');
-const annotationColour = ref('#0D5C36');
-const removalFillColour = ref('#1D1D1F');
-const annotationText = ref('Check this figure');
-const history = ref<AnnotationHistory>(createAnnotationHistory());
-const lastExportNotice = ref('');
-
-const canUndo = computed(() => canUndoAnnotation(history.value));
-const canRedo = computed(() => canRedoAnnotation(history.value));
-const permanentModeSelected = computed(() => isDestructiveTool(activeTool.value));
-
-function selectTool(tool: AnnotationTool) {
-  activeTool.value = tool;
-}
-
-function addSampleReversibleAnnotation() {
-  if (isDestructiveTool(activeTool.value)) return;
-  const index = history.value.present.length;
-  history.value = addAnnotation(history.value, {
-    id: `ann-${Date.now()}-${index}`,
-    tool: activeTool.value,
-    rect: { x: 24 + index * 12, y: 24 + index * 10, width: 140, height: 48 },
-    colour: annotationColour.value,
-    strokeWidth: 2,
-    text: activeTool.value === 'text' ? annotationText.value : undefined,
+const props = defineProps<{ id: string; files?: OpenedFile[]; host?: Host; sink?: Sink }>();
+const host = props.host ?? webview(),
+  sink = props.sink ?? application,
+  can = support(host);
+const section = ref<'screen' | 'picture'>(props.files?.length ? 'picture' : 'screen');
+let gone = false;
+/** Files that another tool now works on stay until the application closes. */
+const handed = new Set<string>();
+const saved = (file: OpenedFile) =>
+  notify('Saved', file.name, 'info', {
+    label: 'Show in folder',
+    run: () => void call('revealFile', { handle: file.handle }).catch(report),
   });
-}
 
-function applyPermanentRemoval() {
-  const index = history.value.permanentRemovals.length;
-  history.value = commitPermanentRemoval(
-    history.value,
-    `perm-${Date.now()}-${index}`,
-    { x: 40 + index * 16, y: 36 + index * 12, width: 180, height: 44 },
-    removalFillColour.value,
-  );
-}
+/* ── A picture of the screen ── */
 
-function handleUndo() {
-  history.value = undoAnnotation(history.value);
-}
-
-function handleRedo() {
-  history.value = redoAnnotation(history.value);
-}
-
-function handleExport(format: CaptureExportFormat) {
-  lastExportNotice.value = 'Nothing was saved. Open a picture to export it.';
-  emit('export', { format, history: history.value });
-}
-
-/* ─────────────────────────── S03: Extract & Measure state ─────────────────────────── */
-
-const ocrMode = ref<OcrCaptureMode>('table');
-const ocrRawInput = ref(props.initialOcrLines.join('\n'));
-const copiedLabel = ref('');
-
-const sampledRgb = reactive({ r: 13, g: 92, b: 54, a: 255 });
-const sampledColour = computed(() => sampleRgba(sampledRgb.r, sampledRgb.g, sampledRgb.b, sampledRgb.a));
-
-const rulerEnabled = ref(false);
-const rulerPoints = reactive({ x1: 120, y1: 80, x2: 420, y2: 480 });
-const rulerScaleFactor = computed(() => selectedDisplay.value?.scaleFactor ?? 1);
-const rulerReading = computed(() =>
-  measureSpan(rulerPoints.x1, rulerPoints.y1, rulerPoints.x2, rulerPoints.y2, rulerScaleFactor.value),
-);
-
-const seams = ref<ScrollStitchSeam[]>(props.initialSeams.map((s) => ({ ...s })));
-const uncertainSeamCount = computed(() => seams.value.filter((s) => s.uncertain).length);
-
-const ocrTable = computed(() => extractTableFromOcrRows(ocrRawInput.value.split('\n')));
-
-const ocrPlainText = computed(() =>
-  ocrRawInput.value
-    .split('\n')
-    .map((l) => l.trim().replace(/\t+/g, ' '))
-    .filter(Boolean)
-    .join('\n'),
-);
-
-function isDoubtfulCell(rowIndex: number, colIndex: number): boolean {
-  return ocrTable.value.doubtfulCells.some(([r, c]) => r === rowIndex && c === colIndex);
-}
-
-function sendTableToDataStudio() {
-  const table = ocrTableToDataTable(ocrTable.value, 'Captured OCR table');
-  emit('send-to-data-studio', table);
-}
-
-function copyColourValue(kind: 'HEX' | 'RGB' | 'HSL', value: string) {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(value);
-  }
-  copiedLabel.value = `Copied ${kind}: ${value}`;
-}
-
-/* ─────────────────────────── S04: Recording state ─────────────────────────── */
-
-const recording = ref<RecordingState>(
-  props.initialRecordingState ? { ...props.initialRecordingState } : createRecordingState(props.audioSources),
-);
-const recordingNotice = ref('');
-let timerHandle: ReturnType<typeof setInterval> | null = null;
-
-function stopTimerLoop() {
-  if (timerHandle !== null) {
-    clearInterval(timerHandle);
-    timerHandle = null;
+const delay = ref(0),
+  shooting = ref(false),
+  countdown = ref(0),
+  shotProblem = ref('');
+let abandon = false;
+async function shoot() {
+  if (shooting.value || unsavedShot.value) return;
+  shooting.value = true;
+  abandon = false;
+  shotProblem.value = '';
+  try {
+    const shot = await takePicture(
+      host,
+      sink,
+      delay.value,
+      (left) => (countdown.value = left),
+      () => abandon || gone,
+    );
+    if (!shot) return;
+    if (gone) return void sink.drop(shot.take);
+    await show(shot.file, shot.take);
+    section.value = 'picture';
+  } catch (e) {
+    const ours = typeof e === 'object' && e !== null && 'info' in e;
+    if (ours) report(e);
+    else shotProblem.value = mediaProblem(e, 'screen');
+  } finally {
+    shooting.value = false;
   }
 }
 
-function startTimerLoop() {
-  stopTimerLoop();
-  timerHandle = setInterval(() => {
-    recording.value = tickRecording(recording.value, Date.now());
-  }, 250);
+/* ── Recording ── */
+
+const recorder = createRecorder(host, sink),
+  rec = recorder.state,
+  microphone = ref(false),
+  computer = ref(false),
+  onlyArea = ref(false),
+  videoArea = ref<Area | null>(null),
+  recordingSaved = ref(false),
+  unplayable = ref(false),
+  never = ref(false);
+const running = computed(() => ['asking', 'choosing', 'starting', 'recording', 'paused', 'saving'].includes(rec.phase));
+/** What the choice in the system's chooser really gave. */
+const sound = computed(() => {
+  if (rec.phase === 'idle' || rec.phase === 'asking') return null;
+  const over = rec.phase === 'saving' || rec.phase === 'done',
+    data = rec.phase === 'recording' || rec.phase === 'paused';
+  const computerSound = {
+    off: 'off',
+    on: over ? 'recorded' : data ? 'being recorded' : 'shared',
+    missing: over
+      ? 'not recorded'
+      : 'not being recorded. The choice came without sound: share a whole screen and turn on its sound option',
+  }[rec.computer];
+  return { computerSound, microphone: rec.microphone ? 'on' : 'off', missing: rec.computer === 'missing' };
+});
+const says = computed(
+  () =>
+    ({
+      idle: 'Nothing is being recorded.',
+      asking: 'Waiting for you to choose what to share…',
+      choosing: 'Choose the area to record.',
+      starting: 'Starting…',
+      recording: 'Recording',
+      paused: 'Paused',
+      saving: 'Finishing the recording…',
+      done: 'Recorded',
+    })[rec.phase],
+);
+let timer = 0;
+watch(
+  () => rec.phase,
+  (phase) => {
+    clearInterval(timer);
+    if (phase === 'recording') timer = window.setInterval(recorder.tick, 250);
+    // The tab says so too, because recording goes on while another tab is in front.
+    const tab = tabs.find((t) => t.id === props.id);
+    if (tab) tab.title = phase === 'recording' ? '● Recording' : phase === 'paused' ? 'Recording paused' : 'Capture and record';
+  },
+);
+function record() {
+  const last = rec.result?.take;
+  recordingSaved.value = false;
+  unplayable.value = false;
+  videoArea.value = null;
+  void recorder.start({
+    microphone: microphone.value && !can.microphone,
+    computer: computer.value && !can.sound,
+    area: onlyArea.value && !can.area,
+  });
+  // It has been saved, and a long recording is large. Another tool may still be using it.
+  if (last && !handed.has(last)) void sink.drop(last).catch(() => undefined);
+}
+async function saveRecording() {
+  if (!rec.result) return;
+  try {
+    const file = await sink.save(rec.result.take);
+    if (!file) return;
+    recordingSaved.value = true;
+    saved(file);
+  } catch (e) {
+    report(e);
+  }
+}
+function handOn(tool: 'convert-video' | 'repair-media', values: Record<string, string> = {}) {
+  if (!rec.result) return;
+  handed.add(rec.result.take);
+  openTool(tool, [rec.result.file], values);
+}
+const middle = ([w, h]: [number, number]): Area => ({
+  x: Math.round(w / 4),
+  y: Math.round(h / 4),
+  w: Math.max(1, Math.round(w / 2)),
+  h: Math.max(1, Math.round(h / 2)),
+});
+function discardRecording() {
+  // A tool that was given the recording still needs it.
+  if (rec.result && handed.has(rec.result.take)) recorder.reset();
+  else void recorder.cancel();
 }
 
+/* ── The picture ── */
+
+interface Shown {
+  file: OpenedFile;
+  session: string;
+  full: [number, number];
+  width: number;
+  data: Uint8ClampedArray;
+  /** Set for a picture of the screen, which is only kept once it is saved. */
+  take?: string;
+}
+const picture = shallowRef<Shown | null>(null),
+  pictureSaved = ref(false),
+  opening = ref(false),
+  problem = ref(''),
+  canvas = useTemplateRef<HTMLCanvasElement>('canvas');
+const unsavedShot = computed(() => !!picture.value?.take && !pictureSaved.value);
+const close = (session: string) => void call('close', { session }).catch(() => undefined);
+function forget() {
+  const p = picture.value;
+  if (!p) return;
+  close(p.session);
+  if (p.take && !handed.has(p.take)) void sink.drop(p.take).catch(() => undefined);
+  picture.value = null;
+  problem.value = '';
+  clearTools();
+}
+async function show(file: OpenedFile, take?: string) {
+  opening.value = true;
+  problem.value = '';
+  try {
+    const known = await identify(file);
+    if (known.error) {
+      const x = explain(known.error);
+      problem.value = `${known.name}: ${x.title}. ${x.next}`;
+      return;
+    }
+    if (known.info?.type !== 'image') {
+      problem.value = `${known.name} is not a picture.`;
+      return;
+    }
+    const { session } = await call('open', { handle: known.handle });
+    let pixels;
+    try {
+      pixels = await draw('preview', { session, steps: [], max: 4096, extras: [] });
+    } catch (e) {
+      close(session);
+      throw e;
+    }
+    if (gone) return close(session);
+    forget();
+    pictureSaved.value = false;
+    picture.value = { file: known, session, full: pixels.full, width: pixels.width, data: pixels.data, take };
+    await nextTick();
+    const c = canvas.value;
+    if (c) {
+      c.width = pixels.width;
+      c.height = pixels.height;
+      c.getContext('2d')?.putImageData(new ImageData(pixels.data, pixels.width, pixels.height), 0, 0);
+    }
+  } catch (e) {
+    report(e);
+  } finally {
+    opening.value = false;
+  }
+}
+async function pick() {
+  try {
+    const file = (await call('pickFiles', { many: false, kinds: ['image'] }))[0];
+    if (file) await show(file);
+  } catch (e) {
+    report(e);
+  }
+}
+/** The picture studio does the marking, so that covered parts are removed by the same code everywhere. */
+async function edit(mode: 'mark' | 'crop') {
+  const p = picture.value;
+  if (!p) return;
+  if (p.take) handed.add(p.take);
+  await openFiles([p.file], mode);
+}
+async function savePicture() {
+  const p = picture.value;
+  if (!p?.take) return;
+  try {
+    const file = await sink.save(p.take);
+    if (!file) return;
+    pictureSaved.value = true;
+    saved(file);
+  } catch (e) {
+    report(e);
+  }
+}
+
+/* ── A part of the picture ── */
+
+const area = ref<Area | null>(null),
+  cutting = ref(false);
+/** The picture engine cuts the area out, so the rest of the picture is in neither result. */
+const areaSteps = (a: Area): Operation[] => [
+  { op: 'orient', mode: 'auto' },
+  { op: 'crop', x: a.x, y: a.y, width: a.w, height: a.h },
+  { op: 'metadata', policy: 'remove-personal' },
+  { op: 'encode', format: 'png' },
+];
+const areaName = (name: string) => `${name.replace(/(.)\.[^.]{1,8}$/, '$1')}-area.png`;
+async function saveArea() {
+  const p = picture.value;
+  if (!p || !area.value || cutting.value) return;
+  cutting.value = true;
+  await exportOnce(p.file.handle, areaSteps(area.value), areaName(p.file.name));
+  cutting.value = false;
+}
+async function annotateArea() {
+  const p = picture.value;
+  if (!p || !area.value || cutting.value) return;
+  cutting.value = true;
+  let job = '';
+  try {
+    job = await call('start', {
+      request: {
+        schema: 1,
+        inputs: [{ handle: p.file.handle, revision: '' }],
+        steps: areaSteps(area.value),
+        pattern: areaName(p.file.name).replace(/[{}]/g, ''),
+        resource: settings.resource,
+      },
+    });
+    await track(job);
+    const item = (await finished(job)).items[0],
+      output = item?.outputs[0];
+    if (output) await openFiles([await call('useOutput', { handle: output.handle, keep: true })], 'mark');
+    else if (item?.error) report(item.error);
+  } catch (e) {
+    report(e);
+  } finally {
+    if (job) void dropJob(job);
+    cutting.value = false;
+  }
+}
+
+/* ── Colour and distance, in the pixels of the picture ── */
+
+const tool = ref<'colour' | 'measure' | 'area'>('colour'),
+  pointer = ref<Point | null>(null),
+  picked = ref<Colour | null>(null),
+  marks = ref<Point[]>([]);
+const measured = computed(() => (marks.value.length === 2 ? distance(marks.value[0]!, marks.value[1]!) : null));
+function place(at: Point) {
+  const p = picture.value;
+  if (!p || tool.value === 'area') return;
+  pointer.value = at;
+  if (tool.value === 'measure') {
+    marks.value = marks.value.length === 1 ? [marks.value[0]!, at] : [at];
+    return;
+  }
+  // A very large picture is shown reduced, and its colours are read from what is shown.
+  const k = p.width / p.full[0];
+  picked.value = colourAt(p.data, p.width, Math.floor(at.x * k), Math.floor(at.y * k));
+}
+function clicked(e: MouseEvent) {
+  const p = picture.value,
+    r = canvas.value?.getBoundingClientRect();
+  if (!p || !r?.width || !r.height) return;
+  const clamp = (v: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(v * size)));
+  place({ x: clamp((e.clientX - r.left) / r.width, p.full[0]), y: clamp((e.clientY - r.top) / r.height, p.full[1]) });
+}
+function key(e: KeyboardEvent) {
+  const p = picture.value;
+  if (!p) return;
+  const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  const at = pointer.value ?? { x: Math.floor(p.full[0] / 2), y: Math.floor(p.full[1] / 2) };
+  if (by) {
+    const n = e.shiftKey ? 10 : 1;
+    pointer.value = {
+      x: Math.min(p.full[0] - 1, Math.max(0, at.x + by[0]! * n)),
+      y: Math.min(p.full[1] - 1, Math.max(0, at.y + by[1]! * n)),
+    };
+  } else if (e.key === 'Enter' || e.key === ' ') place(at);
+  else return;
+  e.preventDefault();
+}
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify('Copied', text.length > 80 ? `${text.slice(0, 80)}…` : text);
+  } catch {
+    notify('Not copied', 'The system did not allow it. Select the text and copy it.', 'error');
+  }
+}
+
+/* ── Reading the text ── */
+
+const languages = ref([...settings.ocrLanguages]),
+  reading = ref(false),
+  words = ref<string | null>(null),
+  doubtful = ref(0);
+let turn = 0;
+async function read() {
+  const p = picture.value;
+  if (!p || reading.value || !languages.value.length) return;
+  const mine = ++turn;
+  reading.value = true;
+  words.value = null;
+  try {
+    const page = await call('recognise', {
+      handle: p.file.handle,
+      page: 0,
+      languages: languages.value,
+      profile: settings.ocrProfile,
+      detect: true,
+    });
+    void rememberLanguages({ languages: languages.value, profile: settings.ocrProfile });
+    if (mine !== turn) return;
+    words.value = textOf(page);
+    doubtful.value = page.words.filter(unsure).length;
+  } catch (e) {
+    if (mine === turn) report(e);
+  } finally {
+    if (mine === turn) reading.value = false;
+  }
+}
+function clearTools() {
+  turn++;
+  reading.value = false;
+  words.value = null;
+  pointer.value = null;
+  picked.value = null;
+  marks.value = [];
+  area.value = null;
+}
+watch(tool, () => {
+  marks.value = [];
+  if (tool.value === 'area') pointer.value = null;
+});
+
+unsaved.set(props.id, () => unsavedShot.value || running.value || (rec.phase === 'done' && !recordingSaved.value));
 onBeforeUnmount(() => {
-  stopTimerLoop();
+  gone = true;
+  clearInterval(timer);
+  forget();
+  if (rec.result && handed.has(rec.result.take)) recorder.reset();
+  else void recorder.cancel();
 });
-
-const formattedTimer = computed(() => formatRecordingTimer(recording.value.elapsedMs));
-const isRecordingActive = computed(() => recording.value.phase === 'recording' || recording.value.phase === 'paused');
-
-function handleStartRecording() {
-  const now = Date.now();
-  const next = startRecording(recording.value, now, true, currentPermission.value);
-  recording.value = next;
-  if (next.phase === 'recording') {
-    recordingNotice.value = '';
-    startTimerLoop();
-    emit('record-start', next);
-  }
-}
-
-function handlePauseRecording() {
-  const next = pauseRecording(recording.value, Date.now());
-  recording.value = next;
-}
-
-function handleResumeRecording() {
-  const next = resumeRecording(recording.value, Date.now());
-  recording.value = next;
-}
-
-function handleStopRecording() {
-  stopTimerLoop();
-  const now = Date.now();
-  let next = recordSegment(recording.value, {
-    id: `seg-${now}`,
-    durationMs: Math.max(1000, recording.value.elapsedMs),
-    sizeBytes: Math.max(64_000, Math.round(recording.value.elapsedMs * 120)),
-    complete: true,
-  });
-  next = stopRecording(next, now);
-  emit('record-stop', next);
-  recording.value = finishStoppingRecording(next);
-  recordingNotice.value = 'Nothing was recorded. A real recording needs the system capture tool.';
-}
-
-function handleToggleAudio(id: string) {
-  recording.value = toggleAudioSource(recording.value, id);
-}
-
-function setRecordingFormat(format: RecordingFormat) {
-  recording.value = { ...recording.value, format };
-}
-
-function handleRecoverSegments() {
-  const { state, recovered } = recoverInterruptedSegments(recording.value);
-  recording.value = state;
-  if (recovered.length > 0) {
-    recordingNotice.value = 'No recording was saved, so there is nothing to recover.';
-    emit('recover-segments', recovered);
-  }
-}
-
-function handleDiscardSegments() {
-  recording.value = discardInterruptedSegments(recording.value);
-  recordingNotice.value = 'Interrupted recording segments discarded.';
-}
-
-function simulateInterruption(kind: 'permission-revoked' | 'disk-full') {
-  stopTimerLoop();
-  recording.value = handleRecordingInterruption(recording.value, kind, Date.now());
-}
-
-defineExpose({
-  activeTab,
-  captureOptions,
-  history,
-  recording,
-  runCapture,
-  simulateInterruption,
-});
+if (props.files?.[0]) void show(props.files[0]);
 </script>
 
 <template>
-  <section class="capture-shell" aria-label="Capture and Recording Workspace">
-    <header class="capture-header">
-      <div class="header-title">
-        <h2>Capture &amp; Record</h2>
-        <span class="badge-offline">Offline</span>
-        <div
-          v-if="recording.indicatorVisible || isRecordingActive"
-          class="rec-pill"
-          role="status"
-          aria-live="polite"
-          data-testid="recording-indicator"
-        >
-          <span class="rec-dot" :class="{ paused: recording.phase === 'paused' }" aria-hidden="true" />
-          <span class="rec-label">{{ recording.phase === 'paused' ? 'Paused' : 'Recording' }}</span>
-          <span class="rec-timer" data-testid="recording-timer">{{ formattedTimer }}</span>
-        </div>
-      </div>
-      <div class="header-actions">
-        <button
-          type="button"
-          class="btn ghost"
-          :aria-expanded="!isHidden"
-          aria-controls="capture-workspace-body"
-          @click="toggleHidden"
-        >
-          {{ isHidden ? 'Show Capture panel' : 'Hide panel' }}
-        </button>
-      </div>
-    </header>
-
-    <div v-if="!isHidden" id="capture-workspace-body" class="capture-body">
-      <nav class="tab-bar" role="tablist" aria-label="Capture tools">
-        <button
-          v-for="(tab, index) in TABS"
-          :id="`capture-tab-${tab.id}`"
-          :key="tab.id"
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === tab.id"
-          :aria-controls="`capture-panel-${tab.id}`"
-          :tabindex="activeTab === tab.id ? 0 : -1"
-          class="tab-btn"
-          :class="{ active: activeTab === tab.id }"
-          @click="activeTab = tab.id"
-          @keydown="onTabKeydown($event, index)"
-        >
-          {{ tab.label }}
-        </button>
-      </nav>
-
-      <!-- S01: Screen Capture -->
-      <div
-        v-show="activeTab === 'capture'"
-        id="capture-panel-capture"
-        role="tabpanel"
-        aria-labelledby="capture-tab-capture"
-        class="panel-grid"
-      >
-        <div class="card">
-          <h3>Capture mode</h3>
-          <div class="chips" role="radiogroup" aria-label="Capture mode">
-            <button
-              v-for="mode in ['region', 'display', 'window', 'scroll'] as const"
-              :key="mode"
-              type="button"
-              role="radio"
-              :aria-checked="captureOptions.mode === mode"
-              class="chip"
-              @click="setCaptureMode(mode)"
-            >
-              {{ mode === 'region' ? 'Region' : mode === 'display' ? 'Display' : mode === 'window' ? 'Window' : 'Scrolling' }}
-            </button>
-          </div>
-
-          <div class="field-row">
-            <label for="capture-delay">Delay</label>
-            <select id="capture-delay" v-model.number="captureOptions.delaySeconds" class="input-select">
-              <option v-for="sec in DELAY_OPTIONS" :key="sec" :value="sec">
-                {{ sec === 0 ? 'None (immediate)' : `${sec} seconds` }}
-              </option>
-            </select>
-          </div>
-
-          <label class="toggle-row">
-            <input v-model="captureOptions.includeCursor" type="checkbox" />
-            <span>Include mouse cursor</span>
-          </label>
-
-          <div class="field-row">
-            <label for="capture-shortcut">Keyboard shortcut</label>
-            <input
-              id="capture-shortcut"
-              v-model="captureOptions.shortcut"
-              type="text"
-              class="input-text"
-              aria-describedby="capture-shortcut-hint"
-            />
-          </div>
-          <p id="capture-shortcut-hint" class="hint" :class="{ error: !shortcutCheck.valid }">
-            {{ shortcutCheck.valid ? `Active shortcut: ${shortcutCheck.normalized}` : shortcutCheck.reason }}
-          </p>
-
-          <div class="action-row">
-            <button
-              type="button"
-              class="btn primary"
-              :disabled="!shortcutCheck.valid"
-              data-testid="start-capture-btn"
-              @click="runCapture()"
-            >
-              Capture now
-            </button>
-            <span class="muted-note">Interactive only. Never runs unattended in recipes.</span>
-          </div>
-
-          <div
-            v-if="captureOutcome && !captureOutcome.savedPixels"
-            class="banner warn"
-            role="alert"
-            data-testid="capture-permission-banner"
-          >
-            <strong>Capture stopped:</strong> {{ captureOutcome.message }}
-          </div>
-          <div v-else-if="captureOutcome && captureOutcome.savedPixels" class="banner warn" role="status">
-            This preview does not grab the screen. Open a picture to annotate it.
-          </div>
-        </div>
-
-        <div class="card">
-          <h3>Displays &amp; DPI scaling</h3>
-          <ul class="display-list" aria-label="Available displays">
-            <li v-for="d in props.displays" :key="d.id">
-              <button
-                type="button"
-                class="display-item"
-                :class="{ selected: captureOptions.displayId === d.id }"
-                :aria-pressed="captureOptions.displayId === d.id"
-                @click="captureOptions.displayId = d.id"
-              >
-                <span class="display-name">
-                  {{ d.name }}
-                  <em v-if="d.primary" class="pill-mini">Primary</em>
-                </span>
-                <span class="display-meta">
-                  {{ d.width }} &times; {{ d.height }} logical &middot; {{ d.scaleFactor }}x scale &middot;
-                  {{ Math.round(d.width * d.scaleFactor) }} &times; {{ Math.round(d.height * d.scaleFactor) }} px
-                </span>
-              </button>
-            </li>
-          </ul>
-        </div>
-      </div>
-
-      <!-- S02: Annotate & Conceal -->
-      <div
-        v-show="activeTab === 'annotate'"
-        id="capture-panel-annotate"
-        role="tabpanel"
-        aria-labelledby="capture-tab-annotate"
-        class="panel-grid"
-      >
-        <div class="card">
-          <h3>Reversible annotations</h3>
-          <p class="hint">Cosmetic mark-up and blur/pixelate layers can be edited or undone before saving.</p>
-          <div class="chips" role="toolbar" aria-label="Reversible annotation tools">
-            <button
-              v-for="tool in REVERSIBLE_TOOLS"
-              :key="tool.id"
-              type="button"
-              class="chip"
-              :aria-pressed="activeTool === tool.id"
-              :data-tool="tool.id"
-              @click="selectTool(tool.id)"
-            >
-              {{ tool.label }}
-            </button>
-          </div>
-
-          <div class="field-row compact">
-            <label for="annotation-colour">Stroke colour</label>
-            <input id="annotation-colour" v-model="annotationColour" type="color" class="colour-swatch" />
-            <label v-if="activeTool === 'text'" for="annotation-text">Label</label>
-            <input v-if="activeTool === 'text'" id="annotation-text" v-model="annotationText" type="text" class="input-text" />
-          </div>
-
-          <div class="action-row">
-            <button
-              type="button"
-              class="btn"
-              :disabled="permanentModeSelected"
-              data-testid="add-annotation-btn"
-              @click="addSampleReversibleAnnotation"
-            >
-              Add {{ permanentModeSelected ? 'annotation' : activeTool }}
-            </button>
-            <button type="button" class="btn ghost" :disabled="!canUndo" data-testid="undo-annotation-btn" @click="handleUndo">
-              Undo
-            </button>
-            <button type="button" class="btn ghost" :disabled="!canRedo" data-testid="redo-annotation-btn" @click="handleRedo">
-              Redo
-            </button>
-          </div>
-
-          <div class="danger-box" aria-label="Permanent removal controls">
-            <div class="danger-head">
-              <h4>Permanent removal (irreversible)</h4>
-              <button
-                type="button"
-                class="btn danger"
-                :aria-pressed="permanentModeSelected"
-                data-tool="permanent-remove"
-                @click="selectTool('permanent-remove')"
-              >
-                Permanent removal
-              </button>
-            </div>
-            <p class="danger-copy">
-              Destructively overwrites every pixel inside the region with an opaque fill and strips layers, thumbnails, and
-              metadata. Blur and pixelate are cosmetic only; use permanent removal for private data.
-            </p>
-            <div class="action-row">
-              <label for="removal-fill">Fill</label>
-              <input id="removal-fill" v-model="removalFillColour" type="color" class="colour-swatch" />
-              <button type="button" class="btn danger" data-testid="apply-permanent-removal-btn" @click="applyPermanentRemoval">
-                Apply permanent removal
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3>Layers &amp; export</h3>
-          <div class="summary-split">
-            <div>
-              <h4>Reversible items ({{ history.present.length }})</h4>
-              <ul v-if="history.present.length > 0" class="item-list">
-                <li v-for="item in history.present" :key="item.id">
-                  <span>{{ item.tool }}{{ item.stepNumber ? ` #${item.stepNumber}` : '' }}</span>
-                  <span class="muted-note">{{ item.rect.width }}&times;{{ item.rect.height }}</span>
-                </li>
-              </ul>
-              <p v-else class="hint">No reversible annotations yet.</p>
-            </div>
-
-            <div>
-              <h4>Committed permanent removals ({{ history.permanentRemovals.length }})</h4>
-              <ul v-if="history.permanentRemovals.length > 0" class="item-list">
-                <li v-for="region in history.permanentRemovals" :key="region.id" class="locked-row">
-                  <span>Removed {{ region.rect.width }}&times;{{ region.rect.height }}</span>
-                  <span class="pill-danger">Irreversible</span>
-                </li>
-              </ul>
-              <p v-else class="hint">No permanent removals applied.</p>
-            </div>
-          </div>
-
-          <p v-if="history.metadataStripped" class="hint" data-testid="metadata-stripped-note">
-            Export flattens all layers and strips EXIF, thumbnails, and text metadata.
-          </p>
-
-          <div class="export-bar" role="group" aria-label="Export annotated capture">
-            <button
-              v-for="fmt in EXPORT_FORMATS"
-              :key="fmt.id"
-              type="button"
-              class="btn"
-              :data-export="fmt.id"
-              @click="handleExport(fmt.id)"
-            >
-              Export {{ fmt.label }}
-            </button>
-          </div>
-          <p v-if="lastExportNotice" class="hint" role="status">{{ lastExportNotice }}</p>
-        </div>
-      </div>
-
-      <!-- S03: Extract & Measure -->
-      <div
-        v-show="activeTab === 'extract'"
-        id="capture-panel-extract"
-        role="tabpanel"
-        aria-labelledby="capture-tab-extract"
-        class="panel-grid"
-      >
-        <div class="card">
-          <h3>Offline OCR extraction</h3>
-          <div class="chips" role="radiogroup" aria-label="OCR extraction mode">
-            <button
-              type="button"
-              role="radio"
-              class="chip"
-              :aria-checked="ocrMode === 'plain-text'"
-              @click="ocrMode = 'plain-text'"
-            >
-              Plain text
-            </button>
-            <button
-              type="button"
-              role="radio"
-              class="chip"
-              :aria-checked="ocrMode === 'code-indent'"
-              @click="ocrMode = 'code-indent'"
-            >
-              Indentation-preserving code
-            </button>
-            <button type="button" role="radio" class="chip" :aria-checked="ocrMode === 'table'" @click="ocrMode = 'table'">
-              Reviewed table
-            </button>
-          </div>
-
-          <label for="ocr-source-input" class="sr-only">Recognised text lines</label>
-          <textarea id="ocr-source-input" v-model="ocrRawInput" rows="4" class="code-area" />
-
-          <div v-if="ocrMode === 'table'" class="table-review">
-            <div class="table-scroll">
-              <table v-if="ocrTable.headers.length > 0" class="ocr-table">
-                <thead>
-                  <tr>
-                    <th v-for="(header, hIdx) in ocrTable.headers" :key="hIdx">{{ header }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(row, rIdx) in ocrTable.rows" :key="rIdx">
-                    <td v-for="(cell, cIdx) in row" :key="cIdx" :class="{ doubtful: isDoubtfulCell(rIdx, cIdx) }">
-                      {{ cell || '—' }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="action-row">
-              <button
-                type="button"
-                class="btn primary"
-                :disabled="ocrTable.headers.length === 0"
-                data-testid="send-to-data-studio-btn"
-                @click="sendTableToDataStudio"
-              >
-                Send to Data Studio
-              </button>
-              <span v-if="ocrTable.doubtfulCells.length > 0" class="hint">
-                {{ ocrTable.doubtfulCells.length }} doubtful cell(s) highlighted for review.
-              </span>
-            </div>
-          </div>
-
-          <pre v-else-if="ocrMode === 'code-indent'" class="code-preview">{{ ocrRawInput }}</pre>
-          <pre v-else class="code-preview">{{ ocrPlainText }}</pre>
-        </div>
-
-        <div class="card">
-          <h3>Colour sampler &amp; pixel ruler</h3>
-          <div class="colour-panel">
-            <span class="colour-chip-lg" :style="{ backgroundColor: sampledColour.hex }" aria-hidden="true" />
-            <div class="colour-readouts">
-              <div class="readout-row">
-                <code>{{ sampledColour.hex }}</code>
-                <button type="button" class="btn mini" @click="copyColourValue('HEX', sampledColour.hex)">Copy HEX</button>
-              </div>
-              <div class="readout-row">
-                <code>{{ sampledColour.rgb }}</code>
-                <button type="button" class="btn mini" @click="copyColourValue('RGB', sampledColour.rgb)">Copy RGB</button>
-              </div>
-              <div class="readout-row">
-                <code>{{ sampledColour.hsl }}</code>
-                <button type="button" class="btn mini" @click="copyColourValue('HSL', sampledColour.hsl)">Copy HSL</button>
-              </div>
-            </div>
-          </div>
-          <p v-if="copiedLabel" class="hint" role="status">{{ copiedLabel }}</p>
-
-          <div class="ruler-block">
-            <button
-              type="button"
-              class="btn"
-              :aria-pressed="rulerEnabled"
-              data-testid="ruler-toggle-btn"
-              @click="rulerEnabled = !rulerEnabled"
-            >
-              {{ rulerEnabled ? 'Pixel ruler: On' : 'Pixel ruler: Off' }}
-            </button>
-            <div v-if="rulerEnabled" class="ruler-readout" data-testid="ruler-readout">
-              <span
-                ><strong>{{ rulerReading.physicalPx.toFixed(1) }} px</strong> physical</span
-              >
-              <span
-                ><strong>{{ rulerReading.logicalDip.toFixed(1) }} dip</strong> ({{ rulerReading.scaleFactor }}x)</span
-              >
-              <span
-                >dx {{ rulerReading.dx }} &middot; dy {{ rulerReading.dy }} &middot;
-                {{ rulerReading.angleDeg.toFixed(1) }}&deg;</span
-              >
-            </div>
-          </div>
-
-          <div class="seam-block">
-            <h4>Scrolling capture seams</h4>
-            <div v-if="!props.scrollSupported" class="banner warn" role="alert" data-testid="scroll-unsupported-warning">
-              {{ props.scrollUnsupportedReason }}
-            </div>
-            <ul v-else class="item-list">
-              <li v-for="seam in seams" :key="seam.frameIndex">
-                <span>Frame {{ seam.frameIndex }} &middot; {{ seam.overlapRows }} px overlap</span>
-                <span :class="seam.uncertain ? 'pill-warn' : 'pill-ok'">
-                  {{ Math.round(seam.confidence * 100) }}%{{ seam.uncertain ? ' — review seam' : '' }}
-                </span>
-              </li>
-            </ul>
-            <p v-if="props.scrollSupported && uncertainSeamCount > 0" class="hint">
-              {{ uncertainSeamCount }} seam(s) flagged for visual inspection before saving.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <!-- S04: Record -->
-      <div
-        v-show="activeTab === 'record'"
-        id="capture-panel-record"
-        role="tabpanel"
-        aria-labelledby="capture-tab-record"
-        class="panel-grid"
-      >
-        <div class="card">
-          <h3>Screen recording</h3>
-          <div class="rec-status-box" role="status" aria-live="polite">
-            <template v-if="isRecordingActive">
-              <span class="rec-dot" :class="{ paused: recording.phase === 'paused' }" aria-hidden="true" />
-              <strong>{{ recording.phase === 'paused' ? 'Recording paused' : 'Recording in progress' }}</strong>
-              <span class="rec-timer">{{ formattedTimer }}</span>
-            </template>
-            <template v-else>
-              <strong>Idle</strong>
-              <span class="muted-note">Press Start recording when ready. Recording never begins automatically.</span>
-            </template>
-          </div>
-
-          <div class="action-row" role="group" aria-label="Recording controls">
-            <button
-              type="button"
-              class="btn primary"
-              :disabled="recording.phase !== 'idle'"
-              data-testid="record-start-btn"
-              @click="handleStartRecording"
-            >
-              Start recording
-            </button>
-            <button
-              v-if="recording.phase === 'recording'"
-              type="button"
-              class="btn"
-              data-testid="record-pause-btn"
-              @click="handlePauseRecording"
-            >
-              Pause
-            </button>
-            <button
-              v-if="recording.phase === 'paused'"
-              type="button"
-              class="btn"
-              data-testid="record-resume-btn"
-              @click="handleResumeRecording"
-            >
-              Resume
-            </button>
-            <button
-              type="button"
-              class="btn danger"
-              :disabled="!isRecordingActive"
-              data-testid="record-stop-btn"
-              @click="handleStopRecording"
-            >
-              Stop
-            </button>
-          </div>
-
-          <div
-            v-if="recording.phase === 'recovering' || recording.error"
-            class="banner warn"
-            role="alert"
-            data-testid="recording-recovery-banner"
-          >
-            <strong>{{ recording.error?.message ?? 'Recording was interrupted.' }}</strong>
-            <p class="banner-detail">{{ recording.error?.recoveryAction }}</p>
-            <div v-if="recording.segments.length > 0" class="action-row">
-              <button type="button" class="btn primary" data-testid="recover-segments-btn" @click="handleRecoverSegments">
-                Recover {{ recording.segments.length }} saved segment(s)
-              </button>
-              <button type="button" class="btn ghost" data-testid="discard-segments-btn" @click="handleDiscardSegments">
-                Discard
-              </button>
-            </div>
-          </div>
-
-          <p v-if="recordingNotice" class="hint" role="status">{{ recordingNotice }}</p>
-        </div>
-
-        <div class="card">
-          <h3>Audio &amp; output format</h3>
-          <div class="audio-list" role="group" aria-label="Audio inputs">
-            <label v-for="src in recording.audioSources" :key="src.id" class="toggle-row">
-              <input
-                type="checkbox"
-                :checked="src.enabled"
-                :disabled="!src.supported || isRecordingActive"
-                @change="handleToggleAudio(src.id)"
-              />
-              <span>
-                {{ src.label }}
-                <em class="muted-note">({{ src.kind }}{{ src.supported ? '' : ' — unavailable' }})</em>
-              </span>
-            </label>
-          </div>
-
-          <label class="toggle-row">
-            <input v-model="recording.includeCursor" type="checkbox" :disabled="isRecordingActive" />
-            <span>Show cursor in recording</span>
-          </label>
-
-          <h4>Export format</h4>
-          <div class="chips" role="radiogroup" aria-label="Recording export format">
-            <button
-              v-for="fmt in RECORDING_FORMATS"
-              :key="fmt.id"
-              type="button"
-              role="radio"
-              class="chip"
-              :aria-checked="recording.format === fmt.id"
-              :disabled="isRecordingActive"
-              @click="setRecordingFormat(fmt.id)"
-            >
-              {{ fmt.label }}
-            </button>
-          </div>
-        </div>
-      </div>
+  <ToolShell title="Capture and record" summary="Take or record what is on the screen, and work with a picture">
+    <div class="pages">
+      <SegmentedControl
+        v-model="section"
+        label="What to work on"
+        :options="[
+          { value: 'screen', label: 'Screen' },
+          { value: 'picture', label: 'Picture' },
+        ]"
+      />
     </div>
-  </section>
+
+    <div v-show="section === 'screen'" class="stack scroll fill" data-testid="screen-section">
+      <p v-if="can.picture" class="note warn" data-testid="capture-unavailable">{{ can.picture }}</p>
+      <p v-if="can.record && can.record !== can.picture" class="note warn" data-testid="record-unavailable">{{ can.record }}</p>
+      <p v-if="shotProblem" class="note bad" role="alert" data-testid="shot-problem">{{ shotProblem }}</p>
+      <p v-if="countdown" class="countdown num" role="status">The picture is taken in {{ countdown }} s</p>
+
+      <p class="state" role="status" data-testid="recording-state" :data-phase="rec.phase">
+        <span v-if="rec.phase === 'recording' || rec.phase === 'paused'" class="dot" :class="rec.phase" aria-hidden="true" />
+        <strong>{{ says }}</strong>
+        <span v-if="['recording', 'paused', 'saving', 'done'].includes(rec.phase)" class="num" data-testid="recording-timer">{{
+          duration(rec.elapsed)
+        }}</span>
+        <span v-if="rec.bytes" class="muted num">{{ bytes(rec.bytes) }}</span>
+      </p>
+      <p v-if="sound" class="muted" :class="{ 'note warn': sound.missing }" role="status" data-testid="recording-sound">
+        Computer sound: {{ sound.computerSound }} · Microphone: {{ sound.microphone }}
+      </p>
+      <p v-if="rec.problem" class="note bad" role="alert" data-testid="recording-problem">{{ rec.problem }}</p>
+      <p v-if="rec.note" class="note warn" role="alert" data-testid="recording-note">{{ rec.note }}</p>
+
+      <template v-if="rec.phase === 'choosing' && rec.live && rec.size">
+        <p class="muted">Nothing is recorded yet. Drag over the picture, or use the middle and adjust it.</p>
+        <div class="row">
+          <button type="button" class="btn primary" :disabled="!videoArea" @click="videoArea && recorder.choose(videoArea)">
+            Record this area
+          </button>
+          <button type="button" class="btn" @click="videoArea = middle(rec.size)">Use the middle</button>
+        </div>
+        <div class="chooser">
+          <video :srcObject.prop="rec.live" autoplay muted playsinline aria-label="The shared screen" />
+          <AreaDraw v-model="videoArea" :size="rec.size" label="Area to record" />
+        </div>
+      </template>
+      <video
+        v-else-if="rec.live"
+        class="film"
+        :srcObject.prop="rec.live"
+        autoplay
+        muted
+        playsinline
+        aria-label="What is recorded"
+      />
+      <template v-if="rec.result">
+        <!-- The web view on Linux can't play from the application, and writes a file that needs repair to be edited. -->
+        <p v-if="unplayable" class="note" data-testid="recording-unplayable">
+          This window can’t play it here. Save it and open it in your video player. Repair it before you trim or convert it.
+        </p>
+        <video
+          v-else
+          class="film"
+          :src="mediaUrl(rec.result.file.handle)"
+          controls
+          preload="metadata"
+          aria-label="The recording"
+          @error="unplayable = true"
+        />
+        <div class="row">
+          <button type="button" class="btn primary" data-testid="save-recording" @click="saveRecording">Save recording…</button>
+          <button v-if="unplayable" type="button" class="btn" @click="handOn('repair-media')">Repair</button>
+          <template v-else>
+            <button type="button" class="btn" @click="handOn('convert-video')">Convert or trim</button>
+            <button type="button" class="btn" @click="handOn('convert-video', { format: 'gif' })">Make a GIF</button>
+          </template>
+          <button type="button" class="btn quiet" data-testid="discard-recording" @click="discardRecording">Discard</button>
+        </div>
+      </template>
+    </div>
+
+    <div v-show="section === 'picture'" class="board" data-testid="picture-section">
+      <p v-if="problem" class="note bad" role="alert">{{ problem }}</p>
+      <div v-if="picture" class="stage scroll">
+        <div
+          class="frame"
+          tabindex="0"
+          role="application"
+          aria-label="The picture. Arrow keys move the pointer and Enter picks"
+          data-testid="picture-frame"
+          @click="clicked"
+          @keydown="key"
+        >
+          <canvas ref="canvas" />
+          <svg :viewBox="`0 0 ${picture.full[0]} ${picture.full[1]}`" preserveAspectRatio="none" aria-hidden="true">
+            <line
+              v-if="marks.length === 2"
+              :x1="marks[0]!.x + 0.5"
+              :y1="marks[0]!.y + 0.5"
+              :x2="marks[1]!.x + 0.5"
+              :y2="marks[1]!.y + 0.5"
+            />
+            <path
+              v-for="(m, i) in [...marks, ...(pointer ? [pointer] : [])]"
+              :key="i"
+              :d="`M${m.x + 0.5} ${m.y + 0.5}h0`"
+              class="spot"
+            />
+          </svg>
+          <AreaDraw v-if="tool === 'area'" v-model="area" :size="picture.full" label="Area of the picture" />
+        </div>
+      </div>
+      <p v-else class="muted">
+        {{ opening ? 'Opening…' : 'Open a picture, or take one of the screen, to mark, read and measure it.' }}
+      </p>
+    </div>
+
+    <template #side>
+      <div v-show="section === 'screen'" class="stack side">
+        <h2>Screen picture</h2>
+        <label class="stack"
+          >Wait before taking it
+          <select v-model.number="delay" class="select">
+            <option :value="0">Not at all</option>
+            <option :value="3">3 seconds</option>
+            <option :value="5">5 seconds</option>
+            <option :value="10">10 seconds</option>
+          </select></label
+        >
+        <button
+          type="button"
+          class="btn primary"
+          data-testid="take-picture"
+          :disabled="!!can.picture || shooting || unsavedShot"
+          @click="shoot"
+        >
+          Take a screen picture
+        </button>
+        <button v-if="shooting && countdown" type="button" class="btn" @click="abandon = true">Cancel</button>
+        <p v-if="unsavedShot" class="muted">Save or discard the last screen picture first.</p>
+        <p class="muted">
+          The system’s own chooser asks for a whole screen or a single window. To keep only a part, take the picture, then choose
+          “Area”.
+        </p>
+        <button type="button" class="btn" disabled>Scrolling picture</button>
+        <p class="muted">A web view can’t scroll another program. Take several pictures instead.</p>
+
+        <h2>Recording</h2>
+        <ToggleSwitch
+          v-model="onlyArea"
+          label="Record only an area"
+          :hint="can.area || 'You draw the area after choosing what to share.'"
+          :disabled="!!can.area || running"
+        />
+        <ToggleSwitch
+          v-model="computer"
+          label="Record computer sound"
+          :hint="can.sound || 'The system’s chooser must be asked to share the sound too.'"
+          :disabled="!!can.sound || running"
+        />
+        <ToggleSwitch
+          v-model="microphone"
+          label="Record the microphone"
+          :hint="can.microphone || undefined"
+          :disabled="!!can.microphone || running"
+        />
+        <button
+          v-if="!running"
+          type="button"
+          class="btn primary"
+          data-testid="record-start"
+          :disabled="!!can.record || (rec.phase === 'done' && !recordingSaved)"
+          @click="record"
+        >
+          Start recording
+        </button>
+        <div v-else class="row">
+          <button
+            v-if="rec.phase === 'recording'"
+            type="button"
+            class="btn grow"
+            data-testid="record-pause"
+            @click="recorder.pause"
+          >
+            Pause
+          </button>
+          <button
+            v-if="rec.phase === 'paused'"
+            type="button"
+            class="btn grow"
+            data-testid="record-resume"
+            @click="recorder.resume"
+          >
+            Resume
+          </button>
+          <button
+            v-if="rec.phase === 'recording' || rec.phase === 'paused'"
+            type="button"
+            class="btn danger grow"
+            data-testid="record-stop"
+            @click="recorder.stop"
+          >
+            Stop
+          </button>
+          <button
+            v-if="rec.phase !== 'saving'"
+            type="button"
+            class="btn quiet"
+            data-testid="record-cancel"
+            @click="recorder.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+        <p v-if="rec.phase === 'done' && !recordingSaved" class="muted">Save or discard this recording before the next one.</p>
+        <ToggleSwitch
+          v-model="never"
+          label="Leave out the pointer"
+          hint="Not here: the system decides whether the pointer is in the picture."
+          disabled
+        />
+        <ToggleSwitch
+          v-model="never"
+          label="Shortcut from other programs"
+          hint="Not built in. To capture another program, set a wait before the picture."
+          disabled
+        />
+        <p class="muted">
+          A recording is written to the temporary folder while it runs, up to 4 GB, and is lost if the application closes before
+          you save it.
+        </p>
+      </div>
+
+      <div v-show="section === 'picture'" class="stack side">
+        <button type="button" class="btn" data-testid="open-picture" :disabled="opening || unsavedShot" @click="pick">
+          Open a picture…
+        </button>
+        <template v-if="picture">
+          <p class="clip" :title="picture.file.name">
+            <strong>{{ picture.file.name }}</strong>
+          </p>
+          <p class="muted num">{{ picture.full[0] }} × {{ picture.full[1] }} pixels</p>
+          <template v-if="picture.take">
+            <div class="row">
+              <button type="button" class="btn grow" data-testid="save-picture" @click="savePicture">Save picture…</button>
+              <button type="button" class="btn quiet" data-testid="discard-picture" @click="forget">Discard</button>
+            </div>
+          </template>
+          <button type="button" class="btn primary" data-testid="annotate" @click="edit('mark')">Annotate or redact</button>
+          <button type="button" class="btn" @click="edit('crop')">Crop</button>
+
+          <h2>Colour, distance and area</h2>
+          <SegmentedControl
+            v-model="tool"
+            label="What a click on the picture does"
+            :options="[
+              { value: 'colour', label: 'Colour' },
+              { value: 'measure', label: 'Measure' },
+              { value: 'area', label: 'Area' },
+            ]"
+          />
+          <p v-if="pointer && tool !== 'area'" class="muted num">Pointer at {{ pointer.x }}, {{ pointer.y }}</p>
+          <template v-if="tool === 'colour'">
+            <p v-if="picture.width < picture.full[0]" class="muted">
+              This picture is shown reduced, and colours are read from what is shown.
+            </p>
+            <p v-if="!picked" class="muted">Click the picture to read a colour.</p>
+            <div v-else class="stack" data-testid="colour">
+              <span class="swatch" :style="{ background: picked.hex }" aria-hidden="true" />
+              <div v-for="value in [picked.hex, picked.rgb, picked.hsl]" :key="value" class="row">
+                <code class="grow selectable">{{ value }}</code>
+                <button type="button" class="btn" :aria-label="`Copy ${value}`" @click="copy(value)">Copy</button>
+              </div>
+            </div>
+          </template>
+          <template v-else-if="tool === 'measure'">
+            <p v-if="!measured" class="muted">{{ marks.length ? 'Click the other end.' : 'Click both ends.' }}</p>
+            <p v-else class="num" data-testid="distance">
+              <strong>{{ measured.length }} px</strong> · {{ measured.dx }} across, {{ measured.dy }} down
+            </p>
+          </template>
+          <template v-else>
+            <p class="muted num" data-testid="area">
+              {{ area ? `${area.w} × ${area.h} pixels at ${area.x}, ${area.y}` : 'Drag over the picture.' }}
+            </p>
+            <button type="button" class="btn" @click="area = middle(picture.full)">Use the middle</button>
+            <button type="button" class="btn primary" :disabled="!area || cutting" @click="saveArea">Save area…</button>
+            <button type="button" class="btn" :disabled="!area || cutting" @click="annotateArea">Annotate area</button>
+          </template>
+          <p class="muted">For a table in a saved picture: open Scan, insert the picture and choose “Tables as Excel (OCR)”.</p>
+
+          <h2>Text</h2>
+          <LanguageField v-model="languages" label="Languages in the picture" />
+          <button type="button" class="btn" data-testid="read-text" :disabled="reading || !languages.length" @click="read">
+            {{ reading ? 'Reading…' : 'Read the text' }}
+          </button>
+          <p v-if="words === ''" class="muted" role="status">No text was found.</p>
+          <template v-else-if="words">
+            <textarea class="input" rows="8" readonly aria-label="The text that was read" :value="words" />
+            <p v-if="doubtful" class="note warn">{{ doubtful }} {{ doubtful === 1 ? 'word' : 'words' }} may be wrong.</p>
+            <button type="button" class="btn" @click="copy(words)">Copy the text</button>
+          </template>
+        </template>
+      </div>
+    </template>
+  </ToolShell>
 </template>
 
 <style scoped>
-.capture-shell {
-  display: grid;
+.pages {
+  flex: none;
+}
+.fill,
+.board {
+  flex: 1;
+  min-height: 0;
+}
+.board {
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  padding: 14px;
-  background: var(--canvas);
-  color: var(--ink);
-  font-family: var(--font);
+}
+.stage {
+  flex: 1;
+  min-height: 0;
+  background: var(--stage);
+  border-radius: var(--r);
+  padding: 12px;
+}
+.frame {
+  position: relative;
+  width: fit-content;
   max-width: 100%;
-  box-sizing: border-box;
+  margin: auto;
+  cursor: crosshair;
 }
-.capture-header {
+.frame canvas {
+  max-width: 100%;
+  height: auto;
+}
+.frame svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.frame line {
+  stroke: var(--focus);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.spot {
+  stroke: var(--focus);
+  stroke-width: 9;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.chooser {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  flex: none;
+}
+.chooser video {
+  display: block;
+  max-width: 100%;
+  max-height: 46vh;
+  background: #000;
+}
+.film {
+  width: 100%;
+  max-height: 46vh;
+  background: #000;
+  border-radius: var(--r);
+}
+.state {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px;
 }
-.header-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.header-title h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-}
-.badge-offline {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--tint);
-  color: var(--tint-ink);
-}
-.rec-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--danger-tint);
-  color: var(--danger);
-  border: 1px solid var(--danger);
-  font-size: 12px;
-  font-weight: 650;
-}
-.rec-dot {
-  width: 9px;
-  height: 9px;
+.dot {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--danger);
-  flex: none;
 }
-.rec-dot.paused {
+.dot.paused {
   background: var(--warn);
 }
-.rec-timer {
-  font-variant-numeric: tabular-nums;
-}
-.capture-body {
-  display: grid;
-  gap: 12px;
-}
-.tab-bar {
-  display: flex;
-  gap: 6px;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 8px;
-  flex-wrap: wrap;
-}
-.tab-btn {
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.tab-btn:hover {
-  background: var(--sunken);
-  color: var(--ink);
-}
-.tab-btn.active {
-  background: var(--tint);
-  border-color: var(--action);
-  color: var(--tint-ink);
-}
-.panel-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  align-items: start;
-}
-.card {
-  display: grid;
-  gap: 10px;
-  padding: 14px;
-  border-radius: var(--r-l);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  min-width: 0;
-}
-.card h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 650;
-}
-.card h4 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 620;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.chip {
-  min-height: 30px;
-  padding: 0 11px;
-  border-radius: var(--r);
-  border: 1px solid var(--line);
-  background: var(--raised);
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 550;
-  cursor: pointer;
-}
-.chip:hover:not(:disabled) {
-  border-color: var(--line-strong);
-}
-.chip[aria-checked='true'],
-.chip[aria-pressed='true'] {
-  background: var(--tint);
-  border-color: var(--action);
-  color: var(--tint-ink);
-}
-.field-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.field-row label {
-  font-size: 12.5px;
-  font-weight: 550;
-  color: var(--muted);
-  min-width: 110px;
-}
-.field-row.compact label {
-  min-width: auto;
-}
-.input-select,
-.input-text,
-.code-area {
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
-  background: var(--raised);
-  color: var(--ink);
-  padding: 6px 8px;
-  font-size: 12.5px;
-  font-family: inherit;
-}
-.code-area {
-  width: 100%;
-  box-sizing: border-box;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  resize: vertical;
-}
-.colour-swatch {
-  width: 34px;
-  height: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
-  background: transparent;
-  padding: 1px;
-}
-.toggle-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  cursor: pointer;
-}
-.action-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.btn {
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r);
-  border: 1px solid var(--line);
-  background: var(--raised);
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.btn.mini {
-  min-height: 24px;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-.btn.primary {
-  background: var(--action);
-  border-color: var(--action);
-  color: var(--on-action);
-}
-.btn.danger {
-  background: var(--danger-tint);
-  border-color: var(--danger);
-  color: var(--danger);
-}
-.btn.ghost {
-  background: transparent;
-}
-.btn:disabled,
-.chip:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-.hint.error {
-  color: var(--danger);
-}
-.muted-note {
-  font-size: 12px;
-  color: var(--muted);
-}
-.banner {
-  padding: 9px 11px;
-  border-radius: var(--r);
-  font-size: 12.5px;
-  display: grid;
-  gap: 6px;
-}
-.banner.warn {
-  background: var(--warn-tint);
-  border: 1px solid var(--warn);
-  color: var(--warn);
-}
-.banner.ok {
-  background: var(--tint);
-  border: 1px solid var(--action);
-  color: var(--tint-ink);
-}
-.banner-detail {
-  margin: 0;
-  font-size: 12px;
-}
-.display-list,
-.item-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.display-item {
-  width: 100%;
-  display: grid;
-  gap: 2px;
-  text-align: left;
-  padding: 8px 10px;
-  border-radius: var(--r);
-  border: 1px solid var(--line);
-  background: var(--sunken);
-  color: var(--ink);
-  cursor: pointer;
-}
-.display-item.selected {
-  background: var(--tint);
-  border-color: var(--action);
-}
-.display-name {
-  font-size: 13px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.display-meta {
-  font-size: 12px;
-  color: var(--muted);
-}
-.pill-mini,
-.pill-danger,
-.pill-warn,
-.pill-ok {
-  font-style: normal;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-.pill-mini,
-.pill-ok {
-  background: var(--tint);
-  color: var(--tint-ink);
-}
-.pill-danger {
-  background: var(--danger-tint);
-  color: var(--danger);
-}
-.pill-warn {
-  background: var(--warn-tint);
-  color: var(--warn);
-}
-.danger-box {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--r);
-  background: var(--danger-tint);
-  border: 1px solid var(--danger);
-}
-.danger-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.danger-copy {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ink);
-}
-.summary-split {
-  display: grid;
-  gap: 10px;
-}
-.item-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: var(--r-s);
-  background: var(--sunken);
-  font-size: 12.5px;
-}
-.export-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.table-review {
-  display: grid;
-  gap: 8px;
-}
-.table-scroll {
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
-}
-.ocr-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.ocr-table th,
-.ocr-table td {
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-}
-.ocr-table th {
-  background: var(--sunken);
+.countdown {
   font-weight: 600;
 }
-.ocr-table td.doubtful {
-  background: var(--warn-tint);
-  color: var(--warn);
-  font-weight: 600;
+.side {
+  padding: 20px;
 }
-.code-preview {
-  margin: 0;
-  padding: 8px;
-  border-radius: var(--r-s);
-  background: var(--sunken);
-  font-size: 12px;
-  overflow-x: auto;
-}
-.colour-panel {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.colour-chip-lg {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--r);
+.swatch {
+  height: 36px;
   border: 1px solid var(--line-strong);
-  flex: none;
-}
-.colour-readouts {
-  display: grid;
-  gap: 4px;
-  flex: 1;
-}
-.readout-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-}
-.ruler-block,
-.seam-block,
-.audio-list {
-  display: grid;
-  gap: 8px;
-}
-.ruler-readout {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 7px 9px;
-  border-radius: var(--r-s);
-  background: var(--sunken);
-  font-size: 12px;
-}
-.rec-status-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 9px 11px;
   border-radius: var(--r);
-  background: var(--sunken);
-  font-size: 13px;
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-.tab-btn:focus-visible,
-.chip:focus-visible,
-.btn:focus-visible,
-.display-item:focus-visible,
-.input-select:focus-visible,
-.input-text:focus-visible,
-.code-area:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-@media (max-width: 960px) {
-  .panel-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

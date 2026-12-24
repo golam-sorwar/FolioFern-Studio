@@ -1,4 +1,4 @@
-import { computed, reactive, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { native, updater, updateEvents, type UpdateOffer } from './bridge';
 import { settingsAt } from './components';
 import { modals } from './shortcuts';
@@ -17,11 +17,17 @@ export const updates = reactive({
   confirm: false,
   cancelled: false,
 });
+/** Work a page runs on its own, outside the list of jobs, which a restart would cut off. */
+export const underway = ref(0);
+/** Pages that hold nothing a restart would lose unless they say so through `unsaved`. */
+const holdsNothing = new Set(['files', 'compare', 'check', 'compress-image', 'copy-files', 'markdown-studio']);
 export const blocked = computed(() => {
-  if (working.value) return 'Wait for running or paused jobs and transfers to finish.';
+  if (working.value || underway.value) return 'Wait for running or paused jobs and transfers to finish.';
   if (savingSettings.value) return 'Wait for settings to finish saving.';
   if (leftovers.value.length) return 'Review recovered work before restarting.';
-  const names = tabs.filter((tab) => hasUnsaved(tab) || (tab.kind === 'tool' && !unsaved.has(tab.id))).map((t) => t.title);
+  // A page that is not known to be harmless, and can't say what it holds, is kept safe.
+  const unknown = (tab: (typeof tabs)[number]) => tab.kind === 'tool' && !unsaved.has(tab.id) && !holdsNothing.has(tab.tool);
+  const names = tabs.filter((tab) => hasUnsaved(tab) || unknown(tab)).map((t) => t.title);
   if (names.length) return 'Save or close unsaved work first: ' + names.join(', ');
   return '';
 });
@@ -31,6 +37,7 @@ const errors = {
   unavailable: 'No signed update feed is available yet. Try again after the next release.',
   network: 'Could not reach GitHub or read the update. Check your connection and try again.',
   storage: 'Could not save the download. Check free disk space and try again.',
+  space: 'There isn’t enough free disk space for this update. Free some space and try again.',
   install: 'Installation failed. Check permissions and disk space, then download again.',
   work: 'Save your changes and finish running tasks before restarting.',
   expired: 'The download is no longer available. Check for updates again.',
@@ -64,8 +71,28 @@ export async function checkUpdates(automatic = false) {
     updates.error = message(e);
   }
 }
+/** The version whose download the person stopped. Only they start it again. */
+const declinedKey = 'quirehut.declinedUpdate';
+let declinedHere = '';
+function declined(): string {
+  try {
+    return localStorage.getItem(declinedKey) ?? '';
+  } catch {
+    return declinedHere;
+  }
+}
+function decline(version: string) {
+  declinedHere = version;
+  try {
+    localStorage.setItem(declinedKey, version);
+  } catch {
+    /* Remembered until the app closes. */
+  }
+}
 export async function downloadUpdate(automatic = false) {
   if (!updates.offer || updates.phase !== 'available') return;
+  if (automatic && updates.offer.version === declined()) return;
+  if (!automatic) decline('');
   Object.assign(updates, { phase: 'downloading', error: '', cancelled: false, received: 0, total: null, automatic });
   try {
     await updater('download');
@@ -81,6 +108,11 @@ export async function downloadUpdate(automatic = false) {
   }
 }
 export async function cancelDownload() {
+  if (updates.phase !== 'downloading' || !updates.offer) return;
+  decline(updates.offer.version);
+  await stopDownload();
+}
+async function stopDownload() {
   if (updates.phase !== 'downloading') return;
   updates.phase = 'cancelling';
   try {
@@ -101,7 +133,8 @@ export async function installUpdate() {
     await updater('install');
   } catch (e) {
     updates.error = message(e);
-    updates.phase = e === 'work' ? 'ready' : 'available';
+    // The download is still there when the only trouble is running work or a full disk.
+    updates.phase = e === 'work' || e === 'space' ? 'ready' : 'available';
     if (e === 'signature' || e === 'expired') {
       updates.offer = null;
       updates.phase = 'idle';
@@ -140,9 +173,12 @@ export async function startUpdates() {
   const timer = window.setInterval(due, 30 * 60 * 1000);
   const stop = watch(
     () => [settings.checkUpdates, settings.downloadUpdates, !!savingSettings.value],
-    ([check, download]) => {
-      if ((!check || !download) && updates.automatic) void cancelDownload();
-      else if (check && download && updates.phase === 'available') void downloadUpdate(true);
+    ([check, download], before) => {
+      // Saving some other preference must not start or stop a download.
+      if (!before || before[0] !== check || before[1] !== download) {
+        if ((!check || !download) && updates.automatic) void stopDownload();
+        else if (check && download && updates.phase === 'available') void downloadUpdate(true);
+      }
       due();
     },
     { immediate: true },

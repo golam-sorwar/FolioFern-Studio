@@ -9,7 +9,7 @@ pub use export::{
     export_csv_exceptions, export_json, export_table_csv, export_table_xlsx, export_xlsx, safe_spreadsheet_text,
 };
 pub use import::import_bytes;
-pub use reconcile::{apply_decision, reconcile, restore_entry, Decimal};
+pub use reconcile::{pair_repeated_keys, reconcile, settle, Decimal, RowPair};
 pub use sources::{
     from_found_table, import_clipboard_cells, import_html_tables, import_json, import_markdown_tables, import_xml,
 };

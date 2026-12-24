@@ -8,7 +8,7 @@ use ff_core::{pages::parse_set, *};
 use ff_imaging::{decode, solve, Frame, Picture};
 use ff_pdf::{
     annot, archive, clean, compare, compress, draw, edit, facts, fields, forms, images, impose, inspect, object,
-    outline, pages, protect, redact, reflow, sign, split, Doc, Pdfium,
+    outline, pages, protect, redact, reflow, salvage, sign, split, Doc, Pdfium,
 };
 use std::path::Path;
 
@@ -337,8 +337,8 @@ fn encode(c: &mut Context, p: Picture, original: &[u8], op: &Operation, part: &s
     c.emit(part, e.ext, page, &e.bytes, e.facts)
 }
 
-/// Rebuilds a damaged file: first from its surviving objects, then through the rendering engine.
-/// Also tells whether the first way worked.
+/// Rebuilds a damaged file: first from its surviving objects, then through the rendering engine, then from
+/// whatever pages are left of it. Also tells whether the first way worked.
 fn mend(b: &[u8], pw: Option<&str>) -> Result<(Doc, bool)> {
     let direct = Doc::open(b, pw).and_then(|d| {
         if d.page_ids().is_empty() {
@@ -349,16 +349,52 @@ fn mend(b: &[u8], pw: Option<&str>) -> Result<(Doc, bool)> {
     });
     let other = |b: &[u8]| -> Result<Doc> { Doc::open(&Pdfium::get()?.open(b.to_vec(), pw)?.save_copy()?, None) };
     let whole = direct.is_ok();
+    let mut left = String::new();
     let mut d = match direct {
         Ok(d) => d,
         Err(FfError::PasswordRequired) => return Err(FfError::PasswordRequired),
         Err(FfError::WrongPassword) => return Err(FfError::WrongPassword),
-        Err(e) => other(b).map_err(|_| e)?,
+        Err(_) => match other(b).ok().filter(|d| !d.page_ids().is_empty()) {
+            Some(d) => d,
+            None => {
+                let s = salvage::salvage(b)?;
+                left = ". The file was cut off, so bookmarks, form fields and links may be missing and the order of pages may differ".into();
+                let many = |n: usize| if n == 1 { "1 page".into() } else { format!("{n} pages") };
+                if s.lost > 0 {
+                    left += &format!(". Left out because their content is gone: {}", many(s.lost));
+                }
+                if s.incomplete > 0 {
+                    left += &format!(". Missing a font or picture: {}", many(s.incomplete));
+                }
+                if s.unsized_pages > 0 {
+                    left += &format!(". Set to A4 because the size was lost: {}", many(s.unsized_pages));
+                }
+                s.doc
+            }
+        },
     };
     let n = d.page_ids().len();
+    // A page whose content is gone stays, but blank.
+    let blank = d
+        .page_ids()
+        .iter()
+        .filter(|id| {
+            let page = d.dict(**id).ok();
+            page.and_then(|p| p.get(b"Contents").ok())
+                .is_some_and(|c| d.get(c).as_stream().is_err() && d.get(c).as_array().is_err())
+        })
+        .count();
+    if blank > 0 {
+        left += &format!(". Blank because their content is gone: {blank}");
+    }
+    let recovered = if n == 1 {
+        "1 page was recovered".into()
+    } else {
+        format!("{n} pages were recovered")
+    };
     d.warn(
         "repaired",
-        format!("{n} pages were recovered; compare them with any other copy you have"),
+        format!("{recovered}; compare with any other copy you have{left}"),
     );
     Ok((d, whole))
 }
@@ -1424,6 +1460,22 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
                 empty.join(", ")
             ),
         ));
+    }
+    if l.iter().flat_map(|p| &p.segs).any(|s| text::hard_to_read_back(&s.text)) {
+        w.push(Warning::new(
+            "script-to-check",
+            "Arabic, Hebrew, Indic and South-East Asian text can't always be read back exactly from a PDF",
+        ));
+    }
+    let pictured = exact || matches!(op, Operation::PdfToPptx { background: true });
+    let mut ticked: Vec<String> = ff_pdf::forms::fields(d)
+        .into_iter()
+        .filter(|f| matches!(f.type_name.as_str(), "checkbox" | "radio") && !matches!(f.value.as_str(), "" | "Off"))
+        .map(|f| f.name)
+        .collect();
+    ticked.dedup();
+    if !pictured && !ticked.is_empty() {
+        w.push(Warning::new("ticks-not-written", ticked.join(", ")));
     }
     let facts = |w: Vec<Warning>| OutputFacts {
         pages: Some(n as u32),

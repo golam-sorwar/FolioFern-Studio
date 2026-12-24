@@ -6,7 +6,7 @@ use super::{
     numbers::{self, INDEXED},
     pack::{on, tree, El, Pack, Step},
     shapes::Scene,
-    sheet::{Area, Cell, Format, Sheet, Side, Value},
+    sheet::{cell_name, Area, Cell, Format, Sheet, Side, Value},
 };
 use ff_core::{FfError, Result};
 use std::{
@@ -58,6 +58,11 @@ pub fn cell_at(s: &str) -> Option<(usize, usize)> {
         }
     }
     Some((row.checked_sub(1)?, col.checked_sub(1)?))
+}
+/// Whether a cell holds a formula without its result. An empty result is one only for words.
+fn unworked(c: El) -> bool {
+    let words = matches!(c.at("t"), Some("str" | "s" | "inlineStr"));
+    c.kid("f").is_some() && c.kid("is").is_none() && c.kid("v").is_none_or(|v| !words && v.words().trim().is_empty())
 }
 /// A range such as A1:C9, or a single cell.
 pub fn area(s: &str) -> Option<Area> {
@@ -491,12 +496,11 @@ pub fn read(b: &[u8], ink: &mut Ink) -> Result<Vec<Sheet>> {
             pack: &mut pack,
             ink,
         }
-        .sheet(d.root_element(), &r.target)?;
+        .sheet(d.root_element(), s.at("name").unwrap_or(""), &r.target)?;
         total += sheet.cells.len();
         if total > MOST_CELLS {
             return Err(FfError::invalid("the workbook has more than three million cells"));
         }
-        sheet.name = s.at("name").unwrap_or("").to_owned();
         if let Some(a) = names.get(&(i, "_xlnm.Print_Area".to_owned())) {
             // The first cell of a formula is not its result. Names of sheets in quotes may hold anything.
             let formula = a.split('\'').step_by(2).any(|p| p.contains('('));
@@ -532,8 +536,9 @@ struct Reader<'a, 'b> {
     ink: &'a mut Ink,
 }
 impl Reader<'_, '_> {
-    fn sheet(&mut self, e: El, part: &str) -> Result<Sheet> {
+    fn sheet(&mut self, e: El, name: &str, part: &str) -> Result<Sheet> {
         let mut s = Sheet {
+            name: name.to_owned(),
             paper: (612.0, 792.0),
             ..Default::default()
         };
@@ -661,6 +666,9 @@ impl Reader<'_, '_> {
                     format: format.clone(),
                     ..Default::default()
                 };
+                if unworked(c) {
+                    self.ink.unworked(&s.name, cell_name(at, col));
+                }
                 self.value(c, code, zeros, &mut cell);
                 if !cell.text.is_empty() || i > 0 {
                     s.cells.insert((at, col), cell);
@@ -718,12 +726,7 @@ impl Reader<'_, '_> {
                 cell.text = v.map(|v| (v, look)).into_iter().collect();
             }
             kind => {
-                let Some(v) = v else {
-                    if c.kid("f").is_some() {
-                        self.ink.miss("formulas without a stored result");
-                    }
-                    return;
-                };
+                let Some(v) = v else { return };
                 let v = if kind == "d" {
                     iso(&v)
                 } else {

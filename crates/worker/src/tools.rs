@@ -31,26 +31,33 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
         }
         "data.reconcile" => {
             let options: ReconcileOptions = parse_param(params, "options")?;
+            // Only a side without a table of its own has a file, in left, right order.
+            let mut files = inputs.iter();
             let left_table: DataTable = if let Some(v) = params.get("leftTable").filter(|v| !v.is_null()) {
                 serde_json::from_value(v.clone()).map_err(|e| FfError::invalid(format!("left table: {e}")))?
             } else {
-                let left_in = inputs
-                    .first()
-                    .ok_or_else(|| FfError::invalid("choose a left dataset"))?;
+                let left_in = files.next().ok_or_else(|| FfError::invalid("choose a left dataset"))?;
                 let left_opts: DataImportOptions = parse_opt(params, "leftOptions")?;
                 data::import_bytes(&pipeline::read(left_in)?, &left_in.name, &left_opts)?
             };
             let right_table: DataTable = if let Some(v) = params.get("rightTable").filter(|v| !v.is_null()) {
                 serde_json::from_value(v.clone()).map_err(|e| FfError::invalid(format!("right table: {e}")))?
             } else {
-                let right_in = inputs
-                    .get(1)
-                    .ok_or_else(|| FfError::invalid("choose a right dataset"))?;
+                let right_in = files.next().ok_or_else(|| FfError::invalid("choose a right dataset"))?;
                 let right_opts: DataImportOptions = parse_opt(params, "rightOptions")?;
                 data::import_bytes(&pipeline::read(right_in)?, &right_in.name, &right_opts)?
             };
             let report = data::reconcile(&left_table, &right_table, &options)?;
-            serde_json::to_value(report).map_err(|_| FfError::invalid("reconcile report"))
+            let groups = data::pair_repeated_keys(&left_table, &right_table, &report)?;
+            let mut value = serde_json::to_value(report).map_err(|_| FfError::invalid("reconcile report"))?;
+            // The page splits a group by these when a person accepts it, so the rules stay here.
+            for (entry, pairs) in groups {
+                value["entries"][entry]["pairs"] = pairs
+                    .into_iter()
+                    .map(|p| json!({ "left": p.left, "right": p.right, "diffs": p.diffs }))
+                    .collect();
+            }
+            Ok(value)
         }
         "data.loadProfile" => {
             let input = inputs
@@ -80,7 +87,8 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
                 .and_then(Value::as_str)
                 .unwrap_or("xlsx")
                 .to_ascii_lowercase();
-            let report: ReconcileReport = parse_param(params, "report")?;
+            let mut report: ReconcileReport = parse_param(params, "report")?;
+            data::settle(&mut report)?;
             let bytes = match format.as_str() {
                 "xlsx" => data::export_xlsx(&report)?,
                 "csv" => data::export_csv_exceptions(&report).into_bytes(),
@@ -100,17 +108,18 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
                 return Err(FfError::invalid("too many transform steps"));
             }
             let opts: DataImportOptions = parse_opt(params, "options")?;
+            let mut files = inputs.iter();
             let mut table: DataTable = if let Some(v) = params.get("table").filter(|v| !v.is_null()) {
                 serde_json::from_value(v.clone()).map_err(|e| FfError::invalid(format!("table: {e}")))?
             } else {
-                let input = inputs
-                    .first()
+                let input = files
+                    .next()
                     .ok_or_else(|| FfError::invalid("choose a table to change"))?;
                 data::import_bytes(&pipeline::read(input)?, &input.name, &opts)?
             };
             let right = if let Some(v) = params.get("rightTable").filter(|v| !v.is_null()) {
                 Some(serde_json::from_value(v.clone()).map_err(|e| FfError::invalid(format!("right table: {e}")))?)
-            } else if let Some(input) = inputs.get(1) {
+            } else if let Some(input) = files.next() {
                 Some(data::import_bytes(&pipeline::read(input)?, &input.name, &opts)?)
             } else {
                 None
@@ -128,6 +137,7 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             let table = data::import_clipboard_cells(text)?;
             serde_json::to_value(table).map_err(|_| FfError::invalid("data table"))
         }
+        "devtools.code" => crate::codes::run(params, out),
         "devtools.save" => {
             let dest = out.ok_or_else(|| FfError::invalid("missing output staging path"))?;
             let content = params
@@ -198,5 +208,222 @@ fn detect_compare_mode(left_name: &str, right_name: &str) -> String {
         ("xlsx", "xlsx") => "xlsx".into(),
         ("docx", "docx") => "docx".into(),
         _ => "text".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    const LEFT: &str = "id,amount,date,ref\n\
+        000123,10.00,2025-01-31,0042\n\
+        000124,\"2,300.00\",2025-02-01,B\n\
+        12345678901234567890,0.000001,2025-03-01,C\n\
+        DUP,5.00,2025-04-01,D\n\
+        DUP,5.00,2025-04-01,D\n\
+        TWO,1.00,2025-04-02,E\n\
+        TWO,2.00,2025-04-02,E\n\
+        IGN,7.00,2025-04-03,F\n\
+        IGN,8.00,2025-04-03,F\n\
+        ONLY,(40.00),2025-04-04,G\n";
+    const RIGHT: &str = "id,amount,date,ref\n\
+        000123,10.00,2025-01-31,0042\n\
+        000124,$2300,2025-02-01,B\n\
+        12345678901234567890,0.000002,2025-03-01,C\n\
+        DUP,5.00,2025-04-01,D\n\
+        TWO,3.00,2025-04-02,E\n\
+        TWO,1.00,2025-04-02,E\n\
+        IGN,7.00,2025-04-03,F\n\
+        IGN,9.00,2025-04-03,F\n\
+        NEW,$250,2025-04-05,H\n";
+
+    /// The page's tests read the same two files, so both halves are held to one set of rows.
+    fn shared(name: &str) -> Value {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../apps/desktop/tests/fixtures")
+            .join(name);
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    fn file(dir: &Path, name: &str, text: &str) -> Input {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        Input {
+            path,
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    fn options() -> Value {
+        let map = |column: &str, key: bool, amount: bool, date: bool| {
+            json!({ "left": column, "right": column, "isKey": key, "isAmount": amount, "isDate": date,
+                "isCurrency": false, "isPhone": false })
+        };
+        json!({ "version": 1, "trim": false, "ignoreCase": false, "normalizePhone": false,
+            "requireMatchingCurrency": false, "mappings": [
+                map("id", true, false, false), map("amount", false, true, false),
+                map("date", false, false, true), map("ref", false, false, false)] })
+    }
+
+    fn compared(dir: &Path) -> Value {
+        let inputs = [file(dir, "left.csv", LEFT), file(dir, "right.csv", RIGHT)];
+        run("data.reconcile", &inputs, &json!({ "options": options() }), None).unwrap()
+    }
+
+    #[test]
+    fn a_repeated_key_comes_with_the_rows_that_belong_together() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(compared(dir.path()), shared("data-review-compared.json"));
+    }
+
+    fn sheet(bytes: &[u8], name: &str) -> Vec<Vec<String>> {
+        let options = DataImportOptions {
+            sheet: Some(name.into()),
+            has_header: false,
+            ..Default::default()
+        };
+        let table = data::import_bytes(bytes, "report.xlsx", &options).unwrap();
+        table.rows.into_iter().map(|r| r.cells).collect()
+    }
+
+    /// Source row numbers named in one column of some report rows, in order.
+    fn source_rows(rows: &[&Vec<String>], column: usize) -> Vec<usize> {
+        let mut all: Vec<usize> = rows
+            .iter()
+            .flat_map(|r| r.get(column).map(String::as_str).unwrap_or("").split(", "))
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        all.sort_unstable();
+        all
+    }
+
+    #[test]
+    fn every_saved_format_agrees_with_what_was_reviewed() {
+        let dir = tempfile::tempdir().unwrap();
+        let reviewed = shared("data-review-decided.json");
+        let saved = |format: &str| {
+            let out = dir.path().join(format!("report.{format}"));
+            run(
+                "data.export",
+                &[],
+                &json!({ "format": format, "report": reviewed }),
+                Some(&out),
+            )
+            .unwrap();
+            std::fs::read(out).unwrap()
+        };
+        let (csv, xlsx, json_bytes) = (saved("csv"), saved("xlsx"), saved("json"));
+
+        let report: Value = serde_json::from_slice(&json_bytes).unwrap();
+        for count in [
+            "matched",
+            "changed",
+            "leftOnly",
+            "rightOnly",
+            "ambiguousGroups",
+            "ambiguousLeftRows",
+            "ambiguousRightRows",
+            "leftAccountedRows",
+            "rightAccountedRows",
+        ] {
+            assert_eq!(report["summary"][count], reviewed["summary"][count], "{count}");
+        }
+        let total = &report["summary"]["currencyTotals"][0];
+        let shown = &reviewed["summary"]["currencyTotals"][0];
+        for sum in ["currency", "leftTotal", "rightTotal", "difference"] {
+            assert_eq!(total[sum], shown[sum], "{sum}");
+        }
+        assert_eq!(total["leftTotal"], "2298.000001");
+        assert_eq!(total["rightTotal"], "2585.000002");
+        // 10.00, 2300.00, one 5.00 pair and one 1.00 pair.
+        assert_eq!(total["matchedTotal"], "2316.00");
+        assert_eq!(total["changedLeftTotal"], "2.000001");
+
+        let summary = sheet(&xlsx, "Summary");
+        let value = |name: &str| {
+            let row = summary.iter().find(|r| r[0] == name).unwrap();
+            row[1].clone()
+        };
+        for (label, count) in [
+            ("Matched", "matched"),
+            ("Changed", "changed"),
+            ("Left only", "leftOnly"),
+            ("Right only", "rightOnly"),
+            ("Ambiguous groups", "ambiguousGroups"),
+            ("Left accounted rows", "leftAccountedRows"),
+            ("Right accounted rows", "rightAccountedRows"),
+        ] {
+            assert_eq!(value(label), report["summary"][count].to_string(), "{label}");
+        }
+        let money = summary.iter().find(|r| r[0] == "UNSPECIFIED").unwrap();
+        assert_eq!(money[1..4], ["2298.000001", "2585.000002", "287.000001"]);
+        assert_eq!(money[4], "2316.00");
+        assert!(summary.iter().any(|r| r[0] == "Note" && r[1].contains("2,300.00")));
+
+        let as_written = DataImportOptions {
+            has_header: false,
+            ..Default::default()
+        };
+        let csv_rows = data::import_bytes(&csv, "exceptions.csv", &as_written).unwrap();
+        let exceptions = sheet(&xlsx, "Exceptions");
+        assert_eq!(csv_rows.rows.len(), exceptions.len());
+        for (a, b) in csv_rows.rows.iter().zip(&exceptions) {
+            assert_eq!(&a.cells, b);
+        }
+        let matched = sheet(&xlsx, "Matched");
+        let every: Vec<&Vec<String>> = matched.iter().skip(1).chain(exceptions.iter().skip(1)).collect();
+        assert_eq!(source_rows(&every, 3), (2..=11).collect::<Vec<_>>());
+        assert_eq!(source_rows(&every, 4), (2..=10).collect::<Vec<_>>());
+        let listed = report["entries"].as_array().unwrap();
+        assert_eq!(listed.len(), every.len());
+        for (status, count) in [("left-only", 2), ("right-only", 1), ("changed", 2), ("ambiguous", 1)] {
+            assert_eq!(exceptions.iter().filter(|r| r[1] == status).count(), count, "{status}");
+        }
+        let ignored: Vec<_> = exceptions.iter().filter(|r| r[10] == "ignore").collect();
+        assert_eq!(ignored.len(), 2, "ignored rows stay in the exceptions");
+
+        let text = [
+            String::from_utf8(csv).unwrap(),
+            format!("{matched:?}{exceptions:?}"),
+            String::from_utf8(json_bytes).unwrap(),
+        ];
+        for kept in ["12345678901234567890", "0.000001", "2025-03-01", "(40.00)"] {
+            assert!(text.iter().all(|t| t.contains(kept)), "{kept}");
+        }
+        for kept in ["000123", "0042", "2,300.00"] {
+            assert!(
+                format!("{matched:?}").contains(kept) && text[2].contains(kept),
+                "{kept}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_for_one_side_leaves_the_file_for_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let table = run("data.paste", &[], &json!({ "text": "id\tamount\nA1\t10\n" }), None).unwrap();
+        let right = [file(dir.path(), "right.csv", "id,amount\nA1,10\n")];
+        let map = json!({ "version": 1, "trim": false, "ignoreCase": false, "normalizePhone": false,
+            "requireMatchingCurrency": false, "mappings": [{ "left": "id", "right": "id", "isKey": true,
+            "isAmount": false, "isDate": false, "isCurrency": false, "isPhone": false }] });
+        let report = run(
+            "data.reconcile",
+            &right,
+            &json!({ "options": map, "leftTable": table }),
+            None,
+        )
+        .unwrap();
+        assert_eq!(report["summary"]["matched"], 1);
+
+        let joined = run(
+            "data.transform",
+            &right,
+            &json!({ "table": table, "steps": [{ "op": "append" }] }),
+            None,
+        )
+        .unwrap();
+        assert_eq!(joined["rows"].as_array().unwrap().len(), 2);
     }
 }

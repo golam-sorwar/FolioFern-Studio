@@ -1,0 +1,398 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
+import { unsaved } from '@/lib/store';
+import { buildVCardPayload, buildWifiPayload, DEV_TOOLS, testRegexBounded, type DevToolId } from '@/lib/devtools';
+import DevToolsView from '@/views/DevToolsView.vue';
+
+const app = vi.hoisted(() => ({ calls: [] as [string, any][], copied: [] as string[] }));
+vi.mock('@/lib/bridge', async (real) => ({
+  ...(await real<typeof import('@/lib/bridge')>()),
+  call: (name: string, args: any) => {
+    app.calls.push([name, args]);
+    if (name === 'pickSave') return Promise.resolve({ grant: 'chosen' });
+    const made = args?.kind === 'devtools.code' ? { svg: `<svg>${args.params.payload}</svg>` } : null;
+    return Promise.resolve(made);
+  },
+}));
+vi.mock('@/lib/clipboard', () => ({ copyText: (text: string) => (app.copied.push(text), Promise.resolve(true)) }));
+
+afterEach(() => {
+  app.calls.length = 0;
+  app.copied.length = 0;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+type View = ReturnType<typeof mount>;
+
+const open = (tool: DevToolId) => mount(DevToolsView, { props: { initialTool: tool } });
+const preview = (w: View) => w.get('[data-testid="preview-output"]').text();
+const alerts = (w: View) =>
+  w
+    .findAll('[role="alert"]')
+    .map((a) => a.text())
+    .join(' ');
+const press = async (w: View, name: string) => {
+  const button = w.findAll('button').find((b) => b.text() === name);
+  expect(button, name).toBeTruthy();
+  await button!.trigger('click');
+};
+const fill = async (w: View, id: string, value: string) => w.get(`#${id}`).setValue(value);
+const value = (w: View, id: string) => (w.get(`#${id}`).element as HTMLInputElement).value;
+
+/** Stands in for the browser's worker: it answers on the next turn, or never. */
+function workers(answers: boolean) {
+  const made: { stopped: boolean }[] = [];
+  vi.stubGlobal(
+    'Worker',
+    class {
+      stopped = false;
+      onmessage: ((e: { data: unknown }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        made.push(this);
+      }
+      postMessage(a: { pattern: string; text: string; flags: string }) {
+        if (answers)
+          setTimeout(() => !this.stopped && this.onmessage?.({ data: testRegexBounded(a.pattern, a.text, a.flags) }), 0);
+      }
+      terminate() {
+        this.stopped = true;
+      }
+    },
+  );
+  return made;
+}
+const settle = async () => {
+  await new Promise((done) => setTimeout(done, 5));
+  await nextTick();
+};
+
+describe('JSON is shown as it was written', () => {
+  const written = '{"big":9007199254740993,"huge":1e400,"neg":-0,"fine":0.12345678901234567890,"one":1.0,"s":"00123"}';
+
+  it('keeps every number and string when formatting and minifying', async () => {
+    const w = open('structured');
+    await fill(w, 'u01-input', written);
+    for (const part of ['9007199254740993', '1e400', '-0,', '0.12345678901234567890', '1.0', '"00123"'])
+      expect(preview(w)).toContain(part);
+    await press(w, 'Minify');
+    expect(preview(w)).toBe(written);
+  });
+
+  it('keeps a name that is written twice, in order, and says so', async () => {
+    const w = open('structured');
+    await fill(w, 'u01-input', '{"a":1,"b":{},"a":2}');
+    await press(w, 'Minify');
+    expect(preview(w)).toBe('{"a":1,"b":{},"a":2}');
+    expect(w.text()).toContain('“a” is written more than once');
+  });
+
+  it('does not call two different numbers equal', async () => {
+    const w = open('structured');
+    await press(w, 'Compare');
+    await fill(w, 'u01-input', '{"id":9007199254740993}');
+    await fill(w, 'u01-secondary', '{"id":9007199254740992}');
+    expect(preview(w)).toContain('-   "id": 9007199254740993');
+    expect(preview(w)).toContain('+   "id": 9007199254740992');
+  });
+
+  it('still reports text that is not JSON', async () => {
+    const w = open('structured');
+    await fill(w, 'u01-input', '{bad');
+    expect(alerts(w)).not.toBe('');
+  });
+
+  it('shows token claims with their digits unchanged', async () => {
+    const part = (text: string) => btoa(text).replace(/=+$/, '');
+    const w = open('http-jwt');
+    await fill(w, 'u06-jwt', `${part('{"alg":"none"}')}.${part('{"id":9007199254740993}')}.x`);
+    expect(preview(w)).toContain('9007199254740993');
+  });
+});
+
+describe('code made from records', () => {
+  const uneven = '[{"id":1},{"id":2,"amount":37}]';
+
+  async function generate(input: string, target = 'TypeScript') {
+    const w = open('codegen');
+    await fill(w, 'u02-input', input);
+    await press(w, target);
+    return w;
+  }
+
+  it('takes the fields of every record', async () => {
+    const sql = preview(await generate(uneven, 'SQL INSERT'));
+    expect(sql).toContain('("id", "amount") VALUES (1, NULL);');
+    expect(sql).toContain('("id", "amount") VALUES (2, 37);');
+    expect(preview(await generate(uneven))).toContain('amount?: number;');
+    expect(preview(await generate(uneven, 'Dart'))).toContain('final int? amount;');
+    expect(preview(await generate(uneven, 'PHP'))).toContain('public ?int $amount,');
+  });
+
+  it('widens a type to fit every record', async () => {
+    const input = '[{"v":89,"w":"a"},{"v":249.5,"w":2},{"v":1,"w":null}]';
+    expect(preview(await generate(input, 'Dart'))).toContain('final num v;');
+    expect(preview(await generate(input))).toContain('w: string | number | null;');
+    expect(preview(await generate(input, 'PHP'))).toContain('public float $v,');
+  });
+
+  it('quotes names and values in SQL', async () => {
+    const sql = preview(await generate('[{"a\\") --":"it\'s","n":9007199254740993}]', 'SQL INSERT'));
+    expect(sql).toBe('INSERT INTO "invoicerecord" ("a"") --", "n") VALUES (\'it\'\'s\', 9007199254740993);');
+  });
+
+  it('writes nested values as JSON', async () => {
+    const sql = preview(await generate('{"a":{"b":9007199254740993},"c":[1,"x"]}', 'SQL INSERT'));
+    expect(sql).toContain('VALUES (\'{"b":9007199254740993}\', \'[1,"x"]\');');
+  });
+
+  it('gives fields that are not identifiers a valid name', async () => {
+    const input = '{"first name":"a","class":"b"}';
+    expect(preview(await generate(input))).toContain('"first name": string;');
+    const dart = preview(await generate(input, 'Dart'));
+    expect(dart).toContain('final String first_name;');
+    expect(dart).toContain('final String class_;');
+    expect(preview(await generate(input, 'PHP'))).toContain('public string $first_name,');
+  });
+
+  it('refuses what it would otherwise leave out', async () => {
+    expect(alerts(await generate('[{"id":1},5]', 'SQL INSERT'))).toContain('Item 2 is not an object');
+    expect(alerts(await generate('[{"id":1,"id":2}]', 'SQL INSERT'))).toContain('“id” is written more than once');
+  });
+});
+
+describe('patterns', () => {
+  async function search(pattern: string, text: string) {
+    const w = open('utilities');
+    await fill(w, 'u04-pattern', pattern);
+    await fill(w, 'u04-input', text);
+    return w;
+  }
+
+  it('finds matches apart from the page', async () => {
+    const made = workers(true);
+    const w = await search('b+', 'abbbc');
+    await settle();
+    expect(preview(w)).toContain('#1 @1: bbb');
+    expect(made.length).toBeGreaterThan(0);
+  });
+
+  it('stops a pattern that takes too long', async () => {
+    vi.useFakeTimers();
+    const made = workers(false);
+    const w = await search('(a+)+$', 'aaaaaaaaaaaa!');
+    await vi.advanceTimersByTimeAsync(2500);
+    await flushPromises();
+    expect(alerts(w)).toContain('takes too long');
+    expect(made.every((m) => m.stopped)).toBe(true);
+  });
+
+  it('searches past the first 64,000 characters', async () => {
+    workers(true);
+    const w = await search('END', 'a'.repeat(64_001) + 'END');
+    await settle();
+    expect(preview(w)).toContain('#1 @64001: END');
+  });
+
+  it('says when only the start of the text was searched', async () => {
+    workers(true);
+    const w = await search('END', 'a'.repeat(1_000_001) + 'END');
+    await settle();
+    expect(preview(w)).toContain('Only the first 1,000,000 characters were searched.');
+  });
+});
+
+describe('times', () => {
+  async function time(raw: string) {
+    const w = open('utilities');
+    await press(w, 'Unix Time');
+    await fill(w, 'u04-ts', raw);
+    return w;
+  }
+
+  it('reads milliseconds as milliseconds and says so', async () => {
+    const w = await time('946684800000');
+    expect(preview(w)).toContain('UTC: 2000-01-01T00:00:00.000Z');
+    expect(preview(w)).toContain('Read as: milliseconds');
+  });
+
+  it('reads seconds as seconds and says so', async () => {
+    const w = await time('946684800');
+    expect(preview(w)).toContain('UTC: 2000-01-01T00:00:00.000Z');
+    expect(preview(w)).toContain('Read as: seconds');
+  });
+
+  it('lets the unit be chosen', async () => {
+    const w = await time('946684800');
+    await fill(w, 'u04-unit', 'milliseconds');
+    expect(preview(w)).toContain('UTC: 1970-01-11');
+  });
+
+  it('refuses a number that is neither', async () => {
+    expect(alerts(await time('1700000000000000'))).toContain('microseconds');
+  });
+
+  it('refuses cron fields that are out of range', async () => {
+    const w = open('utilities');
+    await press(w, 'Cron');
+    for (const bad of ['99 25 45 13 9', 'a b c d e', '*/0 * * * *', '5-1 * * * *', '* * 0 * *', '1,, * * * *']) {
+      await fill(w, 'u04-cron', bad);
+      expect(alerts(w), bad).not.toBe('');
+      expect(preview(w), bad).not.toContain('Minute:');
+    }
+    for (const good of ['0 9 * * 1-5', '*/15 0-23/2 1,15 jan-mar sun', '59 23 31 12 7']) {
+      await fill(w, 'u04-cron', good);
+      expect(alerts(w), good).toBe('');
+      expect(preview(w), good).toContain('Minute:');
+    }
+  });
+});
+
+describe('text for Wi-Fi and contact codes', () => {
+  it('carries only what was typed', async () => {
+    const w = open('codes');
+    await press(w, 'vCard');
+    expect(w.find('[data-testid="copy-output-btn"]').attributes('disabled')).toBeDefined();
+    await fill(w, 'u08-vname', 'Sam');
+    expect(preview(w)).toBe('BEGIN:VCARD\nVERSION:3.0\nFN:Sam\nEND:VCARD');
+    await fill(w, 'u08-vphone', '555 01');
+    expect(preview(w)).toContain('TEL:555 01');
+    await press(w, 'Wi-Fi');
+    expect(value(w, 'u08-ssid')).toBe('');
+  });
+
+  it('keeps commas and semicolons inside one value of a contact', async () => {
+    const w = open('codes');
+    await press(w, 'vCard');
+    await fill(w, 'u08-vname', 'Sam, the\\second');
+    await fill(w, 'u08-vorg', 'Acme; Sales');
+    expect(preview(w)).toContain('FN:Sam\\, the\\\\second\n');
+    expect(preview(w)).toContain('ORG:Acme\\; Sales\n');
+  });
+
+  it('asks before typed text is lost, and not for an empty page', async () => {
+    const w = mount(DevToolsView, { props: { id: 'tool-9', initialTool: 'codes' } });
+    expect(unsaved.get('tool-9')!()).toBe(false);
+    await press(w, 'Wi-Fi');
+    await fill(w, 'u08-ssid', 'HomeNet');
+    expect(unsaved.get('tool-9')!()).toBe(true);
+    await press(w, 'Clear');
+    expect(unsaved.get('tool-9')!()).toBe(false);
+    w.unmount();
+    expect(unsaved.has('tool-9')).toBe(false);
+  });
+
+  it('clears Wi-Fi and contact values too', async () => {
+    const w = open('codes');
+    await press(w, 'Wi-Fi');
+    await fill(w, 'u08-ssid', 'HomeNet');
+    await fill(w, 'u08-pass', 'secret');
+    await press(w, 'vCard');
+    await fill(w, 'u08-vname', 'Sam');
+    await press(w, 'Clear');
+    expect(value(w, 'u08-vname')).toBe('');
+    await press(w, 'Wi-Fi');
+    expect(value(w, 'u08-ssid')).toBe('');
+    expect(value(w, 'u08-pass')).toBe('');
+  });
+
+  it('clears the time, the schedule and the log filter', async () => {
+    const w = open('utilities');
+    await press(w, 'Unix Time');
+    await fill(w, 'u04-ts', '5');
+    await press(w, 'Clear');
+    expect(value(w, 'u04-ts')).toBe('');
+    await press(w, 'Cron');
+    expect(value(w, 'u04-cron')).toBe('');
+    expect(alerts(w)).toBe('');
+  });
+});
+
+describe('what the tools say they do', () => {
+  it('names only what has a control', () => {
+    const said = DEV_TOOLS.map((t) => [t.title, t.summary, t.example.label, ...t.keywords].join(' ')).join(' ');
+    for (const absent of [/xml/i, /yaml/i, /toml/i, /v7/i, /timezone/i, /checksum/i, /sha-?256/i])
+      expect(said).not.toMatch(absent);
+    for (const absent of [/data uri/i, /line ending/i, /\bcase\b/i, /stack trace/i, /schema/i, /svg and inert/i])
+      expect(said).not.toMatch(absent);
+  });
+});
+
+describe('the text in a code', () => {
+  it('is written as the engine writes it', () => {
+    expect(buildWifiPayload('Net;1', 'left over', 'nopass')).toBe('WIFI:T:nopass;S:Net\\;1;P:;H:false;;');
+    expect(buildVCardPayload({ name: ' Sam ', org: 'Acme', email: 's@example.com', phone: '555 01' })).toBe(
+      'BEGIN:VCARD\nVERSION:3.0\nFN:Sam\nORG:Acme\nEMAIL:s@example.com\nTEL:555 01\nEND:VCARD',
+    );
+  });
+});
+
+describe('QR codes and barcodes', () => {
+  const drawn = () => app.calls.filter(([n, a]) => n === 'runTool' && a.kind === 'devtools.code').map(([, a]) => a);
+  const picture = (w: View) => decodeURIComponent(w.get('[data-testid="code-image"]').attributes('src')!);
+
+  async function codes(mode: string, id: string, typed: string) {
+    const w = open('codes');
+    await press(w, mode);
+    await fill(w, id, typed);
+    await flushPromises();
+    return w;
+  }
+
+  it('draws what each form holds', async () => {
+    for (const [mode, id, typed, symbology, payload] of [
+      ['Link or text', 'u08-url', 'https://example.com/a', 'qr', 'https://example.com/a'],
+      ['Wi-Fi', 'u08-ssid', 'Net;1', 'qr', 'WIFI:T:WPA;S:Net\\;1;P:;H:false;;'],
+      ['vCard', 'u08-vname', 'Sam', 'qr', 'BEGIN:VCARD\nVERSION:3.0\nFN:Sam\nEND:VCARD'],
+      ['EAN-13', 'u08-ean', '4006381333931', 'ean13', '4006381333931'],
+      ['Code 128', 'u08-bar', 'AB-12', 'code128', 'AB-12'],
+    ] as const) {
+      const w = await codes(mode, id, typed);
+      expect(drawn().at(-1), mode).toMatchObject({ params: { symbology, payload } });
+      expect(picture(w), mode).toContain(`<svg>${payload}</svg>`);
+    }
+  });
+
+  it('saves the code that is shown, as SVG or PNG', async () => {
+    const w = await codes('Link or text', 'u08-url', 'https://example.com');
+    for (const format of ['svg', 'png']) {
+      await w.get(`[data-testid="save-${format}-btn"]`).trigger('click');
+      await flushPromises();
+      expect(app.calls.find(([n, a]) => n === 'pickSave' && a.name === `qr-code.${format}`)).toBeTruthy();
+      expect(drawn().at(-1)).toEqual({
+        kind: 'devtools.code',
+        handles: [],
+        params: { symbology: 'qr', payload: 'https://example.com', format },
+        saveGrant: 'chosen',
+      });
+    }
+  });
+
+  it('draws nothing for a wrong check digit', async () => {
+    const w = await codes('EAN-13', 'u08-ean', '4006381333932');
+    expect(w.find('[data-testid="code-image"]').exists()).toBe(false);
+    expect(drawn()).toEqual([]);
+  });
+});
+
+describe('what is shown, copied and saved', () => {
+  it('is the same text', async () => {
+    for (const tool of DEV_TOOLS) {
+      app.calls.length = 0;
+      app.copied.length = 0;
+      const w = open(tool.id);
+      await press(w, 'Load example');
+      if (tool.id === 'utilities') await press(w, 'Unix Time');
+      await flushPromises();
+      const shown = w.get('[data-testid="preview-output"]').element.textContent;
+      await w.get('[data-testid="copy-output-btn"]').trigger('click');
+      await w.get('[data-testid="save-output-btn"]').trigger('click');
+      await flushPromises();
+      const saved = app.calls.find(([n, a]) => n === 'runTool' && a.kind === 'devtools.save')?.[1].params.content;
+      expect(app.copied, tool.id).toEqual([saved]);
+      expect(shown, tool.id).toBe(saved);
+    }
+  });
+});

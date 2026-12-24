@@ -3,7 +3,7 @@ use ff_core::{FfError, Result};
 use ff_export::{
     archive::{self, ArchiveFormat, CreateOptions, ExtractOptions},
     folder_diff::{compare_folders, FolderCompareOptions},
-    manifest_transfer::{self, ReceiveConflictPolicy},
+    manifest_transfer::{self, ReceiveConflictPolicy, ReceiveItemState},
     sync::{execute_sync, plan_sync, SyncConflictPolicy, SyncDirection, SyncOptions},
 };
 use serde_json::json;
@@ -247,27 +247,36 @@ pub fn manifest_receive(
     let raw = fs::read(&manifest_path).map_err(|_| FfError::invalid("the manifest cannot be read"))?;
     let manifest = serde_json::from_slice(&raw).map_err(|e| FfError::invalid(format!("transfer manifest: {e}")))?;
     if !apply {
-        let plan = manifest_transfer::review_receive_plan(&manifest, &source, &destination, None, policy)?;
-        let ok = plan.review_required_files == 0 && plan.conflict_files == 0;
+        let seen = manifest_transfer::load_session_state(&state)?;
+        let plan = manifest_transfer::review_receive_plan(&manifest, &source, &destination, seen.as_ref(), policy)?;
+        let failed = plan
+            .items
+            .iter()
+            .filter(|i| i.state == ReceiveItemState::Failed)
+            .count();
+        let ok = plan.review_required_files == 0 && plan.conflict_files == 0 && failed == 0;
         print_json(
             as_json,
             &json!({
                 "version": 1,
                 "preview": true,
                 "pending": plan.pending_files,
+                "already": plan.already_verified_files,
                 "review": plan.review_required_files,
                 "conflicts": plan.conflict_files,
+                "failed": failed,
             }),
             &format!(
-                "pending {}, need review {}, conflicts {}",
-                plan.pending_files, plan.review_required_files, plan.conflict_files
+                "pending {}, already verified {}, need review {}, conflicts {}, failed {failed}",
+                plan.pending_files, plan.already_verified_files, plan.review_required_files, plan.conflict_files
             ),
         );
         return Ok(ok);
     }
     let report =
         manifest_transfer::execute_receive_session(&manifest, &source, &destination, &state, policy, &|| false)?;
-    let ok = report.failed_files == 0 && report.review_required_files == 0;
+    // A file left alone because another is in its place has not arrived either.
+    let ok = report.failed_files == 0 && report.review_required_files == 0 && report.conflict_files == 0;
     print_json(
         as_json,
         &json!({
@@ -275,11 +284,18 @@ pub fn manifest_receive(
             "copied": report.copied_files,
             "already": report.already_verified_files,
             "review": report.review_required_files,
+            "conflicts": report.conflict_files,
+            "skipped": report.skipped_files,
             "failed": report.failed_files,
         }),
         &format!(
-            "copied {}, already verified {}, need review {}",
-            report.copied_files, report.already_verified_files, report.review_required_files
+            "copied {}, already verified {}, need review {}, conflicts {}, skipped {}, failed {}",
+            report.copied_files,
+            report.already_verified_files,
+            report.review_required_files,
+            report.conflict_files,
+            report.skipped_files,
+            report.failed_files
         ),
     );
     Ok(ok)

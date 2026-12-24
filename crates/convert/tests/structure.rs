@@ -356,3 +356,166 @@ fn pages_without_anything_on_them_are_no_problem() {
     assert!(l.iter().all(|p| p.blocks.is_empty()));
     assert!(text::html(&l, "t").contains("page-2") && tables::collect(&l, &Default::default()).is_empty());
 }
+
+/// One A4 page with the drawing given. Every letter of its fonts `F` and `B` is 0.6 of the size wide.
+fn drawn_page(content: &str) -> Vec<u8> {
+    drawn_with(content, None)
+}
+/// As [`drawn_page`]. With `letters`, the codes of the first font stand for other characters.
+fn drawn_with(content: &str, letters: Option<&[(char, char)]>) -> Vec<u8> {
+    let mut objects: Vec<String> = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".into(),
+        "<</Type/Pages/Kids[5 0 R]/Count 1>>".into(),
+    ];
+    for n in ["Courier", "Courier-Bold"] {
+        let map = if n == "Courier" && letters.is_some() {
+            "/ToUnicode 7 0 R"
+        } else {
+            ""
+        };
+        objects.push(format!(
+            "<</Type/Font/Subtype/Type1/BaseFont/{n}/Encoding/WinAnsiEncoding{map}>>"
+        ));
+    }
+    objects.push(
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 6 0 R/Resources<</Font<</F 3 0 R/B 4 0 R>>>>>>"
+            .into(),
+    );
+    objects.push(format!("<</Length {}>>stream\n{content}\nendstream", content.len()));
+    if let Some(letters) = letters {
+        let map: String = letters
+            .iter()
+            .map(|(code, c)| format!("<{:02X}> <{:04X}>\n", *code as u32, *c as u32))
+            .collect();
+        let cmap = format!(
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /T def /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange {} beginbfchar\n{map}endbfchar endcmap end end",
+            letters.len()
+        );
+        objects.push(format!("<</Length {}>>stream\n{cmap}\nendstream", cmap.len()));
+    }
+    let (mut pdf, mut places) = ("%PDF-1.7\n".to_owned(), vec![]);
+    for (n, o) in objects.iter().enumerate() {
+        places.push(pdf.len());
+        pdf += &format!("{} 0 obj\n{o}\nendobj\n", n + 1);
+    }
+    let start = pdf.len();
+    pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    pdf.extend(places.iter().map(|p| format!("{p:010} 00000 n \n")));
+    pdf += &format!(
+        "trailer<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n",
+        objects.len() + 1
+    );
+    pdf.into_bytes()
+}
+const ORDER: [[&str; 3]; 4] = [
+    ["Item", "Quantity", "Amount"],
+    ["Paper", "12", "54.00"],
+    ["Envelopes", "4", "13.00"],
+    ["Toner", "2", "122.00"],
+];
+const EDGES: [f32; 4] = [60.0, 200.0, 300.0, 400.0];
+/// The words of one row. Numbers are set to the right, and so is their heading unless asked otherwise.
+fn order_row(row: usize, baseline: f32, ink: &str, heading_left: bool) -> String {
+    let font = if row == 0 { "B" } else { "F" };
+    let mut s = String::new();
+    for (c, text) in ORDER[row].iter().enumerate() {
+        let x = if c == 0 || row == 0 && heading_left {
+            EDGES[c] + 6.0
+        } else {
+            EDGES[c + 1] - 6.0 - 6.0 * text.len() as f32
+        };
+        s += &format!("BT {ink} /{font} 10 Tf {x} {baseline} Td ({text}) Tj ET\n");
+    }
+    s
+}
+fn level(y: f32) -> String {
+    format!("0.7 G 0.6 w 60 {y} m 400 {y} l S\n")
+}
+fn order_read(page: &str) {
+    let l = layout::pages(&drawn_page(page)).unwrap();
+    let t = tables::collect(&l, &Default::default());
+    let found: Vec<_> = t.iter().map(tables::rows).collect();
+    assert_eq!(found, [ORDER.map(|r| r.map(str::to_owned).to_vec()).to_vec()]);
+}
+
+#[test]
+fn a_heading_on_a_painted_band_keeps_its_columns() {
+    // The band has no upright lines; the rows under it have all of them.
+    let mut page = "0.1 0.2 0.4 rg 60 738 340 22 re f\n".to_owned() + &order_row(0, 745.0, "1 g", false);
+    for r in 1..4 {
+        let y = 760.0 - 22.0 * r as f32;
+        page += &(order_row(r, y - 15.0, "0 g", false) + &level(y) + &level(y - 22.0));
+        for x in EDGES {
+            page += &format!("0.7 G {x} {y} m {x} {} l S\n", y - 22.0);
+        }
+    }
+    order_read(&page);
+}
+
+#[test]
+fn a_painted_heading_that_stands_apart_from_its_lines_is_not_left_out() {
+    let mut page = "0.2 g 60 742 340 22 re f\n".to_owned() + &order_row(0, 749.0, "1 g", false);
+    for r in 1..4 {
+        let y = 736.0 - 22.0 * (r - 1) as f32;
+        page += &(order_row(r, y - 15.0, "0 g", false) + &level(y) + &level(y - 22.0));
+        for x in EDGES {
+            page += &format!("0.7 G {x} {y} m {x} {} l S\n", y - 22.0);
+        }
+    }
+    order_read(&page);
+}
+
+#[test]
+fn painted_heading_cells_give_their_columns_to_the_rows_under_them() {
+    // Cells painted one by one with a little room between them, and rows without any lines.
+    let mut page = String::new();
+    for c in 0..3 {
+        page += &format!(
+            "0.2 g {} 738 {} 22 re f\n",
+            EDGES[c] + 1.0,
+            EDGES[c + 1] - EDGES[c] - 2.0
+        );
+    }
+    page += &order_row(0, 745.0, "1 g", false);
+    for r in 1..4 {
+        page += &order_row(r, 745.0 - 28.0 * r as f32, "0 g", false);
+    }
+    order_read(&page);
+}
+
+#[test]
+fn a_heading_set_left_over_numbers_set_right_is_one_column() {
+    let mut page = String::new();
+    for r in 0..4 {
+        page += &order_row(r, 745.0 - 22.0 * r as f32, "0 g", true);
+    }
+    order_read(&page);
+}
+
+#[test]
+fn words_written_from_the_right_are_read_from_the_right() {
+    // Painted from the left, as a page shows them: the second word first, each from its last letter.
+    let hebrew = [('a', '\u{5D0}'), ('b', '\u{5D1}'), ('c', '\u{5D2}'), ('d', '\u{5D3}')];
+    let page = drawn_with("BT /F 12 Tf 60 700 Td (dc ba) Tj ET", Some(&hebrew));
+    let found = text::plain(&layout::pages(&page).unwrap());
+    assert_eq!(found.trim(), "\u{5D0}\u{5D1} \u{5D2}\u{5D3}");
+    // Words painted one by one stand in the same order.
+    let page = drawn_with(
+        "BT /F 12 Tf 60 700 Td (dc) Tj ET BT /F 12 Tf 90 700 Td (ba) Tj ET",
+        Some(&hebrew),
+    );
+    let found = text::plain(&layout::pages(&page).unwrap());
+    assert_eq!(found.trim(), "\u{5D0}\u{5D1} \u{5D2}\u{5D3}");
+}
+
+#[test]
+fn what_a_page_says_its_letters_stand_for_is_what_is_read() {
+    // The Bengali vowel is drawn before the consonant it is spoken after.
+    let bengali = [('a', '\u{9BF}'), ('b', '\u{995}')];
+    let page = drawn_with(
+        "/Span <</ActualText <FEFF099509BF>>> BDC BT /F 12 Tf 60 700 Td (ab) Tj ET EMC",
+        Some(&bengali),
+    );
+    let found = text::plain(&layout::pages(&page).unwrap());
+    assert_eq!(found.trim(), "\u{995}\u{9BF}");
+}

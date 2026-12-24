@@ -209,6 +209,7 @@ pub fn ruled(level: &[[f32; 3]], upright: &[[f32; 3]], segs: &[Seg]) -> Vec<Grid
             cells,
             ruled: true,
         };
+        g.part_cells(segs);
         g.fill(segs);
         let full = g.cells.iter().filter(|c| !c.spans.is_empty()).count();
         // Lines without words are a drawing.
@@ -230,6 +231,64 @@ pub fn ruled(level: &[[f32; 3]], upright: &[[f32; 3]], segs: &[Seg]) -> Vec<Grid
 }
 
 impl Grid {
+    /// Parts a cell that lacks its upright lines when the words in it plainly stand in separate columns, as
+    /// they do in a heading on a painted band.
+    fn part_cells(&mut self, segs: &[Seg]) {
+        let mut parted = vec![];
+        for c in &mut self.cells {
+            if c.down != 1 || c.across < 2 {
+                continue;
+            }
+            let area = Area {
+                x: self.xs[c.col],
+                y: self.ys[c.row],
+                w: self.xs[c.col + c.across] - self.xs[c.col],
+                h: self.ys[c.row + 1] - self.ys[c.row],
+            };
+            let words: Vec<(Area, f32)> = segs
+                .iter()
+                .filter(|s| s.turn == 0 && s.thing.is_none())
+                .flat_map(|s| s.words.iter().map(|w| (w.1, s.size)))
+                .filter(|w| {
+                    let (x, y) = centre(&w.0);
+                    inside(&area, x, y)
+                })
+                .collect();
+            let clear = |edge: f32| {
+                let before = words.iter().filter(|w| centre(&w.0).0 < edge);
+                let after = words.iter().filter(|w| centre(&w.0).0 >= edge);
+                let left = before.map(|w| w.0.right()).fold(f32::MIN, f32::max);
+                let right = after.map(|w| w.0.x).fold(f32::MAX, f32::min);
+                let size = words.iter().map(|w| w.1).fold(0.0, f32::max);
+                left <= edge + 0.5 && right >= edge - 0.5 && right - left > size * 0.6
+            };
+            let cuts: Vec<usize> = (c.col + 1..c.col + c.across).filter(|i| clear(self.xs[*i])).collect();
+            let ends: Vec<usize> = cuts.iter().copied().chain([c.col + c.across]).collect();
+            let mut from = c.col;
+            let used = ends
+                .iter()
+                .filter(|to| {
+                    let (l, r) = (self.xs[from], self.xs[**to]);
+                    from = **to;
+                    words.iter().any(|w| (l..r).contains(&centre(&w.0).0))
+                })
+                .count();
+            // A label that has its room to itself stays as wide as it is.
+            if used < 2 {
+                continue;
+            }
+            c.across = cuts[0] - c.col;
+            parted.extend(cuts.iter().zip(&ends[1..]).map(|(a, b)| GridCell {
+                row: c.row,
+                col: *a,
+                down: 1,
+                across: b - a,
+                ..Default::default()
+            }));
+        }
+        self.cells.extend(parted);
+        self.cells.sort_by_key(|c| (c.row, c.col));
+    }
     /// Puts every word into the cell that holds its centre.
     fn fill(&mut self, segs: &[Seg]) {
         let (nx, ny) = (self.cols(), self.rows());
@@ -375,10 +434,183 @@ impl Grid {
     }
 }
 
+/// Whether every word lies in one column, and how many columns have words.
+fn in_columns(xs: &[f32], segs: &[&Seg]) -> Option<usize> {
+    let mut used = std::collections::BTreeSet::new();
+    for (_, a) in segs.iter().flat_map(|s| &s.words) {
+        let col = xs.partition_point(|e| *e <= centre(a).0);
+        if col == 0 || col >= xs.len() {
+            return None;
+        }
+        let slack = 0.2 * a.w.max(2.0);
+        if a.x < xs[col - 1] - slack || a.right() > xs[col] + slack {
+            return None;
+        }
+        used.insert(col);
+    }
+    Some(used.len())
+}
+
+/// Joins a heading row on a painted band to the rows under it. The band often stands a little apart from
+/// them, or has the only lines of the table, so the heading would be read as running text or as a table of
+/// its own, and be left out of what is written.
+pub fn headed(mut grids: Vec<Grid>, fills: &[(Area, String)], segs: &[Seg]) -> Vec<Grid> {
+    let flat: Vec<&Seg> = segs.iter().filter(|s| s.turn == 0 && s.thing.is_none()).collect();
+    let painted: Vec<Area> = fills
+        .iter()
+        .filter(|f| !f.1.eq_ignore_ascii_case("#ffffff"))
+        .map(|f| f.0)
+        .collect();
+    let inside_of = |a: &Area, s: &Seg| {
+        let (x, y) = centre(&s.area);
+        inside(a, x, y)
+    };
+    let banded = |g: &Grid| {
+        let on: f32 = painted.iter().map(|f| shared(f, &g.area)).sum();
+        g.rows() == 1
+            && g.cols() > 1
+            && g.cells.iter().filter(|c| !c.spans.is_empty()).count() > 1
+            && on > g.area.w * g.area.h * 0.6
+    };
+    grids.sort_by(|a, b| a.area.y.total_cmp(&b.area.y));
+    // A heading with lines of its own, standing just above lines with the same columns.
+    let mut i = 0;
+    while i < grids.len() {
+        let below = banded(&grids[i])
+            .then(|| {
+                let g = &grids[i];
+                (i + 1..grids.len()).find(|k| {
+                    let b = &grids[*k];
+                    let gap = b.area.y - g.area.bottom();
+                    (-3.0..g.area.h).contains(&gap)
+                        && b.cols() == g.cols()
+                        && b.xs.iter().zip(&g.xs).all(|(a, b)| (a - b).abs() < 8.0)
+                })
+            })
+            .flatten();
+        let Some(k) = below else {
+            i += 1;
+            continue;
+        };
+        let top = grids.remove(i);
+        let b = &mut grids[k - 1];
+        b.cells.iter_mut().for_each(|c| c.row += 1);
+        b.cells.splice(0..0, top.cells);
+        b.ys.insert(0, top.ys[0]);
+        b.area = union(&b.area, &top.area);
+    }
+    // A heading on a painted band above a table with lines.
+    let all: Vec<Area> = grids.iter().map(|g| g.area).collect();
+    for g in grids.iter_mut().filter(|g| g.rows() > 1 && g.cols() > 1) {
+        let near: Vec<&Area> = painted
+            .iter()
+            .filter(|f| {
+                let gap = g.area.y - f.bottom();
+                (-3.0..f.h).contains(&gap) && f.h < 60.0 && f.x > g.area.x - 12.0 && f.right() < g.area.right() + 12.0
+            })
+            .collect();
+        let Some(first) = near.first() else { continue };
+        let band = near.iter().fold(**first, |a, f| union(&a, f));
+        if band.w < g.area.w * 0.9 || all.iter().any(|a| *a != g.area && shared(a, &band) > 0.0) {
+            continue;
+        }
+        let top = g.ys[0];
+        let words: Vec<&Seg> = flat
+            .iter()
+            .copied()
+            .filter(|s| inside_of(&band, s) && centre(&s.area).1 < top)
+            .collect();
+        if in_columns(&g.xs, &words).is_none_or(|n| n < 2) {
+            continue;
+        }
+        g.cells.iter_mut().for_each(|c| c.row += 1);
+        g.cells.splice(
+            0..0,
+            (0..g.xs.len() - 1).map(|col| GridCell {
+                col,
+                down: 1,
+                across: 1,
+                ..Default::default()
+            }),
+        );
+        g.ys.insert(0, band.y.min(top - 1.0));
+        g.area = union(&g.area, &band);
+        g.fill(&words.into_iter().cloned().collect::<Vec<_>>());
+    }
+    // A heading with lines of its own above rows that have none.
+    let all: Vec<Area> = grids.iter().map(|g| g.area).collect();
+    for g in grids.iter_mut().filter(|g| banded(g)) {
+        let under: Vec<Seg> = flat
+            .iter()
+            .copied()
+            .filter(|s| {
+                let (x, y) = centre(&s.area);
+                y > g.area.bottom() && x > g.area.x && x < g.area.right() && !all.iter().any(|a| inside(a, x, y))
+            })
+            .cloned()
+            .collect();
+        let mut found: Vec<Area> = vec![];
+        let mut words = vec![];
+        for line in crate::layout::lines(under) {
+            let area = line_box(&line);
+            let last = found.last().copied().unwrap_or(g.area);
+            let parts: Vec<&Seg> = line.iter().collect();
+            if area.y - last.bottom() > area.h * 2.2 || in_columns(&g.xs, &parts).is_none_or(|n| n < 2) {
+                break;
+            }
+            found.push(area);
+            words.extend(line);
+        }
+        let Some(end) = found.last().map(Area::bottom) else {
+            continue;
+        };
+        let cols = g.cols();
+        let edges = found.windows(2).map(|w| (w[0].bottom() + w[1].y) / 2.0);
+        g.ys.extend(edges.chain([end]));
+        g.cells.extend((0..found.len() * cols).map(|i| GridCell {
+            row: i / cols + 1,
+            col: i % cols,
+            down: 1,
+            across: 1,
+            ..Default::default()
+        }));
+        g.area.h = end - g.area.y;
+        g.fill(&words);
+    }
+    grids
+}
+
 /// One line of text of a possible table: its pieces from the left.
 pub type Line = Vec<Seg>;
 fn line_box(l: &Line) -> Area {
     l.iter().skip(1).fold(l[0].area, |a, s| union(&a, &s.area))
+}
+
+/// A heading set to the left over numbers set to the right looks like two columns: one that only the
+/// heading uses, beside one that everything but the heading uses. They are one.
+fn split_heading(cols: &mut Vec<(f32, f32)>, lines: &[&Line]) {
+    let Some((head, body)) = lines.split_first() else {
+        return;
+    };
+    if body.len() < 2 || !head.iter().all(|s| s.look.bold) {
+        return;
+    }
+    let holds = |l: &Line, c: (f32, f32)| l.iter().any(|s| s.area.x < c.1 && s.area.right() > c.0);
+    let mut i = 0;
+    while i + 1 < cols.len() {
+        let (a, b) = (cols[i], cols[i + 1]);
+        let apart = |h: (f32, f32), o: (f32, f32)| {
+            holds(head, h)
+                && !holds(head, o)
+                && body.iter().all(|l| !holds(l, h))
+                && body.iter().filter(|l| holds(l, o)).count() * 2 > body.len()
+        };
+        if apart(a, b) || apart(b, a) {
+            cols[i].1 = b.1;
+            cols.remove(i + 1);
+        }
+        i += 1;
+    }
 }
 
 /// Builds a table from lines whose pieces stand under each other. `edges` are column limits set by hand.
@@ -429,6 +661,7 @@ pub fn aligned(lines: &[Line], edges: Option<&[f32]>, area: Option<Area>) -> Opt
             if cols.windows(2).any(|w| w[1].0 < w[0].1) {
                 return None;
             }
+            split_heading(&mut cols, &lines);
             cols.windows(2).map(|w| (w[0].1 + w[1].0) / 2.0).collect()
         }
     };

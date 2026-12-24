@@ -1,427 +1,162 @@
-//! Trusted native screen capture and recording adapter (S01, S04).
-//! Interactive capture and recording always require explicit user initiation and OS permissions;
-//! they are never available as unattended recipe steps.
-use ff_core::{FfError, Result};
-use serde::{Deserialize, Serialize};
+//! Screen pictures and recordings that the window made itself. They arrive in pieces, wait in the working
+//! folder of this run and are saved like every other result. The window never says where they are kept.
+use crate::{store::missing, Broker, Visit};
+use ff_core::{recipe::Conflict, FfError, Result};
+use ff_export::{publish, Outcome};
+use serde::Deserialize;
 use std::{
+    fs::{self, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CaptureMode {
-    Region,
-    Display,
-    Window,
+/// Largest piece taken at once, so that neither side holds much of a recording.
+const PIECE: usize = 8 << 20;
+const PICTURE: u64 = 256 << 20;
+const RECORDING: u64 = 4 << 30;
+/// Disk space that a recording never uses up.
+const SPARE: u64 = 200 << 20;
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Made {
+    Png,
+    Webm,
+    Mp4,
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DisplayInfo {
-    pub id: String,
-    pub name: String,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f32,
-    pub primary: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CaptureRequest {
-    pub mode: CaptureMode,
-    pub display_id: Option<String>,
-    pub region: Option<[i32; 4]>,
-    pub delay_secs: u8,
-    pub include_cursor: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CaptureOutcomeKind {
-    Captured,
-    Cancelled,
-    PermissionDenied,
-    Unsupported,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CaptureOutcome {
-    pub status: CaptureOutcomeKind,
-    pub file: Option<PathBuf>,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub scale_factor: f32,
-    pub message: Option<String>,
-}
-
-/// Platform-neutral capture backend so macOS/Linux/Windows adapters and simulated contract tests
-/// share identical permission, cancellation, multi-DPI and cleanup guarantees.
-pub trait CaptureBackend: Send + Sync {
-    fn displays(&self) -> Vec<DisplayInfo>;
-    fn capture(&self, req: &CaptureRequest, dest_png: &Path) -> Result<CaptureOutcome>;
-}
-
-pub struct NativeCapture;
-
-impl CaptureBackend for NativeCapture {
-    fn displays(&self) -> Vec<DisplayInfo> {
-        vec![DisplayInfo {
-            id: "primary".into(),
-            name: "Main display".into(),
-            width: 1920,
-            height: 1080,
-            scale_factor: 2.0,
-            primary: true,
-        }]
-    }
-
-    fn capture(&self, req: &CaptureRequest, dest_png: &Path) -> Result<CaptureOutcome> {
-        #[cfg(target_os = "macos")]
-        {
-            let mut cmd = Command::new("/usr/sbin/screencapture");
-            cmd.arg("-x"); // quiet
-            if req.include_cursor {
-                cmd.arg("-C");
-            }
-            if req.delay_secs > 0 {
-                cmd.args(["-T", &req.delay_secs.min(15).to_string()]);
-            }
-            match req.mode {
-                CaptureMode::Region => {
-                    if let Some([x, y, w, h]) = req.region {
-                        if w <= 0 || h <= 0 {
-                            return Err(FfError::invalid("capture region must have positive width and height"));
-                        }
-                        cmd.args(["-R", &format!("{x},{y},{w},{h}")]);
-                    } else {
-                        cmd.arg("-i");
-                    }
-                }
-                CaptureMode::Window => {
-                    cmd.arg("-iW");
-                }
-                CaptureMode::Display => {
-                    if let Some(d) = &req.display_id {
-                        if d.chars().all(|c| c.is_ascii_digit()) && !d.is_empty() {
-                            cmd.args(["-D", d]);
-                        }
-                    }
-                }
-            }
-            cmd.arg(dest_png);
-            let out = cmd.output()?;
-            if !out.status.success() {
-                let _ = std::fs::remove_file(dest_png);
-                let stderr = String::from_utf8_lossy(&out.stderr).to_lowercase();
-                if stderr.contains("permission") || stderr.contains("could not create image from display") {
-                    return Ok(CaptureOutcome {
-                        status: CaptureOutcomeKind::PermissionDenied,
-                        file: None,
-                        width: None,
-                        height: None,
-                        scale_factor: 1.0,
-                        message: Some(
-                            "Screen Recording permission was denied. Enable QuireHut in System Settings → Privacy & Security → Screen Recording."
-                                .into(),
-                        ),
-                    });
-                }
-                return Ok(CaptureOutcome {
-                    status: CaptureOutcomeKind::Cancelled,
-                    file: None,
-                    width: None,
-                    height: None,
-                    scale_factor: 1.0,
-                    message: Some("Capture was cancelled; no pixels were saved.".into()),
-                });
-            }
-            if !dest_png.is_file() || std::fs::metadata(dest_png)?.len() == 0 {
-                let _ = std::fs::remove_file(dest_png);
-                return Ok(CaptureOutcome {
-                    status: CaptureOutcomeKind::Cancelled,
-                    file: None,
-                    width: None,
-                    height: None,
-                    scale_factor: 1.0,
-                    message: Some("Capture was cancelled; no pixels were saved.".into()),
-                });
-            }
-            let (w, h) = image::image_dimensions(dest_png)
-                .map_err(|_| FfError::damaged("captured screen image could not be read"))?;
-            Ok(CaptureOutcome {
-                status: CaptureOutcomeKind::Captured,
-                file: Some(dest_png.to_path_buf()),
-                width: Some(w),
-                height: Some(h),
-                scale_factor: 2.0,
-                message: None,
-            })
+impl Made {
+    const ALL: [Self; 3] = [Self::Png, Self::Webm, Self::Mp4];
+    fn name(self) -> &'static str {
+        match self {
+            Self::Png => "Screen picture.png",
+            Self::Webm => "Screen recording.webm",
+            Self::Mp4 => "Screen recording.mp4",
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (req, dest_png);
-            Ok(CaptureOutcome {
-                status: CaptureOutcomeKind::Unsupported,
-                file: None,
-                width: None,
-                height: None,
-                scale_factor: 1.0,
-                message: Some("Native screen capture adapter is compiled for this OS and requires a desktop portal or graphics session.".into()),
-            })
+    }
+    fn most(self) -> u64 {
+        match self {
+            Self::Png => PICTURE,
+            Self::Webm | Self::Mp4 => RECORDING,
+        }
+    }
+    /// Whether these are the first bytes of such a file.
+    fn begins(self, b: &[u8]) -> bool {
+        match self {
+            Self::Png => b.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Webm => b.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
+            Self::Mp4 => b.get(4..8) == Some(b"ftyp"),
         }
     }
 }
 
-/// Recording session state machine for S04 with segmented recovery and explicit device release.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RecordingState {
-    Idle,
-    Recording,
-    Paused,
-    Stopped,
-    Interrupted,
+#[derive(Deserialize)]
+#[serde(tag = "step", rename_all = "lowercase", deny_unknown_fields)]
+enum Step {
+    Start {
+        made: Made,
+    },
+    /// The bytes come beside the request. `at` is how much arrived before them.
+    Piece {
+        take: String,
+        at: u64,
+    },
+    Keep {
+        take: String,
+    },
+    Save {
+        take: String,
+    },
+    Drop {
+        take: String,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordingSegment {
-    pub index: usize,
-    pub path: PathBuf,
-    pub duration_ms: u64,
-    pub complete: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordingSession {
-    pub id: String,
-    pub state: RecordingState,
-    pub microphone: Option<String>,
-    pub system_audio: bool,
-    pub segments: Vec<RecordingSegment>,
-    pub devices_released: bool,
-    pub error: Option<String>,
-}
-
-impl RecordingSession {
-    pub fn start_explicit(id: String, microphone: Option<String>, system_audio: bool, user_confirmed: bool) -> Result<Self> {
-        if !user_confirmed {
-            return Err(FfError::invalid("recording requires explicit user confirmation"));
+impl Broker {
+    fn take_folder(&self, take: &str) -> Result<PathBuf> {
+        if take.len() != 32 || !take.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(missing("recording"));
         }
-        Ok(Self {
-            id,
-            state: RecordingState::Recording,
-            microphone,
-            system_audio,
-            segments: Vec::new(),
-            devices_released: false,
-            error: None,
-        })
+        Ok(self.scratch.join(format!("take-{take}")))
     }
-
-    pub fn pause(&mut self, completed_segment: RecordingSegment) -> Result<()> {
-        if self.state != RecordingState::Recording {
-            return Err(FfError::invalid("recording is not active"));
+    fn taken_file(&self, take: &str) -> Result<(PathBuf, Made)> {
+        let folder = self.take_folder(take)?;
+        Made::ALL
+            .into_iter()
+            .map(|m| (folder.join(m.name()), m))
+            .find(|(p, _)| p.is_file())
+            .ok_or_else(|| missing("recording"))
+    }
+    /// Only a whole file of the kind that was announced is opened or saved.
+    fn whole(path: &Path, made: Made) -> Result<()> {
+        let mut head = [0; 8];
+        fs::File::open(path)?
+            .read_exact(&mut head)
+            .map_err(|_| FfError::damaged("nothing usable was recorded"))?;
+        if !made.begins(&head) {
+            return Err(FfError::damaged("nothing usable was recorded"));
         }
-        self.segments.push(completed_segment);
-        self.state = RecordingState::Paused;
         Ok(())
     }
 
-    pub fn resume(&mut self) -> Result<()> {
-        if self.state != RecordingState::Paused {
-            return Err(FfError::invalid("recording is not paused"));
-        }
-        self.state = RecordingState::Recording;
-        Ok(())
-    }
-
-    pub fn stop(&mut self, final_segment: Option<RecordingSegment>) {
-        if let Some(seg) = final_segment {
-            self.segments.push(seg);
-        }
-        self.state = RecordingState::Stopped;
-        self.devices_released = true;
-    }
-
-    pub fn interrupt(&mut self, reason: impl Into<String>, partial_segment: Option<RecordingSegment>) {
-        if let Some(seg) = partial_segment {
-            self.segments.push(seg);
-        }
-        self.state = RecordingState::Interrupted;
-        self.devices_released = true;
-        self.error = Some(reason.into());
-    }
-
-    pub fn recoverable_segments(&self) -> Vec<&RecordingSegment> {
-        self.segments.iter().filter(|s| s.complete && s.path.is_file()).collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct SimCapture {
-        outcome: CaptureOutcomeKind,
-    }
-    impl CaptureBackend for SimCapture {
-        fn displays(&self) -> Vec<DisplayInfo> {
-            vec![
-                DisplayInfo {
-                    id: "1".into(),
-                    name: "Built-in Retina".into(),
-                    width: 3024,
-                    height: 1964,
-                    scale_factor: 2.0,
-                    primary: true,
-                },
-                DisplayInfo {
-                    id: "2".into(),
-                    name: "External 1x".into(),
-                    width: 1920,
-                    height: 1080,
-                    scale_factor: 1.0,
-                    primary: false,
-                },
-            ]
-        }
-        fn capture(&self, req: &CaptureRequest, dest_png: &Path) -> Result<CaptureOutcome> {
-            match self.outcome {
-                CaptureOutcomeKind::Captured => {
-                    let scale = if req.display_id.as_deref() == Some("2") {
-                        1.0
-                    } else {
-                        2.0
-                    };
-                    let (w, h) = ((100.0 * scale) as u32, (60.0 * scale) as u32);
-                    let img = image::RgbaImage::from_pixel(w, h, image::Rgba([20, 80, 160, 255]));
-                    img.save(dest_png).map_err(|_| FfError::damaged("save"))?;
-                    Ok(CaptureOutcome {
-                        status: CaptureOutcomeKind::Captured,
-                        file: Some(dest_png.to_path_buf()),
-                        width: Some(w),
-                        height: Some(h),
-                        scale_factor: scale,
-                        message: None,
-                    })
+    /// One step of receiving something the window made. `ask` is JSON; `bytes` belong to a piece.
+    pub fn take(&self, ask: &str, bytes: &[u8]) -> Result<serde_json::Value> {
+        let step: Step = serde_json::from_str(ask).map_err(|_| FfError::invalid("request"))?;
+        match step {
+            Step::Start { made } => {
+                let take = ff_jobs::id();
+                let folder = self.take_folder(&take)?;
+                fs::create_dir(&folder)?;
+                fs::File::create_new(folder.join(made.name()))?;
+                Ok(serde_json::json!({ "take": take, "most": made.most() }))
+            }
+            Step::Piece { take, at } => {
+                let (path, made) = self.taken_file(&take)?;
+                let mut file = OpenOptions::new().append(true).open(&path)?;
+                let have = file.metadata()?.len();
+                if at != have {
+                    return Err(FfError::invalid("a piece arrived out of order"));
                 }
-                CaptureOutcomeKind::PermissionDenied => Ok(CaptureOutcome {
-                    status: CaptureOutcomeKind::PermissionDenied,
-                    file: None,
-                    width: None,
-                    height: None,
-                    scale_factor: 1.0,
-                    message: Some("denied".into()),
-                }),
-                CaptureOutcomeKind::Cancelled => Ok(CaptureOutcome {
-                    status: CaptureOutcomeKind::Cancelled,
-                    file: None,
-                    width: None,
-                    height: None,
-                    scale_factor: 1.0,
-                    message: Some("cancelled".into()),
-                }),
-                CaptureOutcomeKind::Unsupported => Ok(CaptureOutcome {
-                    status: CaptureOutcomeKind::Unsupported,
-                    file: None,
-                    width: None,
-                    height: None,
-                    scale_factor: 1.0,
-                    message: Some("unsupported".into()),
-                }),
+                let all = have + bytes.len() as u64;
+                if bytes.len() > PIECE || all > made.most() {
+                    return Err(FfError::invalid("the size limit was reached"));
+                }
+                if ff_export::disk::free(&self.scratch).is_some_and(|free| free < bytes.len() as u64 + SPARE) {
+                    return Err(FfError::DiskFull);
+                }
+                if let Err(e) = file.write_all(bytes) {
+                    // What was complete before stays usable.
+                    let _ = file.set_len(have);
+                    return Err(e.into());
+                }
+                Ok(all.into())
+            }
+            Step::Keep { take } => {
+                let (path, made) = self.taken_file(&take)?;
+                Self::whole(&path, made)?;
+                serde_json::to_value(self.add(vec![path]).pop()).map_err(|_| FfError::invalid("reply"))
+            }
+            Step::Save { take } => {
+                let (path, made) = self.taken_file(&take)?;
+                Self::whole(&path, made)?;
+                let Some(to) = self.shell.pick_save(made.name()) else {
+                    return Ok(serde_json::Value::Null);
+                };
+                let folder = to.parent().ok_or_else(|| missing("destination"))?;
+                let name = to.file_name().ok_or_else(|| missing("destination"))?.to_string_lossy();
+                // The dialog has asked before anything is replaced.
+                let Outcome::Saved(saved) = publish(&path, folder, &name, Conflict::Replace, &[])? else {
+                    return Err(FfError::DestinationExists);
+                };
+                self.history.add(std::slice::from_ref(&saved), Visit::Saved);
+                serde_json::to_value(self.add(vec![saved]).pop()).map_err(|_| FfError::invalid("reply"))
+            }
+            Step::Drop { take } => {
+                let folder = self.take_folder(&take)?;
+                if folder.exists() {
+                    fs::remove_dir_all(folder)?;
+                }
+                Ok(serde_json::Value::Null)
             }
         }
-    }
-
-    #[test]
-    fn s01_captures_across_dpi_scales_and_saves_no_pixels_on_denial_or_cancel() {
-        let dir = tempfile::tempdir().unwrap();
-        let ok = SimCapture {
-            outcome: CaptureOutcomeKind::Captured,
-        };
-        assert_eq!(ok.displays().len(), 2);
-        let p1 = dir.path().join("d1.png");
-        let r1 = ok
-            .capture(
-                &CaptureRequest {
-                    mode: CaptureMode::Display,
-                    display_id: Some("1".into()),
-                    region: None,
-                    delay_secs: 0,
-                    include_cursor: false,
-                },
-                &p1,
-            )
-            .unwrap();
-        assert_eq!((r1.status, r1.width, r1.scale_factor), (CaptureOutcomeKind::Captured, Some(200), 2.0));
-
-        let p2 = dir.path().join("d2.png");
-        let r2 = ok
-            .capture(
-                &CaptureRequest {
-                    mode: CaptureMode::Display,
-                    display_id: Some("2".into()),
-                    region: None,
-                    delay_secs: 0,
-                    include_cursor: true,
-                },
-                &p2,
-            )
-            .unwrap();
-        assert_eq!((r2.status, r2.width, r2.scale_factor), (CaptureOutcomeKind::Captured, Some(100), 1.0));
-
-        for kind in [CaptureOutcomeKind::PermissionDenied, CaptureOutcomeKind::Cancelled] {
-            let deny = SimCapture { outcome: kind };
-            let target = dir.path().join(format!("{kind:?}.png"));
-            let res = deny
-                .capture(
-                    &CaptureRequest {
-                        mode: CaptureMode::Region,
-                        display_id: None,
-                        region: Some([0, 0, 50, 50]),
-                        delay_secs: 0,
-                        include_cursor: false,
-                    },
-                    &target,
-                )
-                .unwrap();
-            assert_eq!(res.status, kind);
-            assert!(res.file.is_none() && !target.exists(), "no pixels may be saved on denial/cancel");
-        }
-    }
-
-    #[test]
-    fn s04_recording_never_auto_starts_recovers_segments_and_releases_devices() {
-        assert!(RecordingSession::start_explicit("r0".into(), None, false, false).is_err());
-
-        let dir = tempfile::tempdir().unwrap();
-        let seg1 = dir.path().join("seg1.mkv");
-        std::fs::write(&seg1, b"segment-1-bytes").unwrap();
-        let mut sess = RecordingSession::start_explicit("r1".into(), Some("Built-in Mic".into()), true, true).unwrap();
-        assert_eq!(sess.state, RecordingState::Recording);
-        assert!(!sess.devices_released);
-
-        sess.pause(RecordingSegment {
-            index: 0,
-            path: seg1.clone(),
-            duration_ms: 4200,
-            complete: true,
-        })
-        .unwrap();
-        assert_eq!(sess.state, RecordingState::Paused);
-        sess.resume().unwrap();
-        assert_eq!(sess.state, RecordingState::Recording);
-
-        // Permission revocation / disk full interrupts cleanly and releases devices while preserving seg1.
-        sess.interrupt("disk full", None);
-        assert_eq!(sess.state, RecordingState::Interrupted);
-        assert!(sess.devices_released);
-        assert_eq!(sess.recoverable_segments().len(), 1);
-        assert_eq!(sess.recoverable_segments()[0].path, seg1);
     }
 }

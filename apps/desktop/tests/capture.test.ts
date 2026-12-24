@@ -1,348 +1,926 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  addAnnotation,
-  canRedoAnnotation,
-  canUndoAnnotation,
-  clampRectToDisplay,
-  commitPermanentRemoval,
-  createAnnotationHistory,
-  createRecordingState,
-  discardInterruptedSegments,
-  extractTableFromOcrRows,
-  finishStoppingRecording,
-  formatRecordingTimer,
-  handleRecordingInterruption,
-  isAutomatedRecipeAllowed,
-  isDestructiveTool,
-  logicalToPhysicalRect,
-  measureSpan,
-  ocrTableToDataTable,
-  pauseRecording,
-  physicalToLogicalRect,
-  recordSegment,
-  recoverInterruptedSegments,
-  redoAnnotation,
-  resolveCapturePermission,
-  resumeRecording,
-  rgbaToHex,
-  rgbaToHsl,
-  rgbaToRgb,
-  startRecording,
-  stopRecording,
-  tickRecording,
-  toggleAudioSource,
-  undoAnnotation,
-  validateShortcut,
-  type DisplayInfo,
+  colourAt,
+  createRecorder,
+  distance,
+  duration,
+  recordingFormat,
+  support,
+  takePicture,
+  textOf,
+  watchScreen,
+  webview,
+  type Host,
+  type Screen,
+  type Sink,
 } from '@/lib/capture';
+import { AppError } from '@/lib/bridge';
+import { notices, settings, tabs, unsaved } from '@/lib/store';
 import CaptureView from '@/views/CaptureView.vue';
+import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { OcrPage } from '@/bindings/OcrPage';
 
-describe('S01 screen capture helpers', () => {
-  it('scales logical and physical rectangles accurately across mixed DPI displays', () => {
-    const rect = { x: 100, y: 50, width: 320, height: 180 };
-    const retina = logicalToPhysicalRect(rect, 2);
-    expect(retina).toEqual({ x: 200, y: 100, width: 640, height: 360 });
-    expect(physicalToLogicalRect(retina, 2)).toEqual(rect);
+const bridge = vi.hoisted(() => ({
+  call: vi.fn(),
+  draw: vi.fn(),
+}));
+vi.mock('@/lib/bridge', async (real) => ({
+  ...(await real<typeof import('@/lib/bridge')>()),
+  call: bridge.call,
+  draw: bridge.draw,
+}));
 
-    const frac = logicalToPhysicalRect(rect, 1.5);
-    expect(frac).toEqual({ x: 150, y: 75, width: 480, height: 270 });
-    expect(physicalToLogicalRect(frac, 1.5)).toEqual(rect);
+/* ── Stand-ins for what a web view offers ── */
 
-    const display: DisplayInfo = {
-      id: 'd2',
-      name: 'External',
-      x: 1512,
-      y: 0,
-      width: 1920,
-      height: 1080,
-      scaleFactor: 1.5,
-      primary: false,
+class Track extends EventTarget {
+  readyState: 'live' | 'ended' = 'live';
+  constructor(readonly kind: 'video' | 'audio') {
+    super();
+  }
+  stop() {
+    this.readyState = 'ended';
+  }
+  /** The system took it away. */
+  end() {
+    this.readyState = 'ended';
+    this.dispatchEvent(new Event('ended'));
+  }
+}
+class Stream {
+  constructor(readonly tracks: Track[]) {}
+  getTracks = () => this.tracks;
+  getVideoTracks = () => this.tracks.filter((t) => t.kind === 'video');
+  getAudioTracks = () => this.tracks.filter((t) => t.kind === 'audio');
+  addTrack = (t: Track) => void this.tracks.push(t);
+  get live() {
+    return this.tracks.some((t) => t.readyState === 'live');
+  }
+}
+class Recorder {
+  static made: Recorder[] = [];
+  static types = ['video/webm'];
+  static isTypeSupported = (t: string) => Recorder.types.includes(t);
+  state: 'inactive' | 'recording' | 'paused' = 'inactive';
+  ondataavailable: ((e: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  timeslice = 0;
+  constructor(
+    readonly stream: Stream,
+    readonly options: { mimeType: string },
+  ) {
+    Recorder.made.push(this);
+  }
+  start(timeslice: number) {
+    this.state = 'recording';
+    this.timeslice = timeslice;
+  }
+  pause() {
+    this.state = 'paused';
+  }
+  resume() {
+    this.state = 'recording';
+  }
+  stop() {
+    this.state = 'inactive';
+    queueMicrotask(() => this.onstop?.());
+  }
+  give(...bytes: number[]) {
+    this.ondataavailable?.({ data: new Blob([new Uint8Array(bytes)]) });
+  }
+}
+const PNG = new Uint8Array([137, 80, 78, 71]);
+/** A screen of 400 by 200 pixels, shared with sound when `sound` is set. */
+function world(sound = false) {
+  const video = new Track('video'),
+    speakers = new Track('audio'),
+    shared = new Stream(sound ? [video, speakers] : [video]),
+    mouth = new Track('audio'),
+    voice = new Stream([mouth]),
+    devices = {
+      getDisplayMedia: vi.fn(async (_?: DisplayMediaStreamOptions) => shared as unknown as MediaStream),
+      getUserMedia: vi.fn(async () => voice as unknown as MediaStream),
+    },
+    part = new Track('video'),
+    cut = { track: part as unknown as MediaStreamTrack, close: vi.fn() },
+    screen: Screen = { png: vi.fn(async () => PNG), size: () => [400, 200], cut: vi.fn(() => cut), close: vi.fn() },
+    both = new Track('audio'),
+    mixed = { track: both as unknown as MediaStreamTrack, close: vi.fn() },
+    host: Host = {
+      devices,
+      Recorder: Recorder as unknown as typeof MediaRecorder,
+      chromium: true,
+      see: vi.fn(async () => screen),
+      stream: (tracks) => new Stream(tracks as unknown as Track[]) as unknown as MediaStream,
+      mix: vi.fn(async () => mixed),
     };
-    expect(clampRectToDisplay({ x: 1400, y: -20, width: 500, height: 2000 }, display)).toEqual({
-      x: 1512,
-      y: 0,
-      width: 388,
-      height: 1080,
+  return { shared, voice, video, speakers, mouth, part, cut, both, mixed, devices, screen, host };
+}
+const picture = (name: string, handle = name): OpenedFile => ({
+  handle,
+  name,
+  bytes: 4,
+  revision: 'r',
+  info: { type: 'image', width: 4, height: 2 } as unknown as OpenedFile['info'],
+  error: null,
+});
+function store(most = 1000) {
+  const held = new Map<string, number[]>(),
+    saved: string[] = [];
+  let n = 0;
+  const sink = {
+    held,
+    saved,
+    start: vi.fn(async () => {
+      const take = `take${++n}`;
+      held.set(take, []);
+      return { take, most };
+    }),
+    piece: vi.fn(async (take: string, at: number, bytes: Uint8Array) => {
+      expect(at).toBe(held.get(take)!.length);
+      held.get(take)!.push(...bytes);
+    }),
+    keep: vi.fn(async (take: string) => picture('Screen recording.webm', take)),
+    save: vi.fn(async (take: string): Promise<OpenedFile | null> => {
+      saved.push(take);
+      return picture('saved.webm');
+    }),
+    drop: vi.fn(async (take: string) => void held.delete(take)),
+  };
+  return sink satisfies Sink;
+}
+const settle = async () => {
+  await flushPromises();
+  await new Promise((r) => setTimeout(r, 0));
+  await flushPromises();
+};
+
+beforeEach(() => {
+  Recorder.made = [];
+  Recorder.types = ['video/webm'];
+  notices.splice(0);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  tabs.splice(0);
+  unsaved.clear();
+});
+
+describe('what the web view offers', () => {
+  it('keeps each control unavailable with a reason when its part is missing', () => {
+    const none = support({ ...world().host, devices: undefined, Recorder: undefined });
+    expect(none.picture).toMatch(/can’t capture the screen/);
+    expect(none.record).toMatch(/can’t capture the screen/);
+    expect(none.microphone).not.toBe('');
+
+    const { host } = world();
+    expect(support(host)).toEqual({ picture: '', record: '', microphone: '', sound: '', area: '' });
+    // WebKit never captures sound with the screen, and stops drawing behind other windows.
+    const webkit = support({ ...host, chromium: false });
+    expect(webkit.sound).toMatch(/can’t record the computer’s sound/);
+    expect(webkit.area).toMatch(/window is hidden/);
+    Recorder.types = [];
+    expect(support(host).picture).toBe('');
+    expect(support(host).record).toMatch(/GStreamer/);
+  });
+});
+
+describe('recording', () => {
+  it('asks each web view for an MP4 that it can really make, and for WebM only without one', () => {
+    const { host } = world();
+    Recorder.types = ['video/webm', 'video/mp4', 'video/mp4;codecs=avc1,opus', 'video/mp4;codecs=avc3,opus'];
+    // Not "avc1": a shared window that changes size would break the file.
+    expect(recordingFormat(host)).toEqual({ mime: 'video/mp4;codecs=avc3,opus', made: 'mp4' });
+    // WebKit says yes to "avc3" and then records nothing.
+    expect(recordingFormat({ ...host, chromium: false })?.mime).toBe('video/mp4');
+    Recorder.types = ['video/webm'];
+    expect(recordingFormat(host)?.made).toBe('webm');
+    expect(recordingFormat({ ...host, chromium: false })?.made).toBe('webm');
+  });
+
+  async function running(options = { microphone: false }, sink = store()) {
+    const w = world();
+    let now = 0;
+    const r = createRecorder(w.host, sink, () => now);
+    void r.start(options);
+    await settle();
+    return { ...w, r, sink, made: () => Recorder.made[0]!, pass: (ms: number) => ((now += ms), r.tick()) };
+  }
+
+  it('says it is recording only once data has really arrived', async () => {
+    const t = await running();
+    expect(t.r.state.phase).toBe('starting');
+    expect(t.made().timeslice).toBeGreaterThan(0);
+    t.pass(5000);
+    expect(t.r.state.elapsed).toBe(0);
+    t.made().give();
+    expect(t.r.state.phase).toBe('starting');
+    t.made().give(1, 2, 3);
+    expect(t.r.state.phase).toBe('recording');
+  });
+
+  it('writes the pieces in their order, leaves out paused time and keeps the file when stopped', async () => {
+    const t = await running({ microphone: true });
+    expect(t.made().stream.getAudioTracks()).toHaveLength(1);
+    t.made().give(1, 2);
+    t.pass(2000);
+    t.r.pause();
+    expect(t.made().state).toBe('paused');
+    expect(t.r.state.phase).toBe('paused');
+    t.pass(60_000);
+    t.r.resume();
+    expect(t.made().state).toBe('recording');
+    t.pass(1000);
+    t.made().give(3, 4, 5);
+    await t.r.stop();
+    expect(t.sink.held.get('take1')).toEqual([1, 2, 3, 4, 5]);
+    expect(t.r.state).toMatchObject({ phase: 'done', elapsed: 3000, bytes: 5, note: '' });
+    expect(t.r.state.result?.take).toBe('take1');
+    expect(t.shared.live || t.voice.live).toBe(false);
+  });
+
+  it('records nothing and says why when the screen is refused', async () => {
+    const w = world(),
+      sink = store();
+    w.devices.getDisplayMedia.mockRejectedValue(new DOMException('no', 'NotAllowedError'));
+    const r = createRecorder(w.host, sink);
+    await r.start({ microphone: false });
+    expect(r.state.phase).toBe('idle');
+    expect(r.state.problem).toMatch(/Nothing was shared/);
+    expect(sink.start).not.toHaveBeenCalled();
+  });
+
+  it('lets go of the screen when the microphone is refused', async () => {
+    const w = world(),
+      sink = store();
+    w.devices.getUserMedia.mockRejectedValue(new DOMException('no', 'NotAllowedError'));
+    const r = createRecorder(w.host, sink);
+    await r.start({ microphone: true });
+    expect(r.state.problem).toMatch(/microphone was not allowed/);
+    expect(w.shared.live).toBe(false);
+    expect(Recorder.made).toHaveLength(0);
+  });
+
+  it('stops a screen that is shared after the request was cancelled', async () => {
+    const w = world(),
+      sink = store();
+    let answer!: (s: MediaStream) => void;
+    w.devices.getDisplayMedia.mockReturnValue(new Promise<MediaStream>((ok) => (answer = ok)));
+    const r = createRecorder(w.host, sink);
+    void r.start({ microphone: false });
+    expect(r.state.phase).toBe('asking');
+    await r.stop();
+    answer(w.shared as unknown as MediaStream);
+    await settle();
+    expect(w.shared.live).toBe(false);
+    expect(r.state.phase).toBe('idle');
+    expect(Recorder.made).toHaveLength(0);
+  });
+
+  it('keeps what was recorded when sharing stops or a permission is taken back', async () => {
+    const t = await running();
+    t.made().give(7);
+    t.shared.tracks[0]!.end();
+    await settle();
+    expect(t.r.state.phase).toBe('done');
+    expect(t.r.state.note).toBe('Screen sharing ended.');
+    expect(t.sink.held.get('take1')).toEqual([7]);
+  });
+
+  it('says so when the system stops the recorder', async () => {
+    const t = await running();
+    t.made().give(7);
+    t.made().stop();
+    await settle();
+    expect(t.r.state.phase).toBe('done');
+    expect(t.r.state.note).toBe('The system stopped the recording.');
+  });
+
+  it('stops and keeps what was written when a piece cannot be written', async () => {
+    const t = await running();
+    t.made().give(1);
+    await settle();
+    t.sink.piece.mockRejectedValueOnce(new AppError({ code: 'diskFull' } as never));
+    t.made().give(2);
+    await settle();
+    expect(t.r.state.phase).toBe('done');
+    expect(t.r.state.note).toMatch(/could not be written/);
+    expect(t.r.state.bytes).toBe(1);
+    expect(t.shared.live).toBe(false);
+  });
+
+  it('stops at the most one recording can hold', async () => {
+    const t = await running({ microphone: false }, store(3));
+    t.made().give(1, 2);
+    t.made().give(3, 4);
+    await settle();
+    expect(t.r.state.phase).toBe('done');
+    expect(t.r.state.note).toMatch(/the most one recording can hold/);
+    expect(t.sink.held.get('take1')).toEqual([1, 2]);
+  });
+
+  it('gives up and says nothing was recorded when the recorder gives no data', async () => {
+    vi.useFakeTimers();
+    const w = world(),
+      sink = store();
+    const r = createRecorder(w.host, sink);
+    void r.start({ microphone: false });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(r.state.phase).toBe('idle');
+    expect(r.state.problem).toMatch(/Nothing was recorded/);
+    expect(r.state.result).toBeNull();
+    expect(w.shared.live).toBe(false);
+    expect(sink.held.size).toBe(0);
+  });
+
+  it('removes what was recorded when cancelled', async () => {
+    const t = await running();
+    t.made().give(1);
+    await t.r.cancel();
+    expect(t.sink.drop).toHaveBeenCalledWith('take1');
+    expect(t.sink.keep).not.toHaveBeenCalled();
+    expect(t.r.state.phase).toBe('idle');
+    expect(t.shared.live).toBe(false);
+  });
+});
+
+describe('computer sound', () => {
+  async function started(w: ReturnType<typeof world>, options: { microphone: boolean; computer: boolean }) {
+    const r = createRecorder(w.host, store());
+    void r.start(options);
+    await settle();
+    return r;
+  }
+  const heard = () => Recorder.made[0]!.stream.getAudioTracks();
+
+  it('is asked for only when it is wanted', async () => {
+    const w = world();
+    await started(w, { microphone: false, computer: false });
+    expect(w.devices.getDisplayMedia.mock.calls[0]![0]).toMatchObject({ audio: false });
+    const v = world(true);
+    await started(v, { microphone: false, computer: true });
+    expect(v.devices.getDisplayMedia.mock.calls[0]![0]).toMatchObject({
+      systemAudio: 'include',
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
   });
 
-  it('never saves pixels when permission is denied, cancelled, or unsupported', () => {
-    const sampleRect = { x: 0, y: 0, width: 800, height: 600 };
-    for (const state of ['denied', 'cancelled', 'unsupported'] as const) {
-      const outcome = resolveCapturePermission(state, 'temp-asset-99', sampleRect);
-      expect(outcome.status).toBe(state);
-      expect(outcome.savedPixels).toBe(false);
-      expect(outcome.assetId).toBeNull();
-      expect(outcome.rect).toBeNull();
+  it('is said to be recorded only when the choice really came with sound', async () => {
+    const w = world(true),
+      r = await started(w, { microphone: false, computer: true });
+    expect(r.state.computer).toBe('on');
+    expect(heard()).toEqual([w.speakers]);
+    Recorder.made = [];
+    const without = await started(world(), { microphone: false, computer: true });
+    expect(without.state.computer).toBe('missing');
+    expect(heard()).toEqual([]);
+  });
+
+  it('is mixed with the microphone into the one track a recording holds', async () => {
+    const w = world(true),
+      r = await started(w, { microphone: true, computer: true });
+    expect(w.host.mix).toHaveBeenCalledWith([w.shared, w.voice]);
+    expect(heard()).toEqual([w.both]);
+    expect(r.state).toMatchObject({ computer: 'on', microphone: true });
+    Recorder.made[0]!.give(1);
+    await r.stop();
+    expect([w.speakers, w.mouth, w.video].map((t) => t.readyState)).toEqual(['ended', 'ended', 'ended']);
+    expect(w.mixed.close).toHaveBeenCalled();
+  });
+
+  it('records nothing when the two sounds cannot be mixed', async () => {
+    const w = world(true);
+    vi.mocked(w.host.mix).mockRejectedValue(new DOMException('no', 'NotSupportedError'));
+    const r = await started(w, { microphone: true, computer: true });
+    expect(r.state.problem).toMatch(/could not be mixed/);
+    expect(Recorder.made).toHaveLength(0);
+    expect(w.shared.live || w.voice.live).toBe(false);
+  });
+
+  it('ends the recording when it stops, and keeps what there is', async () => {
+    const w = world(true),
+      r = await started(w, { microphone: true, computer: true });
+    Recorder.made[0]!.give(1);
+    w.speakers.end();
+    await settle();
+    expect(r.state.phase).toBe('done');
+    expect(r.state.note).toBe('The computer’s sound stopped.');
+  });
+});
+
+describe('an area of the screen', () => {
+  async function choosing(w = world()) {
+    const sink = store(),
+      r = createRecorder(w.host, sink);
+    void r.start({ microphone: false, area: true });
+    await settle();
+    return { ...w, r, sink };
+  }
+  const area = { x: 10, y: 20, w: 100, h: 50 };
+
+  it('is chosen over the shared screen before anything is recorded', async () => {
+    const t = await choosing();
+    expect(t.r.state).toMatchObject({ phase: 'choosing', size: [400, 200] });
+    expect(t.r.state.live).toEqual(t.shared);
+    expect(Recorder.made).toHaveLength(0);
+    expect(t.sink.start).not.toHaveBeenCalled();
+
+    t.r.choose(area);
+    await settle();
+    expect(t.screen.cut).toHaveBeenCalledWith(area);
+    expect(Recorder.made[0]!.stream.getVideoTracks()).toEqual([t.part]);
+    Recorder.made[0]!.give(1);
+    // What is shown is what is recorded.
+    expect(t.r.state.live?.getVideoTracks()).toEqual([t.part]);
+    await t.r.stop();
+    expect(t.r.state.phase).toBe('done');
+    expect(t.cut.close).toHaveBeenCalled();
+    expect(t.shared.live).toBe(false);
+  });
+
+  it('records nothing when the choice is cancelled or sharing ends during it', async () => {
+    const t = await choosing();
+    await t.r.stop();
+    await settle();
+    expect(t.r.state.phase).toBe('idle');
+    expect(t.shared.live).toBe(false);
+    const u = await choosing();
+    u.video.end();
+    await settle();
+    expect(u.r.state).toMatchObject({ phase: 'idle', live: null });
+    expect(u.r.state.problem).toMatch(/Nothing was recorded/);
+    // Cancel pressed in the same moment as the choice.
+    const v = await choosing();
+    v.r.choose(area);
+    void v.r.cancel();
+    await settle();
+    expect(v.r.state.phase).toBe('idle');
+    expect(v.screen.cut).not.toHaveBeenCalled();
+    expect(Recorder.made).toHaveLength(0);
+  });
+
+  it('is drawn on a worker’s ticks, with even sides, and black where the window has shrunk', async () => {
+    vi.useFakeTimers();
+    const video = document.createElement('video');
+    video.play = vi.fn(async () => undefined);
+    Object.defineProperties(video, {
+      srcObject: { value: null, writable: true },
+      readyState: { value: 2 },
+      videoWidth: { value: 400, writable: true },
+      videoHeight: { value: 200, writable: true },
+    });
+    const drawn: unknown[][] = [],
+      context = { fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn((...a: unknown[]) => drawn.push(a.slice(1))) },
+      track = new Track('video');
+    let made: HTMLCanvasElement | undefined;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+      made = this;
+      return context as never;
+    });
+    HTMLCanvasElement.prototype.captureStream = () => new Stream([track]) as unknown as MediaStream;
+    const ticks: { onmessage: (() => void) | null; terminate: () => void }[] = [];
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage: (() => void) | null = null;
+        terminate = vi.fn();
+        constructor() {
+          ticks.push(this);
+        }
+      },
+    );
+    const screen = await watchScreen(new Stream([new Track('video')]) as unknown as MediaStream, video);
+    const part = screen.cut({ x: 11, y: 20, w: 101, h: 51 });
+    expect([made!.width, made!.height]).toEqual([100, 50]);
+    const before = drawn.length;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(drawn.length).toBe(before);
+    ticks[0]!.onmessage!();
+    expect(drawn.at(-1)).toEqual([11, 20, 100, 50, 0, 0, 100, 50]);
+    Object.assign(video, { videoWidth: 50 });
+    context.fillRect.mockClear();
+    ticks[0]!.onmessage!();
+    expect(context.fillRect).toHaveBeenCalledWith(0, 0, 100, 50);
+    part.close();
+    expect(ticks[0]!.terminate).toHaveBeenCalled();
+    expect(track.readyState).toBe('ended');
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('mixing sounds', () => {
+  it('joins every source into one track, and fails when the web view will not run it', async () => {
+    const joined: unknown[] = [],
+      track = new Track('audio');
+    let allowed = true;
+    const close = vi.fn(async () => undefined);
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        state = 'suspended';
+        close = close;
+        resume = async () => void (this.state = allowed ? 'running' : 'suspended');
+        createMediaStreamDestination = () => ({ stream: new Stream([track]) });
+        createMediaStreamSource = (s: unknown) => ({ connect: () => joined.push(s) });
+      },
+    );
+    const one = {} as MediaStream,
+      two = {} as MediaStream;
+    const mixed = await webview().mix([one, two]);
+    expect(joined).toEqual([one, two]);
+    expect(mixed.track).toBe(track);
+    mixed.close();
+    expect(close).toHaveBeenCalledTimes(1);
+    allowed = false;
+    await expect(webview().mix([one, two])).rejects.toMatchObject({ name: 'NotSupportedError' });
+    expect(close).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('a picture of the screen', () => {
+  it('keeps one frame and stops sharing', async () => {
+    const w = world(),
+      sink = store();
+    const shot = await takePicture(w.host, sink, 0, vi.fn(), () => false);
+    expect(shot?.take).toBe('take1');
+    expect(sink.held.get('take1')).toEqual([...PNG]);
+    expect(w.shared.live).toBe(false);
+  });
+
+  it('keeps nothing when it is cancelled during the wait', async () => {
+    vi.useFakeTimers();
+    const w = world(),
+      sink = store();
+    let off = false;
+    const waiting = vi.fn();
+    const shot = takePicture(w.host, sink, 3, waiting, () => off);
+    await vi.advanceTimersByTimeAsync(1000);
+    off = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await shot).toBeNull();
+    expect(waiting).toHaveBeenCalledWith(3);
+    expect(w.screen.png).not.toHaveBeenCalled();
+    expect(sink.start).not.toHaveBeenCalled();
+    expect(w.shared.live).toBe(false);
+  });
+
+  it('is not taken before a frame arrives, and not at all if none does', async () => {
+    vi.useFakeTimers();
+    const video = document.createElement('video');
+    video.play = vi.fn(async () => undefined);
+    Object.defineProperties(video, {
+      srcObject: { value: null, writable: true },
+      readyState: { value: 0, writable: true },
+      videoWidth: { value: 0, writable: true },
+    });
+    const stream = new Stream([new Track('video')]) as unknown as MediaStream;
+    const none = expect(watchScreen(stream, video, 500)).rejects.toMatchObject({ name: 'TimeoutError' });
+    await vi.advanceTimersByTimeAsync(600);
+    await none;
+
+    const seen = vi.fn();
+    void watchScreen(stream, video, 500).then(seen);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(seen).not.toHaveBeenCalled();
+    Object.assign(video, { readyState: 2, videoWidth: 640 });
+    video.dispatchEvent(new Event('loadeddata'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toHaveBeenCalled();
+  });
+});
+
+describe('colours, distances and text', () => {
+  it('reads the colour of the pixel itself', () => {
+    const data = new Uint8ClampedArray([255, 0, 0, 255, 13, 92, 54, 255, 0, 0, 0, 0, 255, 255, 255, 128]);
+    expect(colourAt(data, 2, 1, 0)).toEqual({ hex: '#0D5C36', rgb: 'rgb(13, 92, 54)', hsl: 'hsl(151, 75%, 21%)' });
+    expect(colourAt(data, 2, 0, 1)?.hex).toBe('#00000000');
+    expect(colourAt(data, 2, 2, 0)).toBeNull();
+    expect(colourAt(data, 2, 0, 2)).toBeNull();
+  });
+
+  it('measures in picture pixels and writes times', () => {
+    expect(distance({ x: 1, y: 1 }, { x: 4, y: 5 })).toEqual({ dx: 3, dy: 4, length: 5 });
+    expect(duration(59_900)).toBe('00:59');
+    expect(duration(3_661_000)).toBe('01:01:01');
+  });
+
+  it('puts the recognised words back into lines', () => {
+    const word = (text: string, block: number, line: number, space = true) => ({ text, block, line, space });
+    const page = {
+      words: [word('Two', 0, 0), word('words', 0, 0), word('next', 0, 1, false), word('行', 0, 1), word('apart', 1, 2)],
+    };
+    expect(textOf(page as unknown as OcrPage)).toBe('Two words\nnext行\n\napart');
+  });
+});
+
+describe('the page', () => {
+  const stubs = { LanguageField: true };
+  // Four pixels across and two down.
+  const pixels = new Uint8ClampedArray(4 * 2 * 4).fill(255);
+  pixels.set([13, 92, 54, 255], (1 * 4 + 2) * 4);
+  beforeEach(() => {
+    // The stand-in stream is not a real one, which the test browser would refuse.
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, writable: true, value: null });
+    settings.ocrLanguages = ['eng'];
+    bridge.call.mockReset().mockImplementation(async (name: string) => {
+      if (name === 'pickFiles') return [picture('photo.png')];
+      if (name === 'open') return { session: 's1', info: { type: 'image' }, warnings: [] };
+      if (name === 'recognise') return { words: [{ text: 'Total', block: 0, line: 0, space: true, confidence: 0.99 }] };
+      return [];
+    });
+    bridge.draw.mockReset().mockResolvedValue({ width: 4, height: 2, full: [4, 2], warnings: [], data: pixels });
+  });
+  const page = (host: Host, sink: Sink = store(), files?: OpenedFile[]) =>
+    mount(CaptureView, { props: { id: 'c', host, sink, files }, global: { stubs } });
+  const at = (w: ReturnType<typeof page>, id: string) => w.find(`[data-testid="${id}"]`);
+  async function opened(w: ReturnType<typeof page>) {
+    await at(w, 'open-picture').trigger('click');
+    await settle();
+    at(w, 'picture-frame').element.querySelector('canvas')!.getBoundingClientRect = () =>
+      ({ left: 10, top: 20, width: 40, height: 20 }) as DOMRect;
+  }
+
+  it('shows no result before there is one, and no control it cannot honour', async () => {
+    const w = page({ ...world().host, devices: undefined, Recorder: undefined });
+    await settle();
+    expect(at(w, 'capture-unavailable').text()).toMatch(/can’t capture the screen/);
+    expect(at(w, 'take-picture').attributes('disabled')).toBeDefined();
+    expect(at(w, 'record-start').attributes('disabled')).toBeDefined();
+    expect(at(w, 'recording-state').text()).toBe('Nothing is being recorded.');
+    expect(at(w, 'recording-timer').exists()).toBe(false);
+    expect(at(w, 'picture-frame').exists()).toBe(false);
+    expect(w.find('video').exists()).toBe(false);
+    expect(unsaved.get('c')!()).toBe(false);
+  });
+
+  const button = (w: ReturnType<typeof page>, name: string) => w.findAll('button').find((b) => b.text() === name)!;
+  const toggle = (w: ReturnType<typeof page>, name: string) =>
+    w
+      .findAll('.toggle')
+      .find((t) => t.find('.label').text() === name)!
+      .find('button');
+
+  it('keeps what it cannot do in view, unavailable and with the reason', async () => {
+    const w = page({ ...world().host, chromium: false });
+    for (const name of ['Record computer sound', 'Record only an area', 'Leave out the pointer', 'Shortcut from other programs'])
+      expect(toggle(w, name).attributes('disabled'), name).toBeDefined();
+    expect(button(w, 'Scrolling picture').attributes('disabled')).toBeDefined();
+    const text = w.text();
+    expect(text).toContain('can’t record the computer’s sound');
+    expect(text).toContain('window is hidden');
+    expect(text).toContain('can’t scroll another program');
+    expect(text).toContain('a whole screen or a single window');
+    expect(toggle(page(world().host), 'Record computer sound').attributes('disabled')).toBeUndefined();
+  });
+
+  it('shows after the choice whether computer sound is being recorded', async () => {
+    for (const [sound, says] of [
+      [true, 'Computer sound: being recorded'],
+      [false, 'Computer sound: not being recorded'],
+    ] as const) {
+      Recorder.made = [];
+      const w = page(world(sound).host);
+      expect(w.text()).not.toContain('Computer sound:');
+      await toggle(w, 'Record computer sound').trigger('click');
+      await at(w, 'record-start').trigger('click');
+      await settle();
+      Recorder.made[0]!.give(1);
+      await settle();
+      expect(at(w, 'recording-sound').text()).toContain(says);
+      expect(at(w, 'recording-sound').text()).toContain('Microphone: off');
+      w.unmount();
     }
-
-    const ok = resolveCapturePermission('granted', 'asset-1', sampleRect);
-    expect(ok.savedPixels).toBe(true);
-    expect(ok.assetId).toBe('asset-1');
-    expect(ok.rect).toEqual(sampleRect);
   });
 
-  it('validates configurable shortcuts and rejects unattended recipe execution', () => {
-    expect(validateShortcut('shift + ctrl + s')).toEqual({
-      valid: true,
-      normalized: 'Ctrl+Shift+S',
-      reason: null,
+  it('records the area that was drawn over the shared screen', async () => {
+    const t = world(),
+      w = page(t.host);
+    await toggle(w, 'Record only an area').trigger('click');
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    expect(at(w, 'recording-state').text()).toBe('Choose the area to record.');
+    expect(button(w, 'Record this area').attributes('disabled')).toBeDefined();
+    await button(w, 'Use the middle').trigger('click');
+    await button(w, 'Record this area').trigger('click');
+    await settle();
+    expect(t.screen.cut).toHaveBeenCalledWith({ x: 100, y: 50, w: 200, h: 100 });
+  });
+
+  async function drawn(w: ReturnType<typeof page>) {
+    await opened(w);
+    await button(w, 'Area').trigger('click');
+    const region = w.find('.region').element as HTMLElement;
+    region.getBoundingClientRect = () => ({ left: 10, top: 20, width: 40, height: 20 }) as DOMRect;
+    // Ten screen pixels for each pixel of the picture.
+    const to = (type: string, x: number, y: number) =>
+      region.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true }));
+    to('pointerdown', 20, 20);
+    to('pointermove', 40, 40);
+    to('pointerup', 40, 40);
+    await settle();
+  }
+
+  it('saves only the area that was drawn, through the picture engine', async () => {
+    bridge.call.mockImplementation(async (name: string) => {
+      if (name === 'pickFiles') return [picture('photo.png')];
+      if (name === 'open') return { session: 's1', info: { type: 'image' }, warnings: [] };
+      if (name === 'pickSave') return { grant: 'g', name: 'photo-area.png' };
+      if (name === 'start') return 'job';
+      if (name === 'snapshot') return { job: 'job', state: 'completed', items: [{ outputs: [{ handle: 'out' }] }] };
+      if (name === 'saveDrafts') return [{ handle: 'out', file: picture('photo-area.png'), error: null }];
+      return [];
     });
-    expect(validateShortcut('S').valid).toBe(false);
-    expect(validateShortcut('Ctrl+Shift').valid).toBe(false);
-    expect(isAutomatedRecipeAllowed('region')).toBe(false);
-    expect(isAutomatedRecipeAllowed('display')).toBe(false);
-    expect(isAutomatedRecipeAllowed('window')).toBe(false);
-    expect(isAutomatedRecipeAllowed('scroll')).toBe(false);
-  });
-});
-
-describe('S02 annotation and permanent removal separation', () => {
-  it('separates reversible undo/redo from irreversible permanent removal', () => {
-    expect(isDestructiveTool('permanent-remove')).toBe(true);
-    expect(isDestructiveTool('blur')).toBe(false);
-    expect(isDestructiveTool('pixelate')).toBe(false);
-
-    let history = createAnnotationHistory();
-    history = addAnnotation(history, {
-      id: 'a1',
-      tool: 'arrow',
-      rect: { x: 10, y: 10, width: 80, height: 30 },
-      colour: '#0D5C36',
-      strokeWidth: 2,
-    });
-    history = addAnnotation(history, {
-      id: 'a2',
-      tool: 'step',
-      rect: { x: 50, y: 40, width: 28, height: 28 },
-      colour: '#0D5C36',
-      strokeWidth: 2,
-    });
-    expect(history.present[1]?.stepNumber).toBe(1);
-
-    history = commitPermanentRemoval(history, 'p1', { x: 100, y: 100, width: 120, height: 40 }, '#1D1D1F', 1000);
-    expect(history.permanentRemovals).toHaveLength(1);
-    expect(history.metadataStripped).toBe(true);
-    expect(history.layersFlattened).toBe(true);
-
-    // Undoing reversible annotations removes them but NEVER removes committed permanent removals.
-    expect(canUndoAnnotation(history)).toBe(true);
-    history = undoAnnotation(history);
-    expect(history.present).toHaveLength(1);
-    expect(history.permanentRemovals).toHaveLength(1);
-
-    history = undoAnnotation(history);
-    expect(history.present).toHaveLength(0);
-    expect(history.permanentRemovals).toHaveLength(1);
-
-    expect(canRedoAnnotation(history)).toBe(true);
-    history = redoAnnotation(history);
-    expect(history.present).toHaveLength(1);
-    expect(history.permanentRemovals).toHaveLength(1);
-  });
-});
-
-describe('S03 colour conversion, pixel ruler, and OCR table extraction', () => {
-  it('converts RGBA to HEX, RGB, and HSL accurately', () => {
-    expect(rgbaToHex(255, 0, 0)).toBe('#FF0000');
-    expect(rgbaToRgb(255, 0, 0)).toBe('rgb(255, 0, 0)');
-    expect(rgbaToHsl(255, 0, 0)).toBe('hsl(0, 100%, 50%)');
-
-    expect(rgbaToHex(13, 92, 54)).toBe('#0D5C36');
-    expect(rgbaToRgb(13, 92, 54)).toBe('rgb(13, 92, 54)');
-    expect(rgbaToHsl(13, 92, 54)).toBe('hsl(151, 75%, 21%)');
-
-    expect(rgbaToHex(255, 255, 255, 128)).toBe('#FFFFFF80');
-    expect(rgbaToRgb(255, 255, 255, 128)).toBe('rgba(255, 255, 255, 0.50)');
-    expect(rgbaToHsl(255, 255, 255, 128)).toBe('hsla(0, 0%, 100%, 0.50)');
-  });
-
-  it('computes physical pixel and logical DIP ruler measurements across scales', () => {
-    const m1 = measureSpan(10, 20, 40, 60, 1);
-    expect(m1.dx).toBe(30);
-    expect(m1.dy).toBe(40);
-    expect(m1.physicalPx).toBeCloseTo(50, 4);
-    expect(m1.logicalDip).toBeCloseTo(50, 4);
-    expect(m1.angleDeg).toBeCloseTo(53.13, 1);
-
-    const m2 = measureSpan(10, 20, 40, 60, 2);
-    expect(m2.physicalPx).toBeCloseTo(50, 4);
-    expect(m2.logicalDip).toBeCloseTo(25, 4);
-
-    const m15 = measureSpan(0, 0, 150, 0, 1.5);
-    expect(m15.logicalDip).toBeCloseTo(100, 4);
-    expect(m15.angleDeg).toBe(0);
-  });
-
-  it('extracts OCR rows into a Data Studio D06 DataTable with doubtful cell tracking', () => {
-    const extracted = extractTableFromOcrRows([
-      'Invoice | Amount | Currency',
-      '--------+--------+---------',
-      '000101  | 120.00 | EUR',
-      '000102  | [?]    | USD',
-      '000103  | 45.50',
+    const w = page(world().host);
+    await drawn(w);
+    expect(at(w, 'area').text()).toContain('2 × 2 pixels at 1, 0');
+    expect(w.text()).toContain('Tables as Excel (OCR)');
+    await button(w, 'Save area…').trigger('click');
+    await settle();
+    expect(bridge.call).toHaveBeenCalledWith('pickSave', { name: 'photo-area.png' });
+    const start = bridge.call.mock.calls.find((c) => c[0] === 'start')![1];
+    expect(start.request.steps).toEqual([
+      { op: 'orient', mode: 'auto' },
+      { op: 'crop', x: 1, y: 0, width: 2, height: 2 },
+      { op: 'metadata', policy: 'remove-personal' },
+      { op: 'encode', format: 'png' },
     ]);
-
-    expect(extracted.headers).toEqual(['Invoice', 'Amount', 'Currency']);
-    expect(extracted.rows).toEqual([
-      ['000101', '120.00', 'EUR'],
-      ['000102', '[?]', 'USD'],
-      ['000103', '45.50', ''],
-    ]);
-    expect(extracted.doubtfulCells).toEqual([
-      [1, 1],
-      [2, 2],
-    ]);
-
-    const table = ocrTableToDataTable(extracted, 'Captured invoice table');
-    expect(table.sourceKind).toBe('ocr-table');
-    expect(table.headers).toEqual(['Invoice', 'Amount', 'Currency']);
-    expect(table.columns[0]?.hasLeadingZeros).toBe(true);
-    expect(table.rows[1]?.doubtful).toEqual([1]);
-    expect(table.rows[2]?.doubtful).toEqual([2]);
-    expect(table.warnings[0]?.code).toBe('ocr-doubtful-cells');
-  });
-});
-
-describe('S04 recording state machine', () => {
-  it('never auto-starts and excludes paused intervals from elapsed time', () => {
-    const initial = createRecordingState();
-    expect(initial.phase).toBe('idle');
-    expect(initial.autoStartBlocked).toBe(true);
-    expect(initial.indicatorVisible).toBe(false);
-
-    // Non-explicit trigger must never start recording.
-    const blocked = startRecording(initial, 1000, false, 'granted');
-    expect(blocked.phase).toBe('idle');
-    expect(blocked.indicatorVisible).toBe(false);
-
-    let state = startRecording(initial, 1000, true, 'granted');
-    expect(state.phase).toBe('recording');
-    expect(state.indicatorVisible).toBe(true);
-
-    state = tickRecording(state, 6000);
-    expect(state.elapsedMs).toBe(5000);
-    expect(formatRecordingTimer(state.elapsedMs)).toBe('00:05');
-
-    // Pause for 10 seconds; timer stays frozen and paused duration is excluded after resume.
-    state = pauseRecording(state, 6000);
-    expect(state.phase).toBe('paused');
-    state = tickRecording(state, 16000);
-    expect(state.elapsedMs).toBe(5000);
-
-    state = resumeRecording(state, 16000);
-    expect(state.phase).toBe('recording');
-    state = tickRecording(state, 21000);
-    expect(state.elapsedMs).toBe(10000);
-    expect(formatRecordingTimer(state.elapsedMs)).toBe('00:10');
-
-    state = stopRecording(state, 21000);
-    expect(state.phase).toBe('stopping');
-    expect(state.indicatorVisible).toBe(false);
-    state = finishStoppingRecording(state);
-    expect(state.phase).toBe('idle');
+    expect(notices.at(-1)?.title).toBe('Saved');
   });
 
-  it('recovers interrupted segments on disk-full and stops cleanly on permission revocation', () => {
-    let state = createRecordingState([
-      { id: 'mic-1', label: 'Built-in Mic', kind: 'microphone', supported: true, enabled: false },
-      { id: 'sys-1', label: 'System Audio', kind: 'system', supported: false, enabled: false },
-    ]);
-    state = toggleAudioSource(state, 'mic-1');
-    state = toggleAudioSource(state, 'sys-1');
-    expect(state.audioSources[0]?.enabled).toBe(true);
-    expect(state.audioSources[1]?.enabled).toBe(false);
-
-    state = startRecording(state, 1000, true, 'granted');
-    state = recordSegment(state, { id: 'seg-0', durationMs: 4000, sizeBytes: 512_000, complete: true });
-    state = recordSegment(state, { id: 'seg-1', durationMs: 4000, sizeBytes: 498_000, complete: true });
-
-    const diskFull = handleRecordingInterruption(state, 'disk-full', 9000);
-    expect(diskFull.phase).toBe('recovering');
-    expect(diskFull.indicatorVisible).toBe(false);
-    expect(diskFull.error?.kind).toBe('disk-full');
-    expect(diskFull.error?.recoverableSegments).toBe(2);
-
-    const { state: afterRecover, recovered } = recoverInterruptedSegments(diskFull);
-    expect(recovered).toHaveLength(2);
-    expect(afterRecover.phase).toBe('idle');
-    expect(afterRecover.segments).toHaveLength(0);
-
-    // Permission revocation with zero saved segments stops cleanly back to idle with clear error.
-    let revoked = startRecording(createRecordingState(), 1000, true, 'granted');
-    revoked = handleRecordingInterruption(revoked, 'permission-revoked', 3000);
-    expect(revoked.phase).toBe('idle');
-    expect(revoked.indicatorVisible).toBe(false);
-    expect(revoked.error?.kind).toBe('permission-revoked');
-
-    expect(discardInterruptedSegments(diskFull).phase).toBe('idle');
-  });
-});
-
-describe('CaptureView.vue', () => {
-  it('renders all 4 tabs, enforces permission denial with zero saved pixels, and separates permanent removal', async () => {
-    const wrapper = mount(CaptureView, {
-      props: { permissionState: 'denied' },
+  it('opens only the drawn area for marking', async () => {
+    bridge.call.mockImplementation(async (name: string) => {
+      if (name === 'pickFiles') return [picture('photo.png')];
+      if (name === 'open') return { session: 's1', info: { type: 'image' }, warnings: [] };
+      if (name === 'start') return 'job';
+      if (name === 'snapshot') return { job: 'job', state: 'completed', items: [{ outputs: [{ handle: 'out' }] }] };
+      if (name === 'useOutput') return picture('photo-area.png', 'area');
+      return [];
     });
-
-    // S01: denied capture shows alert banner and emits savedPixels=false.
-    await wrapper.get('[data-testid="start-capture-btn"]').trigger('click');
-    expect(wrapper.get('[data-testid="capture-permission-banner"]').text()).toContain('No pixels were saved');
-    const captureEvents = wrapper.emitted('capture');
-    expect(captureEvents?.[0]?.[0]).toMatchObject({ outcome: { status: 'denied', savedPixels: false, assetId: null } });
-
-    // S02: reversible annotation + distinct permanent removal tool.
-    await wrapper.get('#capture-tab-annotate').trigger('click');
-    await wrapper.get('[data-testid="add-annotation-btn"]').trigger('click');
-    await wrapper.get('[data-tool="permanent-remove"]').trigger('click');
-    await wrapper.get('[data-testid="apply-permanent-removal-btn"]').trigger('click');
-    expect(wrapper.get('[data-testid="metadata-stripped-note"]').text()).toContain('strips EXIF');
-
-    // Undo removes the reversible annotation but keeps the committed permanent removal.
-    await wrapper.get('[data-testid="undo-annotation-btn"]').trigger('click');
-    expect(wrapper.text()).toContain('Reversible items (0)');
-    expect(wrapper.text()).toContain('Committed permanent removals (1)');
-
-    // S03: pixel ruler toggle and Send to Data Studio handoff.
-    await wrapper.get('#capture-tab-extract').trigger('click');
-    await wrapper.get('[data-testid="ruler-toggle-btn"]').trigger('click');
-    expect(wrapper.get('[data-testid="ruler-readout"]').text()).toContain('physical');
-    await wrapper.get('[data-testid="send-to-data-studio-btn"]').trigger('click');
-    const tableEvents = wrapper.emitted('send-to-data-studio');
-    expect(tableEvents?.[0]?.[0]).toMatchObject({ sourceKind: 'ocr-table', headers: ['Item', 'Qty', 'Unit Price', 'Total'] });
+    const w = page(world().host);
+    await drawn(w);
+    await button(w, 'Annotate area').trigger('click');
+    await settle();
+    expect(bridge.call).toHaveBeenCalledWith('useOutput', { handle: 'out', keep: true });
+    expect(tabs.at(-1)).toMatchObject({ kind: 'document', mode: 'mark', file: { handle: 'area' } });
   });
 
-  it('never auto-starts recording, displays unmistakable indicator on start, and recovers interrupted segments', async () => {
-    const wrapper = mount(CaptureView, {
-      props: { initialTab: 'record', permissionState: 'granted' },
-    });
+  it('offers a GIF of a recording through the video converter', async () => {
+    const w = page(world().host);
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    Recorder.made[0]!.give(1);
+    await settle();
+    await at(w, 'record-stop').trigger('click');
+    await settle();
+    await button(w, 'Make a GIF').trigger('click');
+    expect(tabs.at(-1)).toMatchObject({ tool: 'convert-video', values: { format: 'gif' } });
+  });
 
-    expect(wrapper.find('[data-testid="recording-indicator"]').exists()).toBe(false);
+  it('shows recording only with data, and says saved only when a file was written', async () => {
+    const world_ = world(),
+      sink = store();
+    const w = page(world_.host, sink);
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    expect(at(w, 'recording-state').text()).toBe('Starting…');
+    Recorder.made[0]!.give(1);
+    await settle();
+    expect(at(w, 'recording-state').text()).toMatch(/^Recording/);
+    expect(unsaved.get('c')!()).toBe(true);
+    await at(w, 'record-stop').trigger('click');
+    await settle();
+    expect(w.find('video').attributes('src')).toBe('/ffmedia/take1');
 
-    await wrapper.get('[data-testid="record-start-btn"]').trigger('click');
-    expect(wrapper.get('[data-testid="recording-indicator"]').text()).toContain('Recording');
-    expect(wrapper.get('[data-testid="recording-timer"]').text()).toBe('00:00');
+    sink.save.mockResolvedValueOnce(null);
+    await at(w, 'save-recording').trigger('click');
+    await settle();
+    expect(notices).toHaveLength(0);
+    expect(unsaved.get('c')!()).toBe(true);
+    await at(w, 'save-recording').trigger('click');
+    await settle();
+    expect(notices[0]?.title).toBe('Saved');
+    expect(unsaved.get('c')!()).toBe(false);
+  });
 
-    await wrapper.get('[data-testid="record-pause-btn"]').trigger('click');
-    expect(wrapper.get('[data-testid="recording-indicator"]').text()).toContain('Paused');
+  it('says so when the window can’t play what it recorded, and still offers to save it', async () => {
+    const w = page(world().host);
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    Recorder.made[0]!.give(1);
+    await settle();
+    await at(w, 'record-stop').trigger('click');
+    await settle();
+    await w.find('video').trigger('error');
+    expect(at(w, 'recording-unplayable').text()).toMatch(/can’t play it here/);
+    expect(w.find('video').exists()).toBe(false);
+    expect(at(w, 'save-recording').exists()).toBe(true);
+    // Such a file is repaired before it can be converted.
+    expect(w.findAll('button').some((b) => b.text() === 'Convert or trim')).toBe(false);
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Repair')!
+      .trigger('click');
+    expect(tabs.at(-1)).toMatchObject({ tool: 'repair-media', files: [{ handle: 'take1' }] });
+  });
 
-    await wrapper.get('[data-testid="record-resume-btn"]').trigger('click');
-    expect(wrapper.get('[data-testid="recording-indicator"]').text()).toContain('Recording');
+  it('removes the working copy of a saved recording when the next one starts', async () => {
+    const sink = store(),
+      w = page(world().host, sink);
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    Recorder.made[0]!.give(1);
+    await settle();
+    await at(w, 'record-stop').trigger('click');
+    await settle();
+    expect(at(w, 'record-start').attributes('disabled')).toBeDefined();
+    await at(w, 'save-recording').trigger('click');
+    await settle();
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    expect(sink.drop).toHaveBeenCalledWith('take1');
+  });
 
-    await wrapper.get('[data-testid="record-stop-btn"]').trigger('click');
-    expect(wrapper.find('[data-testid="recording-indicator"]').exists()).toBe(false);
+  it('does not remove a recording that was handed to another tool', async () => {
+    const { host } = world(),
+      sink = store();
+    const w = page(host, sink);
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    Recorder.made[0]!.give(1);
+    await settle();
+    await at(w, 'record-stop').trigger('click');
+    await settle();
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Convert or trim')!
+      .trigger('click');
+    await at(w, 'discard-recording').trigger('click');
+    w.unmount();
+    await settle();
+    expect(sink.drop).not.toHaveBeenCalled();
+  });
 
-    // Mount in interrupted recovering state to verify recovery banner.
-    let interrupted = startRecording(createRecordingState(), 1000, true, 'granted');
-    interrupted = recordSegment(interrupted, { id: 'seg-a', durationMs: 3000, sizeBytes: 256_000, complete: true });
-    interrupted = handleRecordingInterruption(interrupted, 'disk-full', 4000);
+  it('keeps a picture of the screen until it is saved or discarded', async () => {
+    const { host } = world(),
+      sink = store();
+    sink.keep.mockResolvedValue(picture('Screen picture.png', 'shot'));
+    const w = page(host, sink);
+    await at(w, 'take-picture').trigger('click');
+    await settle();
+    expect(at(w, 'picture-frame').exists()).toBe(true);
+    expect(unsaved.get('c')!()).toBe(true);
+    await at(w, 'discard-picture').trigger('click');
+    expect(sink.drop).toHaveBeenCalledWith('take1');
+    expect(at(w, 'picture-frame').exists()).toBe(false);
+  });
 
-    const recoveringWrapper = mount(CaptureView, {
-      props: { initialTab: 'record', initialRecordingState: interrupted },
-    });
-    expect(recoveringWrapper.get('[data-testid="recording-recovery-banner"]').text()).toContain('free space');
-    await recoveringWrapper.get('[data-testid="recover-segments-btn"]').trigger('click');
-    expect(recoveringWrapper.emitted('recover-segments')?.[0]?.[0]).toHaveLength(1);
+  it('opens a picture and reads the colour and distance from its pixels', async () => {
+    const w = page(world().host);
+    await opened(w);
+    expect(bridge.draw).toHaveBeenCalledWith('preview', expect.objectContaining({ session: 's1' }));
+    const frame = at(w, 'picture-frame');
+    await frame.trigger('click', { clientX: 35, clientY: 35 });
+    expect(at(w, 'colour').text()).toContain('#0D5C36');
+
+    await w.find('[role="radiogroup"][aria-label="What a click on the picture does"] button:nth-child(2)').trigger('click');
+    await frame.trigger('keydown', { key: 'Enter' });
+    await frame.trigger('keydown', { key: 'ArrowLeft' });
+    await frame.trigger('keydown', { key: 'Enter' });
+    expect(at(w, 'distance').text()).toContain('1 px');
+    w.unmount();
+    expect(bridge.call).toHaveBeenCalledWith('close', { session: 's1' });
+  });
+
+  it('reads a very large picture from its reduced view, and says so', async () => {
+    bridge.draw.mockResolvedValue({ width: 4, height: 2, full: [8000, 4000], warnings: [], data: pixels });
+    const w = page(world().host);
+    await opened(w);
+    expect(w.text()).toContain('colours are read from what is shown');
+    await at(w, 'picture-frame').trigger('click', { clientX: 35, clientY: 35 });
+    expect(at(w, 'colour').text()).toContain('#0D5C36');
+    expect(w.text()).toContain('Pointer at 5000, 3000');
+  });
+
+  it('reads text with the application’s recognition and hands marking to the picture studio', async () => {
+    const w = page(world().host);
+    await opened(w);
+    await at(w, 'read-text').trigger('click');
+    await settle();
+    expect(bridge.call).toHaveBeenCalledWith('recognise', expect.objectContaining({ handle: 'photo.png', languages: ['eng'] }));
+    expect(w.find('textarea').element.value).toBe('Total');
+
+    await at(w, 'annotate').trigger('click');
+    await settle();
+    expect(tabs.at(-1)).toMatchObject({ kind: 'document', mode: 'mark', file: { handle: 'photo.png' } });
+  });
+
+  it('does not open what is not a picture', async () => {
+    const w = page(world().host, store(), [{ ...picture('notes.pdf'), info: { type: 'pdf' } as never }]);
+    await settle();
+    expect(w.text()).toContain('notes.pdf is not a picture.');
+    expect(bridge.draw).not.toHaveBeenCalled();
   });
 });

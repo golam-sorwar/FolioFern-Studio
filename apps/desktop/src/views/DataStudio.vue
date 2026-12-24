@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Offline table preparation, column mapping, comparison review, and export. */
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import ModalDialog from '@/components/ModalDialog.vue';
 import { call } from '@/lib/bridge';
@@ -44,7 +44,7 @@ import {
   type TransformStack,
   type TransformStep,
 } from '@/lib/data';
-import { notify, report } from '@/lib/store';
+import { notify, report, unsaved } from '@/lib/store';
 
 type StepId = 'open' | 'match' | 'review' | 'save';
 type Side = 'left' | 'right';
@@ -78,14 +78,17 @@ const pasteText = ref('');
 const pasteOpen = ref(false);
 const pasteSide = ref<Side>('left');
 
-const leftFile = ref<OpenedFile | null>(props.files?.[0] ?? null);
-const rightFile = ref<OpenedFile | null>(props.files?.[1] ?? null);
+// A table handed over ready, such as reviewed PDF cells, is not read again from the file it came from.
+const leftFile = ref<OpenedFile | null>(props.initialLeft ? null : (props.files?.[0] ?? null));
+const rightFile = ref<OpenedFile | null>(props.initialRight ? null : (props.files?.[1] ?? null));
 const leftOptions = reactive<DataImportOptions>(defaultImportOptions());
 const rightOptions = reactive<DataImportOptions>(defaultImportOptions());
 const leftTable = shallowRef<DataTable | null>(props.initialLeft ?? null);
 const rightTable = shallowRef<DataTable | null>(props.initialRight ?? null);
 const leftChanged = ref(false);
 const rightChanged = ref(false);
+/** Each table as it was opened, which is what its steps start from. */
+const opened: Record<Side, DataTable | null> = { left: leftTable.value, right: rightTable.value };
 
 const inspectSide = ref<Side>('left');
 const openMode = ref<'preview' | 'transform'>('preview');
@@ -98,7 +101,14 @@ const statusFilter = ref<MatchStatus | 'all'>('all');
 const searchQuery = ref('');
 const decisionNote = ref('');
 
-const transformStack = shallowRef<TransformStack>(createTransformStack());
+const transformStacks = shallowRef<Record<Side, TransformStack>>({
+  left: createTransformStack(),
+  right: createTransformStack(),
+});
+const transformStack = computed<TransformStack>({
+  get: () => transformStacks.value[inspectSide.value],
+  set: (stack) => (transformStacks.value = { ...transformStacks.value, [inspectSide.value]: stack }),
+});
 const transformOp = ref<TransformOpKind>('sort');
 const draftTransform = reactive({
   column: '',
@@ -229,7 +239,43 @@ const mappingErrors = computed(() => {
   return validateRequiredHeaders(reconcileOptions.mappings, leftTable.value.headers, rightTable.value.headers);
 });
 
-const currentReport = computed<ReconcileReport | null>(() => decisionStack.value?.report ?? null);
+// A comparison counts only while the tables and rules it was made from are the ones on screen.
+const rules = computed(() => JSON.stringify(reconcileOptions));
+const inputs = () => ({ left: leftTable.value, right: rightTable.value, rules: rules.value });
+const compared = shallowRef<ReturnType<typeof inputs> | null>(null);
+const currentReport = computed<ReconcileReport | null>(() => {
+  const from = compared.value;
+  const current = from && from.left === leftTable.value && from.right === rightTable.value && from.rules === rules.value;
+  return current ? (decisionStack.value?.report ?? null) : null;
+});
+const outdated = computed(() => Boolean(decisionStack.value) && !currentReport.value);
+
+watch(currentReport, (now) => {
+  if (!now && (step.value === 'review' || step.value === 'save')) step.value = bothLoaded.value ? 'match' : 'open';
+});
+
+/** The decisions as last written to a report file. */
+const savedStack = shallowRef<DecisionStack | null>(null);
+const unsavedDecisions = computed(() => {
+  const stack = decisionStack.value;
+  return stack && stack !== savedStack.value ? stack.decisions.length : 0;
+});
+if (props.id) unsaved.set(props.id, () => unsavedDecisions.value > 0);
+
+const discard = shallowRef<{ go: () => void; stay?: () => void } | null>(null);
+/** Runs `go` at once, or after a question when it would lose review decisions. */
+function mayDiscard(go: () => void, stay?: () => void) {
+  if (unsavedDecisions.value) discard.value = { go, stay };
+  else go();
+}
+async function answerDiscard(yes: boolean) {
+  const asked = discard.value;
+  discard.value = null;
+  // The question closes and hands the focus back before anything else opens.
+  await nextTick();
+  if (yes) asked?.go();
+  else asked?.stay?.();
+}
 
 const filteredEntries = computed<ReconcileEntry[]>(() => {
   if (!currentReport.value) return [];
@@ -299,7 +345,24 @@ watch(
   { immediate: true },
 );
 
-async function loadSide(side: Side, file: OpenedFile) {
+if (props.initialReport) compared.value = inputs();
+
+/** Takes a newly read table as one side. Decisions about the old one cannot apply to it. */
+function setTable(side: Side, table: DataTable, file: OpenedFile | null) {
+  opened[side] = table;
+  decisionStack.value = null;
+  if (side === 'left') {
+    leftTable.value = table;
+    leftFile.value = file;
+    leftChanged.value = !file;
+  } else {
+    rightTable.value = table;
+    rightFile.value = file;
+    rightChanged.value = !file;
+  }
+}
+
+async function loadSide(side: Side, file: OpenedFile): Promise<boolean> {
   const opts = side === 'left' ? leftOptions : rightOptions;
   busy.value = `Opening ${file.name}`;
   try {
@@ -307,13 +370,7 @@ async function loadSide(side: Side, file: OpenedFile) {
       handle: file.handle,
       options: { ...opts },
     });
-    if (side === 'left') {
-      leftTable.value = loaded;
-      leftChanged.value = false;
-    } else {
-      rightTable.value = loaded;
-      rightChanged.value = false;
-    }
+    setTable(side, loaded, file);
     inspectSide.value = side;
     previewScrollTop.value = 0;
     previewScrollLeft.value = 0;
@@ -328,16 +385,20 @@ async function loadSide(side: Side, file: OpenedFile) {
     if (loaded.encoding && !opts.encoding) opts.encoding = loaded.encoding;
     if (loaded.dateConvention && !opts.dateConvention) opts.dateConvention = loaded.dateConvention;
     statusNote.value = `Loaded ${loaded.rows.length.toLocaleString()} rows from ${loaded.sourceName}.`;
+    return true;
   } catch (e) {
     report(e);
+    return false;
   } finally {
     busy.value = '';
   }
 }
 
 function openPaste(side: Side) {
-  pasteSide.value = side;
-  pasteOpen.value = true;
+  mayDiscard(() => {
+    pasteSide.value = side;
+    pasteOpen.value = true;
+  });
 }
 
 async function usePasted(side: Side) {
@@ -346,15 +407,8 @@ async function usePasted(side: Side) {
   busy.value = 'Reading pasted cells';
   try {
     const loaded = await invokeDataCommand<DataTable>('dataPaste', { text });
-    if (side === 'left') {
-      leftTable.value = loaded;
-      leftFile.value = null;
-      leftChanged.value = true;
-    } else {
-      rightTable.value = loaded;
-      rightFile.value = null;
-      rightChanged.value = true;
-    }
+    setTable(side, loaded, null);
+    transformStacks.value = { ...transformStacks.value, [side]: createTransformStack() };
     inspectSide.value = side;
     previewScrollTop.value = 0;
     previewScrollLeft.value = 0;
@@ -378,23 +432,43 @@ async function pickSideFile(side: Side) {
     const picked = await call('pickFiles', { many: false, kinds: ['file'] });
     const file = picked[0];
     if (!file) return;
-    if (side === 'left') {
-      leftFile.value = file;
-      Object.assign(leftOptions, defaultImportOptions());
+    const options = side === 'left' ? leftOptions : rightOptions;
+    const before = { ...options };
+    Object.assign(options, defaultImportOptions());
+    if (await loadSide(side, file)) {
+      transformStacks.value = { ...transformStacks.value, [side]: createTransformStack() };
     } else {
-      rightFile.value = file;
-      Object.assign(rightOptions, defaultImportOptions());
+      Object.assign(options, before);
     }
-    await loadSide(side, file);
   } catch (e) {
     report(e);
   }
 }
 
-async function reloadActiveSide() {
-  const file = inspectSide.value === 'left' ? leftFile.value : rightFile.value;
-  if (!file || busy.value) return;
-  await loadSide(inspectSide.value, file);
+type ImportChoice = 'sheet' | 'delimiter' | 'encoding' | 'dateConvention' | 'recordPath';
+
+/** Reads the file again with another choice, and puts the control back if that does not happen. */
+function changeImport(choice: ImportChoice, event: Event) {
+  const control = event.target as HTMLInputElement | HTMLSelectElement;
+  const side = inspectSide.value;
+  const file = side === 'left' ? leftFile.value : rightFile.value;
+  const options = activeImportOptions.value;
+  const previous = options[choice];
+  const table = activeTable.value;
+  const shown = previous ?? (choice === 'recordPath' ? '' : choice === 'sheet' ? table?.sheetName : table?.[choice]) ?? '';
+  const value = control.value.trim() ? control.value : null;
+  if (!file || busy.value) {
+    options[choice] = value;
+    return;
+  }
+  const back = () => (control.value = shown);
+  mayDiscard(async () => {
+    options[choice] = value;
+    if (!(await loadSide(side, file))) {
+      options[choice] = previous;
+      back();
+    }
+  }, back);
 }
 
 if (leftFile.value && !leftTable.value) void loadSide('left', leftFile.value);
@@ -425,18 +499,28 @@ function onMappingScroll(event: Event) {
   mappingScrollTop.value = (event.target as HTMLElement).scrollTop;
 }
 
+function canOpen(target: StepId): boolean {
+  if (target === 'match') return bothLoaded.value;
+  return target === 'open' || Boolean(currentReport.value);
+}
+
 function goStep(target: StepId) {
-  if (target === 'match' && !bothLoaded.value) return;
-  if ((target === 'review' || target === 'save') && !currentReport.value) return;
-  step.value = target;
+  if (canOpen(target)) step.value = target;
 }
 
 function onStepKeydown(event: KeyboardEvent, index: number) {
   if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
   event.preventDefault();
   const delta = event.key === 'ArrowRight' ? 1 : -1;
-  const next = STEPS[(index + delta + STEPS.length) % STEPS.length];
-  if (next) goStep(next.id);
+  const tabs = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
+  for (let by = 1; by < STEPS.length; by++) {
+    const at = (index + delta * by + STEPS.length * by) % STEPS.length;
+    const next = STEPS[at]!;
+    if (!canOpen(next.id)) continue;
+    goStep(next.id);
+    tabs?.[at]?.focus();
+    return;
+  }
 }
 
 function addMappingRow() {
@@ -479,6 +563,7 @@ function setOptionalText(raw: string): string | null {
 async function runCompare() {
   if (!bothLoaded.value || mappingErrors.value.length || busy.value) return;
   busy.value = 'Comparing tables';
+  const from = inputs();
   try {
     const result = await invokeDataCommand<ReconcileReport>('dataReconcile', {
       leftHandle: leftFile.value?.handle ?? null,
@@ -493,10 +578,11 @@ async function runCompare() {
       },
     });
     decisionStack.value = createDecisionStack(result);
+    compared.value = from;
     statusFilter.value = 'all';
     searchQuery.value = '';
     reviewScrollTop.value = 0;
-    step.value = 'review';
+    if (currentReport.value) step.value = 'review';
     statusNote.value = `Compared ${result.summary.leftTotalRows.toLocaleString()} left and ${result.summary.rightTotalRows.toLocaleString()} right rows.`;
   } catch (e) {
     report(e);
@@ -617,16 +703,19 @@ async function applyTransforms() {
   const file = side === 'left' ? leftFile.value : rightFile.value;
   const current = side === 'left' ? leftTable.value : rightTable.value;
   if (!current || busy.value) return;
+  const original = file ? null : opened[side];
   busy.value = 'Applying transforms';
   try {
     const transformed = await invokeDataCommand<DataTable>('dataTransform', {
       handle: file?.handle ?? null,
-      table: file ? null : current,
+      table: original,
       rightHandle: rightFile.value?.handle ?? null,
-      rightTable: rightFile.value && !rightChanged.value ? null : rightTable.value,
+      // Adding the right table to itself starts from the opened one too.
+      rightTable: side === 'right' ? original : rightFile.value && !rightChanged.value ? null : rightTable.value,
       options: { ...activeImportOptions.value },
       steps: transformStack.value.steps,
     });
+    decisionStack.value = null;
     if (side === 'left') {
       leftTable.value = transformed;
       leftChanged.value = true;
@@ -692,19 +781,28 @@ async function saveProfile() {
 }
 
 async function exportResult(format: 'xlsx' | 'csv' | 'json') {
-  if (!currentReport.value || busy.value) return;
+  const shown = currentReport.value;
+  const stack = decisionStack.value;
+  if (!shown || busy.value) return;
   const defaultName =
     format === 'xlsx' ? 'comparison-report.xlsx' : format === 'csv' ? 'comparison-exceptions.csv' : 'comparison-report.json';
   try {
     const grant = await call('pickSave', { name: defaultName });
     if (!grant) return;
+    // The tables or rules can change while the file name is being chosen.
+    if (currentReport.value !== shown) {
+      notify('Nothing was saved', 'The comparison changed. Compare again, then save.', 'error');
+      return;
+    }
     busy.value = `Saving ${format.toUpperCase()}`;
     await invokeDataCommand('dataExport', {
       grant: grant.grant,
       format,
-      report: currentReport.value,
-      decisions: decisionStack.value?.decisions ?? [],
+      report: shown,
+      decisions: stack?.decisions ?? [],
     });
+    // The exceptions file leaves matched rows out, so it does not hold every decision.
+    if (format !== 'csv') savedStack.value = stack;
     notify('Saved', `${defaultName} was written.`);
   } catch (e) {
     report(e);
@@ -742,6 +840,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
         <h1>Data Studio</h1>
         <span v-if="busy" class="pill busy-pill" role="status" aria-live="polite">{{ busy }}</span>
         <span v-else-if="statusNote" class="hint clip" role="status" aria-live="polite">{{ statusNote }}</span>
+        <span v-if="outdated" class="badge warn" role="status">Compare again to include your changes</span>
       </div>
       <nav class="steps" role="tablist" aria-label="Data Studio steps">
         <button
@@ -752,7 +851,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           class="step-btn"
           :aria-selected="step === item.id"
           :aria-current="step === item.id ? 'step' : undefined"
-          :disabled="(item.id === 'match' && !bothLoaded) || ((item.id === 'review' || item.id === 'save') && !currentReport)"
+          :disabled="!canOpen(item.id)"
           @click="goStep(item.id)"
           @keydown="onStepKeydown($event, index)"
         >
@@ -771,7 +870,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
               <p class="hint clip">{{ leftTable ? leftTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}</p>
             </div>
             <div class="row wrap card-actions">
-              <button type="button" class="btn primary" :disabled="!!busy" @click="pickSideFile('left')">
+              <button type="button" class="btn primary" :disabled="!!busy" @click="mayDiscard(() => pickSideFile('left'))">
                 {{ leftTable ? 'Change file' : 'Choose left file' }}
               </button>
               <button
@@ -800,7 +899,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
               <p class="hint clip">{{ rightTable ? rightTable.sourceName : 'CSV, TSV, Excel, JSON, XML, HTML or Markdown' }}</p>
             </div>
             <div class="row wrap card-actions">
-              <button type="button" class="btn primary" :disabled="!!busy" @click="pickSideFile('right')">
+              <button type="button" class="btn primary" :disabled="!!busy" @click="mayDiscard(() => pickSideFile('right'))">
                 {{ rightTable ? 'Change file' : 'Choose right file' }}
               </button>
               <button
@@ -862,10 +961,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                 class="select compact-input"
                 aria-label="Sheet"
                 :value="activeImportOptions.sheet ?? activeTable.sheetName ?? ''"
-                @change="
-                  activeImportOptions.sheet = ($event.target as HTMLSelectElement).value || null;
-                  void reloadActiveSide();
-                "
+                @change="changeImport('sheet', $event)"
               >
                 <option v-for="sheet in activeTable.availableSheets" :key="sheet" :value="sheet">{{ sheet }}</option>
               </select>
@@ -877,10 +973,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                 class="select compact-input"
                 aria-label="Delimiter"
                 :value="activeImportOptions.delimiter ?? ''"
-                @change="
-                  activeImportOptions.delimiter = ($event.target as HTMLSelectElement).value || null;
-                  void reloadActiveSide();
-                "
+                @change="changeImport('delimiter', $event)"
               >
                 <option value="">Auto</option>
                 <option value=",">Comma (,)</option>
@@ -896,10 +989,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                 class="select compact-input"
                 aria-label="Encoding"
                 :value="activeImportOptions.encoding ?? activeTable.encoding"
-                @change="
-                  activeImportOptions.encoding = ($event.target as HTMLSelectElement).value || null;
-                  void reloadActiveSide();
-                "
+                @change="changeImport('encoding', $event)"
               >
                 <option value="utf-8">UTF-8</option>
                 <option value="utf-16">UTF-16</option>
@@ -914,10 +1004,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                 class="select compact-input"
                 aria-label="Date convention"
                 :value="activeImportOptions.dateConvention ?? activeTable.dateConvention"
-                @change="
-                  activeImportOptions.dateConvention = ($event.target as HTMLSelectElement).value || null;
-                  void reloadActiveSide();
-                "
+                @change="changeImport('dateConvention', $event)"
               >
                 <option value="ymd">YYYY-MM-DD</option>
                 <option value="dmy">DD/MM/YYYY</option>
@@ -933,10 +1020,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                 class="compact-input"
                 aria-label="Records are under"
                 :value="activeImportOptions.recordPath ?? ''"
-                @change="
-                  activeImportOptions.recordPath = ($event.target as HTMLInputElement).value.trim() || null;
-                  void reloadActiveSide();
-                "
+                @change="changeImport('recordPath', $event)"
               />
             </label>
           </div>
@@ -1189,7 +1273,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
               <button type="button" class="btn quiet" :disabled="!canRedoStep(transformStack)" @click="redoTransform">
                 Redo
               </button>
-              <button type="button" class="btn primary" :disabled="!activeTable || !!busy" @click="applyTransforms">
+              <button type="button" class="btn primary" :disabled="!activeTable || !!busy" @click="mayDiscard(applyTransforms)">
                 Apply preview
               </button>
             </div>
@@ -1413,7 +1497,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 
       <footer class="footer-bar">
         <button type="button" class="btn" @click="goStep('open')">Back</button>
-        <button type="button" class="btn primary" :disabled="mappingErrors.length > 0 || !!busy" @click="runCompare">
+        <button type="button" class="btn primary" :disabled="mappingErrors.length > 0 || !!busy" @click="mayDiscard(runCompare)">
           Compare tables
         </button>
       </footer>
@@ -1465,6 +1549,12 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           <span class="num">Diff {{ tot.difference }}</span>
         </div>
       </div>
+
+      <ul v-if="currentReport.warnings.length" class="warning-list" aria-label="Comparison notes">
+        <li v-for="(warning, idx) in currentReport.warnings" :key="`${warning.code}-${idx}`" class="warning-item">
+          {{ warning.detail }}
+        </li>
+      </ul>
 
       <div class="workspace-card">
         <div class="toolbar wrap">
@@ -1533,7 +1623,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                   <strong>{{ entry.keyValues.join(' / ') || entry.id }}</strong>
                   <span class="hint">{{ formatRowLocations(entry.leftRows, entry.rightRows) }}</span>
                 </div>
-                <span v-if="entry.decision" class="badge resolved">
+                <span v-if="entry.decision && !(entry.split && entry.status !== 'matched')" class="badge resolved">
                   {{ formatDecisionAction(entry.decision.action) }}
                 </span>
               </div>
@@ -1615,6 +1705,17 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
         <span class="hint">Exports contain only your table data and decisions.</span>
       </footer>
     </div>
+
+    <ModalDialog v-if="discard" title="Discard your review decisions?" @close="answerDiscard(false)">
+      <p class="muted">
+        {{ unsavedDecisions === 1 ? '1 decision is' : `${unsavedDecisions} decisions are` }} not in a saved Excel or JSON report.
+        Continuing replaces the comparison they belong to.
+      </p>
+      <div class="actions">
+        <button type="button" class="btn danger" @click="answerDiscard(true)">Discard and continue</button>
+        <button type="button" class="btn primary" autofocus @click="answerDiscard(false)">Keep reviewing</button>
+      </div>
+    </ModalDialog>
 
     <ModalDialog v-if="pasteOpen" :title="`Paste cells into ${pasteSide} table`" @close="pasteOpen = false">
       <p class="hint">Paste from a spreadsheet. Nothing is read until you choose a side.</p>

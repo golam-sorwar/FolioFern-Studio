@@ -1,6 +1,7 @@
 //! Additional offline table importers for Data Studio: JSON, XML, HTML tables,
 //! Markdown tables, clipboard TSV/CSV cells, and PDF/OCR extracted `FoundTable` values.
 //! External XML entities, DTD expansion, and active HTML scripts/handlers are disabled.
+use super::import::number_shared_headers;
 use super::transform::infer_columns;
 use ff_core::{DataImportOptions, DataRow, DataSourceKind, DataTable, FfError, FoundTable, Result, Warning};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -28,7 +29,11 @@ pub fn import_json(bytes: &[u8], name: &str, options: &DataImportOptions) -> Res
         ));
     }
     let (text, encoding) = decode_utf8_strict(bytes, "JSON")?;
-    let root: Value = serde_json::from_str(text).map_err(|_| FfError::damaged("JSON input is not valid JSON"))?;
+    let damaged = |_| FfError::damaged("JSON input is not valid JSON");
+    let mut root: Value = serde_json::from_str(text).map_err(damaged)?;
+    if let Some(quoted) = quote_inexact_numbers(text) {
+        root = serde_json::from_str(&quoted).map_err(damaged)?;
+    }
 
     let target = match options.record_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         Some(path) => navigate_json_path(&root, path)?,
@@ -233,6 +238,40 @@ fn import_json_arrays(
         raw_rows,
         warnings,
     )
+}
+
+/// A number that would come back with other digits is read as the text it was written as, so long
+/// identifiers and decimals stay whole. `text` must already be known to be valid JSON.
+fn quote_inexact_numbers(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let (mut out, mut copied, mut at, mut in_text) = (String::new(), 0, 0, false);
+    while let Some(&byte) = bytes.get(at) {
+        if in_text {
+            at += if byte == b'\\' { 2 } else { 1 };
+            in_text = byte != b'"';
+        } else if byte == b'-' || byte.is_ascii_digit() {
+            let length = bytes[at..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit() || b"+-.eE".contains(b))
+                .count();
+            let number = &text[at..at + length];
+            if serde_json::from_str::<serde_json::Number>(number).map_or(true, |n| n.to_string() != number) {
+                out.push_str(&text[copied..at]);
+                out.push('"');
+                out.push_str(number);
+                out.push('"');
+                copied = at + length;
+            }
+            at += length;
+        } else {
+            in_text = byte == b'"';
+            at += 1;
+        }
+    }
+    (copied > 0).then(|| {
+        out.push_str(&text[copied..]);
+        out
+    })
 }
 
 fn navigate_json_path<'a>(root: &'a Value, path: &str) -> Result<&'a Value> {
@@ -1303,7 +1342,7 @@ pub fn from_found_table(table: &FoundTable, source_name: &str, from_ocr: bool) -
         ));
     }
 
-    let headers: Vec<String> = grid[0]
+    let mut headers: Vec<String> = grid[0]
         .iter()
         .enumerate()
         .map(|(i, h)| {
@@ -1314,6 +1353,7 @@ pub fn from_found_table(table: &FoundTable, source_name: &str, from_ocr: bool) -
             }
         })
         .collect();
+    warnings.extend(number_shared_headers(&mut headers));
 
     let mut rows = Vec::with_capacity(num_rows.saturating_sub(1));
     for (r, (cells, doubt_row)) in grid.into_iter().zip(doubt_grid).enumerate().skip(1) {
@@ -1413,6 +1453,7 @@ fn finalize_raw_rows(
     while headers.len() < max_cols {
         headers.push(format!("Column {}", headers.len() + 1));
     }
+    warnings.extend(number_shared_headers(&mut headers));
 
     let mut ragged_count = 0usize;
     let mut rows = Vec::with_capacity(data_slice.len());
@@ -1767,5 +1808,22 @@ mod tests {
         let ocr_table = from_found_table(&found, "scan.png", true);
         assert_eq!(ocr_table.source_kind, DataSourceKind::OcrTable);
         assert_eq!(ocr_table.rows[1].doubtful, vec![1]);
+    }
+
+    #[test]
+    fn long_numbers_in_json_keep_every_digit() {
+        let json =
+            r#"[{"id":12345678901234567890123,"d":0.1234567890123456789,"e":1.10,"s":"a \"2.50\" b","n":{"v":2.50}}]"#;
+        let table = import_json(json.as_bytes(), "n.json", &DataImportOptions::default()).unwrap();
+        let cell = |name: &str| {
+            let at = table.headers.iter().position(|h| h == name).unwrap();
+            table.rows[0].cells[at].as_str()
+        };
+        assert_eq!(cell("id"), "12345678901234567890123");
+        assert_eq!(cell("d"), "0.1234567890123456789");
+        assert_eq!(cell("e"), "1.10");
+        assert_eq!(cell("s"), "a \"2.50\" b");
+        assert!(cell("n").contains("2.50"), "{}", cell("n"));
+        assert!(import_json(b"{1.10:2}", "bad.json", &DataImportOptions::default()).is_err());
     }
 }

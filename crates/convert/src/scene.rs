@@ -1,7 +1,7 @@
 //! What stands on a page: pieces of text with their look, rules, pictures and drawings.
 use ff_core::{Area, FfError, Result};
 use ff_pdf::{
-    annot,
+    annot, bidi,
     doc::read_text,
     geom::PageGeo,
     images,
@@ -564,6 +564,7 @@ fn turn(s: &walk::Show, g: &PageGeo) -> i32 {
 
 fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
     let mut out: Vec<Seg> = vec![];
+    let mut spoken = HashSet::new();
     for l in walk::lines(c) {
         let first = &c.shows[l.shows[0]];
         let m = first.matrix.0;
@@ -575,7 +576,28 @@ fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
             .iter()
             .flat_map(|s| std::iter::repeat_n(*s, c.shows[*s].glyphs.len()))
             .collect();
-        let rtl = l.text.chars().any(|c| matches!(c, '\u{590}'..='\u{8FF}'));
+        // Where the file says what a stretch of letters stands for, its first one says it all.
+        let said: Vec<Option<&str>> = l
+            .glyphs
+            .iter()
+            .zip(&owner)
+            .map(|(g, s)| match &c.shows[*s].said {
+                Some((n, words)) => spoken.insert(*n).then_some(&**words),
+                None => Some(g.text.as_str()),
+            })
+            .collect();
+        let texts: Vec<&str> = said.iter().map(|t| t.unwrap_or("")).collect();
+        let rtl = texts.iter().any(|t| t.chars().any(bidi::is_rtl));
+        // Letters that run from the right are mostly painted from the left, so they are put in reading order.
+        let order: Vec<usize> = if rtl {
+            let mut seen: Vec<usize> = (0..texts.len()).collect();
+            seen.sort_by(|a, b| l.glyphs[*a].x.total_cmp(&l.glyphs[*b].x));
+            let shown: Vec<&str> = seen.iter().map(|i| texts[*i]).collect();
+            let read = bidi::reading(&shown, bidi::reads_from_right(shown.iter().copied())).0;
+            read.into_iter().map(|i| seen[i]).collect()
+        } else {
+            (0..texts.len()).collect()
+        };
         let unseen = first.at.clip.is_some_and(|k| {
             let b = walk::line_box(c, &l, 0..l.glyphs.len());
             b[2] <= k[0] || b[0] >= k[2] || b[3] <= k[1] || b[1] >= k[3]
@@ -601,10 +623,20 @@ fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
         };
         let mut cur: Option<Seg> = None;
         let mut word = true;
-        for i in 0..l.glyphs.len() {
+        let mut before: Option<usize> = None;
+        for &i in &order {
             let x = &l.glyphs[i];
-            let gap = i > 0 && x.x - (l.glyphs[i - 1].x + l.glyphs[i - 1].advance) > 0.18 * em;
-            let blank = x.text.trim().is_empty();
+            let gap = before.is_some_and(|p| {
+                let p = &l.glyphs[p];
+                let ahead = x.x - (p.x + p.advance);
+                let behind = if rtl { p.x - (x.x + x.advance) } else { f64::MIN };
+                ahead.max(behind) > 0.18 * em
+            });
+            let spaced = before.is_some_and(|p| said[p].is_some_and(|t| t.trim().is_empty()));
+            before = Some(i);
+            // A letter whose words were already said only widens what stands there.
+            let text = said[i].unwrap_or("");
+            let blank = said[i].is_some() && text.trim().is_empty();
             if blank || gap {
                 word = true;
                 if let Some(s) = cur.as_mut().filter(|s| !s.text.ends_with(' ')) {
@@ -622,11 +654,7 @@ fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
             }
             let s = cur.get_or_insert_with(|| Seg {
                 // A leading space marks a word break that the box alone would hide.
-                text: if i > 0 && l.glyphs[i - 1].text.trim().is_empty() || gap {
-                    " ".into()
-                } else {
-                    String::new()
-                },
+                text: if spaced || gap { " ".into() } else { String::new() },
                 area,
                 size,
                 look: Rc::new(k),
@@ -636,14 +664,14 @@ fn pieces(c: &Contents, g: &PageGeo, links: &[(Area, String)]) -> Vec<Seg> {
                 thing: None,
                 hidden: first.mode == 3,
             });
-            s.text += &x.text;
+            s.text += text;
             s.area = union(&s.area, &area);
             match s.words.last_mut().filter(|_| !word) {
                 Some(w) => {
-                    w.0 += &x.text;
+                    w.0 += text;
                     w.1 = union(&w.1, &area);
                 }
-                None => s.words.push((x.text.clone(), area)),
+                None => s.words.push((text.to_owned(), area)),
             }
             word = false;
         }

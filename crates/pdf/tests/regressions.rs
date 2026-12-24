@@ -3,7 +3,7 @@ use ff_core::*;
 use ff_pdf::{
     annot, archive, compress,
     doc::{name, rect, text},
-    draw, edit, forms, images, outline, pages, redact, render, split, Doc, Pdfium,
+    draw, edit, forms, images, outline, pages, redact, render, salvage, split, Doc, Pdfium,
 };
 use lopdf::{Dictionary, Object, ObjectId, Stream};
 
@@ -561,4 +561,160 @@ fn compression_reconstruct_only_by_explicit_request() {
         compress::compress(&src, Preset::Reconstruct, None, None, None, &|| true),
         Err(FfError::Cancelled)
     ));
+}
+
+/// A file of three pages as many programs write one: the pages first, the list of them and the catalogue last.
+fn written_with_the_list_last() -> Vec<u8> {
+    let page = |n: usize| {
+        format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Resources<</Font<</F 3 0 R>>>>/Contents {n} 0 R>>")
+    };
+    let line = |n: usize| {
+        let s = format!("BT /F 14 Tf 30 340 Td (Page number {n}) Tj ET");
+        format!("<</Length {}>>stream\n{s}\nendstream", s.len())
+    };
+    let objects = [
+        (3, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_owned()),
+        (4, line(1)),
+        (5, page(4)),
+        (6, line(2)),
+        (7, page(6)),
+        (8, line(3)),
+        (9, page(8)),
+        (2, "<</Type/Pages/Count 3/Kids[5 0 R 7 0 R 9 0 R]>>".to_owned()),
+        (1, "<</Type/Catalog/Pages 2 0 R>>".to_owned()),
+    ];
+    let mut pdf = "%PDF-1.7\n".to_owned();
+    for (n, o) in objects {
+        pdf += &format!("{n} 0 obj\n{o}\nendobj\n");
+    }
+    pdf.into_bytes()
+}
+
+#[test]
+fn a_file_that_was_cut_off_gives_back_the_pages_that_are_whole() {
+    let all = written_with_the_list_last();
+    let at = |word: &str| all.windows(word.len()).position(|w| w == word.as_bytes()).unwrap();
+    // Cut inside the third page's words: the list of pages and the catalogue are gone with it.
+    let cut = &all[..at("Page number 3")];
+    assert!(Doc::open(cut, None).is_err());
+    let mut s = salvage::salvage(cut).unwrap();
+    assert_eq!((s.lost, s.incomplete, s.unsized_pages), (0, 0, 0));
+    let out = s.doc.save().unwrap();
+    assert_eq!(Doc::open(&out, None).unwrap().page_ids().len(), 2);
+    let v = view(&out);
+    for i in 0..2 {
+        let words: Vec<_> = v.text(i).unwrap().words().into_iter().map(|w| w.text).collect();
+        assert_eq!(words.join(" "), format!("Page number {}", i + 1));
+    }
+    // A page that is there without what it shows is counted, not handed back blank.
+    let start = at("8 0 obj");
+    let end = start + all[start..].windows(6).position(|w| w == b"endobj").unwrap() + 6;
+    let holed = [&all[..start], &all[end..at("2 0 obj")]].concat();
+    let s = salvage::salvage(&holed).unwrap();
+    assert_eq!((s.doc.page_ids().len(), s.lost), (2, 1));
+    // With nothing whole left there is nothing to give back, and that is said.
+    let e = salvage::salvage(&all[..at("Page number 1")]).err().unwrap();
+    assert!(e.to_string().contains("nothing could be recovered"), "{e}");
+}
+
+fn as_letters(b: &[u8]) -> Vec<u8> {
+    let mut out = vec![];
+    for chunk in b.chunks(4) {
+        let mut four = [0u8; 4];
+        four[..chunk.len()].copy_from_slice(chunk);
+        let mut n = u32::from_be_bytes(four);
+        let mut five = [0u8; 5];
+        for c in five.iter_mut().rev() {
+            *c = b'!' + (n % 85) as u8;
+            n /= 85;
+        }
+        out.extend_from_slice(&five[..chunk.len() + 1]);
+    }
+    out.extend_from_slice(b"~>");
+    out
+}
+
+#[test]
+fn a_photo_written_out_as_letters_can_still_be_made_smaller() {
+    let photo = image::RgbImage::from_fn(1600, 1200, |x, y| {
+        image::Rgb([(x / 7) as u8, (y / 5) as u8, ((x * y) % 97) as u8])
+    });
+    let mut jpeg = std::io::Cursor::new(vec![]);
+    photo.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    let mut d = blank(1);
+    let filters = Object::Array(vec![name("ASCII85Decode"), name("DCTDecode")]);
+    let stream = Stream::new(
+        dict([
+            ("Type", name("XObject")),
+            ("Subtype", name("Image")),
+            ("Width", 1600.into()),
+            ("Height", 1200.into()),
+            ("ColorSpace", name("DeviceRGB")),
+            ("BitsPerComponent", 8.into()),
+            ("Filter", filters),
+        ]),
+        as_letters(jpeg.get_ref()),
+    )
+    .with_compression(false);
+    let image = d.d.add_object(stream);
+    let p = d.page_ids()[0];
+    let pictures = dict([("Im0", image.into())]);
+    d.dict_mut(p)
+        .unwrap()
+        .set("Resources", dict([("XObject", pictures.into())]));
+    d.set_page_content(p, b"q 200 0 0 150 50 100 cm /Im0 Do Q".to_vec())
+        .unwrap();
+    let src = d.save().unwrap();
+    let max = src.len() as u64 / 5;
+    let (out, _) = compress::compress(&src, Preset::Screen, Some(max), None, None, &|| false).unwrap();
+    assert!(out.len() as u64 <= max);
+    let a = area(60.0, 160.0, 180.0, 120.0);
+    assert!((ink(&src, 0, a) - ink(&out, 0, a)).abs() < 0.1);
+}
+
+#[test]
+fn flattening_keeps_a_comment_it_has_no_way_to_draw() {
+    let mut d = blank(1);
+    let p = d.page_ids()[0];
+    // Some programs write a comment's words and leave the drawing to whoever shows it.
+    let note = d.d.add_object(dict([
+        ("Type", name("Annot")),
+        ("Subtype", name("FreeText")),
+        ("Rect", rect([60.0, 300.0, 260.0, 330.0])),
+        ("Contents", text("Please check the total")),
+        ("DA", Object::string_literal("/Helv 14 Tf 0 g")),
+    ]));
+    annot::attach(&mut d, p, note).unwrap();
+    annot::flatten(&mut d, true, true).unwrap();
+    let d = Doc::open(&d.save().unwrap(), None).unwrap();
+    let left = annot::list(&d, 0).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].contents, "Please check the total");
+}
+
+#[test]
+fn added_hebrew_is_painted_from_its_first_letter_at_the_right() {
+    let mut d = blank(1);
+    draw::add_text(
+        &mut d,
+        0,
+        &area(40.0, 40.0, 220.0, 40.0),
+        "\u{5D0}\u{5D1} 12 \u{5D2}\u{5D3}",
+        20.0,
+        "#000000",
+        false,
+    )
+    .unwrap();
+    let out = d.save().unwrap();
+    let d = Doc::open(&out, None).unwrap();
+    let content = ff_pdf::walk::walk(&d, d.page_ids()[0]).unwrap();
+    let mut painted: Vec<(f64, String)> = ff_pdf::walk::lines(&content)
+        .into_iter()
+        .flat_map(|l| l.glyphs)
+        .map(|g| (g.x, g.text))
+        .collect();
+    painted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let seen: String = painted.into_iter().map(|p| p.1).collect();
+    // The number between the words keeps its own direction.
+    assert_eq!(seen, "\u{5D3}\u{5D2} 12 \u{5D1}\u{5D0}");
 }

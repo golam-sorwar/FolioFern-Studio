@@ -17,5 +17,6 @@ export function findAnything(query: string, installed: string[] = [], usual: str
   const asked: SearchRow[] = reading.commands.map((command, option) => ({ key: `ask-${option}`, command, option }));
   const first = list[0];
   const named = !!typed && !!first && 'tool' in first && first.tool.name.toLowerCase().startsWith(typed);
-  return { rows: named ? [...list, ...asked] : [...asked, ...list], missed: reading.missed };
+  // Words that name a tool are a search that succeeded, not an instruction that failed.
+  return { rows: named ? [...list, ...asked] : [...asked, ...list], missed: list.length ? '' : reading.missed };
 }

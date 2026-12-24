@@ -1,0 +1,309 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as bridge from '@/lib/bridge';
+import { createDecisionStack, pushDecision, undoDecision, type DataTable, type ReconcileReport } from '@/lib/data';
+import { closeTab, closing, openTool, tabs, unsaved } from '@/lib/store';
+import DataStudio from '@/views/DataStudio.vue';
+
+// The engine's tests read these files too, so the screen and the saved files are held to the same rows.
+const fixture = (name: string): ReconcileReport => JSON.parse(readFileSync(`tests/fixtures/${name}.json`, 'utf8'));
+const compared = () => fixture('data-review-compared');
+
+function table(name: string, id = 'A1'): DataTable {
+  const headers = ['id', 'amount', 'date', 'ref'];
+  return {
+    sourceName: name,
+    sourceKind: 'csv',
+    sheetName: null,
+    availableSheets: [],
+    delimiter: ',',
+    encoding: 'utf-8',
+    dateConvention: 'ymd',
+    headers,
+    columns: headers.map((column, index) => ({
+      index,
+      name: column,
+      inferred: 'text',
+      emptyCount: 0,
+      hasLeadingZeros: false,
+      hasLongDigits: false,
+    })),
+    rows: [{ sourceRow: 2, cells: [id, '1.00', '2025-01-01', 'x'] }],
+    warnings: [],
+  };
+}
+
+type Run = { kind: string; handles: string[]; params: Record<string, any> };
+const runs: Run[] = [];
+let chooseName: () => Promise<unknown> = () => Promise.resolve({ grant: 'out' });
+
+/** Stands in for the application: comparisons come from the engine's recorded answer. */
+function application(answers: Partial<Record<string, (run: Run) => unknown>> = {}) {
+  runs.length = 0;
+  chooseName = () => Promise.resolve({ grant: 'out' });
+  vi.spyOn(bridge, 'call').mockImplementation((async (name: string, args: any) => {
+    if (name === 'pickSave') return chooseName();
+    if (name === 'pickFiles') return [{ handle: 'picked', name: 'picked.csv' }];
+    if (name !== 'runTool') return null;
+    const run = JSON.parse(JSON.stringify(args)) as Run;
+    runs.push(run);
+    const answer = answers[run.kind];
+    if (answer) return answer(run);
+    if (run.kind === 'data.reconcile') return compared();
+    if (run.kind === 'data.import') return table('picked.csv', 'P1');
+    if (run.kind === 'data.paste') return { ...table('clipboard', 'C1'), sourceKind: 'clipboard' };
+    return {};
+  }) as typeof bridge.call);
+}
+afterEach(() => vi.restoreAllMocks());
+
+const button = (w: VueWrapper<any>, text: string) => w.findAll('button').find((b) => b.text() === text)!;
+async function click(w: VueWrapper<any>, text: string) {
+  await button(w, text).trigger('click');
+  await flushPromises();
+}
+const studio = (props: Record<string, unknown> = {}) =>
+  mount(DataStudio, { props: { initialLeft: table('left.csv'), initialRight: table('right.csv'), ...props } });
+async function comparedStudio(props: Record<string, unknown> = {}) {
+  const w = studio(props);
+  await click(w, '2. Match columns');
+  await click(w, 'Compare tables');
+  return w;
+}
+/** Acts on the one card that the search leaves on screen. */
+async function decide(w: VueWrapper<any>, key: string, action: string) {
+  await w.get('input[aria-label="Filter entries"]').setValue(key);
+  await click(w, action);
+  await w.get('input[aria-label="Filter entries"]').setValue('');
+}
+const stats = (w: VueWrapper<any>) => w.findAll('.stat').map((s) => s.text().replace(/\s+/g, ' '));
+const tolerance = (w: VueWrapper<any>, value: string) => w.get('input[placeholder="0.00"]').setValue(value);
+const disabled = (w: VueWrapper<any>, text: string) => button(w, text).attributes('disabled') !== undefined;
+
+const sourceRows = (report: ReconcileReport, side: 'leftRows' | 'rightRows') =>
+  report.entries.flatMap((e) => e[side].map((r) => r.sourceRow)).sort((a, b) => a - b);
+
+describe('deciding on a repeated key', () => {
+  const decided = (action: 'mark-matched' | 'accept-left' | 'accept-right', id: string) =>
+    pushDecision(createDecisionStack(compared()), { entryId: id, action, note: 'checked' });
+
+  it('keeps every row in one to many and many to many groups', () => {
+    const original = compared();
+    for (const action of ['mark-matched', 'accept-left', 'accept-right'] as const) {
+      for (const group of original.entries.filter((e) => e.status === 'ambiguous')) {
+        const { report } = decided(action, group.id);
+        expect(sourceRows(report, 'leftRows')).toEqual(sourceRows(original, 'leftRows'));
+        expect(sourceRows(report, 'rightRows')).toEqual(sourceRows(original, 'rightRows'));
+        const s = report.summary;
+        expect(s.matched + s.changed + s.leftOnly + s.ambiguousLeftRows).toBe(s.leftTotalRows);
+        expect(s.matched + s.changed + s.rightOnly + s.ambiguousRightRows).toBe(s.rightTotalRows);
+      }
+    }
+    const one = decided('mark-matched', 'entry-000004').report;
+    expect(one.entries.filter((e) => e.keyValues[0] === 'DUP').map((e) => e.status)).toEqual(['matched', 'left-only']);
+  });
+
+  it('does not call rows that differ matched until that pair is decided', () => {
+    const group = decided('mark-matched', 'entry-000005');
+    const pairs = () => group.report.entries.filter((e) => e.keyValues[0] === 'TWO');
+    expect(pairs().map((e) => e.status)).toEqual(['matched', 'changed']);
+    expect(pairs()[1]!.diffs[0]).toMatchObject({ leftValue: '2.00', rightValue: '3.00' });
+
+    const second = pushDecision(group, { entryId: pairs()[1]!.id, action: 'accept-left', note: '' });
+    expect(second.report.summary.changed).toBe(group.report.summary.changed - 1);
+    // A decision on the first pair must not undo the split.
+    const first = pushDecision(second, { entryId: 'entry-000005', action: 'ignore', note: '' });
+    expect(first.report.summary).toEqual(second.report.summary);
+    expect(undoDecision(undoDecision(first)).report.summary).toEqual(group.report.summary);
+    expect(undoDecision(group).report.summary).toEqual(compared().summary);
+
+    let ignoredFirst = pushDecision(createDecisionStack(compared()), { entryId: 'entry-000005', action: 'ignore', note: '' });
+    for (const action of ['mark-matched', 'ignore'] as const) {
+      ignoredFirst = pushDecision(ignoredFirst, { entryId: 'entry-000005', action, note: '' });
+    }
+    expect(ignoredFirst.report.summary).toEqual(group.report.summary);
+  });
+
+  it('pairs the rows that were chosen, and undo recovers the same report', () => {
+    const before = createDecisionStack(compared());
+    const [, second] = before.report.entries.find((e) => e.id === 'entry-000004')!.leftRows;
+    const action = { 'pair-rows': { left_source_row: second!.sourceRow, right_source_row: 5 } };
+    const { report } = pushDecision(before, { entryId: 'entry-000004', action, note: '' });
+    expect(
+      report.entries.filter((e) => e.keyValues[0] === 'DUP').map((e) => [e.status, e.leftRows.map((r) => r.sourceRow)]),
+    ).toEqual([
+      ['matched', [second!.sourceRow]],
+      ['left-only', [5]],
+    ]);
+    const s = report.summary;
+    expect([s.ambiguousGroups, s.matched, s.leftOnly, s.leftAccountedRows, s.rightAccountedRows]).toEqual([2, 3, 2, 10, 9]);
+    const undone = undoDecision(pushDecision(before, { entryId: 'entry-000004', action, note: '' }));
+    expect(undone.report.summary).toEqual(before.report.summary);
+    expect(undone.report.entries).toEqual(before.report.entries);
+  });
+
+  it('leaves an ignored group and an ignored difference where they were', () => {
+    let stack = createDecisionStack(compared());
+    for (const entryId of ['entry-000003', 'entry-000006']) {
+      stack = pushDecision(stack, { entryId, action: 'ignore', note: '' });
+    }
+    expect(stack.report.summary).toEqual(compared().summary);
+    expect(stack.report.entries.filter((e) => e.decision?.action === 'ignore').map((e) => e.status)).toEqual([
+      'changed',
+      'ambiguous',
+    ]);
+  });
+});
+
+describe('what Data Studio shows and saves', () => {
+  it('saves exactly the rows and counts that were reviewed', async () => {
+    application();
+    const w = await comparedStudio();
+    expect(w.text()).toContain('were read with a dot for decimals');
+    await decide(w, 'DUP', 'Mark matched');
+    await decide(w, 'TWO', 'Accept left');
+    await decide(w, 'IGN', 'Ignore');
+    await decide(w, '12345678901234567890', 'Ignore');
+    expect(stats(w)).toEqual([
+      'Matched4',
+      'Changed2',
+      'Left only2',
+      'Right only1',
+      'Ambiguous1',
+      'Invalid0',
+      'Accounted10/10 · 9/9',
+    ]);
+    expect(w.text()).toContain('Left 2298.000001');
+    await click(w, 'Save results');
+    await click(w, 'Save JSON report');
+    expect(runs.at(-1)!.params.report).toEqual(fixture('data-review-decided'));
+    w.unmount();
+  });
+
+  it('cannot save a comparison once its rules or tables have changed', async () => {
+    application();
+    const w = await comparedStudio();
+    await click(w, '2. Match columns');
+    await tolerance(w, '5');
+    expect(disabled(w, '3. Review')).toBe(true);
+    expect(disabled(w, '4. Save')).toBe(true);
+    expect(w.text()).toContain('Compare again');
+    await tolerance(w, '');
+    expect(disabled(w, '4. Save')).toBe(false);
+
+    await click(w, '1. Open');
+    await w.get('button[aria-label="Paste cells into left table"]').trigger('click');
+    await w.get('#pasted-cells').setValue('id\tamount\nC1\t1\n');
+    await click(w, 'Use as left table');
+    expect(disabled(w, '4. Save')).toBe(true);
+    w.unmount();
+  });
+
+  it('does not save when the rules change while the file name is chosen', async () => {
+    application();
+    const w = await comparedStudio();
+    let named = (_: unknown) => {};
+    chooseName = () => new Promise((resolve) => (named = resolve));
+    await click(w, 'Save results');
+    await click(w, 'Save CSV exceptions');
+    await click(w, '2. Match columns');
+    await tolerance(w, '5');
+    named({ grant: 'out' });
+    await flushPromises();
+    expect(runs.filter((r) => r.kind === 'data.export')).toEqual([]);
+    w.unmount();
+  });
+
+  it('asks before review decisions are lost, and marks the tab unsaved until they are saved', async () => {
+    application();
+    openTool('data-studio', []);
+    const tab = tabs.at(-1)!;
+    const w = await comparedStudio({ id: tab.id });
+    expect(unsaved.get(tab.id)?.()).toBe(false);
+    await decide(w, 'DUP', 'Mark matched');
+    closeTab(tab.id);
+    expect(closing.value?.id).toBe(tab.id);
+    closing.value = null;
+
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    expect(w.text()).toContain('Discard your review decisions?');
+    await click(w, 'Keep reviewing');
+    expect(runs.filter((r) => r.kind === 'data.reconcile')).toHaveLength(1);
+    await click(w, '1. Open');
+    await click(w, 'Change file');
+    await click(w, 'Keep reviewing');
+    expect(runs.filter((r) => r.kind === 'data.import')).toEqual([]);
+
+    const paste = w.get<HTMLButtonElement>('button[aria-label="Paste cells into left table"]');
+    document.body.append(w.element);
+    paste.element.focus();
+    await paste.trigger('click');
+    await click(w, 'Discard and continue');
+    await click(w, 'Cancel');
+    expect(document.activeElement).toBe(paste.element);
+    w.element.remove();
+
+    await click(w, '4. Save');
+    await click(w, 'Save CSV exceptions');
+    expect(unsaved.get(tab.id)?.()).toBe(true);
+    await click(w, 'Save Excel workbook');
+    expect(unsaved.get(tab.id)?.()).toBe(false);
+    closeTab(tab.id);
+    expect(tabs.some((t) => t.id === tab.id)).toBe(false);
+    w.unmount();
+  });
+
+  it('applies the steps to the table as it was opened, separately for each side', async () => {
+    let changed = 0;
+    application({ 'data.transform': () => table('clipboard', `T${++changed}`) });
+    const w = studio({ initialLeft: null });
+    await w.get('button[aria-label="Paste cells into left table"]').trigger('click');
+    await w.get('#pasted-cells').setValue('id\tamount\nC1\t1\n');
+    await click(w, 'Use as left table');
+    await click(w, 'Transform (0)');
+    await w.get('[aria-label="Transform operation"]').setValue('append');
+    await click(w, 'Add step');
+    await click(w, 'Apply preview');
+    await click(w, 'Add step');
+    await click(w, 'Apply preview');
+    const sent = runs.filter((r) => r.kind === 'data.transform').map((r) => r.params.table.rows[0].cells[0]);
+    expect(sent).toEqual(['C1', 'C1']);
+    await click(w, 'Right');
+    expect(button(w, 'Transform (0)')).toBeDefined();
+    w.unmount();
+  });
+
+  it('compares the reviewed cells, not the file they came from', async () => {
+    application();
+    const w = mount(DataStudio, {
+      props: { initialLeft: table('scan.pdf', 'R1'), files: [{ handle: 'scan', name: 'scan.pdf' } as never] },
+    });
+    await click(w, 'Choose right file');
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    const sent = runs.at(-1)!;
+    expect(sent.handles).toEqual(['picked']);
+    expect(sent.params.leftTable.rows[0].cells[0]).toBe('R1');
+    w.unmount();
+  });
+
+  it('moves the focus with the arrow keys and passes over closed steps', async () => {
+    application();
+    const w = mount(DataStudio, {
+      attachTo: document.body,
+      props: { initialLeft: table('left.csv'), initialRight: table('right.csv') },
+    });
+    const press = async (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await flushPromises();
+      return document.activeElement!.textContent!.trim();
+    };
+    button(w, '1. Open').element.focus();
+    expect(await press('ArrowRight')).toBe('2. Match columns');
+    expect(await press('ArrowRight')).toBe('1. Open');
+    expect(await press('ArrowLeft')).toBe('2. Match columns');
+    w.unmount();
+  });
+});

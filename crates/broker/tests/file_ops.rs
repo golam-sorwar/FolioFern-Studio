@@ -199,3 +199,72 @@ fn folder_sync_archive_and_transfer_keep_places_off_the_reply() {
     assert_eq!(second["copiedFiles"], 0);
     assert_eq!(second["alreadyVerifiedFiles"], 1);
 }
+
+#[test]
+fn a_rename_cut_off_by_a_crash_is_put_back_at_the_next_start() {
+    let (b, shell, dir) = setup();
+    let folder = dir.path().join("photos");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a.txt"), "A").unwrap();
+    let handles = open_files(&b, &shell, &[folder.join("a.txt")]);
+    let rules = json!([{"kind": "prefix", "text": "n_"}]);
+    call(&b, json!({"do": "applyRename", "handles": handles, "rules": rules})).unwrap();
+    let noted = || fs::read_to_string(dir.path().join("config/renaming.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&noted()).unwrap(),
+        json!([]),
+        "nothing is pending"
+    );
+
+    // What a kill leaves: the file under its hidden name, its record, and the folder noted.
+    let stamp = fs::metadata(folder.join("n_a.txt")).unwrap().modified().unwrap();
+    let since = stamp.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let temporary = ".quirehut-rename-0000000000000001-0.tmp";
+    fs::rename(folder.join("n_a.txt"), folder.join(temporary)).unwrap();
+    let record = json!({"version": 1, "files": [{
+        "original": "a.txt", "temporary": temporary, "renamed": "n_a.txt",
+        "bytes": 1, "modifiedSecs": since.as_secs(), "modifiedNanos": since.subsec_nanos(),
+    }]});
+    let record_at = folder.join("quirehut-unfinished-rename-0000000000000001.json");
+    fs::write(&record_at, record.to_string()).unwrap();
+    fs::write(dir.path().join("config/renaming.json"), json!([folder]).to_string()).unwrap();
+
+    drop(b);
+    let _again = Broker::new(
+        shell.clone(),
+        Places {
+            worker: dir.path().join("missing-worker"),
+            config: dir.path().join("config"),
+            cache: dir.path().join("cache"),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "A");
+    assert!(!record_at.exists() && !folder.join(temporary).exists());
+    assert_eq!(serde_json::from_str::<Value>(&noted()).unwrap(), json!([]));
+}
+
+#[test]
+fn a_new_sync_preview_does_not_take_over_what_an_earlier_run_finished() {
+    let (b, shell, dir) = setup();
+    let (left, right) = (dir.path().join("from"), dir.path().join("to"));
+    fs::create_dir_all(&left).unwrap();
+    fs::create_dir_all(&right).unwrap();
+    fs::write(left.join("a.txt"), "AAAA").unwrap();
+    let (from, to) = (grant_folder(&b, &shell, &left), grant_folder(&b, &shell, &right));
+    let sync = || {
+        let options = json!({"direction": "oneWayUpdate", "conflictPolicy": "preferLeft"});
+        let plan = call(
+            &b,
+            json!({"do": "planSync", "left": from, "right": to, "options": options}),
+        )
+        .unwrap();
+        call(&b, json!({"do": "applySync", "planId": plan["planId"]})).unwrap()
+    };
+    assert_eq!(sync()["copiedCount"], 1);
+    // Both plans copy four bytes to the same name.
+    fs::write(left.join("a.txt"), "BBBB").unwrap();
+    assert_eq!(sync()["copiedCount"], 1);
+    assert_eq!(fs::read_to_string(right.join("a.txt")).unwrap(), "BBBB");
+}

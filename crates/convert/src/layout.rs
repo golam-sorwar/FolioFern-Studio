@@ -4,7 +4,7 @@ use crate::{
     tables::{self, Grid},
 };
 use ff_core::{Area, OcrPage, Result};
-use ff_pdf::render::union;
+use ff_pdf::{bidi, render::union};
 use std::{collections::HashSet, rc::Rc};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -170,7 +170,8 @@ pub fn arrange(mut s: Scene) -> PageLayout {
     s.fills.retain(|f| f.0.w * f.0.h < s.width * s.height * 0.7);
     let (mut turned, mut flat): (Vec<Seg>, Vec<Seg>) = s.segs.iter().cloned().partition(|x| x.turn != 0);
     let mut things: Vec<Block> = vec![];
-    for g in tables::ruled(&s.level, &s.upright, &flat) {
+    let ruled = tables::ruled(&s.level, &s.upright, &flat);
+    for g in tables::headed(ruled, &s.fills, &flat) {
         flat.retain(|t| {
             let (x, y) = centre(&t.area);
             !inside(&g.area, x, y)
@@ -373,6 +374,7 @@ fn rows(mut segs: Vec<Seg>) -> Vec<Row> {
     }
     for r in &mut out {
         r.segs.sort_by(|a, b| a.area.x.total_cmp(&b.area.x));
+        in_reading_order(&mut r.segs);
         // Notes and exponents are smaller than the line and stand off its baseline.
         let main = r.segs.iter().map(|s| s.size).fold(0.0, f32::max);
         // The box of a letter reaches this far below its baseline. Recognised words have no baseline.
@@ -399,8 +401,8 @@ fn rows(mut segs: Vec<Seg>) -> Vec<Row> {
         let mut j: Vec<Seg> = vec![];
         for s in r.segs.drain(..) {
             match j.last_mut() {
-                Some(l) if s.area.x - l.area.right() < s.size.max(l.size) * 0.45 && alike(l, &s) => {
-                    if s.area.x - l.area.right() > s.size * 0.12 && !l.text.ends_with(' ') && !s.text.starts_with(' ') {
+                Some(l) if between(&l.area, &s.area) < s.size.max(l.size) * 0.45 && alike(l, &s) => {
+                    if between(&l.area, &s.area) > s.size * 0.12 && !l.text.ends_with(' ') && !s.text.starts_with(' ') {
                         l.text.push(' ');
                     }
                     l.text += &s.text;
@@ -414,6 +416,19 @@ fn rows(mut segs: Vec<Seg>) -> Vec<Row> {
     }
     out
 }
+/// Room between two pieces of one line, whichever of them is read first.
+fn between(a: &Area, b: &Area) -> f32 {
+    (b.x - a.right()).max(a.x - b.right())
+}
+/// Pieces given from the left, in the order they are read.
+fn in_reading_order(segs: &mut Vec<Seg>) {
+    let texts: Vec<&str> = segs.iter().map(|s| s.text.trim()).collect();
+    if !texts.iter().any(|t| t.chars().any(bidi::is_rtl)) {
+        return;
+    }
+    let order = bidi::reading(&texts, bidi::reads_from_right(texts.iter().copied())).0;
+    *segs = order.into_iter().map(|i| segs[i].clone()).collect();
+}
 fn alike(a: &Seg, b: &Seg) -> bool {
     a.look == b.look && a.shift == b.shift && a.thing.is_none() && b.thing.is_none()
 }
@@ -426,7 +441,7 @@ fn cells(r: &Row) -> Vec<Seg> {
     let mut j: Vec<Seg> = vec![];
     for s in &r.segs {
         match j.last_mut() {
-            Some(l) if s.area.x - l.area.right() < s.size.max(l.size) * 0.45 => {
+            Some(l) if between(&l.area, &s.area) < s.size.max(l.size) * 0.45 => {
                 l.text.push(' ');
                 l.text += &s.text;
                 l.area = union(&l.area, &s.area);
@@ -435,6 +450,8 @@ fn cells(r: &Row) -> Vec<Seg> {
             _ => j.push(s.clone()),
         }
     }
+    // The pieces of a line are handed on from the left.
+    j.sort_by(|a, b| a.area.x.total_cmp(&b.area.x));
     j
 }
 /// The text of a table cell, line by line.
@@ -471,7 +488,7 @@ fn append(spans: &mut Vec<Span>, r: &Row, tabs: &mut Vec<f32>) {
                 !divided && !l.text.ends_with(' ') && !t.starts_with(' ')
             }
             (Some(l), Some(p)) => {
-                let gap = s.area.x - p.area.right();
+                let gap = between(&p.area, &s.area);
                 if gap > s.size.max(p.size) * 2.0 {
                     l.text = l.text.trim_end().to_owned() + "\t";
                     t = t.trim_start().to_owned();

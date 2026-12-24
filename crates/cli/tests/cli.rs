@@ -746,3 +746,201 @@ fn f02_f04_x01_cli_compares_folders_packs_a_zip_and_resumes_a_manifest() {
     assert_eq!(json(&second)["already"], 1);
     assert_eq!(json(&second)["copied"], 0);
 }
+
+#[test]
+fn a_receive_says_what_did_not_arrive_and_its_preview_reads_the_saved_progress() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir_all(d.join("send")).unwrap();
+    std::fs::create_dir_all(d.join("dest")).unwrap();
+    std::fs::create_dir_all(d.join("taken")).unwrap();
+    std::fs::write(d.join("send/note.txt"), b"hello").unwrap();
+    std::fs::write(d.join("taken/note.txt"), b"other").unwrap();
+    let made = run(d, &["manifest", "build", "send", "-o", "manifest.json"]);
+    assert_eq!(made.status.code(), Some(0), "{}", String::from_utf8_lossy(&made.stderr));
+    let receive = |dest: &str, more: &[&str]| {
+        let mut args = vec![
+            "manifest",
+            "receive",
+            "manifest.json",
+            "send",
+            dest,
+            "--state",
+            "state.json",
+            "--json",
+        ];
+        args.extend_from_slice(more);
+        run(d, &args)
+    };
+    for policy in ["review", "skip"] {
+        let out = receive("taken", &["--apply", "--policy", policy]);
+        assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stdout));
+        let said = json(&out);
+        assert_eq!(
+            (&said["copied"], &said["conflicts"], &said["failed"]),
+            (&0.into(), &1.into(), &0.into())
+        );
+        assert_eq!(said["skipped"], u64::from(policy == "skip"));
+    }
+    assert_eq!(std::fs::read(d.join("taken/note.txt")).unwrap(), b"other");
+
+    assert_eq!(receive("dest", &["--apply"]).status.code(), Some(0));
+    let seen = receive("dest", &[]);
+    assert_eq!(seen.status.code(), Some(0), "{}", String::from_utf8_lossy(&seen.stdout));
+    assert_eq!(
+        (&json(&seen)["pending"], &json(&seen)["already"]),
+        (&0.into(), &1.into())
+    );
+}
+
+/// Scans often lie on their side. Without being asked, the words are still read.
+#[test]
+fn a_page_that_lies_on_its_side_is_read_without_being_asked() {
+    let t = folder();
+    let script = r#"
+import sys
+from PIL import Image, ImageDraw, ImageFont
+page = Image.new('L', (1654, 2339), 245); d = ImageDraw.Draw(page)
+font = ImageFont.load_default(44)
+lines = ['Delivery receipt', 'Received from the harbour supplies', 'Twelve boxes of paper and four of envelopes',
+    'Checked and signed at the front desk', 'Please keep this for your records', 'Every parcel was counted twice']
+for i, line in enumerate(lines * 3):
+    d.text((160, 200 + i * 90), line, 20, font)
+page.rotate(90, expand=True).save(sys.argv[1], dpi=(200, 200))
+"#;
+    let made = Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(t.path().join("side.png"))
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let read = |more: &[&str], folder: &str| {
+        let mut args = vec!["recognise", "side.png", "--to", "text", "-o", folder];
+        args.extend(more);
+        let o = run(t.path(), &args);
+        assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+        std::fs::read_to_string(t.path().join(folder).join("side.txt")).unwrap()
+    };
+    let found = read(&[], "found");
+    assert!(found.contains("Checked and signed at the front desk"), "{found}");
+    let lying = read(&["--as-it-is"], "lying");
+    assert!(!lying.contains("Checked and signed"), "{lying}");
+}
+
+/// A download that stopped half way leaves no list of objects, but the pages it got that far are still whole.
+#[test]
+fn a_file_cut_off_before_its_list_can_be_repaired() {
+    let t = tempfile::tempdir().unwrap();
+    let text = "BT /F 12 Tf 20 100 Td (Kept words) Tj ET";
+    let mut b = b"%PDF-1.7\n".to_vec();
+    for (n, body) in [
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>".to_owned()),
+        (4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned()),
+        (5, format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len())),
+    ] {
+        b.extend(format!("{n} 0 obj\n{body}\nendobj\n").bytes());
+    }
+    b.extend(b"6 0 obj\n<< /Len");
+    std::fs::write(t.path().join("cut.pdf"), &b).unwrap();
+    let o = run(
+        t.path(),
+        &[
+            "do",
+            "--steps",
+            r#"[{"op":"repair-pdf","report":false}]"#,
+            "-o",
+            "whole",
+            "cut.pdf",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let mended = std::fs::read_dir(t.path().join("whole"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let o = run(
+        t.path(),
+        &[
+            "do",
+            "--steps",
+            r#"[{"op":"pdf-to-text"}]"#,
+            "-o",
+            "words",
+            mended.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let words = std::fs::read_dir(t.path().join("words"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(std::fs::read_to_string(words).unwrap().contains("Kept words"));
+}
+
+#[test]
+fn text_taken_from_a_script_that_a_pdf_keeps_badly_comes_with_a_word_of_warning() {
+    let t = tempfile::tempdir().unwrap();
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <61> <05D0> <62> <05D1> endbfchar endcmap end end";
+    let page = "BT /F 12 Tf 20 100 Td (ba) Tj ET";
+    let stream = |s: &str| format!("<< /Length {} >>\nstream\n{s}\nendstream", s.len());
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>"
+            .to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>".to_owned(),
+        stream(page),
+        stream(cmap),
+    ];
+    let (mut pdf, mut places) = ("%PDF-1.7\n".to_owned(), vec![]);
+    for (n, o) in objects.iter().enumerate() {
+        places.push(pdf.len());
+        pdf += &format!("{} 0 obj\n{o}\nendobj\n", n + 1);
+    }
+    let start = pdf.len();
+    pdf += "xref\n0 7\n0000000000 65535 f \n";
+    pdf.extend(places.iter().map(|p| format!("{p:010} 00000 n \n")));
+    pdf += &format!("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n");
+    std::fs::write(t.path().join("shalom.pdf"), pdf).unwrap();
+    let o = run(
+        t.path(),
+        &[
+            "do",
+            "--steps",
+            r#"[{"op":"pdf-to-text"}]"#,
+            "-o",
+            "words",
+            "shalom.pdf",
+        ],
+    );
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{said}");
+    assert!(said.contains("script-to-check"), "{said}");
+}
+
+#[test]
+fn a_ticked_box_that_text_cannot_show_is_named() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("order.md"), "# Order\n\nPaid in full\n").unwrap();
+    let made = run(d, &["markdown", "order.md", "-o", "made"]);
+    assert_eq!(made.status.code(), Some(0), "{}", String::from_utf8_lossy(&made.stderr));
+    let add = r#"[{"op":"add-field","page":0,"area":{"x":60,"y":200,"w":16,"h":16},"kind":"checkbox","name":"paid"}]"#;
+    let o = run(d, &["do", "--steps", add, "-o", "with", "made/order.pdf"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let text = |file: &str, out: &str| {
+        let o = run(d, &["do", "--steps", r#"[{"op":"pdf-to-text"}]"#, "-o", out, file]);
+        assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    };
+    assert!(!text("with/order.pdf", "empty").contains("ticks-not-written"));
+    let fill = r#"[{"op":"fill-form","values":[{"name":"paid","value":"Yes"}]}]"#;
+    let o = run(d, &["do", "--steps", fill, "-o", "filled", "with/order.pdf"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let said = text("filled/order.pdf", "ticked");
+    assert!(said.contains("ticks-not-written paid"), "{said}");
+}

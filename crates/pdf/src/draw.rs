@@ -1,5 +1,6 @@
 //! Building blocks for new page content: text, shapes, images and stamps.
 use crate::{
+    bidi,
     doc::{add_named, name, Doc},
     font::{Fonts, Style},
     geom::Matrix,
@@ -53,7 +54,23 @@ impl Canvas {
         colour: &str,
         m: Matrix,
     ) -> Result<()> {
-        let glyphs = fonts.shape(text, style)?;
+        let mut glyphs = fonts.shape(text, style)?;
+        // Glyphs come in the order they are read, and a page is painted from the left.
+        if text.chars().any(bidi::is_rtl) {
+            let mut said = "";
+            // What a cluster stands for is named on its first glyph only; the others go where it goes.
+            let texts: Vec<&str> = glyphs
+                .iter()
+                .map(|g| {
+                    if !g.text.is_empty() {
+                        said = &g.text;
+                    }
+                    said
+                })
+                .collect();
+            let order = bidi::reading(&texts, bidi::reads_from_right([text].into_iter())).0;
+            glyphs = order.into_iter().map(|i| glyphs[i].clone()).collect();
+        }
         if glyphs.is_empty() {
             return Ok(());
         }

@@ -895,7 +895,12 @@ pub fn flatten(doc: &mut Doc, annotations: bool, forms: bool) -> Result<()> {
             });
             let Some((ap, r)) = ap.zip(doc.rect_of(d, "Rect")) else {
                 if !widget {
-                    doc.warn("comments-without-appearance", "some comments had nothing to draw");
+                    // Nothing here can paint it, so it stays as it was instead of disappearing.
+                    keep.push(o.clone());
+                    doc.warn(
+                        "comments-without-appearance",
+                        "some comments could not be drawn into the page",
+                    );
                 }
                 continue;
             };

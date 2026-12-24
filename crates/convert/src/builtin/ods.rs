@@ -5,7 +5,7 @@ use super::{
     lines::{Align, Edge},
     odt::{points, Styles},
     pack::{tree, El, Pack, Step},
-    sheet::{Cell, Format, Sheet, Side, Value},
+    sheet::{cell_name, Cell, Format, Sheet, Side, Value},
 };
 use ff_core::{FfError, Result};
 use std::{collections::HashMap, rc::Rc};
@@ -65,8 +65,7 @@ pub fn read(b: &[u8], ink: &mut Ink) -> Result<Vec<Sheet>> {
         if t.at("print") == Some("false") || limited && t.at("print-ranges").is_none() {
             continue;
         }
-        let mut s = r.sheet(t)?;
-        s.name = name;
+        let mut s = r.sheet(t, name)?;
         let master = r.styles.master("table", t.at("style-name")).unwrap_or("Default".into());
         page(&roots, &master, &mut s);
         s.measure(r.ink)?;
@@ -348,9 +347,10 @@ impl Reader<'_, '_> {
         self.formats.insert(n.to_owned(), f.clone());
         f
     }
-    fn sheet(&mut self, t: El) -> Result<Sheet> {
+    fn sheet(&mut self, t: El, name: String) -> Result<Sheet> {
         let base = self.format(None);
         let mut s = Sheet {
+            name,
             look: base.look.clone(),
             width: 64.0,
             height: 12.8,
@@ -451,6 +451,12 @@ impl Reader<'_, '_> {
                         text.push(("\n".into(), f.look.clone()));
                     }
                     self.words(p, &f.look, &mut text, &mut link, 0);
+                }
+                // A formula that gives no words says so by the kind of its value.
+                if x.at("formula").is_some() && text.is_empty() && x.at("value-type") != Some("string") {
+                    for k in 0..n.min(30) {
+                        self.ink.unworked(&s.name, cell_name(r, c + k));
+                    }
                 }
             }
             for o in x.children().filter(|o| o.is_element() && !o.is("p")) {

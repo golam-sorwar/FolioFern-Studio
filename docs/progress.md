@@ -76,7 +76,7 @@ Tracked against the 44-ID brief. The states match [coverage.md](coverage.md). Wo
 | Q03 | Lead | Done | – | crates/cli | q03_cli_runs_versioned_recipe_and_retries_only_failed_items | working tree | – |
 | D01 | Lane A | Done | Window not walked | crates/convert/src/data | d01_round_trip_csv_and_xlsx | working tree | – |
 | D02 | Lane A | Partial | Same answer not seen in the window | crates/convert/src/data/reconcile.rs | d02_mandatory_fixture_exact_tolerance_and_blank_keys | working tree | Walk the window |
-| D03 | Lane A | Partial | Window not used | apps/desktop | d03_resolve_ambiguity_and_undo | working tree | Walk the window |
+| D03 | Lane A | Partial | Window not used | apps/desktop | data-review.test.ts "pairs the rows that were chosen" | working tree | Walk the window |
 | D04 | Lane A | Done | – | crates/convert/src/data/export.rs | d04_multisheet_xlsx_reopens_cleanly | working tree | – |
 | D05 | Lane A | Partial | No worker-path test for data.transform | crates/convert/src/data/transform.rs | page_rows_slices_fifty_thousand_row_table_safely | working tree | Test the worker path |
 | D06 | Lane A | Partial | Not walked with a real file. HTML and Markdown use the first table | crates/convert/src/data/import.rs, DataStudio.vue | json_xml_html_and_markdown_use_the_same_import | working tree | Open a real file in the window and compare it with the command line |

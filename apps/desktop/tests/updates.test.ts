@@ -13,7 +13,17 @@ import UpdatesPanel from '@/components/UpdatesPanel.vue';
 import { modals } from '@/lib/shortcuts';
 import { activeId, settings, tabs, unsaved, savingSettings } from '@/lib/store';
 import { settingsAt } from '@/lib/components';
-import { updates as u, checkUpdates, downloadUpdate, installUpdate, startUpdates, openUpdates, blocked } from '@/lib/updates';
+import {
+  updates as u,
+  cancelDownload,
+  checkUpdates,
+  downloadUpdate,
+  installUpdate,
+  startUpdates,
+  openUpdates,
+  blocked,
+  underway,
+} from '@/lib/updates';
 const offer = { version: '9.0.0', notes: 'Improved printing <img src="https://invalid.test">', canInstall: true };
 let stop: (() => void) | undefined;
 beforeEach(() => {
@@ -144,4 +154,91 @@ it('drops an untrusted offer and recovers after a network failure', async () => 
   expect(u.phase).toBe('idle');
   expect(u.offer).toBeNull();
   expect(u.error).toContain('signature');
+});
+
+/** A download that runs until it is cancelled. */
+function slowDownloads(version: () => string) {
+  let stop!: (reason: string) => void;
+  bridge.run.mockImplementation((what: string) => {
+    if (what === 'check') return Promise.resolve({ ...offer, version: version() });
+    if (what === 'download') return new Promise((_, reject) => (stop = reject));
+    if (what === 'cancel') stop('cancelled');
+    return Promise.resolve();
+  });
+  return () => bridge.run.mock.calls.filter((c) => c[0] === 'download').length;
+}
+
+it('keeps a cancelled download cancelled until the person retries or a newer version appears', async () => {
+  let version = '9.0.0';
+  const downloads = slowDownloads(() => version);
+  settings.checkUpdates = true;
+  settings.downloadUpdates = true;
+  stop = await startUpdates();
+  await flushPromises();
+  expect(downloads()).toBe(1);
+  await cancelDownload();
+  await flushPromises();
+  // An unrelated preference being saved, then the setting switched off and on again.
+  savingSettings.value = 1;
+  await flushPromises();
+  savingSettings.value = 0;
+  await flushPromises();
+  settings.downloadUpdates = false;
+  await flushPromises();
+  settings.downloadUpdates = true;
+  await flushPromises();
+  await checkUpdates();
+  expect(downloads()).toBe(1);
+  expect(u.phase).toBe('available');
+  version = '9.0.1';
+  void checkUpdates();
+  await flushPromises();
+  expect(downloads()).toBe(2);
+  await cancelDownload();
+  await flushPromises();
+  void downloadUpdate();
+  await flushPromises();
+  expect(downloads()).toBe(3);
+});
+
+it('does not repeat a failed download when another preference is saved', async () => {
+  bridge.run.mockImplementation((what: string) => (what === 'download' ? Promise.reject('network') : Promise.resolve(offer)));
+  settings.checkUpdates = true;
+  settings.downloadUpdates = true;
+  stop = await startUpdates();
+  await flushPromises();
+  savingSettings.value = 1;
+  await flushPromises();
+  savingSettings.value = 0;
+  await flushPromises();
+  expect(bridge.run.mock.calls.filter((c) => c[0] === 'download')).toHaveLength(1);
+});
+
+it('lets an update install over pages with nothing to lose, but not over ones that may hold work', async () => {
+  const page = (tool: string) => ({ id: tool, kind: 'tool' as const, title: tool, tool, files: [] });
+  tabs.push(page('files'), page('compare'), page('check'), page('copy-files'), page('markdown-studio'));
+  expect(blocked.value).toBe('');
+  underway.value = 1;
+  expect(blocked.value).toContain('running');
+  underway.value = 0;
+  tabs.push(page('developer-tools'));
+  expect(blocked.value).toContain('developer-tools');
+  unsaved.set('developer-tools', () => false);
+  expect(blocked.value).toBe('');
+  unsaved.set('markdown-studio', () => true);
+  expect(blocked.value).toContain('markdown-studio');
+});
+
+it('says so when there is no room for the update, and keeps the download', async () => {
+  u.offer = offer;
+  u.phase = 'available';
+  bridge.run.mockRejectedValueOnce('space');
+  await downloadUpdate();
+  expect(u.error).toContain('free disk space');
+  u.phase = 'ready';
+  u.confirm = true;
+  bridge.run.mockRejectedValueOnce('space');
+  await installUpdate();
+  expect(u.error).toContain('free disk space');
+  expect(u.phase).toBe('ready');
 });

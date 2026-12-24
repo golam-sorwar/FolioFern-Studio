@@ -14,6 +14,7 @@ Please report security problems privately through the repository's private vulne
 | Damage to originals | Results are written beside the destination, read back, compared and then moved into place. An input that changed since it was opened stops the save. Signed originals are never replaced. |
 | Active content in Markdown | Documents are read in the worker. The preview is built from the tree, element by element; written HTML passes a list of allowed elements twice, in the worker and in the page. Scripts, frames, styles from the document and addresses on the internet are never used. |
 | Files beside a Markdown document | Pictures and linked documents are read only from files and folders a person allowed. A screenshot is written to `assets` beside the document only after a question, and never over another file. |
+| Screen, microphone and computer sound | Used only after a button press; the system asks what to share (on Linux the app lets WebKit pass the request to it). Nothing is sent anywhere. |
 | Leaked secrets | Passwords reach workers through a pipe. They are never logged, saved, put in recipes or placed on a command line. |
 | Weak redaction | Redacted pages are rebuilt as pictures, and the result is searched for the removed text before it is offered. |
 

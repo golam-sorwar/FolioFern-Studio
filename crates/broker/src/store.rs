@@ -148,6 +148,22 @@ fn sweep(root: &Path) {
         }
     }
 }
+/// Folders with a rename under way, so that one cut off by a crash is put back at the next start.
+const RENAMING: &str = "renaming.json";
+/// The record beside the files is what restores them; this list only says where to look.
+fn recover_renames(config: &Path) {
+    let note = config.join(RENAMING);
+    let Some(mut folders) = read::<Vec<PathBuf>>(&note) else {
+        return;
+    };
+    for folder in &folders {
+        // One that can't be read now is looked at again next time.
+        let _ = ff_export::rename::recover(folder);
+    }
+    // A folder that isn't there may be on a drive that is away.
+    folders.retain(|f| !f.is_dir() || ff_export::rename::unfinished(f));
+    let _ = write(&note, &folders);
+}
 /// Private working folder.
 fn workspace(root: &Path) -> Result<(PathBuf, fs::File)> {
     fs::create_dir_all(root)?;
@@ -182,6 +198,7 @@ impl Broker {
     pub fn new(shell: Arc<dyn Shell>, places: Places) -> Result<Arc<Self>> {
         let work = places.cache.join("work");
         let (scratch, lock) = workspace(&work)?;
+        recover_renames(&places.config);
         let settings: Settings = read(&places.config.join("settings.json"))
             .filter(|s: &Settings| s.check().is_ok())
             .unwrap_or_default();
@@ -272,6 +289,19 @@ impl Broker {
         });
         Ok(b)
     }
+    /// Runs a rename with its folders noted for as long as their records last.
+    fn noting_rename<T>(&self, paths: &[PathBuf], rename: impl FnOnce() -> Result<T>) -> Result<T> {
+        let note = self.config().join(RENAMING);
+        let mut folders: Vec<PathBuf> = read(&note).unwrap_or_default();
+        folders.extend(paths.iter().filter_map(|p| p.parent()).map(Path::to_path_buf));
+        folders.sort();
+        folders.dedup();
+        let _ = write(&note, &folders);
+        let out = rename();
+        folders.retain(|f| !f.is_dir() || ff_export::rename::unfinished(f));
+        let _ = write(&note, &folders);
+        out
+    }
     pub(crate) fn fonts(&self) -> PathBuf {
         self.places.config.join("fonts")
     }
@@ -340,6 +370,10 @@ impl Broker {
     }
     pub(crate) fn keeps_unsaved(&self) -> bool {
         self.lock().settings.keep_unsaved
+    }
+    /// Refuses work that can't fit in a folder, for the parts of the app outside this crate.
+    pub fn room(at: &Path, needed: u64) -> Result<()> {
+        ff_export::disk::room(at, needed, true)
     }
     pub(crate) fn config(&self) -> &Path {
         &self.places.config
@@ -751,6 +785,10 @@ impl Broker {
     }
     /// Notes the unsaved edits of a document, so they survive if the application ends unexpectedly.
     fn keep(&self, s: &str) {
+        // Editing goes on when the note cannot be written, for example on a full disk.
+        let _ = self.try_keep(s);
+    }
+    fn try_keep(&self, s: &str) -> Result<()> {
         let it = {
             let st = self.lock();
             st.sessions
@@ -758,8 +796,7 @@ impl Broker {
                 .filter(|x| st.settings.keep_unsaved && x.at != x.saved_at)
                 .map(|x| (x.file.clone(), x.edits[..x.at].to_vec()))
         };
-        // Editing goes on when the note cannot be written, for example on a full disk.
-        let _ = match it {
+        match it {
             Some((f, edits)) => self
                 .recovery
                 .keep(s, &Self::input(&f), revision(&f.identity), &edits, &self.scratch),
@@ -767,7 +804,19 @@ impl Broker {
                 self.recovery.drop(s);
                 Ok(())
             }
-        };
+        }
+    }
+    /// Forgets a recovered entry only once the one that takes its place is on the disk. When that
+    /// can't be done, the old entry stays and is offered again.
+    fn hand_over(&self, session: &str, old: &str) -> Result<()> {
+        if self
+            .try_keep(session)
+            .and_then(|()| self.recovery.settle(session))
+            .is_ok()
+        {
+            self.recovery.forget(old)?;
+        }
+        Ok(())
     }
     fn recover(&self, id: &str) -> Result<Reply> {
         let mut k = self.recovery.get(id)?;
@@ -803,8 +852,7 @@ impl Broker {
         file.name = k.name;
         let at = k.edits.len();
         let (session, a) = self.open(&file.handle, k.edits, at)?;
-        self.keep(&session);
-        self.recovery.forget(id)?;
+        self.hand_over(&session, id)?;
         let Reply::Json(s) = self.show(&session, a)? else {
             return Err(FfError::WorkerCrashed);
         };
@@ -1556,9 +1604,12 @@ impl Broker {
                     .iter()
                     .map(|h| self.file(h).map(|f| f.path))
                     .collect::<Result<_>>()?;
-                to_json(ff_export::rename::apply(&paths, &rules)?)
+                to_json(self.noting_rename(&paths, || ff_export::rename::apply(&paths, &rules))?)
             }
-            Command::UndoRename { manifest } => to_json(ff_export::rename::undo(&manifest)?),
+            Command::UndoRename { manifest } => {
+                let paths: Vec<PathBuf> = manifest.entries.iter().map(|e| PathBuf::from(&e.to)).collect();
+                to_json(self.noting_rename(&paths, || ff_export::rename::undo(&manifest))?)
+            }
             Command::CompareFolders { left, right, options } => self.compare_folders(&left, &right, &options),
             Command::PlanSync { left, right, options } => self.plan_sync(&left, &right, &options),
             Command::ApplySync { plan_id } => self.apply_sync(&plan_id),

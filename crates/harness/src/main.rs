@@ -119,6 +119,7 @@ fn serve(mut c: TcpStream, b: &Broker, f: impl Fn(&str, &str) -> Answer) -> Opti
     let url = line.split_whitespace().nth(1)?.split('?').next()?.to_owned();
     let mut length = 0;
     let mut range = None;
+    let mut take = None;
     loop {
         line.clear();
         r.read_line(&mut line).ok()?;
@@ -127,6 +128,8 @@ fn serve(mut c: TcpStream, b: &Broker, f: impl Fn(&str, &str) -> Answer) -> Opti
             length = v.trim().parse().ok()?;
         } else if k.eq_ignore_ascii_case("range") {
             range = Some(v.trim().to_owned());
+        } else if k.eq_ignore_ascii_case("x-take") {
+            take = Some(v.trim().to_owned());
         }
     }
     let mut body = vec![0; length];
@@ -134,7 +137,14 @@ fn serve(mut c: TcpStream, b: &Broker, f: impl Fn(&str, &str) -> Answer) -> Opti
     if let Some(handle) = url.strip_prefix("/ffmedia/") {
         return play(c, b, handle, range.as_deref());
     }
-    let Answer(code, kind, data) = f(&url, &String::from_utf8(body).ok()?);
+    let Answer(code, kind, data) = match take {
+        // Pieces are bytes, not text.
+        Some(ask) if url == "/take" => match b.take(&ask, &body) {
+            Ok(v) => js(v, 200),
+            Err(e) => js(serde_json::to_value(e).unwrap(), 400),
+        },
+        _ => f(&url, &String::from_utf8(body).ok()?),
+    };
     write!(
         c,
         "HTTP/1.1 {code} Reply\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nContent-Security-Policy: {CSP}\r\nConnection: close\r\n\r\n",

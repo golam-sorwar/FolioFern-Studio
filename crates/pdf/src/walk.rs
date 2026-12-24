@@ -57,6 +57,9 @@ pub struct Show {
     /// Text and line matrices when the operator starts painting.
     pub tm: Matrix,
     pub tlm: Matrix,
+    /// What the file says these letters stand for, with a number for the stretch of the page that says it.
+    /// Letters put in another order for drawing, as in Indic scripts, are only read right with this.
+    pub said: Option<(usize, Rc<str>)>,
 }
 /// Where an operator sits: enough to repeat it elsewhere in the same stream.
 #[derive(Clone)]
@@ -634,6 +637,8 @@ pub fn walk(doc: &Doc, page: ObjectId) -> Result<Contents> {
         fonts: HashMap::new(),
         out: Contents::default(),
         budget: 5_000_000,
+        marked: vec![],
+        spans: 0,
     };
     let st = State {
         ctm: Matrix::ID,
@@ -665,6 +670,9 @@ struct Walker<'a> {
     fonts: HashMap<(Option<ObjectId>, Vec<u8>), Rc<Font>>,
     out: Contents,
     budget: usize,
+    /// The marked stretches that are open, with the words each stands for.
+    marked: Vec<Option<(usize, Rc<str>)>>,
+    spans: usize,
 }
 impl Walker<'_> {
     fn run(&mut self, data: &[u8], res: &Dictionary, mut s: State, path: &mut Vec<usize>) -> Result<()> {
@@ -676,6 +684,7 @@ impl Walker<'_> {
         let mut stack: Vec<(usize, State)> = vec![];
         let (mut tm, mut tlm) = (Matrix::ID, Matrix::ID);
         let mut trace = Trace::default();
+        let open = self.marked.len();
         for (i, op) in ops.iter().enumerate() {
             let n = |k: usize| op.operands.get(k).and_then(num).unwrap_or(0.0);
             let mut next_line = |x: f64, y: f64, tm: &mut Matrix| {
@@ -683,6 +692,27 @@ impl Walker<'_> {
                 *tm = tlm;
             };
             match op.operator.as_str() {
+                "BMC" => self.marked.push(None),
+                "BDC" => {
+                    let said = op.operands.get(1).and_then(|o| {
+                        let listed = o.as_name().ok().and_then(|k| {
+                            let k = std::str::from_utf8(k).ok()?;
+                            self.doc.sub(self.doc.sub(res, "Properties")?, k)
+                        });
+                        let d = listed.or_else(|| o.as_dict().ok())?;
+                        crate::doc::read_text(self.doc.key(d, "ActualText")?)
+                    });
+                    let said = said.filter(|t| t.len() <= 4096).map(|t| {
+                        self.spans += 1;
+                        (self.spans, Rc::from(t))
+                    });
+                    self.marked.push(said);
+                }
+                "EMC" => {
+                    if self.marked.len() > open {
+                        self.marked.pop();
+                    }
+                }
                 "q" => {
                     if stack.len() < 4096 {
                         stack.push((i, s.clone()));
@@ -863,6 +893,7 @@ impl Walker<'_> {
                         at: s.at.clone(),
                         tm,
                         tlm,
+                        said: self.marked.iter().rev().find_map(Clone::clone),
                     };
                     let mut x = 0.0;
                     let mut put = |b: &[u8], x: &mut f64| {
@@ -1011,6 +1042,7 @@ impl Walker<'_> {
                 _ => {}
             }
         }
+        self.marked.truncate(open);
         Ok(())
     }
 }

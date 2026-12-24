@@ -161,7 +161,10 @@ export function explain(e: FfError): { title: string; next: string } {
         next: `It needs about ${digits(e.neededMib, 0)} MB of memory${e.budgetMib ? `, and one task may use ${digits(e.budgetMib, 0)} MB` : ''}. Try fewer pages, a lower resolution or smaller dimensions, or split the file first.`,
       };
     case 'damaged':
-      return { title: 'This file is damaged or incomplete', next: 'For a PDF, try Repair PDF. Otherwise, get another copy.' };
+      // Repairing was what found nothing, so it must not be suggested again.
+      return e.detail.startsWith('nothing could be recovered')
+        ? { title: 'Nothing could be recovered from this file', next: 'No complete page is left in it. Get another copy.' }
+        : { title: 'This file is damaged or incomplete', next: 'For a PDF, try Repair PDF. Otherwise, get another copy.' };
     case 'signedDocument':
       return { title: 'This document is signed', next: 'Save your changes as a new copy. The signed original stays as it is.' };
     case 'invalidRequest':
@@ -242,8 +245,11 @@ const notes: Record<string, string> = {
   'crop-is-reversible': 'Cropped content is hidden, not deleted',
   'text-became-pixels': 'The redacted copy is made of page pictures. Run text recognition to search it',
   'no-permissions-password': 'The limits can’t be lifted later',
-  repaired: 'Compare the result with any other copy you have',
   'pages-without-text': 'Some pages have no text',
+  'comments-without-appearance':
+    'Some comments have no drawing of their own, so they weren’t made part of the page. Compare with the original',
+  'script-to-check':
+    'Arabic, Hebrew, Indic or South-East Asian text may have letters missing, doubled or out of order, because a PDF doesn’t keep them reliably. Compare it with the original',
   'layout-approximated': 'Text stays editable, but fonts and spacing may differ',
   'no-tables': 'No tables were found, so each line became a row',
   'look-kept': 'Every line stands on its own, so text doesn’t move to the next line as you type',
@@ -345,6 +351,8 @@ export function note(w: Warning): string {
   if (w.code === 'background-kept') return `Drawings became the background of slide ${w.detail}`;
   if (w.code === 'cells-to-check') return `${plural(Number(w.detail), 'cell')} should be compared with the page`;
   if (w.code === 'fonts-missing') return `Fonts that aren’t on this computer: ${w.detail}. Lines may break in other places`;
+  if (w.code === 'formulas-empty')
+    return `Cells left empty: ${w.detail}. The file holds their formulas without results, which aren’t worked out here. Open and save it in a spreadsheet program, then convert it again`;
   if (w.code === 'sheets-hidden') return `Hidden sheets were left out: ${w.detail}`;
   if (w.code === 'office-left-out') return `Not carried over or shown differently: ${w.detail}`;
   if (w.code === 'letters-missing') return `No font on this computer has these characters: ${w.detail}`;
@@ -357,6 +365,14 @@ export function note(w: Warning): string {
     return `${plural(Number(w.detail), 'match', 'matches')} left alone because the text can’t be changed safely`;
   if (w.code === 'replace-overlaps') return `${plural(Number(w.detail), 'match', 'matches')} now run into something beside them`;
   if (w.code === 'replace-left-out') return `${plural(Number(w.detail), 'match', 'matches')} left alone as you chose`;
+  if (w.code === 'blank-pages-added') return `${plural(Number(w.detail), 'empty page')} added to fill the last sheet`;
+  if (w.code === 'broken-links')
+    return `${plural(Number(w.detail), 'link or bookmark', 'links or bookmarks')} removed, because the page it led to is gone`;
+  if (w.code === 'upscaled') return `Enlarged to ${w.detail} of its size, so it can look soft`;
+  if (w.code === 'already-that-size') return `Already ${w.detail}, so it wasn’t resized`;
+  if (w.code === 'calculations-not-run') return `Not calculated, because it needs a script: ${w.detail}`;
+  if (w.code === 'ticks-not-written')
+    return `Ticked boxes and chosen buttons are drawings, so the text may not show them: ${w.detail}`;
   if (w.code === 'holes-filled') return `${plural(Number(w.detail), 'punch hole')} painted over`;
   if (w.code === 'direction-unknown') return 'It has too few clear letters to tell which way is up';
   if (w.code === 'crop-hides') return 'The hidden part of the picture stays in the file';

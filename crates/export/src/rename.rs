@@ -1,11 +1,17 @@
 //! Transactional batch file renaming with preview validation, two-phase staging and safe undo.
-use crate::publish::Identity;
+//!
+//! Before the first file moves, each folder gets a small record of what is about to happen. A
+//! finished or cleanly undone rename removes it. A rename that was killed leaves it, and [`recover`]
+//! puts the files back under their old names. Nothing here ever writes over a file.
+use crate::{names::numbered, publish::Identity};
 use ff_core::{FfError, RenameCase, RenamePreviewItem, RenameRule, RenameUndoEntry, RenameUndoManifest, Result};
 use regex::{NoExpand, Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::Write as _,
     fs,
+    io::{self, Read, Write as _},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -16,6 +22,11 @@ const MAX_FILENAME_BYTES: usize = 255;
 const MAX_FULL_PATH_CHARS: usize = 240;
 const MAX_NUMBER_PAD: usize = 16;
 const MAX_SAFE_UNIX_DAYS: i64 = 3_652_425;
+const TEMPORARY_PREFIX: &str = ".quirehut-rename-";
+const RECORD_PREFIX: &str = "quirehut-unfinished-rename-";
+const RECORD_VERSION: u32 = 1;
+const MAX_RECORD_BYTES: u64 = 64 << 20;
+const MAX_PROBLEMS_SHOWN: usize = 5;
 
 enum CompiledRule<'a> {
     Prefix(&'a str),
@@ -201,6 +212,7 @@ pub fn parse_mapping_csv(csv: &str) -> Result<BTreeMap<String, String>> {
 
 /// Applies `rules` to `paths` using two-phase staging with automatic rollback on failure.
 pub fn apply(paths: &[PathBuf], rules: &[RenameRule]) -> Result<RenameUndoManifest> {
+    recover_first(paths.iter().map(PathBuf::as_path))?;
     let items = preview(paths, rules)?;
     if let Some(err) = items.iter().find_map(|item| item.error.as_deref()) {
         return Err(FfError::invalid(err));
@@ -267,6 +279,7 @@ pub fn undo(manifest: &RenameUndoManifest) -> Result<usize> {
     if manifest.entries.is_empty() {
         return Ok(0);
     }
+    recover_first(manifest.entries.iter().map(|e| Path::new(&e.to)))?;
 
     let mut ops: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(manifest.entries.len());
     let mut moving_sources: Vec<(PathBuf, Option<Identity>)> = Vec::with_capacity(manifest.entries.len());
@@ -892,77 +905,406 @@ fn is_mapping_header(old: &str, new: &str) -> bool {
 }
 
 fn execute_two_phase(ops: &[(PathBuf, PathBuf)]) -> Result<()> {
-    let mut staged: Vec<PathBuf> = Vec::with_capacity(ops.len());
+    execute_with(ops, rename_no_replace)
+}
 
-    // Phase 1: move every changing file to a unique hidden sibling name in its own folder.
-    for (idx, (src, _)) in ops.iter().enumerate() {
-        let parent = match src.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
-        let tmp = stage_to_temp(src, parent, idx).map_err(|e| {
-            rollback_staged(ops, &staged);
-            map_rename_error(e)
-        })?;
-        staged.push(tmp);
-    }
+/// `commit` moves a staged file to its new name. It is a parameter so that tests can stop there.
+fn execute_with(ops: &[(PathBuf, PathBuf)], mut commit: impl FnMut(&Path, &Path) -> io::Result<()>) -> Result<()> {
+    let staged: Vec<PathBuf> = ops
+        .iter()
+        .enumerate()
+        .map(|(idx, (src, _))| {
+            let token = rand::random::<u64>();
+            folder_of(src).join(format!("{TEMPORARY_PREFIX}{token:016x}-{idx}.tmp"))
+        })
+        .collect();
+    let records = write_records(ops, &staged)?;
 
-    // Phase 2: move every staged file into its final destination.
-    let mut committed: Vec<usize> = Vec::with_capacity(ops.len());
-    for (idx, (_, dst)) in ops.iter().enumerate() {
-        if let Err(e) = rename_no_replace(&staged[idx], dst) {
-            // Pull already-committed files back to their temporary slots before restoring originals,
-            // so swapped or cycled paths cannot block rollback.
-            for &done_idx in committed.iter().rev() {
-                if let (Some((_, committed_dst)), Some(tmp)) = (ops.get(done_idx), staged.get(done_idx)) {
-                    let _ = fs::rename(committed_dst, tmp);
-                }
-            }
-            rollback_staged(ops, &staged);
-            return Err(map_rename_error(e));
+    // Phase 1 moves every changing file to its hidden sibling name. Phase 2 gives it the new one.
+    let moved = ops
+        .iter()
+        .zip(&staged)
+        .try_for_each(|((src, _), tmp)| rename_no_replace(src, tmp))
+        .and_then(|()| ops.iter().zip(&staged).try_for_each(|((_, dst), tmp)| commit(tmp, dst)));
+
+    if let Err(e) = moved {
+        let mut left = Vec::new();
+        for record in records {
+            left.extend(record.put_back().left);
         }
-        committed.push(idx);
+        let why = map_rename_error(e);
+        return Err(if left.is_empty() {
+            why
+        } else {
+            FfError::invalid(format!("the rename stopped ({why}). {}", listed(&left)))
+        });
     }
 
-    let mut synced_dirs: HashSet<PathBuf> = HashSet::new();
-    for (_, dst) in ops {
-        if let Some(parent) = dst.parent() {
-            let dir = if parent.as_os_str().is_empty() {
-                PathBuf::from(".")
-            } else {
-                parent.to_path_buf()
-            };
-            if synced_dirs.insert(dir.clone()) {
-                sync_dir(&dir);
-            }
-        }
+    for record in records {
+        record.remove();
     }
-
+    let folders: BTreeSet<PathBuf> = ops.iter().map(|(_, dst)| folder_of(dst)).collect();
+    for folder in folders {
+        sync_dir(&folder);
+    }
     Ok(())
 }
 
-fn stage_to_temp(src: &Path, parent: &Path, idx: usize) -> std::io::Result<PathBuf> {
-    for _ in 0..16 {
-        let token = rand::random::<u64>();
-        let candidate = parent.join(format!(".quirehut-rename-{token:016x}-{idx}.tmp"));
-        match rename_no_replace(src, &candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
+fn folder_of(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "could not allocate temporary rename slot",
-    ))
 }
 
-fn rollback_staged(ops: &[(PathBuf, PathBuf)], staged: &[PathBuf]) {
-    for (idx, tmp) in staged.iter().enumerate().rev() {
-        if let Some((orig, _)) = ops.get(idx) {
-            let _ = fs::rename(tmp, orig);
+fn name_of(path: &Path) -> Result<String> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_owned)
+        .ok_or_else(|| FfError::invalid("file name is not valid UTF-8"))
+}
+
+/// What one rename in one folder set out to do. Names only, so the folder may be moved.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    version: u32,
+    files: Vec<Noted>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Noted {
+    original: String,
+    temporary: String,
+    renamed: String,
+    bytes: u64,
+    modified_secs: Option<i64>,
+    modified_nanos: Option<u32>,
+}
+
+impl Noted {
+    /// Whether the file at `path` is the one this entry was about.
+    fn is_at(&self, path: &Path) -> bool {
+        read_file_stamp(path).is_ok_and(|stamp| stamp == (self.bytes, self.modified_secs, self.modified_nanos))
+    }
+}
+
+/// A record on disk, locked for as long as someone is working through it.
+struct OpenRecord {
+    path: PathBuf,
+    record: Record,
+    _held: fs::File,
+}
+
+/// What putting an interrupted rename back did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Restored {
+    /// Files that have their old names again.
+    pub restored: usize,
+    /// One sentence for each file that could not get its old name back, saying where it is.
+    pub left: Vec<String>,
+}
+
+impl Restored {
+    fn add(&mut self, other: Self) {
+        self.restored += other.restored;
+        self.left.extend(other.left);
+    }
+}
+
+/// Joins sentences for a message, without letting a large batch fill the screen.
+fn listed(left: &[String]) -> String {
+    let mut text = left
+        .iter()
+        .take(MAX_PROBLEMS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(". ");
+    if left.len() > MAX_PROBLEMS_SHOWN {
+        let _ = write!(text, ". And {} more", left.len() - MAX_PROBLEMS_SHOWN);
+    }
+    text
+}
+
+fn write_records(ops: &[(PathBuf, PathBuf)], staged: &[PathBuf]) -> Result<Vec<OpenRecord>> {
+    let mut folders = BTreeMap::<PathBuf, Vec<Noted>>::new();
+    for ((src, dst), tmp) in ops.iter().zip(staged) {
+        let (bytes, modified_secs, modified_nanos) = read_file_stamp(src)?;
+        folders.entry(folder_of(src)).or_default().push(Noted {
+            original: name_of(src)?,
+            temporary: name_of(tmp)?,
+            renamed: name_of(dst)?,
+            bytes,
+            modified_secs,
+            modified_nanos,
+        });
+    }
+    let mut records = Vec::with_capacity(folders.len());
+    for (folder, files) in folders {
+        let record = Record {
+            version: RECORD_VERSION,
+            files,
+        };
+        match write_record(&folder, record) {
+            Ok(open) => records.push(open),
+            Err(e) => {
+                // Nothing has moved yet.
+                for open in records {
+                    open.remove();
+                }
+                return Err(e);
+            }
         }
     }
+    Ok(records)
+}
+
+/// Writes a record under a hidden name and renames it once it is whole and on the disk.
+fn write_record(folder: &Path, record: Record) -> Result<OpenRecord> {
+    let payload = serde_json::to_vec_pretty(&record).map_err(|_| FfError::invalid("rename record"))?;
+    let token = rand::random::<u64>();
+    let part = folder.join(format!(".{RECORD_PREFIX}{token:016x}.part"));
+    let path = folder.join(format!("{RECORD_PREFIX}{token:016x}.json"));
+    let written = (|| -> io::Result<fs::File> {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        // Some network drives have no locks; the record is as useful there.
+        let _ = file.try_lock();
+        file.write_all(&payload)?;
+        file.sync_all()?;
+        rename_no_replace(&part, &path)?;
+        Ok(file)
+    })();
+    match written {
+        Ok(held) => {
+            sync_dir(folder);
+            Ok(OpenRecord {
+                path,
+                record,
+                _held: held,
+            })
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            Err(e.into())
+        }
+    }
+}
+
+/// Opens a file and takes its lock. `None` while a running rename holds it.
+fn hold(path: &Path) -> io::Result<Option<fs::File>> {
+    let file = fs::File::open(path)?;
+    match file.try_lock() {
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        _ => Ok(Some(file)),
+    }
+}
+
+fn plain(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0'])
+}
+
+fn read_record(path: &Path) -> Result<Option<OpenRecord>> {
+    let damaged = || FfError::damaged("this is not a record of an unfinished rename");
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
+        return Err(damaged());
+    }
+    let Some(held) = hold(path)? else {
+        return Ok(None);
+    };
+    let mut text = Vec::new();
+    (&held).take(MAX_RECORD_BYTES).read_to_end(&mut text)?;
+    let record: Record = serde_json::from_slice(&text).map_err(|_| damaged())?;
+    let sound = record.version == RECORD_VERSION
+        && record.files.iter().all(|f| {
+            [&f.original, &f.temporary, &f.renamed].iter().all(|n| plain(n))
+                && f.temporary.starts_with(TEMPORARY_PREFIX)
+        });
+    if !sound {
+        return Err(damaged());
+    }
+    Ok(Some(OpenRecord {
+        path: path.to_path_buf(),
+        record,
+        _held: held,
+    }))
+}
+
+impl OpenRecord {
+    fn remove(self) {
+        let _ = fs::remove_file(&self.path);
+    }
+
+    /// Gives every file its old name again. The record stays only while a file is still hidden.
+    fn put_back(self) -> Restored {
+        #[derive(Clone, Copy, PartialEq)]
+        enum At {
+            Temporary,
+            Original,
+            Renamed,
+            Elsewhere,
+        }
+        let folder = folder_of(&self.path);
+        // Names are compared as they are listed: a drive that ignores case would answer to both.
+        let listing = fs::read_dir(&folder).and_then(|all| all.collect::<io::Result<Vec<_>>>());
+        let Ok(listing) = listing else {
+            // The record stays: without the list, nothing is known about where the files are.
+            return Restored {
+                restored: 0,
+                left: vec!["the folder could not be read, so no name was put back".into()],
+            };
+        };
+        let names: HashSet<String> = listing
+            .into_iter()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        let there = |name: &str| names.contains(name);
+        let mut at: Vec<At> = self
+            .record
+            .files
+            .iter()
+            .map(|f| {
+                if there(&f.temporary) {
+                    At::Temporary
+                } else if there(&f.original) && f.is_at(&folder.join(&f.original)) {
+                    At::Original
+                } else if there(&f.renamed) && f.is_at(&folder.join(&f.renamed)) {
+                    At::Renamed
+                } else {
+                    At::Elsewhere
+                }
+            })
+            .collect();
+        let mut done = Restored::default();
+        let mut hidden = false;
+
+        // Committed files return to their temporary slots first, so swapped or cycled names are free.
+        for (f, at) in self.record.files.iter().zip(&mut at) {
+            match *at {
+                At::Renamed => {
+                    if rename_no_replace(&folder.join(&f.renamed), &folder.join(&f.temporary)).is_ok() {
+                        *at = At::Temporary;
+                    } else {
+                        done.left
+                            .push(format!("{} keeps its new name, {}", f.original, f.renamed));
+                    }
+                }
+                At::Elsewhere => done.left.push(if there(&f.renamed) {
+                    format!("{} changed meanwhile and keeps its name", f.renamed)
+                } else {
+                    format!("{} is no longer in the folder", f.original)
+                }),
+                At::Temporary | At::Original => {}
+            }
+        }
+        for (f, at) in self.record.files.iter().zip(&at) {
+            if *at != At::Temporary {
+                continue;
+            }
+            let temporary = folder.join(&f.temporary);
+            let original = folder.join(&f.original);
+            match rename_no_replace(&temporary, &original) {
+                Ok(()) => done.restored += 1,
+                Err(_) => {
+                    // A newer file has the old name. Keep both, and keep this one in sight.
+                    let beside = original
+                        .symlink_metadata()
+                        .is_ok()
+                        .then(|| {
+                            (2..1000)
+                                .map(|n| numbered(&f.original, n))
+                                .find(|name| rename_no_replace(&temporary, &folder.join(name)).is_ok())
+                        })
+                        .flatten();
+                    done.left.push(match beside {
+                        Some(name) => format!("{} is taken, so your file is now {name}", f.original),
+                        None => {
+                            hidden = true;
+                            format!("{} could not be put back and is now {}", f.original, f.temporary)
+                        }
+                    });
+                }
+            }
+        }
+        sync_dir(&folder);
+        if !hidden {
+            self.remove();
+        }
+        done
+    }
+}
+
+fn is_record_name(name: &str) -> bool {
+    name.starts_with(RECORD_PREFIX) && name.ends_with(".json")
+}
+
+/// Whether a path names the record that an unfinished rename leaves.
+pub fn is_record(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(is_record_name)
+}
+
+/// Whether a folder holds the record of a rename that has not finished.
+pub fn unfinished(folder: &Path) -> bool {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| is_record(&e.path()))
+}
+
+/// Puts back what interrupted renames left in `folder`. A rename that is still running is left alone.
+pub fn recover(folder: &Path) -> Result<Restored> {
+    let mut all = Restored::default();
+    let listing = match fs::read_dir(folder) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(all),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in listing {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if is_record_name(&name) {
+            match read_record(&entry.path()) {
+                Ok(Some(open)) => all.add(open.put_back()),
+                Ok(None) => {}
+                Err(_) => all.left.push(format!("{name} can't be read")),
+            }
+        } else if name.starts_with(&format!(".{RECORD_PREFIX}")) && matches!(hold(&entry.path()), Ok(Some(_))) {
+            // A record that was never finished, so no file had moved.
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(all)
+}
+
+/// Puts back what one record describes, as named on the command line.
+pub fn restore(record: &Path) -> Result<Restored> {
+    let open = read_record(record)?.ok_or_else(|| FfError::invalid("that rename is still running"))?;
+    Ok(open.put_back())
+}
+
+/// Undoes an interrupted rename before new work starts in its folder, and stops if it did: the
+/// names the person chose from may no longer be the ones there.
+fn recover_first<'a>(paths: impl Iterator<Item = &'a Path>) -> Result<()> {
+    let mut all = Restored::default();
+    for folder in paths.map(folder_of).collect::<BTreeSet<_>>() {
+        all.add(recover(&folder)?);
+    }
+    if all.restored == 0 && all.left.is_empty() {
+        return Ok(());
+    }
+    let mut text = String::from(if all.restored > 0 {
+        "an interrupted rename in this folder has been undone. Check the names, then choose the files again"
+    } else {
+        "an interrupted rename in this folder needs attention before files are renamed again"
+    });
+    if !all.left.is_empty() {
+        let _ = write!(text, ". {}", listed(&all.left));
+    }
+    Err(FfError::invalid(text))
 }
 
 fn map_rename_error(e: std::io::Error) -> FfError {
@@ -1341,5 +1683,201 @@ mod tests {
             regex: true,
         }];
         assert!(matches!(preview(&[a], &rules), Err(FfError::InvalidRequest { .. })));
+    }
+
+    fn prefixed(dir: &Path, names: &[&str]) -> Vec<(PathBuf, PathBuf)> {
+        names
+            .iter()
+            .map(|n| (dir.join(n), dir.join(format!("n_{n}"))))
+            .collect()
+    }
+
+    fn put(dir: &Path, name: &str, text: &str) {
+        fs::write(dir.join(name), text).unwrap();
+    }
+
+    fn read(dir: &Path, name: &str) -> String {
+        fs::read_to_string(dir.join(name)).unwrap()
+    }
+
+    /// Stops at the second new name, after `meanwhile` has had its way with the folder.
+    fn stop_at_second(ops: &[(PathBuf, PathBuf)], meanwhile: impl Fn()) -> Result<()> {
+        let mut n = 0;
+        execute_with(ops, |from, to| {
+            n += 1;
+            if n == 2 {
+                meanwhile();
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            rename_no_replace(from, to)
+        })
+    }
+
+    #[test]
+    fn a_rename_that_stops_puts_every_name_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        put(d, "a.txt", "A");
+        put(d, "b.txt", "B");
+        let err = stop_at_second(&prefixed(d, &["a.txt", "b.txt"]), || {}).unwrap_err();
+        assert!(matches!(err, FfError::Io { .. }), "{err:?}");
+        assert_eq!(dir_names(d), ["a.txt", "b.txt"]);
+        assert_eq!((read(d, "a.txt"), read(d, "b.txt")), ("A".into(), "B".into()));
+    }
+
+    #[test]
+    fn putting_names_back_never_writes_over_a_file_that_appeared_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        put(d, "a.txt", "old A");
+        put(d, "b.txt", "old B");
+        let err = stop_at_second(&prefixed(d, &["a.txt", "b.txt"]), || {
+            put(d, "a.txt", "newer A");
+            fs::create_dir(d.join("b.txt")).unwrap();
+        })
+        .unwrap_err();
+        let FfError::InvalidRequest { detail } = err else {
+            panic!("{err:?}");
+        };
+        assert!(
+            detail.contains("a.txt is taken, so your file is now a (2).txt"),
+            "{detail}"
+        );
+        assert!(
+            detail.contains("b.txt is taken, so your file is now b (2).txt"),
+            "{detail}"
+        );
+        assert_eq!(dir_names(d), ["a (2).txt", "a.txt", "b (2).txt", "b.txt"]);
+        assert_eq!(read(d, "a.txt"), "newer A");
+        assert_eq!(
+            (read(d, "a (2).txt"), read(d, "b (2).txt")),
+            ("old A".into(), "old B".into())
+        );
+    }
+
+    /// Ends a rename the way a killed process would: nothing after this point runs.
+    fn killed_at(n: usize, ops: &[(PathBuf, PathBuf)]) {
+        let mut seen = 0;
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute_with(ops, |from, to| {
+                seen += 1;
+                assert!(seen != n, "stopped here on purpose");
+                rename_no_replace(from, to)
+            })
+        }));
+        assert!(ran.is_err());
+    }
+
+    #[test]
+    fn a_killed_rename_is_put_back_from_its_record() {
+        // Killed before the first new name, and after one of two.
+        for stop in [1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let d = dir.path();
+            put(d, "a.txt", "A");
+            put(d, "b.txt", "BB");
+            killed_at(stop, &prefixed(d, &["a.txt", "b.txt"]));
+            assert!(unfinished(d));
+            let done = recover(d).unwrap();
+            assert_eq!((done.restored, done.left.len()), (2, 0), "{done:?}");
+            assert_eq!(dir_names(d), ["a.txt", "b.txt"]);
+            assert_eq!((read(d, "a.txt"), read(d, "b.txt")), ("A".into(), "BB".into()));
+        }
+    }
+
+    #[test]
+    fn a_killed_swap_is_put_back_and_the_record_can_be_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        put(d, "a.txt", "A");
+        put(d, "b.txt", "BB");
+        killed_at(
+            2,
+            &[(d.join("a.txt"), d.join("b.txt")), (d.join("b.txt"), d.join("a.txt"))],
+        );
+        let record = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| is_record(p))
+            .unwrap();
+        assert_eq!(restore(&record).unwrap().restored, 2);
+        assert_eq!(dir_names(d), ["a.txt", "b.txt"]);
+        assert_eq!((read(d, "a.txt"), read(d, "b.txt")), ("A".into(), "BB".into()));
+    }
+
+    #[test]
+    fn the_next_rename_in_the_folder_first_undoes_a_killed_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        put(d, "a.txt", "A");
+        put(d, "b.txt", "BB");
+        put(d, "c.txt", "C");
+        killed_at(1, &prefixed(d, &["a.txt", "b.txt"]));
+        let rules = [RenameRule::Prefix { text: "x_".into() }];
+        let err = apply(&[d.join("c.txt")], &rules).unwrap_err();
+        assert!(matches!(err, FfError::InvalidRequest { .. }), "{err:?}");
+        assert_eq!(dir_names(d), ["a.txt", "b.txt", "c.txt"]);
+        apply(&[d.join("c.txt")], &rules).unwrap();
+        assert_eq!(dir_names(d), ["a.txt", "b.txt", "x_c.txt"]);
+    }
+
+    #[test]
+    fn a_rename_still_at_work_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        put(d, "a.txt", "A");
+        let mut seen = false;
+        execute_with(&prefixed(d, &["a.txt"]), |from, to| {
+            seen = true;
+            assert_eq!(recover(d).unwrap(), Restored::default());
+            rename_no_replace(from, to)
+        })
+        .unwrap();
+        assert!(seen);
+        assert_eq!(dir_names(d), ["n_a.txt"]);
+    }
+
+    /// Nothing moves unless the record of it could be written first.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_takes_no_record_is_left_as_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("locked");
+        fs::create_dir(&d).unwrap();
+        put(&d, "a.txt", "A");
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o500)).unwrap();
+        if fs::File::create(d.join("probe")).is_ok() {
+            eprintln!("not run: this account may write anywhere");
+            return;
+        }
+        let out = execute_two_phase(&prefixed(&d, &["a.txt"]));
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(out.is_err());
+        assert_eq!(dir_names(&d), ["a.txt"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_stops_a_rename_before_any_file_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let at = std::ffi::CString::new(d.to_str().unwrap()).unwrap();
+        let kind = c"tmpfs".as_ptr();
+        // SAFETY: all strings end with a zero byte and live until the call returns.
+        let mounted = unsafe { libc::mount(kind, at.as_ptr(), kind, 0, c"size=64k".as_ptr().cast()) } == 0;
+        if !mounted {
+            eprintln!("not run: making a drive needs an administrator");
+            return;
+        }
+        put(d, "a.txt", "A");
+        let filled = fs::write(d.join("fill"), vec![0u8; 1 << 20]);
+        let out = execute_two_phase(&prefixed(d, &["a.txt"]));
+        let names = dir_names(d);
+        // SAFETY: the path ends with a zero byte.
+        unsafe { libc::umount(at.as_ptr()) };
+        assert!(filled.is_err());
+        assert!(out.is_err(), "{out:?}");
+        assert_eq!(names, ["a.txt", "fill"]);
     }
 }

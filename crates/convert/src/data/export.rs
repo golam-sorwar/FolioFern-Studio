@@ -345,6 +345,10 @@ fn build_summary_sheet(report: &ReconcileReport) -> Vec<Vec<String>> {
             ]);
         }
     }
+    if !report.warnings.is_empty() {
+        rows.push(vec![]);
+        rows.extend(report.warnings.iter().map(|w| vec!["Note".into(), w.detail.clone()]));
+    }
     rows
 }
 

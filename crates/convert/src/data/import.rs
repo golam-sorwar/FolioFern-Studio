@@ -7,7 +7,10 @@ use ff_core::{
     DataCellType, DataColumnMeta, DataImportOptions, DataRow, DataSourceKind, DataTable, FfError, Result, Warning,
 };
 use roxmltree::{Document, Node};
-use std::{collections::HashMap, io::Read};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+};
 
 const MAX_INPUT_BYTES: usize = 256 << 20;
 const MAX_PART_BYTES: u64 = 256 << 20;
@@ -967,16 +970,7 @@ fn build_table(
         headers.push(format!("Column {}", headers.len() + 1));
     }
 
-    let mut seen_headers: HashMap<&str, usize> = HashMap::new();
-    for h in &headers {
-        *seen_headers.entry(h.as_str()).or_insert(0) += 1;
-    }
-    if seen_headers.values().any(|&c| c > 1) {
-        warnings.push(Warning::new(
-            "duplicate_headers",
-            "Two or more columns share the same header name.",
-        ));
-    }
+    warnings.extend(number_shared_headers(&mut headers));
 
     let mut ragged_count = 0usize;
     let mut rows = Vec::with_capacity(data_slice.len());
@@ -1032,6 +1026,36 @@ fn build_table(
         columns,
         rows,
         warnings,
+    })
+}
+
+/// Columns are found by name, so a second column of the same name gets a number.
+pub(crate) fn number_shared_headers(headers: &mut [String]) -> Option<Warning> {
+    let mut taken: HashSet<String> = headers.iter().cloned().collect();
+    let mut seen: HashSet<String> = HashSet::with_capacity(headers.len());
+    let mut next: HashMap<String, usize> = HashMap::new();
+    let mut renamed = Vec::new();
+    for header in headers {
+        if seen.insert(header.clone()) {
+            continue;
+        }
+        let number = next.entry(header.clone()).or_insert(2);
+        let name = loop {
+            let candidate = format!("{header} ({number})");
+            *number += 1;
+            if taken.insert(candidate.clone()) {
+                break candidate;
+            }
+        };
+        renamed.push(name.clone());
+        *header = name;
+    }
+    let first = renamed.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    (!renamed.is_empty()).then(|| {
+        Warning::new(
+            "duplicate_headers",
+            format!("Columns that share a name were numbered: {first}."),
+        )
     })
 }
 

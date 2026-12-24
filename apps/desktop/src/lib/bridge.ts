@@ -289,6 +289,24 @@ export async function windowDo(what: 'ready' | 'leave' | 'hide' | 'print'): Prom
   if (native) await (await import('@tauri-apps/api/core')).invoke(what);
   else if (what === 'print') window.print();
 }
+/**
+ * One step of handing over a screen picture or recording that the page made. Its bytes go as they are,
+ * not as text.
+ */
+export async function take<T>(step: object, bytes: Uint8Array = new Uint8Array()): Promise<T> {
+  const headers = { 'x-take': JSON.stringify(step) };
+  if (native) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    try {
+      return await invoke<T>('take', bytes, { headers });
+    } catch (e) {
+      throw new AppError(asError(e));
+    }
+  }
+  const r = await fetch('/take', { method: 'POST', headers, body: bytes as Uint8Array<ArrayBuffer> });
+  if (!r.ok) throw new AppError((await r.json()) as FfError);
+  return (await r.json()) as T;
+}
 /** Keeps the window open. Tells whether it could be hidden and found again beside the clock. */
 export async function windowStays(): Promise<boolean> {
   return native ? (await import('@tauri-apps/api/core')).invoke<boolean>('stay') : false;

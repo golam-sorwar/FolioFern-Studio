@@ -79,7 +79,8 @@ pub fn format_wifi_payload(w: &WifiPayload) -> Result<String> {
     Ok(format!(
         "WIFI:T:{sec};S:{};P:{};H:{};;",
         wifi_escape(&w.ssid),
-        wifi_escape(&w.password),
+        // An open network has no password, whatever was left in the field.
+        wifi_escape(if sec == "nopass" { "" } else { &w.password }),
         w.hidden
     ))
 }
@@ -87,14 +88,19 @@ pub fn format_vcard_payload(c: &ContactPayload) -> Result<String> {
     if c.full_name.trim().is_empty() {
         return Err(FfError::invalid("a contact needs a name"));
     }
-    let clean = |s: &str| s.replace(['\r', '\n'], " ");
-    Ok(format!(
-        "BEGIN:VCARD\nVERSION:3.0\nFN:{}\nORG:{}\nTEL:{}\nEMAIL:{}\nEND:VCARD",
-        clean(&c.full_name),
-        clean(&c.org),
-        clean(&c.phone),
-        clean(&c.email)
-    ))
+    // A comma or semicolon would otherwise split the value in the phone that reads the card.
+    let clean = |s: &str| {
+        let line = s.trim().replace("\r\n", " ").replace(['\r', '\n'], " ");
+        line.replace('\\', "\\\\").replace(';', "\\;").replace(',', "\\,")
+    };
+    // A field left empty is left out, so that a card carries only what was typed.
+    let mut card = format!("BEGIN:VCARD\nVERSION:3.0\nFN:{}\n", clean(&c.full_name));
+    for (name, value) in [("ORG", &c.org), ("EMAIL", &c.email), ("TEL", &c.phone)] {
+        if !value.trim().is_empty() {
+            card += &format!("{name}:{}\n", clean(value));
+        }
+    }
+    Ok(card + "END:VCARD")
 }
 pub fn preview_payload(raw: &str) -> PayloadPreview {
     let mk = |kind, fields: Vec<(&str, String)>| PayloadPreview {
@@ -146,7 +152,7 @@ pub fn preview_payload(raw: &str) -> PayloadPreview {
                     "EMAIL" => "email",
                     _ => return None,
                 };
-                Some((n, v.to_owned()))
+                Some((n, wifi_unescape(v)))
             })
             .collect();
         return mk(PayloadKind::Contact, f);
@@ -245,6 +251,10 @@ fn widths_to_modules(w: &str, out: &mut Vec<bool>) {
 fn code128_modules(payload: &str) -> Result<Vec<bool>> {
     if payload.is_empty() || !payload.bytes().all(|b| (32..=126).contains(&b)) {
         return Err(FfError::invalid("Code 128 here holds printable ASCII characters only"));
+    }
+    // Longer bars are too wide for a scanner to take in at once.
+    if payload.len() > 80 {
+        return Err(FfError::invalid("a Code 128 barcode here holds up to 80 characters"));
     }
     let mut sum = 104u32;
     let mut m = vec![];
@@ -476,7 +486,8 @@ pub fn generate_code(symbology: Symbology, payload: &str, scale: u32) -> Result<
         }
         Symbology::Ean13 => {
             let full = validate_ean13(payload)?;
-            (vec![ean13_modules(&full)?; 40], 9, full)
+            // The margin on the left of an EAN-13 code has to be 11 modules wide.
+            (vec![ean13_modules(&full)?; 40], 11, full)
         }
     };
     let (img, svg) = render(&grid, scale, quiet);
@@ -622,6 +633,115 @@ mod tests {
 
     fn decode(c: &GeneratedCode) -> Vec<DecodedCode> {
         decode_image(&image::load_from_memory(&c.png).unwrap()).unwrap()
+    }
+
+    fn row_of(modules: &[bool]) -> String {
+        modules.iter().map(|&d| if d { '1' } else { '0' }).collect()
+    }
+
+    /// The expected rows were made by other encoders, so a change to the tables here shows.
+    #[test]
+    fn modules_match_other_encoders() {
+        assert_eq!(
+            row_of(&ean13_modules("4006381333931").unwrap()),
+            "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101"
+        );
+        assert_eq!(
+            row_of(&code128_modules("QuireHut").unwrap()),
+            "110100100001101000111010011110010100001101001001001111010110010000110001010001001111001010011110100100011011101100011101011"
+        );
+        let code = generate_code(Symbology::Qr, "quire", 1).unwrap();
+        let img = image::load_from_memory(&code.png).unwrap().to_luma8();
+        let grid: Vec<String> = (4..25)
+            .map(|y| row_of(&(4..25).map(|x| img.get_pixel(x, y)[0] < 128).collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(grid, QUIRE_QR);
+    }
+
+    const QUIRE_QR: [&str; 21] = [
+        "111111101010001111111",
+        "100000101100101000001",
+        "101110100000001011101",
+        "101110101001001011101",
+        "101110100111001011101",
+        "100000100101101000001",
+        "111111101010101111111",
+        "000000001001100000000",
+        "101101110001101001011",
+        "110100010011111001111",
+        "111110100101000000011",
+        "000011000011001111000",
+        "001001110010100100000",
+        "000000001111001001110",
+        "111111101011100101000",
+        "100000101000000111110",
+        "101110100010111110111",
+        "101110101001001010010",
+        "101110101010101100000",
+        "100000100010010100001",
+        "111111101110010110100",
+    ];
+
+    /// The page writes the same text for the same fields; its tests hold the same two strings.
+    #[test]
+    fn writes_wifi_and_contact_text_as_the_page_does() {
+        let wifi = format_wifi_payload(&WifiPayload {
+            ssid: "Net;1".into(),
+            password: "left over".into(),
+            security: "nopass".into(),
+            hidden: false,
+        });
+        assert_eq!(wifi.unwrap(), "WIFI:T:nopass;S:Net\\;1;P:;H:false;;");
+        let card = format_vcard_payload(&ContactPayload {
+            full_name: " Sam ".into(),
+            phone: "555 01".into(),
+            email: "s@example.com".into(),
+            org: "Acme".into(),
+        });
+        assert_eq!(
+            card.unwrap(),
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Sam\nORG:Acme\nEMAIL:s@example.com\nTEL:555 01\nEND:VCARD"
+        );
+    }
+
+    #[test]
+    fn a_contact_keeps_commas_and_semicolons_in_one_value() {
+        let card = format_vcard_payload(&ContactPayload {
+            full_name: "Sam, the\\second".into(),
+            phone: String::new(),
+            email: String::new(),
+            org: "Acme; Sales".into(),
+        })
+        .unwrap();
+        assert!(card.contains("FN:Sam\\, the\\\\second\n"));
+        assert!(card.contains("ORG:Acme\\; Sales\n"));
+        let shown = preview_payload(&card).fields;
+        assert!(shown.iter().any(|(_, v)| v == "Acme; Sales"));
+        assert!(shown.iter().any(|(_, v)| v == "Sam, the\\second"));
+    }
+
+    #[test]
+    fn a_contact_leaves_out_what_was_not_given() {
+        let card = format_vcard_payload(&ContactPayload {
+            full_name: "Sam".into(),
+            phone: String::new(),
+            email: " ".into(),
+            org: String::new(),
+        })
+        .unwrap();
+        assert_eq!(card, "BEGIN:VCARD\nVERSION:3.0\nFN:Sam\nEND:VCARD");
+    }
+
+    #[test]
+    fn an_ean13_code_has_the_margin_a_scanner_needs() {
+        let code = generate_code(Symbology::Ean13, "4006381333931", 1).unwrap();
+        assert_eq!(code.width, 11 + 95 + 11);
+    }
+
+    #[test]
+    fn a_barcode_too_wide_to_scan_is_refused() {
+        assert!(generate_code(Symbology::Code128, &"x".repeat(80), 1).is_ok());
+        assert!(generate_code(Symbology::Code128, &"x".repeat(81), 1).is_err());
     }
 
     #[test]

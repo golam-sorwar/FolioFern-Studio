@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import SignaturePad, {
   boundsOf,
@@ -194,5 +194,43 @@ describe('SignaturePad', () => {
     expect(w.text()).toContain('Remove paper');
     expect(w.text()).toContain('Crop to the ink');
     w.unmount();
+  });
+  it('fills typed letters instead of leaving stripes between the rows', async () => {
+    // A canvas on which the name came out as one solid block of ink.
+    const context = {
+      fillText: () => {},
+      getImageData: (_x: number, _y: number, w: number, h: number) => {
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let y = 10; y < 110; y++) for (let x = 40; x < 440; x++) data[(y * w + x) * 4 + 3] = 255;
+        return { data };
+      },
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: () => {},
+    };
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
+    const picture = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+    const w = mount(SignaturePad, { attachTo: document.body });
+    await w
+      .findAll('[role=radio]')
+      .find((b) => b.text() === 'Type')!
+      .trigger('click');
+    await w.get('input[aria-label="Signature text"]').setValue('Ada');
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Use signature')!
+      .trigger('click');
+    const done = w.emitted('done')![0]![0] as { points: { x: number; y: number }[]; width: number };
+    const rows = [...new Set(done.points.map((p) => p.y))].sort((a, b) => a - b);
+    const apart = Math.max(...rows.slice(1).map((y, i) => y - rows[i]!));
+    expect(apart).toBeLessThan(done.width);
+    // The block keeps its size: what the pen adds beyond the runs brings it to 4 by 1.
+    const xs = done.points.map((p) => p.x);
+    const across = Math.max(...xs) - Math.min(...xs) + done.width,
+      down = rows[rows.length - 1]! - rows[0]! + done.width;
+    expect(across / down).toBeGreaterThan(3.9);
+    expect(across / down).toBeLessThan(4.1);
+    w.unmount();
+    canvas.mockRestore();
+    picture.mockRestore();
   });
 });

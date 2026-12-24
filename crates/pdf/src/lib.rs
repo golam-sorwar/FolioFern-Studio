@@ -34,6 +34,7 @@ pub mod redact;
 pub mod reflow;
 pub mod render;
 pub mod rule;
+pub mod salvage;
 pub mod sign;
 pub mod split;
 pub mod trim;

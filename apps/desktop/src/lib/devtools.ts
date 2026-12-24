@@ -1,6 +1,9 @@
 /** Offline developer tools catalogue, pure local helpers, privacy maskers, and sandboxed worker dispatch. */
 import { call } from '@/lib/bridge';
 import { copyText } from '@/lib/clipboard';
+import { compactJson, readJson, writeJson, type JsonNode } from '@/lib/exact_json';
+
+export { lookRegex, testRegexBounded, type RegexMatchItem, type RegexResult } from '@/lib/regex';
 
 export type DevToolId = 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes';
 
@@ -81,22 +84,22 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U01',
     title: 'Structured Data',
     category: 'Data',
-    summary: 'Format, minify, validate, compare JSON/XML, and convert JSON, YAML, and TOML offline.',
-    keywords: ['json', 'xml', 'yaml', 'toml', 'format', 'minify', 'validate', 'compare', 'diff', 'u01'],
+    summary: 'Format, minify, check and compare JSON on this computer.',
+    keywords: ['json', 'format', 'minify', 'validate', 'compare', 'diff', 'u01'],
     example: {
       label: 'Sample JSON record',
       mode: 'format',
-      input: '{"service":"quirehut","version":2,"offline":true,"formats":["json","yaml","toml","xml"]}',
-      secondaryInput: '{"service":"quirehut","version":3,"offline":true,"formats":["json","yaml","xml"]}',
+      input: '{"service":"quirehut","version":2,"offline":true,"actions":["format","minify","compare"]}',
+      secondaryInput: '{"service":"quirehut","version":3,"offline":true,"actions":["format","compare"]}',
     },
   },
   {
     id: 'codegen',
     code: 'U02',
-    title: 'Schema & Codegen',
+    title: 'Code from JSON',
     category: 'Code',
     summary: 'Generate TypeScript interfaces, Dart models, PHP classes, or SQL INSERT statements from records.',
-    keywords: ['typescript', 'dart', 'php', 'sql', 'insert', 'schema', 'model', 'codegen', 'u02'],
+    keywords: ['typescript', 'dart', 'php', 'sql', 'insert', 'model', 'codegen', 'u02'],
     example: {
       label: 'Sample invoice rows',
       mode: 'typescript',
@@ -115,8 +118,8 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U03',
     title: 'Text & Encoding',
     category: 'Text',
-    summary: 'Base64, Data URI, URL, HTML entities, Unicode code points, line endings, case, sort, and deduplicate.',
-    keywords: ['base64', 'data uri', 'url', 'html', 'entities', 'unicode', 'utf8', 'crlf', 'sort', 'dedup', 'escape', 'u03'],
+    summary: 'Base64, URL and HTML entity text, Unicode code points, and sorting lines without repeats.',
+    keywords: ['base64', 'url', 'html', 'entities', 'unicode', 'utf8', 'sort', 'dedup', 'escape', 'u03'],
     example: {
       label: 'Sample multilingual text',
       mode: 'base64-encode',
@@ -128,8 +131,8 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U04',
     title: 'Dev Utilities',
     category: 'Utilities',
-    summary: 'Bounded regex tester, UUID v4/v7 generator, Unix timestamps and timezones, cron preview, and checksums.',
-    keywords: ['regex', 'uuid', 'unix', 'timestamp', 'timezone', 'dst', 'cron', 'checksum', 'sha256', 'hash', 'u04'],
+    summary: 'Regular expression tester, UUID v4 generator, Unix times, and a check of cron fields.',
+    keywords: ['regex', 'uuid', 'unix', 'timestamp', 'cron', 'u04'],
     example: {
       label: 'Sample regex & text',
       mode: 'regex',
@@ -142,8 +145,8 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U05',
     title: 'Logs & .env Compare',
     category: 'Diagnostics',
-    summary: 'Filter logs, inspect stack traces, and compare .env files with secret values masked by default.',
-    keywords: ['log', 'logs', 'stack', 'trace', 'env', 'dotenv', 'compare', 'secrets', 'mask', 'u05'],
+    summary: 'Filter log lines by level, and compare .env files with secret values masked by default.',
+    keywords: ['log', 'logs', 'env', 'dotenv', 'compare', 'secrets', 'mask', 'u05'],
     privacyBadge: 'Secrets masked by default',
     example: {
       label: 'Sample .env files',
@@ -173,8 +176,8 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U07',
     title: 'Design & Web Helpers',
     category: 'Design',
-    summary: 'WCAG colour contrast, CSS gradient builder, CSS unit converter, safe SVG and inert HTML previews.',
-    keywords: ['svg', 'wcag', 'contrast', 'color', 'colour', 'gradient', 'css', 'units', 'rem', 'px', 'html', 'markdown', 'u07'],
+    summary: 'WCAG colour contrast, CSS gradients and units, and removing scripts and remote links from HTML or SVG.',
+    keywords: ['svg', 'wcag', 'contrast', 'color', 'colour', 'gradient', 'css', 'units', 'rem', 'px', 'html', 'u07'],
     privacyBadge: 'Inert preview — scripts & remote resources blocked',
     example: {
       label: 'Sample HTML snippet',
@@ -188,11 +191,11 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U08',
     title: 'QR & Barcodes',
     category: 'Codes',
-    summary: 'Validate EAN-13 check digits, inspect Code 128 strings, and build plain-data Wi-Fi, vCard, or URL payloads.',
-    keywords: ['qr', 'barcode', 'ean', 'ean-13', 'code128', 'wifi', 'vcard', 'url', 'check digit', 'u08'],
+    summary: 'Make QR codes for links, Wi-Fi and contacts, and EAN-13 or Code 128 barcodes, to save as SVG or PNG.',
+    keywords: ['qr', 'barcode', 'ean', 'ean-13', 'code128', 'code 128', 'wifi', 'vcard', 'url', 'check digit', 'u08'],
     privacyBadge: 'Preview only — links & Wi-Fi never opened automatically',
     example: {
-      label: 'Sample EAN-13 & Wi-Fi',
+      label: 'Sample EAN-13',
       mode: 'ean13',
       input: '4006381333931',
     },
@@ -803,6 +806,9 @@ export interface JwtDecodeResult {
   warning: typeof UNVERIFIED_JWT_BADGE;
   header: Record<string, unknown> | null;
   payload: Record<string, unknown> | null;
+  /** The two parts as the token holds them. The objects above round long numbers. */
+  headerJson: string | null;
+  payloadJson: string | null;
   signaturePresent: boolean;
   algorithm: string | null;
   expiresAt: string | null;
@@ -831,6 +837,8 @@ export function decodeJwtUnverified(rawToken: string, nowMs: number = Date.now()
     warning: UNVERIFIED_JWT_BADGE,
     header: null,
     payload: null,
+    headerJson: null,
+    payloadJson: null,
     signaturePresent: false,
     algorithm: null,
     expiresAt: null,
@@ -847,8 +855,10 @@ export function decodeJwtUnverified(rawToken: string, nowMs: number = Date.now()
   if (!headerPart || !payloadPart) return fail('Missing JWT header or payload segment.');
 
   try {
-    const headerObj = JSON.parse(decodeBase64Url(headerPart)) as unknown;
-    const payloadObj = JSON.parse(decodeBase64Url(payloadPart)) as unknown;
+    const headerJson = decodeBase64Url(headerPart);
+    const payloadJson = decodeBase64Url(payloadPart);
+    const headerObj = JSON.parse(headerJson) as unknown;
+    const payloadObj = JSON.parse(payloadJson) as unknown;
     if (!headerObj || typeof headerObj !== 'object' || Array.isArray(headerObj)) {
       return fail('JWT header must be a JSON object.');
     }
@@ -865,6 +875,8 @@ export function decodeJwtUnverified(rawToken: string, nowMs: number = Date.now()
       warning: UNVERIFIED_JWT_BADGE,
       header,
       payload,
+      headerJson,
+      payloadJson,
       signaturePresent: Boolean(sigPart && sigPart.length > 0),
       algorithm: typeof header.alg === 'string' ? header.alg : null,
       expiresAt: exp !== null ? new Date(exp * 1000).toISOString() : null,
@@ -931,29 +943,153 @@ export function buildWifiPayload(
   security: 'WPA' | 'WEP' | 'nopass' = 'WPA',
   hidden = false,
 ): string {
-  const safeSsid = escapeWifiField(ssid.trim());
+  const safeSsid = escapeWifiField(ssid);
   const safePass = security === 'nopass' ? '' : escapeWifiField(password);
   return `WIFI:T:${security};S:${safeSsid};P:${safePass};H:${hidden ? 'true' : 'false'};;`;
 }
 
 export function buildVCardPayload(fields: { name: string; org?: string; email?: string; phone?: string }): string {
-  const lines = ['BEGIN:VCARD', 'VERSION:3.0', `FN:${fields.name.trim()}`];
-  if (fields.org?.trim()) lines.push(`ORG:${fields.org.trim()}`);
-  if (fields.email?.trim()) lines.push(`EMAIL:${fields.email.trim()}`);
-  if (fields.phone?.trim()) lines.push(`TEL:${fields.phone.trim()}`);
+  // A comma or semicolon would otherwise split the value in the phone that reads the card.
+  const text = (value: string) =>
+    value
+      .trim()
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/([\\;,])/g, '\\$1');
+  const lines = ['BEGIN:VCARD', 'VERSION:3.0', `FN:${text(fields.name)}`];
+  if (fields.org?.trim()) lines.push(`ORG:${text(fields.org)}`);
+  if (fields.email?.trim()) lines.push(`EMAIL:${text(fields.email)}`);
+  if (fields.phone?.trim()) lines.push(`TEL:${text(fields.phone)}`);
   lines.push('END:VCARD');
   return lines.join('\n');
 }
 
 /* ─────────────────────────── U01–U05 lightweight instant transforms ─────────────────────────── */
 
-export function formatJsonLocal(input: string, indent = 2): { ok: boolean; output: string; error: string | null } {
-  try {
-    const parsed = JSON.parse(input) as unknown;
-    return { ok: true, output: JSON.stringify(parsed, null, indent), error: null };
-  } catch (e) {
-    return { ok: false, output: '', error: e instanceof Error ? e.message : 'Invalid JSON' };
+export function formatJsonLocal(
+  input: string,
+  indent = 2,
+): { ok: boolean; output: string; error: string | null; repeated: string[] } {
+  const read = readJson(input);
+  if (!read.ok) return { ok: false, output: '', error: read.error, repeated: [] };
+  return { ok: true, output: writeJson(read.tokens, indent), error: null, repeated: read.repeated };
+}
+
+/* ─────────────────────────── U02: code from records ─────────────────────────── */
+
+/** Rows times fields. Above this the text would be too large to show. */
+const MOST_CELLS = 1_000_000;
+
+type Kind = 'int' | 'float' | 'bool' | 'string' | 'array' | 'object';
+
+interface RecordField {
+  name: string;
+  /** Some records do not have it. */
+  missing: boolean;
+  /** Some records hold null. */
+  empty: boolean;
+  kinds: Set<Kind>;
+  /** A whole number that does not fit in 64 bits. */
+  long: boolean;
+}
+
+function fieldsOf(records: Map<string, JsonNode>[]): RecordField[] {
+  const names = new Set(records.flatMap((r) => [...r.keys()]));
+  return [...names].map((name) => {
+    const field: RecordField = { name, missing: false, empty: false, kinds: new Set(), long: false };
+    for (const record of records) {
+      const value = record.get(name);
+      if (!value) field.missing = true;
+      else if (value.kind === 'null') field.empty = true;
+      else if (value.kind === 'boolean') field.kinds.add('bool');
+      else if (value.kind !== 'number') field.kinds.add(value.kind);
+      else if (/^-?\d+$/.test(value.text)) {
+        field.kinds.add('int');
+        const whole = BigInt(value.text);
+        field.long ||= whole !== BigInt.asIntN(64, whole);
+      } else field.kinds.add('float');
+    }
+    return field;
+  });
+}
+
+/** A name that may be used as it is, once, in the generated language. */
+function identifier(name: string, unwanted: RegExp, reserved: ReadonlySet<string>, used: Set<string>): string {
+  let plain = name.replace(unwanted, '_').replace(/^_+/, '') || 'field';
+  if (/^\d/.test(plain)) plain = `field${plain}`;
+  if (reserved.has(plain)) plain = `${plain}_`;
+  let free = plain;
+  for (let n = 2; used.has(free); n += 1) free = `${plain}${n}`;
+  used.add(free);
+  return free;
+}
+
+const DART_RESERVED = new Set(
+  (
+    'assert async await break case catch class const continue default do else enum extends false final finally for if in ' +
+    'is new null rethrow return super switch this throw true try var void when while with yield ' +
+    'int double num bool String List Map Object BigInt dynamic hashCode runtimeType toString noSuchMethod'
+  ).split(' '),
+);
+const PHP_RESERVED = new Set(['this', 'GLOBALS']);
+
+const typeScript = (field: RecordField): string => {
+  const names: Record<Kind, string> = {
+    int: 'number',
+    float: 'number',
+    bool: 'boolean',
+    string: 'string',
+    array: 'unknown[]',
+    object: 'object',
+  };
+  const types = new Set([...field.kinds].map((k) => names[k]));
+  if (field.empty) types.add('null');
+  return [...types].join(' | ');
+};
+
+function dartLine(field: RecordField, name: string): string {
+  const kinds = new Set(field.kinds);
+  let type = 'Object';
+  if (kinds.has('float') && [...kinds].every((k) => k === 'int' || k === 'float')) type = kinds.has('int') ? 'num' : 'double';
+  else if (kinds.size === 1) {
+    const [only] = kinds;
+    type = {
+      int: field.long ? 'BigInt' : 'int',
+      float: 'double',
+      bool: 'bool',
+      string: 'String',
+      array: 'List<dynamic>',
+      object: 'Map<String, dynamic>',
+    }[only!];
   }
+  const optional = field.missing || field.empty || !kinds.size;
+  return `  final ${type}${optional ? '?' : ''} ${name};`;
+}
+
+function phpType(field: RecordField): string {
+  const kinds = new Set(field.kinds);
+  if (kinds.has('float')) kinds.delete('int');
+  const names: Record<Kind, string> = {
+    int: 'int',
+    float: 'float',
+    bool: 'bool',
+    string: 'string',
+    array: 'array',
+    object: 'array',
+  };
+  const types = [...new Set([...kinds].map((k) => names[k]))];
+  if (!types.length) return 'mixed';
+  if (!field.missing && !field.empty) return types.join('|');
+  return types.length === 1 ? `?${types[0]}` : `${types.join('|')}|null`;
+}
+
+const sqlName = (name: string) => `"${name.replace(/"/g, '""')}"`;
+const sqlText = (text: string) => `'${text.replace(/'/g, "''")}'`;
+
+function sqlValue(value: JsonNode | undefined): string {
+  if (!value || value.kind === 'null') return 'NULL';
+  if (value.kind === 'number') return value.text;
+  if (value.kind === 'boolean') return value.value ? 'TRUE' : 'FALSE';
+  return sqlText(value.kind === 'string' ? value.value : compactJson(value));
 }
 
 export function generateCodeFromJson(
@@ -961,66 +1097,75 @@ export function generateCodeFromJson(
   target: 'typescript' | 'dart' | 'php' | 'sql',
   typeName = 'RecordItem',
 ): { ok: boolean; output: string; error: string | null } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(input);
-  } catch (e) {
-    return { ok: false, output: '', error: e instanceof Error ? e.message : 'Invalid JSON' };
+  const refuse = (error: string) => ({ ok: false, output: '', error });
+  const read = readJson(input);
+  if (!read.ok) return refuse(read.error);
+  const rows = read.root.kind === 'array' ? read.root.items : [read.root];
+  if (!rows.length) return refuse('Provide a JSON object or an array of objects.');
+  const records: Map<string, JsonNode>[] = [];
+  for (const [i, row] of rows.entries()) {
+    if (row.kind !== 'object') {
+      return refuse(
+        read.root.kind === 'array'
+          ? `Item ${i + 1} is not an object, so nothing was generated.`
+          : 'Provide a JSON object or an array of objects.',
+      );
+    }
+    const record = new Map<string, JsonNode>();
+    for (const [name, value] of row.entries) {
+      if (record.has(name)) return refuse(`“${name}” is written more than once in one object. Remove the repeat first.`);
+      record.set(name, value);
+    }
+    records.push(record);
   }
-  const rows = Array.isArray(parsed) ? parsed : [parsed];
-  const sample = rows.find((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object' && !Array.isArray(r));
-  if (!sample) {
-    return { ok: false, output: '', error: 'Provide a JSON object or an array of objects.' };
-  }
-  const keys = Object.keys(sample);
-  const safeName = typeName.replace(/[^A-Za-z0-9_]/g, '') || 'RecordItem';
+  const fields = fieldsOf(records);
+  if (!fields.length) return refuse('The records have no fields.');
+  if (records.length * fields.length > MOST_CELLS) return refuse('There are too many records and fields to show at once.');
+  const cleaned = typeName.replace(/[^A-Za-z0-9_]/g, '') || 'RecordItem';
+  const safeName = /^\d/.test(cleaned) ? `T${cleaned}` : cleaned;
+  const done = (output: string) => ({ ok: true, output, error: null });
 
   if (target === 'typescript') {
-    const lines = keys.map((k) => {
-      const v = sample[k];
-      const t = v === null ? 'null' : Array.isArray(v) ? 'unknown[]' : typeof v;
-      return `  ${k}: ${t};`;
+    const lines = fields.map((f) => {
+      const name = /^[A-Za-z_$][\w$]*$/.test(f.name) ? f.name : JSON.stringify(f.name);
+      return `  ${name}${f.missing ? '?' : ''}: ${typeScript(f)};`;
     });
-    return { ok: true, output: `export interface ${safeName} {\n${lines.join('\n')}\n}`, error: null };
+    return done(`export interface ${safeName} {\n${lines.join('\n')}\n}`);
   }
+  // Where a name had to change, the one in the data is noted above it.
+  const note = (name: string, used: string) =>
+    name === used ? '' : `  // JSON key: ${JSON.stringify(name).replace(/\?>/g, '? >')}\n`;
   if (target === 'dart') {
-    const dartType = (v: unknown) =>
-      typeof v === 'number' ? (Number.isInteger(v) ? 'int' : 'double') : typeof v === 'boolean' ? 'bool' : 'String';
-    const fields = keys.map((k) => `  final ${dartType(sample[k])} ${k};`);
-    const ctor = keys.map((k) => `    required this.${k},`);
-    return {
-      ok: true,
-      output: `class ${safeName} {\n${fields.join('\n')}\n\n  const ${safeName}({\n${ctor.join('\n')}\n  });\n}`,
-      error: null,
-    };
+    const used = new Set<string>([safeName]);
+    const named = fields.map((f) => ({ f, name: identifier(f.name, /[^A-Za-z0-9_$]/g, DART_RESERVED, used) }));
+    const lines = named.map(({ f, name }) => note(f.name, name) + dartLine(f, name));
+    const ctor = named.map(({ f, name }) => `    ${f.missing || f.empty || !f.kinds.size ? '' : 'required '}this.${name},`);
+    return done(`class ${safeName} {\n${lines.join('\n')}\n\n  const ${safeName}({\n${ctor.join('\n')}\n  });\n}`);
   }
   if (target === 'php') {
-    const phpType = (v: unknown) =>
-      typeof v === 'number' ? (Number.isInteger(v) ? 'int' : 'float') : typeof v === 'boolean' ? 'bool' : 'string';
-    const props = keys.map((k) => `    public ${phpType(sample[k])} $${k},`);
-    return {
-      ok: true,
-      output: `final class ${safeName}\n{\n  public function __construct(\n${props.join('\n')}\n  ) {}\n}`,
-      error: null,
-    };
+    const used = new Set<string>();
+    const props = fields.map((f) => {
+      const name = identifier(f.name, /[^A-Za-z0-9_\u0080-\uffff]/g, PHP_RESERVED, used);
+      return `${note(f.name, name)}    public ${phpType(f)} $${name},`;
+    });
+    return done(`final class ${safeName}\n{\n  public function __construct(\n${props.join('\n')}\n  ) {}\n}`);
   }
 
-  // SQL INSERT
-  const table = safeName.toLowerCase();
-  const cols = keys.join(', ');
-  const statements = rows
-    .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object' && !Array.isArray(r))
-    .map((row) => {
-      const vals = keys.map((k) => {
-        const v = row[k];
-        if (v === null || v === undefined) return 'NULL';
-        if (typeof v === 'number') return String(v);
-        if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-        return `'${String(v).replace(/'/g, "''")}'`;
-      });
-      return `INSERT INTO ${table} (${cols}) VALUES (${vals.join(', ')});`;
-    });
-  return { ok: true, output: statements.join('\n'), error: null };
+  // SQL INSERT, with the quoting of the SQL standard.
+  if (fields.some((f) => !f.name || f.name.includes('\0'))) return refuse('A field name can’t be used as an SQL column.');
+  const table = sqlName(safeName.toLowerCase());
+  const columns = fields.map((f) => sqlName(f.name)).join(', ');
+  const statements: string[] = [];
+  for (const record of records) {
+    const values = fields.map((f) => sqlValue(record.get(f.name)));
+    if (values.some((v) => v.includes('\0'))) return refuse('A value holds a null character, which SQL text can’t carry.');
+    statements.push(`INSERT INTO ${table} (${columns}) VALUES (${values.join(', ')});`);
+  }
+  // MySQL reads a backslash inside quotes as the start of an escape unless it is told not to.
+  if (statements.some((line) => line.includes('\\'))) {
+    statements.unshift('-- Holds backslashes. In MySQL, turn on NO_BACKSLASH_ESCAPES and ANSI_QUOTES first.');
+  }
+  return done(statements.join('\n'));
 }
 
 export function transformTextLocal(
@@ -1072,43 +1217,6 @@ export function transformTextLocal(
   }
 }
 
-export interface RegexMatchItem {
-  match: string;
-  index: number;
-  groups: string[];
-}
-
-/** Bounded regex evaluation that caps pattern length, input length, and match count. */
-export function testRegexBounded(
-  pattern: string,
-  text: string,
-  flags = 'g',
-  maxMatches = 200,
-): { ok: boolean; matches: RegexMatchItem[]; truncated: boolean; error: string | null } {
-  if (!pattern) return { ok: true, matches: [], truncated: false, error: null };
-  if (pattern.length > 512) return { ok: false, matches: [], truncated: false, error: 'Pattern exceeds 512 characters.' };
-  const boundedText = text.slice(0, 64_000);
-  const safeFlags = flags.replace(/[^gimsu]/g, '');
-  const effFlags = safeFlags.includes('g') ? safeFlags : `${safeFlags}g`;
-  try {
-    const re = new RegExp(pattern, effFlags);
-    const matches: RegexMatchItem[] = [];
-    let truncated = false;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(boundedText)) !== null) {
-      matches.push({ match: m[0], index: m.index, groups: m.slice(1).map((g) => g ?? '') });
-      if (m[0].length === 0) re.lastIndex += 1;
-      if (matches.length >= maxMatches) {
-        truncated = true;
-        break;
-      }
-    }
-    return { ok: true, matches, truncated, error: null };
-  } catch (e) {
-    return { ok: false, matches: [], truncated: false, error: e instanceof Error ? e.message : 'Invalid regular expression.' };
-  }
-}
-
 export function generateUuidV4(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -1125,15 +1233,68 @@ export function generateUuidV4(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+const CRON_FIELDS: { label: string; min: number; max: number; names?: string[]; first?: number }[] = [
+  { label: 'Minute', min: 0, max: 59 },
+  { label: 'Hour', min: 0, max: 23 },
+  { label: 'Day of month', min: 1, max: 31 },
+  { label: 'Month', min: 1, max: 12, names: 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' '), first: 1 },
+  { label: 'Day of week', min: 0, max: 7, names: 'sun mon tue wed thu fri sat'.split(' '), first: 0 },
+];
+
+/** Whether one field is a list of `*`, values or ranges, each with an optional step. */
+function cronFieldFits(text: string, field: (typeof CRON_FIELDS)[number]): boolean {
+  const value = (word: string): number => {
+    const named = field.names?.indexOf(word.toLowerCase()) ?? -1;
+    if (named >= 0) return named + field.first!;
+    return /^\d+$/.test(word) && Number(word) >= field.min && Number(word) <= field.max ? Number(word) : NaN;
+  };
+  return text.split(',').every((item) => {
+    const [range = '', step, ...rest] = item.split('/');
+    if (rest.length || (step !== undefined && !(/^\d+$/.test(step) && Number(step) > 0))) return false;
+    if (range === '*') return true;
+    const [from = '', to, ...more] = range.split('-');
+    return !more.length && (to === undefined ? !Number.isNaN(value(from)) : value(from) <= value(to));
+  });
+}
+
 export function describeCronExpression(expr: string): { ok: boolean; summary: string; error: string | null } {
   const parts = expr.trim().split(/\s+/).filter(Boolean);
   if (parts.length !== 5) {
     return { ok: false, summary: '', error: 'Standard cron expects 5 fields: minute hour day-of-month month day-of-week.' };
   }
-  const [min, hour, dom, month, dow] = parts;
+  for (const [i, field] of CRON_FIELDS.entries()) {
+    if (!cronFieldFits(parts[i]!, field)) {
+      return {
+        ok: false,
+        summary: '',
+        error: `${field.label} “${parts[i]}” is not valid. It takes ${field.min} to ${field.max}.`,
+      };
+    }
+  }
   return {
     ok: true,
-    summary: `Minute: ${min} | Hour: ${hour} | Day of month: ${dom} | Month: ${month} | Day of week: ${dow}`,
+    summary: CRON_FIELDS.map((field, i) => `${field.label}: ${parts[i]}`).join(' | '),
     error: null,
   };
+}
+
+export type TimeUnit = 'auto' | 'seconds' | 'milliseconds';
+
+/** From here up a number is taken as milliseconds: as seconds it would lie after the year 5000. */
+const MILLISECONDS_FROM = 1e11;
+
+export function readTimestamp(
+  raw: string,
+  unit: TimeUnit = 'auto',
+): { ok: true; ms: number; unit: 'seconds' | 'milliseconds' } | { ok: false; error: string } {
+  const num = Number(raw.trim());
+  if (!Number.isFinite(num)) return { ok: false, error: 'Enter a numeric Unix timestamp in seconds or milliseconds.' };
+  if (unit === 'auto' && Math.abs(num) >= 1e14) {
+    return { ok: false, error: 'This looks like microseconds or nanoseconds. Enter seconds or milliseconds.' };
+  }
+  const used = unit === 'auto' ? (Math.abs(num) >= MILLISECONDS_FROM ? 'milliseconds' : 'seconds') : unit;
+  const ms = used === 'seconds' ? num * 1000 : num;
+  const year = new Date(ms).getUTCFullYear();
+  if (!(year >= 0 && year <= 9999)) return { ok: false, error: 'Timestamp out of range.' };
+  return { ok: true, ms, unit: used };
 }

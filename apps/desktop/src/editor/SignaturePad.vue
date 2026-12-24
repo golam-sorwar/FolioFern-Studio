@@ -220,6 +220,42 @@ export function inkStrokes(
   }
   return { points, breaks };
 }
+/**
+ * Fills a box with the ink of a mask: runs of ink, row under row, and the width of a round pen that leaves no
+ * paper between the rows. Letters drawn this way come out whole, not as stripes.
+ */
+export function inkFill(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  box: { x: number; y: number; w: number; h: number },
+): StrokeSet & { pen: number } {
+  const rows = Math.min(height, 160),
+    columns = Math.min(width, 900),
+    scale = Math.min(columns / width, rows / height),
+    pitch = height / Math.max(1, Math.round(height * scale)),
+    cell = width / Math.max(1, Math.round(width * scale)),
+    // A little wider than the rows are apart, so that they overlap.
+    reach = pitch * 0.625,
+    made = inkStrokes(mask, width, height, { columns, rows });
+  // The round ends of the pen stand out by its reach, so each run is drawn that much shorter.
+  for (let i = 0; i + 1 < made.points.length; i += 2) {
+    const a = made.points[i]!,
+      b = made.points[i + 1]!,
+      // One cell alone was given points of its own, inside its edges.
+      single = b.x - a.x < cell * 0.75,
+      from = single ? (a.x + b.x - cell) / 2 : a.x - cell / 2,
+      to = single ? (a.x + b.x + cell) / 2 : b.x + cell / 2,
+      mid = (from + to) / 2;
+    a.x = Math.min(from + reach, mid - cell * 0.05);
+    b.x = Math.max(to - reach, mid + cell * 0.05);
+  }
+  const fitted = fitProportional(made.points, made.breaks, box),
+    before = boundsOf(made.points),
+    after = boundsOf(fitted.points),
+    k = before && after ? (before.h > 0 ? after.h / before.h : after.w / Math.max(before.w, 0.001)) : 1;
+  return { ...fitted, pen: reach * 2 * k };
+}
 /** SVG path text for a stroke set. */
 export function strokePath(points: PadPoint[], breaks: number[]): string {
   const lifted = new Set(breaks);
@@ -269,8 +305,8 @@ const mode = ref<SignatureKind>('draw'),
   rotation = ref(0),
   strokes = ref<PadPoint[][]>([]),
   active = ref<PadPoint[] | null>(null),
-  typed = ref<(StrokeSet & { image?: string }) | null>(null),
-  imageMark = ref<(StrokeSet & { image?: string }) | null>(null),
+  typed = ref<(StrokeSet & { pen: number; image?: string }) | null>(null),
+  imageMark = ref<(StrokeSet & { pen: number; image?: string }) | null>(null),
   sourcePixels = ref<{ data: Uint8ClampedArray; width: number; height: number } | null>(null),
   imageName = ref(''),
   typeText = ref(''),
@@ -291,10 +327,13 @@ const base = computed<{
   kind: SignatureKind;
   image?: string;
   label: string;
+  /** The pen that fills letters and pictures. A drawn mark takes the width that was chosen. */
+  pen?: number;
 }>(() => {
   if (reused.value) {
     const r = reused.value;
-    return { points: r.points, breaks: r.breaks, kind: r.kind, image: r.image, label: r.label };
+    const pen = r.kind === 'draw' ? undefined : r.width;
+    return { points: r.points, breaks: r.breaks, kind: r.kind, image: r.image, label: r.label, pen };
   }
   if (mode.value === 'draw') {
     const points: PadPoint[] = [],
@@ -317,6 +356,7 @@ const base = computed<{
 });
 const shown = computed(() => rotateStrokes(base.value.points, base.value.breaks, rotation.value));
 const path = computed(() => strokePath(shown.value.points, shown.value.breaks));
+const pen = computed(() => base.value.pen ?? width.value);
 const canUse = computed(() => shown.value.points.length >= 2);
 const canUndo = computed(() => mode.value === 'draw' && !reused.value && strokes.value.length > 0);
 const hint = computed(() =>
@@ -444,8 +484,7 @@ function renderTyped() {
       typed.value = null;
       return;
     }
-    const made = inkStrokes(cropped.mask, cropped.width, cropped.height, { columns: 120, rows: 56 }),
-      fitted = fitProportional(made.points, made.breaks, BOX);
+    const fitted = inkFill(cropped.mask, cropped.width, cropped.height, BOX);
     const image = pngFromMask(cropped.mask, cropped.width, cropped.height);
     typed.value = fitted.points.length ? { ...fitted, ...(image ? { image } : {}) } : null;
     trouble.value = fitted.points.length ? '' : 'That text did not make any ink; try another style.';
@@ -469,8 +508,7 @@ function processImage() {
     trouble.value = 'No ink was found. Try a lower “Remove paper” value.';
     return;
   }
-  const made = inkStrokes(cropped.mask, cropped.width, cropped.height, { columns: 120, rows: 64 }),
-    fitted = fitProportional(made.points, made.breaks, BOX),
+  const fitted = inkFill(cropped.mask, cropped.width, cropped.height, BOX),
     image = pngFromMask(cropped.mask, cropped.width, cropped.height);
   imageMark.value = fitted.points.length ? { ...fitted, ...(image ? { image } : {}) } : null;
   trouble.value = fitted.points.length ? '' : 'No ink was found in that picture.';
@@ -524,7 +562,7 @@ function remember(label: string) {
     kind: b.kind,
     points: b.points.map((p) => ({ ...p })),
     breaks: [...b.breaks],
-    width: width.value,
+    width: pen.value,
     colour: colour.value,
     rotation: rotation.value,
     text: typeText.value,
@@ -540,7 +578,7 @@ function remember(label: string) {
 function reuse(mark: SavedMark) {
   reused.value = mark;
   mode.value = mark.kind;
-  width.value = mark.width;
+  if (mark.kind === 'draw') width.value = mark.width;
   colour.value = mark.colour;
   rotation.value = mark.rotation;
   if (mark.kind === 'type') {
@@ -567,7 +605,7 @@ function use() {
   emit('done', {
     points: out.points,
     breaks: out.breaks,
-    width: width.value,
+    width: pen.value,
     colour: colour.value,
     rotation: rotation.value,
     kind: b.kind,
@@ -601,7 +639,7 @@ function use() {
           v-if="shown.points.length"
           :d="path"
           :stroke="colour"
-          :stroke-width="width"
+          :stroke-width="pen"
           fill="none"
           stroke-linecap="round"
           stroke-linejoin="round"
@@ -656,7 +694,7 @@ function use() {
       <label class="check"><input v-model="trimPaper" type="checkbox" /> Crop to the ink</label>
     </template>
     <div class="two">
-      <SliderField v-model="width" label="Stroke width" :min="1" :max="10" :step="0.5" unit=" px" />
+      <SliderField v-if="mode === 'draw'" v-model="width" label="Stroke width" :min="1" :max="10" :step="0.5" unit=" px" />
       <SliderField v-model="rotation" label="Rotation" :min="-45" :max="45" :step="1" unit="°" />
     </div>
     <ColourField v-model="colour" label="Ink colour" />

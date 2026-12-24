@@ -3,7 +3,7 @@
 import { computed, defineAsyncComponent, provide } from 'vue';
 import { tabVisible } from '@/lib/shortcuts';
 import { commandTool, understand } from '@/lib/commands';
-import { activeId, capabilities, notify, reviewedTables, settings, type Tab } from '@/lib/store';
+import { activeId, capabilities, reviewedTables, settings, type Tab } from '@/lib/store';
 import { toolById } from '@/lib/tools';
 const BatchView = defineAsyncComponent(() => import('./BatchView.vue')),
   PrepareView = defineAsyncComponent(() => import('./PrepareView.vue')),
@@ -44,23 +44,6 @@ function devTool(
     ? (id as 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes')
     : undefined;
 }
-function onCapture(payload: { outcome: { savedPixels: boolean; message: string } }) {
-  notify(
-    'Capture stays on this computer',
-    payload.outcome.savedPixels
-      ? 'A real screen still needs the system capture tool. Open a picture to annotate it.'
-      : payload.outcome.message || 'Nothing was captured.',
-  );
-}
-function onTable() {
-  notify(
-    'Review the table here',
-    'A simulated table is not sent on as a finished import. Open Data Studio with a saved table when you are ready.',
-  );
-}
-function onRecord() {
-  notify('Recording stays in this tab', 'Saving a real recording needs the system capture tool.');
-}
 const form = computed(() => {
   if (command) return commandTool(command);
   const t = props.tab.kind === 'tool' ? toolById(props.tab.tool) : undefined;
@@ -98,13 +81,12 @@ const form = computed(() => {
         :initial-left="reviewedTables.get(tab.id) ?? null" /><CaptureView
         v-else-if="tab.tool === 'capture'"
         :id="tab.id"
-        @capture="onCapture"
-        @send-to-data-studio="onTable"
-        @record-stop="onRecord" /><FilesView
+        :files="tab.files" /><FilesView
         v-else-if="tab.tool === 'files'"
         :section="String(tab.values?.section ?? '')"
         :incoming="tab.files" /><DevToolsView
         v-else-if="tab.tool === 'developer-tools'"
+        :id="tab.id"
         :initial-tool="devTool(tab) ?? 'structured'" /><TransferView
         v-else-if="tab.tool === 'copy-files'"
         :id="tab.id" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files" :values="tab.values ?? {}"

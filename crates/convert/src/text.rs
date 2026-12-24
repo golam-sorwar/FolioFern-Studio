@@ -89,6 +89,12 @@ pub fn rtl(s: &str) -> bool {
         .find(|c| c.is_alphabetic())
         .is_some_and(|c| matches!(c, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}'))
 }
+/// Whether there are letters whose order or shape a PDF does not keep reliably: those written from the right,
+/// and the scripts of South and South-East Asia, whose letters move and merge when they are drawn.
+pub fn hard_to_read_back(s: &str) -> bool {
+    s.chars()
+        .any(|c| ff_pdf::bidi::is_rtl(c) || matches!(c, '\u{900}'..='\u{109F}' | '\u{1780}'..='\u{17FF}'))
+}
 pub fn plain(p: &[PageLayout]) -> String {
     p.iter()
         .map(|p| {

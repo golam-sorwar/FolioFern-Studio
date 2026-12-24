@@ -35,9 +35,9 @@ pub fn expand(pattern: &str, t: &Tokens) -> Result<String> {
     let mut out = String::new();
     let mut rest = pattern;
     while let Some(i) = rest.find('{') {
-        out += &rest[..i];
+        let before = &rest[..i];
         let end = i + rest[i..].find('}').unwrap_or(0);
-        out += &match &rest[i + 1..end] {
+        let value = match &rest[i + 1..end] {
             "stem" => t.stem.clone(),
             "ext" => t.ext.clone(),
             "n" => t.n.to_string(),
@@ -54,6 +54,14 @@ pub fn expand(pattern: &str, t: &Tokens) -> Result<String> {
             _ => t.height.map_or(String::new(), |v| v.to_string()),
         };
         rest = &rest[end + 1..];
+        // With nothing to say, a token takes the mark that was to set it off with it: `survey`, not `survey-`.
+        let marks = ['-', '_', ' '];
+        if value.is_empty() && (rest.is_empty() || rest.starts_with('.') || rest.starts_with(marks)) {
+            out += before.strip_suffix(marks).unwrap_or(before);
+        } else {
+            out += before;
+            out += &value;
+        }
     }
     out += rest;
     // Parts of a split keep distinct names even when the pattern forgets them.
@@ -195,6 +203,26 @@ mod tests {
         assert_eq!(expand(p, &t).unwrap(), "2024-05-31 18-04-59 IMG_0042.jpg");
         t.taken = None;
         assert_eq!(expand("{date}-{stem}.{ext}", &t).unwrap(), "undated-IMG_0042.jpg");
+    }
+    #[test]
+    fn a_name_has_no_loose_mark_where_there_was_nothing_to_say() {
+        let t = Tokens {
+            stem: "survey-".into(),
+            ext: "csv".into(),
+            ..Default::default()
+        };
+        assert_eq!(expand("{stem}-{part}.{ext}", &t).unwrap(), "survey-.csv");
+        let t = Tokens {
+            stem: "survey".into(),
+            ..t
+        };
+        assert_eq!(expand("{stem}-{part}.{ext}", &t).unwrap(), "survey.csv");
+        assert_eq!(expand("{stem}_{page}_{n}.{ext}", &t).unwrap(), "survey_0.csv");
+        let t = Tokens {
+            part: "table-02".into(),
+            ..t
+        };
+        assert_eq!(expand("{stem}-{part}.{ext}", &t).unwrap(), "survey-table-02.csv");
     }
     #[test]
     fn patterns_and_unsafe_names() {

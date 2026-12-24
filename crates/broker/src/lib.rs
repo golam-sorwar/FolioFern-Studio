@@ -1,5 +1,6 @@
 //! The trusted side of the application: file access, sessions, jobs and settings.
 //! The interface sends `Command`s holding opaque handles and never sees a path.
+mod capture;
 mod command;
 mod history;
 mod local;

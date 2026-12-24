@@ -270,7 +270,7 @@ function openBatch() {
     </ModalDialog>
     <ModalDialog v-if="closing" title="Close without saving?" @close="closing = null">
       <p class="muted">
-        {{ closing.kind === 'document' || savers.has(closing.id) ? 'Your changes to' : 'The finished result of' }}
+        {{ closing.kind === 'document' || savers.has(closing.id) ? 'Your changes to' : 'The work in' }}
         <strong>{{ closing.title }}</strong>
         {{
           closing.kind === 'document' || savers.has(closing.id)

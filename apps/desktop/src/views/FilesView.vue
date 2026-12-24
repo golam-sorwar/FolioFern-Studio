@@ -27,6 +27,7 @@ import {
 } from '@/lib/local_ops';
 import { keepDraft } from '@/lib/navigate';
 import { notify, report } from '@/lib/store';
+import { underway } from '@/lib/updates';
 
 const props = defineProps<{ section?: string; incoming?: OpenedFile[] }>();
 const tab = ref<LocalOpsTab>('rename');
@@ -44,7 +45,15 @@ watch(
   },
   { immediate: true },
 );
-const busy = ref(false);
+const working = ref(false);
+/** While something runs here, the app is not restarted for an update. */
+const busy = computed({
+  get: () => working.value,
+  set: (now) => {
+    if (now !== working.value) underway.value += now ? 1 : -1;
+    working.value = now;
+  },
+});
 
 const files = ref<OpenedFile[]>(keepDraft([], props.incoming));
 watch(
@@ -82,7 +91,22 @@ const syncPolicy = ref<'preview' | 'keepBoth' | 'preferLeft' | 'preferRight' | '
 const allowDeletes = ref(false);
 const confirmDeletes = ref(false);
 const syncPlan = ref<ReturnType<typeof normalizeSyncPlan> | null>(null);
-const canSync = computed(() => canExecuteSync(syncPlan.value, confirmDeletes.value) && (syncPlan.value?.copyCount ?? 0) > 0);
+const canSync = computed(() => {
+  const plan = syncPlan.value;
+  return !!plan && canExecuteSync(plan, confirmDeletes.value) && plan.copyCount + plan.keepBothCount + plan.deleteCount > 0;
+});
+/** Everything a preview of a sync was made from. A plan only holds while this stays the same. */
+const syncInputs = computed(() =>
+  JSON.stringify([
+    leftFolder.value?.grant,
+    rightFolder.value?.grant,
+    syncDirection.value,
+    syncPolicy.value,
+    allowDeletes.value,
+    confirmDeletes.value,
+  ]),
+);
+watch(syncInputs, () => (syncPlan.value = null), { flush: 'sync' });
 
 const archiveFile = ref<OpenedFile | null>(null);
 const archivePassword = ref('');
@@ -217,8 +241,9 @@ async function compareFolders() {
 async function previewSync() {
   if (!leftFolder.value || !rightFolder.value || busy.value) return;
   busy.value = true;
+  const asked = syncInputs.value;
   try {
-    syncPlan.value = normalizeSyncPlan(
+    const plan = normalizeSyncPlan(
       await call('planSync', {
         left: leftFolder.value.grant,
         right: rightFolder.value.grant,
@@ -233,6 +258,8 @@ async function previewSync() {
         },
       }),
     );
+    // A choice may have changed while the folders were read.
+    if (asked === syncInputs.value) syncPlan.value = plan;
   } catch (e) {
     report(e);
   } finally {
@@ -244,8 +271,20 @@ async function applySync() {
   if (!syncPlan.value || !canSync.value || busy.value) return;
   busy.value = true;
   try {
-    const raw = (await call('applySync', { planId: syncPlan.value.planId })) as { copiedCount?: number; failedCount?: number };
-    notify('Folders updated', `${raw.copiedCount ?? 0} copied. ${raw.failedCount ?? 0} failed.`);
+    const raw = (await call('applySync', { planId: syncPlan.value.planId })) as {
+      copiedCount?: number;
+      keptBothCount?: number;
+      deletedCount?: number;
+      conflictCount?: number;
+      failedCount?: number;
+    };
+    const failed = raw.failedCount ?? 0,
+      left = raw.conflictCount ?? 0;
+    notify(
+      failed || left ? 'Folders need attention' : 'Folders updated',
+      `${raw.copiedCount ?? 0} copied, ${raw.keptBothCount ?? 0} kept both, ${raw.deletedCount ?? 0} deleted, ${left} in conflict, ${failed} failed.`,
+      failed || left ? 'error' : 'info',
+    );
     syncPlan.value = null;
   } catch (e) {
     report(e);
@@ -416,19 +455,32 @@ async function reviewOrCopy(apply: boolean) {
     if (!apply) {
       const plan = (await call('reviewTransfer', args)) as {
         pendingFiles?: number;
+        alreadyVerifiedFiles?: number;
         reviewRequiredFiles?: number;
         conflictFiles?: number;
+        items?: { state: string }[];
       };
-      transferNote.value = `${plan.pendingFiles ?? 0} ready, ${plan.reviewRequiredFiles ?? 0} changed since the manifest, ${plan.conflictFiles ?? 0} already at the destination.`;
+      const failed = plan.items?.filter((item) => item.state === 'failed').length ?? 0;
+      transferNote.value = `${plan.pendingFiles ?? 0} ready, ${plan.alreadyVerifiedFiles ?? 0} already verified, ${plan.reviewRequiredFiles ?? 0} changed since the manifest, ${plan.conflictFiles ?? 0} already at the destination, ${failed} can’t be copied.`;
       return;
     }
     const report = (await call('receiveTransfer', args)) as {
       copiedFiles?: number;
       alreadyVerifiedFiles?: number;
       reviewRequiredFiles?: number;
+      conflictFiles?: number;
+      skippedFiles?: number;
+      failedFiles?: number;
     };
-    transferNote.value = `${report.copiedFiles ?? 0} copied, ${report.alreadyVerifiedFiles ?? 0} already verified, ${report.reviewRequiredFiles ?? 0} still need review.`;
-    notify('Transfer updated', transferNote.value);
+    const review = report.reviewRequiredFiles ?? 0,
+      conflicts = report.conflictFiles ?? 0,
+      failed = report.failedFiles ?? 0;
+    transferNote.value = `${report.copiedFiles ?? 0} copied, ${report.alreadyVerifiedFiles ?? 0} already verified, ${conflicts} in conflict (${report.skippedFiles ?? 0} skipped), ${failed} failed, ${review} still need review.`;
+    notify(
+      review || conflicts || failed ? 'Some files were not copied' : 'Transfer updated',
+      transferNote.value,
+      review || conflicts || failed ? 'error' : 'info',
+    );
   } catch (e) {
     report(e);
   } finally {
@@ -575,7 +627,8 @@ async function reviewOrCopy(apply: boolean) {
         <button type="button" class="btn primary" :disabled="!canSync || busy" @click="applySync">Sync</button>
       </div>
       <p v-if="syncPlan" class="muted">
-        {{ syncPlan.copyCount }} to copy, {{ syncPlan.conflictCount }} conflicts, {{ syncPlan.deleteCount }} deletions.
+        {{ syncPlan.copyCount }} to copy, {{ syncPlan.keepBothCount }} to keep both, {{ syncPlan.conflictCount }} conflicts,
+        {{ syncPlan.deleteCount }} deletions.
       </p>
       <ul v-if="syncPlan" class="names">
         <li v-for="item in syncPlan.items.slice(0, 40)" :key="item.relativePath">

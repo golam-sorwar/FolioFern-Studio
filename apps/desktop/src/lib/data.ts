@@ -189,6 +189,13 @@ export interface ReconcileSummary {
   currencyTotals: CurrencyTotal[];
 }
 
+/** Two rows of one repeated key that belong together, by their places in the entry. */
+export interface RowPair {
+  left: number;
+  right: number;
+  diffs: FieldDiff[];
+}
+
 export interface ReconcileEntry {
   id: string;
   status: MatchStatus;
@@ -203,6 +210,10 @@ export interface ReconcileEntry {
   leftAmount: string | null;
   rightAmount: string | null;
   decision: ManualDecision | null;
+  /** For a repeated key: the rows the engine would put together. */
+  pairs?: RowPair[];
+  /** One pair or left-over row taken out of a repeated key. */
+  split?: boolean;
 }
 
 export interface ReconcileReport {
@@ -288,7 +299,7 @@ export async function invokeDataCommand<T>(name: string, args?: Record<string, u
     },
     dataReconcile: {
       kind: 'data.reconcile',
-      handles: [a.leftHandle, a.rightHandle].filter(Boolean).map(String),
+      handles: [a.leftTable ? null : a.leftHandle, a.rightTable ? null : a.rightHandle].filter(Boolean).map(String),
       params: {
         options: a.options ?? {},
         leftOptions: a.leftOptions ?? {},
@@ -299,7 +310,7 @@ export async function invokeDataCommand<T>(name: string, args?: Record<string, u
     },
     dataTransform: {
       kind: 'data.transform',
-      handles: [a.handle, a.rightHandle].filter(Boolean).map(String),
+      handles: [a.table ? null : a.handle, a.rightTable ? null : a.rightHandle].filter(Boolean).map(String),
       params: { steps: a.steps ?? [], options: a.options ?? {}, table: a.table ?? null, rightTable: a.rightTable ?? null },
     },
     dataLoadProfile: {
@@ -673,30 +684,80 @@ export function reconcileSummaryInvariant(summary: ReconcileSummary): boolean {
   );
 }
 
-function applyDecisionToEntry(entry: ReconcileEntry, decision: ManualDecision | undefined): ReconcileEntry {
-  if (!decision) {
-    return { ...entry, decision: null };
-  }
-
-  const next: ReconcileEntry = { ...entry, decision };
-  const hasLeft = entry.leftRows.length > 0;
-  const hasRight = entry.rightRows.length > 0;
-
-  if (entry.status === 'changed') {
-    next.status = 'matched';
-  } else if (entry.status === 'ambiguous') {
-    if (hasLeft && hasRight) {
-      next.status = 'matched';
-    } else if (hasLeft) {
-      next.status = 'left-only';
-    } else if (hasRight) {
-      next.status = 'right-only';
-    }
-  }
-
-  return next;
+/** What differs between two rows, as text. Used only when the engine gave no pairs. */
+function differences(entry: ReconcileEntry, left: number, right: number, mappings: ColumnMapping[]): FieldDiff[] {
+  return mappings
+    .filter((m) => !m.isKey)
+    .flatMap((m) => {
+      const leftValue = entry.leftValues[left]?.[m.left] ?? '';
+      const rightValue = entry.rightValues[right]?.[m.right] ?? '';
+      if (leftValue === rightValue) return [];
+      return [{ leftColumn: m.left, rightColumn: m.right, leftValue, rightValue, reason: 'Value differs', delta: null }];
+    });
 }
 
+/** One entry for each pair and each left-over row, so that deciding on a repeated key hides no row. */
+function splitGroup(entry: ReconcileEntry, decision: ManualDecision, mappings: ColumnMapping[]): ReconcileEntry[] {
+  let pairs: RowPair[];
+  if (typeof decision.action === 'object') {
+    const chosen = decision.action['pair-rows'];
+    const left = entry.leftRows.findIndex((r) => r.sourceRow === chosen.left_source_row);
+    const right = entry.rightRows.findIndex((r) => r.sourceRow === chosen.right_source_row);
+    if (left < 0 || right < 0) return [{ ...entry, decision }];
+    const known = entry.pairs?.find((p) => p.left === left && p.right === right);
+    pairs = [known ?? { left, right, diffs: differences(entry, left, right, mappings) }];
+  } else {
+    pairs =
+      entry.pairs ??
+      entry.leftRows
+        .slice(0, entry.rightRows.length)
+        .map((_, i) => ({ left: i, right: i, diffs: differences(entry, i, i, mappings) }));
+  }
+
+  const part = (
+    left: number | null,
+    right: number | null,
+    status: MatchStatus,
+    reason: string,
+    diffs: FieldDiff[] = [],
+  ): ReconcileEntry => ({
+    ...entry,
+    status,
+    reason,
+    diffs,
+    pairs: undefined,
+    split: true,
+    leftRows: left === null ? [] : [entry.leftRows[left]!],
+    leftValues: left === null ? [] : [entry.leftValues[left]!],
+    rightRows: right === null ? [] : [entry.rightRows[right]!],
+    rightValues: right === null ? [] : [entry.rightValues[right]!],
+    // The amounts are worked out again from the rows when the report is saved.
+    leftAmount: null,
+    rightAmount: null,
+  });
+  const usedLeft = new Set(pairs.map((p) => p.left));
+  const usedRight = new Set(pairs.map((p) => p.right));
+  const parts = [
+    ...pairs.map((p) =>
+      p.diffs.length
+        ? part(p.left, p.right, 'changed', `Paired from a repeated key; ${p.diffs.length} field(s) differ`, p.diffs)
+        : part(p.left, p.right, 'matched', 'Paired from a repeated key'),
+    ),
+    ...entry.leftRows.flatMap((_, i) =>
+      usedLeft.has(i) ? [] : [part(i, null, 'left-only', 'Repeated key with no partner on the right')],
+    ),
+    ...entry.rightRows.flatMap((_, i) =>
+      usedRight.has(i) ? [] : [part(null, i, 'right-only', 'Repeated key with no partner on the left')],
+    ),
+  ];
+  // The first keeps the group's name; the others are numbered after it.
+  return parts.map((p, i) => {
+    const id = i ? `${entry.id}-${i + 1}` : entry.id;
+    return { ...p, id, decision: { ...decision, entryId: id } };
+  });
+}
+
+/** Applies the decisions in the order they were made, then counts what there is. */
 function recalculateReport(base: ReconcileReport, decisions: ManualDecision[]): ReconcileReport {
   if (!decisions.length) {
     return {
@@ -709,92 +770,75 @@ function recalculateReport(base: ReconcileReport, decisions: ManualDecision[]): 
     };
   }
 
-  const decisionByEntry = new Map<string, ManualDecision>();
+  const originals = new Map(base.entries.map((entry) => [entry.id, entry]));
+  const became = new Map<string, ReconcileEntry[]>();
+  const origin = new Map<string, string>();
   for (const decision of decisions) {
-    decisionByEntry.set(decision.entryId, decision);
+    const home = origin.get(decision.entryId) ?? decision.entryId;
+    const original = originals.get(home);
+    if (!original) continue;
+    let list = became.get(home) ?? [{ ...original, decision: null }];
+    const at = list.findIndex((e) => e.id === decision.entryId);
+    const entry = list[at];
+    if (!entry) continue;
+    // Ignoring sets nothing right, so it leaves a row or a group where it was.
+    const resolves = decision.action !== 'ignore';
+    if (entry.status === 'ambiguous' && resolves) {
+      const parts = splitGroup(entry, decision, base.options.mappings);
+      for (const p of parts) origin.set(p.id, home);
+      list = [...list.slice(0, at), ...parts, ...list.slice(at + 1)];
+    } else {
+      list[at] = { ...entry, decision, status: entry.status === 'changed' && resolves ? 'matched' : entry.status };
+    }
+    became.set(home, list);
   }
 
-  let matched = 0;
-  let changed = 0;
-  let leftOnly = 0;
-  let rightOnly = 0;
-  let ambiguousGroups = 0;
-  let ambiguousLeftRows = 0;
-  let ambiguousRightRows = 0;
-  let invalidLeftRows = 0;
-  let invalidRightRows = 0;
-
-  const nextEntries = base.entries.map((baseEntry) => {
-    const decision = decisionByEntry.get(baseEntry.id);
-    const updated = applyDecisionToEntry(baseEntry, decision);
-    const leftCount = baseEntry.leftRows.length;
-    const rightCount = baseEntry.rightRows.length;
-
-    if (baseEntry.status === 'ambiguous' && decision) {
-      if (typeof decision.action === 'object' && 'pair-rows' in decision.action) {
-        const paired = leftCount > 0 && rightCount > 0 ? 1 : 0;
-        matched += paired;
-        leftOnly += Math.max(0, leftCount - paired);
-        rightOnly += Math.max(0, rightCount - paired);
-      } else {
-        const paired = Math.min(leftCount, rightCount);
-        matched += paired;
-        leftOnly += leftCount - paired;
-        rightOnly += rightCount - paired;
-      }
-      return updated;
-    }
-
-    switch (updated.status) {
+  const summary = {
+    ...base.summary,
+    matched: 0,
+    changed: 0,
+    leftOnly: 0,
+    rightOnly: 0,
+    ambiguousGroups: 0,
+    ambiguousLeftRows: 0,
+    ambiguousRightRows: 0,
+    invalidLeftRows: 0,
+    invalidRightRows: 0,
+    currencyTotals: base.summary.currencyTotals.map((t) => ({ ...t })),
+  };
+  const entries = base.entries.flatMap((entry) => became.get(entry.id) ?? [{ ...entry, decision: null }]);
+  for (const entry of entries) {
+    const left = entry.leftRows.length;
+    const right = entry.rightRows.length;
+    switch (entry.status) {
       case 'matched':
-        matched += Math.max(1, Math.min(leftCount || 1, rightCount || 1));
+        summary.matched += Math.max(1, Math.min(left || 1, right || 1));
         break;
       case 'changed':
-        changed += Math.max(1, Math.min(leftCount || 1, rightCount || 1));
+        summary.changed += Math.max(1, Math.min(left || 1, right || 1));
         break;
       case 'left-only':
-        leftOnly += Math.max(1, leftCount);
+        summary.leftOnly += Math.max(1, left);
         break;
       case 'right-only':
-        rightOnly += Math.max(1, rightCount);
+        summary.rightOnly += Math.max(1, right);
         break;
       case 'ambiguous':
-        ambiguousGroups += 1;
-        ambiguousLeftRows += leftCount;
-        ambiguousRightRows += rightCount;
+        summary.ambiguousGroups += 1;
+        summary.ambiguousLeftRows += left;
+        summary.ambiguousRightRows += right;
         break;
       case 'invalid':
-        invalidLeftRows += leftCount;
-        invalidRightRows += rightCount;
+        summary.invalidLeftRows += left;
+        summary.invalidRightRows += right;
         break;
     }
+  }
+  const paired = summary.matched + summary.changed;
+  summary.leftAccountedRows = paired + summary.leftOnly + summary.ambiguousLeftRows + summary.invalidLeftRows;
+  summary.rightAccountedRows = paired + summary.rightOnly + summary.ambiguousRightRows + summary.invalidRightRows;
 
-    return updated;
-  });
-
-  const leftAccountedRows = matched + changed + leftOnly + ambiguousLeftRows + invalidLeftRows;
-  const rightAccountedRows = matched + changed + rightOnly + ambiguousRightRows + invalidRightRows;
-
-  return {
-    ...base,
-    summary: {
-      leftTotalRows: base.summary.leftTotalRows,
-      rightTotalRows: base.summary.rightTotalRows,
-      leftAccountedRows,
-      rightAccountedRows,
-      matched,
-      changed,
-      leftOnly,
-      rightOnly,
-      ambiguousGroups,
-      ambiguousLeftRows,
-      ambiguousRightRows,
-      invalidLeftRows,
-      invalidRightRows,
-      currencyTotals: base.summary.currencyTotals.map((t) => ({ ...t })),
-    },
-    entries: nextEntries,
-  };
+  return { ...base, summary, entries };
 }
 
 /** Creates an immutable decision history rooted at the base reconcile report. */
@@ -811,7 +855,10 @@ export function createDecisionStack(base: ReconcileReport): DecisionStack {
 
 /** Applies a manual review decision and clears redo history. */
 export function pushDecision(stack: DecisionStack, decision: ManualDecision): DecisionStack {
-  const nextDecisions = [...stack.decisions.filter((d) => d.entryId !== decision.entryId), { ...decision }];
+  // A later decision replaces the earlier one, except the one that split a repeated key.
+  const repeated = stack.base.entries.some((e) => e.id === decision.entryId && e.status === 'ambiguous');
+  const split = repeated ? stack.decisions.findIndex((d) => d.entryId === decision.entryId && d.action !== 'ignore') : -1;
+  const nextDecisions = [...stack.decisions.filter((d, i) => d.entryId !== decision.entryId || i === split), { ...decision }];
   return {
     base: stack.base,
     past: [...stack.past, stack.decisions],

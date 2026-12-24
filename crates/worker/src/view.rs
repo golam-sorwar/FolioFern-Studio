@@ -111,12 +111,19 @@ pub fn inspect(i: &Input) -> Result<Inspection> {
     if decode::sniff(&b).is_some() {
         return Ok(Inspection::Image(decode::inspect(&b, &i.name)?));
     }
-    ff_convert::office::sniff(&b, &i.name)
-        .map(|f| Inspection::Document {
-            format: f.into(),
-            parts: ff_convert::office::parts(&b, f),
-        })
-        .ok_or_else(|| FfError::unsupported("this file type"))
+    document(&b, &i.name, ff_convert::engines::office().is_some())
+}
+
+/// A document that can't be converted here is said to be so when it is chosen, not only when work starts.
+fn document(b: &[u8], name: &str, other_program: bool) -> Result<Inspection> {
+    let f = ff_convert::office::sniff(b, name).ok_or_else(|| FfError::unsupported("this file type"))?;
+    if !other_program {
+        ff_convert::office::readable_alone(f)?;
+    }
+    Ok(Inspection::Document {
+        format: f.into(),
+        parts: ff_convert::office::parts(b, f),
+    })
 }
 
 impl PdfDoc {
@@ -991,6 +998,21 @@ impl Viewer {
                 }
                 just(Answer::Done)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_document_that_cannot_be_converted_here_says_so_when_it_is_chosen() {
+        let old = [&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1][..], &[0; 504]].concat();
+        for (name, instead) in [("a.doc", ".docx"), ("a.xls", ".xlsx"), ("a.ppt", ".pptx")] {
+            let e = document(&old, name, false).unwrap_err();
+            assert!(e.to_string().contains(instead), "{name}: {e}");
+            assert!(document(&old, name, true).is_ok(), "{name}");
         }
     }
 }

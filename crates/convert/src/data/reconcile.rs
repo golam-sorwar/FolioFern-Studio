@@ -1,7 +1,7 @@
 //! Exact fixed-point reconciliation engine and manual resolution workflow for Data Studio.
 use ff_core::{
-    ColumnMapping, CurrencyTotal, DataRow, DataTable, DecisionAction, FfError, FieldDiff, ManualDecision, MatchStatus,
-    ReconcileEntry, ReconcileOptions, ReconcileReport, ReconcileSummary, Result, RowLocation, Warning,
+    ColumnMapping, CurrencyTotal, DataRow, DataTable, FfError, FieldDiff, MatchStatus, ReconcileEntry,
+    ReconcileOptions, ReconcileReport, ReconcileSummary, Result, RowLocation, Warning,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -108,6 +108,174 @@ impl fmt::Display for Decimal {
     }
 }
 
+/// An amount as a person wrote it: `2,300.00`, `$250`, `250 EUR` or `(40.00)`.
+struct Amount {
+    value: Decimal,
+    /// The ISO code, or a sign that several currencies use.
+    currency: Option<&'static str>,
+    /// Something besides a plain number had to be understood.
+    interpreted: bool,
+}
+
+/// Signs, each with its code where it means only one currency.
+const CURRENCY_SIGNS: [(char, &str); 9] = [
+    ('$', "$"),
+    ('€', "EUR"),
+    ('£', "£"),
+    ('¥', "¥"),
+    ('₹', "INR"),
+    ('৳', "BDT"),
+    ('₩', "KRW"),
+    ('₽', "RUB"),
+    ('₺', "TRY"),
+];
+
+/// ISO 4217. Only capitals count, so that a word such as `all` is not taken for money.
+const ISO_CODES: &str = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP \
+    BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF \
+    GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD \
+    LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR \
+    PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY \
+    TTD TWD TZS UAH UGX USD UYU UZS VED VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG";
+
+fn iso_code(text: &str) -> Option<&'static str> {
+    ISO_CODES.split_whitespace().find(|&code| code == text)
+}
+
+/// Takes a code or a sign off either end.
+fn split_currency(text: &str) -> Option<(&'static str, &str)> {
+    let leading = text.get(..3).and_then(iso_code).map(|code| (code, &text[3..]));
+    let trailing = || {
+        let at = text.len().checked_sub(3)?;
+        Some((iso_code(text.get(at..)?)?, &text[..at]))
+    };
+    let sign = || {
+        CURRENCY_SIGNS.into_iter().find_map(|(sign, name)| {
+            let rest = text.strip_prefix(sign).or_else(|| text.strip_suffix(sign))?;
+            Some((name, rest))
+        })
+    };
+    leading.or_else(trailing).or_else(sign)
+}
+
+/// The currency named by the cell of a currency column.
+fn named_currency(cell: &str) -> Option<&'static str> {
+    let cell = cell.trim();
+    let sign = || {
+        CURRENCY_SIGNS
+            .into_iter()
+            .find(|(sign, _)| cell.chars().eq([*sign]))
+            .map(|(_, name)| name)
+    };
+    iso_code(&cell.to_ascii_uppercase()).or_else(sign)
+}
+
+/// The dot is the decimal mark. A comma is read between thousands only where it cannot be a
+/// decimal mark: with a dot after it, or more than once. `2,300` and `12,50` are not guessed.
+fn read_amount(input: &str) -> Option<Amount> {
+    let mut rest = input.trim();
+    let (mut currency, mut sign, mut bracketed) = (None, None, false);
+    loop {
+        if let Some(after) = rest.strip_prefix(['-', '+']) {
+            if sign.is_some() {
+                return None;
+            }
+            sign = rest.chars().next();
+            rest = after;
+        } else if let Some((found, after)) = split_currency(rest).filter(|_| currency.is_none()) {
+            currency = Some(found);
+            rest = after;
+        } else if let Some(inside) = rest
+            .strip_prefix('(')
+            .and_then(|r| r.strip_suffix(')'))
+            .filter(|_| !bracketed)
+        {
+            bracketed = true;
+            rest = inside;
+        } else {
+            break;
+        }
+        rest = rest.trim();
+    }
+    if bracketed && sign.is_some() {
+        return None;
+    }
+    let grouped = rest.contains(',');
+    let plain = if grouped {
+        let (whole, fraction) = rest.split_once('.').map_or((rest, None), |(w, f)| (w, Some(f)));
+        let mut groups = whole.split(',');
+        let first = groups.next()?;
+        let others: Vec<&str> = groups.collect();
+        let sound = (1..=3).contains(&first.len()) && !first.starts_with('0') && others.iter().all(|g| g.len() == 3);
+        if !sound || fraction.map_or(others.len() < 2, |f| f.contains(',')) {
+            return None;
+        }
+        rest.replace(',', "")
+    } else {
+        rest.to_owned()
+    };
+    let value = Decimal::parse(&plain)?;
+    let value = if sign == Some('-') || bracketed {
+        Decimal(value.0.checked_neg()?)
+    } else {
+        value
+    };
+    Some(Amount {
+        value,
+        currency,
+        interpreted: grouped || currency.is_some() || bracketed,
+    })
+}
+
+fn amount(text: &str) -> Option<Decimal> {
+    read_amount(text).map(|a| a.value)
+}
+
+/// Says how amounts were read, and which were not read at all.
+fn amount_notes(left: &DataTable, right: &DataTable, columns: (usize, usize)) -> Vec<Warning> {
+    let (mut unread, mut places, mut example) = (0usize, Vec::new(), None);
+    for (side, table, column) in [("left", left, columns.0), ("right", right, columns.1)] {
+        for row in &table.rows {
+            let written = row.cells.get(column).map_or("", |c| c.trim());
+            if written.is_empty() {
+                continue;
+            }
+            match read_amount(written) {
+                Some(read) if read.interpreted && example.is_none() => example = Some(written),
+                Some(_) => {}
+                None => {
+                    unread += 1;
+                    if places.len() < 5 {
+                        places.push(format!("{side} row {}", row.source_row));
+                    }
+                }
+            }
+        }
+    }
+    let mut notes = Vec::new();
+    if let Some(example) = example {
+        notes.push(Warning::new(
+            "assumed_number_format",
+            format!(
+                "Amounts such as {example} were read with a dot for decimals, commas between thousands \
+                 and brackets as minus."
+            ),
+        ));
+    }
+    if unread > 0 {
+        let what = if unread == 1 { "amount is" } else { "amounts are" };
+        notes.push(Warning::new(
+            "unreadable_amounts",
+            format!(
+                "{unread} {what} not in the totals ({}). A dot is read as the decimal mark, and a number \
+                 such as 2,300 or 12,50 could mean two things, so it is not guessed.",
+                places.join(", ")
+            ),
+        ));
+    }
+    notes
+}
+
 /// Reconciles two imported tables according to explicit column mappings and normalization rules.
 pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions) -> Result<ReconcileReport> {
     if options.mappings.is_empty() {
@@ -117,29 +285,8 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
         return Err(FfError::invalid("at least one key column mapping is required"));
     }
 
-    let left_idx = header_index_map(&left.headers);
-    let right_idx = header_index_map(&right.headers);
-
-    let mut mapped_cols: Vec<(&ColumnMapping, usize, usize)> = Vec::with_capacity(options.mappings.len());
-    for m in &options.mappings {
-        let &li = left_idx
-            .get(m.left.as_str())
-            .ok_or_else(|| FfError::invalid(format!("left table is missing required column \"{}\"", m.left)))?;
-        let &ri = right_idx
-            .get(m.right.as_str())
-            .ok_or_else(|| FfError::invalid(format!("right table is missing required column \"{}\"", m.right)))?;
-        mapped_cols.push((m, li, ri));
-    }
-
-    let amount_tolerance = match options.amount_tolerance.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => {
-            let parsed = Decimal::parse(raw)
-                .filter(|d| d.0 >= 0)
-                .ok_or_else(|| FfError::invalid(format!("invalid amount tolerance \"{raw}\"")))?;
-            Some(parsed)
-        }
-        _ => None,
-    };
+    let mapped_cols = mapped_columns(left, right, options)?;
+    let amount_tolerance = tolerance(options)?;
 
     let key_mappings: Vec<(&ColumnMapping, usize, usize)> =
         mapped_cols.iter().copied().filter(|(m, _, _)| m.is_key).collect();
@@ -161,7 +308,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
             let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.left.as_str()), options);
             let left_amount = amount_col
                 .and_then(|(_, li, _)| row.cells.get(li))
-                .and_then(|s| Decimal::parse(s))
+                .and_then(|s| amount(s))
                 .map(|d| d.format_fixed(2));
             entries.push(ReconcileEntry {
                 id: String::new(),
@@ -195,7 +342,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
             let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.right.as_str()), options);
             let right_amount = amount_col
                 .and_then(|(_, _, ri)| row.cells.get(ri))
-                .and_then(|s| Decimal::parse(s))
+                .and_then(|s| amount(s))
                 .map(|d| d.format_fixed(2));
             entries.push(ReconcileEntry {
                 id: String::new(),
@@ -237,7 +384,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                 l_locs.push(row_location("left", li, row, &left.sheet_name));
                 l_vals.push(row_to_map(&left.headers, row));
                 if let Some((_, col_idx, _)) = amount_col {
-                    if let Some(d) = row.cells.get(col_idx).and_then(|s| Decimal::parse(s)) {
+                    if let Some(d) = row.cells.get(col_idx).and_then(|s| amount(s)) {
                         if let Some(next) = l_sum.checked_add(d) {
                             l_sum = next;
                             l_has_amt = true;
@@ -255,7 +402,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                 r_locs.push(row_location("right", ri, row, &right.sheet_name));
                 r_vals.push(row_to_map(&right.headers, row));
                 if let Some((_, _, col_idx)) = amount_col {
-                    if let Some(d) = row.cells.get(col_idx).and_then(|s| Decimal::parse(s)) {
+                    if let Some(d) = row.cells.get(col_idx).and_then(|s| amount(s)) {
                         if let Some(next) = r_sum.checked_add(d) {
                             r_sum = next;
                             r_has_amt = true;
@@ -307,7 +454,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                 let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.left.as_str()), options);
                 let left_amount = amount_col
                     .and_then(|(_, col_idx, _)| row.cells.get(col_idx))
-                    .and_then(|s| Decimal::parse(s))
+                    .and_then(|s| amount(s))
                     .map(|d| d.format_fixed(2));
                 keyed_entries.push(ReconcileEntry {
                     id: String::new(),
@@ -331,7 +478,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                 let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.right.as_str()), options);
                 let right_amount = amount_col
                     .and_then(|(_, _, col_idx)| row.cells.get(col_idx))
-                    .and_then(|s| Decimal::parse(s))
+                    .and_then(|s| amount(s))
                     .map(|d| d.format_fixed(2));
                 keyed_entries.push(ReconcileEntry {
                     id: String::new(),
@@ -372,11 +519,11 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                     .or_else(|| extract_row_currency(&r_vals, currency_col.map(|(m, _, _)| m.right.as_str()), options));
                 let left_amount = amount_col
                     .and_then(|(_, col_idx, _)| l_row.cells.get(col_idx))
-                    .and_then(|s| Decimal::parse(s))
+                    .and_then(|s| amount(s))
                     .map(|d| d.format_fixed(2));
                 let right_amount = amount_col
                     .and_then(|(_, _, col_idx)| r_row.cells.get(col_idx))
-                    .and_then(|s| Decimal::parse(s))
+                    .and_then(|s| amount(s))
                     .map(|d| d.format_fixed(2));
 
                 keyed_entries.push(ReconcileEntry {
@@ -418,6 +565,10 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
         ));
     }
 
+    if let Some((_, li, ri)) = amount_col {
+        warnings.extend(amount_notes(left, right, (li, ri)));
+    }
+
     let summary = compute_summary(left.rows.len(), right.rows.len(), &keyed_entries, options)?;
     let version = if options.version == 0 { 1 } else { options.version };
 
@@ -432,163 +583,155 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
     })
 }
 
-/// Applies a manual resolution decision to an entry, returning its previous state for undo.
-pub fn apply_decision(report: &mut ReconcileReport, decision: ManualDecision) -> Result<ReconcileEntry> {
-    let pos = report
-        .entries
+type Mapped<'a> = (&'a ColumnMapping, usize, usize);
+
+fn mapped_columns<'a>(left: &DataTable, right: &DataTable, options: &'a ReconcileOptions) -> Result<Vec<Mapped<'a>>> {
+    let left_idx = header_index_map(&left.headers);
+    let right_idx = header_index_map(&right.headers);
+    let missing =
+        |side: &str, name: &str| FfError::invalid(format!("{side} table is missing required column \"{name}\""));
+    options
+        .mappings
         .iter()
-        .position(|e| e.id == decision.entry_id)
-        .ok_or_else(|| FfError::invalid(format!("no entry with id \"{}\"", decision.entry_id)))?;
-    let previous = report.entries[pos].clone();
-
-    match &decision.action {
-        DecisionAction::AcceptLeft => {
-            let entry = &mut report.entries[pos];
-            entry.status = MatchStatus::Matched;
-            entry.reason = "Resolved: accepted left".into();
-            entry.decision = Some(decision);
-        }
-        DecisionAction::AcceptRight => {
-            let entry = &mut report.entries[pos];
-            entry.status = MatchStatus::Matched;
-            entry.reason = "Resolved: accepted right".into();
-            entry.decision = Some(decision);
-        }
-        DecisionAction::MarkMatched => {
-            let entry = &mut report.entries[pos];
-            entry.status = MatchStatus::Matched;
-            entry.reason = "Resolved: marked matched".into();
-            entry.decision = Some(decision);
-        }
-        DecisionAction::Ignore => {
-            let entry = &mut report.entries[pos];
-            entry.status = MatchStatus::Matched;
-            entry.reason = "Resolved: ignored".into();
-            entry.decision = Some(decision);
-        }
-        DecisionAction::PairRows {
-            left_source_row,
-            right_source_row,
-        } => {
-            let l_pos = previous
-                .left_rows
-                .iter()
-                .position(|r| r.source_row == *left_source_row)
-                .ok_or_else(|| {
-                    FfError::invalid(format!(
-                        "left source row {left_source_row} is not part of entry \"{}\"",
-                        previous.id
-                    ))
-                })?;
-            let r_pos = previous
-                .right_rows
-                .iter()
-                .position(|r| r.source_row == *right_source_row)
-                .ok_or_else(|| {
-                    FfError::invalid(format!(
-                        "right source row {right_source_row} is not part of entry \"{}\"",
-                        previous.id
-                    ))
-                })?;
-
-            let paired_left_loc = previous.left_rows[l_pos].clone();
-            let paired_right_loc = previous.right_rows[r_pos].clone();
-            let paired_left_vals = previous.left_values.get(l_pos).cloned().unwrap_or_default();
-            let paired_right_vals = previous.right_values.get(r_pos).cloned().unwrap_or_default();
-
-            let amount_mapping = report.options.mappings.iter().find(|m| m.is_amount);
-            let currency_mapping = report.options.mappings.iter().find(|m| m.is_currency);
-
-            let paired_left_amt = amount_mapping
-                .and_then(|m| paired_left_vals.get(&m.left))
-                .and_then(|s| Decimal::parse(s))
-                .map(|d| d.format_fixed(2));
-            let paired_right_amt = amount_mapping
-                .and_then(|m| paired_right_vals.get(&m.right))
-                .and_then(|s| Decimal::parse(s))
-                .map(|d| d.format_fixed(2));
-            let paired_currency = extract_row_currency(
-                &paired_left_vals,
-                currency_mapping.map(|m| m.left.as_str()),
-                &report.options,
-            )
-            .or_else(|| {
-                extract_row_currency(
-                    &paired_right_vals,
-                    currency_mapping.map(|m| m.right.as_str()),
-                    &report.options,
-                )
-            });
-
-            let mut rem_left_rows = Vec::new();
-            let mut rem_left_vals = Vec::new();
-            for (i, loc) in previous.left_rows.iter().enumerate() {
-                if i != l_pos {
-                    rem_left_rows.push(loc.clone());
-                    if let Some(v) = previous.left_values.get(i) {
-                        rem_left_vals.push(v.clone());
-                    }
-                }
-            }
-            let mut rem_right_rows = Vec::new();
-            let mut rem_right_vals = Vec::new();
-            for (i, loc) in previous.right_rows.iter().enumerate() {
-                if i != r_pos {
-                    rem_right_rows.push(loc.clone());
-                    if let Some(v) = previous.right_values.get(i) {
-                        rem_right_vals.push(v.clone());
-                    }
-                }
-            }
-
-            let entry = &mut report.entries[pos];
-            entry.status = MatchStatus::Matched;
-            entry.left_rows = vec![paired_left_loc];
-            entry.right_rows = vec![paired_right_loc];
-            entry.left_values = vec![paired_left_vals];
-            entry.right_values = vec![paired_right_vals];
-            entry.diffs = Vec::new();
-            entry.currency = paired_currency;
-            entry.left_amount = paired_left_amt;
-            entry.right_amount = paired_right_amt;
-            entry.reason = format!("Resolved: paired left row {left_source_row} with right row {right_source_row}");
-            entry.decision = Some(decision);
-
-            // Preserve any unpaired rows from the ambiguous group as explicit remainder entries.
-            if !rem_left_rows.is_empty() || !rem_right_rows.is_empty() {
-                let rem_entry = build_remainder_entry(
-                    &previous,
-                    rem_left_rows,
-                    rem_right_rows,
-                    rem_left_vals,
-                    rem_right_vals,
-                    &report.options,
-                );
-                report.entries.insert(pos + 1, rem_entry);
-            }
-        }
-    }
-
-    report.summary = compute_summary(
-        report.summary.left_total_rows,
-        report.summary.right_total_rows,
-        &report.entries,
-        &report.options,
-    )?;
-    Ok(previous)
+        .map(|m| {
+            let &li = left_idx.get(m.left.as_str()).ok_or_else(|| missing("left", &m.left))?;
+            let &ri = right_idx
+                .get(m.right.as_str())
+                .ok_or_else(|| missing("right", &m.right))?;
+            Ok((m, li, ri))
+        })
+        .collect()
 }
 
-/// Restores a previously modified entry (removing any remainder entries spawned by `PairRows`)
-/// and recomputes summary totals so undo recovers identical counts.
-pub fn restore_entry(report: &mut ReconcileReport, previous: ReconcileEntry) -> Result<()> {
-    let pos = report
-        .entries
-        .iter()
-        .position(|e| e.id == previous.id)
-        .ok_or_else(|| FfError::invalid(format!("no entry with id \"{}\"", previous.id)))?;
-    let rem_prefix = format!("{}-rem-", previous.id);
-    report.entries[pos] = previous;
-    report.entries.retain(|e| !e.id.starts_with(&rem_prefix));
+fn tolerance(options: &ReconcileOptions) -> Result<Option<Decimal>> {
+    match options.amount_tolerance.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Decimal::parse(raw)
+            .filter(|d| d.0 >= 0)
+            .map(Some)
+            .ok_or_else(|| FfError::invalid(format!("invalid amount tolerance \"{raw}\""))),
+        _ => Ok(None),
+    }
+}
+
+/// Two rows of one repeated key that belong together, by their places in the entry.
+pub struct RowPair {
+    pub left: usize,
+    pub right: usize,
+    pub diffs: Vec<FieldDiff>,
+}
+
+/// Rows compared one against another for all repeated keys together, before the rest are
+/// paired in the order they come.
+const PAIRING_LIMIT: usize = 2_000_000;
+
+/// For every ambiguous entry, by its place in the report: which rows would be paired if a person
+/// accepts the group. Equal rows go together first; the others follow in order, with what differs.
+pub fn pair_repeated_keys(
+    left: &DataTable,
+    right: &DataTable,
+    report: &ReconcileReport,
+) -> Result<Vec<(usize, Vec<RowPair>)>> {
+    let options = &report.options;
+    let columns = mapped_columns(left, right, options)?;
+    let values: Vec<Mapped<'_>> = columns.iter().copied().filter(|(m, _, _)| !m.is_key).collect();
+    let ctx = CompareCtx {
+        value_mappings: &values,
+        currency_col: columns.iter().copied().find(|(m, _, _)| m.is_currency),
+        left_date_conv: &left.date_convention,
+        right_date_conv: &right.date_convention,
+        options,
+        amount_tolerance: tolerance(options)?,
+    };
+    let cell = |row: &DataRow, column: usize| row.cells.get(column).cloned().unwrap_or_default();
+    let mut budget = PAIRING_LIMIT;
+    let mut groups = Vec::new();
+    for (at, entry) in report.entries.iter().enumerate() {
+        if entry.status != MatchStatus::Ambiguous {
+            continue;
+        }
+        let rows = |locations: &[RowLocation], table: &'_ DataTable| -> Result<Vec<DataRow>> {
+            locations
+                .iter()
+                .map(|l| {
+                    let row = table.rows.get(l.row_index).cloned();
+                    row.ok_or_else(|| FfError::invalid("a compared row is missing"))
+                })
+                .collect()
+        };
+        let ours = rows(&entry.left_rows, left)?;
+        let theirs = rows(&entry.right_rows, right)?;
+        let mut partner: Vec<Option<(usize, Vec<FieldDiff>)>> = ours.iter().map(|_| None).collect();
+        let mut free = vec![true; theirs.len()];
+
+        // Rows written the same way are found without comparing each with each.
+        let mut same: HashMap<Vec<String>, std::collections::VecDeque<usize>> = HashMap::new();
+        for (j, row) in theirs.iter().enumerate() {
+            let written = values.iter().map(|&(_, _, ri)| cell(row, ri)).collect();
+            same.entry(written).or_default().push_back(j);
+        }
+        for (i, row) in ours.iter().enumerate() {
+            let written: Vec<String> = values.iter().map(|&(_, li, _)| cell(row, li)).collect();
+            if let Some(queue) = same.get_mut(&written) {
+                if let Some(&j) = queue.front() {
+                    let diffs = compare_pair_rows(row, &theirs[j], &ctx);
+                    if diffs.is_empty() {
+                        queue.pop_front();
+                        free[j] = false;
+                        partner[i] = Some((j, diffs));
+                    }
+                }
+            }
+        }
+        // Then rows that the rules call equal although they are written differently.
+        for (i, row) in ours.iter().enumerate() {
+            if partner[i].is_some() {
+                continue;
+            }
+            for (j, other) in theirs.iter().enumerate() {
+                if !free[j] || budget == 0 {
+                    continue;
+                }
+                budget -= 1;
+                if compare_pair_rows(row, other, &ctx).is_empty() {
+                    free[j] = false;
+                    partner[i] = Some((j, Vec::new()));
+                    break;
+                }
+            }
+        }
+        let mut rest = (0..theirs.len()).filter(|&j| free[j]);
+        let pairs = partner
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, found)| {
+                let (j, diffs) = match found {
+                    Some(found) => found,
+                    None => {
+                        let j = rest.next()?;
+                        (j, compare_pair_rows(&ours[i], &theirs[j], &ctx))
+                    }
+                };
+                Some(RowPair {
+                    left: i,
+                    right: j,
+                    diffs,
+                })
+            })
+            .collect();
+        groups.push((at, pairs));
+    }
+    Ok(groups)
+}
+
+/// Works the amounts and totals out again from the rows, for a report that a person has reviewed.
+pub fn settle(report: &mut ReconcileReport) -> Result<()> {
+    let mapping = report.options.mappings.iter().find(|m| m.is_amount).cloned();
+    if let Some(mapping) = mapping {
+        for entry in &mut report.entries {
+            entry.left_amount = sum_map_amounts(&entry.left_values, Some(&mapping.left));
+            entry.right_amount = sum_map_amounts(&entry.right_values, Some(&mapping.right));
+        }
+    }
     report.summary = compute_summary(
         report.summary.left_total_rows,
         report.summary.right_total_rows,
@@ -598,61 +741,12 @@ pub fn restore_entry(report: &mut ReconcileReport, previous: ReconcileEntry) -> 
     Ok(())
 }
 
-fn build_remainder_entry(
-    previous: &ReconcileEntry,
-    left_rows: Vec<RowLocation>,
-    right_rows: Vec<RowLocation>,
-    left_values: Vec<BTreeMap<String, String>>,
-    right_values: Vec<BTreeMap<String, String>>,
-    options: &ReconcileOptions,
-) -> ReconcileEntry {
-    let amount_mapping = options.mappings.iter().find(|m| m.is_amount);
-    let currency_mapping = options.mappings.iter().find(|m| m.is_currency);
-
-    let left_amount = sum_map_amounts(&left_values, amount_mapping.map(|m| m.left.as_str()));
-    let right_amount = sum_map_amounts(&right_values, amount_mapping.map(|m| m.right.as_str()));
-    let currency = left_values
-        .first()
-        .and_then(|v| extract_row_currency(v, currency_mapping.map(|m| m.left.as_str()), options))
-        .or_else(|| {
-            right_values
-                .first()
-                .and_then(|v| extract_row_currency(v, currency_mapping.map(|m| m.right.as_str()), options))
-        });
-
-    let (status, reason, suffix) = match (left_rows.len(), right_rows.len()) {
-        (1, 0) => (MatchStatus::LeftOnly, "Unpaired remainder on left".into(), "left"),
-        (0, 1) => (MatchStatus::RightOnly, "Unpaired remainder on right".into(), "right"),
-        (l, r) => (
-            MatchStatus::Ambiguous,
-            format!("Remaining duplicate key ({l} left, {r} right)"),
-            "amb",
-        ),
-    };
-
-    ReconcileEntry {
-        id: format!("{}-rem-{suffix}", previous.id),
-        status,
-        key_values: previous.key_values.clone(),
-        left_rows,
-        right_rows,
-        left_values,
-        right_values,
-        diffs: Vec::new(),
-        reason,
-        currency,
-        left_amount,
-        right_amount,
-        decision: None,
-    }
-}
-
 fn sum_map_amounts(rows: &[BTreeMap<String, String>], col: Option<&str>) -> Option<String> {
     let col_name = col?;
     let mut sum = Decimal::ZERO;
     let mut any = false;
     for row in rows {
-        if let Some(d) = row.get(col_name).and_then(|s| Decimal::parse(s)) {
+        if let Some(d) = row.get(col_name).and_then(|s| amount(s)) {
             if let Some(next) = sum.checked_add(d) {
                 sum = next;
                 any = true;
@@ -687,6 +781,39 @@ fn compute_summary(
     let currency_mapping = options.mappings.iter().find(|m| m.is_currency);
     let mut by_currency: BTreeMap<String, CurrencyAcc> = BTreeMap::new();
 
+    // Which currencies are written beside the amounts, and whether every amount has one.
+    let mut written = std::collections::HashSet::new();
+    let mut all_written = true;
+    if let Some(m) = amount_mapping {
+        let left = entries
+            .iter()
+            .flat_map(|e| &e.left_values)
+            .filter_map(|v| v.get(&m.left));
+        let right = entries
+            .iter()
+            .flat_map(|e| &e.right_values)
+            .filter_map(|v| v.get(&m.right));
+        for amount in left.chain(right).filter_map(|s| read_amount(s)) {
+            match amount.currency {
+                Some(currency) => {
+                    written.insert(currency);
+                }
+                None => all_written = false,
+            }
+        }
+    }
+    let total_of = |text: &str, named: Option<String>| {
+        let several = written.len() > 1;
+        match read_amount(text).and_then(|a| a.currency) {
+            // A code is what the row itself says, so it comes before the column or the default.
+            Some(code) if iso_code(code).is_some() && (several || all_written || named.is_some()) => code.to_owned(),
+            Some(sign) if iso_code(sign).is_none() => {
+                named.unwrap_or_else(|| if several { sign } else { "UNSPECIFIED" }.to_owned())
+            }
+            _ => named.unwrap_or_else(|| "UNSPECIFIED".to_owned()),
+        }
+    };
+
     for entry in entries {
         summary.left_accounted_rows += entry.left_rows.len();
         summary.right_accounted_rows += entry.right_rows.len();
@@ -709,9 +836,9 @@ fn compute_summary(
 
         if let Some(amt_map) = amount_mapping {
             for vals in &entry.left_values {
-                if let Some(d) = vals.get(&amt_map.left).and_then(|s| Decimal::parse(s)) {
-                    let curr = extract_row_currency(vals, currency_mapping.map(|m| m.left.as_str()), options)
-                        .unwrap_or_else(|| "UNSPECIFIED".into());
+                if let Some((written, d)) = vals.get(&amt_map.left).and_then(|s| Some((s, amount(s)?))) {
+                    let named = extract_row_currency(vals, currency_mapping.map(|m| m.left.as_str()), options);
+                    let curr = total_of(written, named);
                     let acc = by_currency.entry(curr).or_default();
                     acc.left_total = acc
                         .left_total
@@ -731,9 +858,9 @@ fn compute_summary(
                 }
             }
             for vals in &entry.right_values {
-                if let Some(d) = vals.get(&amt_map.right).and_then(|s| Decimal::parse(s)) {
-                    let curr = extract_row_currency(vals, currency_mapping.map(|m| m.right.as_str()), options)
-                        .unwrap_or_else(|| "UNSPECIFIED".into());
+                if let Some((written, d)) = vals.get(&amt_map.right).and_then(|s| Some((s, amount(s)?))) {
+                    let named = extract_row_currency(vals, currency_mapping.map(|m| m.right.as_str()), options);
+                    let curr = total_of(written, named);
                     let acc = by_currency.entry(curr).or_default();
                     acc.right_total = acc
                         .right_total
@@ -894,35 +1021,55 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
             if l_str.is_empty() && r_str.is_empty() {
                 continue;
             }
-            match (
-                parse_exact_or_trimmed_decimal(l_str, options.trim),
-                parse_exact_or_trimmed_decimal(r_str, options.trim),
-            ) {
-                (Some(ld), Some(rd)) => {
-                    if ld == rd {
+            let read = |s: &str| read_amount(s).filter(|_| options.trim || s == s.trim());
+            let column = ctx.currency_col.map(|(_, li, ri)| {
+                let cell = |row: &DataRow, i: usize| row.cells.get(i).and_then(|c| named_currency(c));
+                (cell(left_row, li), cell(right_row, ri))
+            });
+            match (read(l_str), read(r_str)) {
+                (Some(l), Some(r)) => {
+                    let (ld, rd) = (l.value, r.value);
+                    // USD 250 and EUR 250 are different sums of money. A currency column speaks for
+                    // the side that has no currency beside its amount.
+                    let pair = (l.currency.or(r.currency.and(column.and_then(|c| c.0))))
+                        .zip(r.currency.or(l.currency.and(column.and_then(|c| c.1))));
+                    let differing = pair.filter(|(a, b)| a != b);
+                    if ld == rd && differing.is_none() {
                         continue;
                     }
-                    let within_tol = (!options.require_matching_currency || currency_matches)
+                    let within_tol = differing.is_none()
+                        && (!options.require_matching_currency || currency_matches)
                         && amount_tolerance
                             .zip(ld.abs_diff(rd))
                             .is_some_and(|(tol, diff)| diff <= tol);
                     if within_tol {
                         continue;
                     }
-                    let delta = rd.checked_sub(ld).map(|d| d.format_fixed(2));
-                    let reason = if options.require_matching_currency && !currency_matches {
-                        "Amount differs across mismatched currencies"
+                    let delta = rd.checked_sub(ld).filter(|_| differing.is_none());
+                    let delta = delta.map(|d| d.format_fixed(2));
+                    let reason = if let Some((a, b)) = differing {
+                        match (iso_code(a), iso_code(b)) {
+                            (None, Some(code)) => {
+                                format!("{a} does not say which currency, so it is not taken as {code}")
+                            }
+                            (Some(code), None) => {
+                                format!("{b} does not say which currency, so it is not taken as {code}")
+                            }
+                            _ => "Currencies differ".into(),
+                        }
+                    } else if options.require_matching_currency && !currency_matches {
+                        "Amount differs across mismatched currencies".into()
                     } else if amount_tolerance.is_some() {
-                        "Amount exceeds tolerance"
+                        "Amount exceeds tolerance".into()
                     } else {
-                        "Amount differs"
+                        "Amount differs".into()
                     };
                     diffs.push(FieldDiff {
                         left_column: m.left.clone(),
                         right_column: m.right.clone(),
                         left_value: l_raw.to_owned(),
                         right_value: r_raw.to_owned(),
-                        reason: reason.into(),
+                        reason,
                         delta,
                     });
                 }
@@ -1024,13 +1171,6 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
     }
 
     diffs
-}
-
-fn parse_exact_or_trimmed_decimal(s: &str, trim: bool) -> Option<Decimal> {
-    if !trim && s != s.trim() {
-        return None;
-    }
-    Decimal::parse(s)
 }
 
 fn normalize_text(s: &str, options: &ReconcileOptions) -> String {
@@ -1264,47 +1404,6 @@ mod tests {
     }
 
     #[test]
-    fn d03_resolve_ambiguity_and_undo_recovers_identical_summary_counts() {
-        let left = import_csv(
-            "id,amount\n001,10.00\n002,20.00\n003,30.00\n004,40.00\n004,41.00\n",
-            "left.csv",
-        );
-        let right = import_csv("id,amount\n001,10.00\n002,20.01\n005,50.00\n004,40.00\n", "right.csv");
-        let mut report = reconcile(&left, &right, &base_options()).unwrap();
-        let original_summary = report.summary.clone();
-        let original_entries = report.entries.clone();
-
-        let amb = report
-            .entries
-            .iter()
-            .find(|e| e.status == MatchStatus::Ambiguous)
-            .unwrap()
-            .clone();
-        let prev = apply_decision(
-            &mut report,
-            ManualDecision {
-                entry_id: amb.id.clone(),
-                action: DecisionAction::PairRows {
-                    left_source_row: amb.left_rows[0].source_row,
-                    right_source_row: amb.right_rows[0].source_row,
-                },
-                note: "Matched exact 40.00 invoice".into(),
-            },
-        )
-        .unwrap();
-
-        assert_eq!(report.summary.ambiguous_groups, 0);
-        assert_eq!(report.summary.matched, 2);
-        assert_eq!(report.summary.left_only, 2);
-        assert_eq!(report.summary.left_accounted_rows, 5);
-        assert_eq!(report.summary.right_accounted_rows, 4);
-
-        restore_entry(&mut report, prev).unwrap();
-        assert_eq!(report.summary, original_summary);
-        assert_eq!(report.entries, original_entries);
-    }
-
-    #[test]
     fn repeat_on_reordered_columns_succeeds_and_missing_header_fails_clearly() {
         let left = import_csv("id,amount\n001,10.00\n002,20.00\n", "left.csv");
         let right_reordered = import_csv("amount,id\n10.00,001\n20.00,002\n", "right.csv");
@@ -1411,5 +1510,173 @@ mod tests {
         .unwrap();
         assert_eq!(relaxed.summary.matched, 1);
         assert_eq!(relaxed.summary.changed, 0);
+    }
+
+    fn compare(left: &str, right: &str) -> ReconcileReport {
+        reconcile(
+            &import_csv(left, "left.csv"),
+            &import_csv(right, "right.csv"),
+            &ReconcileOptions {
+                default_currency: None,
+                ..base_options()
+            },
+        )
+        .unwrap()
+    }
+
+    fn warned<'a>(report: &'a ReconcileReport, code: &str) -> Option<&'a str> {
+        let found = report.warnings.iter().find(|w| w.code == code)?;
+        Some(found.detail.as_str())
+    }
+
+    #[test]
+    fn columns_that_share_a_name_are_numbered_and_each_one_is_compared() {
+        let left = import_csv("id,amount,amount\n001,10,99\n", "left.csv");
+        assert_eq!(left.headers, ["id", "amount", "amount (2)"]);
+        let right = import_csv("id,amount,amount\n001,10,10\n", "right.csv");
+        let mut options = base_options();
+        let third = ColumnMapping {
+            left: "amount (2)".into(),
+            right: "amount (2)".into(),
+            ..options.mappings[1].clone()
+        };
+        options.mappings.push(third);
+        let report = reconcile(&left, &right, &options).unwrap();
+        assert_eq!(report.summary.changed, 1);
+        assert_eq!(report.entries[0].left_values[0]["amount"], "10");
+        assert_eq!(report.entries[0].left_values[0]["amount (2)"], "99");
+
+        let pasted = crate::data::import_clipboard_cells("a\ta\ta (2)\n1\t2\t3\n").unwrap();
+        assert_eq!(pasted.headers, ["a", "a (3)", "a (2)"]);
+        assert!(pasted.warnings.iter().any(|w| w.code == "duplicate_headers"));
+    }
+
+    #[test]
+    fn amounts_with_separators_signs_and_brackets_are_read_and_the_reading_is_said() {
+        let report = compare(
+            "id,amount\na,\"2,300.00\"\nb,$250\nc,(40.00)\nd,\"1,234,567\"\n",
+            "id,amount\na,2300\nb,250.00\nc,-40\nd,1234567\n",
+        );
+        assert_eq!(report.summary.matched, 4);
+        let total = &report.summary.currency_totals[0];
+        assert_eq!(total.left_total, "1237077.00");
+        assert_eq!(total.right_total, "1237077.00");
+        assert!(warned(&report, "assumed_number_format").unwrap().contains("2,300.00"));
+        assert!(warned(&report, "unreadable_amounts").is_none());
+
+        let plain = compare("id,amount\na,10.50\n", "id,amount\na,10.50\n");
+        assert!(warned(&plain, "assumed_number_format").is_none());
+    }
+
+    #[test]
+    fn an_amount_that_could_mean_two_numbers_is_left_out_and_named() {
+        let report = compare(
+            "id,amount\na,\"2,300\"\nb,\"12,50\"\nc,\"2.300,00\"\nd,5\n",
+            "id,amount\na,2300\nb,12.50\nc,2300\nd,5\n",
+        );
+        assert_eq!(report.summary.matched, 1);
+        assert_eq!(report.summary.changed, 3);
+        assert_eq!(report.summary.currency_totals[0].left_total, "5.00");
+        let said = warned(&report, "unreadable_amounts").unwrap();
+        assert!(said.starts_with("3 amounts"), "{said}");
+        assert!(said.contains("left row 2"), "{said}");
+    }
+
+    #[test]
+    fn amounts_in_different_currency_signs_are_not_equal_or_added_together() {
+        let report = compare("id,amount\na,$250\n", "id,amount\na,€250\n");
+        assert_eq!(report.summary.changed, 1);
+        let by: Vec<&str> = report
+            .summary
+            .currency_totals
+            .iter()
+            .map(|t| t.currency.as_str())
+            .collect();
+        assert_eq!(by, ["$", "EUR"]);
+    }
+
+    fn buckets(report: &ReconcileReport) -> Vec<(&str, &str, &str)> {
+        report
+            .summary
+            .currency_totals
+            .iter()
+            .map(|t| (t.currency.as_str(), t.left_total.as_str(), t.right_total.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn amounts_written_with_a_currency_code_are_read() {
+        let report = compare(
+            "id,amount\na,USD 250\nb,250 USD\nc,-USD 40\nd,USD1500\ne,\"(USD 2,000.50)\"\nf,(40) USD\n",
+            "id,amount\na,250\nb,USD 250\nc,-40\nd,1500 USD\ne,-2000.50\nf,USD -40\n",
+        );
+        assert_eq!(report.summary.matched, 6, "{:?}", report.entries);
+        assert!(warned(&report, "unreadable_amounts").is_none());
+        // One currency is written and some amounts have none, so the two sides stay in one total.
+        assert_eq!(buckets(&report), [("UNSPECIFIED", "-80.50", "-80.50")]);
+
+        let all = compare("id,amount\na,USD 1\nb,USD 2\n", "id,amount\na,1 USD\nb,USD 2\n");
+        assert_eq!(buckets(&all), [("USD", "3.00", "3.00")]);
+
+        // Small letters and words that are not currency codes are not read as money.
+        let not = compare("id,amount\na,usd 5\nb,PCS 5\n", "id,amount\na,5\nb,5\n");
+        assert_eq!(not.summary.changed, 2);
+        assert!(warned(&not, "unreadable_amounts").unwrap().starts_with("2 amounts"));
+    }
+
+    #[test]
+    fn amounts_in_different_currency_codes_are_not_equal_or_added_together() {
+        let report = compare(
+            "id,amount\na,USD 250\nb,250 EUR\nc,$250\nd,GBP 7\n",
+            "id,amount\na,EUR 250\nb,€250\nc,USD 250\nd,7\n",
+        );
+        let status = |key: &str| report.entries.iter().find(|e| e.key_values[0] == key).unwrap();
+        assert_eq!(status("a").diffs[0].reason, "Currencies differ");
+        assert_eq!(status("a").diffs[0].delta, None);
+        assert_eq!(status("b").status, MatchStatus::Matched);
+        assert_eq!(
+            status("c").diffs[0].reason,
+            "$ does not say which currency, so it is not taken as USD"
+        );
+        assert_eq!(status("d").status, MatchStatus::Matched);
+        assert_eq!(
+            buckets(&report),
+            [
+                ("$", "250.00", "0.00"),
+                ("EUR", "250.00", "500.00"),
+                ("GBP", "7.00", "0.00"),
+                ("UNSPECIFIED", "0.00", "7.00"),
+                ("USD", "250.00", "250.00"),
+            ]
+        );
+
+        let mut tolerant = base_options();
+        tolerant.default_currency = None;
+        tolerant.amount_tolerance = Some("1".into());
+        let close = reconcile(
+            &import_csv("id,amount\na,USD 10\n", "left.csv"),
+            &import_csv("id,amount\na,EUR 10.01\n", "right.csv"),
+            &tolerant,
+        )
+        .unwrap();
+        assert_eq!(close.summary.changed, 1);
+
+        // A code beside the amount is held against the other side's currency column.
+        let mut with_column = base_options();
+        with_column.default_currency = None;
+        with_column.mappings.push(ColumnMapping {
+            left: "currency".into(),
+            right: "currency".into(),
+            is_amount: false,
+            is_currency: true,
+            ..with_column.mappings[1].clone()
+        });
+        let column = reconcile(
+            &import_csv("id,amount,currency\na,USD 250,\n", "left.csv"),
+            &import_csv("id,amount,currency\na,250,EUR\n", "right.csv"),
+            &with_column,
+        )
+        .unwrap();
+        assert!(column.entries[0].diffs.iter().any(|d| d.left_column == "amount"));
     }
 }

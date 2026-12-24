@@ -115,7 +115,7 @@ const reading = (when?: (v: Values) => boolean): Field[] => [
     key: 'detect',
     label: 'Find the direction of each page',
     type: 'toggle',
-    value: false,
+    value: true,
     hint: 'For pages scanned sideways or upside down',
     when,
   },
@@ -342,7 +342,7 @@ export const tools: Tool[] = [
     id: 'capture',
     view: 'page',
     name: 'Capture and record',
-    summary: 'Capture screens, annotate, permanently conceal, extract tables and record',
+    summary: 'Take a screen picture or recording, cut out or cover areas, read text and measure',
     icon: 'crop',
     group: 'Images',
     aliases: 'screenshot snip screen record annotate blur redact colour picker ruler scroll ocr',
@@ -363,10 +363,10 @@ export const tools: Tool[] = [
     id: 'developer-tools',
     view: 'page',
     name: 'Developer Tools',
-    summary: 'Format, convert and inspect text on this computer. Nothing is sent away',
+    summary: 'Format and inspect text, and make QR codes and barcodes, on this computer. Nothing is sent away',
     icon: 'code',
     group: 'Automate',
-    aliases: 'json xml yaml toml base64 uuid cron jwt har regex qr barcode developer',
+    aliases: 'json base64 uuid cron jwt har regex qr barcode developer',
     kinds: ['file'],
   },
   {
@@ -2242,6 +2242,8 @@ export function findTools(query: string): Tool[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return tools;
   const score = (t: Tool): number => {
+    // “sign pdf” asks for a tool that signs and takes PDFs, whether or not its words say “PDF”.
+    const takesPdf = t.kinds.includes('pdf');
     const name = t.name.toLowerCase(),
       rest = `${t.summary} ${t.aliases}`.toLowerCase();
     // Whoever types a whole name means that tool.
@@ -2253,7 +2255,7 @@ export function findTools(query: string): Tool[] {
           ? 4
           : rest.split(/[\s,]+/).some((x) => x.startsWith(w))
             ? 2
-            : rest.includes(w)
+            : rest.includes(w) || (takesPdf && /^pdfs?$/.test(w))
               ? 1
               : 0;
       if (!p) return 0;

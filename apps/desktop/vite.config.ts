@@ -10,7 +10,7 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
-    proxy: Object.fromEntries(['/call', '/events', '/shell', '/drop', '/log'].map((p) => [p, harness])),
+    proxy: Object.fromEntries(['/call', '/take', '/events', '/shell', '/drop', '/log'].map((p) => [p, harness])),
   },
   build: { target: ['chrome105', 'safari15'], modulePreload: false, assetsInlineLimit: 0 },
   test: { environment: 'happy-dom', include: ['tests/**/*.test.ts'] },

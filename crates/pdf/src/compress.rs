@@ -177,7 +177,7 @@ fn lossless(doc: &mut Doc, cancelled: &dyn Fn() -> bool) -> Result<()> {
                 (st.content.len() < s.content.len()).then_some(st)
             })
         } else if doc.key(&s.dict, "Subtype").and_then(|v| v.as_name().ok()) == Some(b"Image") {
-            one_bit(doc, s)
+            images::unwrapped_jpeg(doc, s).or_else(|| one_bit(doc, s))
         } else {
             None
         };
@@ -1247,7 +1247,7 @@ pub fn grayscale(doc: &mut Doc) -> Result<()> {
         let Ok(Object::Stream(s)) = doc.d.get_object(id) else {
             continue;
         };
-        let s = s.clone();
+        let s = images::unwrapped_jpeg(doc, s).unwrap_or_else(|| s.clone());
         if doc.key(&s.dict, "Subtype").and_then(|n| n.as_name().ok()) == Some(b"Image") {
             let Some(img) = images::pixels(doc, &s)? else {
                 if !matches!(s.dict.get(b"ImageMask"), Ok(Object::Boolean(true))) {

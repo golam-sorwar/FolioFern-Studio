@@ -1,7 +1,10 @@
 <script setup lang="ts">
 /** Hideable offline Developer Tools workspace (U01–U08) with explicit local copy/save and strict privacy defaults. */
-import { computed, reactive, ref, watch } from 'vue';
-import { call } from '@/lib/bridge';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { asError, call } from '@/lib/bridge';
+import { unsaved } from '@/lib/store';
+import { explain } from '@/lib/format';
+import { REGEX_TEXT_LIMIT } from '@/lib/regex';
 import {
   UNVERIFIED_JWT_BADGE,
   buildCssGradient,
@@ -19,15 +22,18 @@ import {
   generateUuidV4,
   inspectHar,
   invokeDevTool,
+  lookRegex,
+  readTimestamp,
   sanitizeInertMarkup,
   searchDevTools,
-  testRegexBounded,
   transformTextLocal,
   validateEan13,
   wcagContrast,
   type CssUnit,
   type DevToolId,
   type GradientType,
+  type RegexResult,
+  type TimeUnit,
 } from '@/lib/devtools';
 
 const props = withDefaults(
@@ -102,20 +108,23 @@ const u01Mode = ref<'format' | 'minify' | 'compare'>('format');
 const u01Input = ref('');
 const u01Secondary = ref('');
 
+/** Names written twice are kept, but whatever reads the JSON next may keep only one. */
+function repeatNote(...lists: string[][]): string {
+  const names = [...new Set(lists.flat())].map((n) => `“${n}”`);
+  if (!names.length) return '';
+  return `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} written more than once in one object. Nothing was removed.`;
+}
+
 const u01Preview = computed(() => {
-  if (!u01Input.value.trim()) return { text: '', error: '' };
-  if (u01Mode.value === 'format') {
-    const res = formatJsonLocal(u01Input.value, 2);
-    return { text: res.output, error: res.error ?? '' };
-  }
-  if (u01Mode.value === 'minify') {
-    const res = formatJsonLocal(u01Input.value, 0);
-    return { text: res.output, error: res.error ?? '' };
+  if (!u01Input.value.trim()) return { text: '', error: '', note: '' };
+  if (u01Mode.value !== 'compare') {
+    const res = formatJsonLocal(u01Input.value, u01Mode.value === 'format' ? 2 : 0);
+    return { text: res.output, error: res.error ?? '', note: repeatNote(res.repeated) };
   }
   const left = formatJsonLocal(u01Input.value, 2);
   const right = formatJsonLocal(u01Secondary.value || '{}', 2);
-  if (!left.ok) return { text: '', error: `Left input: ${left.error}` };
-  if (!right.ok) return { text: '', error: `Right input: ${right.error}` };
+  if (!left.ok) return { text: '', error: `Left input: ${left.error}`, note: '' };
+  if (!right.ok) return { text: '', error: `Right input: ${right.error}`, note: '' };
   const lLines = left.output.split('\n');
   const rLines = right.output.split('\n');
   const max = Math.max(lLines.length, rLines.length);
@@ -129,10 +138,10 @@ const u01Preview = computed(() => {
       if (r !== undefined) diff.push(`+ ${r}`);
     }
   }
-  return { text: diff.join('\n'), error: '' };
+  return { text: diff.join('\n'), error: '', note: repeatNote(left.repeated, right.repeated) };
 });
 
-/* ─────────────────────────── U02: Schema & Codegen ─────────────────────────── */
+/* ─────────────────────────── U02: Code from JSON ─────────────────────────── */
 const u02Target = ref<'typescript' | 'dart' | 'php' | 'sql'>('typescript');
 const u02TypeName = ref('InvoiceRecord');
 const u02Input = ref('');
@@ -162,7 +171,25 @@ const u04Pattern = ref('');
 const u04Flags = ref('g');
 const u04UuidList = ref<string[]>([]);
 const u04Timestamp = ref('1735689600');
+const u04Unit = ref<TimeUnit>('auto');
 const u04Cron = ref('0 9 * * 1-5');
+const u04Found = ref<RegexResult | null>(null);
+const u04Searching = ref(false);
+let stopSearch = () => {};
+
+watch([u04Pattern, u04Input, u04Flags], () => {
+  stopSearch();
+  u04Found.value = null;
+  u04Searching.value = Boolean(u04Pattern.value);
+  if (!u04Pattern.value) return;
+  const search = lookRegex(u04Pattern.value, u04Input.value, u04Flags.value);
+  stopSearch = search.stop;
+  void search.answer.then((found) => {
+    u04Found.value = found;
+    u04Searching.value = false;
+  });
+});
+onBeforeUnmount(() => stopSearch());
 
 function createUuidBatch() {
   u04UuidList.value = Array.from({ length: 5 }, () => generateUuidV4());
@@ -170,31 +197,31 @@ function createUuidBatch() {
 
 const u04Preview = computed(() => {
   if (u04Mode.value === 'regex') {
-    const res = testRegexBounded(u04Pattern.value, u04Input.value, u04Flags.value);
+    const res = u04Found.value;
+    if (!res) return { text: u04Pattern.value ? '' : 'No matches.', error: '' };
     if (!res.ok) return { text: '', error: res.error ?? 'Invalid pattern' };
-    if (res.matches.length === 0) return { text: 'No matches.', error: '' };
     const lines = res.matches.map(
       (m, idx) => `#${idx + 1} @${m.index}: ${m.match}${m.groups.length ? `  groups=[${m.groups.join(', ')}]` : ''}`,
     );
-    if (res.truncated) lines.push('... truncated at match limit');
+    if (!lines.length) lines.push('No matches.');
+    if (res.truncated) lines.push('... more matches are not listed');
+    if (res.cut) lines.push(`Only the first ${REGEX_TEXT_LIMIT.toLocaleString('en-US')} characters were searched.`);
     return { text: lines.join('\n'), error: '' };
   }
   if (u04Mode.value === 'uuid') {
     return { text: u04UuidList.value.join('\n'), error: '' };
   }
   if (u04Mode.value === 'timestamp') {
-    const raw = u04Timestamp.value.trim();
-    if (!raw) return { text: '', error: '' };
-    const num = Number(raw);
-    if (!Number.isFinite(num)) return { text: '', error: 'Enter a numeric Unix timestamp in seconds or milliseconds.' };
-    const ms = Math.abs(num) < 1e12 ? num * 1000 : num;
-    const d = new Date(ms);
-    if (Number.isNaN(d.getTime())) return { text: '', error: 'Timestamp out of range.' };
-    return {
-      text: `UTC: ${d.toISOString()}\nLocal: ${d.toLocaleString()}\nSeconds: ${Math.floor(ms / 1000)}\nMilliseconds: ${Math.floor(ms)}`,
-      error: '',
-    };
+    if (!u04Timestamp.value.trim()) return { text: '', error: '' };
+    const res = readTimestamp(u04Timestamp.value, u04Unit.value);
+    if (!res.ok) return { text: '', error: res.error };
+    const d = new Date(res.ms);
+    const how = u04Unit.value === 'auto' ? 'judged from the size of the number' : 'as chosen';
+    const lines = [`Read as: ${res.unit}, ${how}`, `UTC: ${d.toISOString()}`, `Local: ${d.toLocaleString()}`];
+    lines.push(`Seconds: ${Math.floor(res.ms / 1000)}`, `Milliseconds: ${Math.floor(res.ms)}`);
+    return { text: lines.join('\n'), error: '' };
   }
+  if (!u04Cron.value.trim()) return { text: '', error: '' };
   const cronRes = describeCronExpression(u04Cron.value);
   return { text: cronRes.summary, error: cronRes.error ?? '' };
 });
@@ -241,17 +268,8 @@ const u06PreviewText = computed(() => {
   if (u06Mode.value === 'jwt') {
     const r = u06JwtResult.value;
     if (!r.valid) return '';
-    return JSON.stringify(
-      {
-        warning: r.warning,
-        verified: r.verified,
-        algorithm: r.algorithm,
-        header: r.header,
-        payload: r.payload,
-      },
-      null,
-      2,
-    );
+    const head = `"warning":${JSON.stringify(r.warning)},"verified":false,"algorithm":${JSON.stringify(r.algorithm)}`;
+    return formatJsonLocal(`{${head},"header":${r.headerJson},"payload":${r.payloadJson}}`).output;
   }
   const h = u06HarResult.value;
   if (!h.ok) return '';
@@ -304,13 +322,16 @@ const u07PreviewText = computed(() => {
 });
 
 /* ─────────────────────────── U08: QR & Barcodes ─────────────────────────── */
-const u08Mode = ref<'ean13' | 'wifi' | 'vcard' | 'url'>('ean13');
+const u08Mode = ref<'ean13' | 'code128' | 'wifi' | 'vcard' | 'url'>('ean13');
 const u08EanInput = ref('');
 const u08EanResult = computed(() => validateEan13(u08EanInput.value));
+const u08BarText = ref('');
 
-const u08Wifi = reactive({ ssid: 'OfficeGuest', password: '', security: 'WPA' as 'WPA' | 'WEP' | 'nopass', hidden: false });
-const u08VCard = reactive({ name: 'Ada Lovelace', org: 'QuireHut Lab', email: 'ada@example.test', phone: '+1-555-0100' });
-const u08UrlPlain = ref('https://example.test/docs/offline-guide');
+const emptyWifi = () => ({ ssid: '', password: '', security: 'WPA' as 'WPA' | 'WEP' | 'nopass', hidden: false });
+const emptyVCard = () => ({ name: '', org: '', email: '', phone: '' });
+const u08Wifi = reactive(emptyWifi());
+const u08VCard = reactive(emptyVCard());
+const u08UrlPlain = ref('');
 
 const u08PreviewText = computed(() => {
   if (u08Mode.value === 'ean13') {
@@ -320,10 +341,54 @@ const u08PreviewText = computed(() => {
       ? `EAN-13 valid: ${r.digits} (check digit ${r.actualCheckDigit})`
       : `EAN-13 invalid: ${r.error ?? 'check digit mismatch'}`;
   }
-  if (u08Mode.value === 'wifi') return buildWifiPayload(u08Wifi.ssid, u08Wifi.password, u08Wifi.security, u08Wifi.hidden);
-  if (u08Mode.value === 'vcard') return buildVCardPayload(u08VCard);
+  if (u08Mode.value === 'code128') return u08BarText.value;
+  if (u08Mode.value === 'wifi') {
+    if (!u08Wifi.ssid) return '';
+    return buildWifiPayload(u08Wifi.ssid, u08Wifi.password, u08Wifi.security, u08Wifi.hidden);
+  }
+  // A contact card has to have a name.
+  if (u08Mode.value === 'vcard') return u08VCard.name.trim() ? buildVCardPayload(u08VCard) : '';
   return u08UrlPlain.value.trim();
 });
+
+/** What the code in front holds; null when there is nothing to draw. */
+const u08Code = computed(() => {
+  if (activeToolId.value !== 'codes') return null;
+  if (u08Mode.value === 'ean13') {
+    return u08EanResult.value.valid ? { symbology: 'ean13', payload: u08EanResult.value.digits } : null;
+  }
+  const symbology = u08Mode.value === 'code128' ? 'code128' : 'qr';
+  return u08PreviewText.value ? { symbology, payload: u08PreviewText.value } : null;
+});
+// Typed or pasted text is lost with the tab, so closing and restarting ask first. An empty page does not.
+const holdsText = () =>
+  [u01Input, u01Secondary, u02Input, u03Input, u04Input, u04Pattern, u05LeftEnv, u05RightEnv, u05LogText]
+    .concat([u06JwtInput, u06HarInput, u07MarkupInput, u08EanInput, u08BarText, u08UrlPlain])
+    .some((field) => !!field.value) || [u08Wifi.ssid, u08Wifi.password, ...Object.values(u08VCard)].some((value) => !!value);
+unsaved.set(props.id, holdsText);
+onBeforeUnmount(() => unsaved.delete(props.id));
+const u08Svg = ref('');
+const u08CodeError = ref('');
+let drawing = 0;
+
+// The program draws the picture, so the one shown and the one saved are the same.
+watch(
+  () => JSON.stringify(u08Code.value),
+  async () => {
+    const turn = ++drawing;
+    const code = u08Code.value;
+    u08Svg.value = '';
+    u08CodeError.value = '';
+    if (!code) return;
+    try {
+      const made = await invokeDevTool<{ svg: string }>('devtools.code', code);
+      if (turn === drawing) u08Svg.value = made.svg;
+    } catch (e) {
+      if (turn === drawing) u08CodeError.value = explain(asError(e)).title;
+    }
+  },
+  { immediate: true },
+);
 
 /* ─────────────────────────── Shared actions (Load Example, Clear, Explicit Copy, Save) ─────────────────────────── */
 
@@ -402,6 +467,7 @@ function clearActiveTool() {
       break;
     case 'codegen':
       u02Input.value = '';
+      u02TypeName.value = 'InvoiceRecord';
       break;
     case 'text':
       u03Input.value = '';
@@ -409,23 +475,40 @@ function clearActiveTool() {
     case 'utilities':
       u04Input.value = '';
       u04Pattern.value = '';
+      u04Flags.value = 'g';
       u04UuidList.value = [];
+      u04Timestamp.value = '';
+      u04Unit.value = 'auto';
+      u04Cron.value = '';
       break;
     case 'logs-env':
       u05LeftEnv.value = '';
       u05RightEnv.value = '';
       u05LogText.value = '';
+      u05LogFilter.value = 'ALL';
+      u05RevealSecrets.value = false;
       break;
     case 'http-jwt':
       u06JwtInput.value = '';
       u06HarInput.value = '';
+      u06RevealHarSecrets.value = false;
+      u06RevealHarBodies.value = false;
       break;
     case 'design':
       u07MarkupInput.value = '';
+      u07Fg.value = '#1b263b';
+      u07Bg.value = '#f4f6f5';
+      Object.assign(u07Gradient, { type: 'linear', angle: 135, startColor: '#0d5c36', endColor: '#4ed98a' });
+      u07UnitVal.value = 16;
+      u07UnitFrom.value = 'px';
+      u07RootPx.value = 16;
       break;
     case 'codes':
       u08EanInput.value = '';
+      u08BarText.value = '';
       u08UrlPlain.value = '';
+      Object.assign(u08Wifi, emptyWifi());
+      Object.assign(u08VCard, emptyVCard());
       break;
   }
 }
@@ -436,26 +519,38 @@ async function handleExplicitCopy() {
   statusMessage.value = res.ok ? 'Copied preview to clipboard.' : (res.reason ?? 'Could not copy.');
 }
 
-async function handleSaveOutput() {
-  const content = currentPreviewText.value;
-  if (!content) {
-    statusMessage.value = 'Nothing to save yet.';
-    return;
-  }
+/** Asks where to save, then has the program write the file there. */
+async function saveThrough(name: string, kind: string, params: Record<string, unknown>) {
   saving.value = true;
   try {
-    const grant = await call('pickSave', { name: `${activeToolId.value}-output.txt` });
+    const grant = await call('pickSave', { name });
     if (!grant) {
       statusMessage.value = 'Save cancelled.';
       return;
     }
-    await invokeDevTool('devtools.save', { tool: activeToolId.value, content }, [], grant.grant);
+    await invokeDevTool(kind, params, [], grant.grant);
     statusMessage.value = 'Saved output locally.';
   } catch {
     statusMessage.value = 'Save is available in the desktop app once the file dialog is granted.';
   } finally {
     saving.value = false;
   }
+}
+
+async function handleSaveOutput() {
+  const content = currentPreviewText.value;
+  if (!content) {
+    statusMessage.value = 'Nothing to save yet.';
+    return;
+  }
+  await saveThrough(`${activeToolId.value}-output.txt`, 'devtools.save', { tool: activeToolId.value, content });
+}
+
+async function handleSaveCode(format: 'svg' | 'png') {
+  // Taken before the dialog opens, so that what is saved is what was on the screen.
+  const code = u08Code.value;
+  if (!code) return;
+  await saveThrough(`${code.symbology === 'qr' ? 'qr-code' : code.symbology}.${format}`, 'devtools.code', { ...code, format });
 }
 
 defineExpose({
@@ -614,6 +709,8 @@ defineExpose({
           <div class="pane">
             <span class="label">Preview</span>
             <p v-if="u01Preview.error" class="bad" role="alert">{{ u01Preview.error }}</p>
+            <p v-if="u01Preview.note" class="hint" role="status">{{ u01Preview.note }}</p>
+            <p v-if="u01Mode === 'compare'" class="hint">Compared as written: 1.0 and 1 count as different.</p>
             <pre class="preview-box selectable" data-testid="preview-output">{{
               u01Preview.text || 'Enter JSON or load an example.'
             }}</pre>
@@ -651,6 +748,7 @@ defineExpose({
           <div class="pane">
             <span class="label">Generated {{ u02Target.toUpperCase() }} preview</span>
             <p v-if="u02Preview.error" class="bad" role="alert">{{ u02Preview.error }}</p>
+            <p v-if="u02Target === 'sql'" class="hint">Quoted as standard SQL, as PostgreSQL and SQLite read it.</p>
             <pre class="preview-box selectable" data-testid="preview-output">{{
               u02Preview.text || 'Provide a JSON sample to generate code.'
             }}</pre>
@@ -725,6 +823,14 @@ defineExpose({
                 <label class="label" for="u04-ts">Unix timestamp (seconds or ms)</label>
                 <input id="u04-ts" v-model="u04Timestamp" class="input code-line" type="text" />
               </div>
+              <div class="field">
+                <label class="label" for="u04-unit">Unit</label>
+                <select id="u04-unit" v-model="u04Unit" class="select">
+                  <option value="auto">Automatic</option>
+                  <option value="seconds">Seconds</option>
+                  <option value="milliseconds">Milliseconds</option>
+                </select>
+              </div>
             </template>
 
             <template v-else>
@@ -737,6 +843,7 @@ defineExpose({
           <div class="pane">
             <span class="label">Preview</span>
             <p v-if="u04Preview.error" class="bad" role="alert">{{ u04Preview.error }}</p>
+            <p v-if="u04Mode === 'regex' && u04Searching" class="hint" role="status">Searching…</p>
             <pre class="preview-box selectable" data-testid="preview-output">{{
               u04Preview.text || 'Run a utility to preview results.'
             }}</pre>
@@ -990,16 +1097,19 @@ defineExpose({
         </div>
 
         <!-- ─────────────── U08: QR & Barcodes ─────────────── -->
-        <div v-else class="workspace-grid">
+        <div v-else class="workspace-grid codes scroll">
           <div class="pane">
             <div class="row wrap">
               <button type="button" class="btn pill" :aria-pressed="u08Mode === 'ean13'" @click="u08Mode = 'ean13'">
                 EAN-13
               </button>
+              <button type="button" class="btn pill" :aria-pressed="u08Mode === 'code128'" @click="u08Mode = 'code128'">
+                Code 128
+              </button>
               <button type="button" class="btn pill" :aria-pressed="u08Mode === 'wifi'" @click="u08Mode = 'wifi'">Wi-Fi</button>
               <button type="button" class="btn pill" :aria-pressed="u08Mode === 'vcard'" @click="u08Mode = 'vcard'">vCard</button>
               <button type="button" class="btn pill" :aria-pressed="u08Mode === 'url'" @click="u08Mode = 'url'">
-                URL (Plain)
+                Link or text
               </button>
             </div>
 
@@ -1010,10 +1120,23 @@ defineExpose({
               </div>
             </template>
 
+            <template v-else-if="u08Mode === 'code128'">
+              <div class="field">
+                <label class="label" for="u08-bar">Text for the barcode</label>
+                <input
+                  id="u08-bar"
+                  v-model="u08BarText"
+                  class="input code-line"
+                  type="text"
+                  placeholder="Up to 80 letters and digits"
+                />
+              </div>
+            </template>
+
             <template v-else-if="u08Mode === 'wifi'">
               <div class="field">
                 <label class="label" for="u08-ssid">Network SSID</label>
-                <input id="u08-ssid" v-model="u08Wifi.ssid" class="input" type="text" />
+                <input id="u08-ssid" v-model="u08Wifi.ssid" class="input" type="text" placeholder="Network name" />
               </div>
               <div class="field">
                 <label class="label" for="u08-pass">Password</label>
@@ -1032,7 +1155,7 @@ defineExpose({
             <template v-else-if="u08Mode === 'vcard'">
               <div class="field">
                 <label class="label" for="u08-vname">Full name</label>
-                <input id="u08-vname" v-model="u08VCard.name" class="input" type="text" />
+                <input id="u08-vname" v-model="u08VCard.name" class="input" type="text" placeholder="Needed for a contact" />
               </div>
               <div class="field">
                 <label class="label" for="u08-vorg">Organisation</label>
@@ -1040,20 +1163,41 @@ defineExpose({
               </div>
               <div class="field">
                 <label class="label" for="u08-vemail">Email</label>
-                <input id="u08-vemail" v-model="u08VCard.email" class="input" type="text" />
+                <input id="u08-vemail" v-model="u08VCard.email" class="input" type="text" placeholder="name@example.com" />
+              </div>
+              <div class="field">
+                <label class="label" for="u08-vphone">Phone</label>
+                <input id="u08-vphone" v-model="u08VCard.phone" class="input" type="tel" placeholder="Left out when empty" />
               </div>
             </template>
 
             <template v-else>
               <div class="field">
-                <label class="label" for="u08-url">URL payload (shown as plain data only)</label>
-                <input id="u08-url" v-model="u08UrlPlain" class="input code-line" type="text" />
+                <label class="label" for="u08-url">Link or text</label>
+                <input id="u08-url" v-model="u08UrlPlain" class="input code-line" type="text" placeholder="https://example.com" />
               </div>
             </template>
           </div>
           <div class="pane">
-            <span class="label">Plain-data payload preview</span>
-            <p class="hint">Data is never opened, navigated, or used to join a network.</p>
+            <span class="label">Code and what it holds</span>
+            <p class="hint">Nothing is opened, visited or joined.</p>
+            <p v-if="u08CodeError" class="bad" role="alert">{{ u08CodeError }}</p>
+            <template v-if="u08Svg">
+              <img
+                class="code-image"
+                data-testid="code-image"
+                :src="`data:image/svg+xml,${encodeURIComponent(u08Svg)}`"
+                :alt="u08Code?.symbology === 'qr' ? 'QR code' : 'Barcode'"
+              />
+              <div class="row">
+                <button type="button" class="btn" :disabled="saving" data-testid="save-svg-btn" @click="handleSaveCode('svg')">
+                  Save SVG…
+                </button>
+                <button type="button" class="btn" :disabled="saving" data-testid="save-png-btn" @click="handleSaveCode('png')">
+                  Save PNG…
+                </button>
+              </div>
+            </template>
             <pre class="preview-box selectable" data-testid="preview-output">{{
               u08PreviewText || 'Enter a code or load an example.'
             }}</pre>
@@ -1089,6 +1233,13 @@ defineExpose({
 </template>
 
 <style scoped>
+.code-image {
+  align-self: center;
+  max-width: 100%;
+  max-height: 200px;
+  width: auto;
+  height: auto;
+}
 .devtools-shell {
   display: flex;
   flex-direction: column;
@@ -1224,6 +1375,12 @@ defineExpose({
 
 .topbar-info {
   gap: 4px;
+  min-width: 0;
+}
+
+/* Load example and Clear keep their width; the description wraps instead. */
+.tool-topbar > .row {
+  flex: none;
 }
 
 .wrap {
@@ -1283,6 +1440,11 @@ defineExpose({
 .code-line {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
+}
+
+/* A picture and its buttons need their room; the panes scroll rather than run under the bar below. */
+.codes {
+  grid-auto-rows: minmax(max-content, 1fr);
 }
 
 .flags-field {

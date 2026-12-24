@@ -22,7 +22,7 @@ use std::{
 };
 
 pub const MANIFEST_VERSION: u32 = 1;
-pub const SESSION_STATE_VERSION: u32 = 1;
+pub const SESSION_STATE_VERSION: u32 = 2;
 
 const MAX_DEPTH: usize = 100;
 const MAX_FILES: usize = 1_000_000;
@@ -75,14 +75,16 @@ pub enum ReceiveItemState {
     Failed,
 }
 
-/// Persistent progress for one receive session, mapping normalized relative paths to verified
-/// SHA-256 digests.
+/// Persistent progress for one receive session: where each file was saved in each destination
+/// folder. It only says where to look. A copy counts again after it has been read back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReceiveSessionState {
     pub version: u32,
     pub session_id: String,
-    pub completed: BTreeMap<String, String>,
+    /// Destination folder, then manifest path, then the path the copy was saved under.
+    #[serde(default)]
+    pub destinations: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Planned action for one file in a receive dry-run review.
@@ -259,15 +261,18 @@ pub fn review_receive_plan(
         let rel = validate_relative_path(&entry.relative_path)?;
         let expected_sha = entry.sha256.to_ascii_lowercase();
 
-        if is_completed_in_state(state, &entry.relative_path, &expected_sha) {
+        if let Some(saved) = canonical_dest
+            .as_deref()
+            .and_then(|dest| verified_copy(state, dest, entry, None))
+        {
             already_verified_files += 1;
             items.push(ReceivePlanItem {
                 relative_path: entry.relative_path.clone(),
                 bytes: entry.bytes,
                 expected_sha256: expected_sha,
                 state: ReceiveItemState::AlreadyVerified,
-                destination_path: Some(entry.relative_path.clone()),
-                detail: Some("already verified in this session".into()),
+                destination_path: Some(saved),
+                detail: Some("the copy here was read again and matches".into()),
             });
             continue;
         }
@@ -420,6 +425,7 @@ pub fn execute_receive_session(
 ) -> Result<ReceiveReport> {
     validate_manifest(manifest)?;
     let canonical_source = canonical_dir(source_root)?;
+    let earlier = load_session_state(state_path)?;
 
     match fs::symlink_metadata(dest_root) {
         Ok(m) if m.file_type().is_symlink() => {
@@ -427,7 +433,17 @@ pub fn execute_receive_session(
         }
         Ok(m) if !m.is_dir() => return Err(FfError::invalid("destination path is not a folder")),
         Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir_all(dest_root)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // A folder that held copies and is gone may be on a drive that is away. Making it
+            // again would fill the disk underneath instead.
+            let gone = destination_key(&resolved(dest_root));
+            if earlier.as_ref().is_some_and(|s| s.destinations.contains_key(&gone)) {
+                return Err(FfError::invalid(
+                    "the folder that files were copied to is not there. Connect its drive, or choose another folder",
+                ));
+            }
+            fs::create_dir_all(dest_root)?;
+        }
         Err(e) => return Err(e.into()),
     }
     let canonical_dest = fs::canonicalize(dest_root)?;
@@ -435,15 +451,18 @@ pub fn execute_receive_session(
         return Err(FfError::invalid("destination folder cannot be the source folder"));
     }
 
-    let mut state = match load_session_state(state_path)? {
+    let mut state = match earlier {
         Some(existing) => {
             validate_session_state(&existing, manifest)?;
-            existing
+            ReceiveSessionState {
+                version: SESSION_STATE_VERSION,
+                ..existing
+            }
         }
         None => ReceiveSessionState {
             version: SESSION_STATE_VERSION,
             session_id: manifest.session_id.clone(),
-            completed: BTreeMap::new(),
+            destinations: BTreeMap::new(),
         },
     };
 
@@ -479,7 +498,7 @@ pub fn execute_receive_session(
             break;
         }
 
-        if is_completed_in_state(Some(&state), &entry.relative_path, &expected_sha) {
+        if let Some(saved) = verified_copy(Some(&state), &canonical_dest, entry, Some(cancel)) {
             report.already_verified_files += 1;
             report.items.push(ReceiveItemReport {
                 relative_path: entry.relative_path.clone(),
@@ -487,8 +506,8 @@ pub fn execute_receive_session(
                 expected_sha256: expected_sha.clone(),
                 verified_sha256: Some(expected_sha),
                 state: ReceiveItemState::AlreadyVerified,
-                saved_relative_path: None,
-                detail: Some("already verified in this session".into()),
+                saved_relative_path: Some(saved),
+                detail: Some("the copy here was read again and matches".into()),
             });
             continue;
         }
@@ -646,9 +665,13 @@ pub fn execute_receive_session(
                         .strip_prefix(&canonical_dest)
                         .ok()
                         .and_then(|p| normalized_rel_string(p).ok());
-                    state
-                        .completed
-                        .insert(entry.relative_path.clone(), verified_sha.clone());
+                    if let Some(saved) = &saved_rel {
+                        state
+                            .destinations
+                            .entry(destination_key(&canonical_dest))
+                            .or_default()
+                            .insert(entry.relative_path.clone(), saved.clone());
+                    }
                     save_session_state(state_path, &state)?;
                     report.copied_files += 1;
                     report.copied_bytes = report.copied_bytes.saturating_add(entry.bytes);
@@ -990,7 +1013,8 @@ fn validate_manifest(manifest: &TransferManifest) -> Result<()> {
 }
 
 fn validate_session_state(state: &ReceiveSessionState, manifest: &TransferManifest) -> Result<()> {
-    if state.version != SESSION_STATE_VERSION {
+    // The first version did not say which folder its files were in, so nothing in it is relied on.
+    if !(1..=SESSION_STATE_VERSION).contains(&state.version) {
         return Err(FfError::invalid("unsupported receive session state version"));
     }
     if state.session_id != manifest.session_id {
@@ -1001,10 +1025,39 @@ fn validate_session_state(state: &ReceiveSessionState, manifest: &TransferManife
     Ok(())
 }
 
-fn is_completed_in_state(state: Option<&ReceiveSessionState>, rel: &str, expected_sha: &str) -> bool {
-    state
-        .and_then(|s| s.completed.get(rel))
-        .is_some_and(|recorded| recorded.eq_ignore_ascii_case(expected_sha))
+/// The canonical form of a path whose last folders do not exist.
+fn resolved(path: &Path) -> PathBuf {
+    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    for above in whole.ancestors() {
+        if let (Ok(real), Ok(rest)) = (fs::canonicalize(above), whole.strip_prefix(above)) {
+            return real.join(rest);
+        }
+    }
+    whole
+}
+
+fn destination_key(canonical_dest: &Path) -> String {
+    canonical_dest.to_string_lossy().into_owned()
+}
+
+/// Where the copy of `entry` is in `canonical_dest`, if one was saved there and the file that is
+/// there now still has the size and checksum the manifest gives.
+fn verified_copy(
+    state: Option<&ReceiveSessionState>,
+    canonical_dest: &Path,
+    entry: &TransferManifestEntry,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Option<String> {
+    let saved = state?
+        .destinations
+        .get(&destination_key(canonical_dest))?
+        .get(&entry.relative_path)?;
+    let rel = validate_relative_path(saved).ok()?;
+    let expected_sha = entry.sha256.to_ascii_lowercase();
+    match open_source_verified(canonical_dest, &rel, entry.bytes, &expected_sha, cancel) {
+        OpenSourceResult::Verified(_) => Some(saved.clone()),
+        _ => None,
+    }
 }
 
 fn resolve_existing_no_symlink(canonical_root: &Path, rel: &Path) -> Result<PathBuf> {
@@ -1396,8 +1449,9 @@ mod tests {
         assert_eq!(first.items[1].state, ReceiveItemState::Pending);
 
         let saved_state = load_session_state(&state_path).unwrap().unwrap();
-        assert_eq!(saved_state.completed.len(), 1);
-        assert!(saved_state.completed.contains_key("alpha.txt"));
+        let here = saved_state.destinations.values().next().unwrap();
+        assert_eq!(here.len(), 1);
+        assert!(here.contains_key("alpha.txt"));
 
         // Resume with KeepBoth: already verified alpha.txt must NOT be copied again as alpha (2).txt.
         let resumed = execute_receive_session(
@@ -1542,5 +1596,204 @@ mod tests {
             fs::read(dst.path().join("invoice (2).pdf")).unwrap(),
             b"incoming-pdf-bytes"
         );
+    }
+
+    #[test]
+    fn a_copy_counts_as_verified_only_while_the_file_in_this_folder_still_matches() {
+        let src = tempdir().unwrap();
+        let first = tempdir().unwrap();
+        let other = tempdir().unwrap();
+        let state_dir = tempdir().unwrap();
+        let state = state_dir.path().join("receive-state.json");
+        fs::write(src.path().join("alpha.txt"), b"first file payload").unwrap();
+        let manifest = build_send_manifest(src.path(), None).unwrap();
+        let receive = |dest: &Path, policy| {
+            execute_receive_session(&manifest, src.path(), dest, &state, policy, &|| false).unwrap()
+        };
+        let preview = |dest: &Path| {
+            let seen = load_session_state(&state).unwrap();
+            let policy = ReceiveConflictPolicy::Review;
+            review_receive_plan(&manifest, src.path(), dest, seen.as_ref(), policy).unwrap()
+        };
+        assert_eq!(receive(first.path(), ReceiveConflictPolicy::Review).copied_files, 1);
+        assert_eq!(preview(first.path()).already_verified_files, 1);
+
+        // Another folder starts from nothing, in the preview and in the copy.
+        assert_eq!(preview(other.path()).pending_files, 1);
+        let there = receive(other.path(), ReceiveConflictPolicy::Review);
+        assert_eq!((there.copied_files, there.already_verified_files), (1, 0));
+        assert_eq!(fs::read(other.path().join("alpha.txt")).unwrap(), b"first file payload");
+
+        // What was saved in the first folder is still known there, and read again.
+        let again = receive(first.path(), ReceiveConflictPolicy::Review);
+        assert_eq!((again.copied_files, again.already_verified_files), (0, 1));
+
+        // Same length, different bytes.
+        fs::write(first.path().join("alpha.txt"), b"first file PAYLOAD").unwrap();
+        assert_eq!(preview(first.path()).conflict_files, 1);
+        let altered = receive(first.path(), ReceiveConflictPolicy::Review);
+        assert_eq!((altered.conflict_files, altered.already_verified_files), (1, 0));
+
+        fs::remove_file(first.path().join("alpha.txt")).unwrap();
+        assert_eq!(preview(first.path()).pending_files, 1);
+        assert_eq!(receive(first.path(), ReceiveConflictPolicy::Review).copied_files, 1);
+
+        // A second copy kept beside another file is found again under its own name.
+        fs::write(first.path().join("alpha.txt"), b"somebody else's words").unwrap();
+        assert_eq!(receive(first.path(), ReceiveConflictPolicy::KeepBoth).copied_files, 1);
+        let kept = receive(first.path(), ReceiveConflictPolicy::KeepBoth);
+        assert_eq!(kept.already_verified_files, 1);
+        assert_eq!(kept.items[0].saved_relative_path.as_deref(), Some("alpha (2).txt"));
+        assert!(!first.path().join("alpha (3).txt").exists());
+    }
+
+    #[test]
+    fn progress_that_does_not_name_a_folder_verifies_nothing() {
+        let src = tempdir().unwrap();
+        let empty = tempdir().unwrap();
+        let state_dir = tempdir().unwrap();
+        let state = state_dir.path().join("receive-state.json");
+        fs::write(src.path().join("alpha.txt"), b"first file payload").unwrap();
+        let manifest = build_send_manifest(src.path(), None).unwrap();
+        let old = serde_json::json!({
+            "version": 1,
+            "sessionId": manifest.session_id,
+            "completed": { "alpha.txt": manifest.entries[0].sha256 },
+        });
+        fs::write(&state, old.to_string()).unwrap();
+        let run = execute_receive_session(
+            &manifest,
+            src.path(),
+            empty.path(),
+            &state,
+            ReceiveConflictPolicy::Review,
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!((run.copied_files, run.already_verified_files), (1, 0));
+        assert_eq!(
+            load_session_state(&state).unwrap().unwrap().version,
+            SESSION_STATE_VERSION
+        );
+    }
+
+    /// One source file, its manifest, and a place for the saved progress.
+    fn one_file(bytes: &[u8]) -> (tempfile::TempDir, TransferManifest) {
+        let t = tempdir().unwrap();
+        fs::create_dir(t.path().join("src")).unwrap();
+        fs::create_dir(t.path().join("dst")).unwrap();
+        fs::write(t.path().join("src/alpha.bin"), bytes).unwrap();
+        let manifest = build_send_manifest(&t.path().join("src"), None).unwrap();
+        (t, manifest)
+    }
+
+    fn into(
+        t: &tempfile::TempDir,
+        manifest: &TransferManifest,
+        dest: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<ReceiveReport> {
+        execute_receive_session(
+            manifest,
+            &t.path().join("src"),
+            &t.path().join(dest),
+            &t.path().join("state.json"),
+            ReceiveConflictPolicy::Review,
+            cancel,
+        )
+    }
+
+    #[test]
+    fn stopping_while_a_copy_is_read_again_claims_nothing() {
+        let (t, manifest) = one_file(&vec![7; 3 * HASH_BUF_SIZE]);
+        assert_eq!(into(&t, &manifest, "dst", &|| false).unwrap().copied_files, 1);
+        let calls = std::cell::Cell::new(0);
+        let stopped = into(&t, &manifest, "dst", &|| {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        })
+        .unwrap();
+        assert!(stopped.cancelled);
+        assert_eq!((stopped.already_verified_files, stopped.copied_files), (0, 0));
+        assert_eq!(stopped.items[0].state, ReceiveItemState::Pending);
+        assert_eq!(into(&t, &manifest, "dst", &|| false).unwrap().already_verified_files, 1);
+    }
+
+    #[test]
+    fn a_destination_that_is_gone_or_replaced_is_noticed() {
+        let (t, manifest) = one_file(b"payload");
+        assert_eq!(into(&t, &manifest, "dst", &|| false).unwrap().copied_files, 1);
+
+        // Gone, as when a drive is taken out: nothing is made in its place.
+        fs::rename(t.path().join("dst"), t.path().join("away")).unwrap();
+        let err = into(&t, &manifest, "dst", &|| false).unwrap_err();
+        assert!(matches!(err, FfError::InvalidRequest { .. }), "{err:?}");
+        assert!(!t.path().join("dst").exists());
+
+        // A file now stands where the folder was.
+        fs::write(t.path().join("dst"), b"not a folder").unwrap();
+        assert!(into(&t, &manifest, "dst", &|| false).is_err());
+        fs::remove_file(t.path().join("dst")).unwrap();
+
+        // A link to a folder that does hold the file is not followed.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(t.path().join("away"), t.path().join("dst")).unwrap();
+            assert!(into(&t, &manifest, "dst", &|| false).is_err());
+            fs::remove_file(t.path().join("dst")).unwrap();
+        }
+
+        // Another folder under the same name holds nothing until the file is copied there.
+        fs::create_dir(t.path().join("dst")).unwrap();
+        let run = into(&t, &manifest, "dst", &|| false).unwrap();
+        assert_eq!((run.copied_files, run.already_verified_files), (1, 0));
+
+        // A folder never copied to is still made when it does not exist.
+        assert_eq!(into(&t, &manifest, "new/place", &|| false).unwrap().copied_files, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_destination_that_may_not_be_written_reports_the_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let (t, manifest) = one_file(b"payload");
+        let dst = t.path().join("dst");
+        fs::set_permissions(&dst, fs::Permissions::from_mode(0o500)).unwrap();
+        if fs::File::create(dst.join("probe")).is_ok() {
+            eprintln!("not run: this account may write anywhere");
+            return;
+        }
+        let run = into(&t, &manifest, "dst", &|| false);
+        fs::set_permissions(&dst, fs::Permissions::from_mode(0o700)).unwrap();
+        let run = run.unwrap();
+        assert_eq!((run.failed_files, run.copied_files), (1, 0));
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 0);
+        assert_eq!(into(&t, &manifest, "dst", &|| false).unwrap().copied_files, 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_destination_reports_the_failure_and_the_next_run_copies() {
+        let (t, manifest) = one_file(&vec![7; 200 << 10]);
+        let dst = t.path().join("dst");
+        let at = std::ffi::CString::new(dst.to_str().unwrap()).unwrap();
+        let kind = c"tmpfs".as_ptr();
+        // SAFETY: all strings end with a zero byte and live until the call returns.
+        let mounted = unsafe { libc::mount(kind, at.as_ptr(), kind, 0, c"size=256k".as_ptr().cast()) } == 0;
+        if !mounted {
+            eprintln!("not run: making a drive needs an administrator");
+            return;
+        }
+        fs::write(dst.join("fill"), vec![0; 128 << 10]).unwrap();
+        let full = into(&t, &manifest, "dst", &|| false);
+        let left: Vec<_> = fs::read_dir(&dst).unwrap().map(|e| e.unwrap().file_name()).collect();
+        fs::remove_file(dst.join("fill")).unwrap();
+        let roomy = into(&t, &manifest, "dst", &|| false);
+        // SAFETY: the path ends with a zero byte.
+        unsafe { libc::umount(at.as_ptr()) };
+        let full = full.unwrap();
+        assert_eq!((full.failed_files, full.copied_files), (1, 0));
+        assert_eq!(left, ["fill"], "nothing partial stays");
+        assert_eq!(roomy.unwrap().copied_files, 1);
     }
 }

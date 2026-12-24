@@ -1468,6 +1468,47 @@ fn unsaved_changes_survive_a_crash() {
     assert!(!kept.exists());
 }
 
+/// The note of recovered work is replaced, never just thrown away.
+#[test]
+fn recovered_work_stays_offered_until_its_new_note_is_written() {
+    let mut a = app();
+    let f = a.file("report.pdf", &document(3));
+    let id = a.call(json!({"do":"open","handle":f["handle"]})).unwrap()["session"].clone();
+    let kept = a.path("cache/unsaved");
+    a.call(json!({"do":"edit","session":id,"op":{"op":"rotate-pages","pages":"1","degrees":90}}))
+        .unwrap();
+    let restart = |a: &mut App| {
+        let left = a.path("left");
+        std::fs::rename(&kept, &left).unwrap();
+        a.b.close();
+        let _ = std::fs::remove_dir_all(&kept);
+        std::fs::rename(&left, &kept).unwrap();
+        a.b = start(a.shell.clone(), a.dir.path());
+    };
+    restart(&mut a);
+
+    // A file stands where this run would keep its notes, so none can be written.
+    let run = std::fs::read_dir(a.path("cache/work"))
+        .unwrap()
+        .flatten()
+        .find(|e| e.path().is_dir() && !kept.join(e.file_name()).exists())
+        .unwrap();
+    std::fs::write(kept.join(run.file_name()), b"").unwrap();
+    let l = a.call(json!({"do":"unsaved"})).unwrap();
+    let r = a.call(json!({"do":"recover","id":l[0]["id"]})).unwrap();
+    assert_eq!(r["session"]["dirty"], true, "the work is open all the same");
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap()[0]["id"], l[0]["id"]);
+
+    // After another crash it is still there, and this time the new note takes its place.
+    restart(&mut a);
+    let l = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(l[0]["name"], "report.pdf");
+    a.call(json!({"do":"recover","id":l[0]["id"]})).unwrap();
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap(), json!([]));
+    restart(&mut a);
+    assert_eq!(a.call(json!({"do":"unsaved"})).unwrap().as_array().unwrap().len(), 1);
+}
+
 /// The page can ask for the website, but never say which one, and nothing else asks for it.
 #[test]
 fn only_a_direct_request_opens_the_website() {

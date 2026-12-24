@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the application's own. The system shows this text when it asks about the microphone,
+     which is only used while a screen recording with sound runs. -->
+<plist version="1.0"><dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The microphone is recorded with the screen only when you turn that on and start a recording.</string>
+</dict></plist>

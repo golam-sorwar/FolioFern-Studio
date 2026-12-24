@@ -255,8 +255,7 @@ Finds what differs between two tables, such as a bank export and your own list. 
 
 A table you checked under **Choose tables in a PDF** can be opened here with its cells. The other tabs join, filter and clean a table. Your files are never changed.
 
-> [!WARNING]
-> Check amounts yourself. Written as 2,300.00, $250 or (40.00), equal amounts can show as **Changed** and be left out of totals. After you open another file, compare again, as the earlier result stays on screen.
+Amounts such as 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 2,300 or 12,50, is left out of the totals and listed. Review decisions are kept while the tab is open, so save an Excel or JSON report to keep them.
 
 ## Updates
 
@@ -264,16 +263,18 @@ Open **Settings → Updates** to check for a newer version by hand. QuireHut con
 
 The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut verifies the package signature and signed version, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an install fails, the current copy stays in place and says what to do next. The native menu has **Help → Update Settings…** and **Help → Check for Updates…** with keyboard shortcuts.
 
+A cancelled download stays cancelled until you press **Download update** or a newer version appears. QuireHut checks for free disk space before it downloads and before it installs.
+
 GitHub sees your IP address when QuireHut checks for an update. No account is needed, your files, history and settings are never sent, and no check happens while you work offline.
 
 ## Files
 
 Every change is shown first, and nothing happens until you agree.
 
-- **Rename:** find and replace, numbers, dates or a pattern for many files. **Undo last rename** takes it back.
-- **Compare and sync:** see what differs between two folders, then update the second one or both. Files are only deleted when you ask for it and confirm it again. **Sync** acts on the preview you see, so press **Preview** again after you change a folder or a choice.
+- **Rename:** find and replace, numbers, dates or a pattern for many files. **Undo last rename** takes it back. If a rename is cut off, the old names are put back when QuireHut next starts, or before the next rename in that folder. A newer file with an old name is never written over; the other one is kept beside it with a number.
+- **Compare and sync:** see what differs between two folders, then update the second one or both. Files are only deleted when you ask for it and confirm it again. Changing a folder or a choice clears the preview, so press **Preview** again before **Sync**.
 - **Pack and open** ZIP, TAR and TAR.GZ. 7z can't be read or written. A password is used once and not kept.
-- **Offline transfer:** make a list of files with their checksums, then copy the files to another folder, each checked against the list. The window can save the list but not open a saved one, so checking on another computer needs the command line. Until you restart QuireHut, a file it has counted as verified is not looked at again, even if you deleted the copy or chose another folder, so open the folder and check.
+- **Offline transfer:** make a list of files with their checksums, then copy the files to another folder, each checked against the list. The window can save the list but not open a saved one, so checking on another computer needs the command line. A file counted as verified is read again every time. If the copy was changed or deleted, or you choose another folder, it is copied or reported again. The window shows how many files were in conflict, skipped or could not be copied.
 
 To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-safely).
 
@@ -283,16 +284,20 @@ Small tools for text you would otherwise paste into a website. Everything stays 
 
 | Group | For example |
 | --- | --- |
-| Structured data, schema and code | Format and convert JSON, make types from a sample (try the result before you rely on it) |
+| Structured data and code | Format, minify and compare JSON as written; make TypeScript, Dart, PHP or SQL from records (try the result before you rely on it) |
 | Text and encoding | Base64, URLs, HTML letters, sorting lines, code points |
 | Utilities | Regular expressions, UUIDs, times, cron |
 | Logs and .env | Filter a log, compare two .env files |
 | HAR and JWT | Read a recording of web traffic or a token. A token is read, not verified |
-| Design, QR and barcodes | Contrast of two colours, gradients, sizes, the text to put in a link or Wi-Fi QR code (the code itself isn't drawn), EAN-13 |
+| Design, QR and barcodes | Contrast of two colours, gradients, sizes, QR codes for links, Wi-Fi and contacts, and EAN-13 or Code 128 barcodes, saved as SVG or PNG |
 
 ## Capture
 
-**This page isn't ready.** It doesn't take or record the screen, and it can't open a picture yet. Take the picture with your system, then open it from **Open files** to edit it or read its text.
+- **Screen picture.** Press **Take a screen picture** and choose what to share when the system asks. **Save picture…** keeps it.
+- **Recording.** Turn on **Record the microphone** for your voice, then **Start recording**. You can pause, stop or cancel, and one recording holds up to 4 GB. Save it before closing the application.
+- **Picture.** **Open a picture…**, then **Annotate or redact** (use **Solid** to remove what is underneath), **Read the text**, pick a colour or measure. Choose **Area** to drag a rectangle, then save or annotate only that part.
+- **On Windows**, **Record only an area** lets you draw the area after choosing the screen or window, and **Record computer sound** adds what the computer plays. The page says whether that sound is really being recorded. These two are not available on macOS or Linux.
+- **On Linux**, recording needs the GStreamer “bad” and “libav” plug-ins and the desktop's screen sharing. A recording can't play in the window, and needs **Repair** before trimming or converting.
 
 ## When something is missing
 

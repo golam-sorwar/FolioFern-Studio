@@ -68,6 +68,16 @@ pub enum Value {
     /// Yes or no, or an error.
     Other,
 }
+/// The name of a cell, such as B7, from its row and column counted from zero.
+pub fn cell_name(row: usize, col: usize) -> String {
+    let (mut letters, mut n) = (vec![], col + 1);
+    while n > 0 {
+        letters.push(b'A' + ((n - 1) % 26) as u8);
+        n = (n - 1) / 26;
+    }
+    letters.reverse();
+    format!("{}{}", String::from_utf8_lossy(&letters), row + 1)
+}
 #[derive(Debug, Clone, Default)]
 pub struct Cell {
     pub format: Rc<Format>,

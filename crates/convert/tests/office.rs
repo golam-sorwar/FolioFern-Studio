@@ -934,3 +934,47 @@ fn a_smartart_drawing_in_a_text_is_drawn_from_its_stored_shapes() {
     let d = Pages::new(&word(body, &more("<x/>")), "docx", &Default::default());
     assert!(d.note("office-left-out").unwrap().contains("SmartArt"));
 }
+
+/// Programs that write workbooks often store formulas without their results. They aren't worked out here,
+/// so each cell that stays empty is named.
+#[test]
+fn a_cell_whose_formula_has_no_stored_result_is_named() {
+    let b = made(
+        r#"
+import sys,io,zipfile,openpyxl
+wb=openpyxl.Workbook(); ws=wb.active; ws.title='Budget'
+ws.append(['Item','Qty','Price','Total'])
+ws.append(['Paper',12,4.5,'=B2*C2'])
+ws.append(['Toner',2,61,'=B3*C3'])
+ws.append(['Total',None,None,'=SUM(D2:D3)'])
+ws['A6']='Note'; ws['B6']='=""'
+wb.create_sheet('Summary')['B1']='=Budget!D4*2'
+buf=io.BytesIO(); wb.save(buf)
+# One formula gives an empty text, which is a result like any other.
+src=zipfile.ZipFile(buf); out=zipfile.ZipFile(sys.argv[1],'w')
+for n in src.namelist():
+    t=src.read(n)
+    if n=='xl/worksheets/sheet1.xml':
+        old=b'<c r="B6"><f>""</f><v></v></c>'; assert old in t
+        t=t.replace(old,b'<c r="B6" t="str"><f>""</f><v></v></c>')
+    out.writestr(n,t)
+"#,
+    );
+    let r = Pages::new(&b, "xlsx", &Default::default());
+    assert_eq!(r.note("formulas-empty"), Some("“Budget” D2, D3, D4; “Summary” B1"));
+    assert!(r.text(0).contains("Total"));
+
+    let b = made(
+        r#"
+import sys,zipfile
+ns=' '.join(f'xmlns:{p}="urn:oasis:names:tc:opendocument:xmlns:{n}:1.0"' for p,n in [('office','office'),('table','table'),('text','text')])
+cell=lambda t: f'<table:table-cell office:value-type="string"><text:p>{t}</text:p></table:table-cell>'
+body=f'<table:table table:name="Budget"><table:table-row>{cell("Total")}<table:table-cell table:formula="of:=1+1"/></table:table-row></table:table>'
+z=zipfile.ZipFile(sys.argv[1],'w')
+z.writestr('mimetype','application/vnd.oasis.opendocument.spreadsheet')
+z.writestr('content.xml',f'<office:document-content {ns}><office:body><office:spreadsheet>{body}</office:spreadsheet></office:body></office:document-content>')
+"#,
+    );
+    let r = Pages::new(&b, "ods", &Default::default());
+    assert_eq!(r.note("formulas-empty"), Some("“Budget” B1"));
+}

@@ -49,6 +49,7 @@ async function add(list: OpenedFile[]) {
       notify(
         wrong.length === 1 ? `${wrong[0]} wasn’t added` : `${plural(wrong.length, 'file')} weren’t added`,
         `This tool works with ${what.value}.`,
+        'error',
       );
     if (good.length) emit('added', good);
   } catch (e) {

@@ -4,6 +4,7 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "call",
             "pixels",
+            "take",
             "ready",
             "leave",
             "stay",

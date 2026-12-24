@@ -118,25 +118,52 @@ pub fn cancel_update(state: State<'_, Updates>) {
     }
 }
 
+/// Whether the temporary folder, where the package is staged and unpacked, can take this much.
+fn fits(bytes: u64) -> bool {
+    Broker::room(&std::env::temp_dir(), bytes).is_ok()
+}
+
 async fn fetch(
     release: &Update,
     cancel: oneshot::Receiver<()>,
     mut report: impl FnMut(u64, Option<u64>),
+    fits: impl Fn(u64) -> bool,
 ) -> Result<File> {
     let mut received = 0u64;
     let mut last = Instant::now();
+    let over = AtomicBool::new(false);
+    let (full, too_big) = oneshot::channel();
+    let mut full = Some(full);
     let on_chunk = |n: usize, total: Option<u64>| {
+        // The server says how big the package is with the first part of it.
+        if received == 0 && total.is_some_and(|t| !fits(t)) {
+            over.store(true, Ordering::Release);
+            if let Some(full) = full.take() {
+                let _ = full.send(());
+            }
+        }
         received += n as u64;
         if received == n as u64 || last.elapsed() >= Duration::from_millis(100) || Some(received) == total {
             report(received, total);
             last = Instant::now();
         }
     };
-    let data = tokio::select! {
+    let download = release.download(on_chunk, || {});
+    let result = tokio::select! {
         biased;
         _ = cancel => return Err("cancelled"),
-        result = release.download(on_chunk, || {}) => result.map_err(failure)?,
+        Ok(()) = too_big => return Err("space"),
+        result = download => result,
     };
+    // The download may have ended in the same step, so this is looked at first.
+    if over.load(Ordering::Acquire) {
+        return Err("space");
+    }
+    let data = result.map_err(failure)?;
+    // Asked again: the size may not have been announced, or the drive may have filled meanwhile.
+    if !fits(data.len() as u64) {
+        return Err("space");
+    }
     // Tauri has verified both the payload and its signed version. Keep it out of RAM while the user works.
     let mut file = tempfile::tempfile().map_err(|_| "storage")?;
     file.write_all(&data).map_err(|_| "storage")?;
@@ -149,9 +176,14 @@ pub async fn download_update(app: AppHandle, state: State<'_, Updates>) -> Resul
     let package = slot.as_mut().ok_or("expired")?;
     let (tx, rx) = oneshot::channel();
     *state.cancel.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
-    let result = fetch(&package.release, rx, |done, total| {
-        let _ = app.emit("update-progress", (done, total));
-    })
+    let result = fetch(
+        &package.release,
+        rx,
+        |done, total| {
+            let _ = app.emit("update-progress", (done, total));
+        },
+        fits,
+    )
     .await;
     state.cancel.lock().unwrap_or_else(|e| e.into_inner()).take();
     package.file = Some(result?);
@@ -178,6 +210,10 @@ pub async fn install_update(app: AppHandle, state: State<'_, Updates>, broker: S
     let b = broker.inner().clone();
     state.installing.store(true, Ordering::Release);
     let result = tauri::async_runtime::spawn_blocking(move || {
+        // Installing unpacks a second copy in the temporary folder.
+        if !file.metadata().is_ok_and(|m| fits(m.len())) {
+            return Err("space");
+        }
         let mut bytes = Vec::new();
         file.rewind()
             .and_then(|_| file.read_to_end(&mut bytes))
@@ -194,7 +230,7 @@ pub async fn install_update(app: AppHandle, state: State<'_, Updates>, broker: S
     .await
     .unwrap_or(Err("install"));
     if result.is_err() {
-        if result != Err("work") {
+        if !matches!(result, Err("work" | "space")) {
             package.file = None;
         }
         state.installing.store(false, Ordering::Release);
@@ -257,6 +293,57 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_package_that_cannot_fit_is_not_downloaded() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let manifest = serde_json::json!({"version": "9.9.9", "url": format!("{base}/package"), "signature": "unused"})
+            .to_string()
+            .into_bytes();
+        let thread = std::thread::spawn(move || {
+            // The package is announced as large and only begun, so a download that goes on would fail otherwise.
+            for (body, size) in [(manifest.clone(), manifest.len()), (vec![0; 1024], 1 << 30)] {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut buf = [0; 4096];
+                assert!(client.read(&mut buf).unwrap() > 0);
+                write!(
+                    client,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {size}\r\n\r\n"
+                )
+                .unwrap();
+                client.write_all(&body).unwrap();
+            }
+        });
+        let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
+        ctx.package_info_mut().version = "0.0.1".parse().unwrap();
+        ctx.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({
+                "pubkey": "unused",
+                "endpoints": [format!("{base}/latest.json")],
+                "dangerousInsecureTransportProtocol": true
+            }),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(ctx)
+            .unwrap();
+        let updater = app
+            .updater_builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        tauri::async_runtime::block_on(async {
+            let release = updater.check().await.unwrap().unwrap();
+            let (_tx, rx) = oneshot::channel();
+            let out = fetch(&release, rx, |_, _| {}, |bytes| bytes < 1 << 20).await;
+            assert_eq!(out.unwrap_err(), "space");
+        });
+        thread.join().unwrap();
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn local_release_is_checked_downloaded_verified_and_installed_in_a_disposable_app() {
@@ -317,13 +404,18 @@ mod tests {
             release.download_url = format!("{base}/package").parse().unwrap();
             let (tx, rx) = oneshot::channel();
             tx.send(()).unwrap();
-            assert_eq!(fetch(&release, rx, |_, _| {}).await.unwrap_err(), "cancelled");
+            assert_eq!(fetch(&release, rx, |_, _| {}, fits).await.unwrap_err(), "cancelled");
             let (_tx, rx) = oneshot::channel();
             let mut progress = 0;
-            let mut file = fetch(&release, rx, |n, total| {
-                progress = n;
-                assert_eq!(total, Some(size as u64));
-            })
+            let mut file = fetch(
+                &release,
+                rx,
+                |n, total| {
+                    progress = n;
+                    assert_eq!(total, Some(size as u64));
+                },
+                fits,
+            )
             .await
             .unwrap();
             assert_eq!(progress, size as u64);

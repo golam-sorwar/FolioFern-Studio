@@ -143,6 +143,33 @@ pub fn plain_packing(filter: &str) -> bool {
         })
 }
 
+/// A JPEG that was also written out as letters, or packed once more, as it was before that. The picture is the
+/// same byte for byte, and only in this form can it be worked on.
+pub(crate) fn unwrapped_jpeg(doc: &Doc, s: &Stream) -> Option<Stream> {
+    let names = filter(doc, s);
+    let (outer, last) = names.rsplit_once('+')?;
+    let settings = doc.key(&s.dict, "DecodeParms").is_some_and(|p| {
+        !p.as_array()
+            .is_ok_and(|a| a.iter().all(|o| matches!(doc.get(o), Object::Null)))
+    });
+    if !matches!(last, "DCTDecode" | "DCT") || !plain_packing(outer) || settings {
+        return None;
+    }
+    let mut packed = s.clone();
+    packed.dict = Dictionary::new();
+    packed
+        .dict
+        .set("Filter", Object::Array(outer.split('+').map(name).collect()));
+    let jpeg = packed.get_plain_content_with_limit(crate::doc::STREAM_LIMIT).ok()?;
+    if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut d = s.dict.clone();
+    d.remove(b"DecodeParms");
+    d.set("Filter", name("DCTDecode"));
+    Some(Stream::new(d, jpeg).with_compression(false))
+}
+
 /// A component's decoded range is applied before encoding. Skip unsupported mappings
 /// rather than silently dropping the range or applying it twice on the next open.
 fn ranges(doc: &Doc, s: &Stream, n: usize, indexed: bool, depth: u32) -> Option<[[f64; 2]; 3]> {

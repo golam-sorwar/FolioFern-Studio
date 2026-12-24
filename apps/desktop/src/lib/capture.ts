@@ -1,912 +1,635 @@
-/** Pure types and helpers for Screen Capture (S01), Annotate & Conceal (S02), Extract & Measure (S03), and Recording (S04). */
-import type { DataColumnMeta, DataRow, DataTable } from '@/lib/data';
+/** Screen pictures, screen recording, colours, distances and recognised text. Everything that needs no markup. */
+import { reactive } from 'vue';
+import type { Area } from '@/bindings/Area';
+import type { OcrPage } from '@/bindings/OcrPage';
+import type { OpenedFile } from '@/bindings/OpenedFile';
+import type { Point } from '@/bindings/Point';
+import { asError, take } from './bridge';
+import { explain } from './format';
 
-/* ─────────────────────────── S01: Screen Capture ─────────────────────────── */
+/* ── What the web view offers ── */
 
-export type CaptureMode = 'region' | 'display' | 'window' | 'scroll';
-export type PermissionState = 'granted' | 'denied' | 'cancelled' | 'unsupported';
-
-export interface DisplayInfo {
-  id: string;
-  name: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  scaleFactor: number;
-  primary: boolean;
+/** A shared screen whose first frame has arrived. */
+export interface Screen {
+  /** The frame it shows now, as a PNG. */
+  png(): Promise<Uint8Array>;
+  /** Width and height of that frame. */
+  size(): [number, number];
+  /** A picture that goes on showing only this part of the screen. */
+  cut(area: Area): Part;
+  close(): void;
+}
+/** A track that was made here, and what has to be shut down with it. */
+export interface Part {
+  track: MediaStreamTrack;
+  close(): void;
+}
+export interface Host {
+  devices: Partial<Pick<MediaDevices, 'getDisplayMedia' | 'getUserMedia'>> | undefined;
+  Recorder: typeof MediaRecorder | undefined;
+  /** WebView2, as opposed to the WebKit of macOS and Linux. They record different things. */
+  chromium: boolean;
+  /** Resolves once a frame of the shared screen has really arrived. */
+  see(stream: MediaStream): Promise<Screen>;
+  stream(tracks: MediaStreamTrack[]): MediaStream;
+  /** One sound track out of several, because a recording holds only one. */
+  mix(sources: MediaStream[]): Promise<Part>;
 }
 
-export interface CaptureRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+/** How long a shared screen may take to show its first frame, or a recorder to give its first data. */
+export const PATIENCE = 15_000;
 
-export interface CaptureOptions {
-  mode: CaptureMode;
-  delaySeconds: number;
-  includeCursor: boolean;
-  displayId: string | null;
-  shortcut: string;
-}
-
-export interface CaptureOutcome {
-  status: PermissionState;
-  assetId: string | null;
-  rect: CaptureRect | null;
-  savedPixels: boolean;
-  message: string;
-}
-
-export interface ShortcutValidation {
-  valid: boolean;
-  normalized: string;
-  reason: string | null;
-}
-
-const MODIFIER_MAP: Record<string, string> = {
-  ctrl: 'Ctrl',
-  control: 'Ctrl',
-  cmd: 'Cmd',
-  command: 'Cmd',
-  meta: 'Cmd',
-  super: 'Cmd',
-  alt: 'Alt',
-  option: 'Alt',
-  shift: 'Shift',
-};
-
-const ALLOWED_KEYS = new Set([
-  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),
-  ...'0123456789'.split(''),
-  'F1',
-  'F2',
-  'F3',
-  'F4',
-  'F5',
-  'F6',
-  'F7',
-  'F8',
-  'F9',
-  'F10',
-  'F11',
-  'F12',
-  'PRINTSCREEN',
-  'SPACE',
-  'TAB',
-  'ENTER',
-  'ESCAPE',
-]);
-
-export function defaultCaptureOptions(displayId: string | null = null): CaptureOptions {
-  return {
-    mode: 'region',
-    delaySeconds: 0,
-    includeCursor: false,
-    displayId,
-    shortcut: 'Ctrl+Shift+S',
+/** Waits for a frame, and draws it when asked. */
+export function watchScreen(stream: MediaStream, video = document.createElement('video'), wait = PATIENCE): Promise<Screen> {
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = stream;
+  const track = stream.getVideoTracks()[0];
+  const close = () => {
+    video.srcObject = null;
   };
-}
-
-/** Interactive screen capture and recording can never run as unattended recipe steps. */
-export function isAutomatedRecipeAllowed(_mode: CaptureMode): false {
-  return false;
-}
-
-export function validateShortcut(raw: string): ShortcutValidation {
-  const parts = raw
-    .split('+')
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (parts.length < 2) {
-    return { valid: false, normalized: '', reason: 'Include at least one modifier and a key (for example Ctrl+Shift+S).' };
-  }
-
-  const modifiers: string[] = [];
-  const keys: string[] = [];
-
-  for (const part of parts) {
-    const mod = MODIFIER_MAP[part.toLowerCase()];
-    if (mod) {
-      if (!modifiers.includes(mod)) modifiers.push(mod);
-    } else {
-      const upper = part.toUpperCase();
-      if (!ALLOWED_KEYS.has(upper)) {
-        return { valid: false, normalized: '', reason: `Unsupported shortcut key "${part}".` };
-      }
-      keys.push(upper);
-    }
-  }
-
-  if (modifiers.length === 0) {
-    return { valid: false, normalized: '', reason: 'Shortcut must include Ctrl, Cmd, Alt, or Shift.' };
-  }
-  if (keys.length !== 1) {
-    return { valid: false, normalized: '', reason: 'Shortcut must specify exactly one primary key.' };
-  }
-
-  const order = ['Ctrl', 'Cmd', 'Alt', 'Shift'];
-  modifiers.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-  const key = keys[0] ?? '';
-  return {
-    valid: true,
-    normalized: [...modifiers, key].join('+'),
-    reason: null,
-  };
-}
-
-function safeScale(scaleFactor: number): number {
-  return Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
-}
-
-export function logicalToPhysicalRect(rect: CaptureRect, scaleFactor: number): CaptureRect {
-  const scale = safeScale(scaleFactor);
-  return {
-    x: Math.round(rect.x * scale),
-    y: Math.round(rect.y * scale),
-    width: Math.max(0, Math.round(rect.width * scale)),
-    height: Math.max(0, Math.round(rect.height * scale)),
-  };
-}
-
-export function physicalToLogicalRect(rect: CaptureRect, scaleFactor: number): CaptureRect {
-  const scale = safeScale(scaleFactor);
-  return {
-    x: Math.round((rect.x / scale) * 100) / 100,
-    y: Math.round((rect.y / scale) * 100) / 100,
-    width: Math.max(0, Math.round((rect.width / scale) * 100) / 100),
-    height: Math.max(0, Math.round((rect.height / scale) * 100) / 100),
-  };
-}
-
-export function clampRectToDisplay(rect: CaptureRect, display: DisplayInfo): CaptureRect {
-  const x0 = Math.max(display.x, Math.min(rect.x, display.x + display.width));
-  const y0 = Math.max(display.y, Math.min(rect.y, display.y + display.height));
-  const x1 = Math.max(x0, Math.min(rect.x + Math.max(0, rect.width), display.x + display.width));
-  const y1 = Math.max(y0, Math.min(rect.y + Math.max(0, rect.height), display.y + display.height));
-  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-}
-
-/**
- * Resolves a capture permission result.
- * Denied, cancelled, or unsupported states NEVER retain or save pixels.
- */
-export function resolveCapturePermission(
-  state: PermissionState,
-  candidateAssetId: string | null,
-  rect: CaptureRect | null,
-): CaptureOutcome {
-  if (state === 'denied') {
-    return {
-      status: 'denied',
-      assetId: null,
-      rect: null,
-      savedPixels: false,
-      message: 'Screen capture permission was denied. No pixels were saved. Grant access in system settings and try again.',
-    };
-  }
-  if (state === 'cancelled') {
-    return {
-      status: 'cancelled',
-      assetId: null,
-      rect: null,
-      savedPixels: false,
-      message: 'Capture cancelled. No pixels were saved.',
-    };
-  }
-  if (state === 'unsupported') {
-    return {
-      status: 'unsupported',
-      assetId: null,
-      rect: null,
-      savedPixels: false,
-      message: 'This capture mode is not supported in the current desktop session. No pixels were saved.',
-    };
-  }
-  if (!candidateAssetId) {
-    return {
-      status: 'cancelled',
-      assetId: null,
-      rect: null,
-      savedPixels: false,
-      message: 'No capture image was produced.',
-    };
-  }
-  return {
-    status: 'granted',
-    assetId: candidateAssetId,
-    rect,
-    savedPixels: true,
-    message: 'Capture ready for annotation or export.',
-  };
-}
-
-/* ─────────────────────────── S02: Annotate & Conceal ─────────────────────────── */
-
-export type ReversibleTool = 'arrow' | 'step' | 'highlight' | 'box' | 'text' | 'crop' | 'blur' | 'pixelate';
-export type DestructiveTool = 'permanent-remove';
-export type AnnotationTool = ReversibleTool | DestructiveTool;
-export type CaptureExportFormat = 'png' | 'jpeg' | 'webp' | 'pdf' | 'clipboard';
-
-export interface AnnotationItem {
-  id: string;
-  tool: ReversibleTool;
-  rect: CaptureRect;
-  colour: string;
-  strokeWidth: number;
-  text?: string;
-  stepNumber?: number;
-}
-
-export interface PermanentRemovalRegion {
-  id: string;
-  rect: CaptureRect;
-  fillColour: string;
-  appliedAt: number;
-  irreversible: true;
-}
-
-export interface AnnotationHistory {
-  past: AnnotationItem[][];
-  present: AnnotationItem[];
-  future: AnnotationItem[][];
-  /** Permanent removals are stored outside reversible history so undo never resurrects removed content. */
-  permanentRemovals: PermanentRemovalRegion[];
-  metadataStripped: boolean;
-  layersFlattened: boolean;
-}
-
-export function isDestructiveTool(tool: AnnotationTool): tool is DestructiveTool {
-  return tool === 'permanent-remove';
-}
-
-export function createAnnotationHistory(): AnnotationHistory {
-  return {
-    past: [],
-    present: [],
-    future: [],
-    permanentRemovals: [],
-    metadataStripped: false,
-    layersFlattened: false,
-  };
-}
-
-export function nextStepNumber(items: AnnotationItem[]): number {
-  let max = 0;
-  for (const item of items) {
-    if (item.tool === 'step' && typeof item.stepNumber === 'number' && item.stepNumber > max) {
-      max = item.stepNumber;
-    }
-  }
-  return max + 1;
-}
-
-export function addAnnotation(history: AnnotationHistory, item: AnnotationItem): AnnotationHistory {
-  const nextItem: AnnotationItem =
-    item.tool === 'step' && item.stepNumber === undefined
-      ? { ...item, stepNumber: nextStepNumber(history.present) }
-      : { ...item };
-  return {
-    ...history,
-    past: [...history.past.slice(-99), history.present],
-    present: [...history.present, nextItem],
-    future: [],
-  };
-}
-
-export function removeAnnotation(history: AnnotationHistory, id: string): AnnotationHistory {
-  const next = history.present.filter((item) => item.id !== id);
-  if (next.length === history.present.length) return history;
-  return {
-    ...history,
-    past: [...history.past.slice(-99), history.present],
-    present: next,
-    future: [],
-  };
-}
-
-export function canUndoAnnotation(history: AnnotationHistory): boolean {
-  return history.past.length > 0;
-}
-
-export function canRedoAnnotation(history: AnnotationHistory): boolean {
-  return history.future.length > 0;
-}
-
-export function undoAnnotation(history: AnnotationHistory): AnnotationHistory {
-  const previous = history.past[history.past.length - 1];
-  if (!previous) return history;
-  return {
-    ...history,
-    past: history.past.slice(0, -1),
-    present: previous,
-    future: [history.present, ...history.future],
-  };
-}
-
-export function redoAnnotation(history: AnnotationHistory): AnnotationHistory {
-  const next = history.future[0];
-  if (!next) return history;
-  return {
-    ...history,
-    past: [...history.past, history.present],
-    present: next,
-    future: history.future.slice(1),
-  };
-}
-
-/**
- * Commits a destructive permanent removal region.
- * Explicitly clears reversible undo restore of removed pixels, forces metadata stripping, and marks layers flattened.
- */
-export function commitPermanentRemoval(
-  history: AnnotationHistory,
-  id: string,
-  rect: CaptureRect,
-  fillColour = '#1D1D1F',
-  appliedAt = Date.now(),
-): AnnotationHistory {
-  const region: PermanentRemovalRegion = {
-    id,
-    rect: {
-      x: Math.round(rect.x),
-      y: Math.round(rect.y),
-      width: Math.max(1, Math.round(rect.width)),
-      height: Math.max(1, Math.round(rect.height)),
+  const screen: Screen = {
+    close,
+    size: () => [video.videoWidth, video.videoHeight],
+    cut(area) {
+      // Video encoders need even sides.
+      const even = (v: number) => Math.max(2, Math.round(v) & ~1),
+        x = Math.round(area.x),
+        y = Math.round(area.y),
+        canvas = document.createElement('canvas'),
+        w = (canvas.width = even(area.w)),
+        h = (canvas.height = even(area.h)),
+        context = canvas.getContext('2d');
+      if (!context) throw new Error('no canvas');
+      const draw = () => {
+        // A shared window can shrink. What it no longer covers is black, not left over from before.
+        context.fillStyle = '#000';
+        context.fillRect(0, 0, w, h);
+        context.drawImage(video, x, y, w, h, 0, 0, w, h);
+      };
+      draw();
+      const track = canvas.captureStream(30).getVideoTracks()[0]!;
+      const ticks = new Worker(new URL('./ticks.worker.ts', import.meta.url), { type: 'module' });
+      ticks.onmessage = draw;
+      return {
+        track,
+        close() {
+          ticks.terminate();
+          track.stop();
+        },
+      };
     },
-    fillColour,
-    appliedAt,
-    irreversible: true,
+    async png() {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const context = canvas.getContext('2d');
+      if (!context || !canvas.width || !canvas.height) throw new Error('no frame');
+      context.drawImage(video, 0, 0);
+      const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'));
+      if (!blob) throw new Error('no frame');
+      return new Uint8Array(await blob.arrayBuffer());
+    },
   };
+  return new Promise((ok, no) => {
+    const give = setTimeout(() => end(new DOMException('no frame arrived', 'TimeoutError')), wait);
+    const gone = () => end(new DOMException('sharing stopped', 'AbortError'));
+    const look = () => {
+      if (video.readyState >= 2 && video.videoWidth) end();
+    };
+    let done = false;
+    function end(failed?: unknown) {
+      if (done) return;
+      done = true;
+      clearTimeout(give);
+      video.removeEventListener('loadeddata', look);
+      track?.removeEventListener('ended', gone);
+      if (failed) {
+        close();
+        no(failed);
+      } else ok(screen);
+    }
+    video.addEventListener('loadeddata', look);
+    track?.addEventListener('ended', gone);
+    void video.play().then(look, end);
+  });
+}
+
+export const webview = (): Host => ({
+  devices: navigator.mediaDevices,
+  Recorder: typeof MediaRecorder === 'undefined' ? undefined : MediaRecorder,
+  chromium: navigator.userAgent.includes('Chrome/'),
+  see: watchScreen,
+  stream: (tracks) => new MediaStream(tracks),
+  async mix(sources) {
+    const context = new AudioContext(),
+      out = context.createMediaStreamDestination();
+    sources.forEach((s) => context.createMediaStreamSource(s).connect(out));
+    // A context that may not start never answers.
+    await Promise.race([context.resume(), pause(3000)]);
+    if (context.state !== 'running') {
+      void context.close();
+      throw new DOMException('sound cannot be mixed', 'NotSupportedError');
+    }
+    return { track: out.stream.getAudioTracks()[0]!, close: () => void context.close() };
+  },
+});
+
+export interface Format {
+  mime: string;
+  made: 'webm' | 'mp4';
+}
+// MP4 first, because a WebM file from a web view does not say how long it is, and trimming to a size needs
+// that. Chromium is asked for "avc3": the shared window can change size, which "avc1" cannot follow. WebKit
+// says yes to "avc3" and then records nothing, so it is asked for plain MP4.
+const webm: Format[] = [
+  { mime: 'video/webm;codecs=vp9,opus', made: 'webm' },
+  { mime: 'video/webm;codecs=vp8,opus', made: 'webm' },
+  { mime: 'video/webm', made: 'webm' },
+];
+const chromiumFormats: Format[] = [
+  { mime: 'video/mp4;codecs=avc3,mp4a.40.2', made: 'mp4' },
+  { mime: 'video/mp4;codecs=avc3,opus', made: 'mp4' },
+  ...webm,
+];
+const webkitFormats: Format[] = [{ mime: 'video/mp4', made: 'mp4' }, ...webm];
+export const recordingFormat = (h: Host): Format | null =>
+  (h.Recorder && (h.chromium ? chromiumFormats : webkitFormats).find((f) => h.Recorder!.isTypeSupported(f.mime))) || null;
+
+/** Why something cannot be done here. Empty when it can. */
+export function support(h: Host): { picture: string; record: string; microphone: string; sound: string; area: string } {
+  const shares = !!h.devices?.getDisplayMedia;
   return {
-    ...history,
-    permanentRemovals: [...history.permanentRemovals, region],
-    metadataStripped: true,
-    layersFlattened: true,
+    picture: shares
+      ? ''
+      : 'This system’s web view can’t capture the screen. Use the system’s own screenshot tool, then open the picture here.',
+    record: !shares
+      ? 'This system’s web view can’t capture the screen. Use the system’s own screen recorder.'
+      : recordingFormat(h)
+        ? ''
+        : 'This system’s web view can’t record video. On Linux it needs the GStreamer plug-ins “bad” and “libav”.',
+    microphone: h.devices?.getUserMedia ? '' : 'This system’s web view can’t use a microphone.',
+    // WebKit asks the system for the picture only, whatever the page asks for.
+    sound:
+      shares && h.chromium ? '' : 'This system’s web view can’t record the computer’s sound. Only the microphone can be added.',
+    area:
+      shares && h.chromium
+        ? ''
+        : 'This system’s web view stops drawing while the window is hidden, so a recording of only an area would freeze. Choose a single window when the system asks.',
   };
 }
 
-/* ─────────────────────────── S03: Extract & Measure ─────────────────────────── */
+/** Plain words for a refusal of the screen or the microphone. */
+export function mediaProblem(e: unknown, what: 'screen' | 'microphone'): string {
+  const name = typeof e === 'object' && e !== null && 'name' in e ? String(e.name) : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError')
+    return what === 'screen'
+      ? 'Nothing was shared. The request was cancelled or refused. If the system refused it, allow screen recording in its privacy settings.'
+      : 'The microphone was not allowed. Allow it in the system’s privacy settings, or turn “Record the microphone” off.';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError')
+    return what === 'screen' ? 'The system offered no screen to capture.' : 'No microphone was found.';
+  if (name === 'NotReadableError')
+    return `The system would not hand over the ${what}. Another program may be using it, or a permission is missing.`;
+  if (name === 'TimeoutError') return 'No picture arrived from the shared screen.';
+  if (name === 'AbortError') return 'Sharing stopped before a picture arrived.';
+  if (name === 'InvalidStateError') return 'The system did not take that as a request. Press the button again.';
+  return what === 'screen' ? 'The screen could not be captured.' : 'The microphone could not be used.';
+}
 
-export type OcrCaptureMode = 'plain-text' | 'code-indent' | 'table';
+/* ── Handing bytes to the application ── */
 
-export interface SampledColourInfo {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
+export interface Sink {
+  start(made: 'png' | Format['made']): Promise<{ take: string; most: number }>;
+  piece(take: string, at: number, bytes: Uint8Array): Promise<void>;
+  /** The finished file, opened like any other. */
+  keep(take: string): Promise<OpenedFile>;
+  /** Saves where the person chooses. Nothing when the dialog is closed. */
+  save(take: string): Promise<OpenedFile | null>;
+  drop(take: string): Promise<void>;
+}
+export const application: Sink = {
+  start: (made) => take({ step: 'start', made }),
+  piece: (id, at, bytes) => take({ step: 'piece', take: id, at }, bytes),
+  keep: (id) => take({ step: 'keep', take: id }),
+  save: (id) => take({ step: 'save', take: id }),
+  drop: (id) => take({ step: 'drop', take: id }),
+};
+const PIECE = 4 << 20;
+async function handOver(sink: Sink, id: string, at: number, bytes: Uint8Array): Promise<void> {
+  for (let from = 0; from < bytes.length; from += PIECE) await sink.piece(id, at + from, bytes.subarray(from, from + PIECE));
+}
+const stopTracks = (...streams: (MediaStream | null)[]) => streams.forEach((s) => s?.getTracks().forEach((t) => t.stop()));
+/** Why the application could not take the bytes. */
+function writeProblem(e: unknown): string {
+  const x = explain(asError(e));
+  return `${x.title}. ${x.next}`;
+}
+
+/* ── A picture of the screen ── */
+
+export interface Shot {
+  take: string;
+  file: OpenedFile;
+}
+const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+/**
+ * Asks what to share, waits, and keeps one frame. Gives nothing when it was abandoned, and throws the
+ * refusal otherwise. Must be called straight from a click, which the system requires before it asks.
+ */
+export async function takePicture(
+  h: Host,
+  sink: Sink,
+  delay: number,
+  waiting: (seconds: number) => void,
+  abandoned: () => boolean,
+): Promise<Shot | null> {
+  const stream = await h.devices!.getDisplayMedia!({ video: true, audio: false });
+  let screen: Screen | null = null;
+  try {
+    screen = await h.see(stream);
+    for (let left = delay; left > 0 && !abandoned(); left--) {
+      waiting(left);
+      await pause(1000);
+    }
+    if (abandoned()) return null;
+    if (stream.getTracks().some((t) => t.readyState === 'ended')) throw new DOMException('sharing stopped', 'AbortError');
+    const bytes = await screen.png();
+    const { take: id } = await sink.start('png');
+    try {
+      await handOver(sink, id, 0, bytes);
+      return { take: id, file: await sink.keep(id) };
+    } catch (e) {
+      await sink.drop(id).catch(() => undefined);
+      throw e;
+    }
+  } finally {
+    screen?.close();
+    stopTracks(stream);
+    waiting(0);
+  }
+}
+
+/* ── Recording ── */
+
+export type Phase = 'idle' | 'asking' | 'choosing' | 'starting' | 'recording' | 'paused' | 'saving' | 'done';
+/** Nothing is being recorded yet in these, so there is nothing to keep. */
+const UNKEPT: Phase[] = ['asking', 'choosing', 'starting'];
+export interface RecordingState {
+  phase: Phase;
+  elapsed: number;
+  bytes: number;
+  /** Why it did not start, or why nothing was kept. */
+  problem: string;
+  /** Why it ended by itself. What was recorded before is kept. */
+  note: string;
+  result: Shot | null;
+  made: Format['made'];
+  /** What is shared or recorded now, to show on the page. */
+  live: MediaStream | null;
+  /** The size of the shared screen while an area of it is chosen. */
+  size: [number, number] | null;
+  /** Whether the computer's sound was wanted, and whether the choice really came with it. */
+  computer: 'off' | 'on' | 'missing';
+  microphone: boolean;
+}
+export function createRecorder(h: Host, sink: Sink, clock: () => number = () => performance.now()) {
+  const state = reactive<RecordingState>({
+    phase: 'idle',
+    elapsed: 0,
+    bytes: 0,
+    problem: '',
+    note: '',
+    result: null,
+    made: 'webm',
+    live: null,
+    size: null,
+    computer: 'off',
+    microphone: false,
+  }) as RecordingState;
+  let round = 0,
+    recorder: MediaRecorder | null = null,
+    screen: MediaStream | null = null,
+    voice: MediaStream | null = null,
+    watched: Screen | null = null,
+    cut: Part | null = null,
+    mixed: Part | null = null,
+    chosen: ((area: Area) => void) | null = null,
+    id = '',
+    most = 0,
+    writes: Promise<void> = Promise.resolve(),
+    broken = false,
+    watchdog: ReturnType<typeof setTimeout> | undefined,
+    before = 0,
+    since: number | null = null,
+    stopped: Promise<void> = Promise.resolve();
+
+  const tick = () => {
+    if (since !== null && state.phase !== 'starting') state.elapsed = before + clock() - since;
+  };
+  const hold = () => {
+    if (since !== null) before += clock() - since;
+    since = null;
+    state.elapsed = before;
+  };
+  function release() {
+    clearTimeout(watchdog);
+    cut?.close();
+    mixed?.close();
+    watched?.close();
+    stopTracks(screen, voice);
+    watched = screen = voice = cut = mixed = chosen = null;
+    state.live = state.size = null;
+  }
+  const halt = () => {
+    try {
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    } catch {
+      // A recorder that has failed cannot be stopped again, and there is nothing to lose by that.
+    }
+  };
+  /** Forgets what ran or is shown. A finished file stays where it is. */
+  function reset(): void {
+    round++;
+    halt();
+    recorder = null;
+    release();
+    id = '';
+    Object.assign(state, { phase: 'idle', elapsed: 0, bytes: 0, problem: '', note: '', result: null });
+    Object.assign(state, { computer: 'off', microphone: false });
+    before = 0;
+    since = null;
+  }
+  /** Gives up and removes what was recorded. */
+  async function cancel(): Promise<void> {
+    const drop = id || state.result?.take;
+    reset();
+    await writes.catch(() => undefined);
+    if (drop) await sink.drop(drop).catch(() => undefined);
+  }
+  function fail(problem: string): void {
+    void cancel();
+    state.problem = problem;
+  }
+  /** Ends the recording and keeps what there is. */
+  async function finish(note = ''): Promise<void> {
+    if (state.phase !== 'recording' && state.phase !== 'paused') return;
+    const mine = round;
+    hold();
+    state.phase = 'saving';
+    if (note) state.note = note;
+    halt();
+    await Promise.race([stopped, pause(PATIENCE)]);
+    release();
+    await writes;
+    if (mine !== round) return;
+    recorder = null;
+    try {
+      if (!state.bytes) throw new Error('empty');
+      const file = await sink.keep(id);
+      if (mine !== round) return;
+      state.result = { take: id, file };
+      state.phase = 'done';
+    } catch (e) {
+      if (mine !== round) return;
+      const why = state.note;
+      fail([why, state.bytes ? writeProblem(e) : 'Nothing was recorded.'].filter(Boolean).join(' '));
+    }
+  }
+  function write(data: Blob, mine: number): void {
+    writes = writes.then(async () => {
+      if (mine !== round || broken) return;
+      try {
+        const bytes = new Uint8Array(await data.arrayBuffer());
+        if (mine !== round) return;
+        if (state.bytes + bytes.length > most) {
+          broken = true;
+          void finish(`The recording reached ${Math.round(most / 2 ** 30)} GB, the most one recording can hold.`);
+          return;
+        }
+        await handOver(sink, id, state.bytes, bytes);
+        state.bytes += bytes.length;
+      } catch (e) {
+        if (mine !== round) return;
+        broken = true;
+        const why = `The recording stopped because it could not be written. ${writeProblem(e)}`;
+        if (state.phase === 'starting') fail(why);
+        else if (state.phase === 'saving') state.note = why;
+        else void finish(why);
+      }
+    });
+  }
+
+  /** Must be called straight from a click, which the system requires before it asks what to share. */
+  async function start(options: { microphone: boolean; computer?: boolean; area?: boolean }): Promise<void> {
+    if (state.phase !== 'idle' && state.phase !== 'done') return;
+    const format = recordingFormat(h);
+    if (!format || !h.devices?.getDisplayMedia) return;
+    // Voice processing would spoil music and the sound of a video.
+    const asked = h.devices.getDisplayMedia(
+      options.computer
+        ? ({
+            video: true,
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+            systemAudio: 'include',
+          } as DisplayMediaStreamOptions)
+        : { video: true, audio: false },
+    );
+    reset();
+    const mine = round;
+    state.phase = 'asking';
+    state.made = format.made;
+    broken = false;
+    let what: 'screen' | 'microphone' = 'screen';
+    try {
+      const shared = await asked;
+      if (mine !== round) return stopTracks(shared);
+      screen = shared;
+      const picture = shared.getVideoTracks()[0]!,
+        speakers = options.computer ? shared.getAudioTracks()[0] : undefined;
+      state.computer = !options.computer ? 'off' : speakers ? 'on' : 'missing';
+      const watchEnd = (t: MediaStreamTrack, why: string) =>
+        t.addEventListener('ended', () => {
+          if (mine !== round) return;
+          // Sound that came with the screen ends with it.
+          const said = picture.readyState === 'ended' ? 'Screen sharing ended.' : why;
+          if (UNKEPT.includes(state.phase)) fail(`${said} Nothing was recorded.`);
+          else void finish(said);
+        });
+      watchEnd(picture, 'Screen sharing ended.');
+      if (speakers) watchEnd(speakers, 'The computer’s sound stopped.');
+      if (options.microphone) {
+        what = 'microphone';
+        const mic = await h.devices.getUserMedia!({ audio: true });
+        if (mine !== round) return stopTracks(mic);
+        voice = mic;
+        state.microphone = true;
+        mic.getAudioTracks().forEach((t) => watchEnd(t, 'The microphone was disconnected or its permission taken back.'));
+        what = 'screen';
+      }
+      state.phase = 'starting';
+      const seen = await h.see(shared);
+      if (mine !== round) return seen.close();
+      watched = seen;
+      if (options.area) {
+        state.size = seen.size();
+        state.live = shared;
+        state.phase = 'choosing';
+        // Never answered when the choice is given up, and nothing more happens then.
+        const area = await new Promise<Area>((ok) => (chosen = ok));
+        chosen = null;
+        if (mine !== round) return;
+        state.phase = 'starting';
+        state.live = state.size = null;
+        cut = seen.cut(area);
+      }
+      let sound = speakers ?? voice?.getAudioTracks()[0];
+      if (speakers && voice) {
+        let both: Part;
+        try {
+          both = await h.mix([shared, voice]);
+        } catch {
+          if (mine === round) fail('The computer’s sound and the microphone could not be mixed. Turn one of them off.');
+          return;
+        }
+        if (mine !== round) return both.close();
+        mixed = both;
+        sound = both.track;
+      }
+      const opened = await sink.start(format.made);
+      if (mine !== round) return void sink.drop(opened.take).catch(() => undefined);
+      id = opened.take;
+      most = opened.most;
+
+      const recorded = h.stream([cut?.track ?? picture, ...(sound ? [sound] : [])]);
+      const r = new h.Recorder!(recorded, { mimeType: format.mime, videoBitsPerSecond: 4_000_000 });
+      recorder = r;
+      stopped = new Promise((ok) => {
+        r.onstop = () => {
+          ok();
+          // It stopped without being asked. A track that ended says why, and is heard first.
+          setTimeout(() => {
+            if (mine !== round) return;
+            if (state.phase === 'starting') fail('The recorder stopped before anything was recorded.');
+            else void finish('The system stopped the recording.');
+          });
+        };
+      });
+      r.ondataavailable = (e) => {
+        if (mine !== round || !e.data.size) return;
+        // Only now is something really being recorded.
+        if (state.phase === 'starting') {
+          clearTimeout(watchdog);
+          state.phase = 'recording';
+          state.live = recorded;
+          tick();
+        }
+        write(e.data, mine);
+      };
+      r.onerror = () => {
+        if (mine !== round) return;
+        if (state.phase === 'starting') fail('The recorder could not start.');
+        else void finish('The recorder stopped with an error.');
+      };
+      since = clock();
+      before = 0;
+      r.start(1000);
+      watchdog = setTimeout(() => {
+        if (mine === round && state.phase === 'starting') fail('The recorder gave nothing. Nothing was recorded.');
+      }, PATIENCE);
+    } catch (e) {
+      if (mine !== round) return;
+      // What the application refuses has a code; a refusal of the system only has a name.
+      const ours = typeof e === 'object' && e !== null && 'info' in e;
+      fail(ours ? writeProblem(e) : mediaProblem(e, what));
+    }
+  }
+
+  return {
+    state,
+    start,
+    tick,
+    reset,
+    cancel,
+    stop: () => (UNKEPT.includes(state.phase) ? cancel() : finish()),
+    /** The area to record, in pixels of the shared screen. */
+    choose(area: Area) {
+      if (state.phase === 'choosing') chosen?.(area);
+    },
+    pause() {
+      if (state.phase !== 'recording' || !recorder) return;
+      recorder.pause();
+      hold();
+      state.phase = 'paused';
+    },
+    resume() {
+      if (state.phase !== 'paused' || !recorder) return;
+      recorder.resume();
+      since = clock();
+      state.phase = 'recording';
+    },
+  };
+}
+export function duration(ms: number): string {
+  const all = Math.max(0, Math.floor(ms / 1000)),
+    two = (n: number) => String(n).padStart(2, '0'),
+    hours = Math.floor(all / 3600),
+    rest = `${two(Math.floor((all % 3600) / 60))}:${two(all % 60)}`;
+  return hours ? `${two(hours)}:${rest}` : rest;
+}
+
+/* ── Colours and distances in picture pixels ── */
+
+export interface Colour {
   hex: string;
   rgb: string;
   hsl: string;
 }
-
-export interface RulerSpan {
-  dx: number;
-  dy: number;
-  physicalPx: number;
-  logicalDip: number;
-  scaleFactor: number;
-  angleDeg: number;
-}
-
-export interface ScrollStitchSeam {
-  frameIndex: number;
-  overlapRows: number;
-  confidence: number;
-  uncertain: boolean;
-}
-
-export interface OcrTableExtraction {
-  headers: string[];
-  rows: string[][];
-  doubtfulCells: [number, number][];
-}
-
-function clampByte(n: number): number {
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(255, Math.round(n)));
-}
-
-export function rgbaToHex(r: number, g: number, b: number, a = 255): string {
-  const rb = clampByte(r);
-  const gb = clampByte(g);
-  const bb = clampByte(b);
-  const ab = clampByte(a);
-  const hex2 = (v: number) => v.toString(16).toUpperCase().padStart(2, '0');
-  return ab === 255 ? `#${hex2(rb)}${hex2(gb)}${hex2(bb)}` : `#${hex2(rb)}${hex2(gb)}${hex2(bb)}${hex2(ab)}`;
-}
-
-export function rgbaToRgb(r: number, g: number, b: number, a = 255): string {
-  const rb = clampByte(r);
-  const gb = clampByte(g);
-  const bb = clampByte(b);
-  const ab = clampByte(a);
-  return ab === 255 ? `rgb(${rb}, ${gb}, ${bb})` : `rgba(${rb}, ${gb}, ${bb}, ${(ab / 255).toFixed(2)})`;
-}
-
-export function rgbaToHsl(r: number, g: number, b: number, a = 255): string {
-  const rb = clampByte(r) / 255;
-  const gb = clampByte(g) / 255;
-  const bb = clampByte(b) / 255;
-  const ab = clampByte(a);
-
-  const max = Math.max(rb, gb, bb);
-  const min = Math.min(rb, gb, bb);
-  const delta = max - min;
-  const l = (max + min) / 2;
-  const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
-
-  let h = 0;
-  if (delta !== 0) {
-    if (max === rb) {
-      h = 60 * (((gb - bb) / delta) % 6);
-    } else if (max === gb) {
-      h = 60 * ((bb - rb) / delta + 2);
-    } else {
-      h = 60 * ((rb - gb) / delta + 4);
-    }
+/** The colour of one pixel of RGBA data. Nothing outside the picture. */
+export function colourAt(data: Uint8ClampedArray, width: number, x: number, y: number): Colour | null {
+  if (x < 0 || y < 0 || x >= width || y >= data.length / 4 / width) return null;
+  const i = (Math.floor(y) * width + Math.floor(x)) * 4,
+    [r, g, b, a] = [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
+  const max = Math.max(r, g, b) / 255,
+    min = Math.min(r, g, b) / 255,
+    delta = max - min,
+    light = (max + min) / 2,
+    saturation = delta ? delta / (1 - Math.abs(2 * light - 1)) : 0;
+  let hue = 0;
+  if (delta) {
+    if (max === r / 255) hue = ((g - b) / 255 / delta) % 6;
+    else if (max === g / 255) hue = (b - r) / 255 / delta + 2;
+    else hue = (r - g) / 255 / delta + 4;
   }
-  const hDeg = ((Math.round(h) % 360) + 360) % 360;
-  const sPct = Math.round(s * 100);
-  const lPct = Math.round(l * 100);
-
-  return ab === 255 ? `hsl(${hDeg}, ${sPct}%, ${lPct}%)` : `hsla(${hDeg}, ${sPct}%, ${lPct}%, ${(ab / 255).toFixed(2)})`;
+  const h = (Math.round(hue * 60) + 360) % 360,
+    s = Math.round(saturation * 100),
+    l = Math.round(light * 100),
+    two = (v: number) => v.toString(16).toUpperCase().padStart(2, '0'),
+    alpha = (a / 255).toFixed(2);
+  return a === 255
+    ? { hex: `#${two(r)}${two(g)}${two(b)}`, rgb: `rgb(${r}, ${g}, ${b})`, hsl: `hsl(${h}, ${s}%, ${l}%)` }
+    : {
+        hex: `#${two(r)}${two(g)}${two(b)}${two(a)}`,
+        rgb: `rgba(${r}, ${g}, ${b}, ${alpha})`,
+        hsl: `hsla(${h}, ${s}%, ${l}%, ${alpha})`,
+      };
+}
+export function distance(a: Point, b: Point): { dx: number; dy: number; length: number } {
+  const dx = Math.abs(b.x - a.x),
+    dy = Math.abs(b.y - a.y);
+  return { dx, dy, length: Math.round(Math.hypot(dx, dy) * 10) / 10 };
 }
 
-export function sampleRgba(r: number, g: number, b: number, a = 255): SampledColourInfo {
-  const rb = clampByte(r);
-  const gb = clampByte(g);
-  const bb = clampByte(b);
-  const ab = clampByte(a);
-  return {
-    r: rb,
-    g: gb,
-    b: bb,
-    a: ab,
-    hex: rgbaToHex(rb, gb, bb, ab),
-    rgb: rgbaToRgb(rb, gb, bb, ab),
-    hsl: rgbaToHsl(rb, gb, bb, ab),
-  };
-}
+/* ── Recognised text ── */
 
-export function measureSpan(x1: number, y1: number, x2: number, y2: number, scaleFactor = 1): RulerSpan {
-  const sx1 = Number.isFinite(x1) ? x1 : 0;
-  const sy1 = Number.isFinite(y1) ? y1 : 0;
-  const sx2 = Number.isFinite(x2) ? x2 : 0;
-  const sy2 = Number.isFinite(y2) ? y2 : 0;
-  const scale = safeScale(scaleFactor);
-  const dx = sx2 - sx1;
-  const dy = sy2 - sy1;
-  const physicalPx = Math.hypot(dx, dy);
-  const logicalDip = physicalPx / scale;
-  const angleDeg = dx === 0 && dy === 0 ? 0 : (Math.atan2(dy, dx) * 180) / Math.PI;
-  return { dx, dy, physicalPx, logicalDip, scaleFactor: scale, angleDeg };
-}
-
-function splitOcrRow(line: string): string[] {
-  const trimmed = line.trim();
-  if (trimmed.includes('\t')) {
-    return trimmed.split('\t').map((cell) => cell.trim());
+/** The words of a page as lines, with a gap between blocks. Scripts written without spaces stay joined. */
+export function textOf(page: OcrPage): string {
+  let out = '',
+    last: OcrPage['words'][number] | undefined;
+  for (const w of page.words) {
+    if (!w.text.trim()) continue;
+    if (last) out += w.block !== last.block ? '\n\n' : w.line !== last.line ? '\n' : last.space ? ' ' : '';
+    out += w.text;
+    last = w;
   }
-  if (trimmed.includes('|')) {
-    const raw = trimmed.replace(/^\|/, '').replace(/\|$/, '');
-    return raw.split('|').map((cell) => cell.trim());
-  }
-  return trimmed.split(/\s{2,}/).map((cell) => cell.trim());
-}
-
-function isSeparatorLine(line: string): boolean {
-  const stripped = line.replace(/[\s|+\-=:]/g, '');
-  return stripped.length === 0;
-}
-
-const DOUBTFUL_CELL_RE = /(\[\?\]|\?{2,}|\uFFFD|□)/;
-
-/**
- * Extracts structured headers, rows, and doubtful cell coordinates from OCR text lines
- * for review and handoff into Data Studio (D06).
- */
-export function extractTableFromOcrRows(lines: string[]): OcrTableExtraction {
-  const nonEmpty = lines.map((line) => line.trimEnd()).filter((line) => line.trim().length > 0 && !isSeparatorLine(line));
-  if (nonEmpty.length === 0) {
-    return { headers: [], rows: [], doubtfulCells: [] };
-  }
-
-  const parsed = nonEmpty.map(splitOcrRow);
-  const firstRow = parsed[0] ?? [];
-  const colCount = Math.max(firstRow.length, ...parsed.map((r) => r.length));
-
-  const headers = Array.from({ length: colCount }, (_, idx) => {
-    const value = firstRow[idx]?.trim() ?? '';
-    return value.length > 0 ? value : `Column ${idx + 1}`;
-  });
-
-  const rows: string[][] = [];
-  const doubtfulCells: [number, number][] = [];
-
-  for (let rowIdx = 1; rowIdx < parsed.length; rowIdx++) {
-    const rawCells = parsed[rowIdx] ?? [];
-    const normalized: string[] = [];
-    const rowOutIndex = rows.length;
-
-    for (let colIdx = 0; colIdx < colCount; colIdx++) {
-      const value = rawCells[colIdx] ?? '';
-      normalized.push(value);
-      const missingCell = colIdx >= rawCells.length || value.length === 0;
-      const ambiguousCell = DOUBTFUL_CELL_RE.test(value);
-      if (missingCell || ambiguousCell) {
-        doubtfulCells.push([rowOutIndex, colIdx]);
-      }
-    }
-    rows.push(normalized);
-  }
-
-  return { headers, rows, doubtfulCells };
-}
-
-/** Converts a reviewed S03 OCR table directly into a Data Studio (D06) DataTable payload. */
-export function ocrTableToDataTable(extracted: OcrTableExtraction, sourceName = 'Screen capture table'): DataTable {
-  const doubtfulByRow = new Map<number, number[]>();
-  for (const [r, c] of extracted.doubtfulCells) {
-    const existing = doubtfulByRow.get(r) ?? [];
-    if (!existing.includes(c)) existing.push(c);
-    doubtfulByRow.set(r, existing);
-  }
-
-  const columns: DataColumnMeta[] = extracted.headers.map((name, index) => {
-    let emptyCount = 0;
-    let numericCount = 0;
-    let nonEmptyCount = 0;
-    let hasLeadingZeros = false;
-    let hasLongDigits = false;
-
-    for (const row of extracted.rows) {
-      const cell = (row[index] ?? '').trim();
-      if (cell.length === 0) {
-        emptyCount++;
-        continue;
-      }
-      nonEmptyCount++;
-      if (/^-?\d+(\.\d+)?$/.test(cell)) numericCount++;
-      if (/^0\d+$/.test(cell)) hasLeadingZeros = true;
-      if (/^\d{15,}$/.test(cell)) hasLongDigits = true;
-    }
-
-    const inferred =
-      nonEmptyCount === 0
-        ? 'empty'
-        : numericCount === nonEmptyCount
-          ? extracted.rows.some((r) => (r[index] ?? '').includes('.'))
-            ? 'decimal'
-            : 'number'
-          : 'text';
-
-    return {
-      index,
-      name,
-      inferred,
-      emptyCount,
-      hasLeadingZeros,
-      hasLongDigits,
-    };
-  });
-
-  const rows: DataRow[] = extracted.rows.map((cells, idx) => ({
-    sourceRow: idx + 2,
-    cells: [...cells],
-    doubtful: doubtfulByRow.get(idx) ?? [],
-  }));
-
-  return {
-    sourceName,
-    sourceKind: 'ocr-table',
-    sheetName: null,
-    availableSheets: [],
-    delimiter: null,
-    encoding: 'UTF-8',
-    dateConvention: 'ISO',
-    headers: [...extracted.headers],
-    columns,
-    rows,
-    warnings:
-      extracted.doubtfulCells.length > 0
-        ? [
-            {
-              code: 'ocr-doubtful-cells',
-              detail: `${extracted.doubtfulCells.length} cell(s) flagged for review before export.`,
-            },
-          ]
-        : [],
-  };
-}
-
-/* ─────────────────────────── S04: Screen Recording ─────────────────────────── */
-
-export type RecordingPhase = 'idle' | 'recording' | 'paused' | 'stopping' | 'recovering';
-export type RecordingFormat = 'mp4' | 'webm' | 'gif';
-export type RecordingErrorKind = 'permission-revoked' | 'disk-full' | 'device-lost' | 'encoder-failed';
-
-export interface AudioSourceOption {
-  id: string;
-  label: string;
-  kind: 'microphone' | 'system';
-  supported: boolean;
-  enabled: boolean;
-}
-
-export interface RecordingSegment {
-  id: string;
-  index: number;
-  durationMs: number;
-  sizeBytes: number;
-  complete: boolean;
-}
-
-export interface RecordingError {
-  kind: RecordingErrorKind;
-  message: string;
-  recoveryAction: string;
-  recoverableSegments: number;
-}
-
-export interface RecordingState {
-  phase: RecordingPhase;
-  /** Screen recording must never start automatically or silently. */
-  autoStartBlocked: true;
-  startedAtMs: number | null;
-  pausedAtMs: number | null;
-  accumulatedPausedMs: number;
-  elapsedMs: number;
-  format: RecordingFormat;
-  includeCursor: boolean;
-  audioSources: AudioSourceOption[];
-  segments: RecordingSegment[];
-  error: RecordingError | null;
-  indicatorVisible: boolean;
-}
-
-export function defaultAudioSources(): AudioSourceOption[] {
-  return [
-    { id: 'mic-default', label: 'Default microphone', kind: 'microphone', supported: true, enabled: false },
-    { id: 'sys-default', label: 'System audio', kind: 'system', supported: true, enabled: false },
-  ];
-}
-
-export function createRecordingState(audioSources: AudioSourceOption[] = defaultAudioSources()): RecordingState {
-  return {
-    phase: 'idle',
-    autoStartBlocked: true,
-    startedAtMs: null,
-    pausedAtMs: null,
-    accumulatedPausedMs: 0,
-    elapsedMs: 0,
-    format: 'mp4',
-    includeCursor: true,
-    audioSources: audioSources.map((s) => ({ ...s })),
-    segments: [],
-    error: null,
-    indicatorVisible: false,
-  };
-}
-
-export function startRecording(
-  state: RecordingState,
-  nowMs: number,
-  explicitUserTrigger: boolean,
-  permission: PermissionState = 'granted',
-): RecordingState {
-  if (!explicitUserTrigger) {
-    return state;
-  }
-  if (state.phase !== 'idle') {
-    return state;
-  }
-  if (permission !== 'granted') {
-    return {
-      ...state,
-      phase: 'idle',
-      indicatorVisible: false,
-      error: {
-        kind: 'permission-revoked',
-        message: 'Screen recording permission was not granted. Recording did not start.',
-        recoveryAction: 'Grant screen recording permission in system settings and press Start again.',
-        recoverableSegments: state.segments.length,
-      },
-    };
-  }
-
-  return {
-    ...state,
-    phase: 'recording',
-    startedAtMs: nowMs,
-    pausedAtMs: null,
-    accumulatedPausedMs: 0,
-    elapsedMs: 0,
-    segments: [],
-    error: null,
-    indicatorVisible: true,
-  };
-}
-
-export function tickRecording(state: RecordingState, nowMs: number): RecordingState {
-  if (state.phase !== 'recording' || state.startedAtMs === null) {
-    return state;
-  }
-  const elapsedMs = Math.max(0, nowMs - state.startedAtMs - state.accumulatedPausedMs);
-  return { ...state, elapsedMs };
-}
-
-export function pauseRecording(state: RecordingState, nowMs: number): RecordingState {
-  if (state.phase !== 'recording' || state.startedAtMs === null) {
-    return state;
-  }
-  const elapsedMs = Math.max(0, nowMs - state.startedAtMs - state.accumulatedPausedMs);
-  return {
-    ...state,
-    phase: 'paused',
-    pausedAtMs: nowMs,
-    elapsedMs,
-    indicatorVisible: true,
-  };
-}
-
-export function resumeRecording(state: RecordingState, nowMs: number): RecordingState {
-  if (state.phase !== 'paused' || state.pausedAtMs === null) {
-    return state;
-  }
-  const pausedDelta = Math.max(0, nowMs - state.pausedAtMs);
-  return {
-    ...state,
-    phase: 'recording',
-    pausedAtMs: null,
-    accumulatedPausedMs: state.accumulatedPausedMs + pausedDelta,
-    indicatorVisible: true,
-  };
-}
-
-export function recordSegment(state: RecordingState, segment: Omit<RecordingSegment, 'index'>): RecordingState {
-  if (state.phase !== 'recording' && state.phase !== 'paused' && state.phase !== 'stopping') {
-    return state;
-  }
-  const next: RecordingSegment = {
-    ...segment,
-    index: state.segments.length,
-  };
-  return {
-    ...state,
-    segments: [...state.segments, next],
-  };
-}
-
-export function stopRecording(state: RecordingState, nowMs: number): RecordingState {
-  if (state.phase !== 'recording' && state.phase !== 'paused') {
-    return state;
-  }
-  const elapsedMs =
-    state.phase === 'recording' && state.startedAtMs !== null
-      ? Math.max(0, nowMs - state.startedAtMs - state.accumulatedPausedMs)
-      : state.elapsedMs;
-
-  return {
-    ...state,
-    phase: 'stopping',
-    pausedAtMs: null,
-    elapsedMs,
-    indicatorVisible: false,
-  };
-}
-
-export function finishStoppingRecording(state: RecordingState): RecordingState {
-  if (state.phase !== 'stopping') return state;
-  return {
-    ...state,
-    phase: 'idle',
-    startedAtMs: null,
-    pausedAtMs: null,
-    accumulatedPausedMs: 0,
-    indicatorVisible: false,
-  };
-}
-
-export function handleRecordingInterruption(state: RecordingState, kind: RecordingErrorKind, nowMs: number): RecordingState {
-  const elapsedMs =
-    state.phase === 'recording' && state.startedAtMs !== null
-      ? Math.max(0, nowMs - state.startedAtMs - state.accumulatedPausedMs)
-      : state.elapsedMs;
-
-  const recoverableSegments = state.segments.length;
-  const copy: Record<RecordingErrorKind, { message: string; recoveryAction: string }> = {
-    'permission-revoked': {
-      message: 'Screen recording permission was revoked while recording. Capture stopped immediately.',
-      recoveryAction:
-        recoverableSegments > 0
-          ? 'Recover saved segments below or re-grant screen recording permission in system settings.'
-          : 'Re-grant screen recording permission in system settings before starting a new recording.',
-    },
-    'disk-full': {
-      message: 'Recording stopped because the destination disk ran out of free space.',
-      recoveryAction:
-        recoverableSegments > 0
-          ? 'Free disk space, then recover and export the saved segments below.'
-          : 'Free disk space or choose another folder before recording again.',
-    },
-    'device-lost': {
-      message: 'An audio or display input disconnected during recording.',
-      recoveryAction: 'Check connected devices and recover any saved segments below.',
-    },
-    'encoder-failed': {
-      message: 'The local media encoder stopped unexpectedly.',
-      recoveryAction: 'Recover saved segments below or switch the output format.',
-    },
-  };
-
-  return {
-    ...state,
-    phase: recoverableSegments > 0 ? 'recovering' : 'idle',
-    pausedAtMs: null,
-    elapsedMs,
-    indicatorVisible: false,
-    error: {
-      kind,
-      message: copy[kind].message,
-      recoveryAction: copy[kind].recoveryAction,
-      recoverableSegments,
-    },
-  };
-}
-
-export function recoverInterruptedSegments(state: RecordingState): {
-  state: RecordingState;
-  recovered: RecordingSegment[];
-} {
-  if (state.phase !== 'recovering' || state.segments.length === 0) {
-    return { state, recovered: [] };
-  }
-  const recovered = state.segments.map((s) => ({ ...s }));
-  return {
-    recovered,
-    state: {
-      ...state,
-      phase: 'idle',
-      startedAtMs: null,
-      pausedAtMs: null,
-      accumulatedPausedMs: 0,
-      segments: [],
-      error: null,
-      indicatorVisible: false,
-    },
-  };
-}
-
-export function discardInterruptedSegments(state: RecordingState): RecordingState {
-  return {
-    ...state,
-    phase: 'idle',
-    startedAtMs: null,
-    pausedAtMs: null,
-    accumulatedPausedMs: 0,
-    elapsedMs: 0,
-    segments: [],
-    error: null,
-    indicatorVisible: false,
-  };
-}
-
-export function toggleAudioSource(state: RecordingState, id: string): RecordingState {
-  return {
-    ...state,
-    audioSources: state.audioSources.map((src) => (src.id === id && src.supported ? { ...src, enabled: !src.enabled } : src)),
-  };
-}
-
-export function formatRecordingTimer(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return hours > 0 ? `${pad(hours)}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+  return out;
 }

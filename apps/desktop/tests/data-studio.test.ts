@@ -616,5 +616,6 @@ describe('DataStudio component', () => {
     await matchTab!.trigger('click');
     expect(wrapper.findAll('table.mapping-table tbody tr:not(.spacer-row)').length).toBeLessThanOrEqual(15);
     wrapper.unmount();
-  });
+    // 600 columns take a few seconds to lay out, more while other suites run beside it.
+  }, 20_000);
 });

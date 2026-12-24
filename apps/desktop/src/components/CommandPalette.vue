@@ -28,6 +28,8 @@ const found = computed<Row[]>(() => {
     return (named ? [...list.slice(0, 1), ...own, ...asked, ...list.slice(1)] : [...own, ...asked, ...list]).slice(0, 9);
   return (named ? [...list, ...asked] : [...asked, ...list]).slice(0, 9);
 });
+/** Words that name a tool are a search that succeeded, not an instruction that failed. */
+const missed = computed(() => (findTools(query.value).length ? '' : reading.value.missed));
 /** The document in front is what a request about it means, with its unsaved changes. */
 const present = computed(() => {
   const t = active.value;
@@ -98,11 +100,11 @@ function go(r?: Row) {
         >
       </li>
     </ul>
-    <p v-if="reading.missed" class="muted" role="status">
-      “{{ reading.missed }}” isn’t something this box understands. Name the pages, size, format or language, for example “compress
-      below 2 MB”.
+    <p v-if="missed" class="muted" role="status">
+      “{{ missed }}” isn’t something this box understands. Name the pages, size, format or language, for example “compress below 2
+      MB”.
     </p>
-    <p v-if="!found.length && !reading.missed" class="muted">No tool matches. Try a simpler word, such as “crop” or “sign”.</p>
+    <p v-if="!found.length && !missed" class="muted">No tool matches. Try a simpler word, such as “crop” or “sign”.</p>
   </ModalDialog>
 </template>
 <style scoped>

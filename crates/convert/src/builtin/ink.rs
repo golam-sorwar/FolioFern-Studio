@@ -297,6 +297,8 @@ pub struct Ink {
     left: BTreeMap<&'static str, (usize, Vec<String>)>,
     /// The slide or sheet that is being read, so that a loss can be found.
     pub place: String,
+    /// Cells whose formula came without a result: the sheet, the first of them and how many there are.
+    empty: Vec<(String, Vec<String>, usize)>,
     notes: Vec<Warning>,
     /// The reading structure, for formats that have one to give.
     pub tags: Option<Tags>,
@@ -320,6 +322,7 @@ impl Ink {
             absent: vec![],
             left: BTreeMap::new(),
             place: String::new(),
+            empty: vec![],
             notes: vec![],
             tags: None,
         }
@@ -338,6 +341,18 @@ impl Ink {
         l.0 += 1;
         if !self.place.is_empty() && !l.1.contains(&self.place) {
             l.1.push(self.place.clone());
+        }
+    }
+    /// Remembers a cell of the sheet being read that stays empty because its result is not in the file.
+    pub fn unworked(&mut self, sheet: &str, cell: String) {
+        if self.empty.last().is_none_or(|e| e.0 != sheet) {
+            self.empty.push((sheet.to_owned(), vec![], 0));
+        }
+        if let Some(e) = self.empty.last_mut() {
+            if e.1.len() < 30 {
+                e.1.push(cell);
+            }
+            e.2 += 1;
         }
     }
     pub fn warn(&mut self, code: &str, detail: impl Into<String>) {
@@ -631,6 +646,25 @@ impl Ink {
         }
         let mut v = std::mem::take(&mut self.doc.warnings);
         v.extend(self.notes);
+        if !self.empty.is_empty() {
+            let mut sheets: Vec<String> = self
+                .empty
+                .iter()
+                .take(20)
+                .map(|(sheet, cells, n)| {
+                    let more = if *n > cells.len() {
+                        format!(" and {} more", n - cells.len())
+                    } else {
+                        String::new()
+                    };
+                    format!("“{sheet}” {}{more}", cells.join(", "))
+                })
+                .collect();
+            if self.empty.len() > 20 {
+                sheets.push(format!("and {} more sheets", self.empty.len() - 20));
+            }
+            v.push(Warning::new("formulas-empty", sheets.join("; ")));
+        }
         if !self.absent.is_empty() {
             let s: String = self.absent.iter().take(40).collect();
             v.push(Warning::new("letters-missing", s));

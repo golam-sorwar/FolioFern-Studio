@@ -12,6 +12,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+#[cfg(target_os = "linux")]
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{ipc, Emitter, Manager, State, WebviewWindow, WindowEvent};
 
 type App<'a> = State<'a, Arc<Broker>>;
@@ -37,6 +39,31 @@ async fn call(
     match run(app.inner().clone(), command).await? {
         Reply::Json(v) => Ok(v),
         Reply::Pixels(_) => Err(FfError::invalid("command")),
+    }
+}
+/// One step of receiving a screen picture or recording. The bytes are the body and the step is a header.
+#[tauri::command]
+async fn take(app: App<'_>, request: ipc::Request<'_>) -> Result<serde_json::Value, FfError> {
+    let invalid = || FfError::invalid("command");
+    let ask = request.headers().get("x-take").and_then(|v| v.to_str().ok());
+    let ask = ask.ok_or_else(invalid)?.to_owned();
+    let bytes = match request.body() {
+        ipc::InvokeBody::Raw(b) => b.clone(),
+        // Where the web view cannot send bytes, it sends a list of numbers.
+        ipc::InvokeBody::Json(v) => serde_json::from_value(v.clone()).map_err(|_| invalid())?,
+    };
+    let b = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || b.take(&ask, &bytes))
+        .await
+        .map_err(|_| FfError::WorkerCrashed)?
+}
+/// WebKitGTK refuses every request that the application does not answer. Only what recording needs is
+/// allowed, and the system still asks the person what to share.
+#[cfg(target_os = "linux")]
+fn may_record(kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        PermissionKind::DisplayCapture | PermissionKind::Microphone => PermissionResponse::Allow,
+        _ => PermissionResponse::Default,
     }
 }
 #[tauri::command]
@@ -122,7 +149,10 @@ fn main() {
     if !std::path::Path::new("/dev/dri").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_permission_request(|_, kind| may_record(kind));
+    let app = builder
         .register_asynchronous_uri_scheme_protocol("ffmedia", |ctx, req, responder| {
             let broker = ctx.app_handle().state::<Arc<Broker>>().inner().clone();
             tauri::async_runtime::spawn_blocking(move || responder.respond(preview::serve(&broker, req)));
@@ -188,6 +218,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             call,
             pixels,
+            take,
             ready,
             leave,
             stay,
@@ -212,6 +243,23 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_screen_and_microphone_are_allowed_by_the_window() {
+        use tauri::webview::{PermissionKind as Kind, PermissionResponse as Answer};
+        for kind in [Kind::DisplayCapture, Kind::Microphone] {
+            assert_eq!(super::may_record(kind), Answer::Allow);
+        }
+        for kind in [
+            Kind::Camera,
+            Kind::Geolocation,
+            Kind::Notifications,
+            Kind::ClipboardRead,
+        ] {
+            assert_eq!(super::may_record(kind), Answer::Default);
+        }
+    }
+
     #[test]
     fn the_window_never_leaves_the_application() {
         let at = |s: &str| super::stays_here(&s.parse().unwrap());

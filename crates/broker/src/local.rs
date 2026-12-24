@@ -82,6 +82,9 @@ impl Broker {
         if !plan_id_ok(&plan.plan_id) {
             return Err(FfError::invalid("the sync plan could not be stored"));
         }
+        // A preview is a new decision. What an earlier run finished under the same name is not proof
+        // for this one, as files may have changed since without changing size.
+        let _ = fs::remove_file(self.scratch.join(format!("sync-ckpt-{}.json", plan.plan_id)));
         let path = self.scratch.join(format!("sync-plan-{}.json", plan.plan_id));
         fs::write(
             &path,

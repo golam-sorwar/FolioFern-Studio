@@ -126,7 +126,7 @@
       "name": "Developer Tools",
       "group": "Automate",
       "view": "page",
-      "aliases": "json xml yaml toml base64 uuid cron jwt har regex qr barcode developer",
+      "aliases": "json base64 uuid cron jwt har regex qr barcode developer",
       "mode": ""
     },
     {
