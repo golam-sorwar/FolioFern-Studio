@@ -1,7 +1,7 @@
 //! `quirehut-cli copy`: copies between folders and drives, with every copy read back.
 use clap::Args;
 use ff_core::*;
-use ff_export::{publish, Outcome};
+use ff_export::{publish, Identity, Outcome};
 use ff_jobs::{
     transfer::{prepare, From},
     Transfers,
@@ -41,7 +41,7 @@ pub struct CopyArgs {
     json: bool,
 }
 
-fn save(list: &str, to: &Path) -> Result<()> {
+fn save(list: &str, to: &Path, conflict: recipe::Conflict) -> Result<()> {
     let name = to
         .file_name()
         .ok_or_else(|| FfError::invalid("name a file for the report"))?;
@@ -52,10 +52,38 @@ fn save(list: &str, to: &Path) -> Result<()> {
     let part = super::scratch()?;
     let file = part.0.join("list");
     std::fs::write(&file, list)?;
-    match publish(&file, dir, &name.to_string_lossy(), recipe::Conflict::Ask, &[])? {
+    let policy = if conflict == recipe::Conflict::Replace {
+        recipe::Conflict::Replace
+    } else {
+        recipe::Conflict::Ask
+    };
+    match publish(&file, dir, &name.to_string_lossy(), policy, &[])? {
         Outcome::Saved(_) => Ok(()),
         Outcome::Skipped => Err(FfError::DestinationExists),
     }
+}
+
+fn refuse_report_alias(report: &Path, from: &[PathBuf]) -> Result<()> {
+    let report_id = Identity::of(report).ok();
+    let report_canon = std::fs::canonicalize(report).ok();
+    for source in from {
+        if source == report {
+            return Err(FfError::invalid("choose a separate file for the report"));
+        }
+        if let (Some(rid), Ok(sid)) = (&report_id, Identity::of(source)) {
+            if rid.same_file(&sid) {
+                return Err(FfError::invalid("choose a separate file for the report"));
+            }
+        }
+        if report_id.is_some() && source.is_dir() {
+            if let (Some(report_path), Ok(source_dir)) = (&report_canon, std::fs::canonicalize(source)) {
+                if report_path.starts_with(&source_dir) {
+                    return Err(FfError::invalid("choose a report outside the folder being copied"));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn copy(a: CopyArgs) -> Result<bool> {
@@ -65,9 +93,10 @@ pub fn copy(a: CopyArgs) -> Result<bool> {
         Some(p) => {
             let end = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
             // Before any copying: a list that can't be saved afterwards would be a bad surprise.
-            if p.symlink_metadata().is_ok() {
+            if p.symlink_metadata().is_ok() && conflict != recipe::Conflict::Replace {
                 return Err(FfError::DestinationExists);
             }
+            refuse_report_alias(p, &a.from)?;
             super::parse(&end.to_lowercase(), "kind of report")?
         }
     };
@@ -109,7 +138,7 @@ pub fn copy(a: CopyArgs) -> Result<bool> {
     };
     let list = t.report(&id, format)?;
     if let Some(p) = &a.report {
-        save(&list, p)?;
+        save(&list, p, conflict)?;
     }
     if a.json {
         let files: serde_json::Value = serde_json::from_str(&t.report(&id, ListFormat::Json)?)

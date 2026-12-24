@@ -172,6 +172,7 @@ impl Broker {
                 format: archive_format(format)?,
                 password: password(secret),
                 include_empty_dirs: true,
+                conflict: ff_core::recipe::Conflict::Replace,
             },
         )?;
         to_json(serde_json::json!({ "files": made }))

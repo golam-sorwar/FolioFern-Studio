@@ -49,7 +49,12 @@ pub fn folders(left: PathBuf, right: PathBuf, content: bool, as_json: bool) -> R
         },
     )?;
     let s = &report.summary;
-    let same = s.changed == 0 && s.left_only == 0 && s.right_only == 0 && s.inaccessible_count == 0;
+    let same = s.changed == 0
+        && s.left_only == 0
+        && s.right_only == 0
+        && s.probable_duplicate == 0
+        && s.inaccessible_count == 0
+        && s.skipped_symlinks == 0;
     let value = json!({
         "version": 1,
         "equal": same,
@@ -96,6 +101,7 @@ pub fn sync_folders(
             ..SyncOptions::default()
         },
     )?;
+    let deletion_blocked = plan.warnings.iter().any(|w| w.contains("deletion blocked"));
     if !apply {
         let value = json!({
             "version": 1,
@@ -105,6 +111,8 @@ pub fn sync_folders(
             "conflicts": plan.conflict_count,
             "deletes": plan.delete_count,
             "pendingDeletes": plan.pending_delete_count,
+            "skipped": plan.skipped_count,
+            "warnings": plan.warnings,
         });
         print_json(
             as_json,
@@ -114,15 +122,22 @@ pub fn sync_folders(
                 plan.copy_count, plan.conflict_count, plan.delete_count
             ),
         );
-        return Ok(plan.conflict_count == 0 && plan.pending_delete_count == 0);
+        if !as_json {
+            for warning in &plan.warnings {
+                println!("warning: {warning}");
+            }
+        }
+        return Ok(plan.conflict_count == 0 && plan.pending_delete_count == 0 && !deletion_blocked);
     }
     let report = execute_sync(&plan, None, &|| false)?;
-    let ok = report.failed_count == 0 && !report.cancelled;
+    let ok = report.failed_count == 0 && !report.cancelled && !deletion_blocked;
     let value = json!({
         "version": 1,
         "copied": report.copied_count,
         "failed": report.failed_count,
         "conflicts": report.conflict_count,
+        "skipped": report.skipped_count,
+        "deletionBlocked": deletion_blocked,
     });
     print_json(
         as_json,
@@ -178,10 +193,18 @@ pub fn archive_extract(
     Ok(true)
 }
 
-pub fn archive_create(files: Vec<PathBuf>, out: PathBuf, format: &str, password: bool, as_json: bool) -> Result<bool> {
+pub fn archive_create(
+    files: Vec<PathBuf>,
+    out: PathBuf,
+    format: &str,
+    password: bool,
+    conflict: &str,
+    as_json: bool,
+) -> Result<bool> {
     if files.is_empty() {
         return Err(FfError::invalid("choose the files to pack"));
     }
+    let conflict: ff_core::recipe::Conflict = super::parse(conflict, "conflict rule")?;
     let base = files
         .first()
         .and_then(|p| p.parent())
@@ -198,6 +221,7 @@ pub fn archive_create(files: Vec<PathBuf>, out: PathBuf, format: &str, password:
             format: archive_format(format)?,
             password: asked_password(password)?,
             include_empty_dirs: true,
+            conflict,
         },
     )?;
     print_json(

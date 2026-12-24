@@ -11,7 +11,7 @@ use ff_core::{
     recipe::{validate_pattern, validate_steps, Conflict, Recipe},
     *,
 };
-use ff_export::{files::collect, names::forecast, publish, Identity, Outcome};
+use ff_export::{files::collect, is_one_of, names::forecast, publish, Identity, Outcome};
 use ff_jobs::{Item, Program, Queue, Target, Viewer};
 use serde_json::json;
 use std::{
@@ -335,6 +335,9 @@ enum Cmd {
         /// Export CSV exceptions file (.csv)
         #[arg(long)]
         csv: Option<PathBuf>,
+        /// When an exported file exists: ask (report an error) or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         /// Print machine-readable JSON report to stdout
         #[arg(long)]
         json: bool,
@@ -355,6 +358,9 @@ enum Cmd {
         /// Ignore CRLF vs LF differences in text files
         #[arg(long)]
         ignore_line_endings: bool,
+        /// When a report file exists: ask (report an error) or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         /// Print machine-readable JSON report to stdout
         #[arg(long)]
         json: bool,
@@ -375,6 +381,9 @@ enum Cmd {
         /// Undo a previous rename using its manifest JSON
         #[arg(long)]
         undo: Option<PathBuf>,
+        /// When an undo manifest exists: ask (report an error) or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         /// Print machine-readable JSON to stdout
         #[arg(long)]
         json: bool,
@@ -451,6 +460,9 @@ enum ArchiveCmd {
         /// zip, tar or tar-gz
         #[arg(long, default_value = "zip")]
         format: String,
+        /// When the archive exists: ask (report an error), number or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         #[arg(long)]
         password: bool,
         #[arg(long)]
@@ -786,9 +798,13 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             currency,
             xlsx,
             csv,
+            conflict,
             json,
         } => {
-            return data_reconcile(left, right, profile, key, amount, tolerance, currency, xlsx, csv, json);
+            let conflict: Conflict = parse(&conflict, "conflict rule")?;
+            return data_reconcile(
+                left, right, profile, key, amount, tolerance, currency, xlsx, csv, conflict, json,
+            );
         }
         Cmd::Compare {
             left,
@@ -797,8 +813,10 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             report,
             ignore_whitespace,
             ignore_line_endings,
+            conflict,
             json,
         } => {
+            let conflict: Conflict = parse(&conflict, "conflict rule")?;
             return compare_files(
                 left,
                 right,
@@ -806,6 +824,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                 report,
                 ignore_whitespace,
                 ignore_line_endings,
+                conflict,
                 json,
             );
         }
@@ -815,8 +834,12 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             apply,
             manifest,
             undo,
+            conflict,
             json,
-        } => return batch_rename(files, rules, apply, manifest, undo, json),
+        } => {
+            let conflict: Conflict = parse(&conflict, "conflict rule")?;
+            return batch_rename(files, rules, apply, manifest, undo, conflict, json);
+        }
         Cmd::Folders {
             left,
             right,
@@ -849,9 +872,10 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                 files,
                 out,
                 format,
+                conflict,
                 password,
                 json,
-            } => return local::archive_create(files, out, &format, password, json),
+            } => return local::archive_create(files, out, &format, password, &conflict, json),
         },
         Cmd::Manifest { action } => match action {
             ManifestCmd::Build { folder, out, json } => return local::manifest_build(folder, out, json),
@@ -1304,6 +1328,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     };
     let own = c.files.iter().map(identify).collect::<Result<Vec<_>>>()?;
     let beside = beside.iter().map(identify).collect::<Result<Vec<_>>>()?;
+    let all_guards: Vec<(PathBuf, Identity)> = own.iter().chain(&beside).map(|(_, g)| g.clone()).collect();
     let keep = c.state.as_ref().or(c.retry_failed.as_ref());
     let mut previous_completed = std::collections::HashSet::new();
     let mut previous_state = None;
@@ -1411,6 +1436,22 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             );
         }
         return Ok(true);
+    }
+    for (idx, item) in items.iter().enumerate() {
+        if let Target::Folder(folder, Conflict::Replace) = &item.target {
+            let expected = forecast(&item.pattern, &item.name, idx + 1, &item.steps, None)?;
+            if expected.exact {
+                let destination = folder.join(&expected.name);
+                if item.guards.iter().any(|(path, id)| {
+                    path == &destination
+                        || Identity::of(&destination)
+                            .ok()
+                            .is_some_and(|current| id.same_file(&current))
+                }) {
+                    return Err(FfError::invalid("choose another name so the original file is kept"));
+                }
+            }
+        }
     }
     let item_paths: Vec<String> = items
         .iter()
@@ -1528,7 +1569,11 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         let tmp = s.0.join("results.zip");
         ff_export::pack::pack(&parts, &tmp)?;
         let name = ff_export::sanitise(name.trim_end_matches(".zip")) + ".zip";
-        if let Outcome::Saved(p) = publish(&tmp, &out, &name, conflict, &[])? {
+        if conflict == Conflict::Replace && is_one_of(&out.join(&name), &all_guards) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(FfError::invalid("choose another name so the original file is kept"));
+        }
+        if let Outcome::Saved(p) = publish(&tmp, &out, &name, conflict, &all_guards)? {
             if !c.json {
                 println!("{}", p.file_name().unwrap_or_default().to_string_lossy());
             }
@@ -1968,7 +2013,24 @@ fn canonical_input(f: &PathBuf) -> Result<Input> {
     })
 }
 
-fn stage_publish(tmp: &Path, dest: &Path) -> Result<()> {
+fn refuse_output_alias(dest: &Path, inputs: &[PathBuf]) -> Result<()> {
+    let current = Identity::of(dest).ok();
+    for input in inputs {
+        if input == dest
+            || current
+                .as_ref()
+                .zip(Identity::of(input).ok())
+                .is_some_and(|(d, i)| d.same_file(&i))
+        {
+            return Err(FfError::invalid(
+                "choose another output name so the input files are kept",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn stage_publish(tmp: &Path, dest: &Path, conflict: Conflict) -> Result<()> {
     let dir = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1978,8 +2040,10 @@ fn stage_publish(tmp: &Path, dest: &Path) -> Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| FfError::invalid("invalid output path"))?;
-    publish(tmp, dir, &name, Conflict::Replace, &[])?;
-    Ok(())
+    match publish(tmp, dir, &name, conflict, &[])? {
+        Outcome::Saved(_) => Ok(()),
+        Outcome::Skipped => Err(FfError::DestinationExists),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1993,12 +2057,20 @@ fn data_reconcile(
     currency: Option<String>,
     xlsx_out: Option<PathBuf>,
     csv_out: Option<PathBuf>,
+    conflict: Conflict,
     as_json: bool,
 ) -> Result<bool> {
     let s = scratch()?;
     let v = Viewer::new(worker()?, s.0.clone());
     let left_in = canonical_input(&left)?;
     let right_in = canonical_input(&right)?;
+    let mut inputs = vec![left_in.path.clone(), right_in.path.clone()];
+    if let Some(p) = &profile {
+        inputs.push(p.clone());
+    }
+    for dest in [&xlsx_out, &csv_out].into_iter().flatten() {
+        refuse_output_alias(dest, &inputs)?;
+    }
     let mut options: ReconcileOptions = if let Some(p) = profile {
         let raw =
             std::fs::read_to_string(&p).map_err(|_| FfError::invalid(format!("{} cannot be read", p.display())))?;
@@ -2071,7 +2143,7 @@ fn data_reconcile(
                     out: Some(tmp.clone()),
                 },
             )?;
-            stage_publish(&tmp, &path)?;
+            stage_publish(&tmp, &path, conflict)?;
         }
     }
     let summary = &report_val["summary"];
@@ -2097,6 +2169,7 @@ fn data_reconcile(
     Ok(clean)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compare_files(
     left: PathBuf,
     right: PathBuf,
@@ -2104,12 +2177,20 @@ fn compare_files(
     report_path: Option<PathBuf>,
     ignore_whitespace: bool,
     ignore_line_endings: bool,
+    conflict: Conflict,
     as_json: bool,
 ) -> Result<bool> {
     let s = scratch()?;
     let v = Viewer::new(worker()?, s.0.clone());
     let left_in = canonical_input(&left)?;
     let right_in = canonical_input(&right)?;
+    if let Some(dest) = &report_path {
+        let mut inputs = vec![left_in.path.clone(), right_in.path.clone()];
+        if let Some(profile) = &profile_path {
+            inputs.push(profile.clone());
+        }
+        refuse_output_alias(dest, &inputs)?;
+    }
     let profile_val: Option<serde_json::Value> = match profile_path {
         Some(p) => {
             let raw =
@@ -2158,7 +2239,7 @@ fn compare_files(
         if let Some(rp) = report_path {
             let tmp = s.0.join("pdf-compare.json");
             std::fs::write(&tmp, serde_json::to_vec_pretty(&out_val).unwrap_or_default())?;
-            stage_publish(&tmp, &rp)?;
+            stage_publish(&tmp, &rp, conflict)?;
         }
         if as_json {
             println!("{}", serde_json::to_string(&out_val).unwrap_or_default());
@@ -2194,7 +2275,7 @@ fn compare_files(
         return Err(FfError::WorkerCrashed);
     };
     if let (Some(tmp), Some(dest)) = (tmp_report, report_path) {
-        stage_publish(&tmp, &dest)?;
+        stage_publish(&tmp, &dest, conflict)?;
     }
     let equal = val.get("equal").and_then(|v| v.as_bool()).unwrap_or(false);
     if as_json {
@@ -2217,6 +2298,7 @@ fn batch_rename(
     apply: bool,
     manifest_out: Option<PathBuf>,
     undo_path: Option<PathBuf>,
+    conflict: Conflict,
     as_json: bool,
 ) -> Result<bool> {
     if let Some(mp) = undo_path {
@@ -2267,12 +2349,20 @@ fn batch_rename(
         }
         return Ok(ok);
     }
+    if let Some(dest) = &manifest_out {
+        if dest.symlink_metadata().is_ok() && conflict != Conflict::Replace {
+            return Err(FfError::DestinationExists);
+        }
+        let mut inputs = files.clone();
+        inputs.push(rp.clone());
+        refuse_output_alias(dest, &inputs)?;
+    }
     let manifest = ff_export::rename::apply(&files, &rules)?;
     if let Some(dest) = manifest_out {
         let s = scratch()?;
         let tmp = s.0.join("rename-undo.json");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&manifest).unwrap_or_default())?;
-        stage_publish(&tmp, &dest)?;
+        stage_publish(&tmp, &dest, conflict)?;
     }
     if as_json {
         println!("{}", serde_json::to_string(&manifest).unwrap_or_default());

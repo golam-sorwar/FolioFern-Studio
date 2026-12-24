@@ -1,7 +1,11 @@
 //! Archive workspace (F04) and protection (F05): ZIP, TAR, TAR.GZ and single-stream GZIP are listed,
 //! extracted and created offline. Extraction stages privately and moves into place only when every
 //! entry passed, so a hostile archive never leaves partial or misplaced output.
-use ff_core::{FfError, Result, Warning};
+use crate::{
+    fold,
+    publish::{place, Outcome},
+};
+use ff_core::{recipe::Conflict, FfError, Result, Warning};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -198,6 +202,7 @@ pub struct CreateOptions {
     pub format: ArchiveFormat,
     pub password: Option<String>,
     pub include_empty_dirs: bool,
+    pub conflict: Conflict,
 }
 
 /// A safe relative path from an entry name, or an error naming the hazard.
@@ -421,12 +426,16 @@ pub fn extract_archive(
             return Err(e);
         }
     };
-    // Every entry passed. Names already taken are refused instead of replaced.
+    // Every entry passed. Names already taken are refused instead of replaced, also when the
+    // destination file system would treat two names as the same.
     let moved = (|| -> Result<()> {
+        let existing: HashSet<String> = fs::read_dir(&dest)?
+            .map(|e| e.map(|e| fold::component_key(&e.file_name())))
+            .collect::<std::io::Result<_>>()?;
         let mut tops = vec![];
         for e in fs::read_dir(&stage)? {
             let e = e?;
-            if dest.join(e.file_name()).exists() {
+            if existing.contains(&fold::component_key(&e.file_name())) {
                 return Err(FfError::DestinationExists);
             }
             tops.push(e.file_name());
@@ -462,7 +471,12 @@ fn stage_entries(
     let mut place = |name: &str, dir: bool, b: &mut Budget| -> Result<Option<PathBuf>> {
         b.entry()?;
         let rel = safe_relative(name)?;
-        if !seen.insert(rel.to_string_lossy().to_lowercase()) && !dir {
+        let rel_text = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !seen.insert(fold::rel_key(&rel_text)) && !dir {
             return Err(FfError::invalid("the archive holds two entries with the same name"));
         }
         if !wanted(&o.selected, name) {
@@ -608,11 +622,38 @@ pub fn create_archive(sources: &[PathBuf], base_dir: &Path, out_path: &Path, opt
         collect(base_dir, s, &mut items, options.include_empty_dirs)?;
     }
     items.sort_by(|a, b| a.1.cmp(&b.1));
+    let out_identity = std::fs::symlink_metadata(out_path)
+        .ok()
+        .filter(|m| m.is_file())
+        .and_then(|_| crate::publish::Identity::of(out_path).ok());
+    if let Some(out_id) = &out_identity {
+        for (source, _, _) in &items {
+            if source == out_path
+                || crate::publish::Identity::of(source)
+                    .ok()
+                    .is_some_and(|id| id.same_file(out_id))
+            {
+                return Err(FfError::invalid(
+                    "choose another archive name so the source files are kept",
+                ));
+            }
+        }
+    }
+    if out_identity.is_some() && options.conflict == Conflict::Ask {
+        return Err(FfError::DestinationExists);
+    }
+    if out_identity.is_some() && options.conflict == Conflict::Skip {
+        return Ok(items.len());
+    }
     let dir = out_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
+    let out_name = out_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| FfError::invalid("name a file for the archive"))?;
     let part = dir.join(format!(".quirehut-archive-{}.tmp", crate::names::unique_token()));
     let r = (|| -> Result<()> {
         let f = fs::File::create(&part)?;
@@ -661,10 +702,16 @@ pub fn create_archive(sources: &[PathBuf], base_dir: &Path, out_path: &Path, opt
     })();
     match r {
         Ok(()) => {
-            fs::rename(&part, out_path).inspect_err(|_| {
+            let outcome = place(&part, dir, out_name, options.conflict).inspect_err(|_| {
                 let _ = fs::remove_file(&part);
             })?;
-            Ok(items.len())
+            match outcome {
+                Outcome::Saved(_) => Ok(items.len()),
+                Outcome::Skipped => {
+                    let _ = fs::remove_file(&part);
+                    Err(FfError::DestinationExists)
+                }
+            }
         }
         Err(e) => {
             let _ = fs::remove_file(&part);
@@ -703,6 +750,7 @@ mod tests {
                     format: fmt,
                     password: None,
                     include_empty_dirs: true,
+                    conflict: Conflict::Ask,
                 },
             )
             .unwrap();
@@ -761,6 +809,7 @@ mod tests {
                 format: ArchiveFormat::Zip,
                 password: Some("right".into()),
                 include_empty_dirs: false,
+                conflict: Conflict::Ask,
             },
         )
         .unwrap();
@@ -816,5 +865,62 @@ mod tests {
         };
         assert!(extract_archive(&bomb, &dest, None, &tight).is_err());
         assert!(fs::read_dir(&dest).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn existing_archives_need_explicit_replacement_and_cannot_replace_a_source() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("doc.txt");
+        fs::write(&src, b"original document").unwrap();
+        let out = t.path().join("pack.zip");
+        let options = |conflict| CreateOptions {
+            format: ArchiveFormat::Zip,
+            password: None,
+            include_empty_dirs: false,
+            conflict,
+        };
+        create_archive(std::slice::from_ref(&src), t.path(), &out, &options(Conflict::Ask)).unwrap();
+        let first = fs::read(&out).unwrap();
+        fs::write(&src, b"changed document").unwrap();
+        assert_eq!(
+            create_archive(std::slice::from_ref(&src), t.path(), &out, &options(Conflict::Ask)),
+            Err(FfError::DestinationExists)
+        );
+        assert_eq!(fs::read(&out).unwrap(), first);
+        create_archive(std::slice::from_ref(&src), t.path(), &out, &options(Conflict::Replace)).unwrap();
+
+        let before = fs::read(&src).unwrap();
+        assert!(create_archive(std::slice::from_ref(&src), t.path(), &src, &options(Conflict::Replace)).is_err());
+        assert_eq!(fs::read(&src).unwrap(), before);
+    }
+
+    #[test]
+    fn extraction_refuses_names_that_fold_together_or_already_exist() {
+        let t = tempfile::tempdir().unwrap();
+        let build = |name: &str, entries: &[(&str, &[u8])]| {
+            let p = t.path().join(name);
+            let mut z = zip::ZipWriter::new(fs::File::create(&p).unwrap());
+            for (n, b) in entries {
+                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(b).unwrap();
+            }
+            z.finish().unwrap();
+            p
+        };
+        let unicode = build("unicode.zip", &[("caf\u{e9}.txt", b"one"), ("cafe\u{301}.txt", b"two")]);
+        let dest = t.path().join("unicode-out");
+        assert!(extract_archive(&unicode, &dest, None, &ExtractOptions::default()).is_err());
+        assert!(fs::read_dir(&dest).unwrap().next().is_none());
+
+        let case = build("case.zip", &[("notes.txt", b"incoming")]);
+        let existing = t.path().join("existing");
+        fs::create_dir(&existing).unwrap();
+        fs::write(existing.join("Notes.txt"), b"keep me").unwrap();
+        assert_eq!(
+            extract_archive(&case, &existing, None, &ExtractOptions::default()).unwrap_err(),
+            FfError::DestinationExists
+        );
+        assert_eq!(fs::read(existing.join("Notes.txt")).unwrap(), b"keep me");
+        assert_eq!(fs::read_dir(&existing).unwrap().count(), 1);
     }
 }

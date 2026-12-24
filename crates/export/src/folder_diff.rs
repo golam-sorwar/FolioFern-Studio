@@ -299,9 +299,15 @@ pub fn compare_folders(
         match e.status {
             FolderDiffStatus::Identical => summary.identical += 1,
             FolderDiffStatus::Changed => summary.changed += 1,
-            FolderDiffStatus::LeftOnly => summary.left_only += 1,
-            FolderDiffStatus::RightOnly => summary.right_only += 1,
             FolderDiffStatus::ProbableDuplicate => summary.probable_duplicate += 1,
+            FolderDiffStatus::LeftOnly | FolderDiffStatus::RightOnly => {}
+        }
+        // A missing file stays missing even when its content matches a file on the other side.
+        if e.left_size.is_some() && e.right_size.is_none() {
+            summary.left_only += 1;
+        }
+        if e.right_size.is_some() && e.left_size.is_none() {
+            summary.right_only += 1;
         }
     }
 
@@ -396,15 +402,26 @@ fn walk_tree(root: &Path, side: Side, options: &FolderCompareOptions) -> Result<
 
         for entry in dir_entries {
             let name_os = entry.file_name();
-            let name = name_os.to_string_lossy();
+            let child_rel = rel_dir.join(&name_os);
+            let rel_str = shown_rel(&child_rel);
+            let Some(name) = name_os.to_str() else {
+                push_warning(
+                    &mut warnings,
+                    format!("{}: skipped path with a name that is not valid UTF-8", side.label()),
+                );
+                inaccessible.push(InaccessiblePath {
+                    side,
+                    relative_path: rel_str,
+                    reason: "name is not valid UTF-8".into(),
+                });
+                continue;
+            };
             if !options.include_hidden && name.starts_with('.') {
                 excluded_count += 1;
                 continue;
             }
 
-            let child_rel = rel_dir.join(&name_os);
-            let rel_str = shown_rel(&child_rel);
-            if is_excluded(&rel_str, &name, &options.exclude) {
+            if is_excluded(&rel_str, name, &options.exclude) {
                 excluded_count += 1;
                 continue;
             }
@@ -498,6 +515,18 @@ fn walk_tree(root: &Path, side: Side, options: &FolderCompareOptions) -> Result<
             let (modified_secs, modified_nanos) = system_time_parts(meta.modified().ok());
             let (file_id, link_count) = file_id_and_links(&child_abs, &meta);
 
+            if files.contains_key(&rel_str) {
+                push_warning(
+                    &mut warnings,
+                    format!("{}: two paths share the name {}", side.label(), rel_str),
+                );
+                inaccessible.push(InaccessiblePath {
+                    side,
+                    relative_path: rel_str,
+                    reason: "more than one path has this name".into(),
+                });
+                continue;
+            }
             files.insert(
                 rel_str,
                 ScannedFile {
@@ -1212,6 +1241,35 @@ mod tests {
         );
         let b_entry = verified.entries.iter().find(|e| e.relative_path == "b.txt").unwrap();
         assert_eq!(b_entry.status, FolderDiffStatus::RightOnly);
+    }
+
+    #[test]
+    fn missing_files_are_still_counted_when_their_content_matches_a_duplicate() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        fs::write(left.path().join("left-name.txt"), b"same bytes").unwrap();
+        fs::write(right.path().join("right-name.txt"), b"same bytes").unwrap();
+
+        let report = compare_folders(
+            left.path(),
+            right.path(),
+            &FolderCompareOptions {
+                compare_content: true,
+                verify_duplicates: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(report.summary.left_files, 1);
+        assert_eq!(report.summary.right_files, 1);
+        assert_eq!(report.summary.left_only, 1);
+        assert_eq!(report.summary.right_only, 1);
+        assert_eq!(report.summary.probable_duplicate, 2);
+        assert!(report
+            .entries
+            .iter()
+            .all(|e| e.status == FolderDiffStatus::ProbableDuplicate));
     }
 
     #[test]

@@ -226,6 +226,11 @@ pub fn check_places(from: &Root, to: &Root) -> Result<()> {
             "choose a destination outside the folder that is copied",
         ));
     }
+    if from.path.starts_with(&to.path) {
+        return Err(FfError::invalid(
+            "choose a destination outside the folder that holds it",
+        ));
+    }
     let same = from.path.parent() == Some(to.path.as_path())
         || folder_key(&to.path.join(from.path.file_name().unwrap_or_default())).is_ok_and(|k| k == from.key);
     if same {

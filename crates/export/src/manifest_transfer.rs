@@ -6,6 +6,7 @@
 //! and recorded in the session state file so an interrupted transfer resumes without duplicating
 //! already verified items.
 use crate::{
+    fold,
     names::numbered,
     publish::{place, staged_name, Identity, Outcome, Staged},
     transfer::{check_copy, verify_saved, Root},
@@ -219,13 +220,15 @@ pub fn build_send_manifest(root: &Path, selected: Option<&[PathBuf]>) -> Result<
         });
     }
 
-    Ok(TransferManifest {
+    let manifest = TransferManifest {
         version: MANIFEST_VERSION,
         session_id: format!("{:032x}", rand::random::<u128>()),
         total_files: entries.len(),
         total_bytes,
         entries,
-    })
+    };
+    validate_manifest(&manifest)?;
+    Ok(manifest)
 }
 
 /// Inspects a manifest against `source_root`, `dest_root`, and an optional persisted session state.
@@ -453,13 +456,13 @@ pub fn check_session_path(manifest: &TransferManifest, source: &Path, dest: &Pat
         let Ok(rel) = state.strip_prefix(resolved(root)) else {
             continue;
         };
-        // Removable volumes may ignore case even when the host normally distinguishes it.
-        // Reserve progress names independently of case before either file exists.
-        let folded = PathBuf::from(rel.to_string_lossy().to_lowercase());
+        // Removable volumes may ignore case or Unicode form even when the host normally distinguishes them.
+        // Reserve progress names independently of either before a file exists.
+        let folded = fold::rel_key(&crate::transfer::shown(rel));
         if rel.as_os_str().is_empty()
             || manifest.entries.iter().any(|entry| {
-                let item = PathBuf::from(entry.relative_path.to_lowercase());
-                folded.starts_with(&item) || item.starts_with(&folded)
+                let item = fold::rel_key(&entry.relative_path);
+                folded == item || folded.starts_with(&format!("{item}/")) || item.starts_with(&format!("{folded}/"))
             })
         {
             return Err(FfError::invalid(
@@ -1149,11 +1152,17 @@ pub fn validate_manifest(manifest: &TransferManifest) -> Result<()> {
     }
 
     let mut seen = BTreeSet::new();
+    let mut portable = BTreeSet::new();
     let mut total_bytes = 0u64;
     for entry in &manifest.entries {
         validate_relative_path(&entry.relative_path)?;
         if !seen.insert(entry.relative_path.as_str()) {
             return Err(FfError::invalid("manifest contains duplicate relative paths"));
+        }
+        if !portable.insert(fold::rel_key(&entry.relative_path)) {
+            return Err(FfError::invalid(
+                "manifest contains paths that differ only by letter case or Unicode form",
+            ));
         }
         if entry.sha256.len() != 64 || !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(FfError::invalid("manifest contains a malformed SHA-256 digest"));
@@ -1161,6 +1170,14 @@ pub fn validate_manifest(manifest: &TransferManifest) -> Result<()> {
         total_bytes = total_bytes
             .checked_add(entry.bytes)
             .ok_or_else(|| FfError::invalid("manifest total byte count overflows"))?;
+    }
+    for key in &portable {
+        for (idx, _) in key.match_indices('/') {
+            let prefix = &key[..idx];
+            if portable.contains(prefix) {
+                return Err(FfError::invalid("manifest uses one name as both a file and a folder"));
+            }
+        }
     }
     if total_bytes != manifest.total_bytes {
         return Err(FfError::invalid("manifest total bytes do not match its entries"));
@@ -1352,9 +1369,17 @@ fn next_numbered_relative(canonical_dest: &Path, rel: &Path) -> Result<String> {
     } else {
         canonical_dest.join(parent_rel)
     };
+    let existing: BTreeSet<String> = fs::read_dir(&parent_abs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| fold::component_key(&entry.file_name()))
+        .collect();
     for k in 2..MAX_KEEP_BOTH_ATTEMPTS {
         let candidate_name = numbered(file_name, k);
-        if parent_abs.join(&candidate_name).symlink_metadata().is_err() {
+        if !existing.contains(&fold::key(&candidate_name))
+            && parent_abs.join(&candidate_name).symlink_metadata().is_err()
+        {
             let candidate_rel = if parent_rel.as_os_str().is_empty() {
                 PathBuf::from(candidate_name)
             } else {
@@ -2093,5 +2118,54 @@ mod tests {
         .unwrap();
         assert_eq!(report.already_verified_files, 0);
         assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+
+    fn manual_manifest(paths: &[&str]) -> TransferManifest {
+        let entries: Vec<_> = paths
+            .iter()
+            .map(|path| TransferManifestEntry {
+                relative_path: (*path).into(),
+                bytes: 1,
+                sha256: "ab".repeat(32),
+                modified_secs: None,
+                modified_nanos: None,
+            })
+            .collect();
+        TransferManifest {
+            version: MANIFEST_VERSION,
+            session_id: "a".repeat(32),
+            total_files: entries.len(),
+            total_bytes: entries.len() as u64,
+            entries,
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_case_and_unicode_name_collisions() {
+        for paths in [
+            vec!["Report.txt", "report.txt"],
+            vec!["caf\u{e9}.txt", "cafe\u{301}.txt"],
+            vec!["folder", "folder/file.txt"],
+        ] {
+            let manifest = manual_manifest(&paths);
+            assert!(validate_manifest(&manifest).is_err(), "{paths:?}");
+        }
+        assert!(validate_manifest(&manual_manifest(&["Dir/file.txt", "dir/other.txt"])).is_ok());
+    }
+
+    #[test]
+    fn progress_path_is_reserved_in_its_unicode_form_too() {
+        let t = tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dst).unwrap();
+        let manifest = manual_manifest(&["caf\u{e9}.bin"]);
+        for name in ["caf\u{e9}.bin", "CAF\u{c9}.BIN", "cafe\u{301}.bin"] {
+            assert!(
+                check_session_path(&manifest, &src, &dst, &dst.join(name)).is_err(),
+                "{name}"
+            );
+        }
+        assert!(check_session_path(&manifest, &src, &dst, &dst.join("other.json")).is_ok());
     }
 }

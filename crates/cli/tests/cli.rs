@@ -1229,3 +1229,195 @@ fn one_hundred_inputs_with_a_collision_retry_only_the_bad_picture() {
     assert!(again.status.success());
     assert_eq!(json(&again)["summary"]["total"], 0);
 }
+
+#[test]
+fn folder_comparison_keeps_missing_files_counted_when_content_is_duplicated() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir(d.join("left")).unwrap();
+    std::fs::create_dir(d.join("right")).unwrap();
+    std::fs::write(d.join("left/left-name.txt"), b"same bytes").unwrap();
+    std::fs::write(d.join("right/right-name.txt"), b"same bytes").unwrap();
+    let o = run(d, &["folders", "left", "right", "--content", "--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let v = json(&o);
+    assert_eq!(v["equal"], false);
+    assert_eq!(v["summary"]["leftOnly"], 1);
+    assert_eq!(v["summary"]["rightOnly"], 1);
+    assert_eq!(v["summary"]["probableDuplicate"], 2);
+    assert_eq!(v["summary"]["identical"], 0);
+}
+
+#[test]
+fn existing_cli_outputs_need_explicit_replacement_and_cannot_replace_inputs() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("a.txt"), b"one").unwrap();
+    std::fs::write(d.join("b.txt"), b"two").unwrap();
+    std::fs::write(d.join("report.md"), b"keep report").unwrap();
+    let compare = |more: &[&str]| {
+        let mut args = vec!["compare", "a.txt", "b.txt", "--report", "report.md"];
+        args.extend_from_slice(more);
+        run(d, &args)
+    };
+    assert_eq!(compare(&[]).status.code(), Some(2));
+    assert_eq!(std::fs::read(d.join("report.md")).unwrap(), b"keep report");
+    assert_eq!(compare(&["--conflict", "replace"]).status.code(), Some(1));
+    assert_ne!(std::fs::read(d.join("report.md")).unwrap(), b"keep report");
+
+    assert_eq!(
+        run(
+            d,
+            &[
+                "compare",
+                "a.txt",
+                "b.txt",
+                "--report",
+                "a.txt",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("a.txt")).unwrap(), b"one");
+
+    std::fs::write(
+        d.join("rules.json"),
+        r#"[{"kind":"mapping","pairs":{"a.txt":"renamed_a.txt"}}]"#,
+    )
+    .unwrap();
+    std::fs::write(d.join("undo.json"), b"keep undo").unwrap();
+    let rename = |more: &[&str]| {
+        let mut args = vec![
+            "rename",
+            "a.txt",
+            "--rules",
+            "rules.json",
+            "--apply",
+            "--manifest",
+            "undo.json",
+        ];
+        args.extend_from_slice(more);
+        run(d, &args)
+    };
+    assert_eq!(rename(&[]).status.code(), Some(2));
+    assert!(d.join("a.txt").is_file() && std::fs::read(d.join("undo.json")).unwrap() == b"keep undo");
+    assert_eq!(rename(&["--conflict", "replace"]).status.code(), Some(0));
+    assert!(d.join("renamed_a.txt").is_file());
+    assert_ne!(std::fs::read(d.join("undo.json")).unwrap(), b"keep undo");
+    assert_eq!(
+        run(
+            d,
+            &[
+                "rename",
+                "renamed_a.txt",
+                "--rules",
+                "rules.json",
+                "--apply",
+                "--manifest",
+                "renamed_a.txt",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("renamed_a.txt")).unwrap(), b"one");
+
+    std::fs::write(d.join("note.txt"), b"note").unwrap();
+    assert_eq!(
+        run(d, &["archive", "create", "note.txt", "-o", "notes.zip"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let first = std::fs::read(d.join("notes.zip")).unwrap();
+    assert_eq!(
+        run(d, &["archive", "create", "note.txt", "-o", "notes.zip"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("notes.zip")).unwrap(), first);
+    assert_eq!(
+        run(
+            d,
+            &[
+                "archive",
+                "create",
+                "note.txt",
+                "-o",
+                "notes.zip",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(0)
+    );
+    assert_eq!(
+        run(
+            d,
+            &[
+                "archive",
+                "create",
+                "note.txt",
+                "-o",
+                "note.txt",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("note.txt")).unwrap(), b"note");
+}
+
+#[test]
+fn a_cli_result_cannot_replace_its_own_input() {
+    let t = folder();
+    let d = t.path();
+    let original = std::fs::read(d.join("photo.jpg")).unwrap();
+    let o = run(
+        d,
+        &[
+            "resize",
+            "--width",
+            "20",
+            "photo.jpg",
+            "-o",
+            ".",
+            "--name",
+            "photo.jpg",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), original);
+
+    std::fs::create_dir(d.join("disk")).unwrap();
+    let o = run(
+        d,
+        &[
+            "copy",
+            "photo.jpg",
+            "--to",
+            "disk",
+            "--report",
+            "photo.jpg",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), original);
+}
