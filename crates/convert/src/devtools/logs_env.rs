@@ -4,6 +4,7 @@
 //! Secret values in `.env` files are detected by key name and value shape,
 //! compared internally by SHA-256 digest, and masked by default in all outputs.
 
+use crate::devtools::masking::{key_sensitive, text_has_secret, value_has_credential_shape};
 use ff_core::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -840,7 +841,14 @@ pub fn export_env_diff_json(report: &EnvCompareReport) -> String {
     let mut safe = report.clone();
     if !safe.reveal_secrets {
         for item in &mut safe.items {
-            if item.is_secret {
+            let looks_secret = is_secret_key(&item.key)
+                || item.left_display.as_deref().is_some_and(is_secret_value)
+                || item.right_display.as_deref().is_some_and(is_secret_value);
+            if item.is_secret || looks_secret {
+                if !item.is_secret {
+                    item.is_secret = true;
+                    safe.masked_count = safe.masked_count.saturating_add(1);
+                }
                 if let Some(ref mut v) = item.left_display {
                     if !v.starts_with(MASKED_LABEL) {
                         *v = MASKED_LABEL.to_owned();
@@ -859,7 +867,7 @@ pub fn export_env_diff_json(report: &EnvCompareReport) -> String {
 
 fn format_env_display(value: &str, mask: bool) -> String {
     if mask {
-        format!("{MASKED_LABEL} ({} chars)", value.chars().count())
+        MASKED_LABEL.to_owned()
     } else {
         value.to_owned()
     }
@@ -919,23 +927,7 @@ fn parse_env_value(raw: &str) -> String {
 }
 
 fn is_secret_key(key: &str) -> bool {
-    const SECRET_TOKENS: [&str; 13] = [
-        "SECRET",
-        "TOKEN",
-        "PASSWORD",
-        "PASS",
-        "KEY",
-        "PRIVATE",
-        "AUTH",
-        "CREDENTIAL",
-        "DSN",
-        "DATABASE_URL",
-        "COOKIE",
-        "CERT",
-        "API",
-    ];
-    let upper = key.to_ascii_uppercase();
-    SECRET_TOKENS.iter().any(|tok| upper.contains(tok))
+    key_sensitive(key)
 }
 
 fn is_secret_value(value: &str) -> bool {
@@ -943,88 +935,8 @@ fn is_secret_value(value: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-
-    // JWT shape: three dot-separated base64url segments starting with `eyJ`.
-    if trimmed.len() >= 20 && trimmed.starts_with("eyJ") {
-        let mut parts = trimmed.split('.');
-        if let (Some(a), Some(b), Some(c), None) = (parts.next(), parts.next(), parts.next(), parts.next()) {
-            if !a.is_empty()
-                && !b.is_empty()
-                && !c.is_empty()
-                && [a, b, c].iter().all(|seg| {
-                    seg.bytes()
-                        .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-' || ch == b'_' || ch == b'=')
-                })
-            {
-                return true;
-            }
-        }
-    }
-
-    // Known secret prefixes and PEM blocks.
-    const PREFIXES: [&str; 9] = [
-        "sk_live_",
-        "sk_test_",
-        "ghp_",
-        "gho_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "AKIA",
-        "-----BEGIN ",
-    ];
-    if PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
-        return true;
-    }
-
-    // Connection strings embedding credentials: scheme://user:pass@host
-    if let Some((_, after_scheme)) = trimmed.split_once("://") {
-        let authority = after_scheme.split('/').next().unwrap_or("");
-        if authority
-            .split_once('@')
-            .is_some_and(|(userinfo, _)| !userinfo.is_empty())
-        {
-            return true;
-        }
-    }
-
-    // High-entropy opaque token detection (avoid flagging plain prose or lowercase paths).
-    if trimmed.len() >= 20 && !trimmed.chars().any(char::is_whitespace) {
-        let has_upper = trimmed.bytes().any(|b| b.is_ascii_uppercase());
-        let has_lower = trimmed.bytes().any(|b| b.is_ascii_lowercase());
-        let has_digit = trimmed.bytes().any(|b| b.is_ascii_digit());
-        let has_symbol = trimmed.bytes().any(|b| b.is_ascii_punctuation());
-        let classes =
-            usize::from(has_upper) + usize::from(has_lower) + usize::from(has_digit) + usize::from(has_symbol);
-        let entropy = shannon_entropy(trimmed);
-        if (classes >= 3 && entropy >= 3.8) || entropy >= 4.5 {
-            return true;
-        }
-    }
-
-    false
+    value_has_credential_shape(trimmed) || text_has_secret(trimmed)
 }
-
-fn shannon_entropy(s: &str) -> f64 {
-    let total = s.len();
-    if total == 0 {
-        return 0.0;
-    }
-    let mut counts = [0u32; 256];
-    for &b in s.as_bytes() {
-        counts[usize::from(b)] += 1;
-    }
-    let total_f = total as f64;
-    let mut entropy = 0.0;
-    for &c in &counts {
-        if c > 0 {
-            let p = f64::from(c) / total_f;
-            entropy -= p * p.log2();
-        }
-    }
-    entropy
-}
-
 fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -1200,6 +1112,67 @@ NEW_FLAG=enabled # trailing comment
         }
         assert!(exported.contains("production"));
         assert!(exported.contains("enabled"));
+    }
+
+    #[test]
+    fn env_diff_masks_webhooks_reset_links_and_credentials_under_plain_names() {
+        let raw = r#"
+PLAIN_PAGE=https://example.test/docs?page=2
+NOTIFY_LINK=https://example.test/reset/ENV_MARKER_RESET
+SLACK_ENDPOINT=https://hooks.slack.com/services/T000/B000/ENV_MARKER_WEBHOOK
+SOME_FIELD=ghp_ENV_MARKER_TOKEN
+BEARER_NOTE="Bearer ENV_MARKER_BEARER"
+OTP_CODE=123456
+POSTGRES_TARGET=postgres://user:ENV_MARKER_DB@db.example/app
+"#;
+        let report = compare_env(raw, raw, false);
+        assert!(!report.reveal_secrets);
+        let exported = export_env_diff_json(&report);
+        for secret in [
+            "ENV_MARKER_RESET",
+            "ENV_MARKER_WEBHOOK",
+            "ENV_MARKER_TOKEN",
+            "ENV_MARKER_BEARER",
+            "ENV_MARKER_DB",
+            "123456",
+        ] {
+            assert!(!exported.contains(secret), "leaked {secret}: {exported}");
+        }
+        assert!(exported.contains("https://example.test/docs?page=2"));
+        assert!(report.items.iter().find(|i| i.key == "NOTIFY_LINK").unwrap().is_secret);
+        assert!(
+            report
+                .items
+                .iter()
+                .find(|i| i.key == "SLACK_ENDPOINT")
+                .unwrap()
+                .is_secret
+        );
+        assert!(report.items.iter().find(|i| i.key == "SOME_FIELD").unwrap().is_secret);
+        let plain = report.items.iter().find(|i| i.key == "PLAIN_PAGE").unwrap();
+        assert!(!plain.is_secret, "a plain page URL is not a secret");
+    }
+
+    #[test]
+    fn env_export_masks_values_even_if_a_report_item_was_not_marked_secret() {
+        let report = EnvCompareReport {
+            reveal_secrets: false,
+            items: vec![EnvDiffItem {
+                key: "UNEXPECTED".into(),
+                status: EnvDiffStatus::Changed,
+                is_secret: false,
+                left_display: Some("ghp_EXPORT_MARKER_LEFT".into()),
+                right_display: Some("https://hooks.slack.com/services/T/B/EXPORT_MARKER_RIGHT".into()),
+            }],
+            added_count: 0,
+            removed_count: 0,
+            changed_count: 1,
+            unchanged_count: 0,
+            masked_count: 0,
+        };
+        let exported = export_env_diff_json(&report);
+        assert!(!exported.contains("EXPORT_MARKER"), "{exported}");
+        assert!(exported.contains("[MASKED]"));
     }
 
     #[test]

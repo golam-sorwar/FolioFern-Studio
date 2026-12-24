@@ -145,9 +145,9 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U05',
     title: 'Logs & .env Compare',
     category: 'Diagnostics',
-    summary: 'Filter log lines by level, and compare .env files with secret values masked by default.',
+    summary: 'Filter log lines by level, and compare .env files with likely secrets masked by default.',
     keywords: ['log', 'logs', 'env', 'dotenv', 'compare', 'secrets', 'mask', 'u05'],
-    privacyBadge: 'Secrets masked by default',
+    privacyBadge: 'Likely secrets masked by default',
     example: {
       label: 'Sample .env files',
       mode: 'env-compare',
@@ -161,7 +161,8 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U06',
     title: 'HAR & JWT Inspector',
     category: 'Network',
-    summary: 'Inspect local HAR captures with secrets masked and decode JWT claims locally without signature verification.',
+    summary:
+      'Inspect local HAR captures with sensitive fields masked by default and decode JWT claims locally without signature verification. Check paths and custom fields before sharing.',
     keywords: ['har', 'http', 'jwt', 'token', 'claims', 'headers', 'cookies', 'bearer', 'unverified', 'u06'],
     privacyBadge: UNVERIFIED_JWT_BADGE,
     example: {
@@ -876,17 +877,413 @@ export function spamReport(raw: string): SpamReport {
 
 /* ─────────────────────────── U05: .env secret masking & diff ─────────────────────────── */
 
-const SECRET_KEY_RE =
-  /(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|APIKEY|API_KEY|PRIVATE_KEY|ACCESS_KEY|CLIENT_SECRET|AUTH|CREDENTIAL|CREDENTIALS|DSN|DATABASE_URL|CONNECTION_STRING|BEARER|COOKIE|SESSION|SIGNING|ENCRYPTION|CERT|CERTIFICATE|JWT|WEBHOOK|SALT|MASTER_KEY|KEY)(?:$|_)/i;
+function keyWords(name: string): string[] {
+  const trimmed = name.trim();
+  const out: string[] = [];
+  let word = '';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const c = trimmed[i]!;
+    if (!/[A-Za-z0-9]/.test(c)) {
+      if (word) {
+        out.push(word.toLowerCase());
+        word = '';
+      }
+      continue;
+    }
+    const prev = i > 0 ? trimmed[i - 1]! : '';
+    const next = trimmed[i + 1];
+    const boundary =
+      word.length > 0 &&
+      ((/[a-z0-9]/.test(prev) && /[A-Z]/.test(c)) ||
+        (/[A-Z]/.test(c) && !!next && /[a-z]/.test(next) && /[A-Z]/.test(prev) && /[A-Z]/.test(word)));
+    if (boundary) {
+      out.push(word.toLowerCase());
+      word = '';
+    }
+    word += c;
+  }
+  if (word) out.push(word.toLowerCase());
+  return out;
+}
+
+const SECRET_KEY_WORDS = new Set([
+  'pass',
+  'passwd',
+  'password',
+  'pwd',
+  'key',
+  'keys',
+  'secret',
+  'secrets',
+  'token',
+  'tokens',
+  'auth',
+  'authorization',
+  'cookie',
+  'cookies',
+  'apikey',
+  'accesskey',
+  'privatekey',
+  'secretkey',
+  'masterkey',
+  'signing',
+  'encryption',
+  'cert',
+  'certificate',
+  'dsn',
+  'credential',
+  'credentials',
+  'session',
+  'sid',
+  'sig',
+  'signature',
+  'bearer',
+  'jwt',
+  'csrf',
+  'xsrf',
+  'nonce',
+  'saml',
+  'assertion',
+  'codeverifier',
+  'clientcert',
+  'webhook',
+  'webhooks',
+  'salt',
+  'otp',
+  'pin',
+  'passcode',
+  'magic',
+  'state',
+  'relaystate',
+  'code',
+  'reset',
+  'recovery',
+  'activation',
+  'verify',
+  'verification',
+  'invite',
+  'invitation',
+  'unlock',
+  'confirm',
+  'confirmation',
+  'api',
+  'databaseurl',
+  'connectionstring',
+]);
+const SECRET_KEY_PARTS = [
+  'token',
+  'secret',
+  'passw',
+  'auth',
+  'cookie',
+  'apikey',
+  'accesskey',
+  'privatekey',
+  'clientcert',
+  'csrf',
+  'xsrf',
+  'nonce',
+  'saml',
+  'assertion',
+  'codeverifier',
+  'credential',
+  'session',
+  'signature',
+  'bearer',
+  'jwt',
+  'webhook',
+  'signing',
+  'encryption',
+  'cert',
+  'databaseurl',
+  'connectionstring',
+  'passcode',
+  'recovery',
+  'activation',
+  'verification',
+  'invitation',
+  'relaystate',
+];
+
+function keySensitive(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  if (!lower || ['author', 'authors', 'authority'].includes(lower)) return false;
+  if (keyWords(lower).some((w) => SECRET_KEY_WORDS.has(w))) return true;
+  if (lower.startsWith('author')) return false;
+  const compact = lower.replace(/[^a-z0-9]/g, '');
+  return SECRET_KEY_PARTS.some((p) => compact.includes(p));
+}
 
 export function isSecretEnvKey(key: string): boolean {
-  const trimmed = key.trim();
+  return keySensitive(key);
+}
+
+const JWT_RE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/;
+const KNOWN_TOKEN_RE =
+  /(?:sk_(?:live|test)_|sk-proj-|sk-[A-Za-z0-9_-]{16,}|rk_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|dop_v1_|npm_|pypi-|hf_)[A-Za-z0-9_./+=-]{4,}|(?:AKIA|ASIA)[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{16,}|ya29\.[A-Za-z0-9_-]{8,}|SG\.[A-Za-z0-9_-]{8,}/;
+const PEM_BLOCK_RE = /-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----/;
+const AUTH_SCHEME_RE = /^(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)\s+\S/i;
+
+function isMaskedValue(value: string): boolean {
+  return value === MASKED_SECRET || value.includes('••••') || value === 'MASKED' || value === '[REDACTED]';
+}
+
+function looksLikeJwt(value: string): boolean {
+  const parts = value.split('.');
+  return (
+    parts.length === 3 &&
+    (parts[0]?.length ?? 0) >= 8 &&
+    parts[0]!.startsWith('eyJ') &&
+    parts.every((p) => /^[A-Za-z0-9_=-]*$/.test(p))
+  );
+}
+
+function hasKnownPrefix(value: string): boolean {
+  const trimmed = value.trim().replace(/^["'<(,]+|["'>),]+$/g, '');
+  if (KNOWN_TOKEN_RE.test(trimmed) || trimmed.includes('-----BEGIN ')) return true;
+  if ((trimmed.startsWith('AKIA') || trimmed.startsWith('ASIA')) && trimmed.length >= 16) return true;
+  if (trimmed.startsWith('AIza') && trimmed.length >= 20) return true;
+  return (trimmed.startsWith('ya29.') || trimmed.startsWith('SG.')) && trimmed.length >= 12;
+}
+
+function valueLooksOpaque(value: string): boolean {
+  if (value.length < 20 || /\s/.test(value) || value.includes('://') || value.startsWith('/') || /[?&]/.test(value)) return false;
+  const hasUpper = /[A-Z]/.test(value);
+  const hasLower = /[a-z]/.test(value);
+  const hasDigit = /[0-9]/.test(value);
+  const hasSymbol = /[^A-Za-z0-9]/.test(value);
+  const classes = Number(hasUpper) + Number(hasLower) + Number(hasDigit) + Number(hasSymbol);
+  const bytes = new TextEncoder().encode(value);
+  const counts = new Map<number, number>();
+  for (const b of bytes) counts.set(b, (counts.get(b) ?? 0) + 1);
+  let entropy = 0;
+  for (const n of counts.values()) {
+    const p = n / bytes.length;
+    entropy -= p * Math.log2(p);
+  }
+  const hexish = bytes.length >= 32 && bytes.every((b) => /[0-9a-fA-F]/.test(String.fromCharCode(b)));
+  return hexish || (classes >= 3 && entropy >= 3.8) || entropy >= 4.5;
+}
+
+function pathSegmentSensitive(part: string): boolean {
+  const norm = part.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!norm) return false;
+  const exact = new Set([
+    'token',
+    'accesstoken',
+    'refreshtoken',
+    'resettoken',
+    'idtoken',
+    'password',
+    'passwd',
+    'pass',
+    'pwd',
+    'secret',
+    'secrets',
+    'bearer',
+    'jwt',
+    'apikey',
+    'accesskey',
+    'accesskeyid',
+    'privatekey',
+    'key',
+    'keys',
+    'auth',
+    'authorization',
+    'credential',
+    'credentials',
+    'session',
+    'sid',
+    'sig',
+    'signature',
+    'sign',
+    'reset',
+    'webhook',
+    'webhooks',
+    'hook',
+    'hooks',
+    'verify',
+    'verification',
+    'confirm',
+    'confirmation',
+    'activate',
+    'activation',
+    'invite',
+    'invitation',
+    'recovery',
+    'recover',
+    'unlock',
+    'magic',
+    'otp',
+    'pin',
+    'passcode',
+    'nonce',
+    'csrf',
+    'xsrf',
+    'saml',
+    'assertion',
+    'codeverifier',
+    'clientcert',
+    'dsn',
+    'salt',
+  ]);
+  if (exact.has(norm)) return true;
+  if (norm.startsWith('author')) return false;
+  const parts = [
+    'token',
+    'secret',
+    'passw',
+    'password',
+    'passwd',
+    'credential',
+    'session',
+    'signature',
+    'bearer',
+    'jwt',
+    'apikey',
+    'accesskey',
+    'privatekey',
+    'clientcert',
+    'codeverifier',
+    'webhook',
+    'reset',
+    'verify',
+    'activation',
+    'invite',
+    'recovery',
+    'unlock',
+    'magic',
+    'salt',
+    'saml',
+    'assertion',
+    'csrf',
+    'xsrf',
+    'nonce',
+  ];
+  return parts.some((p) => norm.includes(p));
+}
+
+function hostIsWebhook(host: string): boolean {
+  const h = host
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  const bare = h.split(':')[0] ?? h;
+  return bare.startsWith('hooks.') || bare.includes('webhook') || bare === 'maker.ifttt.com';
+}
+
+function queryValueSecret(value: string): boolean {
+  if (!value) return false;
+  if (/[%=;@?#:\s]/.test(value)) return true;
+  return valueHasCredentialShape(value);
+}
+
+function urlHasSecret(raw: string): boolean {
+  const value = raw.trim().replace(/^["'<(,]+|["'>),]+$/g, '');
+  if (!value) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
+  let rest = value;
+  if (scheme) rest = value.slice(scheme[0].length);
+  else if (value.startsWith('//')) rest = value.slice(2);
+  if (rest.includes('\\') || /\s/.test(value)) return value.includes('@') || value.includes('://');
+  const hash = rest.indexOf('#');
+  const fragment = hash >= 0 ? rest.slice(hash + 1) : null;
+  const beforeHash = hash >= 0 ? rest.slice(0, hash) : rest;
+  const q = beforeHash.indexOf('?');
+  const query = q >= 0 ? beforeHash.slice(q + 1) : null;
+  const beforeQuery = q >= 0 ? beforeHash.slice(0, q) : beforeHash;
+  let authority = '';
+  let path = '';
+  if (!scheme && !value.startsWith('//') && value.startsWith('/')) {
+    path = beforeQuery.replace(/^\/+/, '');
+  } else if (scheme || value.startsWith('//')) {
+    const slash = beforeQuery.indexOf('/');
+    if (slash >= 0) {
+      authority = beforeQuery.slice(0, slash);
+      path = beforeQuery.slice(slash + 1);
+    } else {
+      authority = beforeQuery;
+    }
+  } else {
+    const slash = beforeQuery.indexOf('/');
+    if (slash >= 0) {
+      const first = beforeQuery.slice(0, slash);
+      if (first.includes('.') || first.toLowerCase() === 'localhost' || first.includes(':')) {
+        authority = first;
+        path = beforeQuery.slice(slash + 1);
+      } else {
+        path = beforeQuery;
+      }
+    } else {
+      path = beforeQuery;
+    }
+  }
+  if (authority.includes('@')) return true;
+  const host = authority.startsWith('[')
+    ? authority.slice(0, authority.indexOf(']') >= 0 ? authority.indexOf(']') + 1 : authority.length)
+    : (authority.split(':')[0] ?? authority);
+  if (hostIsWebhook(host)) return true;
+  const segments = path.split('/').filter(Boolean);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    if (pathSegmentSensitive(seg) && (i + 1 < segments.length || /[:=]/.test(seg))) return true;
+    const low = seg.toLowerCase();
+    if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return true;
+  }
+  if (query) {
+    for (const pair of query.split('&').filter(Boolean)) {
+      const eq = pair.indexOf('=');
+      if (eq >= 0) {
+        const key = pair.slice(0, eq);
+        const val = pair.slice(eq + 1);
+        if (isMaskedValue(val)) continue;
+        if (keySensitive(key) || !/^[a-z0-9._-]+$/i.test(key) || queryValueSecret(val)) return true;
+      } else if (!isMaskedValue(pair) && (keySensitive(pair) || !/^[a-z0-9._-]+$/i.test(pair))) {
+        return true;
+      }
+    }
+  }
+  if (fragment && !isMaskedValue(fragment) && (fragment.includes('=') || keySensitive(fragment) || fragment.length >= 12))
+    return true;
+  return false;
+}
+
+function valueHasCredentialShape(raw: string): boolean {
+  const value = raw.trim();
+  if (!value) return false;
+  if (AUTH_SCHEME_RE.test(value) || looksLikeJwt(value) || hasKnownPrefix(value)) return true;
+  if ((value.includes('://') || value.startsWith('/') || value.includes('/')) && urlHasSecret(value)) return true;
+  if (value.includes('@') && (value.split(/\s+/)[0] ?? '').includes(':')) return true;
+  if (/^[0-9a-f]{32,}$/i.test(value)) return true;
+  return valueLooksOpaque(value);
+}
+
+function textHasSecret(text: string): boolean {
+  const trimmed = text.trim();
   if (!trimmed) return false;
-  return SECRET_KEY_RE.test(trimmed.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.]/g, '_'));
+  if (valueHasCredentialShape(trimmed)) return true;
+  for (const rawToken of text.split(/[\s,;"'<>()]+/)) {
+    const token = rawToken.replace(/[.:]+$/g, '');
+    if (!token) continue;
+    if (valueHasCredentialShape(token)) return true;
+    const sep = token.search(/[=:]/);
+    if (sep > 0) {
+      const key = token.slice(0, sep);
+      const value = token.slice(sep + 1);
+      if (keySensitive(key) && value && !isMaskedValue(value)) return true;
+    }
+  }
+  return false;
+}
+
+export function isSecretEnvValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return valueHasCredentialShape(trimmed) || textHasSecret(trimmed);
 }
 
 export function maskEnvValue(key: string, value: string, revealSecrets = false): { masked: boolean; display: string } {
-  if (!revealSecrets && isSecretEnvKey(key)) {
+  if (!revealSecrets && (isSecretEnvKey(key) || isSecretEnvValue(value))) {
     return { masked: true, display: MASKED_SECRET };
   }
   return { masked: false, display: value };
@@ -935,7 +1332,7 @@ export function compareEnvTexts(leftText: string, rightText: string, options: { 
     const hasRight = Object.prototype.hasOwnProperty.call(right, key);
     const leftVal = left[key] ?? '';
     const rightVal = right[key] ?? '';
-    const secret = isSecretEnvKey(key);
+    const secret = isSecretEnvKey(key) || (hasLeft && isSecretEnvValue(leftVal)) || (hasRight && isSecretEnvValue(rightVal));
 
     let status: EnvDiffStatus;
     if (hasLeft && !hasRight) status = 'removed';
@@ -943,12 +1340,13 @@ export function compareEnvTexts(leftText: string, rightText: string, options: { 
     else if (leftVal === rightVal) status = 'same';
     else status = 'changed';
 
+    const mask = secret && !reveal;
     return {
       key,
       status,
       isSecret: secret,
-      leftDisplay: hasLeft ? maskEnvValue(key, leftVal, reveal).display : null,
-      rightDisplay: hasRight ? maskEnvValue(key, rightVal, reveal).display : null,
+      leftDisplay: hasLeft ? (mask ? MASKED_SECRET : leftVal) : null,
+      rightDisplay: hasRight ? (mask ? MASKED_SECRET : rightVal) : null,
     };
   });
 }
@@ -969,27 +1367,16 @@ export function formatEnvDiffPreview(rows: EnvDiffRow[]): string {
 
 /* ─────────────────────────── U06: HAR secret masking & JWT decode ─────────────────────────── */
 
-const SECRET_HEADER_RE =
-  /token|secret|passw|auth|cookie|(?:api|access|private)key|credential|session|signature|bearer|jwt|csrf|xsrf|nonce|saml|assertion|codeverifier|clientcert/i;
-function sensitiveHarField(name: string) {
-  return /(?:^|[-_.])(?:pwd|pass|key|sig|sid)(?:$|[-_.])/i.test(name) || SECRET_HEADER_RE.test(name.replace(/[-_.]/g, ''));
-}
-const CREDENTIAL_PATH = /^(?:(?:access|refresh|reset|id)?token|password|secret|bearer|jwt|apikey)$/i;
 const HEADER_NAME = /^:?[!#$%&'*+.^_`|~0-9a-z-]+$/i;
 const URL_HEADER_RE = /^(?:location|content-location|referer|referrer|origin|:path)$|(?:url|uri)$/i;
 
 export function isSecretHeaderName(name: string): boolean {
-  return sensitiveHarField(name.trim()) || /^(?:link|refresh)$/i.test(name.trim());
+  const trimmed = name.trim();
+  return keySensitive(trimmed) || /^(?:link|refresh)$/i.test(trimmed);
 }
 
 export function isSecretQueryParam(name: string): boolean {
-  return (
-    /^(?:pwd|sig|sid|code|state|relaystate)$|key$|dsn|database[-_]?url|connection[-_]?string|signing|encryption|cert|webhook|salt/i.test(
-      name.trim(),
-    ) ||
-    sensitiveHarField(name) ||
-    isSecretEnvKey(name)
-  );
+  return keySensitive(name);
 }
 
 export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string; maskedCount: number } {
@@ -1003,12 +1390,15 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
     const [beforeHash = '', ...fragment] = rawUrl.split('#', 2);
     const [base = '', query] = beforeHash.split('?', 2);
     if (/[@=;%]/.test(base) || beforeHash.indexOf('?') !== beforeHash.lastIndexOf('?')) return hidden;
+    if (hostIsWebhook(parsed.hostname)) return hidden;
     // A token can be the next path segment instead of a query parameter.
     const path = base.replace(/^(?:[a-z]+:)?\/\/[^/]*/i, '');
-    let afterCredential = false;
-    for (const segment of path.matchAll(/[^/]+/g)) {
-      if (afterCredential) return hidden;
-      afterCredential = CREDENTIAL_PATH.test(segment[0].replace(/[-_.]/g, ''));
+    const pathSegments = path.split('/').filter(Boolean);
+    for (let i = 0; i < pathSegments.length; i += 1) {
+      const seg = pathSegments[i]!;
+      if (pathSegmentSensitive(seg) && (i + 1 < pathSegments.length || /[:=]/.test(seg))) return hidden;
+      const low = seg.toLowerCase();
+      if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return hidden;
     }
     let maskedCount = fragment.length;
     const clean = query
@@ -1022,7 +1412,8 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
           maskedCount++;
           return 'MASKED';
         }
-        if (isSecretQueryParam(key) || /[%=;@:]/.test(pair.slice(eq + 1))) {
+        const value = pair.slice(eq + 1);
+        if (isSecretQueryParam(key) || /[%=;@:]/.test(value) || (!isMaskedValue(value) && valueHasCredentialShape(value))) {
           maskedCount++;
           return key + '=MASKED';
         }
@@ -1033,6 +1424,85 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
   } catch {
     return hidden;
   }
+}
+
+function redactJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (keySensitive(key)) {
+        out[key] = MASKED_SECRET;
+      } else {
+        const clean = redactJsonValue(item);
+        out[key] = typeof clean === 'string' && (textHasSecret(clean) || valueHasCredentialShape(clean)) ? MASKED_SECRET : clean;
+      }
+    }
+    return out;
+  }
+  if (typeof value === 'string' && (textHasSecret(value) || valueHasCredentialShape(value))) return MASKED_SECRET;
+  return value;
+}
+
+function redactFormBody(body: string): string | null {
+  const trimmed = body.trim();
+  if (!trimmed || !trimmed.includes('=') || /[\r\n<>]/.test(trimmed) || /\s/.test(trimmed)) return null;
+  const pairs = trimmed.split('&').filter(Boolean);
+  if (!pairs.length || pairs.some((p) => !p.includes('='))) return null;
+  if (pairs.some((p) => !/^[A-Za-z0-9._-]+$/.test(p.split('=')[0] ?? ''))) return MASKED_SECRET;
+  return pairs
+    .map((pair) => {
+      const eq = pair.indexOf('=');
+      const key = pair.slice(0, eq);
+      const value = pair.slice(eq + 1);
+      if (keySensitive(key) || /[%=;@?#:\s]/.test(value) || (!isMaskedValue(value) && valueHasCredentialShape(value))) {
+        return key + '=' + MASKED_SECRET;
+      }
+      return pair;
+    })
+    .join('&');
+}
+
+function redactFreeText(body: string): string {
+  let out = body.replace(new RegExp(PEM_BLOCK_RE.source, 'g'), MASKED_SECRET);
+  out = out.replace(new RegExp(JWT_RE.source, 'g'), MASKED_SECRET);
+  out = out.replace(new RegExp(KNOWN_TOKEN_RE.source, 'g'), MASKED_SECRET);
+  out = out.replace(
+    /\b(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)\s+[A-Za-z0-9._~+/=-]{4,}/gi,
+    MASKED_SECRET,
+  );
+  out = out.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, (url) => {
+    const masked = maskHarUrl(url);
+    return masked.maskedCount > 0 ? masked.url : url;
+  });
+  out = out.replace(/(^|[\s"'=(,;:])(\/[^\s"'<>]+)/g, (match, prefix: string, path: string) => {
+    if (!urlHasSecret(path)) return match;
+    const masked = maskHarUrl(path);
+    return masked.maskedCount > 0 ? prefix + masked.url : prefix + MASKED_SECRET;
+  });
+  out = out.replace(
+    /([A-Za-z0-9_.-]+)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>"']+)/g,
+    (match, key: string, sep: string, raw: string) => {
+      const value = raw.replace(/^["']|["']$/g, '');
+      if (!isMaskedValue(value) && (keySensitive(key) || valueHasCredentialShape(value) || textHasSecret(value))) {
+        return key + sep + MASKED_SECRET;
+      }
+      return match;
+    },
+  );
+  return textHasSecret(out) ? MASKED_SECRET : out;
+}
+
+function redactBodySecrets(body: string): string {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return JSON.stringify(redactJsonValue(parsed));
+  } catch {
+    // Not JSON; try form fields and then free text.
+  }
+  const form = redactFormBody(body);
+  if (form !== null) return form;
+  return redactFreeText(body);
 }
 
 export interface HarHeaderView {
@@ -1137,14 +1607,17 @@ export function inspectHar(
           maskedHeaderCount++;
           return { name: MASKED_SECRET, value: MASKED_SECRET, masked: true };
         }
+        const authScheme = /^\s*(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)(?:\s|$)/i.test(value);
         const link =
-          URL_HEADER_RE.test(name.trim()) || /[?#@%]|:\/\//.test(value) || (value.includes('=') && sensitiveHarField(value));
+          URL_HEADER_RE.test(name.trim()) || /[?#@%]|:\/\//.test(value) || value.startsWith('/') || value.startsWith('//');
         const clean =
-          isSecretHeaderName(name) || /[\r\n]|^\s*(?:bearer|basic)(?:\s|$)/i.test(value)
+          isSecretHeaderName(name) || /[\r\n]/.test(value) || authScheme
             ? MASKED_SECRET
             : link
               ? maskHarUrl(value).url
-              : value;
+              : textHasSecret(value) || valueHasCredentialShape(value)
+                ? MASKED_SECRET
+                : value;
         if (clean !== value) {
           maskedHeaderCount++;
           return { name, value: clean, masked: true };
@@ -1167,6 +1640,14 @@ export function inspectHar(
     const responseBodyMasked = rawResBody !== null && !revealBodies;
     if (requestBodyMasked) maskedBodyCount += 1;
     if (responseBodyMasked) maskedBodyCount += 1;
+    const showBody = (rawBody: string | null, masked: boolean): string | null => {
+      if (rawBody === null) return null;
+      if (masked) return MASKED_SECRET;
+      if (revealSecrets) return rawBody;
+      const clean = redactBodySecrets(rawBody);
+      if (clean !== rawBody) maskedBodyCount += 1;
+      return clean;
+    };
 
     return {
       method: typeof entry.request?.method === 'string' ? entry.request.method.toUpperCase() : 'UNKNOWN',
@@ -1175,8 +1656,8 @@ export function inspectHar(
       timeMs: typeof entry.time === 'number' ? Math.round(entry.time) : 0,
       requestHeaders: mapHeaders(entry?.request?.headers),
       responseHeaders: mapHeaders(entry?.response?.headers),
-      requestBody: rawReqBody === null ? null : requestBodyMasked ? MASKED_SECRET : rawReqBody,
-      responseBody: rawResBody === null ? null : responseBodyMasked ? MASKED_SECRET : rawResBody,
+      requestBody: showBody(rawReqBody, requestBodyMasked),
+      responseBody: showBody(rawResBody, responseBodyMasked),
       requestBodyMasked,
       responseBodyMasked,
     };

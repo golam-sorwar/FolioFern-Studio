@@ -569,6 +569,74 @@ it('keeps secrets out of relative, malformed and redirected HAR URL previews unl
   expect(JSON.stringify(inspectHar(har, { revealSecrets: true }))).toContain('SAMPLE');
 });
 
+it('masks sensitive paths, webhooks, reset links and credentials under unexpected names', () => {
+  const har = JSON.stringify({
+    log: {
+      entries: [
+        {
+          request: { method: 'GET', url: 'https://example.test/reset/SAMPLE_PATH_URL' },
+          response: { status: 200, headers: [] },
+        },
+        {
+          request: {
+            method: 'POST',
+            url: 'https://example.test/items?page=2&next=/reset/SAMPLE_QUERY',
+            headers: [
+              { name: 'Accept', value: 'application/json; charset=utf-8' },
+              { name: 'X-Custom', value: 'https://hooks.slack.com/services/T000/B000/SAMPLE_WEBHOOK' },
+              { name: 'X-Custom', value: '/reset/SAMPLE_PATH' },
+              { name: 'X-Custom', value: 'sk_live_SAMPLE_TOKEN' },
+              { name: 'X-Custom', value: 'postgres://user:SAMPLE_DB@db.example/app' },
+            ],
+            queryString: [
+              { name: 'page', value: '2' },
+              { name: 'next', value: '/reset/SAMPLE_QUERY_PARAM' },
+            ],
+            postData: {
+              text: '{"status":"ok","note":"https://example.test/reset/SAMPLE_JSON","endpoint":"https://discord.com/api/webhooks/1/SAMPLE_DISCORD","value":"ghp_SAMPLE_BODY","nested":{"password":"SAMPLE_KEY"}}',
+            },
+          },
+          response: {
+            status: 200,
+            headers: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+            content: { text: '<p>X-Custom-Token: SAMPLE_HTML</p><p>token=SAMPLE_ASSIGN</p><p>keep me</p>' },
+          },
+        },
+      ],
+    },
+  });
+  const masked = inspectHar(har, { revealBodies: true });
+  expect(masked.ok).toBe(true);
+  const text = JSON.stringify(masked);
+  expect(text).not.toContain('SAMPLE');
+  expect(text).toContain('page=2');
+  expect(text).toContain('status');
+  expect(text).toContain('keep me');
+  expect(text).toContain('application/json');
+  expect(JSON.stringify(inspectHar(har, { revealBodies: true, revealSecrets: true }))).toContain('SAMPLE');
+});
+
+it('masks environment values that are webhooks, reset links or credentials without telling names', () => {
+  const raw = [
+    'PLAIN_PAGE=https://example.test/docs?page=2',
+    'NOTIFY_LINK=https://example.test/reset/SAMPLE_RESET',
+    'SLACK_ENDPOINT=https://hooks.slack.com/services/T000/B000/SAMPLE_WEBHOOK',
+    'SOME_FIELD=ghp_SAMPLE_TOKEN',
+    'BEARER_NOTE="Bearer SAMPLE_BEARER"',
+    'OTP_CODE=123456',
+    'POSTGRES_TARGET=postgres://user:SAMPLE_DB@db.example/app',
+  ].join('\n');
+  const rows = compareEnvTexts(raw, raw);
+  const text = JSON.stringify(rows);
+  for (const secret of ['SAMPLE_RESET', 'SAMPLE_WEBHOOK', 'SAMPLE_TOKEN', 'SAMPLE_BEARER', 'SAMPLE_DB', '123456']) {
+    expect(text).not.toContain(secret);
+  }
+  expect(rows.find((r) => r.key === 'PLAIN_PAGE')?.isSecret).toBe(false);
+  expect(rows.find((r) => r.key === 'PLAIN_PAGE')?.leftDisplay).toBe('https://example.test/docs?page=2');
+  expect(rows.find((r) => r.key === 'SOME_FIELD')?.isSecret).toBe(true);
+  expect(JSON.stringify(compareEnvTexts(raw, raw, { revealSecrets: true }))).toContain('SAMPLE_RESET');
+});
+
 it('masks camel-case and hyphenated credentials in environment comparisons', () => {
   const raw = 'dbPassword=SAMPLE\nclient-secret=SAMPLE\napiToken=SAMPLE';
   expect(JSON.stringify(compareEnvTexts(raw, ''))).not.toContain('SAMPLE');

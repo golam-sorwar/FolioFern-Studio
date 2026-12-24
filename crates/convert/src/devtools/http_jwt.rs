@@ -4,11 +4,14 @@
 //! Sensitive headers, query secrets, URL credentials, and request/response bodies are
 //! redacted by default, and sanitized HAR exports enforce redaction unconditionally.
 
+use crate::devtools::masking::{key_sensitive, plain_key, text_has_secret, url_has_secret, value_has_credential_shape};
 use base64::{engine::general_purpose, Engine as _};
 use ff_core::{FfError, Result};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 /// Upper bound on accepted HAR file size (100 MiB).
 const MAX_HAR_BYTES: usize = 100 * 1024 * 1024;
@@ -459,26 +462,39 @@ fn valid_header_name(name: &str) -> bool {
 fn mask_header(name: &str, value: &str) -> Option<String> {
     let lower = name.trim().to_ascii_lowercase();
     let scheme = value.split_whitespace().next().unwrap_or_default();
+    let auth_scheme = matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "bearer" | "basic" | "token" | "apikey" | "api-key" | "digest" | "negotiate" | "hmac" | "oauth"
+    );
     if !valid_header_name(name)
-        || scheme.eq_ignore_ascii_case("bearer")
-        || scheme.eq_ignore_ascii_case("basic")
-        || sensitive(&lower)
+        || auth_scheme
+        || key_sensitive(&lower)
         || matches!(lower.as_str(), "link" | "refresh")
         || value.contains(['\n', '\r'])
     {
         return Some(REDACTED_VALUE.to_owned());
     }
-    if matches!(
+    let named_url = matches!(
         lower.as_str(),
         "referer" | "referrer" | "location" | "content-location" | "origin" | ":path"
     ) || lower.ends_with("url")
-        || lower.ends_with("uri")
+        || lower.ends_with("uri");
+    if named_url
         || value.contains(['?', '#', '@', '%'])
-        || (value.contains('=') && sensitive(&value.to_ascii_lowercase()))
+        || value.starts_with('/')
+        || value.starts_with("//")
         || value.contains("://")
     {
-        let (clean, _) = sanitize_url(value);
-        return (clean != value).then_some(clean);
+        let (clean, hits) = sanitize_url(value);
+        if hits > 0 {
+            return Some(clean);
+        }
+        if clean != value {
+            return Some(clean);
+        }
+    }
+    if text_has_secret(value) || value_has_credential_shape(value) {
+        return Some(REDACTED_VALUE.to_owned());
     }
     None
 }
@@ -517,11 +533,6 @@ fn parse_query_params(raw: Option<&Vec<Value>>, url: &str, reveal_secrets: bool)
     (out, redactions)
 }
 
-// A malformed pair may have the secret in the name, including an encoded '='.
-fn plain_key(name: &str) -> bool {
-    !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-}
-
 fn mask_query(param: &mut HarQueryParam) -> bool {
     if !plain_key(&param.name) {
         param.name = REDACTED_VALUE.to_owned();
@@ -536,48 +547,27 @@ fn mask_query(param: &mut HarQueryParam) -> bool {
 
 fn private_path(base: &str) -> bool {
     let without_scheme = base.split_once("://").map_or(base, |(_, s)| s);
-    let path = if without_scheme != base || base.starts_with("//") {
-        let (host, path) = without_scheme
-            .trim_start_matches('/')
-            .split_once('/')
-            .unwrap_or((without_scheme.trim_start_matches('/'), ""));
-        if host.contains(['[', ']']) {
-            let Some((addr, port)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) else {
-                return true;
-            };
-            if addr.parse::<std::net::Ipv6Addr>().is_err()
-                || (!port.is_empty() && !port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()))
-            {
-                return true;
-            }
-        }
-        path
+    let after = if without_scheme != base || base.starts_with("//") {
+        without_scheme.trim_start_matches('/')
     } else {
         base
     };
-    let mut parts = path.split('/').filter(|s| !s.is_empty()).peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_some()
-            && matches!(
-                part.to_ascii_lowercase().replace(['-', '_', '.'], "").as_str(),
-                "token"
-                    | "accesstoken"
-                    | "refreshtoken"
-                    | "resettoken"
-                    | "idtoken"
-                    | "password"
-                    | "secret"
-                    | "bearer"
-                    | "jwt"
-                    | "apikey"
-            )
+    let host = after.split('/').next().unwrap_or(after);
+    if host.contains(['[', ']']) {
+        let Some((addr, port)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) else {
+            return true;
+        };
+        if addr.parse::<std::net::Ipv6Addr>().is_err()
+            || (!port.is_empty() && !port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()))
         {
             return true;
         }
     }
-    false
+    if crate::devtools::masking::host_is_webhook(host) {
+        return true;
+    }
+    url_has_secret(base)
 }
-
 fn sanitize_url(url: &str) -> (String, usize) {
     let (before_frag, fragment) = url.split_once('#').map_or((url, false), |(s, _)| (s, true));
     let (base, query) = before_frag
@@ -631,65 +621,13 @@ fn sanitize_url(url: &str) -> (String, usize) {
     (out, hits)
 }
 
-fn sensitive(lower: &str) -> bool {
-    if lower
-        .split(['-', '_', '.'])
-        .any(|s| matches!(s, "pass" | "key" | "pwd" | "sig" | "sid"))
-    {
-        return true;
-    }
-    let compact = lower.replace(['-', '_', '.'], "");
-    [
-        "token",
-        "secret",
-        "passw",
-        "auth",
-        "cookie",
-        "apikey",
-        "accesskey",
-        "privatekey",
-        "clientcert",
-        "csrf",
-        "xsrf",
-        "nonce",
-        "saml",
-        "assertion",
-        "codeverifier",
-        "credential",
-        "session",
-        "signature",
-        "bearer",
-        "jwt",
-    ]
-    .iter()
-    .any(|f| compact.contains(f))
-}
-
 fn private_pair(key: &str, value: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    sensitive(&lower)
-        || lower.ends_with("key")
-        || matches!(lower.as_str(), "pwd" | "sig" | "sid" | "code" | "state" | "relaystate")
-        || [
-            "dsn",
-            "database-url",
-            "database_url",
-            "databaseurl",
-            "connectionstring",
-            "connection-string",
-            "connection_string",
-            "signing",
-            "encryption",
-            "cert",
-            "webhook",
-            "salt",
-        ]
-        .iter()
-        .any(|fragment| lower.contains(fragment))
+    key_sensitive(key)
         || value.contains(['%', '=', ';', '@', '?', '#', ':'])
         || value.chars().any(char::is_whitespace)
+        || url_has_secret(value)
+        || value_has_credential_shape(value)
 }
-
 fn extract_request_body(req: Option<&serde_json::Map<String, Value>>) -> Option<String> {
     let post = req?.get("postData")?.as_object()?;
     if let Some(text) = post.get("text").and_then(Value::as_str).filter(|s| !s.is_empty()) {
@@ -728,46 +666,133 @@ fn select_body(raw: Option<String>, include_bodies: bool, reveal_secrets: bool) 
     (Some(display), false)
 }
 
+static JWT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*").expect("valid JWT pattern"));
+static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?s)(?:sk_(?:live|test)_|sk-proj-|sk-[A-Za-z0-9_-]{16,}|rk_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|dop_v1_|npm_|pypi-|hf_)[A-Za-z0-9_./+=-]{4,}|(?:AKIA|ASIA)[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{16,}|ya29\.[A-Za-z0-9_-]{8,}|SG\.[A-Za-z0-9_-]{8,}|-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----",
+    )
+    .expect("valid token pattern")
+});
+static AUTH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:bearer|basic|token|apikey|api-key|digest|negotiate)\s+[A-Za-z0-9._~+/=-]{4,}")
+        .expect("valid auth pattern")
+});
+static URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)[a-z][a-z0-9+.-]*://[^\s"'<>]+"#).expect("valid URL pattern"));
+static PATH_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(^|[\s"'=(,;:])/[^\s"'<>]+"#).expect("valid path pattern"));
+static ASSIGN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)([A-Za-z0-9_.-]+)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>"']+)"#).expect("valid assignment pattern")
+});
+
 fn redact_body_secrets(body: &str) -> String {
     if let Ok(mut val) = serde_json::from_str::<Value>(body) {
         redact_json_secrets(&mut val);
         return serde_json::to_string(&val).unwrap_or_else(|_| REDACTED_VALUE.to_owned());
     }
-    // Redact `key=value` pairs in URL-encoded form bodies.
-    if body.contains('=') && !body.contains('<') && !body.contains('\n') {
-        let mut out = String::with_capacity(body.len());
-        for (i, pair) in body.split('&').enumerate() {
-            if i > 0 {
-                out.push('&');
-            }
-            if let Some((k, v)) = pair.split_once('=') {
-                if !plain_key(k) {
-                    return REDACTED_VALUE.to_owned();
-                }
-                if private_pair(k, v) {
-                    out.push_str(k);
-                    out.push('=');
-                    out.push_str(REDACTED_VALUE);
-                } else {
-                    out.push_str(pair);
-                }
-            } else {
-                out.push_str(pair);
-            }
-        }
+    if let Some(out) = redact_form_body(body) {
         return out;
     }
-    body.to_owned()
+    redact_free_text(body)
+}
+
+fn redact_form_body(body: &str) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty()
+        || !trimmed.contains('=')
+        || trimmed.contains(['\n', '\r', '<', '>'])
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let pairs: Vec<&str> = trimmed.split('&').filter(|p| !p.is_empty()).collect();
+    if pairs.is_empty() || pairs.iter().any(|p| !p.contains('=')) {
+        return None;
+    }
+    if pairs
+        .iter()
+        .any(|p| p.split_once('=').is_some_and(|(k, _)| !plain_key(k)))
+    {
+        return Some(REDACTED_VALUE.to_owned());
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    for (i, pair) in pairs.iter().enumerate() {
+        if i > 0 {
+            out.push('&');
+        }
+        let (key, value) = pair.split_once('=').unwrap_or(("", pair));
+        if key_sensitive(key) || private_pair(key, value) {
+            out.push_str(key);
+            out.push('=');
+            out.push_str(REDACTED_VALUE);
+        } else {
+            out.push_str(pair);
+        }
+    }
+    Some(out)
+}
+
+fn redact_free_text(text: &str) -> String {
+    let mut out = JWT_RE.replace_all(text, REDACTED_VALUE).into_owned();
+    out = TOKEN_RE.replace_all(&out, REDACTED_VALUE).into_owned();
+    out = AUTH_RE.replace_all(&out, REDACTED_VALUE).into_owned();
+    out = URL_RE
+        .replace_all(&out, |caps: &regex::Captures| {
+            let url = &caps[0];
+            let (clean, hits) = sanitize_url(url);
+            if hits > 0 || clean != url {
+                clean
+            } else {
+                url.to_owned()
+            }
+        })
+        .into_owned();
+    out = PATH_RE
+        .replace_all(&out, |caps: &regex::Captures| {
+            let path = &caps[2];
+            if url_has_secret(path) {
+                let (clean, _) = sanitize_url(path);
+                format!("{}{}", &caps[1], clean)
+            } else {
+                caps[0].to_owned()
+            }
+        })
+        .into_owned();
+    out = ASSIGN_RE
+        .replace_all(&out, |caps: &regex::Captures| {
+            let key = &caps[1];
+            let sep = &caps[2];
+            let raw = &caps[3];
+            let val = raw.trim_matches(['"', '\'']);
+            if val != REDACTED_VALUE && (key_sensitive(key) || value_has_credential_shape(val) || text_has_secret(val))
+            {
+                format!("{key}{sep}{REDACTED_VALUE}")
+            } else {
+                caps[0].to_owned()
+            }
+        })
+        .into_owned();
+    if text_has_secret(&out) {
+        REDACTED_VALUE.to_owned()
+    } else {
+        out
+    }
 }
 
 fn redact_json_secrets(val: &mut Value) {
     match val {
         Value::Object(map) => {
             for (k, v) in map.iter_mut() {
-                if private_pair(k, "") {
+                if key_sensitive(k) {
                     *v = Value::String(REDACTED_VALUE.to_owned());
                 } else {
                     redact_json_secrets(v);
+                    if let Value::String(s) = v {
+                        if text_has_secret(s) || value_has_credential_shape(s) {
+                            *s = REDACTED_VALUE.to_owned();
+                        }
+                    }
                 }
             }
         }
@@ -776,10 +801,12 @@ fn redact_json_secrets(val: &mut Value) {
                 redact_json_secrets(item);
             }
         }
+        Value::String(s) if text_has_secret(s) || value_has_credential_shape(s) => {
+            *s = REDACTED_VALUE.to_owned();
+        }
         _ => {}
     }
 }
-
 fn truncate_chars(s: &str, max_chars: usize) -> String {
     let mut iter = s.chars();
     let head: String = iter.by_ref().take(max_chars).collect();
@@ -1123,9 +1150,9 @@ mod tests {
             );
             let exported = export_sanitized_har_json(&report).unwrap();
             assert!(!exported.contains("MARKER"));
-            assert!(exported.contains("text/plain"));
-            assert!(exported.contains("https://[::1]:443/items?page=7"));
-            assert!(exported.contains("page=2"));
+            assert!(exported.contains("text/plain"), "{exported}");
+            assert!(exported.contains("https://[::1]:443/items?page=7"), "{exported}");
+            assert!(exported.contains("page=2"), "{exported}");
         }
     }
 
@@ -1260,5 +1287,72 @@ mod tests {
         for secret in ["SECRET_USERINFO", "SECRET_TOK", "SECRET_FRAG"] {
             assert!(!url.contains(secret), "leaked {secret} in {url}");
         }
+    }
+
+    #[test]
+    fn sensitive_paths_webhooks_and_unexpected_credential_fields_are_masked() {
+        let har = serde_json::json!({
+            "log": {
+                "version": "1.2",
+                "entries": [{
+                    "request": {
+                        "method": "POST",
+                        "url": "https://example.test/reset/MARKER_URL?next=/reset/MARKER_QUERY&page=2",
+                        "headers": [
+                            {"name": "Accept", "value": "application/json; charset=utf-8"},
+                            {"name": "X-Custom", "value": "https://hooks.slack.com/services/T000/B000/MARKER_HEADER_WEBHOOK"},
+                            {"name": "X-Custom", "value": "/reset/MARKER_HEADER_PATH"},
+                            {"name": "X-Custom", "value": "sk_live_MARKER_HEADER_TOKEN"},
+                            {"name": "X-Custom", "value": "postgres://user:MARKER_HEADER_DB@db.example/app"},
+                            {"name": "X-Custom", "value": "token=MARKER_HEADER_PAIR"}
+                        ],
+                        "queryString": [
+                            {"name": "page", "value": "2"},
+                            {"name": "next", "value": "/reset/MARKER_QUERY_PARAM"}
+                        ],
+                        "postData": {
+                            "mimeType": "application/json",
+                            "text": r#"{"status":"ok","note":"https://example.test/reset/MARKER_BODY_JSON","endpoint":"https://discord.com/api/webhooks/123/MARKER_BODY_WEBHOOK","value":"ghp_MARKER_BODY_TOKEN","nested":{"password":"MARKER_BODY_KEY"}}"#
+                        }
+                    },
+                    "response": {
+                        "status": 200,
+                        "statusText": "OK",
+                        "headers": [{"name": "Content-Type", "value": "application/json"}],
+                        "content": {
+                            "mimeType": "text/html",
+                            "text": "<p>X-Custom-Token: MARKER_BODY_HTML</p><p>token=MARKER_BODY_ASSIGN</p><p>keep me</p>"
+                        }
+                    },
+                    "timings": {"wait": 1.0}
+                }]
+            }
+        })
+        .to_string();
+        let report = inspect_har(
+            har.as_bytes(),
+            &HarFilter {
+                include_bodies: true,
+                reveal_secrets: false,
+                ..HarFilter::default()
+            },
+        )
+        .unwrap();
+        let shown = serde_json::to_string(&report).unwrap();
+        assert!(!shown.contains("MARKER"), "leaked in report: {shown}");
+        assert!(shown.contains("status") && shown.contains("keep me"));
+        assert!(shown.contains("application/json"));
+        let exported = export_sanitized_har_json(&report).unwrap();
+        assert!(!exported.contains("MARKER"), "leaked in export: {exported}");
+        let revealed = inspect_har(
+            har.as_bytes(),
+            &HarFilter {
+                include_bodies: true,
+                reveal_secrets: true,
+                ..HarFilter::default()
+            },
+        )
+        .unwrap();
+        assert!(serde_json::to_string(&revealed).unwrap().contains("MARKER"));
     }
 }
