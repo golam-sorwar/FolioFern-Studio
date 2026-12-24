@@ -289,6 +289,13 @@ pub struct WatchRule {
 
 /// Replaces a file completely or not at all.
 pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
+    write_with(path, |f| {
+        f.write_all(&serde_json::to_vec_pretty(value).map_err(|_| FfError::invalid("settings"))?)?;
+        Ok(())
+    })
+}
+/// Let larger private files stream into the same atomic replacement.
+pub(crate) fn write_with(path: &Path, put: impl FnOnce(&mut fs::File) -> Result<()>) -> Result<()> {
     let dir = path.parent().ok_or_else(|| FfError::invalid("settings folder"))?;
     fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.tmp", ff_jobs::id()));
@@ -301,7 +308,7 @@ pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
             o.mode(0o600);
         }
         let mut f = o.open(&tmp)?;
-        f.write_all(&serde_json::to_vec_pretty(value).map_err(|_| FfError::invalid("settings"))?)?;
+        put(&mut f)?;
         f.sync_all()?;
         fs::rename(&tmp, path)?;
         Ok(())

@@ -52,3 +52,11 @@ Video work was measured on 23 December 2026 on a shared Linux machine with 4 cor
 In a file of 4.8 GB and 36 minutes, the list of tracks took 0.1 s, twelve pictures along the file 1.3 to 2.2 s, the loudness curve 4 to 11 s, and a sample of five seconds from minute 33 took 2.2 to 3.5 s, over two runs. The largest process used 274 MiB with 2160p, 191 MiB with 1080p and 95 MiB with the 4.8 GB file.
 
 The checks leave encoding by graphics cards, real HDR footage, battery impact, high-volume recovery and desktop responsiveness unmeasured. Successful probing alone cannot establish audiovisual quality.
+
+## Mac startup and viewer lifetime
+
+A locally staged 301 MiB app used optimized arm64 binaries, embedded desktop assets, bundled engines and a separate application identifier and home. On the M3 Pro above, the first visible main window appeared 2.019 s after spawning the executable. Three subsequent launches took 0.601 s, 0.618 s and 0.665 s. The probe polled for a normal window belonging to that process. This excludes installer checks and opening a document.
+
+After 12 s to settle, the main process used 0.033% of one core over 120.11 s. Samples every five seconds showed RSS falling from 80,928 to 21,248 KiB. WebKit services were excluded and other builds ran during sampling. The Mac installer trial now records CPU time and RSS for one minute after opening a test document.
+
+On the same machine the debug harness and direct workers used 165 MiB at baseline and 194 MiB after 120 open, render and close cycles. The viewer was still running after 20 seconds without a document. With the shorter idle period for an empty viewer, the repeated test started at 171 MiB, held at 181 MiB from cycle 70 through 120 and fell to 9 MiB after viewer shutdown. Reopening rendered the first tile again. These measurements include concurrent builds. They cover one generated 100-page scan and exclude the web view.

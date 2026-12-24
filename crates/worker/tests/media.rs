@@ -48,11 +48,25 @@ fn bench() -> Option<Bench> {
     })
 }
 
+fn independent(program: &str) -> Command {
+    let mut cmd = Command::new(system_dir().unwrap().join(program));
+    // Parallel test cases would otherwise each use the entire machine.
+    if program == "ffmpeg" {
+        cmd.args([
+            "-nostdin",
+            "-threads",
+            "2",
+            "-filter_threads",
+            "2",
+            "-filter_complex_threads",
+            "2",
+        ]);
+    }
+    cmd
+}
+
 fn system(program: &str, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(system_dir().unwrap().join(program))
-        .args(args)
-        .output()
-        .unwrap();
+    let out = independent(program).args(args).output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
@@ -89,12 +103,12 @@ impl Bench {
     /// Makes a source with the other FFmpeg. Names in braces stand for files of this folder.
     fn make(&self, name: &str, args: &str) -> PathBuf {
         let to = self.path(name);
-        let mut c = Command::new(system_dir().unwrap().join("ffmpeg"));
+        let mut c = independent("ffmpeg");
         c.current_dir(self.dir.path()).args(["-v", "error", "-y"]);
         for a in args.split(" | ") {
             c.arg(a);
         }
-        let out = c.arg(&to).output().unwrap();
+        let out = c.args(["-threads", "2"]).arg(&to).output().unwrap();
         assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
         to
     }
@@ -150,6 +164,10 @@ impl Bench {
                     "-xerror",
                     "-i",
                     p.file.to_str().unwrap(),
+                    "-map",
+                    "0:v?",
+                    "-map",
+                    "0:a?",
                     "-enc_time_base",
                     "-1",
                     "-f",
@@ -551,7 +569,7 @@ fn loudness_reaches_its_aim() {
     );
     for aim in [-16., -23.] {
         let made = b.one(&[&source], "flac", json!({"normalize": true, "loudness": aim}));
-        let out = Command::new(system_dir().unwrap().join("ffmpeg"))
+        let out = independent("ffmpeg")
             .args([
                 "-nostats",
                 "-i",
@@ -565,6 +583,7 @@ fn loudness_reaches_its_aim() {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "ffmpeg returned {}: {said}", out.status);
         let (_, end) = said.rsplit_once("I:").unwrap();
         let now: f64 = end.split_whitespace().next().unwrap().parse().unwrap();
         eprintln!("asked for {aim}, got {now} LUFS");
@@ -693,7 +712,7 @@ fn a_second_sound_is_mixed_added_or_put_in_place() {
     let music = b.make("music.mp3", "-f | lavfi | -i | sine=3000:d=1.5 | -c:a | libmp3lame");
     let energy = |p: &Path, at: f64, band: u32| -> f64 {
         let filter = format!("bandpass=f={band}:width_type=h:w=100,volumedetect");
-        let out = Command::new(system_dir().unwrap().join("ffmpeg"))
+        let out = independent("ffmpeg")
             .args([
                 "-nostats",
                 "-ss",
@@ -713,6 +732,7 @@ fn a_second_sound_is_mixed_added_or_put_in_place() {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "ffmpeg returned {}: {said}", out.status);
         let (_, v) = said.split_once("mean_volume: ").unwrap();
         v.split_whitespace().next().unwrap().parse().unwrap()
     };
@@ -1141,4 +1161,26 @@ fn a_sample_and_a_light_copy_are_quick_and_start_where_asked() {
     let wave: Vec<u64> = serde_json::from_value(wave).unwrap();
     // Ten bars for each second, and a tone in the first of them.
     assert!((0..20).all(|s| wave[s * 10] > 30 && wave[s * 10 + 5] < 5), "{wave:?}");
+}
+
+#[test]
+fn an_unreadable_audio_track_is_not_presented_as_silence() {
+    let Some(b) = bench() else { return };
+    let path = b.make(
+        "silent.m4a",
+        "-f | lavfi | -i | anullsrc=d=2 | -c:a | aac | -movflags | +faststart",
+    );
+    let input = Input {
+        path,
+        name: "silent.m4a".into(),
+        ..Default::default()
+    };
+    let ask = MediaAsk::Wave { points: 200 };
+    assert_eq!(look::answer(&input, &ask).unwrap(), json!(vec![0; 200]));
+    // Keep the advertised duration and track, but lose all except the first byte of sound.
+    let bytes = fs::read(&input.path).unwrap();
+    let data = bytes.windows(4).position(|part| part == b"mdat").unwrap() + 4;
+    fs::write(&input.path, &bytes[..data + 1]).unwrap();
+    assert_eq!(seconds(&show(&input.path)), 2.);
+    assert!(look::answer(&input, &ask).is_err());
 }

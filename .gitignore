@@ -3,6 +3,7 @@ node_modules
 dist
 /vendor
 /tests/out
+/.private
 *.log
 .DS_Store
 /apps/desktop/src-tauri/gen

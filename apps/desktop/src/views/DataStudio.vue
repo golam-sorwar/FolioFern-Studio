@@ -49,7 +49,7 @@ import {
   type TransformStack,
   type TransformStep,
 } from '@/lib/data';
-import { notify, recoveredReviews, report, unsaved } from '@/lib/store';
+import { notify, recoveredReviews, report, settings, unsaved } from '@/lib/store';
 
 type StepId = 'open' | 'match' | 'review' | 'save';
 type Side = 'left' | 'right';
@@ -114,7 +114,7 @@ const transformStack = computed<TransformStack>({
 });
 // A join or append also depends on the right table as it was when Apply was pressed.
 const applied = shallowRef({ left: transformStacks.value.left.steps, right: transformStacks.value.right.steps });
-const saved = shallowRef(applied.value);
+const saved = shallowRef<Record<Side, TransformStep[] | null>>(applied.value);
 const joinedWith = shallowRef<DataTable | null>(null);
 const sides = ['left', 'right'] as const;
 function sameSteps(a: TransformStep[], b: TransformStep[]) {
@@ -129,7 +129,8 @@ function queued(side: Side) {
 const pendingSides = computed(() => sides.filter(queued));
 function unsavedSteps(side: Side) {
   const steps = transformStacks.value[side].steps;
-  return !sameSteps(steps, saved.value[side]) || (!steps.length && applied.value[side].length > 0);
+  const last = saved.value[side];
+  return !last || !sameSteps(steps, last) || (!steps.length && applied.value[side].length > 0);
 }
 const transformOp = ref<TransformOpKind>('sort');
 const draftTransform = reactive({
@@ -292,13 +293,71 @@ const unsavedDecisions = computed(() => {
 });
 if (props.id) unsaved.set(props.id, () => unsavedDecisions.value || sides.some(unsavedSteps));
 
-// Decisions that are not in a report yet are also written down, for the case that the application ends.
+// A draft needs its original rows. Replaying a recipe on its preview would apply it twice.
 const keeper = reviewKeeper(crypto.randomUUID().replaceAll('-', ''));
-/** What the decisions on screen were made on. */
-let comparedFrom: ComparedFrom | null = null;
-const keepDecisions = () => (unsavedDecisions.value ? keeper(decisionStack.value!.decisions, comparedFrom) : keeper([], null));
-watch([decisionStack, savedStack], () => void keepDecisions().catch(report));
-onBeforeUnmount(() => void keeper([], null).catch(report));
+const keepTab = ref(true);
+let restoring = false;
+let closed = false;
+// Opened rows are immutable. Recheck a replacement once, never the entire table for each step or note.
+const sensitiveRows = new WeakMap<DataTable, boolean>();
+const credentialValue =
+  /\bbearer\s+\S|\bbasic\s+[a-z0-9+/]{8,}|(?:password|passwd|passphrase|secret|token|authorization|cookie|api[ _-]?key|private[ _-]?key)["']?\s*[:=]\s*\S|-----BEGIN [A-Z ]*PRIVATE KEY-----/i;
+function hasSensitiveRows(table: DataTable | null) {
+  if (!table) return false;
+  const known = sensitiveRows.get(table);
+  if (known !== undefined) return known;
+  const found = table.rows.some(
+    (row) =>
+      row.cells.some((cell) => credentialValue.test(cell)) ||
+      row.formulas?.some((formula) => formula && credentialValue.test(formula)),
+  );
+  sensitiveRows.set(table, found);
+  return found;
+}
+const sensitive = computed(() => {
+  if (decisionStack.value?.decisions.some((d) => credentialValue.test(d.note))) return true;
+  const credential = /password|passphrase|secret|token|authorization|cookie|api[ _-]?key|private[ _-]?key|bearer\s/i;
+  return sides.some((side) => {
+    const table = side === 'left' ? leftTable.value : rightTable.value;
+    const containsSecret = (step: TransformStep) => credential.test(JSON.stringify(step));
+    return (
+      table?.headers.some((h) => credential.test(h)) ||
+      opened[side]?.headers.some((h) => credential.test(h)) ||
+      hasSensitiveRows(opened[side]) ||
+      transformStacks.value[side].steps.some(containsSecret) ||
+      applied.value[side].some(containsSecret)
+    );
+  });
+});
+const canRecover = computed(() => settings.keepUnsaved && keepTab.value && !sensitive.value);
+const decisionBase = computed(() => (unsavedDecisions.value ? decisionStack.value!.base : null));
+const checkpoint = computed<ComparedFrom | null>(() => {
+  if (!canRecover.value || (!unsavedDecisions.value && !sides.some(unsavedSteps))) return null;
+  const draft = (side: Side) => ({
+    steps: transformStacks.value[side].steps,
+    // A changed right table needs a new, explicit Apply before a join.
+    applied: side === 'left' && joinedWith.value && joinedWith.value !== rightTable.value ? [] : applied.value[side],
+    saved: !unsavedSteps(side),
+  });
+  const hasSteps = sides.some(
+    (side) => unsavedSteps(side) || applied.value[side].length || transformStacks.value[side].steps.length,
+  );
+  return {
+    left: comparedSide('left'),
+    right: comparedSide('right'),
+    origins: origins(),
+    base: decisionBase.value,
+    transforms: hasSteps ? { left: draft('left'), right: draft('right') } : undefined,
+  };
+});
+const keepChanges = () => keeper(unsavedDecisions.value ? decisionStack.value!.decisions : [], checkpoint.value);
+watch([decisionStack, checkpoint], () => {
+  if (!restoring) void keepChanges().catch(report);
+});
+onBeforeUnmount(() => {
+  closed = true;
+  void keeper([], null).catch(report);
+});
 
 const discard = shallowRef<{ go: () => void; stay?: () => void; side?: Side; stepsOnly?: boolean } | null>(null);
 /** Runs `go` at once, or after a question when it would lose review decisions. */
@@ -370,16 +429,21 @@ function refreshSuggestedMappings() {
 watch(
   [leftTable, rightTable],
   ([l, r]) => {
-    if (l && !draftTransform.column && l.headers[0]) {
-      draftTransform.column = l.headers[0];
-      draftTransform.leftKey = l.headers[0];
-    }
-    if (r && !draftTransform.rightKey && r.headers[0]) {
-      draftTransform.rightKey = r.headers[0];
-    }
+    if (!l?.headers.includes(draftTransform.leftKey)) draftTransform.leftKey = l?.headers[0] ?? '';
+    if (!r?.headers.includes(draftTransform.rightKey)) draftTransform.rightKey = r?.headers[0] ?? '';
     if (l && r && !reconcileOptions.mappings.length) {
       refreshSuggestedMappings();
     }
+  },
+  { immediate: true },
+);
+
+watch(
+  [activeTable, transformOp],
+  ([table, op], [previous]) => {
+    // A new table may not have the selected column. Only Find and replace can target them all.
+    if (op === 'find-replace' && previous === table && !draftTransform.column) return;
+    if (!table?.headers.includes(draftTransform.column)) draftTransform.column = table?.headers[0] ?? '';
   },
   { immediate: true },
 );
@@ -643,47 +707,84 @@ function setOptionalText(raw: string): string | null {
   return trimmed ? trimmed : null;
 }
 
-/** A side as it goes into a comparison. Changed or pasted rows have no file that says the same. */
+/** A file backs the original rows. Pasted cells have no such file. */
 function comparedSide(side: Side): ComparedSide {
-  const table = (side === 'left' ? leftTable.value : rightTable.value)!;
+  const table = opened[side];
   const file = side === 'left' ? leftFile.value : rightFile.value;
   return {
-    handle: file && table === opened[side] ? file.handle : null,
+    handle: table && file ? file.handle : null,
     import: { ...(side === 'left' ? leftOptions : rightOptions) },
     table,
   };
 }
 
-/** Puts back what a crash interrupted: the same tables, the same comparison, then the decisions. */
+/** Restore the applied preview first. Queued changes never take part in the recovered comparison. */
 async function restore(from: RecoveredReview) {
-  Object.assign(reconcileOptions, from.options);
-  for (const side of ['left', 'right'] as const) {
-    const was = from[side];
-    if ('table' in was) setTable(side, was.table, null);
-    else {
-      Object.assign(side === 'left' ? leftOptions : rightOptions, was.options);
-      if (!(await loadSide(side, was.file))) return;
-    }
-  }
-  await runCompare();
-  const stack = decisionStack.value;
-  if (!stack) return;
-  if (reviewCheck(stack.base) !== from.check) {
-    notify(
-      'The earlier decisions were not applied',
-      'The comparison no longer comes out the same. They are offered again at the next start.',
-      'error',
-    );
-    return;
-  }
-  recoveredDecisions = from.decisions;
-  decisionStack.value = createDecisionStack(stack.base, recoveredDecisions);
+  restoring = true;
   try {
-    // The new notes are written before the old ones go.
-    await keepDecisions();
-    await call('forgetUnsaved', { id: from.id });
+    Object.assign(reconcileOptions, from.options);
+    for (const side of sides) {
+      const was = from[side];
+      if ('empty' in was) continue;
+      if ('table' in was) setTable(side, was.table, null);
+      else {
+        Object.assign(side === 'left' ? leftOptions : rightOptions, was.options);
+        if (!(await loadSide(side, was.file))) return;
+      }
+    }
+    const recipes = from.transforms;
+    // A left join depends on the right preview, even if both tables have queued steps.
+    if (recipes) {
+      for (const side of ['right', 'left'] as const) {
+        const steps = recipes[side].applied;
+        if (!steps.length) continue;
+        inspectSide.value = side;
+        transformStack.value = createTransformStack(steps);
+        await applyTransforms();
+        if (!sameSteps(applied.value[side], steps)) return;
+      }
+    }
+    let verified = true;
+    if (from.check) {
+      await runCompare();
+      const stack = decisionStack.value;
+      if (stack && reviewCheck(stack.base) === from.check) {
+        recoveredDecisions = from.decisions;
+        decisionStack.value = createDecisionStack(stack.base, recoveredDecisions);
+      } else {
+        verified = false;
+        notify(
+          'The earlier decisions were not applied',
+          'The comparison no longer comes out the same. They are offered again at the next start.',
+          'error',
+        );
+      }
+    }
+    if (recipes) {
+      for (const side of sides) {
+        const recipe = recipes[side];
+        const shown = applied.value[side];
+        const stack = createTransformStack(recipe.steps);
+        if (JSON.stringify(shown) === JSON.stringify(recipe.steps)) stack.steps = shown;
+        else stack.past = [shown];
+        transformStacks.value = { ...transformStacks.value, [side]: stack };
+        saved.value = { ...saved.value, [side]: recipe.saved ? stack.steps : null };
+      }
+      if (!from.check || pendingSides.value.length || !verified) {
+        inspectSide.value = pendingSides.value[0] ?? sides.find(unsavedSteps) ?? inspectSide.value;
+        step.value = 'open';
+        openMode.value = 'transform';
+      }
+    }
+    await nextTick();
+    if (!verified || !checkpoint.value || closed) return;
+    restoring = false;
+    await keepChanges();
+    if (!closed) await call('forgetUnsaved', { id: from.id });
   } catch (e) {
     report(e);
+  } finally {
+    restoring = false;
   }
 }
 
@@ -698,11 +799,6 @@ async function runCompare() {
   if (!canOpen('match') || mappingErrors.value.length || busy.value) return;
   busy.value = 'Comparing tables';
   const from = inputs();
-  const sides = {
-    left: comparedSide('left'),
-    right: comparedSide('right'),
-    origins: origins(),
-  };
   try {
     // The rows on screen are sent, so a file that changed since cannot slip into the comparison.
     const result = await invokeDataCommand<ReconcileReport>('dataReconcile', {
@@ -713,7 +809,6 @@ async function runCompare() {
         mappings: reconcileOptions.mappings.map((m) => ({ ...m })),
       },
     });
-    comparedFrom = { ...sides, base: result };
     decisionStack.value = createDecisionStack(result);
     compared.value = from;
     statusFilter.value = 'all';
@@ -789,7 +884,7 @@ function buildDraftTransformStep(): TransformStep | null {
       return draftTransform.find
         ? {
             op: 'find-replace',
-            column: col || null,
+            column: draftTransform.column || null,
             find: draftTransform.find,
             replace: draftTransform.replace,
             caseSensitive: draftTransform.caseSensitive,
@@ -1049,17 +1144,19 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           {{ item.label }}
         </button>
       </nav>
+      <p v-if="sensitive && settings.keepUnsaved" class="hint" role="status">
+        This table or recipe may contain credentials. Recovery is off. Save your work separately.
+      </p>
+      <ul v-if="changedFiles.length" class="warning-list" role="alert">
+        <li v-for="side in changedFiles" :key="side" class="warning-item row between wrap">
+          <span>
+            {{ (side === 'left' ? leftFile : rightFile)?.name }} has changed, or can no longer be read, since it was opened. The
+            rows here are the ones that were opened.
+          </span>
+          <button type="button" class="btn" :disabled="!!busy" @click="reloadChanged(side)">Reload {{ side }} table</button>
+        </li>
+      </ul>
     </header>
-
-    <ul v-if="changedFiles.length" class="warning-list" role="alert">
-      <li v-for="side in changedFiles" :key="side" class="warning-item row between wrap">
-        <span>
-          {{ (side === 'left' ? leftFile : rightFile)?.name }} has changed, or can no longer be read, since it was opened. The
-          rows here are the ones that were opened.
-        </span>
-        <button type="button" class="btn" :disabled="!!busy" @click="reloadChanged(side)">Reload {{ side }} table</button>
-      </li>
-    </ul>
 
     <!-- Step 1: Open & Transform -->
     <div v-if="step === 'open'" class="stage" role="tabpanel" aria-label="Open tables">
@@ -1361,7 +1458,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
             >
               <span class="label">Column</span>
               <select v-model="draftTransform.column" class="select" aria-label="Target column">
-                <option value="">All columns</option>
+                <option v-if="transformOp === 'find-replace'" value="">All columns</option>
                 <option v-for="h in activeTable?.headers ?? []" :key="h" :value="h">{{ h }}</option>
               </select>
             </label>
@@ -1498,6 +1595,13 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
             </div>
           </div>
 
+          <label v-if="settings.keepUnsaved && !sensitive" class="row wrap">
+            <input v-model="keepTab" type="checkbox" aria-label="Keep recovery copies for this tab" />
+            Keep local recovery copies for this tab, including pasted rows, filters and replacements.
+          </label>
+          <p v-else-if="!settings.keepUnsaved" class="hint" role="status">
+            Recovery is off in Settings. Save your steps separately.
+          </p>
           <p v-if="transformStack.steps.length || queued(inspectSide)" class="hint" role="status">
             {{ queued(inspectSide) ? 'Changes queued. Apply preview to update the table.' : 'Steps applied to the preview.' }}
             {{ unsavedSteps(inspectSide) ? 'Steps are unsaved. Reports do not include them.' : 'Steps saved.' }} Save steps

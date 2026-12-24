@@ -261,6 +261,8 @@ On the command line, choose a new file for `--state`. After interruption, use `-
 
 In **Transform**, choose **Apply preview** before comparing. **Save steps** keeps one side’s steps as JSON, including search and filter values. It leaves out table rows. A report or a column mapping does not save these steps. Use **Load steps**, check the columns and apply the preview again.
 
+With **Keep unfinished work** on, Home can offer unsaved steps after an unexpected shutdown. Steps that were waiting still need **Apply preview**. Recovery copies can contain pasted rows, filters and replacements. For sensitive data, turn off **Keep local recovery copies for this tab** in Transform before adding steps. Detection of sensitive fields can miss private values. Save important steps separately.
+
 Finds what differs between two tables, such as a bank export and your own list. A table can be CSV, TSV, Excel, JSON, XML, HTML, Markdown, or cells you paste.
 
 1. **Open** a left and a right table. HTML and Markdown use the first table. For nested JSON or XML, set **Records are under** after the file opens.
@@ -319,6 +321,7 @@ Wait for the recording to finish saving before closing the tab. Cancelling disca
 - **Screen picture.** Press **Take a screen picture** and choose what to share when the system asks. **Save picture…** keeps it.
 - **Recording.** Turn on **Record the microphone** for your voice, then **Start recording**. You can pause, stop or cancel, and one recording holds up to 4 GB. Save it before closing the application.
 - **Picture.** **Open a picture…**, then **Annotate or redact** (use **Solid** to remove what is underneath), **Read the text**, pick a colour or measure. Choose **Area** to drag a rectangle, then save or annotate only that part.
+- **On Mac**, if a request is refused, check **System Settings → Privacy & Security**. Look under **Microphone** or **Screen & System Audio Recording**. If you cancelled the request yourself, you can simply try again.
 - **On Windows**, **Record only an area** lets you draw the area after choosing the screen or window, and **Record computer sound** adds what the computer plays. The page says whether that sound is really being recorded. These two are not available on macOS or Linux.
 - **On Linux**, recording needs the GStreamer “bad” and “libav” plug-ins and the desktop's screen sharing. A recording can't play in the window, and needs **Repair** before trimming or converting.
 

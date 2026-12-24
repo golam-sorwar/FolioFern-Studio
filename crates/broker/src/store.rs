@@ -296,8 +296,14 @@ impl Broker {
             std::thread::sleep(Duration::from_secs(5));
             match w.upgrade() {
                 Some(b) => {
-                    let idle = profile::idle(b.lock().settings.resource);
-                    for v in [&b.viewer, &b.thumbs, &b.writer, &b.checks, &b.compares, &b.reader] {
+                    let (idle, empty) = {
+                        let state = b.lock();
+                        (profile::idle(state.settings.resource), state.sessions.is_empty())
+                    };
+                    // Keep the viewer warm between quick opens, but give its rendering
+                    // caches back to the system once the last document has been closed.
+                    b.viewer.tend(if empty { Duration::from_secs(10) } else { idle });
+                    for v in [&b.thumbs, &b.writer, &b.checks, &b.compares, &b.reader] {
                         v.tend(idle);
                     }
                 }
@@ -892,16 +898,27 @@ impl Broker {
                 return Ok(false);
             };
             kept.decisions = decisions;
-            self.recovery.keep_review(review, &mut kept)?;
+            self.recovery
+                .keep_review(review, &mut kept, recovery::ReviewParts::default())?;
             return Ok(true);
         };
         let handles = [&from.left.handle, &from.right.handle];
         let mut used = from.origins.iter().chain(handles.into_iter().flatten());
-        if used.any(|h| self.file(h).is_ok_and(|f| !f.password.0.is_empty())) {
+        if used.any(|h| !self.file(h).is_ok_and(|f| f.password.0.is_empty())) {
             self.recovery.drop(review);
+            if from.transforms.is_some() {
+                return Err(FfError::invalid(
+                    "recovery is unavailable for protected or missing files. Save your steps separately",
+                ));
+            }
             return Ok(true);
         }
+        let empty = |s: &ComparedSide| s.table.is_none() && s.handle.is_none();
+        let draft = from.transforms.is_some() && from.check.is_empty() && decisions.is_empty();
         for s in [&from.left, &from.right] {
+            if draft && empty(s) {
+                continue;
+            }
             if s.table.is_none() {
                 let f = self.file(s.handle.as_deref().ok_or_else(|| missing("file"))?)?;
                 if f.identity.check(&f.path).is_err() {
@@ -909,11 +926,15 @@ impl Broker {
                 }
             }
         }
-        let side = |s: &ComparedSide| -> Result<(Side, String)> {
+        let mut pending = recovery::ReviewParts::default();
+        let mut side = |s: &ComparedSide| -> Result<(Side, String)> {
+            if draft && empty(s) {
+                return Ok((Side::Empty, String::new()));
+            }
             let unchanged = s.handle.as_deref().and_then(|h| self.file(h).ok());
             let unchanged = unchanged.filter(|f| f.identity.check(&f.path).is_ok());
             if let (None, Some(table)) = (&unchanged, &s.table) {
-                let to = self.recovery.keep_part(review, |p| write(p, table))?;
+                let to = self.recovery.keep_table(review, &mut pending, table)?;
                 let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 return Ok((Side::Table(name), table.source_name.clone()));
             }
@@ -923,7 +944,7 @@ impl Broker {
             if self.scratches().iter().any(|d| path.starts_with(d)) {
                 path = self
                     .recovery
-                    .keep_part(review, |p| Ok(fs::copy(&f.path, p).map(|_| ())?))?;
+                    .keep_part(review, &mut pending, |p| Ok(fs::copy(&f.path, p).map(|_| ())?))?;
                 seen = revision(&Identity::of(&path)?);
             }
             let kept = Side::File {
@@ -935,8 +956,18 @@ impl Broker {
             Ok((kept, f.name))
         };
         let ((left, a), (right, b)) = (side(&from.left)?, side(&from.right)?);
+        let name = if draft {
+            let names = [a, b].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>();
+            if names.is_empty() {
+                return Err(missing("table"));
+            }
+            format!("Table steps for {}", names.join(" and "))
+        } else {
+            format!("Comparison of {a} and {b}")
+        };
         let mut kept = Review {
-            name: format!("Comparison of {a} and {b}"),
+            name,
+            transforms: from.transforms.clone(),
             left,
             right,
             options: from.options.clone(),
@@ -944,7 +975,7 @@ impl Broker {
             decisions,
             when: 0,
         };
-        self.recovery.keep_review(review, &mut kept)?;
+        self.recovery.keep_review(review, &mut kept, pending)?;
         Ok(true)
     }
     /// What was compared and decided. The notes stay until the page has made new ones of its own.
@@ -952,6 +983,7 @@ impl Broker {
         let (r, dir) = self.recovery.review(id)?;
         let side = |s: Side| -> Result<Value> {
             let (path, name, seen, options) = match s {
+                Side::Empty => return Ok(json!({ "empty": true })),
                 Side::Table(t) => return Ok(json!({ "table": Recovery::table(&dir, &t)? })),
                 Side::File {
                     path,
@@ -986,6 +1018,7 @@ impl Broker {
         let (left, right) = (side(r.left)?, side(r.right)?);
         to_json(json!({ "review": {
             "id": id, "left": left, "right": right, "options": r.options, "decisions": r.decisions, "check": r.check,
+            "transforms": r.transforms,
         } }))
     }
     fn goto(&self, s: &str, step: isize) -> Result<Reply> {

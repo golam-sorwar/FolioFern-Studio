@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   colourAt,
+  mediaProblem,
   createRecorder,
   PATIENCE,
   distance,
@@ -868,6 +869,13 @@ describe('the page', () => {
     expect(at(w, 'record-start').attributes('disabled')).toBeDefined();
     w.unmount();
   });
+  it('gives Mac permission steps without treating cancellation as a denial', () => {
+    const refused = { name: 'NotAllowedError' };
+    expect(mediaProblem(refused, 'screen', true)).toMatch(/cancelled.*Privacy & Security.*Screen Recording/);
+    expect(mediaProblem(refused, 'microphone', true)).toContain('Privacy & Security → Microphone');
+    expect(mediaProblem({ name: 'AbortError' }, 'microphone')).toContain('microphone');
+    expect(mediaProblem(refused, 'screen', false)).not.toContain('System Settings');
+  });
   it('shows recording only with data, and says saved only when a file was written', async () => {
     const world_ = world(),
       sink = store();
@@ -878,6 +886,8 @@ describe('the page', () => {
     Recorder.made[0]!.give(1);
     await settle();
     expect(at(w, 'recording-state').text()).toMatch(/^Recording/);
+    expect(at(w, 'recording-timer').element.closest('[role=status]')).toBeNull();
+    expect(at(w, 'recording-state').get('[role=status]').text()).toMatch(/^Recording/);
     expect(unsaved.get('c')!()).toBe(true);
     await at(w, 'record-stop').trigger('click');
     await settle();

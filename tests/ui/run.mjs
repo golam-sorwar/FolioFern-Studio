@@ -201,7 +201,7 @@ print(json.dumps(dict(exceptions=records('Exceptions'), matched=records('Matched
     assert.deepEqual([digest(pdf), digest(xlsx)], before);
   },
 
-  async 'data-studio'({ page, answer, out, tool, view, press }) {
+  async 'data-studio'({ page, answer, out, tool, view, press, crash }) {
     const source = join(out, 'right.csv');
     writeFileSync(source, 'ID,Amount\n007,10\n9007199254740993,31\n');
     const before = digest(source);
@@ -218,9 +218,19 @@ print(json.dumps(dict(exceptions=records('Exceptions'), matched=records('Matched
     await tab('Transform (0)');
     await view().getByLabel('Transform operation').selectOption('sort');
     await view().getByLabel('Target column').selectOption('Amount');
+    const checkpoint = page.waitForResponse((response) =>
+      response.url().endsWith('/call') && response.request().postDataJSON()?.do === 'keepReview',
+    );
     await press('Add step');
     const match = view().getByRole('button', { name: 'Match columns', exact: true });
     assert.equal(await match.isDisabled(), true);
+    assert.equal(await (await checkpoint).json(), true, 'the broker retained the queued transform');
+    await crash();
+    await page.getByRole('heading', { name: 'Changes that weren’t saved' }).waitFor();
+    await page.getByRole('button', { name: /^Open .* with its changes$/ }).click();
+    await view().getByRole('tab', { name: 'Transform (1)', exact: true }).waitFor();
+    await view().getByText(/Steps are unsaved/).waitFor();
+    assert.equal(await match.isDisabled(), true, 'restart must not apply a queued sort');
     await press('Apply preview');
     await match.click();
     await press('Compare tables');
@@ -686,7 +696,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       };
       navigator.mediaDevices.getUserMedia = async () => new MediaStream([await tone(1000)]);
       let firstPicture = true;
+      let refused = false;
       navigator.mediaDevices.getDisplayMedia = async (asked) => {
+        if (!refused) {
+          refused = true;
+          throw new DOMException('No screen selected', 'NotAllowedError');
+        }
         const c = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
         const g = c.getContext('2d');
         let turn = 0;
@@ -739,7 +754,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       }, readFileSync(file).toString('base64'));
 
     await tool('Capture and record');
-    await view().getByRole('button', { name: 'Take a screen picture' }).click();
+    const takeScreen = view().getByRole('button', { name: 'Take a screen picture' });
+    await takeScreen.focus();
+    await page.keyboard.press('Enter');
+    await view().getByRole('alert').filter({ hasText: 'Nothing was shared' }).waitFor();
+    assert.equal(await takeScreen.isEnabled(), true);
+    await takeScreen.click();
     await view().getByText('640 × 360 pixels').waitFor();
     await view().getByTestId('picture-frame').click();
     await view().getByText('#FF0000', { exact: true }).waitFor();
@@ -784,7 +804,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByRole('radio', { name: 'Screen' }).click();
     const state = view().getByTestId('recording-state');
     await view().getByRole('button', { name: 'Start recording' }).click();
-    await state.getByText('Recording', { exact: true }).waitFor();
+    await state.getByRole('status').filter({ hasText: /^Recording$/ }).waitFor();
+    await state.getByRole('timer').waitFor();
+    assert.equal(await state.getByRole('status').getByRole('timer').count(), 0);
     await page.waitForTimeout(2500);
     await view().getByRole('button', { name: 'Pause' }).click();
     await state.getByText('Paused').waitFor();

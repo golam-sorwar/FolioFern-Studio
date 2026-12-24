@@ -89,7 +89,7 @@ fn wave(source: &Source, points: usize) -> Result<Vec<u8>> {
         return Ok(vec![]);
     }
     let mut cmd = engine("ffmpeg")?;
-    cmd.args(["-nostdin", "-threads", "2"]);
+    cmd.args(["-nostdin", "-xerror"]);
     local_input(&mut cmd, &source.path)?;
     cmd.args([
         "-map",
@@ -121,7 +121,9 @@ fn wave(source: &Source, points: usize) -> Result<Vec<u8>> {
         odd = full % 2;
         buffer[0] = buffer[full - 1];
     }
-    let _ = child.wait();
+    if !child.wait()?.success() || at == 0 || odd != 0 {
+        return Err(FfError::damaged("the audio could not be read for the waveform"));
+    }
     Ok(peaks
         .into_iter()
         .map(|p| (p as f64 / 32768. * 100.).ceil().min(100.) as u8)

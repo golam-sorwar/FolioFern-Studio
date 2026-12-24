@@ -5,6 +5,7 @@ import type { OcrPage } from '@/bindings/OcrPage';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Point } from '@/bindings/Point';
 import { asError, take } from './bridge';
+import { mac } from './shortcuts';
 import { explain } from './format';
 
 /* ── What the web view offers ── */
@@ -180,8 +181,12 @@ export function support(h: Host): { picture: string; record: string; microphone:
 }
 
 /** Plain words for a refusal of the screen or the microphone. */
-export function mediaProblem(e: unknown, what: 'screen' | 'microphone'): string {
+export function mediaProblem(e: unknown, what: 'screen' | 'microphone', onMac = mac): string {
   const name = typeof e === 'object' && e !== null && 'name' in e ? String(e.name) : '';
+  if (onMac && (name === 'NotAllowedError' || name === 'SecurityError'))
+    return what === 'screen'
+      ? 'Nothing was shared. If you cancelled, try again. Otherwise check System Settings → Privacy & Security → Screen & System Audio Recording (Screen Recording on older Macs).'
+      : 'The microphone was not allowed. Check System Settings → Privacy & Security → Microphone, or turn “Record the microphone” off.';
   if (name === 'NotAllowedError' || name === 'SecurityError')
     return what === 'screen'
       ? 'Nothing was shared. The request was cancelled or refused. If the system refused it, allow screen recording in its privacy settings.'
@@ -191,6 +196,8 @@ export function mediaProblem(e: unknown, what: 'screen' | 'microphone'): string 
   if (name === 'NotReadableError')
     return `The system would not hand over the ${what}. Another program may be using it, or a permission is missing.`;
   if (name === 'TimeoutError') return 'No picture arrived from the shared screen.';
+  if (name === 'AbortError' && what === 'microphone')
+    return 'The microphone request stopped. Try again or turn the microphone off.';
   if (name === 'AbortError') return 'Sharing stopped before a picture arrived.';
   if (name === 'InvalidStateError') return 'The system did not take that as a request. Press the button again.';
   return what === 'screen' ? 'The screen could not be captured.' : 'The microphone could not be used.';

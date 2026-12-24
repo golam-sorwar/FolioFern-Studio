@@ -2,9 +2,10 @@
 name: ci
 on:
   push:
-    # Other branches are checked by their pull request. Checking both would do all work twice.
-    branches: [main]
+    # Verify stabilisation pushes before a pull request is opened.
+    branches: [main, quality/level5-stabilisation]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -202,6 +203,24 @@ jobs:
       - run: cargo build --locked --workspace --timings $FEATURES
       - run: cargo test --locked --workspace --no-fail-fast $FEATURES
         timeout-minutes: 45
+      - name: Mixed-direction PDF rotations and extraction
+        run: |
+          for seed in 2 13; do
+            result=$(cargo run --locked -p ff-pdf --example stress -- crates/pdf/tests/made/arabic.pdf "$seed" 100)
+            echo "$result"
+            grep -F 'arabic.pdf: ok 100 refused 0 bad 0 ' <<< "$result"
+          done
+      - name: Interrupted batch recovery and masked CLI exports
+        run: python3 tests/fixtures/check_cli.py
+      - name: Viewer memory and restart after 120 open and close cycles
+        if: runner.os == 'macOS'
+        run: FF_PROFILE=debug node scripts/measure.mjs --long
+      - name: Atomic Mac installation and upgrade
+        if: runner.os == 'macOS'
+        run: bash tests/fixtures/check_mac_install.sh
+      - name: Reopen eight OCR exports from a known receipt
+        if: runner.os == 'macOS'
+        run: python3 tests/fixtures/check_ocr.py /System/Library/Fonts/Supplemental/Arial.ttf
       - name: Browser for complete workflows, unless it was kept before
         if: runner.os == 'Linux'
         uses: actions/cache@v6

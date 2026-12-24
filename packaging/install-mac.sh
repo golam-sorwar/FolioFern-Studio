@@ -26,6 +26,48 @@ older_than() {
   }'
 }
 
+# Hash only the requested image. Never let a downloaded list choose files to open.
+verify_image() {
+  local file="$1" actual
+  actual=$(shasum -a 256 "$file") || return 1
+  LC_ALL=C awk -v file="$file" -v actual="$actual" '
+    $2 == file { count++; if ($0 != actual) bad=1 }
+    END { exit (count == 1 && !bad ? 0 : 1) }
+  ' sums
+}
+
+# Commit in one filesystem operation. A stopped upgrade must leave a launchable
+# application at the usual path. A first install must never replace a late arrival.
+commit_bundle() {
+  local source="$1" target="$2" original="$3" flags=4
+  if [ -n "$original" ]; then
+    [ ! -L "$target" ] && [ "$(stat -f '%d:%i:%c' "$target")" = "$original" ] || return 1
+    flags=2
+  fi
+  # The system JavaScript bridge calls renamex_np with RENAME_SWAP or RENAME_EXCL.
+  # Paths are arguments, including when a directory name contains quotes.
+  /usr/bin/osascript -l JavaScript - "$source" "$target" "$flags" "$original" <<'JS'
+function run(args) {
+  if (args[3]) {
+    // Keep an exclusive, nonblocking lock on the old bundle until this process exits.
+    // An installer starting after a swap must recognise the new bundle and stop.
+    ObjC.import('Foundation')
+    ObjC.bindFunction('open', ['int', ['char *', 'int']])
+    ObjC.bindFunction('flock', ['int', ['int', 'int']])
+    const fd = $.open(args[1], 0)
+    if (fd < 0 || $.flock(fd, 2 | 4) !== 0) throw Error('Could not lock the installed app.')
+    const attrs = $.NSFileManager.defaultManager.attributesOfItemAtPathError(args[1], null)
+    const device = attrs.objectForKey($.NSFileSystemNumber).stringValue.js
+    const inode = attrs.objectForKey($.NSFileSystemFileNumber).stringValue.js
+    if (args[3].split(':', 2).join(':') !== device + ':' + inode) throw Error('The installed app changed.')
+  }
+  ObjC.bindFunction('renamex_np', ['int', ['char *', 'char *', 'unsigned int']])
+  if ($.renamex_np(args[0], args[1], Number(args[2])) !== 0)
+    throw Error('Could not install safely on this volume.')
+}
+JS
+}
+
 main() {
   [ "$(uname)" = Darwin ] || { echo "This is for Macs. See the install guide for other systems." >&2; exit 1; }
   local from="${QUIREHUT_FROM:-https://github.com/golam-sorwar/QuireHut/releases/latest/download}"
@@ -44,7 +86,7 @@ main() {
   echo "Downloading QuireHut…"
   curl -fL --progress-bar -o "$work/$file" "$from/$file"
   curl -fsSL -o "$work/sums" "$from/SHA256SUMS.txt"
-  (cd "$work" && grep -E "  $file\$" sums | shasum -a 256 -c - >/dev/null) || {
+  (cd "$work" && verify_image "$file") || {
     echo "The download differs from the published checksum. Nothing was installed." >&2
     exit 1
   }
@@ -54,9 +96,10 @@ main() {
   [ -d "$work/image/QuireHut.app" ] || { echo "The disk image could not be opened." >&2; exit 1; }
 
   local candidate="$work/image/QuireHut.app" target="$to/QuireHut.app"
-  local version current staged
+  local version current staged original=""
   version=$(bundle_version "$candidate") || return 1
   if [ -e "$target" ] || [ -L "$target" ]; then
+    original=$(stat -f '%d:%i:%c' "$target") || return 1
     current=$(bundle_version "$target") || return 1
     if older_than "$version" "$current"; then
       echo "QuireHut $current is newer than the download ($version). Keeping the installed version." >&2
@@ -75,13 +118,12 @@ main() {
     echo "QuireHut opened during the download. Save your work and close it before updating." >&2
     return 1
   fi
-  if [ -d "$target" ]; then
-    mv "$target" "$staged/previous.app" || return 1
+  if ! commit_bundle "$staged/QuireHut.app" "$target" "$original"; then
+    echo "Installation stopped. Check $target and $staged before trying again." >&2
+    return 1
   fi
-  if ! mv "$staged/QuireHut.app" "$target"; then
-    if [ -d "$staged/previous.app" ]; then
-      mv "$staged/previous.app" "$target" || echo "Recover the previous app from $staged/previous.app" >&2
-    fi
+  if [ -n "$original" ] && [ "$(stat -f '%d:%i' "$staged/QuireHut.app")" != "${original%:*}" ]; then
+    echo "The old app changed during installation. It was kept in $staged." >&2
     return 1
   fi
   rm -rf "$staged"

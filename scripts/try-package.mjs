@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Installs a finished installer on a throw-away machine and uses it: `node scripts/try-package.mjs windows-x64`.
 // Meant for build servers. It changes the computer it runs on.
+import { measureIdle } from '../tests/fixtures/mac-idle.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -212,7 +213,11 @@ try {
 } catch (e) {
   console.log(`No picture of the screen: ${e.message}`);
 }
-close(child);
+try {
+  if (platform === 'darwin') await measureIdle(child);
+} finally {
+  close(child);
+}
 await wait(2000);
 for (const [k, v] of Object.entries(kept))
   assert.deepEqual(JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))[k], v, `the update lost the setting ${k}`);

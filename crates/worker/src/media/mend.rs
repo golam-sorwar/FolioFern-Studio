@@ -14,16 +14,7 @@ use std::{fs, path::Path, process::Command};
 /// The engine without its usual rule to stop at the first error, and with holes in the times filled.
 pub fn patient() -> Result<Command> {
     let mut cmd = engine("ffmpeg")?;
-    cmd.args([
-        "-nostdin",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-        "-threads",
-        "2",
-        "-filter_threads",
-        "2",
-    ]);
+    cmd.args(["-nostdin", "-nostats", "-progress", "pipe:1"]);
     Ok(cmd)
 }
 pub const PATIENCE: [&str; 4] = ["-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt"];

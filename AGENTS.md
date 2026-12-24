@@ -41,7 +41,7 @@ QuireHut is a desktop application for PDFs and pictures. Three promises decide e
 | `apps/desktop/src/bindings` | Types generated from Rust | Be edited by hand |
 | `apps/desktop/src-tauri` | The window, menus and packaging | Have document logic |
 | `tests/ui` | Complete workflows in a browser | |
-| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `models`, `measure`, `coverage`, `rules`, `tesseract`, `ffmpeg`, `installer-art`, `collect`, `updates`, `try-package`, `mac-build-tools`; checks: `test-cli`, `test-linux-setup`, `test-publish`, `check-agent-docs` | |
+| `scripts` | `setup`, `dev`, `test`, `package`, `notices`, `languages`, `models`, `measure`, `rules`, `tesseract`, `ffmpeg`, `installer-art`, `collect`, `updates`, `try-package`, `mac-build-tools`; checks: `test-cli`, `test-linux-setup`, `test-publish`, `check-agent-docs` | |
 
 Do not add a crate, a top-level folder or a dependency when an existing one will do. A new dependency needs a permissive licence, must work offline, and is followed by `node scripts/notices.mjs`.
 
@@ -125,11 +125,11 @@ Use a branch and a pull request unless the owner asked for a direct push. Fill i
 | When you change | Update |
 | --- | --- |
 | Something people see or use | `CHANGELOG.md`, `docs/help.md`, and the README if it is a main feature |
-| What is supported, or a gap | `docs/limitations.md`, `docs/coverage.md`, `docs/formats.md` |
+| What is supported, or a gap | `docs/limitations.md`, `docs/formats.md` |
 | Structure or an engine | `docs/architecture.md` and the table above |
 | Protection, permissions or parsing | `SECURITY.md` |
 | Speed or memory | `docs/performance.md` and `docs/benchmarks.md`, with numbers you measured |
-| State of the project | `docs/progress.md` |
+| Working notes, progress and release evidence | `.private/`, which Git ignores. Never `docs` or a commit. A gap that people notice also goes in `docs/limitations.md` |
 
 Write short sentences in plain English. Mark partial things as partial. Never write a number, a test result or a supported system that you have not seen.
 

@@ -1012,23 +1012,29 @@ export function formatRowLocations(leftRows: RowLocation[], rightRows: RowLocati
 export interface ComparedSide {
   handle: string | null;
   import: DataImportOptions;
-  table: DataTable;
+  table: DataTable | null;
 }
+
+type TransformDraft = { steps: TransformStep[]; applied: TransformStep[]; saved: boolean };
+type Transforms = Record<'left' | 'right', TransformDraft>;
+type RecoveredSide = { file: OpenedFile; options: DataImportOptions } | { table: DataTable } | { empty: true };
 
 export interface ComparedFrom {
   left: ComparedSide;
   right: ComparedSide;
   /** Files the tables were taken from. */
   origins: string[];
-  /** The result as compared, which the decisions belong to. */
-  base: ReconcileReport;
+  /** A recipe can be edited before a comparison exists. */
+  base: ReconcileReport | null;
+  transforms?: Transforms;
 }
 
 /** What was compared and decided when the application last ended unexpectedly. */
 export interface RecoveredReview {
   id: string;
-  left: { file: OpenedFile; options: DataImportOptions } | { table: DataTable };
-  right: { file: OpenedFile; options: DataImportOptions } | { table: DataTable };
+  left: RecoveredSide;
+  right: RecoveredSide;
+  transforms?: Transforms | null;
   options: ReconcileOptions;
   decisions: ManualDecision[];
   check: string;
@@ -1049,13 +1055,18 @@ export function reviewCheck(base: ReconcileReport): string {
 export function reviewKeeper(review: string): (decisions: ManualDecision[], from: ComparedFrom | null) => Promise<void> {
   /** The comparison that was described already. */
   let described: ComparedFrom | null = null;
+  // A failed reply can follow an actual write. Opt-out must also clear that checkpoint.
+  let attempted = false;
   let queue: Promise<void> = Promise.resolve();
   async function send(decisions: ManualDecision[], from: ComparedFrom | null): Promise<void> {
     if (!from) {
-      if (described) await call('keepReview', { review, decisions: [] });
+      if (attempted && !(await call('keepReview', { review, decisions: [] })))
+        throw new Error('Recovery could not clear the local copy.');
+      attempted = false;
       described = null;
       return;
     }
+    attempted = true;
     // With no decisions, omitting the comparison would delete the checkpoint.
     if (decisions.length && described === from && (await call('keepReview', { review, decisions }))) return;
     // A file is named, not copied. Its rows go along only if it no longer reads as it did.
@@ -1064,13 +1075,17 @@ export function reviewKeeper(review: string): (decisions: ManualDecision[], from
       return {
         left: side(from.left),
         right: side(from.right),
-        options: from.base.options,
-        check: reviewCheck(from.base),
+        options: from.base?.options ?? defaultReconcileOptions(),
+        check: from.base ? reviewCheck(from.base) : '',
+        transforms: from.transforms,
         origins: from.origins,
       };
     };
-    if (!(await call('keepReview', { review, decisions, from: say(false) })))
-      await call('keepReview', { review, decisions, from: say(true) });
+    if (
+      !(await call('keepReview', { review, decisions, from: say(false) })) &&
+      !(await call('keepReview', { review, decisions, from: say(true) }))
+    )
+      throw new Error('Recovery could not keep the original rows. Save your work separately.');
     described = from;
   }
   return (decisions, from) => {

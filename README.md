@@ -247,7 +247,7 @@ To change the code:
 
 This is an early version, tested most on Linux. On Windows and Mac, automatic checks install it, convert files and open it, but nobody has used it there by hand yet. Keep copies of important files.
 
-[Changes](CHANGELOG.md) · [Progress](docs/progress.md) · [Coverage of every requirement](docs/coverage.md) · [Performance](docs/performance.md) · [Known limits](docs/limitations.md)
+[Changes](CHANGELOG.md) · [Performance](docs/performance.md) · [Known limits](docs/limitations.md)
 
 ## Licence
 

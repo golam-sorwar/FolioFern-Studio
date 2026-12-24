@@ -455,12 +455,16 @@ if (props.files?.[0]) void show(props.files[0]);
       <p v-if="shotProblem" class="note bad" role="alert" data-testid="shot-problem">{{ shotProblem }}</p>
       <p v-if="countdown" class="countdown num" role="status">The picture is taken in {{ countdown }} s</p>
 
-      <p class="state" role="status" data-testid="recording-state" :data-phase="rec.phase">
+      <p class="state" data-testid="recording-state" :data-phase="rec.phase">
         <span v-if="rec.phase === 'recording' || rec.phase === 'paused'" class="dot" :class="rec.phase" aria-hidden="true" />
-        <strong>{{ says }}</strong>
-        <span v-if="['recording', 'paused', 'saving', 'done'].includes(rec.phase)" class="num" data-testid="recording-timer">{{
-          duration(rec.elapsed)
-        }}</span>
+        <strong role="status">{{ says }}</strong>
+        <span
+          v-if="['recording', 'paused', 'saving', 'done'].includes(rec.phase)"
+          class="num"
+          role="timer"
+          data-testid="recording-timer"
+          >{{ duration(rec.elapsed) }}</span
+        >
         <span v-if="rec.bytes" class="muted num">{{ bytes(rec.bytes) }}</span>
       </p>
       <p v-if="sound" class="muted" :class="{ 'note warn': sound.missing }" role="status" data-testid="recording-sound">

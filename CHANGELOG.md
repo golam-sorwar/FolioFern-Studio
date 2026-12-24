@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+- Restore queued and applied Data Studio steps separately after an interruption. Find and replace can target all columns.
+- Report unreadable audio instead of displaying a silent waveform. Limit decoder threads for each input.
+- Release viewer memory sooner after closing the last document.
+- Give Mac permission guidance and announce recording state changes without reading each timer tick.
+- Switch Mac app bundles in one step when updating from the terminal.
 - Use the scan resolution or rendered PDF resolution for OCR previews and reports.
-- Keep unrelated accessibility descriptions when changing PDF text or removing an object. Refuse a move that changes copied brackets in mixed-direction text.
+- Keep unrelated accessibility descriptions when changing PDF text or removing an object. Keep word boundaries and brackets when rotating mixed-direction text. Refuse changes that cannot preserve them.
 - Mask sensitive HAR addresses on both sides of a request. Review every page of entries and save or copy the masked set. Inspect a local file with `quirehut-cli har`.
 - Check the files in a Markdown ZIP and leave out names mentioned only in prose or ordinary code.
 - Confirm replacements against reviewed copies. Protect batch recovery files and prevent manifest files from overwriting inputs.

@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
 from PIL import Image
 
-CLI = Path(__file__).resolve().parents[2] / "target/debug/quirehut-cli"
+CLI = Path(__file__).resolve().parents[2] / "target/debug" / ("quirehut-cli.exe" if sys.platform == "win32" else "quirehut-cli")
 
 
 def digest(path):

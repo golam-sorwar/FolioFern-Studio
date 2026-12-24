@@ -2211,6 +2211,37 @@ fn review_decisions_survive_a_crash() {
     );
     a.call(json!({"do":"forgetUnsaved","id":list[0]["id"]})).unwrap();
     assert!(!kept.exists());
+
+    // A single table can have applied steps followed by edits that are still queued.
+    let sort = json!({"op":"sort","column":"id","numeric":false,"descending":true});
+    let transforms = json!({
+        "left":{"steps":[],"applied":[],"saved":true},
+        "right":{"steps":[sort,{"op":"remove-duplicates","columns":["id"],"keepLast":false}],
+                 "applied":[sort],"saved":false}
+    });
+    let mut recipe = from(json!([]));
+    recipe["left"]["handle"] = Value::Null;
+    recipe["transforms"] = transforms.clone();
+    recipe["check"] = json!("");
+    assert_eq!(keep(&a, vec![], Some(recipe.clone())), true);
+    // Both temporary tables are already on disk when an unnamed draft is refused.
+    let previous = parts(&a);
+    recipe["left"]["table"] = table("");
+    recipe["right"]["table"] = table("");
+    assert!(a
+        .call(json!({"do":"keepReview","review":"r1","decisions":[],"from":recipe}))
+        .is_err());
+    assert_eq!(parts(&a), previous);
+    restart(&mut a);
+    let list = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(list[0]["changes"], 2);
+    assert_eq!(list[0]["name"], "Table steps for Pasted cells");
+    let r = a.call(json!({"do":"recover","id":list[0]["id"]})).unwrap();
+    assert_eq!(r["review"]["transforms"], transforms);
+    assert_eq!(r["review"]["left"], json!({"empty":true}));
+    assert_eq!(r["review"]["right"]["table"]["rows"][0]["cells"], json!(["A1", "11"]));
+    a.call(json!({"do":"forgetUnsaved","id":list[0]["id"]})).unwrap();
+    assert!(!kept.exists());
 }
 
 #[test]
@@ -2248,6 +2279,17 @@ fn review_decisions_are_not_written_down_when_they_may_not_be() {
     assert_eq!(a.call(ask(json!([locked]))).unwrap(), true);
     assert!(!kept.exists());
 
+    let mut recipe = ask(json!([locked]));
+    recipe["from"]["transforms"] = json!({
+        "left":{"steps":[{"op":"append"}],"applied":[],"saved":false},
+        "right":{"steps":[],"applied":[],"saved":true}
+    });
+    assert!(a.call(recipe.clone()).is_err());
+    recipe["from"]["origins"] = json!(["no-longer-open"]);
+    assert!(a.call(recipe.clone()).is_err());
+    assert!(!kept.exists());
+    recipe["from"]["origins"] = json!([]);
+
     // The setting is off: what was kept goes, and nothing new is written.
     a.call(ask(json!([]))).unwrap();
     let mut settings = a.call(json!({"do":"settings"})).unwrap();
@@ -2255,6 +2297,7 @@ fn review_decisions_are_not_written_down_when_they_may_not_be() {
     a.call(json!({"do":"setSettings","settings":settings})).unwrap();
     assert!(!kept.exists());
     a.call(ask(json!([]))).unwrap();
+    assert_eq!(a.call(recipe).unwrap(), true);
     assert!(!kept.exists());
     assert!(a
         .call(json!({"do":"keepReview","review":"../x","decisions":decisions}))

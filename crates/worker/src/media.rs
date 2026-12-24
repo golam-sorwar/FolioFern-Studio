@@ -67,6 +67,9 @@ fn engine(name: &str) -> Result<Command> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .args(["-hide_banner", "-v", "error"]);
+    if name == "ffmpeg" {
+        c.args(["-filter_threads", "2", "-filter_complex_threads", "2"]);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -116,8 +119,17 @@ fn local_input(cmd: &mut Command, path: &Path) -> Result<()> {
     if !path.is_file() {
         return Err(FfError::invalid("select a regular media file"));
     }
-    cmd.args(["-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-i"])
-        .arg(std::path::absolute(path)?);
+    // Decoder options apply only to the next input. Repeat for every clip in a join.
+    cmd.args([
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        FORMATS,
+        "-threads",
+        "2",
+        "-i",
+    ])
+    .arg(std::path::absolute(path)?);
     Ok(())
 }
 const FORMATS: &str =
@@ -129,7 +141,7 @@ fn own_input(cmd: &mut Command, path: &Path, format: &str) {
     if format == "concat" {
         cmd.args(["-safe", "0", "-auto_convert", "0"]);
     }
-    cmd.arg("-i").arg(path);
+    cmd.args(["-threads", "2", "-i"]).arg(path);
 }
 
 /// Turns HDR into the colours of ordinary screens. The engine reads the original colours from the video itself.
@@ -358,17 +370,7 @@ fn follow(mut cmd: Command, phase: &str, seconds: f64, progress: &Progress<'_>) 
 
 fn ffmpeg() -> Result<Command> {
     let mut cmd = engine("ffmpeg")?;
-    cmd.args([
-        "-nostdin",
-        "-nostats",
-        "-xerror",
-        "-progress",
-        "pipe:1",
-        "-threads",
-        "2",
-        "-filter_threads",
-        "2",
-    ]);
+    cmd.args(["-nostdin", "-nostats", "-xerror", "-progress", "pipe:1"]);
     Ok(cmd)
 }
 
@@ -1884,6 +1886,22 @@ mod tests {
     use super::*;
     use serde_json::json;
     use source::probe;
+
+    #[test]
+    fn decoder_threads_are_limited_for_each_input() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut cmd = Command::new("ffmpeg");
+        local_input(&mut cmd, file.path()).unwrap();
+        local_input(&mut cmd, file.path()).unwrap();
+        own_input(&mut cmd, file.path(), "concat");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(
+            args.windows(3)
+                .filter(|a| a[0] == "-threads" && a[1] == "2" && a[2] == "-i")
+                .count(),
+            3
+        );
+    }
 
     #[test]
     fn budgets_allow_for_mux_and_every_track() {

@@ -638,6 +638,8 @@ pub enum Command {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Compared {
+    #[serde(default)]
+    pub transforms: Option<crate::recovery::Transforms>,
     pub left: ComparedSide,
     pub right: ComparedSide,
     pub options: ReconcileOptions,

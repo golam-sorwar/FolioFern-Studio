@@ -133,6 +133,15 @@ pages[0].save(d + "/long.pdf", save_all=True, append_images=pages[1:], resolutio
     await call('tile', { session: o.session, page: 0, scale: 1.25, x: 0, y: 0, w: 512, h: 512 });
     return o.session;
   };
+  const viewing = () => {
+    // Limit argument inspection to children of the disposable test harness.
+    const children = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' })
+      .trim().split('\n').map((line) => line.trim().split(/\s+/)).filter(([, ppid]) => Number(ppid) === server.pid);
+    if (!children.length) return false;
+    const pids = [server.pid, ...children.map(([pid]) => pid)].join(',');
+    const command = execFileSync('ps', ['-ww', '-p', pids, '-o', 'args='], { encoding: 'utf8' });
+    return /quirehut-worker\s+view(?:\s|$)/.test(command);
+  };
   const times = [];
   for (let i = 0; i < 5; i++) {
     const begin = performance.now();
@@ -151,9 +160,25 @@ pages[0].save(d + "/long.pdf", save_all=True, append_images=pages[1:], resolutio
       return family(server.pid);
     };
     for (let i = 0; i < 5; i++) await call('close', { session: await first() });
-    const before = await settle();
-    for (let i = 0; i < 30; i++) await call('close', { session: await first() });
-    add('Memory after 30 more openings', `${mib(before)}, then ${mib(await settle())}`, 'no steady growth');
+    const cycles = process.argv.includes('--long') ? 120 : 30;
+    const rss = [await settle()];
+    if (cycles === 120 && !viewing()) throw Error('Could not observe the viewer process');
+    for (let i = 1; i <= cycles; i++) {
+      await call('close', { session: await first() });
+      if (i % 10 === 0) rss.push(await settle());
+    }
+    if (rss.some((value) => !Number.isFinite(value) || value <= 0)) throw Error('Missing resident memory sample');
+    add(`RSS at baseline and every 10 open/close cycles through ${cycles}`, rss.map(mib).join(', '), 'no steady growth');
+    if (cycles === 120) {
+      if (rss.every((value, i) => i === 0 || value > rss[i - 1]))
+        throw Error(`RSS rose at every sample: ${rss.map(mib).join(', ')}`);
+      const start = performance.now();
+      while (viewing() && performance.now() - start < 20000) await sleep(500);
+      if (viewing()) throw Error('Viewer still holds memory 20 seconds after the last close');
+      add('RSS after closing the final document', mib(await settle()), 'viewer stopped');
+      await call('close', { session: await first() });
+      if (!viewing()) throw Error('The viewer did not restart');
+    }
   }
 
   const f = await pick('photo.jpg');
