@@ -13,13 +13,11 @@ Free and open source. No account, no uploads, no watermarks, no tracking.
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
-**[Download](#download)** · [What it does](#what-it-does) · [Next version](#in-the-next-version) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
+**[Download](#download)** · [What it does](#what-it-does) · [New in 0.5.0](#new-in-050) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
 
 </div>
 
 ![Rewriting a paragraph in a PDF, with the page list on the left and text settings on the right](docs/screenshots/edit-pdf.webp)
-
-<sub>The pictures on this page show the next version. The tools of 0.4.1 are the same unless [listed below](#in-the-next-version), but its sidebar and toolbars look different.</sub>
 
 ## Why QuireHut
 
@@ -34,7 +32,7 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 
 ## Download
 
-This is version 0.4.1. [What is new in it](CHANGELOG.md#041)
+This is version 0.5.0. [What is new in it](CHANGELOG.md#050--data-files-and-capture)
 
 | Your computer | Download | Then |
 | --- | --- | --- |
@@ -63,7 +61,7 @@ GitHub counts how often a file was fetched, not who fetched it. The application 
 </details>
 
 > [!IMPORTANT]
-> **Still on 0.4.0? Update.** Version 0.4.1 fixes three faults: areas marked for redaction could stay readable, added text could be left out of a saved file, and page numbers printed as 000001.
+> **Still on 0.4.0? Update.** It has three faults that are fixed since: areas marked for redaction could stay readable, added text could be left out of a saved file, and page numbers printed as 000001.
 
 <a id="opening-it-on-a-mac"></a>
 
@@ -91,7 +89,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 <details>
 <summary><b>Update, remove, or solve a problem</b></summary>
 
-**Update:** download the new version and install it over the old one. Version 0.4.1 keeps the settings, history and recipes of earlier versions. It never goes online, so it doesn't look for updates. To hear about new versions, choose **Watch → Custom → Releases** at the top of this page.
+**Update:** download the new version and install it over the old one. Your settings, history and recipes are kept. From 0.5.0 on, **Settings → Updates** can look for a new version, but only when you ask or turn it on. Earlier versions can't. To hear about new versions by e-mail, choose **Watch → Custom → Releases** at the top of this page.
 
 **Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove quire-hut`.
 
@@ -130,11 +128,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 | ![Markdown Studio with the source, a table and a diagram beside their preview](docs/screenshots/markdown.webp) | ![All tools, sorted by kind](docs/screenshots/all-tools.webp) |
 | ![Making a picture smaller, compared with the original](docs/screenshots/compress.webp) | ![Resizing a picture, in dark colours](docs/screenshots/resize-dark.webp) |
 
-<a id="in-the-next-version"></a>
-
-### In the next version
-
-These are in the source code and not in the 0.4.1 downloads yet. You can try them if you [build it yourself](#build-it-yourself).
+### New in 0.5.0
 
 | | |
 | --- | --- |
@@ -154,7 +148,7 @@ These are in the source code and not in the 0.4.1 downloads yet. You can try the
 
 Three things to try:
 
-- **Change a word in a PDF:** open it, choose **Edit original** and **Type** (in the next version, **Edit** and **Type**), click a paragraph and write.
+- **Change a word in a PDF:** open it, choose **Edit** and **Type**, click a paragraph and write.
 - **Make a file fit an upload limit:** choose **Compress PDF** or **Compress image** and give the largest size, such as 200 KB.
 - **Search a scan:** choose **Recognise text**. The page looks the same, and its words can be found and copied.
 
@@ -174,7 +168,7 @@ quirehut-cli help
 ```
 
 > [!NOTE]
-> In version 0.4.1 the command is still called `foliofern`. Use that name in its place. The commands in the second block below come with the next version.
+> Up to version 0.4.1 the command was called `foliofern`. Change the name in your own scripts.
 
 ```sh
 quirehut-cli compare old.docx new.docx

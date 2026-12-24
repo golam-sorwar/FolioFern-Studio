@@ -61,7 +61,7 @@ The engine and the interface were each reviewed for defects and security. The de
 
 ## Decisions for the owner
 
-- Decide when to publish the next version. Pushing also starts the checks on Windows and macOS.
+- Decide when to publish a new version. Pushing also starts the checks on Windows and macOS.
 - Provide signing certificates for the installers when a release is planned.
 - Approve or decline local-network access for X02 (optional nearby phone/computer transfer).
 
