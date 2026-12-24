@@ -72,7 +72,7 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 | Data Studio | The window can open CSV, TSV, Excel, JSON, XML, HTML and Markdown, and paste cells from the left or right table card. Wide previews and mapping lists show a window at a time. HTML and Markdown use the first table. Nested JSON or XML can name where the records are after the file opens. A single line before CSV headings is skipped with a note. A PDF or OCR table comes from the table review |
 | Updates | Checks GitHub Releases only when you ask, or once a day if enabled. Both network options start off. Installation needs a packaged build and a signed published release; this development copy stays unchanged. The local update download, signature check and disposable macOS install passed; a published feed and Windows or Linux packages were not tried |
 | Developer Tools | The tested engines live in the program. The page still previews with its own copy, so the two can disagree |
-| Screen capture | The page can annotate a picture you already have. It does not call the system capture tool, and it does not record a microphone |
+| Screen capture | Not ready: the page can't open a picture, its annotations are not saved and its text reading is a stand-in. It does not call the system capture tool, and it does not record a microphone |
 
 ## Not verified
 

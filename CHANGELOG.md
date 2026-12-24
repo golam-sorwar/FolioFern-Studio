@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Saving, printing or passing a PDF on no longer leaves out typed text or a drawing that was not added yet
+- Areas marked for redaction can't be left readable without your knowing: QuireHut asks whether to remove them first
+- Page numbers read 1, 2, 3 again instead of 000001. Zeros are only added to Bates numbers
 - The sidebar is Home, All tools, Batch, History and Settings. Pinned shortcuts sit under those, and every tool remains in All tools. An open PDF or picture stays in its tab when you choose an action that fits it. Home and All tools name that file before using it. Search for “compare folders” opens that panel in Files.
 - **Files** compares two folders, plans a sync, packs ZIP, TAR and TAR.GZ, and prepares an offline copy from a list of checksums. 7z is not available. A password is used once and not kept.
 - **Data Studio** opens CSV, TSV, Excel, JSON, XML, HTML and Markdown, matches columns and saves the rows that differ. Pasted cells open from the left or right table card, read only when you choose a side. Wide previews and mapping lists scroll without stretching the page or slowing down. HTML and Markdown use the first table. A reviewed PDF table can be opened there with its cells.

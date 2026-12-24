@@ -62,6 +62,13 @@ GitHub counts how often a file was fetched, not who fetched it. The application 
 
 </details>
 
+> [!WARNING]
+> **Three things to watch in 0.4.0.** They are fixed in the next version.
+>
+> - **Redaction:** marking an area removes nothing by itself. Press **Remove marked content** before you save, then open the saved file and search for what should be gone.
+> - **Adding to a page:** text or a drawing you have prepared is left out of the saved file until you press **Add to page**, or **Add** for a comment.
+> - **Page numbers** print as 000001. Write the text as `{bates} / {total}` and set **Bates digits**, which then appears, to 1.
+
 <a id="opening-it-on-a-mac"></a>
 
 ### The first start
@@ -138,7 +145,7 @@ These are in the source code and not in the 0.4.0 downloads yet. You can try the
 | **A calmer window** | Home, All tools, Batch, History and Settings in the sidebar, with your own pinned tools below. An open file stays in its tab from one tool to the next |
 | **[Data Studio](docs/help.md#data-studio)** | Compare two tables from Excel, CSV, JSON, XML, web pages or Markdown, and save the rows that differ |
 | **[Files](docs/help.md#files)** | Rename many files, compare and sync two folders, and pack or open ZIP and TAR, each with a preview first |
-| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours and QR codes, without a website |
+| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours and barcode text, without a website |
 | **Reading** | Read aloud with the voices of your computer, focus mode, a magnifier, and search in every open PDF |
 | **Scanning and printing** | Choose the output apart from the profile, scan one page again, print several files in order with a proof copy |
 | **[Updates](docs/help.md#updates)** | Look for a new version when you ask. Checking by itself is off until you turn it on |

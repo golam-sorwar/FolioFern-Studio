@@ -4,6 +4,8 @@ Everything happens on this computer. Results are new files unless you choose Rep
 
 This page describes the next version. In 0.4.0 the sidebar looks different, **Edit** is called **Edit original**, the command is `foliofern` instead of `quirehut-cli`, and [Data Studio](#data-studio), [Files](#files), [Developer Tools](#developer-tools), [Capture](#capture), [Updates](#updates) and the reading tools are missing.
 
+Before you rely on 0.4.0, read [the three things to watch](../README.md#download).
+
 **Jump to:** [Edit a PDF](#edit-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
 
 ## Start
@@ -135,6 +137,8 @@ Press **Ctrl+K** (**⌘K**) and type a request, such as "compress below 2 MB" or
 
 Text that can't be changed safely says why.
 
+Saving or printing adds what you have typed or drawn but not yet added. If areas are still marked for redaction, QuireHut asks first whether to remove their content. In 0.4.0 it does neither, so press **Add to page** or **Remove marked content** yourself and check the saved file.
+
 **Covering is not removing.** A black box or a highlight leaves the text in the file. Only Redact removes it. Redacted documents become pictures, so they can't be searched afterwards.
 
 ### Change what is already on the page
@@ -251,6 +255,9 @@ Finds what differs between two tables, such as a bank export and your own list. 
 
 A table you checked under **Choose tables in a PDF** can be opened here with its cells. The other tabs join, filter and clean a table. Your files are never changed.
 
+> [!WARNING]
+> Check amounts yourself. Written as 2,300.00, $250 or (40.00), equal amounts can show as **Changed** and be left out of totals. After you open another file, compare again, as the earlier result stays on screen.
+
 ## Updates
 
 Open **Settings → Updates** to check for a newer version by hand. QuireHut contacts GitHub Releases only when you ask, or once a day if **Check automatically** is on. Both network options are off by default. **Download in the background** downloads an offered update while you keep working; you still choose when to install it.
@@ -264,9 +271,9 @@ GitHub sees your IP address when QuireHut checks for an update. No account is ne
 Every change is shown first, and nothing happens until you agree.
 
 - **Rename:** find and replace, numbers, dates or a pattern for many files. **Undo last rename** takes it back.
-- **Compare and sync:** see what differs between two folders, then update the second one or both. Files are only deleted when you ask for it and confirm it again.
+- **Compare and sync:** see what differs between two folders, then update the second one or both. Files are only deleted when you ask for it and confirm it again. **Sync** acts on the preview you see, so press **Preview** again after you change a folder or a choice.
 - **Pack and open** ZIP, TAR and TAR.GZ. 7z can't be read or written. A password is used once and not kept.
-- **Offline transfer:** a list of files with their checksums that travels with them on a drive. On the other computer it shows whether everything arrived whole.
+- **Offline transfer:** make a list of files with their checksums, then copy the files to another folder, each checked against the list. The window can save the list but not open a saved one, so checking on another computer needs the command line. Until you restart QuireHut, a file it has counted as verified is not looked at again, even if you deleted the copy or chose another folder, so open the folder and check.
 
 To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-safely).
 
@@ -276,16 +283,16 @@ Small tools for text you would otherwise paste into a website. Everything stays 
 
 | Group | For example |
 | --- | --- |
-| Structured data, schema and code | Format and convert JSON, make types from a sample |
+| Structured data, schema and code | Format and convert JSON, make types from a sample (try the result before you rely on it) |
 | Text and encoding | Base64, URLs, HTML letters, sorting lines, code points |
 | Utilities | Regular expressions, UUIDs, times, cron |
 | Logs and .env | Filter a log, compare two .env files |
 | HAR and JWT | Read a recording of web traffic or a token. A token is read, not verified |
-| Design, QR and barcodes | Contrast of two colours, gradients, sizes, QR codes for links and Wi-Fi, EAN-13 |
+| Design, QR and barcodes | Contrast of two colours, gradients, sizes, the text to put in a link or Wi-Fi QR code (the code itself isn't drawn), EAN-13 |
 
 ## Capture
 
-Annotate, measure and read the text of a picture you already have. **Taking the screen and recording it don't work yet**, and the page says so. Take the picture with your system, then open it here.
+**This page isn't ready.** It doesn't take or record the screen, and it can't open a picture yet. Take the picture with your system, then open it from **Open files** to edit it or read its text.
 
 ## When something is missing
 
