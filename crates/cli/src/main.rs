@@ -3,6 +3,7 @@
 //! Exit codes: 0 everything succeeded, 1 at least one file failed, 2 the request was not valid.
 mod copy;
 mod local;
+mod mail;
 use clap::{Args, Parser, Subcommand};
 use ff_core::{
     protocol::{Answer, Ask, Input},
@@ -415,6 +416,8 @@ enum Cmd {
         #[command(subcommand)]
         action: ManifestCmd,
     },
+    /// Inspect and manage the QuireHut Email Sandbox
+    Mail(mail::MailArgs),
 }
 
 #[derive(Subcommand)]
@@ -772,6 +775,7 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         }
         Cmd::Inspect { files, json } => return inspect(files, json),
         Cmd::Copy(a) => return copy::copy(a),
+        Cmd::Mail(a) => return mail::run(a),
         Cmd::Data {
             left,
             right,

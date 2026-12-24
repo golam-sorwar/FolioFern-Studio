@@ -139,6 +139,16 @@ const flows = {
     await press('Clear');
     assert.equal(await input.inputValue(), '');
     assert.equal(await view().getByTestId('copy-output-btn').isDisabled(), true);
+    await view().getByTestId('tool-tab-design').click();
+    await press('HTML Preview');
+    await view()
+      .getByLabel('HTML snippet', { exact: true })
+      .fill('<h3 style="color:rgb(200, 0, 0)">Rendered card</h3><script>alert(1)</script>');
+    const inner = view().getByTestId('html-preview').contentFrame();
+    const heading = inner.getByRole('heading', { name: 'Rendered card' });
+    await heading.waitFor();
+    assert.equal(await heading.evaluate((el) => getComputedStyle(el).color), 'rgb(200, 0, 0)');
+    assert.equal(await inner.locator('script').count(), 0);
   },
 
   async 'reviewed-ledger'({ page, answer, tool, choose, press, view, home, out }) {

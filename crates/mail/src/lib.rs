@@ -1,0 +1,490 @@
+//! Local Email Sandbox: loopback SMTP capture, SQLite history, inspection and REST API.
+pub mod api;
+pub mod mime;
+pub mod service;
+pub mod smtp;
+pub mod store;
+pub mod validate;
+
+pub use service::{MailEvent, MailService};
+pub use store::Store;
+
+use ff_core::{FfError, Result};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+fn invalid(s: impl Into<String>) -> FfError {
+    FfError::invalid(s)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailRoutingRule {
+    pub id: String,
+    #[serde(default)]
+    pub match_recipient: String,
+    #[serde(default)]
+    pub match_subject: String,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MailFailureKind {
+    TemporaryFailure,
+    PermanentRejection,
+    RecipientRejection,
+    AuthenticationFailure,
+    SlowResponse,
+    ConnectionInterruption,
+    MessageSizeRejection,
+    RateLimit,
+    SelectedMessage,
+    RetryThenSuccess,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct MailSimulationRule {
+    pub id: String,
+    pub kind: MailFailureKind,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub match_sender: String,
+    #[serde(default)]
+    pub match_recipient: String,
+    #[serde(default)]
+    pub match_subject: String,
+    #[serde(default)]
+    pub after_messages: u32,
+    #[serde(default)]
+    pub fail_times: Option<u32>,
+    #[serde(default)]
+    pub delay_ms: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailProject {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub api_host: String,
+    pub api_port: u16,
+    pub auth_required: bool,
+    pub smtp_user: String,
+    pub smtp_password: String,
+    pub auto_start: bool,
+    /// 0 keeps messages until they are deleted.
+    pub retention_days: u32,
+    /// 0 keeps every message.
+    pub max_messages: u32,
+    pub notifications: bool,
+    #[serde(default)]
+    pub routing_rules: Vec<MailRoutingRule>,
+    #[serde(default)]
+    pub simulations: Vec<MailSimulationRule>,
+}
+
+impl MailProject {
+    pub fn default_project(name: &str, id: &str, smtp_port: u16, api_port: u16) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            color: "#0d5c36".into(),
+            smtp_host: "127.0.0.1".into(),
+            smtp_port,
+            api_host: "127.0.0.1".into(),
+            api_port,
+            auth_required: false,
+            smtp_user: "dev".into(),
+            smtp_password: String::new(),
+            auto_start: false,
+            retention_days: 0,
+            max_messages: 0,
+            notifications: false,
+            routing_rules: vec![],
+            simulations: vec![],
+        }
+    }
+    pub fn check(&self) -> Result<()> {
+        let name = self.name.trim();
+        if name.is_empty() || self.name.len() > 80 || self.name.chars().any(char::is_control) {
+            return Err(invalid("enter a project name up to 80 characters"));
+        }
+        if self.id.is_empty()
+            || self.id.len() > 64
+            || !self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(invalid("invalid project id"));
+        }
+        if !self.color.starts_with('#') || (self.color.len() != 4 && self.color.len() != 7) {
+            return Err(invalid("choose a six-digit colour such as #0d5c36"));
+        }
+        let short = |s: &str| s.len() <= 120 && !s.chars().any(char::is_control);
+        if !short(&self.smtp_host)
+            || self.smtp_host.trim().is_empty()
+            || !short(&self.api_host)
+            || self.api_host.trim().is_empty()
+        {
+            return Err(invalid("enter a valid host name or address"));
+        }
+        if self.smtp_port == 0 || self.api_port == 0 || self.smtp_port == self.api_port {
+            return Err(invalid("choose different ports above 0 for SMTP and the local API"));
+        }
+        if self.smtp_user.len() > 120 || self.smtp_password.len() > 200 {
+            return Err(invalid("the SMTP credentials are too long"));
+        }
+        if self.auth_required && (self.smtp_user.trim().is_empty() || self.smtp_password.is_empty()) {
+            return Err(invalid(
+                "enter an SMTP username and password, or turn off authentication",
+            ));
+        }
+        if self.retention_days > 3650 || self.max_messages > 1_000_000 {
+            return Err(invalid("choose a smaller retention limit"));
+        }
+        if self.routing_rules.len() > 100 || self.simulations.len() > 100 {
+            return Err(invalid("too many rules"));
+        }
+        for r in &self.simulations {
+            if r.delay_ms > 60_000 || r.after_messages > 1_000_000 || r.fail_times.is_some_and(|n| n > 1_000_000) {
+                return Err(invalid("simulation limits are too large"));
+            }
+            if !short(&r.match_sender) || !short(&r.match_recipient) || !short(&r.match_subject) {
+                return Err(invalid("simulation match values are too long"));
+            }
+        }
+        for r in &self.routing_rules {
+            if !short(&r.match_recipient) || !short(&r.match_subject) || !short(&r.tag) || !short(&r.folder) {
+                return Err(invalid("routing rule values are too long"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailServiceStatus {
+    pub project_id: String,
+    pub smtp_running: bool,
+    pub api_running: bool,
+    pub smtp_address: String,
+    pub api_address: String,
+    pub smtp_error: Option<String>,
+    pub api_error: Option<String>,
+    pub suggestions: Vec<String>,
+}
+
+impl MailServiceStatus {
+    pub fn stopped(project: &MailProject) -> Self {
+        Self {
+            project_id: project.id.clone(),
+            smtp_running: false,
+            api_running: false,
+            smtp_address: format!("{}:{}", project.smtp_host, project.smtp_port),
+            api_address: format!("http://{}:{}", project.api_host, project.api_port),
+            smtp_error: None,
+            api_error: None,
+            suggestions: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailTestResult {
+    pub ok: bool,
+    pub message: String,
+    pub steps: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailSendResult {
+    pub accepted: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MailFlags {
+    pub read: Option<bool>,
+    pub starred: Option<bool>,
+    pub folder: Option<String>,
+    pub add_tag: Option<String>,
+    pub remove_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailMessage {
+    pub id: i64,
+    pub project_id: String,
+    pub folder: String,
+    pub from_name: String,
+    pub from_address: String,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub reply_to: Vec<String>,
+    pub subject: String,
+    pub preview: String,
+    pub received_at: String,
+    pub at_ms: i64,
+    pub size: u64,
+    pub read: bool,
+    pub starred: bool,
+    pub has_attachments: bool,
+    pub attachment_count: u32,
+    pub tags: Vec<String>,
+    pub message_id: String,
+    pub in_reply_to: String,
+    pub conversation_id: String,
+    pub duplicate_of: Option<i64>,
+    pub encoding: String,
+    pub envelope_from: String,
+    pub envelope_to: Vec<String>,
+    pub validation_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct MailAttachment {
+    pub index: u32,
+    pub filename: String,
+    pub content_type: String,
+    pub size: u64,
+    pub content_id: String,
+    pub inline: bool,
+    pub data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailLink {
+    pub url: String,
+    pub text: String,
+    pub kind: String,
+    pub context: String,
+    pub secure: bool,
+    pub local: bool,
+    pub valid: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailEnvelope {
+    pub helo: String,
+    pub from: String,
+    pub to: Vec<String>,
+    pub remote_addr: String,
+    pub auth_user: String,
+    pub received_at: String,
+    pub tls: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailValidation {
+    pub code: String,
+    pub severity: String,
+    pub title: String,
+    pub next: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailMessageDetail {
+    pub message: MailMessage,
+    pub text: String,
+    pub html: String,
+    pub raw: String,
+    pub headers: Vec<MailHeader>,
+    pub attachments: Vec<MailAttachment>,
+    pub links: Vec<MailLink>,
+    pub envelope: MailEnvelope,
+    pub validation: Vec<MailValidation>,
+    pub verification_codes: Vec<String>,
+    pub reset_links: Vec<String>,
+    pub activation_links: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, optional_fields)]
+pub struct MailInboxQuery {
+    pub folder: String,
+    pub search: String,
+    pub tag: String,
+    pub unread_only: bool,
+    pub starred_only: bool,
+    pub has_attachments: bool,
+    pub duplicates_only: bool,
+    pub from: String,
+    pub subject: String,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+impl Default for MailInboxQuery {
+    fn default() -> Self {
+        Self {
+            folder: String::new(),
+            search: String::new(),
+            tag: String::new(),
+            unread_only: false,
+            starred_only: false,
+            has_attachments: false,
+            duplicates_only: false,
+            from: String::new(),
+            subject: String::new(),
+            limit: 200,
+            offset: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailFolderCount {
+    pub name: String,
+    pub count: u32,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailTagCount {
+    pub name: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailInboxPage {
+    pub messages: Vec<MailMessage>,
+    pub total: u32,
+    pub folders: Vec<MailFolderCount>,
+    pub tags: Vec<MailTagCount>,
+    pub conversations: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailAttempt {
+    pub id: i64,
+    pub project_id: String,
+    pub at: String,
+    pub at_ms: i64,
+    pub envelope_from: String,
+    pub recipients: Vec<String>,
+    pub subject: String,
+    pub outcome: String,
+    pub code: u16,
+    pub reason: String,
+    pub rule_id: Option<String>,
+    pub message_id: Option<i64>,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailStats {
+    pub total_messages: u32,
+    pub today_messages: u32,
+    pub unread: u32,
+    pub duplicates: u32,
+    pub accepted_attempts: u32,
+    pub rejected_attempts: u32,
+    pub storage_bytes: u64,
+    pub message_bytes: u64,
+    pub attachment_bytes: u64,
+    pub processing_errors: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailProjectView {
+    pub project: MailProject,
+    pub status: MailServiceStatus,
+    pub stats: MailStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailOverview {
+    pub total_messages: u32,
+    pub today_messages: u32,
+    pub active_projects: u32,
+    pub accepted_attempts: u32,
+    pub rejected_attempts: u32,
+    pub duplicates: u32,
+    pub storage_bytes: u64,
+    pub recent_attempts: Vec<MailAttempt>,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailWorkspace {
+    pub projects: Vec<MailProjectView>,
+    pub overview: MailOverview,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailDifference {
+    pub field: String,
+    pub left: String,
+    pub right: String,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailComparison {
+    pub left: i64,
+    pub right: i64,
+    pub differences: Vec<MailDifference>,
+}

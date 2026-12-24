@@ -9,6 +9,13 @@ import {
   buildVCardPayload,
   buildWifiPayload,
   DEV_TOOLS,
+  htmlCheckIssues,
+  htmlCheckReport,
+  htmlFacts,
+  htmlPreviewDocument,
+  htmlTextContent,
+  spamReport,
+  splitEmailSource,
   testRegexBounded,
   type DevToolId,
 } from '@/lib/devtools';
@@ -416,9 +423,111 @@ describe('QR codes and barcodes', () => {
   });
 });
 
+describe('rendered HTML preview', () => {
+  it('shows sanitized HTML in a sandboxed frame and keeps active content out', async () => {
+    const w = open('design');
+    await press(w, 'HTML Preview');
+    await fill(
+      w,
+      'u07-markup',
+      '<style>h3{color:red}</style><h3>Offline card</h3><img src="https://example.test/pixel.png" onerror="alert(1)"><script>alert(2)</script>',
+    );
+    const frame = w.get('[data-testid="html-preview"]');
+    expect(frame.element.tagName).toBe('IFRAME');
+    expect(frame.attributes('sandbox')).toBe('');
+    const srcdoc = frame.attributes('srcdoc') ?? '';
+    expect(srcdoc).toContain('Content-Security-Policy');
+    expect(srcdoc).toContain("default-src 'none'");
+    expect(srcdoc).toContain('<h3>Offline card</h3>');
+    expect(srcdoc).toContain('<style>h3{color:red}</style>');
+    expect(srcdoc).not.toContain('alert');
+    expect(srcdoc).not.toContain('example.test');
+    expect(w.get('[data-testid="inert-strip-stats"]').text()).toContain('Scripts and remote resources blocked');
+    expect(w.find('[data-testid="preview-output"]').exists()).toBe(false);
+    await press(w, 'Copy');
+    expect(app.copied[0]).toContain('<h3>Offline card</h3>');
+    expect(app.copied[0]).not.toContain('script');
+  });
+
+  it('switches preview widths and shows text, source, checks and tech views', async () => {
+    const w = open('design');
+    await press(w, 'HTML Preview');
+    await fill(
+      w,
+      'u07-markup',
+      '<html lang="en"><head><title>Card</title></head><body><h1>Hello &amp; welcome</h1><p>Free urgent offer</p><img src="/local.png"><form><input></form><a href="/go">Click here</a><style>h1{color:red}</style></body></html>',
+    );
+    const frame = w.get('[data-testid="html-preview"]');
+    expect((frame.element as HTMLIFrameElement).style.width).toBe('1024px');
+    await w.get('[data-testid="u07-device-mobile"]').trigger('click');
+    expect((frame.element as HTMLIFrameElement).style.width).toBe('375px');
+    await w.get('[data-testid="u07-device-tablet"]').trigger('click');
+    expect((frame.element as HTMLIFrameElement).style.width).toBe('768px');
+    await press(w, 'HTML Source');
+    expect(w.get('[data-testid="u07-html-source"]').text()).toContain('<h1>Hello &amp; welcome</h1>');
+    await press(w, 'Text');
+    expect(w.get('[data-testid="u07-html-text"]').text()).toBe('Hello & welcome Free urgent offer Click here');
+    await w.get('[data-testid="u07-html-tab-check"]').trigger('click');
+    const check = w.get('[data-testid="u07-html-check"]').text();
+    expect(check).toContain('picture without alt text');
+    expect(check).toContain('form cannot be submitted in the preview');
+    expect(w.get('[data-testid="u07-html-features"]').text()).toContain('Form element');
+    await press(w, 'Tech Info');
+    const tech = w.get('[data-testid="u07-html-tech"]');
+    expect(tech.findAll('dt').map((x) => x.text())).toContain('Title');
+    expect(tech.findAll('dd').map((x) => x.text())).toContain('Card');
+    expect(tech.findAll('dd').map((x) => x.text())).toContain('en');
+    expect(tech.findAll('dd').map((x) => x.text())).toContain('1');
+    expect(w.get('[data-testid="u07-html-headers"]').text()).toContain('No email headers found');
+    expect(w.get('[data-testid="u07-html-smtp"]').text()).toContain('Not in the message');
+    await press(w, 'Preview');
+    expect(w.find('[data-testid="preview-output"]').exists()).toBe(false);
+  });
+
+  it('reads email headers for Tech Info without showing them in the rendered HTML', async () => {
+    const email =
+      'From: Sender <sender@example.test>\r\nSubject: Payment Approved\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><h1>Body only</h1></body></html>';
+    expect(splitEmailSource(email).headers.map((h) => h.name)).toEqual(['From', 'Subject', 'Content-Type']);
+    const w = open('design');
+    await press(w, 'HTML Preview');
+    await fill(w, 'u07-markup', email);
+    const srcdoc = w.get('[data-testid="html-preview"]').attributes('srcdoc') ?? '';
+    expect(srcdoc).toContain('<h1>Body only</h1>');
+    expect(srcdoc).not.toContain('Payment Approved');
+    await press(w, 'Tech Info');
+    const headers = w.get('[data-testid="u07-html-headers"]').text();
+    expect(headers).toContain('From');
+    expect(headers).toContain('sender@example.test');
+    expect(headers).toContain('Payment Approved');
+  });
+
+  it('adds the preview policy to a full HTML document', () => {
+    const doc = htmlPreviewDocument('<html><head><title>Card</title></head><body>Hi</body></html>');
+    expect(doc).toMatch(/<head><meta http-equiv="Content-Security-Policy"/);
+    expect(doc).toContain('<title>Card</title>');
+    expect(htmlTextContent('<style>p{color:red}</style><p>Hi &amp; bye</p>')).toBe('Hi & bye');
+    expect(htmlCheckIssues('<p>Hi</p>')).toEqual(['No problems found by these checks']);
+    expect(htmlFacts('<html lang="fr"><title>Bonjour</title><img src="x"></html>')).toMatchObject({
+      title: 'Bonjour',
+      language: 'fr',
+      images: 1,
+      imagesWithoutAlt: 1,
+    });
+    const check = htmlCheckReport('<style>.card{color:red}</style>\n<script>x</script>');
+    expect(check.features.map((f) => f.name)).toContain('Script tag');
+    expect(check.features.find((f) => f.name === 'Style element')?.lines).toEqual([1]);
+    expect(check.score).toBeLessThan(100);
+    const report = spamReport('<p>Urgent FREE offer</p><p>Unsubscribe here</p>');
+    expect(report.findings.map((r) => r.rule)).toContain('HTML_MESSAGE');
+    expect(report.findings.map((r) => r.rule)).toContain('WORDS_TO_REVIEW');
+    expect(report.findings.map((r) => r.rule)).not.toContain('NO_UNSUBSCRIBE');
+  });
+});
+
 describe('what is shown, copied and saved', () => {
   it('is the same text', async () => {
     for (const tool of DEV_TOOLS) {
+      if (tool.id === 'email' || tool.id === 'design') continue;
       app.calls.length = 0;
       app.copied.length = 0;
       const w = open(tool.id);

@@ -366,7 +366,8 @@ export const tools: Tool[] = [
     summary: 'Format and inspect text, and make QR codes and barcodes, on this computer. Nothing is sent away',
     icon: 'code',
     group: 'Automate',
-    aliases: 'json base64 uuid cron jwt har regex qr barcode developer',
+    aliases:
+      'json base64 uuid cron jwt har regex qr barcode developer email sandbox smtp mail testing email testing local mail mail catcher email preview',
     kinds: ['file'],
   },
   {

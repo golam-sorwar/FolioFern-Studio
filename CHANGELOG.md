@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a local Email Sandbox in Developer Tools: loopback SMTP capture, SQLite inbox, projects, failure simulations, email validation, responsive previews, setup examples, REST API and `quirehut-cli mail`.
+- Preview sanitized HTML in Developer Tools with device widths, source, text, line-numbered local checks, email headers and tech info.
+
 - Restore queued and applied Data Studio steps separately after an interruption. Find and replace can target all columns.
 - Report unreadable audio instead of displaying a silent waveform. Limit decoder threads for each input.
 - Release viewer memory sooner after closing the last document.

@@ -56,6 +56,15 @@ import type { RenameUndoManifest } from '@/bindings/RenameUndoManifest';
 import type { Warning } from '@/bindings/Warning';
 import type { WatchFileStatus } from '@/bindings/WatchFileStatus';
 import type { WatchRule } from '@/bindings/WatchRule';
+import type { MailAttempt } from '@/bindings/MailAttempt';
+import type { MailComparison } from '@/bindings/MailComparison';
+import type { MailInboxPage } from '@/bindings/MailInboxPage';
+import type { MailMessageDetail } from '@/bindings/MailMessageDetail';
+import type { MailProjectView } from '@/bindings/MailProjectView';
+import type { MailSendResult } from '@/bindings/MailSendResult';
+import type { MailServiceStatus } from '@/bindings/MailServiceStatus';
+import type { MailTestResult } from '@/bindings/MailTestResult';
+import type { MailWorkspace } from '@/bindings/MailWorkspace';
 
 interface Results {
   capabilities: Capabilities;
@@ -204,6 +213,26 @@ interface Results {
   openTransferManifest: Results['buildTransferManifest'];
   reviewTransfer: unknown;
   receiveTransfer: unknown;
+  mailWorkspace: MailWorkspace;
+  mailNewProject: MailProjectView;
+  mailUpdateProject: MailProjectView;
+  mailDeleteProject: null;
+  mailStartProject: MailServiceStatus;
+  mailStopProject: MailServiceStatus;
+  mailTestConnection: MailTestResult;
+  mailSendSample: MailSendResult;
+  mailInbox: MailInboxPage;
+  mailMessage: MailMessageDetail;
+  mailSetFlags: null;
+  mailDeleteMessages: number;
+  mailClearInbox: number;
+  mailAttempts: MailAttempt[];
+  mailSaveMessage: boolean;
+  mailSaveAttachment: boolean;
+  mailImportMessages: number;
+  mailExportMbox: boolean;
+  mailCompare: MailComparison;
+  mailDisableSimulations: MailProjectView;
 }
 type Args<K extends Command['do']> = Omit<Extract<Command, { do: K }>, 'do'>;
 type Drawn = 'thumb' | 'tile' | 'preview';

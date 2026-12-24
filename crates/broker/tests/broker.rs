@@ -537,6 +537,83 @@ fn merge_protect_unlock_split() {
     }
 }
 
+/// The Email Sandbox commands start a loopback listener, capture real SMTP mail and expose it to the interface.
+#[test]
+fn email_sandbox_commands_capture_messages_and_never_deliver() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let a = app();
+    let free = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let ws = a.call(json!({"do":"mailWorkspace"})).unwrap();
+    let mut project = ws["projects"][0]["project"].clone();
+    let smtp_port = free();
+    let api_port = free();
+    project["smtpPort"] = json!(smtp_port);
+    project["apiPort"] = json!(api_port);
+    let view = a.call(json!({"do":"mailUpdateProject","project":project})).unwrap();
+    assert_eq!(view["project"]["smtpPort"], smtp_port);
+    let status = a.call(json!({"do":"mailStartProject","project":"default"})).unwrap();
+    assert_eq!(
+        (status["smtpRunning"].as_bool(), status["apiRunning"].as_bool()),
+        (Some(true), Some(true))
+    );
+    let test = a.call(json!({"do":"mailTestConnection","project":"default"})).unwrap();
+    assert_eq!(test["ok"], true, "{test}");
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", smtp_port)).unwrap();
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    assert!(line.starts_with("220"));
+    let send = |s: &mut std::net::TcpStream, l: &str| {
+        s.write_all(l.as_bytes()).unwrap();
+        s.write_all(b"\r\n").unwrap();
+        s.flush().unwrap();
+    };
+    for cmd in [
+        "EHLO broker.test",
+        "MAIL FROM:<app@example.test>",
+        "RCPT TO:<user@example.test>",
+        "DATA",
+    ] {
+        send(&mut s, cmd);
+        loop {
+            line.clear();
+            r.read_line(&mut line).unwrap();
+            if line.len() < 4 || &line[3..4] != "-" {
+                break;
+            }
+        }
+    }
+    send(&mut s, "From: App <app@example.test>\r\nTo: user@example.test\r\nSubject: Broker SMTP 778899\r\n\r\nHello from broker test");
+    send(&mut s, ".");
+    loop {
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        if line.starts_with("250") {
+            break;
+        }
+    }
+    send(&mut s, "QUIT");
+    let inbox = a
+        .call(json!({"do":"mailInbox","project":"default","query":{"search":"778899"}}))
+        .unwrap();
+    assert_eq!(inbox["total"], 1, "{inbox}");
+    let id = inbox["messages"][0]["id"].as_i64().unwrap();
+    assert_eq!(inbox["messages"][0]["subject"], "Broker SMTP 778899");
+    let detail = a
+        .call(json!({"do":"mailMessage","project":"default","id":id,"markRead":true}))
+        .unwrap();
+    assert_eq!(detail["message"]["read"], true);
+    assert!(detail["text"].as_str().unwrap().contains("Hello from broker test"));
+    let sample = a
+        .call(json!({"do":"mailSendSample","project":"default","to":"dev@example.test"}))
+        .unwrap();
+    assert_eq!(sample["accepted"], true, "{sample}");
+    let stopped = a.call(json!({"do":"mailStopProject","project":"default"})).unwrap();
+    assert_eq!(stopped["smtpRunning"], false);
+    a.b.close();
+}
+
 /// Every PDF tool produces an openable result from the same document.
 #[test]
 fn every_pdf_tool_runs() {

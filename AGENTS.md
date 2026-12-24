@@ -26,6 +26,7 @@ QuireHut is a desktop application for PDFs and pictures. Three promises decide e
 | Place | Holds | Must not |
 | --- | --- | --- |
 | `crates/core` | Operations, page selections, units, warnings, errors, recipes. Plain data | Read files or depend on another crate here |
+| `crates/mail` | Local email sandbox: SMTP capture on loopback, SQLite message store, MIME parsing, validation, simulations and the local REST API | Deliver mail, open external links, use the network beyond loopback, or know about the page |
 | `crates/pdf` | Reading, drawing, editing and checking PDFs | Know about windows, sessions or paths |
 | `crates/imaging` | Pictures: decoding, geometry, colour, encoding | The same |
 | `crates/resize` | Resampling pictures. Kept apart because it takes long to compile | Depend on other crates here |

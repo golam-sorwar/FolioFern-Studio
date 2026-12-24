@@ -83,13 +83,19 @@ export async function launch({
     // Messages leave by themselves, so they are kept for the report of a failed flow.
     const notices = [],
       began = Date.now();
-    await page.exposeFunction('noticed', (t) => notices.push(`${((Date.now() - began) / 1000).toFixed(1)} s ${t}`));
-    await page.addInitScript(() =>
+    // A page binding also injects a script into sandboxed HTML previews.
+    page.on('console', (m) => {
+      if (m.type() === 'debug' && m.text().startsWith('notice: '))
+        notices.push(`${((Date.now() - began) / 1000).toFixed(1)} s ${m.text().slice(8)}`);
+    });
+    const observeNotices = () => page.evaluate(() =>
       new MutationObserver((all) => {
-        for (const m of all) for (const n of m.addedNodes) if (n.classList?.contains('notice')) window.noticed(n.textContent);
+        for (const m of all) for (const n of m.addedNodes) if (n.classList?.contains('notice')) console.debug('notice: ' + n.textContent);
       }).observe(document, { childList: true, subtree: true }),
     );
     await page.goto(url);
+    await observeNotices();
+    page.on('domcontentloaded', () => observeNotices().catch((e) => errors.push(String(e))));
     await page.getByRole('heading', { level: 1 }).waitFor();
     return {
       page,

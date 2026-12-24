@@ -112,6 +112,7 @@ pub struct Broker {
     /// What a rename cut off by a crash got back at this start, until the window has been told.
     restored: Mutex<ff_export::rename::Restored>,
     pub(crate) watch_state: Mutex<watch::Tracker>,
+    pub(crate) mail: Arc<ff_mail::MailService>,
     program: Program,
 }
 
@@ -126,6 +127,24 @@ pub(crate) fn to_json(v: impl serde::Serialize) -> Result<Reply> {
         .map(Reply::Json)
         .map_err(|_| FfError::invalid("reply"))
 }
+fn save_mail_bytes(shell: &Arc<dyn Shell>, scratch: &Path, name: &str, bytes: &[u8]) -> Result<bool> {
+    let safe: String = ff_export::sanitise(name).chars().take(180).collect();
+    let Some(to) = shell.pick_save(&safe) else {
+        return Ok(false);
+    };
+    let dir = to.parent().ok_or_else(|| FfError::invalid("choose a folder"))?;
+    let file_name = to
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| FfError::invalid("choose a file name"))?;
+    let staged = scratch.join(id());
+    fs::write(&staged, bytes)?;
+    let published = ff_export::publish(&staged, dir, file_name, Conflict::Replace, &[]);
+    let _ = fs::remove_file(&staged);
+    published?;
+    Ok(true)
+}
+
 /// A result never takes the place of a file it was made from through a plain save.
 fn keep_original(to: &Path, guards: &[(PathBuf, Identity)]) -> Result<()> {
     if is_one_of(to, guards) {
@@ -255,6 +274,16 @@ impl Broker {
         let saved = history.clone();
         queue.on_saved(move |p| saved.add(p, Visit::Saved));
         let viewer = |s: &Path| Viewer::new(program.clone(), s.to_path_buf());
+        let mail_out = shell.clone();
+        let mail = ff_mail::MailService::new(
+            &places.config.join("mail"),
+            Arc::new(move |e: ff_mail::MailEvent| {
+                mail_out.emit(Event::Mail {
+                    project: e.project_id,
+                    kind: e.kind,
+                });
+            }),
+        )?;
         let b = Arc::new(Self {
             history,
             recovery: Recovery::new(&places.cache, &run),
@@ -271,6 +300,7 @@ impl Broker {
             scanned: AtomicU32::new(0),
             restored: Mutex::new(restored),
             watch_state: Mutex::default(),
+            mail,
             program: program.clone(),
             shell,
             scratch,
@@ -287,6 +317,7 @@ impl Broker {
             places,
         });
         let _ = ff_jobs::process::ADDED_FONTS.set(b.fonts());
+        b.mail.start_auto();
         let w = Arc::downgrade(&b);
         std::thread::spawn(move || watch::run(w));
         let w = Arc::downgrade(&b);
@@ -2614,6 +2645,94 @@ impl Broker {
                 to_json(r)
             }
 
+            Command::MailWorkspace => to_json(self.mail.workspace()?),
+            Command::MailNewProject { name, color } => to_json(self.mail.new_project(name, color)?),
+            Command::MailUpdateProject { project } => to_json(self.mail.update_project(project)?),
+            Command::MailDeleteProject { project } => {
+                self.mail.delete_project(&project)?;
+                done()
+            }
+            Command::MailStartProject { project } => to_json(self.mail.start_project(&project)?),
+            Command::MailStopProject { project } => to_json(self.mail.stop_project(&project)?),
+            Command::MailTestConnection { project } => to_json(self.mail.test_connection(&project)?),
+            Command::MailSendSample { project, to } => to_json(self.mail.send_sample(&project, to)?),
+            Command::MailInbox { project, query } => to_json(self.mail.inbox(&project, query)?),
+            Command::MailMessage { project, id, mark_read } => to_json(self.mail.message(&project, id, mark_read)?),
+            Command::MailSetFlags {
+                project,
+                ids,
+                read,
+                starred,
+                folder,
+                add_tag,
+                remove_tag,
+            } => {
+                self.mail.set_flags(
+                    &project,
+                    &ids,
+                    ff_mail::MailFlags {
+                        read,
+                        starred,
+                        folder,
+                        add_tag,
+                        remove_tag,
+                    },
+                )?;
+                done()
+            }
+            Command::MailDeleteMessages { project, ids } => to_json(self.mail.delete_messages(&project, &ids)?),
+            Command::MailClearInbox { project } => to_json(self.mail.clear_messages(&project)?),
+            Command::MailAttempts { project, limit } => to_json(self.mail.attempts(&project, limit.unwrap_or(100))?),
+            Command::MailSaveMessage { project, id } => {
+                let bytes = self.mail.raw_bytes(&project, id)?;
+                to_json(save_mail_bytes(
+                    &self.shell,
+                    &self.scratch,
+                    &format!("message-{id}.eml"),
+                    &bytes,
+                )?)
+            }
+            Command::MailSaveAttachment { project, id, index } => {
+                let (name, _kind, bytes) = self.mail.attachment_bytes(&project, id, index)?;
+                to_json(save_mail_bytes(&self.shell, &self.scratch, &name, &bytes)?)
+            }
+            Command::MailImportMessages { project } => {
+                self.mail.project(&project)?;
+                let files = self.shell.pick_files(true, &["eml"]);
+                let mut count = 0u32;
+                for path in files {
+                    let meta = match fs::metadata(&path) {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    if !meta.is_file() || meta.len() > 50 << 20 {
+                        continue;
+                    }
+                    let bytes = match fs::read(&path) {
+                        Ok(b) => b,
+                        Err(_) => continue,
+                    };
+                    if self.mail.import_eml(&project, &bytes, "local file").is_ok() {
+                        count += 1;
+                    }
+                }
+                to_json(count)
+            }
+            Command::MailExportMbox { project } => {
+                let p = self.mail.project(&project)?;
+                let bytes = self.mail.export_mbox(&project)?;
+                to_json(save_mail_bytes(
+                    &self.shell,
+                    &self.scratch,
+                    &format!("{}-messages.mbox", p.name),
+                    &bytes,
+                )?)
+            }
+            Command::MailCompare { project, left, right } => {
+                to_json(self.mail.compare_messages(&project, left, right)?)
+            }
+            Command::MailDisableSimulations { project } => to_json(self.mail.disable_simulations(&project)?),
+
             Command::Settings => to_json(&self.lock().settings),
             Command::SetSettings { settings } => {
                 settings.check()?;
@@ -2764,6 +2883,7 @@ impl Broker {
     }
     /// Ends all work and removes private files.
     pub fn close(&self) {
+        self.mail.stop_all();
         self.transfers.close();
         self.queue.close();
         self.batches.end_all();

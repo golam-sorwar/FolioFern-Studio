@@ -5,9 +5,9 @@ import { compactJson, readJson, writeJson, type JsonNode } from '@/lib/exact_jso
 
 export { lookRegex, testRegexBounded, type RegexMatchItem, type RegexResult } from '@/lib/regex';
 
-export type DevToolId = 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes';
+export type DevToolId = 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes' | 'email';
 
-export type DevToolCode = 'U01' | 'U02' | 'U03' | 'U04' | 'U05' | 'U06' | 'U07' | 'U08';
+export type DevToolCode = 'U01' | 'U02' | 'U03' | 'U04' | 'U05' | 'U06' | 'U07' | 'U08' | 'U09';
 
 export interface DevToolExample {
   label: string;
@@ -176,14 +176,64 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U07',
     title: 'Design & Web Helpers',
     category: 'Design',
-    summary: 'WCAG colour contrast, CSS gradients and units, and removing scripts and remote links from HTML or SVG.',
-    keywords: ['svg', 'wcag', 'contrast', 'color', 'colour', 'gradient', 'css', 'units', 'rem', 'px', 'html', 'u07'],
+    summary:
+      'WCAG colour contrast, CSS gradients and units, a sandboxed HTML preview, and removing scripts and remote links from HTML or SVG.',
+    keywords: [
+      'svg',
+      'wcag',
+      'contrast',
+      'color',
+      'colour',
+      'gradient',
+      'css',
+      'units',
+      'rem',
+      'px',
+      'html',
+      'render',
+      'preview',
+      'u07',
+    ],
     privacyBadge: 'Inert preview — scripts & remote resources blocked',
     example: {
       label: 'Sample HTML snippet',
       mode: 'contrast',
       input:
         '<div class="card"><h3>Offline card</h3><p>Safe text only.</p><script>alert("blocked")</script><img src="https://example.test/pixel.png" onerror="alert(1)"></div>',
+    },
+  },
+  {
+    id: 'email',
+    code: 'U09',
+    title: 'Email Sandbox',
+    category: 'Email',
+    summary:
+      'Capture, inspect and test local email over SMTP without delivering anything to real recipients. Multiple projects, failure simulations, REST API and CLI.',
+    keywords: [
+      'email',
+      'sandbox',
+      'smtp',
+      'mail',
+      'testing',
+      'mail testing',
+      'email testing',
+      'local mail',
+      'mail catcher',
+      'mailpit',
+      'mailhog',
+      'mailtrap',
+      'email preview',
+      'inbox',
+      'otp',
+      'verification code',
+      'eml',
+      'u09',
+    ],
+    privacyBadge: 'Local only — never delivers',
+    example: {
+      label: 'Local Email Sandbox',
+      mode: 'inbox',
+      input: '',
     },
   },
   {
@@ -519,6 +569,309 @@ export function sanitizeInertMarkup(raw: string): InertSanitizeResult {
 export function hasUnsafeMarkup(raw: string): boolean {
   const res = sanitizeInertMarkup(raw);
   return res.blockedScripts > 0 || res.blockedEvents > 0 || res.blockedRemoteRefs > 0 || res.blockedDangerousTags > 0;
+}
+
+const HTML_PREVIEW_CSP =
+  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'";
+
+/** Wraps already sanitized markup in an offline document for a sandboxed preview frame. */
+export function htmlPreviewDocument(sanitizedHtml: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">`;
+  if (/<\s*head\b[^>]*>/i.test(sanitizedHtml)) {
+    return sanitizedHtml.replace(/<\s*head\b[^>]*>/i, (head) => `${head}${meta}`);
+  }
+  if (/<\s*html\b[^>]*>/i.test(sanitizedHtml)) {
+    return sanitizedHtml.replace(/<\s*html\b[^>]*>/i, (html) => `${html}<head>${meta}</head>`);
+  }
+  return `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body>${sanitizedHtml}</body></html>`;
+}
+
+function decodeHtmlEntities(text: string): string {
+  const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (full, body: string) => {
+    const lower = body.toLowerCase();
+    if (lower.startsWith('#x')) {
+      const code = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    if (lower.startsWith('#')) {
+      const code = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    return named[lower] ?? full;
+  });
+}
+
+/** Visible words of sanitized HTML, with scripts, styles and tags removed. */
+export function htmlTextContent(html: string): string {
+  const bare = html
+    .replace(/<(head|title|script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]*>/g, ' ');
+  return decodeHtmlEntities(bare).replace(/\s+/g, ' ').trim();
+}
+
+export interface HtmlFacts {
+  characters: number;
+  sanitizedCharacters: number;
+  textCharacters: number;
+  title: string;
+  language: string;
+  headings: number;
+  links: number;
+  images: number;
+  imagesWithoutAlt: number;
+  forms: number;
+  tables: number;
+  styles: number;
+}
+
+/** Local structure counts for the Tech Info view. */
+export function htmlFacts(raw: string, sanitized = sanitizeInertMarkup(raw).html): HtmlFacts {
+  const titleRaw = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(raw)?.[1] ?? '';
+  const langMatch = /<html\b[^>]*\blang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(raw);
+  return {
+    characters: raw.length,
+    sanitizedCharacters: sanitized.length,
+    textCharacters: htmlTextContent(sanitized).length,
+    title: decodeHtmlEntities(titleRaw.replace(/<[^>]*>/g, ' '))
+      .replace(/\s+/g, ' ')
+      .trim(),
+    language: (langMatch?.[1] ?? langMatch?.[2] ?? langMatch?.[3] ?? '').trim(),
+    headings: (sanitized.match(/<h[1-6]\b/gi) ?? []).length,
+    links: (sanitized.match(/<a\b[^>]*\bhref\s*=/gi) ?? []).length,
+    images: (sanitized.match(/<img\b/gi) ?? []).length,
+    imagesWithoutAlt: (sanitized.match(/<img\b(?![^>]*\balt\s*=)[^>]*>/gi) ?? []).length,
+    forms: (sanitized.match(/<form\b/gi) ?? []).length,
+    tables: (sanitized.match(/<table\b/gi) ?? []).length,
+    styles: (sanitized.match(/<style\b/gi) ?? []).length + (sanitized.match(/\sstyle\s*=/gi) ?? []).length,
+  };
+}
+
+/** What the HTML Check view reports about the input before it is rendered. */
+export function htmlCheckIssues(raw: string): string[] {
+  if (!raw.trim()) return [];
+  const sanitized = sanitizeInertMarkup(raw);
+  const facts = htmlFacts(raw, sanitized.html);
+  const out: string[] = [];
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (sanitized.blockedScripts) out.push(`${plural(sanitized.blockedScripts, 'script', 'scripts')} removed`);
+  if (sanitized.blockedEvents) out.push(`${plural(sanitized.blockedEvents, 'event handler', 'event handlers')} removed`);
+  if (sanitized.blockedRemoteRefs)
+    out.push(`${plural(sanitized.blockedRemoteRefs, 'remote or active reference', 'remote or active references')} removed`);
+  if (sanitized.blockedDangerousTags) out.push(`${plural(sanitized.blockedDangerousTags, 'active tag', 'active tags')} removed`);
+  if (facts.imagesWithoutAlt) out.push(`${plural(facts.imagesWithoutAlt, 'picture', 'pictures')} without alt text`);
+  if (facts.forms) out.push(`${plural(facts.forms, 'form', 'forms')} cannot be submitted in the preview`);
+  if (/<html\b/i.test(raw) && !facts.title) out.push('No title element');
+  if (!out.length) out.push('No problems found by these checks');
+  return out;
+}
+
+export interface EmailHeader {
+  name: string;
+  value: string;
+}
+
+export interface EmailSource {
+  headers: EmailHeader[];
+  body: string;
+}
+
+/** Splits an email source into its headers and body; plain HTML snippets have no headers. */
+export function splitEmailSource(raw: string): EmailSource {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  const blank = normalized.indexOf('\n\n');
+  if (blank < 0) return { headers: [], body: raw };
+  const head = normalized.slice(0, blank);
+  const lines = head.split('\n');
+  if (!head || /<\/?[a-z][\w-]*(?:\s[^>]*)?>/i.test(head)) return { headers: [], body: raw };
+  if (!lines.every((line) => /^[ \t]/.test(line) || /^[A-Za-z][A-Za-z0-9-]*:\s?/.test(line))) return { headers: [], body: raw };
+  const headers: EmailHeader[] = [];
+  for (const line of lines) {
+    if (/^[ \t]/.test(line) && headers.length) {
+      headers[headers.length - 1]!.value += ' ' + line.trim();
+      continue;
+    }
+    const match = /^([A-Za-z][A-Za-z0-9-]*):\s?(.*)$/.exec(line);
+    if (match) headers.push({ name: match[1]!, value: match[2]! });
+  }
+  if (!headers.length) return { headers: [], body: raw };
+  return { headers, body: normalized.slice(blank + 2) };
+}
+
+function lineNumbersOf(html: string, pattern: RegExp): number[] {
+  const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+  const lines: number[] = [];
+  let match: RegExpExecArray | null;
+  let guard = 0;
+  while ((match = re.exec(html)) && guard++ < 1000) {
+    const line = html.slice(0, match.index).split('\n').length;
+    if (!lines.includes(line)) lines.push(line);
+    if (lines.length >= 20) break;
+    if (match[0].length === 0) re.lastIndex += 1;
+  }
+  return lines;
+}
+
+export interface HtmlCheckFeature {
+  name: string;
+  status: 'blocked' | 'review' | 'info';
+  detail: string;
+  lines: number[];
+}
+
+export interface HtmlCheckReport {
+  issues: string[];
+  features: HtmlCheckFeature[];
+  warnings: number;
+  score: number;
+}
+
+/** Feature scan for the HTML Check view, with local-only scoring. */
+export function htmlCheckReport(raw: string): HtmlCheckReport {
+  const issues = htmlCheckIssues(raw);
+  if (!raw.trim()) return { issues, features: [], warnings: 0, score: 100 };
+  const rules: Array<Omit<HtmlCheckFeature, 'lines'> & { pattern: RegExp }> = [
+    { name: 'Script tag', pattern: /<script\b/gi, status: 'blocked', detail: 'Removed before preview' },
+    { name: 'Inline event handler', pattern: /\son[a-z]+\s*=/gi, status: 'blocked', detail: 'Removed before preview' },
+    {
+      name: 'Remote or active URL',
+      pattern:
+        /\s(?:src|href|xlink:href|action|formaction|poster|srcset)\s*=\s*(?:"|')?(?:https?:|\/\/|javascript:|vbscript:|data:\s*text\/html)/gi,
+      status: 'blocked',
+      detail: 'Blocked before preview',
+    },
+    {
+      name: 'Picture without alt text',
+      pattern: /<img\b(?![^>]*\balt\s*=)[^>]*>/gi,
+      status: 'review',
+      detail: 'Add alt text',
+    },
+    { name: 'Form element', pattern: /<form\b/gi, status: 'review', detail: 'Cannot be submitted in the preview' },
+    { name: 'Style element', pattern: /<style\b/gi, status: 'review', detail: 'Some mail clients remove style blocks' },
+    {
+      name: 'Flex layout',
+      pattern: /display\s*:\s*(?:inline-)?flex\b/gi,
+      status: 'review',
+      detail: 'Not supported by many mail clients',
+    },
+    {
+      name: 'Grid layout',
+      pattern: /display\s*:\s*(?:inline-)?grid\b/gi,
+      status: 'review',
+      detail: 'Not supported by many mail clients',
+    },
+    {
+      name: 'Fixed or sticky position',
+      pattern: /position\s*:\s*(?:fixed|sticky)\b/gi,
+      status: 'review',
+      detail: 'Can be ignored by mail clients',
+    },
+    { name: '@media query', pattern: /@media\b/gi, status: 'info', detail: 'Check the mobile, tablet and desktop widths' },
+    {
+      name: 'Background image',
+      pattern: /background(?:-image)?\s*:[^;"']*(?:url\(|gradient\()/gi,
+      status: 'info',
+      detail: 'Background images can be blocked',
+    },
+    { name: 'Inline style attribute', pattern: /\sstyle\s*=/gi, status: 'info', detail: 'Kept in the preview' },
+    { name: 'Table layout', pattern: /<table\b/gi, status: 'info', detail: 'Tables stay usable in mail clients' },
+    { name: 'Role attribute', pattern: /\srole\s*=/gi, status: 'info', detail: 'Some clients ignore ARIA roles' },
+    { name: 'Lang attribute', pattern: /\slang\s*=/gi, status: 'info', detail: 'Some clients ignore the language' },
+    {
+      name: 'Class selector',
+      pattern: /\.[a-z][\w-]*\s*(?:,[^{]*)?\{/gi,
+      status: 'info',
+      detail: 'Some clients rewrite class names',
+    },
+  ];
+  const features = rules
+    .map(({ pattern, ...rule }) => ({ ...rule, lines: lineNumbersOf(raw, pattern) }))
+    .filter((feature) => feature.lines.length > 0);
+  const warnings = features.filter((feature) => feature.status !== 'info').length;
+  const penalties = features.reduce(
+    (total, feature) => total + (feature.status === 'blocked' ? 2 : feature.status === 'review' ? 1 : 0),
+    0,
+  );
+  return { issues, features, warnings, score: Math.max(0, 100 - penalties * 8) };
+}
+
+export interface SpamRuleFinding {
+  points: number;
+  rule: string;
+  description: string;
+}
+
+export interface SpamReport {
+  score: number;
+  max: number;
+  summary: string;
+  findings: SpamRuleFinding[];
+  domains: string[];
+}
+
+/** Local word, link and structure checks for Spam Analysis, with no promised score. */
+export function spamReport(raw: string): SpamReport {
+  if (!raw.trim()) return { score: 0, max: 5, summary: '', findings: [], domains: [] };
+  const sanitized = sanitizeInertMarkup(raw);
+  const text = htmlTextContent(sanitized.html);
+  const facts = htmlFacts(raw, sanitized.html);
+  const findings: SpamRuleFinding[] = [{ points: 0, rule: 'HTML_MESSAGE', description: 'BODY: HTML content included' }];
+  const suspicious = [
+    ...new Set(
+      (
+        text.match(
+          /\b(?:free|urgent|act now|winner|congratulations|guarantee|limited time|click here|verify your account|account suspended|risk-free)\b/gi,
+        ) ?? []
+      ).map((word) => word.toLowerCase()),
+    ),
+  ];
+  if (suspicious.length)
+    findings.push({
+      points: Math.min(2, suspicious.length * 0.5),
+      rule: 'WORDS_TO_REVIEW',
+      description: `Contains: ${suspicious.join(', ')}`,
+    });
+  if (!text && facts.images > 0)
+    findings.push({ points: 1.5, rule: 'PICTURE_ONLY', description: 'Pictures without visible text are hard to check' });
+  if (!/unsubscribe/i.test(raw)) findings.push({ points: 0.5, rule: 'NO_UNSUBSCRIBE', description: 'No unsubscribe text found' });
+  const caps = (text.match(/\b[A-Z]{4,}\b/g) ?? []).length;
+  if (caps >= 3) findings.push({ points: 0.5, rule: 'CAPITAL_WORDS', description: `${caps} words written in capitals` });
+  if (facts.forms)
+    findings.push({
+      points: 1,
+      rule: 'FORM_IN_MESSAGE',
+      description: `${facts.forms} form${facts.forms === 1 ? '' : 's'} cannot be submitted in the preview`,
+    });
+  if (facts.imagesWithoutAlt)
+    findings.push({
+      points: 0.5,
+      rule: 'MISSING_ALT_TEXT',
+      description: `${facts.imagesWithoutAlt} picture${facts.imagesWithoutAlt === 1 ? '' : 's'} without alt text`,
+    });
+  const score = Math.min(5, Math.round(findings.reduce((total, row) => total + row.points, 0) * 10) / 10);
+  const summary =
+    score <= 0.5
+      ? 'Few warning signs found'
+      : score <= 1.5
+        ? 'Some things to review'
+        : score <= 3
+          ? 'Several warning signs'
+          : 'Many warning signs';
+  const domains = [
+    ...new Set(
+      (raw.match(/https?:\/\/[^\s"'<>)]+/gi) ?? [])
+        .map((url) => {
+          try {
+            return new URL(url).hostname.replace(/^www\./, '');
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean),
+    ),
+  ].slice(0, 8);
+  return { score, max: 5, summary, findings, domains };
 }
 
 /* ─────────────────────────── U05: .env secret masking & diff ─────────────────────────── */

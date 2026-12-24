@@ -137,7 +137,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 | **A calmer window** | Home, All tools, Batch, History and Settings in the sidebar, with your own pinned tools below. An open file stays in its tab from one tool to the next |
 | **[Data Studio](docs/help.md#data-studio)** | Compare two tables from Excel, CSV, JSON, XML, web pages or Markdown, and save the rows that differ |
 | **[Files](docs/help.md#files)** | Rename many files, compare and sync two folders, and pack or open ZIP and TAR, each with a preview first |
-| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours, QR codes and barcodes, without a website |
+| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours, HTML preview, local Email Sandbox with SMTP capture and REST API, QR codes and barcodes, without a website |
 | **Reading** | Read aloud with the voices of your computer, focus mode, a magnifier, and search in every open PDF |
 | **Scanning and printing** | Choose the output apart from the profile, scan one page again, print several files in order with a proof copy |
 | **[Updates](docs/help.md#updates)** | Look for a new version when you ask. Checking by itself is off until you turn it on |
