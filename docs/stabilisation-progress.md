@@ -47,7 +47,7 @@ separate check found a case they do not cover, described below.
 | Q2 | Spreadsheet to PDF leaves totals blank | Conversion | No stored result and no formula evaluator | Empty cells named by sheet and address (not computed without LibreOffice) | a_cell_whose_formula_has_no_stored_result_is_named | Fixed and verified |
 | Q3 | A typed signature is saved as stripes | PDF | Letters were stroked | Letters filled | signature-pad.test.ts | Fixed and verified |
 | Q4 | Repair PDF refuses damaged files | PDF | A cut file has no page list | Whole pages recovered, losses said | a_file_cut_off_before_its_list_can_be_repaired | Fixed and verified |
-| Q5 | Bengali and Arabic text is damaged on the way out | Conversion | ActualText ignored; right-to-left order | Read and ordered; warns to compare. Arabic punctuation from some files is still misplaced | structure.rs; CLI test | Open |
+| Q5 | Bengali and Arabic text is damaged on the way out | Conversion | ActualText ignored; right-to-left order; marks painted apart from their words | Read and ordered; marks rejoined; brackets follow the line; warns to compare | structure.rs; CLI test | Fixed and verified |
 | Q6 | A sideways page is read as nonsense | OCR | Page direction detection was off | On by default | a_page_that_lies_on_its_side_is_read_without_being_asked | Fixed and verified |
 | Q7 | Old Office files are accepted and fail later | Conversion | Checked only at conversion | Refused when chosen, with what to do | worker view.rs test | Fixed and verified |
 | Q8 | Odd output names, bare warnings, success mark on a rejected file | General | Empty name parts, missing words, wrong tone | Corrected | names.rs, lib.test.ts, file-list.test.ts | Fixed and verified |
@@ -57,13 +57,10 @@ separate check found a case they do not cover, described below.
 Checked on Linux against the commit "Fix navigation, recovery, right-to-left
 text and repair faults", with new inputs.
 
-- Q5 is still open. Bengali comes back exactly. An Arabic page made by
-  LibreOffice looks right, but its commas, "؛" and "؟" move when the text is
-  taken out: "ذهب أحمد إلى السوق، واشترى خبزا، ثم عاد." is read as
-  "، ، ذهب أحمد إلى السوق واشترى خبزا ثم عاد." The editor shows the moved
-  marks as paragraphs of their own. In a left-to-right line of Markdown, the
-  brackets around an Arabic word are drawn the wrong way round: "(مرحبا)"
-  prints as ")مرحبا(". The same happens with [ ] and { }.
+- Q5 was open at that check and is fixed since. The same LibreOffice page gives
+  "ذهب أحمد إلى السوق، واشترى خبزا، ثم عاد." back as typed, and "(مرحبا)" in a
+  line of Markdown is drawn the right way round. What remains is in the
+  [limits](limitations.md).
 - F06: the report holds the rows on screen, and says when a file has changed
   or gone since it was opened.
 - F09: placed form fields, typed words to redact, columns matched by hand,
@@ -86,6 +83,10 @@ text and repair faults", with new inputs.
 
 - H1 to H3: the browser flow `unfinished` saves, reads the files back with
   `pdftotext` and checks each case, on `main` and on the 0.4.0 base.
+- For 0.5.0: 1,245 Rust tests, 455 page tests, 51 browser flows and Clippy for
+  Linux and Windows passed. The checks on GitHub passed on Linux, Windows and
+  Apple silicon. Each installer was installed over 0.4.0 on a build machine
+  and kept settings and history.
 - On the commit named above: 1,241 Rust tests passed, and the one test that
   cannot pass as the administrator user passed as an ordinary user. 449 page
   tests, 51 browser flows and Clippy for Linux and Windows passed.
