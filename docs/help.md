@@ -130,6 +130,8 @@ Text that can't be changed safely says why.
 
 **Covering is not removing.** A black box or a highlight leaves the text in the file. Only Redact removes it. Redacted documents become pictures, so they can't be searched afterwards.
 
+Saving or printing adds what you have typed or drawn but not yet added. If areas are still marked for redaction, QuireHut asks first whether to remove their content.
+
 ### Change what is already on the page
 
 | Choose | To |

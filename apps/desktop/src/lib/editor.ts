@@ -212,6 +212,12 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     zooming = ref(false),
     /** Finishes text being typed on a page. */
     pendingText = shallowRef<(() => Promise<boolean>) | null>(null),
+    /** Puts what is prepared on a page, but not yet added, into the document. */
+    pendingContent = shallowRef<(() => Promise<boolean>) | null>(null),
+    /** Set while the person is asked what to do with areas marked for redaction. */
+    askRedaction = shallowRef<((answer: 'remove' | 'keep' | 'cancel') => void) | null>(null),
+    /** Resolution of the pages that redaction rebuilds. */
+    redactDpi = ref(200),
     /** Finishes a move that is only shown so far. */
     moving = shallowRef<(() => Promise<boolean>) | null>(null),
     /** A text that should be opened for typing; the page it stands on takes it from here. */
@@ -461,7 +467,21 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   /** Puts everything typed but not yet applied into the document. */
   async function settle(): Promise<boolean> {
     if (pendingText.value && !(await pendingText.value())) return false;
+    if (pendingContent.value && !(await pendingContent.value())) return false;
     return applyEntries();
+  }
+  /**
+   * Before the document goes anywhere: everything prepared is in it, and the person has
+   * decided about areas that are marked for redaction and still readable.
+   */
+  async function ready(): Promise<boolean> {
+    if (!(await settle())) return false;
+    if (!marks.value.length) return true;
+    askRedaction.value?.('cancel');
+    const answer = await new Promise<'remove' | 'keep' | 'cancel'>((r) => (askRedaction.value = r));
+    askRedaction.value = null;
+    if (answer !== 'remove') return answer === 'keep';
+    return edit({ op: 'redact', marks: marks.value, dpi: redactDpi.value, colour: '#000000', mustNotContain: secrets.value });
   }
   async function applyEntries(): Promise<boolean> {
     const values = Object.entries(entries).map(([name, value]) => ({ name, value }));
@@ -471,7 +491,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     return true;
   }
   async function save(replace = false): Promise<boolean> {
-    if (!(await settle())) return false;
+    if (!(await ready())) return false;
     try {
       const g = await call('pickSave', {
         name: replace ? tab.file.name : tab.session.dirty ? `${stem(tab.file.name)}-edited.pdf` : tab.file.name,
@@ -523,7 +543,11 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
   });
   // A paragraph that is only open for typing is not a change yet.
   const typed = () => !!pendingText.value && (!text.value || text.value.state.dirty),
-    pending = computed(() => tab.session.dirty || Object.keys(entries).length > 0 || typed());
+    pending = computed(
+      () => tab.session.dirty || Object.keys(entries).length > 0 || typed() || !!pendingContent.value || marks.value.length > 0,
+    ),
+    /** Something on screen that the document itself does not hold yet. */
+    unfinished = () => typed() || !!pendingContent.value || marks.value.length > 0 || Object.keys(entries).length > 0;
   const author = () => settings.author || 'Reviewer';
   return {
     tab,
@@ -578,6 +602,11 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     save,
     applyEntries,
     settle,
+    ready,
+    unfinished,
+    pendingContent,
+    askRedaction,
+    redactDpi,
     open: ref(true),
     pending,
     pendingText,
@@ -606,6 +635,6 @@ export function duplicate(ed: Editor): Promise<boolean> {
 export interface Printable {
   info: { value: PdfInfo };
   tab: { file: OpenedFile; title: string };
-  settle(): Promise<boolean>;
+  ready(): Promise<boolean>;
 }
 export const editorKey: InjectionKey<Editor> = Symbol('editor');

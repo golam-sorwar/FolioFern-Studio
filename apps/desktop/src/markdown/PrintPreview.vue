@@ -111,7 +111,7 @@ async function print() {
     printing.value = {
       info: { value: s.info as PdfInfo },
       tab: { file, title: props.desk.name.value },
-      settle: () => Promise.resolve(true),
+      ready: () => Promise.resolve(true),
     };
   } catch (e) {
     report(e);

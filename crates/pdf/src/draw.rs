@@ -212,19 +212,20 @@ pub fn stamp(doc: &mut Doc, pages: &[usize], s: &Stamp) -> Result<()> {
     }
     let ids = doc.page_ids();
     let (total, col, mut f) = (pages.len(), rgb(s.colour)?, Fonts::default());
-    let number = |n: i64| match s.style {
-        NumberStyle::Arabic => format!("{n:0w$}", w = s.digits.min(18)),
+    // Only a Bates number is filled up with zeros; a page number stays as it is said.
+    let number = |n: i64, width: usize| match s.style {
+        NumberStyle::Arabic => format!("{n:0width$}"),
         NumberStyle::RomanLower => ff_core::pages::roman(n.max(0) as u32, false),
         NumberStyle::RomanUpper => ff_core::pages::roman(n.max(0) as u32, true),
     };
     for (i, &p) in pages.iter().enumerate() {
         let id = *ids.get(p).ok_or_else(|| FfError::invalid("that page does not exist"))?;
         let (w, h) = doc.geo(id)?.size();
-        let n = number(s.start + i as i64);
+        let n = s.start + i as i64;
         let t = s
             .text
-            .replace("{page}", &n)
-            .replace("{bates}", &n)
+            .replace("{page}", &number(n, 0))
+            .replace("{bates}", &number(n, s.digits.min(18)))
             .replace("{total}", &(s.start - 1 + total as i64).max(total as i64).to_string());
         let mut c = Canvas::default();
         c.alpha(s.opacity);

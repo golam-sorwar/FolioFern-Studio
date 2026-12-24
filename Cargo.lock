@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "ff-broker"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ff-core",
  "ff-export",
@@ -1810,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "ff-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "ff-core",
@@ -1825,7 +1825,7 @@ dependencies = [
 
 [[package]]
 name = "ff-convert"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ff-core",
  "ff-imaging",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "ff-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "ff-export"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ff-core",
  "libc",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "ff-harness"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ff-broker",
  "serde_json",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "ff-imaging"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "avif-serialize",
  "ff-core",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "ff-jobs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ff-core",
  "ff-export",
@@ -1921,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "ff-pdf"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cms",
  "der",
@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "ff-resize"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -1959,11 +1959,11 @@ dependencies = [
 
 [[package]]
 name = "ff-translate"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "ff-worker"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ff-convert",
  "ff-core",
@@ -2090,7 +2090,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "foliofern-studio"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arboard",
  "ff-broker",

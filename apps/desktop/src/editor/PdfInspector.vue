@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
+import { computed, inject, onUnmounted, ref, watch } from 'vue';
 import type { Area } from '@/bindings/Area';
 import type { FieldKind } from '@/bindings/FieldKind';
 import type { Operation } from '@/bindings/Operation';
@@ -69,25 +69,34 @@ function placed(points: Point[], a: Area): Point[] {
 async function add() {
   const d = ed.draft.value,
     t = ed.addTool.value;
-  if (!d) return;
+  if (!d) return true;
   const { page, area } = d,
     corners = [
       { x: area.x, y: area.y },
       { x: area.x + area.w, y: area.y + area.h },
     ];
   if (t === 'text') {
-    if (await ed.edit({ op: 'add-text', page, area, text: style.text, size: style.size, colour: style.colour, bold: style.bold }))
-      style.text = '';
+    const ok = await ed.edit({
+      op: 'add-text',
+      page,
+      area,
+      text: style.text,
+      size: style.size,
+      colour: style.colour,
+      bold: style.bold,
+    });
+    if (ok) style.text = '';
+    return ok;
   } else if (t === 'picture') {
     const h = await picture();
-    if (h) await ed.edit({ op: 'add-image', page, area, input: 1, opacity: style.opacity }, [h]);
+    return h ? ed.edit({ op: 'add-image', page, area, input: 1, opacity: style.opacity }, [h]) : true;
   } else if (t === 'signature') {
     const s = signature.value;
     if (!s) {
       pad.value = true;
-      return;
+      return true;
     }
-    await ed.edit({
+    return ed.edit({
       op: 'add-shape',
       page,
       kind: 'polyline',
@@ -99,17 +108,16 @@ async function add() {
   } else if (t === 'link') {
     const v = link.value.trim(),
       n = /^\d+$/.test(v) ? Number(v) : 0;
-    if (
-      await ed.edit({
-        op: 'add-link',
-        page,
-        area,
-        ...(n ? { toPage: n - 1 } : { url: /^[a-z]+:/i.test(v) ? v : `https://${v}` }),
-      })
-    )
-      link.value = '';
+    const ok = await ed.edit({
+      op: 'add-link',
+      page,
+      area,
+      ...(n ? { toPage: n - 1 } : { url: /^[a-z]+:/i.test(v) ? v : `https://${v}` }),
+    });
+    if (ok) link.value = '';
+    return ok;
   } else
-    await ed.edit({
+    return ed.edit({
       op: 'add-shape',
       page,
       kind: t,
@@ -146,27 +154,27 @@ const canNote = computed(() =>
 );
 async function annotate() {
   const kind = ed.noteTool.value;
-  if (kind === 'select') return;
+  if (kind === 'select') return true;
   const s = ed.selected.value,
     d = ed.draft.value,
     page = marking.value ? s?.page : d?.page;
-  if (page === undefined) return;
-  if (
-    await ed.edit({
-      op: 'annotate',
-      page,
-      kind,
-      areas: marking.value ? s!.areas : [d!.area],
-      points: kind === 'ink' ? d!.points : [],
-      breaks: kind === 'ink' ? d!.breaks : [],
-      colour: style.mark,
-      contents: kind === 'free-text' ? style.text : comment.value,
-      author: ed.author(),
-    })
-  ) {
+  if (page === undefined) return true;
+  const ok = await ed.edit({
+    op: 'annotate',
+    page,
+    kind,
+    areas: marking.value ? s!.areas : [d!.area],
+    points: kind === 'ink' ? d!.points : [],
+    breaks: kind === 'ink' ? d!.breaks : [],
+    colour: style.mark,
+    contents: kind === 'free-text' ? style.text : comment.value,
+    author: ed.author(),
+  });
+  if (ok) {
     comment.value = '';
     style.text = '';
   }
+  return ok;
 }
 const reply = ref('');
 watch(target, (t) => {
@@ -194,29 +202,28 @@ const field = ref({ name: '', options: '', required: false, tooltip: '' }),
 async function addField() {
   const d = ed.draft.value,
     k = ed.formTool.value;
-  if (!d || k === 'fill') return;
-  if (
-    await ed.edit({
-      op: 'add-field',
-      page: d.page,
-      area: d.area,
-      kind: k,
-      name: field.value.name.trim(),
-      options: field.value.options
-        .split('\n')
-        .map((x) => x.trim())
-        .filter(Boolean),
-      required: field.value.required,
-      tooltip: field.value.tooltip.trim() || field.value.name.trim(),
-    })
-  )
-    field.value = { name: '', options: '', required: false, tooltip: '' };
+  if (!d || k === 'fill') return true;
+  const ok = await ed.edit({
+    op: 'add-field',
+    page: d.page,
+    area: d.area,
+    kind: k,
+    name: field.value.name.trim(),
+    options: field.value.options
+      .split('\n')
+      .map((x) => x.trim())
+      .filter(Boolean),
+    required: field.value.required,
+    tooltip: field.value.tooltip.trim() || field.value.name.trim(),
+  });
+  if (ok) field.value = { name: '', options: '', required: false, tooltip: '' };
+  return ok;
 }
 
 // Redaction
 const secret = ref(''),
   looking = ref(false),
-  dpi = ref(200);
+  dpi = ed.redactDpi;
 async function findSecret() {
   if (!secret.value.trim()) return;
   looking.value = true;
@@ -271,7 +278,7 @@ async function insertFile() {
 }
 async function extract() {
   const pages = list.value;
-  if (await ed.settle()) await exportOnce(ed.id, [{ op: 'keep-pages', pages }], `${stem(ed.tab.file.name)}-pages.pdf`);
+  if (await ed.ready()) await exportOnce(ed.id, [{ op: 'keep-pages', pages }], `${stem(ed.tab.file.name)}-pages.pdf`);
 }
 const toStart = () => act({ op: 'reorder-pages', order: moved(all.value, ed.chosen.value, 0) }),
   toEnd = () => act({ op: 'reorder-pages', order: moved(all.value, ed.chosen.value, all.value) });
@@ -293,11 +300,35 @@ const checks = computed(() => {
 });
 /** Other tools read the document as it is now, unsaved changes included. */
 const openWith = async (tool: string) => {
-  if (!(await ed.settle())) return;
+  if (!(await ed.ready())) return;
   openTool(tool, [
     { handle: ed.id, revision: '', name: ed.tab.file.name, bytes: ed.tab.session.bytes, info: ed.tab.session.info, error: null },
   ]);
 };
+
+/** What is prepared on the page and would be missing from a saved file. */
+const waiting = computed<(() => Promise<boolean>) | null>(() => {
+  const d = ed.draft.value;
+  if (!d) return null;
+  if (mode.value === 'add') {
+    const t = ed.addTool.value;
+    if (t === 'text') return style.text.trim() ? add : null;
+    if (t === 'picture') return null;
+    if (t === 'signature') return signature.value ? add : null;
+    if (t === 'link') return linkBad.value ? null : add;
+    return add;
+  }
+  if (mode.value === 'annotate') {
+    const t = ed.noteTool.value;
+    if (t === 'ink') return d.points.length > 1 ? annotate : null;
+    if (t === 'free-text') return style.text.trim() ? annotate : null;
+    if (t === 'note') return comment.value.trim() ? annotate : null;
+    return null;
+  }
+  return mode.value === 'form' && ed.formTool.value !== 'fill' && field.value.name.trim() ? addField : null;
+});
+watch(waiting, (now) => (ed.pendingContent.value = now), { immediate: true });
+onUnmounted(() => (ed.pendingContent.value = null));
 </script>
 <template>
   <aside class="inspector scroll stack" aria-label="Inspector">

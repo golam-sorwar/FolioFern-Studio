@@ -376,6 +376,68 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.ok(!raw.includes('01 555 0100') && !/quirehut|foliofern|sorwar/i.test(raw), 'the copy contains text it must not');
   },
 
+  // What is on screen is in the saved file, or the person is asked: nothing is dropped or left in silently.
+  async unfinished({ page, answer, shot, out, tool, view }) {
+    const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
+    const read = (f) => execFileSync('pdftotext', [f, '-']).toString();
+    const save = async (name) => {
+      await answer(join(out, name));
+      await page.getByRole('button', { name: 'Save a copy' }).first().click();
+    };
+    const written = async (name) => {
+      const f = join(out, name);
+      await until(async () => existsSync(f), `${name} is written`);
+      await page.waitForTimeout(300);
+      return read(f);
+    };
+    await answer('survey.pdf');
+    await page.keyboard.press('Control+o');
+    await page.locator('.pages canvas').first().waitFor();
+    await page.waitForTimeout(900);
+
+    // Typed text that was never added with the button.
+    await mode('Add');
+    await page.getByRole('button', { name: 'Text', exact: true }).last().click();
+    await page.getByPlaceholder('Type here').fill('ZEBRA CROSSING NOTE');
+    await page.waitForTimeout(900);
+    const paper = await page.locator('.pages canvas').first().boundingBox();
+    await page.mouse.click(paper.x + paper.width / 2, paper.y + 60);
+    await until(() => page.getByRole('button', { name: 'Add to page' }).isEnabled(), 'the text has its place on the page');
+    await save('typed.pdf');
+    assert.match(await written('typed.pdf'), /ZEBRA CROSSING NOTE/);
+
+    // A marked area is not silently left readable.
+    await mode('Redact');
+    await page.getByLabel('Text to remove').fill('01 555 0100');
+    await page.getByRole('button', { name: 'Mark', exact: true }).click();
+    await page.getByText('1 area marked').waitFor();
+    await page.getByRole('button', { name: 'Save a copy' }).first().click();
+    const asked = page.getByRole('dialog', { name: 'Marked content is not removed yet' });
+    await asked.waitFor();
+    await shot('ask-redaction');
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForTimeout(500);
+    await page.getByText('1 area marked').waitFor();
+
+    await save('removed.pdf');
+    await asked.getByRole('button', { name: 'Remove, then continue' }).click();
+    assert.ok(!(await written('removed.pdf')).includes('555 0100'), 'the number is gone');
+
+    // Page numbers are plain numbers unless Bates numbers are asked for.
+    await page.getByRole('button', { name: 'Close survey.pdf' }).click();
+    await tool('Page numbers');
+    await answer('survey.pdf');
+    await view().getByRole('button', { name: /^Choose/ }).click();
+    await view().getByRole('button', { name: 'Add numbers' }).click();
+    await answer(join(out, 'numbered.pdf'));
+    await view()
+      .getByRole('button', { name: /^Save as/ })
+      .click();
+    const numbered = await written('numbered.pdf');
+    assert.match(numbered, /(^|\n)2 ?\/ ?6/);
+    assert.doesNotMatch(numbered, /000002/);
+  },
+
   async edit({ page, answer, shot, out }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
     const radio = (name) => page.getByRole('radio', { name, exact: true }).click();

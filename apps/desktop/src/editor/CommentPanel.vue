@@ -89,7 +89,7 @@ async function save(e: Event) {
   const box = e.target as HTMLSelectElement,
     f = formats.find((x) => x[0] === box.value);
   box.value = '';
-  if (f && (await ed.settle()))
+  if (f && (await ed.ready()))
     await exportOnce(ed.id, [{ op: 'export-comments', format: f[0] }], `${stem(ed.tab.file.name)}-comments.${f[2]}`);
 }
 async function load() {
