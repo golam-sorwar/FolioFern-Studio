@@ -715,6 +715,80 @@ fn a_cover_is_added_and_kept() {
 }
 
 #[test]
+fn adding_or_replacing_sound_with_the_original_preset_is_refused() {
+    let Some(b) = bench() else { return };
+    let silent = b.make(
+        "silent.mp4",
+        "-f | lavfi | -i | testsrc2=s=160x90:r=25:d=2 | -c:v | libx264",
+    );
+    let music = b.make("tone.mp3", "-f | lavfi | -i | sine=3000:d=1 | -c:a | libmp3lame");
+    for sound in ["replace", "mix", "add"] {
+        for format in ["mp4", "mkv"] {
+            let err = b
+                .go(
+                    &[&silent, &music],
+                    format,
+                    json!({"sound": sound, "preset": "original"}),
+                )
+                .expect_err("copying cannot add, mix or replace sound");
+            assert!(err.to_string().contains("encoding preset"), "{sound} {format}: {err:?}");
+        }
+    }
+}
+
+fn picture_hash(file: &Path) -> String {
+    let said = system(
+        "ffmpeg",
+        &[
+            "-v",
+            "error",
+            "-i",
+            file.to_str().unwrap(),
+            "-map",
+            "0:V:0",
+            "-c:v",
+            "copy",
+            "-f",
+            "hash",
+            "-hash",
+            "sha256",
+            "-",
+        ],
+    );
+    String::from_utf8(said).unwrap().trim().to_owned()
+}
+
+#[test]
+fn adding_or_replacing_sound_copies_the_unmodified_picture_stream() {
+    let Some(b) = bench() else { return };
+    let film = b.make(
+        "film.mp4",
+        "-f | lavfi | -i | testsrc2=s=160x90:r=25:d=2 | -f | lavfi | -i | sine=300:d=2 | -c:v | libx264 | -c:a | aac",
+    );
+    let music = b.make("music.mp3", "-f | lavfi | -i | sine=3000:d=1 | -c:a | libmp3lame");
+    let original = picture_hash(&film);
+    for sound in ["mix", "replace", "add"] {
+        let made = b.one(&[&film, &music], "mp4", json!({"sound": sound})).file;
+        assert_eq!(
+            picture_hash(&made),
+            original,
+            "{sound} re-encoded the picture instead of copying it"
+        );
+        let info = show(&made);
+        assert_eq!(of_kind(&info, "video")[0]["codec_name"], "h264", "{sound}");
+    }
+    // A container that cannot hold H.264 has to convert the picture; requesting a height does too.
+    let webm = b.one(&[&film, &music], "webm", json!({"sound": "replace"})).file;
+    assert_eq!(of_kind(&show(&webm), "video")[0]["codec_name"], "vp9");
+    assert_ne!(picture_hash(&webm), original);
+    let smaller = b
+        .one(&[&film, &music], "mp4", json!({"sound": "replace", "height": 64}))
+        .file;
+    assert_ne!(picture_hash(&smaller), original);
+    assert_eq!(of_kind(&show(&smaller), "video")[0]["height"], 64);
+}
+
+#[test]
 fn a_second_sound_is_mixed_added_or_put_in_place() {
     let Some(b) = bench() else { return };
     let film = b.make(

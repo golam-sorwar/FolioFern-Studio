@@ -55,14 +55,16 @@ fn plan(source: &Source, format: &str, settings: &Value) -> Result<Value> {
         });
     let codec = streams::picture_codec(source, &s, &target);
     let film = !target.video.is_empty();
-    let encoder = if film && !s.copies() {
+    let copy_picture = film && !s.copies() && list.iter().any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
+    let encoder = if film && !s.copies() && !copy_picture {
         picture_encoder(&s, codec, &target)
     } else {
         None
     };
     // Lists of codecs promise more than a computer has, so the engine is asked.
     let problem = problem.or_else(|| {
-        (film && !s.copies() && encoder.is_none()).then(|| format!("this computer can’t write {} video", title(codec)))
+        (film && !s.copies() && !copy_picture && encoder.is_none())
+            .then(|| format!("this computer can’t write {} video", title(codec)))
     });
     let sounds = list
         .iter()

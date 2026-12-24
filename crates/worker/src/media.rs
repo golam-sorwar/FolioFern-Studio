@@ -599,6 +599,15 @@ impl Plan<'_> {
         self.join.as_ref().map_or(1, |j| j.feeds.len())
     }
 
+    /// Whether the picture can be copied unchanged while only sound is processed.
+    fn copying_picture(&self) -> bool {
+        !self.settings.copies()
+            && self
+                .choices
+                .iter()
+                .any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy)
+    }
+
     fn converted(&self) -> impl Iterator<Item = &Choice> {
         self.choices
             .iter()
@@ -755,7 +764,7 @@ impl Plan<'_> {
             if to > from && (to < self.source.duration || self.kept.0.len() > 1) {
                 cmd.arg("-t").arg(format!("{:.6}", to - from));
             }
-            if self.source.alpha && !self.settings.copies() && self.source.codec() == "vp9" {
+            if self.source.alpha && !self.settings.copies() && !self.copying_picture() && self.source.codec() == "vp9" {
                 cmd.args(["-c:v", "libvpx-vp9"]);
             }
             if self.forgiving {
@@ -952,19 +961,35 @@ impl Plan<'_> {
         }
         let film = !self.target.video.is_empty();
         let first = pass == Some(1);
+        let copy_picture = self.copying_picture();
         let tracks: Vec<String> = if first {
             vec![]
         } else {
             (0..self.sounds).map(|n| self.track(n, false)).collect()
         };
-        let graph = self.graph(film.then(|| self.picture(encoder.name)), &tracks);
-        cmd.arg("-filter_complex").arg(graph);
+        let graph = self.graph((film && !copy_picture).then(|| self.picture(encoder.name)), &tracks);
+        if !graph.is_empty() {
+            cmd.arg("-filter_complex").arg(graph);
+        }
         if film {
-            cmd.args(["-map", "[v]"]);
-            if !s.strip_metadata && self.join.is_none() {
-                cmd.args(["-map_metadata:s:v:0", "0:s:V:0"]);
+            if copy_picture {
+                let index = self
+                    .choices
+                    .iter()
+                    .find(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy)
+                    .map_or(0, |c| c.track.index);
+                cmd.arg("-map").arg(format!("0:{index}"));
+                cmd.args(["-c:v", "copy"]);
+                if !s.strip_metadata && self.join.is_none() {
+                    cmd.args(["-map_metadata:s:v:0", "0:s:V:0"]);
+                }
+            } else {
+                cmd.args(["-map", "[v]"]);
+                if !s.strip_metadata && self.join.is_none() {
+                    cmd.args(["-map_metadata:s:v:0", "0:s:V:0"]);
+                }
+                self.video_options(&mut cmd, encoder);
             }
-            self.video_options(&mut cmd, encoder);
         }
         if let Some(n) = pass {
             cmd.arg("-pass").arg(n.to_string()).args(["-passlogfile", "media-pass"]);
@@ -1229,10 +1254,11 @@ fn check(source: &Source, s: &Settings, target: &Container, list: &[Choice]) -> 
             title(source.codec())
         )));
     }
-    if film && !s.copies() && !readable(source.codec()) {
+    let copy_picture = film && !s.copies() && list.iter().any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
+    if film && !s.copies() && !copy_picture && !readable(source.codec()) {
         return Err(unreadable(source));
     }
-    if film && source.hdr && !s.copies() && s.hdr != "standard" && !gif {
+    if film && source.hdr && !s.copies() && !copy_picture && s.hdr != "standard" && !gif {
         if s.draws() || shape(s).is_some_and(|_| s.fit == "blur") {
             return Err(FfError::invalid("choose standard colours to draw on an HDR video"));
         }
@@ -1387,10 +1413,21 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
     let mut smallest = u64::MAX;
     let planned = plan.rate;
     let codec = streams::picture_codec(source, &s, target);
+    let copy_picture = !s.copies() && film && list.iter().any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
     let Attempts {
         list: encoders,
         stand_in,
-    } = attempts(&s, codec, target, &encoders())?;
+    } = if copy_picture {
+        Attempts {
+            list: vec![Encoder {
+                name: "copy",
+                card: false,
+            }],
+            stand_in: 0,
+        }
+    } else {
+        attempts(&s, codec, target, &encoders())?
+    };
     for (index, &encoder) in encoders.iter().enumerate() {
         // A limit that was too small stays the answer; another codec is only for a missing encoder.
         if index >= stand_in && smallest != u64::MAX {
