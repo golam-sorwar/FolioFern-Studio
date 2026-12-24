@@ -764,7 +764,11 @@ fn a_second_sound_is_mixed_added_or_put_in_place() {
     let replaced_info = show(&replaced);
     assert_eq!(of_kind(&replaced_info, "audio").len(), 1);
     assert_eq!(of_kind(&replaced_info, "video").len(), 1);
-    assert!((seconds(&replaced_info) - 6.).abs() < 0.1, "{}", seconds(&replaced_info));
+    assert!(
+        (seconds(&replaced_info) - 6.).abs() < 0.1,
+        "{}",
+        seconds(&replaced_info)
+    );
     let tracks = |p: &Path| of_kind(&show(p), "audio").len();
     assert_eq!(tracks(&b.one(&[&film, &music], "mkv", json!({"sound": "add"})).file), 2);
     let given = b.one(&[&silent, &music], "mp4", json!({"sound": "mix"})).file;
