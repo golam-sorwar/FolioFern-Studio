@@ -1,4 +1,5 @@
 //! Exact fixed-point reconciliation engine and manual resolution workflow for Data Studio.
+use super::dates::{parse_date_days, parse_date_to_iso};
 use ff_core::{
     ColumnMapping, CurrencyTotal, DataRow, DataTable, FfError, FieldDiff, MatchStatus, ReconcileEntry,
     ReconcileOptions, ReconcileReport, ReconcileSummary, Result, RowLocation, Warning,
@@ -139,11 +140,19 @@ const ISO_CODES: &str = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN
     TTD TWD TZS UAH UGX USD UYU UZS VED VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG";
 
 fn iso_code(text: &str) -> Option<&'static str> {
+    if text.len() != 3 || !text.bytes().all(|b| b.is_ascii_uppercase()) {
+        return None;
+    }
     ISO_CODES.split_whitespace().find(|&code| code == text)
 }
 
 /// Takes a code or a sign off either end.
 fn split_currency(text: &str) -> Option<(&'static str, &str)> {
+    let plain_edge = |b: u8| b.is_ascii_digit() || matches!(b, b'.' | b',' | b'+' | b'-' | b'(' | b')');
+    if text.as_bytes().first().is_some_and(|&b| plain_edge(b)) && text.as_bytes().last().is_some_and(|&b| plain_edge(b))
+    {
+        return None;
+    }
     let leading = text.get(..3).and_then(iso_code).map(|code| (code, &text[3..]));
     let trailing = || {
         let at = text.len().checked_sub(3)?;
@@ -201,6 +210,7 @@ fn read_amount(input: &str) -> Option<Amount> {
         return None;
     }
     let grouped = rest.contains(',');
+    let cleaned;
     let plain = if grouped {
         let (whole, fraction) = rest.split_once('.').map_or((rest, None), |(w, f)| (w, Some(f)));
         let mut groups = whole.split(',');
@@ -210,11 +220,12 @@ fn read_amount(input: &str) -> Option<Amount> {
         if !sound || fraction.map_or(others.len() < 2, |f| f.contains(',')) {
             return None;
         }
-        rest.replace(',', "")
+        cleaned = rest.replace(',', "");
+        cleaned.as_str()
     } else {
-        rest.to_owned()
+        rest
     };
-    let value = Decimal::parse(&plain)?;
+    let value = Decimal::parse(plain)?;
     let value = if sign == Some('-') || bracketed {
         Decimal(value.0.checked_neg()?)
     } else {
@@ -296,13 +307,14 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
     let currency_col = mapped_cols.iter().copied().find(|(m, _, _)| m.is_currency);
 
     let mut entries: Vec<ReconcileEntry> = Vec::new();
-    let mut key_order: Vec<Vec<String>> = Vec::new();
-    let mut groups: HashMap<Vec<String>, (Vec<usize>, Vec<usize>)> = HashMap::new();
+    let mut groups: HashMap<Vec<String>, usize> = HashMap::new();
+    let mut group_order: Vec<usize> = Vec::new();
+    let mut group_rows: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
     let mut warnings: Vec<Warning> = Vec::new();
 
     // Classify left rows: blank keys become Invalid immediately and are never paired.
     for (row_index, row) in left.rows.iter().enumerate() {
-        let (norm_keys, raw_keys, missing) = extract_keys(row, &key_mappings, true, options);
+        let (norm_keys, missing) = extract_keys(row, &key_mappings, true, options, &left.date_convention);
         if missing {
             let vals = row_to_map(&left.headers, row);
             let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.left.as_str()), options);
@@ -313,7 +325,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
             entries.push(ReconcileEntry {
                 id: String::new(),
                 status: MatchStatus::Invalid,
-                key_values: raw_keys,
+                key_values: raw_key_values(row, &key_mappings, true),
                 left_rows: vec![row_location("left", row_index, row, &left.sheet_name)],
                 right_rows: Vec::new(),
                 left_values: vec![vals],
@@ -327,16 +339,13 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
             });
             continue;
         }
-        let slot = groups.entry(norm_keys.clone()).or_insert_with(|| {
-            key_order.push(norm_keys);
-            (Vec::new(), Vec::new())
-        });
-        slot.0.push(row_index);
+        let id = find_or_insert_group(&mut groups, &mut group_order, &mut group_rows, norm_keys);
+        group_rows[id].0.push(row_index);
     }
 
     // Classify right rows: blank keys become Invalid immediately and are never paired.
     for (row_index, row) in right.rows.iter().enumerate() {
-        let (norm_keys, raw_keys, missing) = extract_keys(row, &key_mappings, false, options);
+        let (norm_keys, missing) = extract_keys(row, &key_mappings, false, options, &right.date_convention);
         if missing {
             let vals = row_to_map(&right.headers, row);
             let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.right.as_str()), options);
@@ -347,7 +356,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
             entries.push(ReconcileEntry {
                 id: String::new(),
                 status: MatchStatus::Invalid,
-                key_values: raw_keys,
+                key_values: raw_key_values(row, &key_mappings, false),
                 left_rows: Vec::new(),
                 right_rows: vec![row_location("right", row_index, row, &right.sheet_name)],
                 left_values: Vec::new(),
@@ -361,19 +370,15 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
             });
             continue;
         }
-        let slot = groups.entry(norm_keys.clone()).or_insert_with(|| {
-            key_order.push(norm_keys);
-            (Vec::new(), Vec::new())
-        });
-        slot.1.push(row_index);
+        let id = find_or_insert_group(&mut groups, &mut group_order, &mut group_rows, norm_keys);
+        group_rows[id].1.push(row_index);
     }
+    drop(groups);
 
     // Reconcile grouped non-blank keys: duplicate keys are ALWAYS grouped into Ambiguous before value comparison.
-    let mut keyed_entries: Vec<ReconcileEntry> = Vec::with_capacity(key_order.len());
-    for key in key_order {
-        let Some((l_indices, r_indices)) = groups.remove(&key) else {
-            continue;
-        };
+    let mut keyed_entries: Vec<ReconcileEntry> = Vec::with_capacity(group_order.len());
+    for id in group_order {
+        let (l_indices, r_indices) = std::mem::take(&mut group_rows[id]);
         if l_indices.len() > 1 || r_indices.len() > 1 {
             let mut l_locs = Vec::with_capacity(l_indices.len());
             let mut l_vals = Vec::with_capacity(l_indices.len());
@@ -427,7 +432,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                         .first()
                         .map(|&ri| raw_key_values(&right.rows[ri], &key_mappings, false))
                 })
-                .unwrap_or(key);
+                .unwrap_or_default();
 
             keyed_entries.push(ReconcileEntry {
                 id: String::new(),
@@ -583,6 +588,22 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
     })
 }
 
+fn find_or_insert_group(
+    groups: &mut HashMap<Vec<String>, usize>,
+    order: &mut Vec<usize>,
+    rows: &mut Vec<(Vec<usize>, Vec<usize>)>,
+    norm_keys: Vec<String>,
+) -> usize {
+    if let Some(&id) = groups.get(&norm_keys) {
+        return id;
+    }
+    let id = rows.len();
+    groups.insert(norm_keys, id);
+    order.push(id);
+    rows.push((Vec::new(), Vec::new()));
+    id
+}
+
 type Mapped<'a> = (&'a ColumnMapping, usize, usize);
 
 fn mapped_columns<'a>(left: &DataTable, right: &DataTable, options: &'a ReconcileOptions) -> Result<Vec<Mapped<'a>>> {
@@ -624,6 +645,18 @@ pub struct RowPair {
 /// paired in the order they come.
 const PAIRING_LIMIT: usize = 2_000_000;
 
+fn rows_at<'a>(table: &'a DataTable, locations: &[RowLocation]) -> Result<Vec<&'a DataRow>> {
+    locations
+        .iter()
+        .map(|l| {
+            table
+                .rows
+                .get(l.row_index)
+                .ok_or_else(|| FfError::invalid("a compared row is missing"))
+        })
+        .collect()
+}
+
 /// For every ambiguous entry, by its place in the report: which rows would be paired if a person
 /// accepts the group. Equal rows go together first; the others follow in order, with what differs.
 pub fn pair_repeated_keys(
@@ -649,17 +682,8 @@ pub fn pair_repeated_keys(
         if entry.status != MatchStatus::Ambiguous {
             continue;
         }
-        let rows = |locations: &[RowLocation], table: &'_ DataTable| -> Result<Vec<DataRow>> {
-            locations
-                .iter()
-                .map(|l| {
-                    let row = table.rows.get(l.row_index).cloned();
-                    row.ok_or_else(|| FfError::invalid("a compared row is missing"))
-                })
-                .collect()
-        };
-        let ours = rows(&entry.left_rows, left)?;
-        let theirs = rows(&entry.right_rows, right)?;
+        let ours = rows_at(left, &entry.left_rows)?;
+        let theirs = rows_at(right, &entry.right_rows)?;
         let mut partner: Vec<Option<(usize, Vec<FieldDiff>)>> = ours.iter().map(|_| None).collect();
         let mut free = vec![true; theirs.len()];
 
@@ -673,7 +697,7 @@ pub fn pair_repeated_keys(
             let written: Vec<String> = values.iter().map(|&(_, li, _)| cell(row, li)).collect();
             if let Some(queue) = same.get_mut(&written) {
                 if let Some(&j) = queue.front() {
-                    let diffs = compare_pair_rows(row, &theirs[j], &ctx);
+                    let diffs = compare_pair_rows(row, theirs[j], &ctx);
                     if diffs.is_empty() {
                         queue.pop_front();
                         free[j] = false;
@@ -708,7 +732,7 @@ pub fn pair_repeated_keys(
                     Some(found) => found,
                     None => {
                         let j = rest.next()?;
-                        (j, compare_pair_rows(&ours[i], &theirs[j], &ctx))
+                        (j, compare_pair_rows(ours[i], theirs[j], &ctx))
                     }
                 };
                 Some(RowPair {
@@ -754,6 +778,20 @@ fn sum_map_amounts(rows: &[BTreeMap<String, String>], col: Option<&str>) -> Opti
         }
     }
     any.then(|| sum.format_fixed(2))
+}
+
+fn currency_name<'a>(
+    currency: Option<&'static str>,
+    named: Option<&'a str>,
+    several: bool,
+    all_written: bool,
+) -> &'a str {
+    match currency {
+        // A code is what the row itself says, so it comes before the column or the default.
+        Some(code) if iso_code(code).is_some() && (several || all_written || named.is_some()) => code,
+        Some(sign) if iso_code(sign).is_none() => named.unwrap_or(if several { sign } else { "UNSPECIFIED" }),
+        _ => named.unwrap_or("UNSPECIFIED"),
+    }
 }
 
 #[derive(Default)]
@@ -802,17 +840,7 @@ fn compute_summary(
             }
         }
     }
-    let total_of = |text: &str, named: Option<String>| {
-        let several = written.len() > 1;
-        match read_amount(text).and_then(|a| a.currency) {
-            // A code is what the row itself says, so it comes before the column or the default.
-            Some(code) if iso_code(code).is_some() && (several || all_written || named.is_some()) => code.to_owned(),
-            Some(sign) if iso_code(sign).is_none() => {
-                named.unwrap_or_else(|| if several { sign } else { "UNSPECIFIED" }.to_owned())
-            }
-            _ => named.unwrap_or_else(|| "UNSPECIFIED".to_owned()),
-        }
-    };
+    let several = written.len() > 1;
 
     for entry in entries {
         summary.left_accounted_rows += entry.left_rows.len();
@@ -835,11 +863,13 @@ fn compute_summary(
         }
 
         if let Some(amt_map) = amount_mapping {
-            for vals in &entry.left_values {
-                if let Some((written, d)) = vals.get(&amt_map.left).and_then(|s| Some((s, amount(s)?))) {
-                    let named = extract_row_currency(vals, currency_mapping.map(|m| m.left.as_str()), options);
-                    let curr = total_of(written, named);
-                    let acc = by_currency.entry(curr).or_default();
+            let mut add = |currency: &str, left: bool, d: Decimal| -> Result<()> {
+                let acc = if let Some(acc) = by_currency.get_mut(currency) {
+                    acc
+                } else {
+                    by_currency.entry(currency.to_owned()).or_default()
+                };
+                if left {
                     acc.left_total = acc
                         .left_total
                         .checked_add(d)
@@ -855,13 +885,7 @@ fn compute_summary(
                             .checked_add(d)
                             .ok_or_else(|| FfError::invalid("amount total overflowed safe precision"))?;
                     }
-                }
-            }
-            for vals in &entry.right_values {
-                if let Some((written, d)) = vals.get(&amt_map.right).and_then(|s| Some((s, amount(s)?))) {
-                    let named = extract_row_currency(vals, currency_mapping.map(|m| m.right.as_str()), options);
-                    let curr = total_of(written, named);
-                    let acc = by_currency.entry(curr).or_default();
+                } else {
                     acc.right_total = acc
                         .right_total
                         .checked_add(d)
@@ -877,6 +901,21 @@ fn compute_summary(
                             .checked_add(d)
                             .ok_or_else(|| FfError::invalid("amount total overflowed safe precision"))?;
                     }
+                }
+                Ok(())
+            };
+            for vals in &entry.left_values {
+                if let Some(read) = vals.get(&amt_map.left).and_then(|s| read_amount(s)) {
+                    let named = row_currency(vals, currency_mapping.map(|m| m.left.as_str()), options);
+                    let curr = currency_name(read.currency, named, several, all_written);
+                    add(curr, true, read.value)?;
+                }
+            }
+            for vals in &entry.right_values {
+                if let Some(read) = vals.get(&amt_map.right).and_then(|s| read_amount(s)) {
+                    let named = row_currency(vals, currency_mapping.map(|m| m.right.as_str()), options);
+                    let curr = currency_name(read.currency, named, several, all_written);
+                    add(curr, false, read.value)?;
                 }
             }
         }
@@ -932,16 +971,16 @@ fn row_to_map(headers: &[String], row: &DataRow) -> BTreeMap<String, String> {
     map
 }
 
-fn extract_row_currency(
-    vals: &BTreeMap<String, String>,
+fn row_currency<'a>(
+    vals: &'a BTreeMap<String, String>,
     currency_col: Option<&str>,
-    options: &ReconcileOptions,
-) -> Option<String> {
+    options: &'a ReconcileOptions,
+) -> Option<&'a str> {
     if let Some(col) = currency_col {
         if let Some(raw) = vals.get(col) {
             let trimmed = raw.trim();
             if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
+                return Some(trimmed);
             }
         }
     }
@@ -950,7 +989,14 @@ fn extract_row_currency(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+}
+
+fn extract_row_currency(
+    vals: &BTreeMap<String, String>,
+    currency_col: Option<&str>,
+    options: &ReconcileOptions,
+) -> Option<String> {
+    row_currency(vals, currency_col, options).map(str::to_owned)
 }
 
 fn raw_key_values(row: &DataRow, key_mappings: &[(&ColumnMapping, usize, usize)], is_left: bool) -> Vec<String> {
@@ -968,15 +1014,18 @@ fn extract_keys(
     key_mappings: &[(&ColumnMapping, usize, usize)],
     is_left: bool,
     options: &ReconcileOptions,
-) -> (Vec<String>, Vec<String>, bool) {
+    date_convention: &str,
+) -> (Vec<String>, bool) {
     let mut norm_keys = Vec::with_capacity(key_mappings.len());
-    let mut raw_keys = Vec::with_capacity(key_mappings.len());
     let mut missing = false;
     for &(m, li, ri) in key_mappings {
         let idx = if is_left { li } else { ri };
         let raw = row.cells.get(idx).map(String::as_str).unwrap_or("");
-        raw_keys.push(raw.to_owned());
-        let norm = if m.is_phone && options.normalize_phone {
+        let norm = if m.is_date {
+            // A date key is the calendar day it names, so the same text under two conventions
+            // cannot join two different days and two spellings of one day do join.
+            parse_date_to_iso(raw, date_convention).unwrap_or_else(|| normalize_text(raw, options))
+        } else if m.is_phone && options.normalize_phone {
             normalize_phone(raw, options.default_country_code.as_deref())
         } else {
             normalize_text(raw, options)
@@ -986,7 +1035,7 @@ fn extract_keys(
         }
         norm_keys.push(norm);
     }
-    (norm_keys, raw_keys, missing)
+    (norm_keys, missing)
 }
 
 struct CompareCtx<'a> {
@@ -1003,11 +1052,11 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
     let amount_tolerance = ctx.amount_tolerance;
     let mut diffs = Vec::new();
     let currency_matches = match ctx.currency_col {
-        Some((_, li, ri)) => {
-            let l_cur = normalize_text(left_row.cells.get(li).map(String::as_str).unwrap_or(""), options);
-            let r_cur = normalize_text(right_row.cells.get(ri).map(String::as_str).unwrap_or(""), options);
-            l_cur == r_cur
-        }
+        Some((_, li, ri)) => text_eq(
+            left_row.cells.get(li).map(String::as_str).unwrap_or(""),
+            right_row.cells.get(ri).map(String::as_str).unwrap_or(""),
+            options,
+        ),
         None => true,
     };
 
@@ -1074,7 +1123,7 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
                     });
                 }
                 _ => {
-                    if normalize_text(l_raw, options) != normalize_text(r_raw, options) {
+                    if !text_eq(l_raw, r_raw, options) {
                         diffs.push(FieldDiff {
                             left_column: m.left.clone(),
                             right_column: m.right.clone(),
@@ -1090,58 +1139,68 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
         }
 
         if m.is_date {
-            if normalize_text(l_raw, options) == normalize_text(r_raw, options) {
-                continue;
-            }
             let l_str = if options.trim { l_raw.trim() } else { l_raw };
             let r_str = if options.trim { r_raw.trim() } else { r_raw };
-            if let (Some(ld), Some(rd)) = (
+            match (
                 parse_date_days(l_str, ctx.left_date_conv),
                 parse_date_days(r_str, ctx.right_date_conv),
             ) {
-                let diff_days = rd - ld;
-                let abs_days = diff_days.unsigned_abs();
-                if abs_days == 0 {
-                    continue;
+                (Some(ld), Some(rd)) => {
+                    let diff_days = rd - ld;
+                    let abs_days = diff_days.unsigned_abs();
+                    if abs_days == 0 {
+                        continue;
+                    }
+                    if options.date_window_days.is_some_and(|w| abs_days <= u64::from(w)) {
+                        continue;
+                    }
+                    diffs.push(FieldDiff {
+                        left_column: m.left.clone(),
+                        right_column: m.right.clone(),
+                        left_value: l_raw.to_owned(),
+                        right_value: r_raw.to_owned(),
+                        reason: if options.date_window_days.is_some() {
+                            "Date outside window".into()
+                        } else {
+                            "Date differs".into()
+                        },
+                        delta: Some(format!("{diff_days}d")),
+                    });
                 }
-                if options.date_window_days.is_some_and(|w| abs_days <= u64::from(w)) {
-                    continue;
+                (None, None) => {
+                    if !text_eq(l_raw, r_raw, options) {
+                        diffs.push(FieldDiff {
+                            left_column: m.left.clone(),
+                            right_column: m.right.clone(),
+                            left_value: l_raw.to_owned(),
+                            right_value: r_raw.to_owned(),
+                            reason: "Date differs".into(),
+                            delta: None,
+                        });
+                    }
                 }
-                diffs.push(FieldDiff {
-                    left_column: m.left.clone(),
-                    right_column: m.right.clone(),
-                    left_value: l_raw.to_owned(),
-                    right_value: r_raw.to_owned(),
-                    reason: if options.date_window_days.is_some() {
-                        "Date outside window".into()
-                    } else {
-                        "Date differs".into()
-                    },
-                    delta: Some(format!("{diff_days}d")),
-                });
-            } else {
-                diffs.push(FieldDiff {
-                    left_column: m.left.clone(),
-                    right_column: m.right.clone(),
-                    left_value: l_raw.to_owned(),
-                    right_value: r_raw.to_owned(),
-                    reason: "Date differs".into(),
-                    delta: None,
-                });
+                _ => {
+                    diffs.push(FieldDiff {
+                        left_column: m.left.clone(),
+                        right_column: m.right.clone(),
+                        left_value: l_raw.to_owned(),
+                        right_value: r_raw.to_owned(),
+                        reason: "Date differs".into(),
+                        delta: None,
+                    });
+                }
             }
             continue;
         }
 
         if m.is_phone {
-            let (l_norm, r_norm) = if options.normalize_phone {
-                (
-                    normalize_phone(l_raw, options.default_country_code.as_deref()),
-                    normalize_phone(r_raw, options.default_country_code.as_deref()),
-                )
+            let differs = if options.normalize_phone {
+                normalize_phone(l_raw, options.default_country_code.as_deref())
+                    != normalize_phone(r_raw, options.default_country_code.as_deref())
             } else {
-                (normalize_text(l_raw, options), normalize_text(r_raw, options))
+                !text_eq(l_raw, r_raw, options)
             };
-            if l_norm != r_norm {
+            if differs {
                 diffs.push(FieldDiff {
                     left_column: m.left.clone(),
                     right_column: m.right.clone(),
@@ -1154,7 +1213,7 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
             continue;
         }
 
-        if normalize_text(l_raw, options) != normalize_text(r_raw, options) {
+        if !text_eq(l_raw, r_raw, options) {
             diffs.push(FieldDiff {
                 left_column: m.left.clone(),
                 right_column: m.right.clone(),
@@ -1171,6 +1230,15 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
     }
 
     diffs
+}
+
+fn text_eq(a: &str, b: &str, options: &ReconcileOptions) -> bool {
+    let a = if options.trim { a.trim() } else { a };
+    let b = if options.trim { b.trim() } else { b };
+    if a == b {
+        return true;
+    }
+    options.ignore_case && a.to_lowercase() == b.to_lowercase()
 }
 
 fn normalize_text(s: &str, options: &ReconcileOptions) -> String {
@@ -1208,82 +1276,6 @@ fn normalize_phone(raw: &str, default_cc: Option<&str>) -> String {
         }
     }
     digits
-}
-
-fn parse_date_days(raw: &str, convention: &str) -> Option<i64> {
-    let date_part = raw.trim().split([' ', 'T']).next()?;
-    let sep = if date_part.contains('-') {
-        '-'
-    } else if date_part.contains('/') {
-        '/'
-    } else if date_part.contains('.') {
-        '.'
-    } else {
-        return None;
-    };
-    let mut parts = date_part.split(sep);
-    let p1 = parts.next()?;
-    let p2 = parts.next()?;
-    let p3 = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-
-    let (y, m, d) = if p1.len() == 4 {
-        (
-            p1.parse::<i64>().ok()?,
-            p2.parse::<u32>().ok()?,
-            p3.parse::<u32>().ok()?,
-        )
-    } else if p3.len() == 4 {
-        let a = p1.parse::<u32>().ok()?;
-        let b = p2.parse::<u32>().ok()?;
-        let year = p3.parse::<i64>().ok()?;
-        match convention.to_ascii_lowercase().as_str() {
-            "dmy" => (year, b, a),
-            "mdy" => (year, a, b),
-            _ if a > 12 => (year, b, a),
-            _ if b > 12 => (year, a, b),
-            _ => return None,
-        }
-    } else {
-        return None;
-    };
-
-    days_from_civil(y, m, d)
-}
-
-fn is_leap_year(y: i64) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
-}
-
-fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
-    if !(1..=12).contains(&month) || day == 0 {
-        return None;
-    }
-    let max_day = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => return None,
-    };
-    if day > max_day {
-        return None;
-    }
-    let y = year - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let m = i64::from(month);
-    let d = i64::from(day);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
 }
 
 #[cfg(test)]
@@ -1678,5 +1670,323 @@ mod tests {
         )
         .unwrap();
         assert!(column.entries[0].diffs.iter().any(|d| d.left_column == "amount"));
+    }
+
+    fn with_date_convention(mut table: DataTable, convention: &str) -> DataTable {
+        table.date_convention = convention.to_owned();
+        table
+    }
+
+    fn date_options(key: bool) -> ReconcileOptions {
+        let mut mappings = Vec::new();
+        if !key {
+            mappings.push(ColumnMapping {
+                left: "id".into(),
+                right: "id".into(),
+                is_key: true,
+                is_amount: false,
+                is_date: false,
+                is_currency: false,
+                is_phone: false,
+            });
+        }
+        mappings.push(ColumnMapping {
+            left: "day".into(),
+            right: "day".into(),
+            is_key: key,
+            is_amount: false,
+            is_date: true,
+            is_currency: false,
+            is_phone: false,
+        });
+        ReconcileOptions {
+            version: 1,
+            mappings,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dates_are_compared_as_calendar_days_using_each_sides_convention() {
+        let left = with_date_convention(import_csv("id,day\n1,01/02/2025\n2,01/02/2025\n", "left.csv"), "dmy");
+        let right = with_date_convention(import_csv("id,day\n1,01/02/2025\n2,2025-02-01\n", "right.csv"), "mdy");
+        let mut options = date_options(false);
+        // Row 1 is written the same way but is 1 February on the left and 2 January on the right.
+        // Row 2 is written differently and is the same calendar day.
+        let report = reconcile(&left, &right, &options).unwrap();
+        assert_eq!(report.summary.matched, 1);
+        assert_eq!(report.summary.changed, 1);
+        assert_eq!(report.summary.left_only, 0);
+        assert_eq!(report.summary.right_only, 0);
+        let one = report.entries.iter().find(|e| e.key_values[0] == "1").unwrap();
+        assert_eq!(one.status, MatchStatus::Changed);
+        assert_eq!(one.diffs[0].delta.as_deref(), Some("-30d"));
+        let two = report.entries.iter().find(|e| e.key_values[0] == "2").unwrap();
+        assert_eq!(two.status, MatchStatus::Matched);
+
+        // An ISO date has one meaning even when a side uses another day/month order.
+        let right_dmy = with_date_convention(import_csv("id,day\n1,2025-02-01\n2,2025-02-01\n", "r.csv"), "dmy");
+        options = date_options(false);
+        let report = reconcile(&left, &right_dmy, &options).unwrap();
+        assert_eq!(report.summary.matched, 2);
+        assert_eq!(report.summary.changed, 0);
+    }
+
+    #[test]
+    fn date_keys_match_only_the_same_calendar_day() {
+        let left = with_date_convention(import_csv("day\n01/02/2025\n", "left.csv"), "dmy");
+        let right = with_date_convention(import_csv("day\n01/02/2025\n", "right.csv"), "mdy");
+        let options = date_options(true);
+        let report = reconcile(&left, &right, &options).unwrap();
+        assert_eq!(report.summary.matched, 0);
+        assert_eq!(report.summary.left_only, 1);
+        assert_eq!(report.summary.right_only, 1);
+
+        let same_day = with_date_convention(import_csv("day\n2025-02-01\n", "right.csv"), "ymd");
+        let report = reconcile(&left, &same_day, &options).unwrap();
+        assert_eq!(report.summary.matched, 1);
+        assert_eq!(report.entries[0].key_values, vec!["01/02/2025"]);
+    }
+
+    #[test]
+    fn an_explicit_ymd_convention_does_not_silently_read_a_day_first_date() {
+        let left = with_date_convention(import_csv("id,day\n1,14/03/2025\n", "left.csv"), "ymd");
+        let right = with_date_convention(import_csv("id,day\n1,2025-03-14\n", "right.csv"), "ymd");
+        let report = reconcile(&left, &right, &date_options(false)).unwrap();
+        assert_eq!(report.summary.matched, 0);
+        assert_eq!(report.summary.changed, 1);
+        assert_eq!(report.entries[0].diffs[0].reason, "Date differs");
+    }
+
+    #[test]
+    fn ambiguous_comma_amounts_are_not_read_as_decimal_points() {
+        let report = compare(
+            "id,amount\na,\"13,734\"\nb,\"13,734.00\"\nc,\"1,234.00\"\nd,\"13,734,123.45\"\n",
+            "id,amount\na,13.734\nb,13734\nc,1234\nd,13734123.45\n",
+        );
+        let entry = |key: &str| report.entries.iter().find(|e| e.key_values[0] == key).unwrap();
+        assert_eq!(entry("a").status, MatchStatus::Changed);
+        assert_eq!(entry("a").left_amount, None);
+        assert_eq!(entry("a").right_amount.as_deref(), Some("13.734"));
+        assert_eq!(entry("b").status, MatchStatus::Matched);
+        assert_eq!(entry("c").status, MatchStatus::Matched);
+        assert_eq!(entry("d").status, MatchStatus::Matched);
+        let total = &report.summary.currency_totals[0];
+        assert_eq!(total.left_total, "13749091.45");
+        assert_eq!(total.right_total, "13749105.184");
+        assert_eq!(total.difference, "13.734");
+        let said = warned(&report, "unreadable_amounts").unwrap();
+        assert!(said.contains("left row 2"), "{said}");
+    }
+
+    #[test]
+    fn large_identifiers_and_high_precision_amounts_stay_exact() {
+        let report = compare(
+            "id,amount\n12345678901234567890,12345678901234567890.123456\n12345678901234567891,0.000001\n",
+            "id,amount\n12345678901234567890,12345678901234567890.123456\n12345678901234567891,0.000002\n",
+        );
+        let matched = report
+            .entries
+            .iter()
+            .find(|e| e.key_values[0] == "12345678901234567890")
+            .unwrap();
+        assert_eq!(matched.status, MatchStatus::Matched);
+        let changed = report
+            .entries
+            .iter()
+            .find(|e| e.key_values[0] == "12345678901234567891")
+            .unwrap();
+        assert_eq!(changed.diffs[0].delta.as_deref(), Some("0.000001"));
+        let total = &report.summary.currency_totals[0];
+        assert_eq!(total.left_total, "12345678901234567890.123457");
+        assert_eq!(total.right_total, "12345678901234567890.123458");
+        assert_eq!(total.difference, "0.000001");
+    }
+
+    fn generated_comparison_table(rows: usize, right: bool) -> DataTable {
+        let headers = vec!["id".to_owned(), "amount".to_owned()];
+        let mut data = Vec::with_capacity(rows * 9 / 10);
+        for i in 0..rows {
+            let bucket = i % 100;
+            let included = if right {
+                !(10..20).contains(&bucket)
+            } else {
+                !(20..30).contains(&bucket)
+            };
+            if !included {
+                continue;
+            }
+            let amount = if right && bucket < 10 { "1.01" } else { "1.00" };
+            data.push(DataRow {
+                source_row: i + 2,
+                cells: vec![format!("{i:020}"), amount.to_owned()],
+                formulas: Vec::new(),
+                doubtful: Vec::new(),
+            });
+        }
+        let columns = crate::data::transform::infer_columns(&headers, &data);
+        DataTable {
+            source_name: if right { "right.csv" } else { "left.csv" }.into(),
+            source_kind: ff_core::DataSourceKind::Csv,
+            sheet_name: None,
+            available_sheets: Vec::new(),
+            delimiter: Some(','),
+            encoding: "utf-8".into(),
+            date_convention: "ymd".into(),
+            headers,
+            columns,
+            rows: data,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn check_generated_comparison(rows: usize) {
+        let left = generated_comparison_table(rows, false);
+        let right = generated_comparison_table(rows, true);
+        let report = reconcile(&left, &right, &base_options()).unwrap();
+        drop(left);
+        drop(right);
+        let matched = rows * 7 / 10;
+        let changed = rows / 10;
+        let each_only = rows / 10;
+        assert_eq!(report.summary.left_total_rows, rows * 9 / 10);
+        assert_eq!(report.summary.right_total_rows, rows * 9 / 10);
+        assert_eq!(report.summary.left_accounted_rows, rows * 9 / 10);
+        assert_eq!(report.summary.right_accounted_rows, rows * 9 / 10);
+        assert_eq!(report.summary.matched, matched);
+        assert_eq!(report.summary.changed, changed);
+        assert_eq!(report.summary.left_only, each_only);
+        assert_eq!(report.summary.right_only, each_only);
+        assert_eq!(report.summary.ambiguous_groups, 0);
+        assert_eq!(report.summary.invalid_left_rows, 0);
+        assert_eq!(report.summary.invalid_right_rows, 0);
+        assert_eq!(report.entries.len(), rows);
+        assert_eq!(report.entries[0].key_values, vec![format!("{:020}", 0)]);
+        // Every entry's status and amounts follow the known bucket pattern.
+        assert_eq!(report.entries.first().unwrap().key_values[0], format!("{:020}", 0));
+        assert_eq!(
+            report.entries.last().unwrap().key_values[0],
+            format!("{:020}", rows - 71)
+        );
+        assert_eq!(report.entries.last().unwrap().status, MatchStatus::RightOnly);
+        for entry in &report.entries {
+            let key: usize = entry.key_values[0].parse().unwrap();
+            let bucket = key % 100;
+            let expected = if bucket < 10 {
+                MatchStatus::Changed
+            } else if bucket < 20 {
+                MatchStatus::LeftOnly
+            } else if bucket < 30 {
+                MatchStatus::RightOnly
+            } else {
+                MatchStatus::Matched
+            };
+            assert_eq!(entry.status, expected, "row {key}");
+            assert_eq!(entry.currency.as_deref(), Some("USD"), "row {key}");
+            match expected {
+                MatchStatus::Changed => {
+                    assert_eq!(entry.left_amount.as_deref(), Some("1.00"), "row {key}");
+                    assert_eq!(entry.right_amount.as_deref(), Some("1.01"), "row {key}");
+                    assert_eq!(entry.diffs.len(), 1, "row {key}");
+                    assert_eq!(entry.diffs[0].delta.as_deref(), Some("0.01"), "row {key}");
+                }
+                MatchStatus::LeftOnly => {
+                    assert_eq!(entry.left_amount.as_deref(), Some("1.00"), "row {key}");
+                    assert_eq!(entry.right_amount, None, "row {key}");
+                }
+                MatchStatus::RightOnly => {
+                    assert_eq!(entry.left_amount, None, "row {key}");
+                    assert_eq!(entry.right_amount.as_deref(), Some("1.00"), "row {key}");
+                }
+                MatchStatus::Matched => {
+                    assert_eq!(entry.left_amount.as_deref(), Some("1.00"), "row {key}");
+                    assert_eq!(entry.right_amount.as_deref(), Some("1.00"), "row {key}");
+                    assert!(entry.diffs.is_empty(), "row {key}");
+                }
+                _ => unreachable!(),
+            }
+        }
+        let total = &report.summary.currency_totals[0];
+        let left_cents = (rows * 9 / 10) * 100;
+        let right_cents = matched * 100 + changed * 101 + each_only * 100;
+        let money = |cents: usize| format!("{}.{:02}", cents / 100, cents % 100);
+        assert_eq!(total.currency, "USD");
+        assert_eq!(total.left_total, money(left_cents));
+        assert_eq!(total.right_total, money(right_cents));
+        assert_eq!(total.difference, money(right_cents - left_cents));
+
+        // The exported exceptions carry the same known statuses and amounts, one row per entry.
+        let csv = crate::data::export::export_csv_exceptions(&report);
+        let exported = import_bytes(
+            csv.as_bytes(),
+            "exceptions.csv",
+            &DataImportOptions {
+                has_header: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(exported.rows.len(), rows * 3 / 10);
+        assert_eq!(exported.headers[1], "Status");
+        for row in &exported.rows {
+            let status = row.cells[1].as_str();
+            let key: usize = row.cells[2].parse().unwrap();
+            let bucket = key % 100;
+            let (want, left_amount, right_amount) = if bucket < 10 {
+                ("changed", "1.00", "1.01")
+            } else if bucket < 20 {
+                ("left-only", "1.00", "")
+            } else {
+                ("right-only", "", "1.00")
+            };
+            assert_eq!(status, want, "row {key}");
+            assert_eq!(row.cells[6], left_amount, "row {key}");
+            assert_eq!(row.cells[7], right_amount, "row {key}");
+            if want == "changed" {
+                assert!(row.cells[9].contains("delta 0.01"), "row {key}: {}", row.cells[9]);
+            }
+        }
+        drop(exported);
+        // The JSON export keeps every entry and the same totals without building another huge tree.
+        let json = crate::data::export::export_json(&report).unwrap();
+        if rows <= 1_000 {
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(value["summary"]["matched"].as_u64(), Some(matched as u64));
+            assert_eq!(value["entries"].as_array().unwrap().len(), rows);
+            assert_eq!(
+                value["totals"][0]["leftTotal"].as_str(),
+                Some(money(left_cents).as_str())
+            );
+            assert_eq!(
+                value["totals"][0]["rightTotal"].as_str(),
+                Some(money(right_cents).as_str())
+            );
+            assert_eq!(
+                value["totals"][0]["difference"].as_str(),
+                Some(money(right_cents - left_cents).as_str())
+            );
+            assert_eq!(value["warnings"].as_array().unwrap().len(), 0);
+        } else {
+            assert!(json.contains("\"leftSource\": \"left.csv\""));
+            assert_eq!(json.matches("\"id\": \"entry-").count(), rows);
+            assert_eq!(json.matches("\"status\": \"matched\"").count(), matched);
+            assert_eq!(json.matches("\"status\": \"changed\"").count(), changed);
+            assert_eq!(json.matches("\"status\": \"left-only\"").count(), each_only);
+            assert_eq!(json.matches("\"status\": \"right-only\"").count(), each_only);
+            assert!(json.contains(&format!("\"leftTotal\": \"{}\"", money(left_cents))));
+            assert!(json.contains(&format!("\"rightTotal\": \"{}\"", money(right_cents))));
+            assert!(json.contains(&format!("\"difference\": \"{}\"", money(right_cents - left_cents))));
+            assert!(json.contains("\"warnings\": []"));
+        }
+    }
+
+    #[test]
+    fn one_thousand_row_comparison_matches_known_answers() {
+        check_generated_comparison(1_000);
+    }
+
+    #[test]
+    fn one_hundred_thousand_row_comparison_matches_known_answers() {
+        check_generated_comparison(100_000);
     }
 }

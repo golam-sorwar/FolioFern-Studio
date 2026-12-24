@@ -632,6 +632,36 @@ export function sliceWindow(
   };
 }
 
+/** Whether two loaded tables hold the same columns and rows, without building one large JSON string. */
+function sameStringArray(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameOptionalArray<T>(a: T[] | undefined, b: T[] | undefined, same: (x: T, y: T) => boolean): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!same(a[i]!, b[i]!)) return false;
+  return true;
+}
+
+export function sameTableContent(a: DataTable, b: DataTable): boolean {
+  if (!sameStringArray(a.headers, b.headers) || a.rows.length !== b.rows.length) return false;
+  for (let i = 0; i < a.rows.length; i++) {
+    const left = a.rows[i]!;
+    const right = b.rows[i]!;
+    if (left.sourceRow !== right.sourceRow || !sameStringArray(left.cells, right.cells)) return false;
+    if (
+      !sameOptionalArray(left.formulas, right.formulas, (x, y) => x === y) ||
+      !sameOptionalArray(left.doubtful, right.doubtful, (x, y) => x === y)
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Filters reconcile entries by match status and free-text query across keys, values, diffs, reasons, and row numbers. */
 export function filterEntries(entries: ReconcileEntry[], filter: EntryFilter): ReconcileEntry[] {
   const status = filter.status && filter.status !== 'all' ? filter.status : null;
@@ -641,34 +671,43 @@ export function filterEntries(entries: ReconcileEntry[], filter: EntryFilter): R
     if (status && entry.status !== status) return false;
     if (!query) return true;
 
-    const haystacks: string[] = [
-      entry.id,
-      entry.status,
-      entry.reason,
-      ...entry.keyValues,
-      entry.currency ?? '',
-      entry.leftAmount ?? '',
-      entry.rightAmount ?? '',
-      entry.decision?.note ?? '',
-    ];
+    const has = (part: string | null | undefined) => Boolean(part) && part!.toLowerCase().includes(query);
+    if (
+      has(entry.id) ||
+      has(entry.status) ||
+      has(entry.reason) ||
+      entry.keyValues.some(has) ||
+      has(entry.currency) ||
+      has(entry.leftAmount) ||
+      has(entry.rightAmount) ||
+      has(entry.decision?.note)
+    )
+      return true;
 
     for (const loc of entry.leftRows) {
-      haystacks.push(`left row ${loc.sourceRow}`, String(loc.sourceRow), loc.sheet ?? '');
+      if (has(`left row ${loc.sourceRow}`) || has(String(loc.sourceRow)) || has(loc.sheet)) return true;
     }
     for (const loc of entry.rightRows) {
-      haystacks.push(`right row ${loc.sourceRow}`, String(loc.sourceRow), loc.sheet ?? '');
+      if (has(`right row ${loc.sourceRow}`) || has(String(loc.sourceRow)) || has(loc.sheet)) return true;
     }
     for (const row of entry.leftValues) {
-      for (const [k, v] of Object.entries(row)) haystacks.push(k, v);
+      for (const [k, v] of Object.entries(row)) if (has(k) || has(v)) return true;
     }
     for (const row of entry.rightValues) {
-      for (const [k, v] of Object.entries(row)) haystacks.push(k, v);
+      for (const [k, v] of Object.entries(row)) if (has(k) || has(v)) return true;
     }
     for (const diff of entry.diffs) {
-      haystacks.push(diff.leftColumn, diff.rightColumn, diff.leftValue, diff.rightValue, diff.reason, diff.delta ?? '');
+      if (
+        has(diff.leftColumn) ||
+        has(diff.rightColumn) ||
+        has(diff.leftValue) ||
+        has(diff.rightValue) ||
+        has(diff.reason) ||
+        has(diff.delta)
+      )
+        return true;
     }
-
-    return haystacks.some((part) => part.toLowerCase().includes(query));
+    return false;
   });
 }
 
@@ -1042,9 +1081,17 @@ export interface RecoveredReview {
 
 /** A short mark of a result. Decisions name its entries, so they are only applied to the same ones again. */
 export function reviewCheck(base: ReconcileReport): string {
-  const text = JSON.stringify(base.entries);
   let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  const write = (text: string) => {
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  };
+  // Hashing entry by entry hashes the same text as JSON.stringify(base.entries) without one huge copy.
+  write('[');
+  for (let i = 0; i < base.entries.length; i++) {
+    if (i) write(',');
+    write(JSON.stringify(base.entries[i]));
+  }
+  write(']');
   return `${base.entries.length}:${(hash >>> 0).toString(16)}`;
 }
 

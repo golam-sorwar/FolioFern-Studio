@@ -1,4 +1,5 @@
 //! Reversible cleaning, normalization, join, append and paged slicing transforms for Data Studio.
+use super::dates::{is_valid_calendar_date, parse_date_to_iso};
 use ff_core::{
     DataCellType, DataColumnMeta, DataRow, DataTable, FfError, FilterCondition, FilterOp, JoinKind, Result,
     TransformStep, Warning,
@@ -80,31 +81,43 @@ pub fn page_rows(table: &DataTable, offset: usize, limit: usize) -> (&[DataRow],
     (&table.rows[start..end], total)
 }
 
+/// A copy of the table metadata with no rows, so transforms clone only the rows they keep.
+fn table_without_rows(table: &DataTable) -> DataTable {
+    DataTable {
+        source_name: table.source_name.clone(),
+        source_kind: table.source_kind,
+        sheet_name: table.sheet_name.clone(),
+        available_sheets: table.available_sheets.clone(),
+        delimiter: table.delimiter,
+        encoding: table.encoding.clone(),
+        date_convention: table.date_convention.clone(),
+        headers: table.headers.clone(),
+        columns: Vec::new(),
+        rows: Vec::new(),
+        warnings: table.warnings.clone(),
+    }
+}
+
 /// Finds all duplicate row-index groups matching on `columns` (or all columns if `columns` is empty).
 /// Only groups containing two or more rows are returned, in deterministic first-seen order.
 pub fn find_duplicate_groups(table: &DataTable, columns: &[String]) -> Result<Vec<Vec<usize>>> {
     let col_indices = resolve_key_columns(table, columns)?;
-    let mut order: Vec<Vec<String>> = Vec::new();
-    let mut groups: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
+    // Each key is stored once, with the first row that introduced it.
+    let mut groups: HashMap<Vec<String>, (usize, Vec<usize>)> = HashMap::with_capacity(table.rows.len());
 
     for (row_idx, row) in table.rows.iter().enumerate() {
         let key = extract_row_key(row, &col_indices);
-        let entry = groups.entry(key.clone()).or_insert_with(|| {
-            order.push(key);
-            Vec::new()
-        });
-        entry.push(row_idx);
-    }
-
-    let mut duplicates = Vec::new();
-    for key in order {
-        if let Some(indices) = groups.remove(&key) {
-            if indices.len() > 1 {
-                duplicates.push(indices);
+        match groups.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut slot) => slot.get_mut().1.push(row_idx),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert((row_idx, vec![row_idx]));
             }
         }
     }
-    Ok(duplicates)
+
+    let mut found: Vec<(usize, Vec<usize>)> = groups.into_values().filter(|(_, indices)| indices.len() > 1).collect();
+    found.sort_unstable_by_key(|(first, _)| *first);
+    Ok(found.into_iter().map(|(_, indices)| indices).collect())
 }
 
 /// Previews the impact of a transform step without modifying the input table.
@@ -317,7 +330,7 @@ fn step_label(step: &TransformStep) -> &'static str {
 
 fn apply_sort(table: &DataTable, column: &str, descending: bool, numeric: bool) -> Result<DataTable> {
     let col_idx = require_column(&table.headers, column)?;
-    let mut out = table.clone();
+    let mut out = table_without_rows(table);
 
     if numeric {
         // Pre-parse keys once to guarantee a strict total order and fast O(N log N) sorting.
@@ -353,6 +366,7 @@ fn apply_sort(table: &DataTable, column: &str, descending: bool, numeric: bool) 
 
         out.rows = keyed.into_iter().map(|(_, _, idx)| table.rows[idx].clone()).collect();
     } else {
+        out.rows = table.rows.clone();
         out.rows.sort_by(|a, b| {
             let sa = a.cells.get(col_idx).map(String::as_str).unwrap_or("");
             let sb = b.cells.get(col_idx).map(String::as_str).unwrap_or("");
@@ -384,22 +398,26 @@ fn apply_filter(table: &DataTable, conditions: &[FilterCondition], match_all: bo
         resolved.push((col_idx, cond, numeric_target));
     }
 
-    let mut out = table.clone();
     if resolved.is_empty() {
-        return Ok(out);
+        return Ok(table.clone());
     }
-
-    out.rows.retain(|row| {
-        if match_all {
-            resolved
-                .iter()
-                .all(|(ci, cond, num)| eval_condition(row, *ci, cond, num.as_ref()))
-        } else {
-            resolved
-                .iter()
-                .any(|(ci, cond, num)| eval_condition(row, *ci, cond, num.as_ref()))
-        }
-    });
+    let mut out = table_without_rows(table);
+    out.rows = table
+        .rows
+        .iter()
+        .filter(|row| {
+            if match_all {
+                resolved
+                    .iter()
+                    .all(|(ci, cond, num)| eval_condition(row, *ci, cond, num.as_ref()))
+            } else {
+                resolved
+                    .iter()
+                    .any(|(ci, cond, num)| eval_condition(row, *ci, cond, num.as_ref()))
+            }
+        })
+        .cloned()
+        .collect();
 
     out.columns = infer_columns(&out.headers, &out.rows);
     Ok(out)
@@ -433,7 +451,7 @@ fn compare_ordered_filter(cell: &str, target: &str, num_target: Option<&ParsedDe
 
 fn apply_remove_duplicates(table: &DataTable, columns: &[String], keep_last: bool) -> Result<DataTable> {
     let col_indices = resolve_key_columns(table, columns)?;
-    let mut out = table.clone();
+    let mut out = table_without_rows(table);
 
     if keep_last {
         let mut last_seen: HashMap<Vec<String>, usize> = HashMap::with_capacity(table.rows.len());
@@ -1007,6 +1025,44 @@ impl ParsedDecimal {
         if rest.is_empty() {
             return None;
         }
+        if rest.contains(',') {
+            // A comma is a thousands mark only in a sound grouping, and a single comma
+            // without a dot decimal (`13,734`) is left unread because it could be two values.
+            let (whole, frac) = match rest.split_once('.') {
+                Some((w, f)) => (w, Some(f)),
+                None => (rest, None),
+            };
+            if !whole.contains(',') || frac.is_some_and(|f| f.contains(',')) {
+                return None;
+            }
+            let mut groups = whole.split(',');
+            let first = groups.next()?;
+            let others: Vec<&str> = groups.collect();
+            if others.is_empty()
+                || !(1..=3).contains(&first.len())
+                || first.starts_with('0')
+                || !first.bytes().all(|b| b.is_ascii_digit())
+                || !others
+                    .iter()
+                    .all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()))
+                || !frac.is_none_or(|f| f.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return None;
+            }
+            if frac.is_none() && others.len() < 2 {
+                return None;
+            }
+            let mut cleaned = whole.replace(',', "");
+            if let Some(frac) = frac {
+                cleaned.push('.');
+                cleaned.push_str(frac);
+            }
+            return Self::parse_plain(neg, &cleaned);
+        }
+        Self::parse_plain(neg, rest)
+    }
+
+    fn parse_plain(neg: bool, rest: &str) -> Option<Self> {
         let (whole, frac) = match rest.split_once('.') {
             Some((w, f)) => (w, f),
             None => (rest, ""),
@@ -1056,74 +1112,6 @@ impl PartialOrd for ParsedDecimal {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
-}
-
-fn parse_date_to_iso(raw: &str, convention: &str) -> Option<String> {
-    let date_part = raw.split([' ', 'T']).next()?;
-    let sep = if date_part.contains('-') {
-        '-'
-    } else if date_part.contains('/') {
-        '/'
-    } else if date_part.contains('.') {
-        '.'
-    } else {
-        return None;
-    };
-    let mut parts = date_part.split(sep);
-    let p1 = parts.next()?;
-    let p2 = parts.next()?;
-    let p3 = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
-
-    let (year, month, day) = if p1.len() == 4 {
-        (
-            p1.parse::<i32>().ok()?,
-            p2.parse::<u32>().ok()?,
-            p3.parse::<u32>().ok()?,
-        )
-    } else if p3.len() == 4 {
-        let a = p1.parse::<u32>().ok()?;
-        let b = p2.parse::<u32>().ok()?;
-        let y = p3.parse::<i32>().ok()?;
-        match convention {
-            "dmy" => (y, b, a),
-            "mdy" => (y, a, b),
-            "iso" | "ymd" => return None,
-            _ if a > 12 => (y, b, a),
-            _ if b > 12 => (y, a, b),
-            _ if a == b => (y, a, b),
-            _ => return None,
-        }
-    } else {
-        return None;
-    };
-
-    if !is_valid_calendar_date(year, month, day) {
-        return None;
-    }
-    Some(format!("{year:04}-{month:02}-{day:02}"))
-}
-
-fn is_valid_calendar_date(year: i32, month: u32, day: u32) -> bool {
-    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || day == 0 {
-        return false;
-    }
-    let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-    let max_day = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap {
-                29
-            } else {
-                28
-            }
-        }
-        _ => return false,
-    };
-    day <= max_day
 }
 
 fn normalize_phone_value(trimmed: &str, cc_digits: &str) -> Option<String> {
@@ -1321,7 +1309,7 @@ fn is_iso_date_like(s: &str) -> bool {
     ) else {
         return false;
     };
-    is_valid_calendar_date(y, m, d)
+    is_valid_calendar_date(i64::from(y), m, d)
 }
 
 #[cfg(test)]
@@ -1880,5 +1868,113 @@ mod tests {
         let (overflow, _) = page_rows(&table, 49_999, usize::MAX);
         assert_eq!(overflow.len(), 1);
         assert_eq!(overflow[0].source_row, 50_001);
+    }
+
+    #[test]
+    fn numeric_sort_and_filter_interpret_unambiguous_thousands_and_never_guess_ambiguous_commas() {
+        let table = make_table(
+            "amounts.csv",
+            &["name", "amount"],
+            &[
+                &["thousands", "1,234.50"],
+                &["hundreds", "999.99"],
+                &["two_thousand", "2,000.00"],
+                &["small", "13.734"],
+                &["ambiguous", "13,734"],
+            ],
+        );
+        let sorted = apply_transform(
+            &table,
+            &TransformStep::Sort {
+                column: "amount".into(),
+                descending: false,
+                numeric: true,
+            },
+            None,
+        )
+        .unwrap();
+        let names: Vec<&str> = sorted.rows.iter().map(|r| r.cells[0].as_str()).collect();
+        // 13,734 could mean 13734 or 13.734, so it is not placed as a number.
+        assert_eq!(
+            names,
+            vec!["small", "hundreds", "thousands", "two_thousand", "ambiguous"]
+        );
+
+        let filtered = apply_transform(
+            &table,
+            &TransformStep::Filter {
+                conditions: vec![FilterCondition {
+                    column: "amount".into(),
+                    op: FilterOp::GreaterThan,
+                    value: "1,000.00".into(),
+                }],
+                match_all: true,
+            },
+            None,
+        )
+        .unwrap();
+        let filtered_names: Vec<&str> = filtered.rows.iter().map(|r| r.cells[0].as_str()).collect();
+        assert!(filtered_names.contains(&"thousands"));
+        assert!(filtered_names.contains(&"two_thousand"));
+        assert!(!filtered_names.contains(&"hundreds"));
+        assert!(!filtered_names.contains(&"small"));
+
+        let above = apply_transform(
+            &table,
+            &TransformStep::Filter {
+                conditions: vec![FilterCondition {
+                    column: "amount".into(),
+                    op: FilterOp::GreaterThan,
+                    value: "13.5".into(),
+                }],
+                match_all: true,
+            },
+            None,
+        )
+        .unwrap();
+        let above_names: Vec<&str> = above.rows.iter().map(|r| r.cells[0].as_str()).collect();
+        assert!(above_names.contains(&"small"));
+        assert!(!above_names.contains(&"ambiguous"));
+    }
+
+    #[test]
+    fn numeric_operations_preserve_large_precise_decimals() {
+        let table = make_table(
+            "large.csv",
+            &["name", "amount"],
+            &[
+                &["large", "12345678901234567890.123456"],
+                &["slightly_less", "12345678901234567890.123455"],
+                &["identifier", "9007199254740993"],
+            ],
+        );
+        let sorted = apply_transform(
+            &table,
+            &TransformStep::Sort {
+                column: "amount".into(),
+                descending: false,
+                numeric: true,
+            },
+            None,
+        )
+        .unwrap();
+        let names: Vec<&str> = sorted.rows.iter().map(|r| r.cells[0].as_str()).collect();
+        assert_eq!(names, vec!["identifier", "slightly_less", "large"]);
+
+        let filtered = apply_transform(
+            &table,
+            &TransformStep::Filter {
+                conditions: vec![FilterCondition {
+                    column: "amount".into(),
+                    op: FilterOp::GreaterThan,
+                    value: "12345678901234567890.123455".into(),
+                }],
+                match_all: true,
+            },
+            None,
+        )
+        .unwrap();
+        let names: Vec<&str> = filtered.rows.iter().map(|r| r.cells[0].as_str()).collect();
+        assert_eq!(names, vec!["large"]);
     }
 }

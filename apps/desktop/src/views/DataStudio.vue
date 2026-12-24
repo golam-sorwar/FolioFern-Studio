@@ -26,6 +26,7 @@ import {
   removeStep,
   reviewCheck,
   reviewKeeper,
+  sameTableContent,
   sliceWindow,
   suggestMappings,
   undoDecision,
@@ -463,7 +464,7 @@ async function checkFiles() {
     try {
       const options = { ...(side === 'left' ? leftOptions : rightOptions) };
       const now = await invokeDataCommand<DataTable>('dataLoad', { handle: file.handle, options });
-      if (JSON.stringify([now.headers, now.rows]) !== JSON.stringify([was.headers, was.rows])) found.push(side);
+      if (!sameTableContent(now, was)) found.push(side);
     } catch {
       found.push(side);
     }
@@ -596,6 +597,16 @@ function changeImport(choice: ImportChoice, event: Event) {
   }
   if (!file) {
     options[choice] = value;
+    // A pasted or already-reviewed table has no file to read again, so its metadata changes in place.
+    if (choice === 'dateConvention' && table) {
+      const convention = value ?? table.dateConvention;
+      if (convention !== table.dateConvention) {
+        const updated = { ...table, dateConvention: convention };
+        if (side === 'left') leftTable.value = updated;
+        else rightTable.value = updated;
+        if (opened[side] === table) opened[side] = updated;
+      }
+    }
     return;
   }
   const back = () => (control.value = shown);

@@ -598,6 +598,15 @@ fn flatten_xml_node_text(node: Node<'_, '_>) -> String {
 
 /// Extracts one `<table>` from HTML bytes without executing or retaining scripts, styles or event handlers.
 pub fn import_html_tables(bytes: &[u8], name: &str, table_index: usize) -> Result<DataTable> {
+    import_html_tables_with_options(bytes, name, table_index, &DataImportOptions::default())
+}
+
+pub(crate) fn import_html_tables_with_options(
+    bytes: &[u8],
+    name: &str,
+    table_index: usize,
+    options: &DataImportOptions,
+) -> Result<DataTable> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(FfError::invalid(
             "this HTML file is too large; split it into smaller files",
@@ -631,9 +640,9 @@ pub fn import_html_tables(bytes: &[u8], name: &str, table_index: usize) -> Resul
             source_kind: DataSourceKind::Html,
             delimiter: None,
             encoding,
-            date_convention: "ymd".to_owned(),
-            use_header: true,
-            header_idx: 0,
+            date_convention: options.date_convention.clone().unwrap_or_else(|| "ymd".to_owned()),
+            use_header: options.has_header || options.header_row.is_some(),
+            header_idx: options.header_row.unwrap_or(0),
         },
         raw_rows,
         warnings,
@@ -973,6 +982,15 @@ fn decode_single_entity(entity: &str) -> Option<char> {
 
 /// Extracts one pipe table from Markdown bytes using `pulldown_cmark` with `Options::ENABLE_TABLES`.
 pub fn import_markdown_tables(bytes: &[u8], name: &str, table_index: usize) -> Result<DataTable> {
+    import_markdown_tables_with_options(bytes, name, table_index, &DataImportOptions::default())
+}
+
+pub(crate) fn import_markdown_tables_with_options(
+    bytes: &[u8],
+    name: &str,
+    table_index: usize,
+    options: &DataImportOptions,
+) -> Result<DataTable> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(FfError::invalid(
             "this Markdown file is too large; split it into smaller files",
@@ -1053,9 +1071,9 @@ pub fn import_markdown_tables(bytes: &[u8], name: &str, table_index: usize) -> R
             source_kind: DataSourceKind::Markdown,
             delimiter: None,
             encoding,
-            date_convention: "ymd".to_owned(),
-            use_header: true,
-            header_idx: 0,
+            date_convention: options.date_convention.clone().unwrap_or_else(|| "ymd".to_owned()),
+            use_header: options.has_header || options.header_row.is_some(),
+            header_idx: options.header_row.unwrap_or(0),
         },
         raw_rows,
         Vec::new(),
@@ -1415,7 +1433,7 @@ fn finalize_raw_rows(
         ));
     }
 
-    let (mut headers, data_slice) = if shell.use_header {
+    let (mut headers, data_start) = if shell.use_header {
         if shell.header_idx >= raw_rows.len() {
             return Err(FfError::invalid(format!(
                 "header row {} is past the end of the table ({} rows)",
@@ -1435,15 +1453,15 @@ fn finalize_raw_rows(
                 }
             })
             .collect();
-        (hdrs, &raw_rows[shell.header_idx + 1..])
+        (hdrs, shell.header_idx + 1)
     } else {
         let max_cols = raw_rows.iter().map(|(_, c, _)| c.len()).max().unwrap_or(0);
         let hdrs = (0..max_cols).map(|i| format!("Column {}", i + 1)).collect();
-        (hdrs, raw_rows.as_slice())
+        (hdrs, 0)
     };
 
     let header_len = headers.len();
-    let max_cols = data_slice
+    let max_cols = raw_rows[data_start..]
         .iter()
         .map(|(_, c, _)| c.len())
         .max()
@@ -1458,11 +1476,11 @@ fn finalize_raw_rows(
     warnings.extend(number_shared_headers(&mut headers));
 
     let mut ragged_count = 0usize;
-    let mut rows = Vec::with_capacity(data_slice.len());
-    for (source_row, orig_cells, orig_doubtful) in data_slice {
+    let mut rows = Vec::with_capacity(raw_rows.len().saturating_sub(data_start));
+    for (source_row, orig_cells, orig_doubtful) in raw_rows.into_iter().skip(data_start) {
         let orig_len = orig_cells.len();
-        let mut cells = orig_cells.clone();
-        let mut doubtful = orig_doubtful.clone();
+        let mut cells = orig_cells;
+        let mut doubtful = orig_doubtful;
         if shell.use_header && orig_len != header_len {
             ragged_count += 1;
             let start = orig_len.min(header_len);
@@ -1479,7 +1497,7 @@ fn finalize_raw_rows(
         doubtful.sort_unstable();
         doubtful.dedup();
         rows.push(DataRow {
-            source_row: *source_row,
+            source_row,
             cells,
             formulas: Vec::new(),
             doubtful,

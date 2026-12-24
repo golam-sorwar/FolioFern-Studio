@@ -1,4 +1,5 @@
 //! Offline tabular import, reconciliation and reporting engine for Data Studio.
+mod dates;
 pub mod export;
 pub mod import;
 pub mod reconcile;

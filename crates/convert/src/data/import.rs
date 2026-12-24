@@ -2,7 +2,8 @@
 //! CSV, TSV and XLSX keep leading zeros, long digit IDs and quoted newlines.
 //! JSON, XML, HTML and Markdown use the readers in `sources`.
 //! Formulas are never evaluated and external workbook links are never followed.
-use super::sources::{import_html_tables, import_json, import_markdown_tables, import_xml};
+use super::dates::is_valid_calendar_date;
+use super::sources::{import_html_tables_with_options, import_json, import_markdown_tables_with_options, import_xml};
 use ff_core::{
     DataCellType, DataColumnMeta, DataImportOptions, DataRow, DataSourceKind, DataTable, FfError, Result, Warning,
 };
@@ -67,8 +68,10 @@ pub fn import_bytes(bytes: &[u8], file_name: &str, options: &DataImportOptions) 
     match ext.as_deref() {
         Some("json") => return import_json(bytes, file_name, options),
         Some("xml") => return import_xml(bytes, file_name, options),
-        Some("html" | "htm") => return import_html_tables(bytes, file_name, 0),
-        Some("md" | "markdown" | "mdown" | "mkd") => return import_markdown_tables(bytes, file_name, 0),
+        Some("html" | "htm") => return import_html_tables_with_options(bytes, file_name, 0, options),
+        Some("md" | "markdown" | "mdown" | "mkd") => {
+            return import_markdown_tables_with_options(bytes, file_name, 0, options)
+        }
         _ => {}
     }
     let is_zip_magic = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
@@ -930,15 +933,15 @@ fn build_table(
             ));
         }
     }
-    let (mut headers, data_slice) = if use_header {
+    let (mut headers, data_start) = if use_header {
         if header_idx >= parsed.len() {
             return Err(FfError::invalid(format!(
                 "header row {header_idx} is past the end of the table ({} rows)",
                 parsed.len()
             )));
         }
-        let raw_headers = &parsed[header_idx].cells;
-        let hdrs: Vec<String> = raw_headers
+        let hdrs: Vec<String> = parsed[header_idx]
+            .cells
             .iter()
             .enumerate()
             .map(|(i, h)| {
@@ -949,15 +952,15 @@ fn build_table(
                 }
             })
             .collect();
-        (hdrs, &parsed[header_idx + 1..])
+        (hdrs, header_idx + 1)
     } else {
         let max_cols = parsed.iter().map(|r| r.cells.len()).max().unwrap_or(0);
         let hdrs = (0..max_cols).map(|i| format!("Column {}", i + 1)).collect();
-        (hdrs, parsed.as_slice())
+        (hdrs, 0)
     };
 
     let header_len = headers.len();
-    let max_cols = data_slice
+    let max_cols = parsed[data_start..]
         .iter()
         .map(|r| r.cells.len().max(r.formulas.len()))
         .max()
@@ -973,11 +976,11 @@ fn build_table(
     warnings.extend(number_shared_headers(&mut headers));
 
     let mut ragged_count = 0usize;
-    let mut rows = Vec::with_capacity(data_slice.len());
-    for pr in data_slice {
+    let mut rows = Vec::with_capacity(parsed.len().saturating_sub(data_start));
+    for pr in parsed.into_iter().skip(data_start) {
         let orig_len = pr.cells.len();
-        let mut cells = pr.cells.clone();
-        let mut doubtful = pr.doubtful.clone();
+        let mut cells = pr.cells;
+        let mut doubtful = pr.doubtful;
         if use_header && orig_len != header_len {
             ragged_count += 1;
             let start = orig_len.min(header_len);
@@ -991,7 +994,7 @@ fn build_table(
         if cells.len() < max_cols {
             cells.resize(max_cols, String::new());
         }
-        let mut formulas = pr.formulas.clone();
+        let mut formulas = pr.formulas;
         if !formulas.is_empty() && formulas.len() < max_cols {
             formulas.resize(max_cols, None);
         }
@@ -1173,7 +1176,7 @@ fn is_iso_date_like(s: &str) -> bool {
     ) else {
         return false;
     };
-    (1000..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
+    (1000..=9999).contains(&y) && is_valid_calendar_date(i64::from(y), m, d)
 }
 
 #[cfg(test)]
@@ -1383,5 +1386,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(explicit.headers[0], "https://example.test/export");
+    }
+
+    #[test]
+    fn html_and_markdown_imports_keep_the_chosen_date_convention() {
+        let opts = DataImportOptions {
+            date_convention: Some("dmy".into()),
+            ..opts_with_header()
+        };
+        let html = import_bytes(
+            b"<table><tr><th>day</th></tr><tr><td>01/02/2025</td></tr></table>",
+            "people.html",
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(html.date_convention, "dmy");
+        let md = import_bytes(b"| day |\n| --- |\n| 01/02/2025 |\n", "people.md", &opts).unwrap();
+        assert_eq!(md.date_convention, "dmy");
     }
 }
