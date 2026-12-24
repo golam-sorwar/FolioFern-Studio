@@ -76,7 +76,30 @@ pub fn xlsx(tables: &[FoundTable], review: bool) -> Result<Vec<u8>> {
     };
     let mut doubts: Vec<[String; 4]> = vec![];
     for t in tables {
-        let (mut widths, mut data, mut merged) = (vec![8; t.columns.max(1)], String::new(), vec![]);
+        // Keep the printed column relationships when the table's column lines are known.
+        let mut widths: Vec<usize> = t
+            .parts
+            .first()
+            .and_then(|p| {
+                let mut edges = vec![p.area.x];
+                edges.extend(
+                    p.columns
+                        .iter()
+                        .copied()
+                        .filter(|x| *x > p.area.x && *x < p.area.right()),
+                );
+                edges.push(p.area.right());
+                edges.sort_by(f32::total_cmp);
+                edges.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+                (edges.len() == t.columns + 1 && t.columns > 0).then(|| {
+                    edges
+                        .windows(2)
+                        .map(|w| (((w[1] - w[0]) / 6.5).round() as usize).clamp(8, 60))
+                        .collect()
+                })
+            })
+            .unwrap_or_else(|| vec![8; t.columns.max(1)]);
+        let (mut data, mut merged) = (String::new(), vec![]);
         let mut cells: Vec<_> = t.cells.iter().collect();
         cells.sort_by_key(|c| (c.row, c.column));
         let mut row = usize::MAX;

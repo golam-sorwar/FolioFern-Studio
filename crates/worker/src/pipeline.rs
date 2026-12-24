@@ -1699,7 +1699,7 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
                 }
                 w.push(Warning::new(
                     "no-tables",
-                    "no tables were found; each line of text became one row",
+                    "no tables were found; each line of text became one row. Use Choose tables in a PDF to mark a table if the rows should be columns",
                 ));
                 t = tables::plain(&l);
             }

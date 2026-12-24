@@ -171,11 +171,34 @@ pub fn arrange(mut s: Scene) -> PageLayout {
     let (mut turned, mut flat): (Vec<Seg>, Vec<Seg>) = s.segs.iter().cloned().partition(|x| x.turn != 0);
     let mut things: Vec<Block> = vec![];
     let ruled = tables::ruled(&s.level, &s.upright, &flat);
-    for g in tables::headed(ruled, &s.fills, &flat) {
-        flat.retain(|t| {
-            let (x, y) = centre(&t.area);
-            !inside(&g.area, x, y)
-        });
+    let grids = tables::headed(ruled, &s.fills, &flat);
+    if !grids.is_empty() {
+        // Keep only words outside every table. A word inside was placed in a cell by `fill`;
+        // a longer piece that crosses an edge keeps its remaining words as running text.
+        let held = |a: &Area| {
+            let (x, y) = centre(a);
+            grids.iter().any(|g| inside(&g.area, x, y))
+        };
+        let mut left = vec![];
+        for t in flat.drain(..) {
+            if t.words.is_empty() {
+                if !held(&t.area) {
+                    left.push(t);
+                }
+                continue;
+            }
+            let words: Vec<(String, Area)> = t.words.iter().filter(|w| !held(&w.1)).cloned().collect();
+            if words.len() == t.words.len() {
+                left.push(t);
+            } else if !words.is_empty() {
+                let area = words.iter().skip(1).fold(words[0].1, |a, w| union(&a, &w.1));
+                let text = words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(" ");
+                left.push(Seg { area, text, words, ..t });
+            }
+        }
+        flat = left;
+    }
+    for g in grids {
         things.push(table_block(g, &s.fills));
     }
     // A picture inside a table cell would need a place of its own there; it follows the table instead.
@@ -312,7 +335,7 @@ fn table_block(mut g: Grid, fills: &[(Area, String)]) -> Block {
             w: g.xs[c.col + c.across] - g.xs[c.col],
             h: g.ys[c.row + c.down] - g.ys[c.row],
         };
-        c.fill = behind(&a, fills);
+        c.fill = cell_fill(&a, c.area.as_ref(), fills);
         readable(&mut c.spans, &c.fill);
     }
     let size = g.cells.iter().find_map(|c| c.spans.first()).map_or(11.0, |s| s.size);
@@ -323,11 +346,68 @@ fn table_block(mut g: Grid, fills: &[(Area, String)]) -> Block {
         grid: g,
     }
 }
+/// The colour behind the text of a cell. A heading band may stand apart from the rows, so the
+/// text's own place counts as well as the whole cell.
+fn cell_fill(a: &Area, text: Option<&Area>, fills: &[(Area, String)]) -> Option<String> {
+    let all = (a.w * a.h).max(0.1);
+    let f = fills.iter().rev().find(|f| {
+        shared(&f.0, a) > all * 0.7
+            || text.is_some_and(|t| {
+                let own = (t.w * t.h).max(0.1);
+                shared(&f.0, t) > own * 0.5
+            })
+    })?;
+    (!f.1.eq_ignore_ascii_case("#ffffff")).then(|| f.1.clone())
+}
 /// The colour painted behind most of an area. White paper does not count.
 fn behind(a: &Area, fills: &[(Area, String)]) -> Option<String> {
     let all = (a.w * a.h).max(0.1);
     let f = fills.iter().rev().find(|f| shared(&f.0, a) > all * 0.7)?;
     (!f.1.eq_ignore_ascii_case("#ffffff")).then(|| f.1.clone())
+}
+/// Rows of a painted heading band put back at the top of the table under them.
+fn prepend_rows(g: &mut Grid, rows: &[Row], fills: &[(Area, String)]) {
+    let count = rows.len();
+    if count == 0 || g.cols() == 0 {
+        return;
+    }
+    let band_top = |r: &Row| {
+        let all = (r.area.w * r.area.h).max(0.1);
+        fills
+            .iter()
+            .rev()
+            .filter(|f| !f.1.eq_ignore_ascii_case("#ffffff") && shared(&f.0, &r.area) > all * 0.5)
+            .map(|f| f.0.y.min(r.area.y))
+            .fold(r.area.y - 2.0, f32::min)
+    };
+    let mut ys = vec![band_top(&rows[0])];
+    for w in rows.windows(2) {
+        ys.push((w[0].area.bottom() + w[1].area.y) / 2.0);
+    }
+    for c in &mut g.cells {
+        c.row += count;
+    }
+    let cols = g.cols();
+    for row in 0..count {
+        for col in 0..cols {
+            g.cells.push(crate::tables::GridCell {
+                row,
+                col,
+                down: 1,
+                across: 1,
+                ..Default::default()
+            });
+        }
+    }
+    g.ys.splice(0..0, ys);
+    g.area = Area {
+        x: g.xs[0],
+        y: g.ys[0],
+        w: g.xs[g.xs.len() - 1] - g.xs[0],
+        h: g.ys[g.ys.len() - 1] - g.ys[0],
+    };
+    let words: Vec<Seg> = rows.iter().flat_map(|r| r.segs.clone()).collect();
+    g.fill(&words);
 }
 /// Light text that loses its dark background would vanish on white paper.
 fn readable(spans: &mut [Span], fill: &Option<String>) {
@@ -684,6 +764,20 @@ impl Composer<'_> {
                 i += n;
                 continue;
             }
+            // A dark heading band above an unlined table can stand far enough off to be read
+            // as a heading. Its words still belong to the table under it.
+            let mut j = i;
+            while j < rows.len() && j - i < 4 && behind(&rows[j].area, self.fills).is_some() {
+                j += 1;
+            }
+            if j > i && j < rows.len() {
+                if let Some((n, mut g)) = table(&rows[j..]) {
+                    prepend_rows(&mut g, &rows[i..j], self.fills);
+                    i += j - i + n;
+                    out.push(table_block(g, self.fills));
+                    continue;
+                }
+            }
             let r = &rows[i];
             let size = r.segs.iter().map(|s| s.size).fold(0.0, f32::max);
             let (mut spans, mut tabs) = (vec![], vec![]);
@@ -922,21 +1016,49 @@ fn bullet(t: &str, first: &Seg) -> Option<(bool, String)> {
 
 /// Consecutive rows whose cells line up in at least two columns.
 fn table(rows: &[Row]) -> Option<(usize, Grid)> {
+    let starts = |s: &[Seg]| {
+        s.len() >= 2
+            && s[0].thing.is_none()
+            && bullet(s[0].text.trim(), &s[0]).is_none()
+            && !(s[0].text.trim().chars().count() < 2 && s.len() == 2)
+            && !(s.len() == 2 && bullet(&format!("{} x", s[0].text.trim()), &s[0]).is_some())
+    };
     let lead = cells(rows.first()?);
-    if lead.len() < 2
-        || lead[0].thing.is_some()
-        || bullet(lead[0].text.trim(), &lead[0]).is_some()
-        || lead[0].text.trim().chars().count() < 2 && lead.len() == 2
-        || lead.len() == 2 && bullet(&format!("{} x", lead[0].text.trim()), &lead[0]).is_some()
-    {
+    // A page can begin with the last wrapped line of a row from the page before. It belongs to
+    // the table under it when it sits under one of its columns.
+    let mut prefix = false;
+    if lead.len() < 2 {
+        let next = rows.get(1).map(cells)?;
+        let gap = rows[1].area.y - rows[0].area.bottom();
+        let align = next
+            .iter()
+            .any(|s| lead[0].area.x < s.area.right() && lead[0].area.right() > s.area.x);
+        if lead.len() != 1
+            || lead[0].thing.is_some()
+            || bullet(lead[0].text.trim(), &lead[0]).is_some()
+            || !starts(&next)
+            || gap > rows[1].area.h.max(rows[0].area.h) * 2.0
+            || !align
+        {
+            return None;
+        }
+        prefix = true;
+    }
+    let base = if prefix { cells(rows.get(1)?) } else { lead.clone() };
+    if !starts(&base) {
         return None;
     }
-    let mut cols: Vec<(f32, f32)> = lead.iter().map(|s| (s.area.x, s.area.right())).collect();
+    let mut cols: Vec<(f32, f32)> = base.iter().map(|s| (s.area.x, s.area.right())).collect();
     let mut found = vec![lead];
-    let mut steps: Vec<f32> = vec![];
+    let skip = if prefix {
+        found.push(base);
+        2
+    } else {
+        1
+    };
     let mut wide = 0;
     let mut tiered = false;
-    for (i, r) in rows.iter().enumerate().skip(1) {
+    for (i, r) in rows.iter().enumerate().skip(skip) {
         let gap = r.area.y - rows[i - 1].area.bottom();
         if gap > r.area.h * 2.2 || r.segs[0].thing.is_some() {
             break;
@@ -971,7 +1093,6 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
         };
         if split {
             cols = segs.iter().map(|s| (s.area.x, s.area.right())).collect();
-            steps.push(gap);
             found.push(segs);
             wide += 1;
             continue;
@@ -993,14 +1114,38 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
                 let next = cells(x);
                 under(&next, &found[0]) > 0 && under(&next, &segs) > 1
             });
-        if over > 0 || hits == 0 && !(tiered && i == 1) || segs.len() < 2 && !(after && gap < r.area.h) {
+        let single = segs.len() < 2;
+        let height = r.area.h.max(6.0);
+        let later_column = single
+            && segs.first().is_some_and(|s| {
+                let (x, _) = centre(&s.area);
+                cols.iter()
+                    .position(|(l, r)| x >= *l - 1.0 && x <= *r + 1.0)
+                    .is_some_and(|c| c > 0)
+            });
+        let span_row = over > 0 && segs.len() <= cols.len() && gap < height * 1.8;
+        let one_line = single && gap < height * 2.0 && (hits > 0 || over > 0) && (after || later_column);
+        if (over > 0 && !span_row) || (hits == 0 && over == 0 && !(tiered && i == 1)) || (single && !one_line) {
             break;
         }
         cols = next;
-        steps.push(gap);
         found.push(segs);
     }
     while found.len() > 1 && found.last().is_some_and(|l| l.len() < 2) {
+        let keep = found.last().is_some_and(|last| {
+            let prev = &found[found.len() - 2];
+            let (la, pa) = (bounds(last), bounds(prev));
+            la.y - pa.bottom() < la.h.max(pa.h) * 2.0
+                && last.first().is_some_and(|s| {
+                    let (x, _) = centre(&s.area);
+                    cols.iter()
+                        .position(|(l, r)| x >= *l - 1.0 && x <= *r + 1.0)
+                        .is_some_and(|c| c > 0)
+                })
+        });
+        if keep {
+            break;
+        }
         found.pop();
     }
     if found.len() < 2 + wide.min(1) {

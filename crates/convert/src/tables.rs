@@ -290,14 +290,33 @@ impl Grid {
         self.cells.sort_by_key(|c| (c.row, c.col));
     }
     /// Puts every word into the cell that holds its centre.
-    fn fill(&mut self, segs: &[Seg]) {
+    pub(crate) fn fill(&mut self, segs: &[Seg]) {
         let (nx, ny) = (self.cols(), self.rows());
+        if nx == 0 || ny == 0 {
+            return;
+        }
         let mut at = vec![usize::MAX; nx * ny];
         for (i, c) in self.cells.iter().enumerate() {
-            for y in c.row..c.row + c.down {
-                for x in c.col..c.col + c.across {
+            let (y_to, x_to) = ((c.row + c.down).min(ny), (c.col + c.across).min(nx));
+            for y in c.row.min(ny)..y_to {
+                for x in c.col.min(nx)..x_to {
                     at[y * nx + x] = i;
                 }
+            }
+        }
+        // A grid from joined pieces can have a gap without a cell of its own. Give it one so no
+        // word inside the table is dropped.
+        for (cell, slot) in at.iter_mut().enumerate() {
+            if *slot == usize::MAX {
+                let id = self.cells.len();
+                self.cells.push(GridCell {
+                    row: cell / nx,
+                    col: cell % nx,
+                    down: 1,
+                    across: 1,
+                    ..Default::default()
+                });
+                *slot = id;
             }
         }
         let mut got: Vec<Vec<Seg>> = vec![vec![]; self.cells.len()];
@@ -305,18 +324,20 @@ impl Grid {
             if shared(&s.area, &self.area) <= 0.0 {
                 continue;
             }
+            let fallback = [(s.text.clone(), s.area)];
+            let words: &[(String, Area)] = if s.words.is_empty() { &fallback } else { &s.words };
             let mut last = usize::MAX;
-            for (n, (t, a)) in s.words.iter().enumerate() {
+            for (n, (t, a)) in words.iter().enumerate() {
                 let (x, y) = centre(a);
                 if !inside(&self.area, x, y) {
                     last = usize::MAX;
                     continue;
                 }
-                let col = self.xs[1..nx].partition_point(|e| *e <= x);
-                let row = self.ys[1..ny].partition_point(|e| *e <= y);
+                let col = self.xs[1..nx].partition_point(|e| *e <= x).min(nx - 1);
+                let row = self.ys[1..ny].partition_point(|e| *e <= y).min(ny - 1);
                 let k = at[row * nx + col];
                 let Some(c) = self.cells.get_mut(k) else { continue };
-                let (l, r) = (self.xs[c.col], self.xs[c.col + c.across]);
+                let (l, r) = (self.xs[c.col], self.xs[(c.col + c.across).min(nx)]);
                 if a.x < l - 0.2 * a.w.max(2.0) || a.right() > r + 0.2 * a.w.max(2.0) {
                     c.doubt = "A column line runs through this word";
                 }
@@ -384,7 +405,8 @@ impl Grid {
             }
         }
     }
-    /// Splits or joins nothing by itself: rows whose text goes on from the row above join it.
+    /// Rows whose text goes on from the row above join it, whether the wrapped line is tighter than a
+    /// row or simply sits under some of its columns. A row with its own first-column text stays a row.
     fn wrap(&mut self) {
         let n = self.rows();
         if self.ruled || n < 3 {
@@ -406,15 +428,36 @@ impl Grid {
                 .iter()
                 .filter(|c| c.row == r && !c.spans.is_empty())
                 .collect();
-            let first = row.iter().all(|c| c.col > 0) || row.len() == 1;
-            let above = |c: &GridCell| {
-                self.cells
-                    .iter()
-                    .any(|a| a.row == r - 1 && a.col == c.col && a.across == c.across && !a.spans.is_empty())
+            if row.is_empty() {
+                continue;
+            }
+            let above_cells: Vec<&GridCell> = self
+                .cells
+                .iter()
+                .filter(|c| c.row == r - 1 && !c.spans.is_empty())
+                .collect();
+            let above = |c: &GridCell| above_cells.iter().any(|a| a.col == c.col && a.across == c.across);
+            if !row.iter().all(|c| above(c)) {
+                continue;
+            }
+            let columns = |cells: &[&GridCell]| {
+                let mut v: Vec<(usize, usize)> = cells.iter().map(|c| (c.col, c.across)).collect();
+                v.sort_unstable();
+                v.dedup();
+                v
             };
-            let digits = row.iter().any(|c| c.text().starts_with(|c: char| c.is_ascii_digit()));
+            let fewer = columns(&row).len() < columns(&above_cells).len();
+            let first_column = row.iter().any(|c| c.col == 0);
+            let first = row.iter().all(|c| c.col > 0) || row.len() == 1;
+            let figure = row.iter().any(|c| {
+                let t = c.text();
+                t.chars().any(|c| c.is_ascii_digit()) && !t.chars().any(char::is_alphabetic)
+            });
             let close = step[r - 1] < wide * 0.6 && step[r - 1] < wide - 2.0;
-            if row.is_empty() || !first || digits || !close || !row.iter().all(|c| above(c)) {
+            // A line under the first row may be a wrapped heading, but on a page that begins
+            // with a repeated heading it is more often the end of a row from the page before.
+            let wrapped_under = r > 1 && fewer && !first_column && !figure && step[r - 1] <= wide * 1.25 + 1.0;
+            if figure || !(close && first || wrapped_under) {
                 continue;
             }
             let moved: Vec<GridCell> = self.cells.iter().filter(|c| c.row == r).cloned().collect();
@@ -434,21 +477,144 @@ impl Grid {
     }
 }
 
-/// Whether every word lies in one column, and how many columns have words.
-fn in_columns(xs: &[f32], segs: &[&Seg]) -> Option<usize> {
+/// Columns that hold the middle of the words on a line.
+fn column_words(xs: &[f32], segs: &[&Seg]) -> Option<usize> {
+    if xs.len() < 2 {
+        return None;
+    }
+    let (left, right) = (xs[0], xs[xs.len() - 1]);
     let mut used = std::collections::BTreeSet::new();
     for (_, a) in segs.iter().flat_map(|s| &s.words) {
-        let col = xs.partition_point(|e| *e <= centre(a).0);
-        if col == 0 || col >= xs.len() {
+        let x = centre(a).0;
+        if x < left - a.w * 0.35 || x > right + a.w * 0.35 {
             return None;
         }
-        let slack = 0.2 * a.w.max(2.0);
-        if a.x < xs[col - 1] - slack || a.right() > xs[col] + slack {
-            return None;
-        }
-        used.insert(col);
+        used.insert(xs[1..xs.len() - 1].partition_point(|e| *e <= x));
     }
     Some(used.len())
+}
+
+/// Columns that hold the middle of a heading word. Larger and bold letters may pass over a column line,
+/// which is marked on the cell instead of leaving the whole heading out.
+fn header_columns(xs: &[f32], segs: &[&Seg]) -> Option<usize> {
+    (xs.len() >= 3).then_some(())?;
+    column_words(xs, segs).filter(|n| *n >= 2)
+}
+
+fn row_height(g: &Grid) -> f32 {
+    g.ys.windows(2).map(|w| (w[1] - w[0]).abs()).fold(6.0f32, f32::max)
+}
+
+/// Striped tables paint bands, and gaps between the bands split one table into several. Same columns
+/// with a small gap belong to one table; a gap that holds a row keeps its height as a row.
+fn merge_striped(grids: Vec<Grid>, flat: &[&Seg], painted: &[Area]) -> Vec<Grid> {
+    let mut out: Vec<Grid> = vec![];
+    for g in grids {
+        if let Some(a) = out.last_mut() {
+            if can_merge(a, &g, flat, painted) {
+                join_grid(a, g, flat);
+                continue;
+            }
+        }
+        out.push(g);
+    }
+    out
+}
+fn can_merge(a: &Grid, b: &Grid, flat: &[&Seg], painted: &[Area]) -> bool {
+    if a.cols() != b.cols() || a.xs.len() != b.xs.len() || a.xs.len() < 2 {
+        return false;
+    }
+    let on = |g: &Grid| {
+        let cover: f32 = painted.iter().map(|f| shared(f, &g.area)).sum();
+        cover > g.area.w * g.area.h * 0.05
+    };
+    if !on(a) || !on(b) {
+        return false;
+    }
+    if !a.xs.iter().zip(&b.xs).all(|(x, y)| (x - y).abs() < 3.0) {
+        return false;
+    }
+    let (Some(&bottom), Some(&top)) = (a.ys.last(), b.ys.first()) else {
+        return false;
+    };
+    let gap = top - bottom;
+    if gap < -1.5 {
+        return false;
+    }
+    let gap_words: Vec<&&Seg> = flat
+        .iter()
+        .filter(|s| {
+            let (_, y) = centre(&s.area);
+            y > bottom - 0.5 && y < top + 0.5
+        })
+        .collect();
+    if gap_words.iter().any(|s| {
+        let (x, _) = centre(&s.area);
+        x < a.xs[0] - 4.0 || x > a.xs[a.xs.len() - 1] + 4.0
+    }) {
+        return false;
+    }
+    let height = row_height(a).max(row_height(b));
+    let limit = if gap_words.is_empty() {
+        6.0
+    } else {
+        (height * 1.9).max(12.0)
+    };
+    gap <= limit
+}
+fn grid_area(g: &Grid) -> Area {
+    Area {
+        x: g.xs[0],
+        y: g.ys[0],
+        w: g.xs[g.xs.len() - 1] - g.xs[0],
+        h: g.ys[g.ys.len() - 1] - g.ys[0],
+    }
+}
+fn join_grid(a: &mut Grid, b: Grid, flat: &[&Seg]) {
+    let rows = a.rows();
+    let bottom = *a.ys.last().unwrap_or(&0.0);
+    let top = b.ys.first().copied().unwrap_or(bottom);
+    let has_row = flat.iter().any(|s| {
+        let (_, y) = centre(&s.area);
+        y > bottom - 0.5 && y < top + 0.5
+    }) && top > bottom + 0.5;
+    if has_row {
+        let shift = rows + 1;
+        for row in rows..shift {
+            for col in 0..a.cols() {
+                a.cells.push(GridCell {
+                    row,
+                    col,
+                    down: 1,
+                    across: 1,
+                    ..Default::default()
+                });
+            }
+        }
+        a.ys.extend(b.ys.iter().copied());
+        a.cells.extend(b.cells.into_iter().map(|mut c| {
+            c.row += shift;
+            c
+        }));
+        a.area = grid_area(a);
+        let words: Vec<Seg> = flat
+            .iter()
+            .filter(|s| {
+                let (x, y) = centre(&s.area);
+                inside(&a.area, x, y)
+            })
+            .map(|s| (*s).clone())
+            .collect();
+        a.fill(&words);
+    } else {
+        let shift_y = bottom - top;
+        a.ys.extend(b.ys.iter().skip(1).map(|y| *y + shift_y));
+        a.cells.extend(b.cells.into_iter().map(|mut c| {
+            c.row += rows;
+            c
+        }));
+    }
+    a.area = grid_area(a);
 }
 
 /// Joins a heading row on a painted band to the rows under it. The band often stands a little apart from
@@ -483,6 +649,7 @@ pub fn headed(mut grids: Vec<Grid>, fills: &[(Area, String)], segs: &[Seg]) -> V
         g.cols() > 1 || !mostly_painted(g) || !words().iter().any(apart)
     });
     grids.sort_by(|a, b| a.area.y.total_cmp(&b.area.y));
+    grids = merge_striped(grids, &flat, &painted);
     // A heading with lines of its own, standing just above lines with the same columns.
     let mut i = 0;
     while i < grids.len() {
@@ -530,7 +697,7 @@ pub fn headed(mut grids: Vec<Grid>, fills: &[(Area, String)], segs: &[Seg]) -> V
             .copied()
             .filter(|s| inside_of(&band, s) && centre(&s.area).1 < top)
             .collect();
-        if in_columns(&g.xs, &words).is_none_or(|n| n < 2) {
+        if header_columns(&g.xs, &words).is_none() {
             continue;
         }
         g.cells.iter_mut().for_each(|c| c.row += 1);
@@ -547,9 +714,17 @@ pub fn headed(mut grids: Vec<Grid>, fills: &[(Area, String)], segs: &[Seg]) -> V
         g.area = union(&g.area, &band);
         g.fill(&words.into_iter().cloned().collect::<Vec<_>>());
     }
-    // A heading with lines of its own above rows that have none.
+    // A heading with lines of its own above rows that have none, and the plain rows around painted
+    // stripes that have no lines of their own.
     let all: Vec<Area> = grids.iter().map(|g| g.area).collect();
-    for g in grids.iter_mut().filter(|g| banded(g)) {
+    let striped = |g: &Grid| {
+        let on: f32 = painted.iter().map(|f| shared(f, &g.area)).sum();
+        on > g.area.w * g.area.h * 0.15
+    };
+    for g in grids
+        .iter_mut()
+        .filter(|g| g.cols() > 1 && (g.rows() <= 4 && mostly_painted(g) || striped(g)))
+    {
         let under: Vec<Seg> = flat
             .iter()
             .copied()
@@ -559,33 +734,126 @@ pub fn headed(mut grids: Vec<Grid>, fills: &[(Area, String)], segs: &[Seg]) -> V
             })
             .cloned()
             .collect();
+        let listed = crate::layout::lines(under);
         let mut found: Vec<Area> = vec![];
         let mut words = vec![];
-        for line in crate::layout::lines(under) {
-            let area = line_box(&line);
+        for (k, line) in listed.iter().enumerate() {
+            let area = line_box(line);
             let last = found.last().copied().unwrap_or(g.area);
+            if area.y - last.bottom() > area.h * 2.2 {
+                break;
+            }
             let parts: Vec<&Seg> = line.iter().collect();
-            if area.y - last.bottom() > area.h * 2.2 || in_columns(&g.xs, &parts).is_none_or(|n| n < 2) {
+            let used = column_words(&g.xs, &parts);
+            let multi = used.is_some_and(|n| n >= 2);
+            let next_multi = listed.get(k + 1).is_some_and(|next| {
+                let na = line_box(next);
+                na.y - area.bottom() <= na.h * 2.2 && {
+                    let parts: Vec<&Seg> = next.iter().collect();
+                    column_words(&g.xs, &parts).is_some_and(|n| n >= 2)
+                }
+            });
+            let continuation = used.is_some() && parts.len() == 1 && {
+                let close = area.y - last.bottom() < area.h * 1.2;
+                next_multi || close && !found.is_empty()
+            };
+            if !multi && !continuation {
                 break;
             }
             found.push(area);
-            words.extend(line);
+            words.extend(line.iter().cloned());
         }
-        let Some(end) = found.last().map(Area::bottom) else {
-            continue;
-        };
-        let cols = g.cols();
-        let edges = found.windows(2).map(|w| (w[0].bottom() + w[1].y) / 2.0);
-        g.ys.extend(edges.chain([end]));
-        g.cells.extend((0..found.len() * cols).map(|i| GridCell {
-            row: i / cols + 1,
-            col: i % cols,
-            down: 1,
-            across: 1,
-            ..Default::default()
-        }));
-        g.area.h = end - g.area.y;
-        g.fill(&words);
+        let ruled = g.ruled;
+        if let Some(end) = found.last().map(Area::bottom) {
+            let cols = g.cols();
+            let base = g.rows();
+            let edges = found.windows(2).map(|w| (w[0].bottom() + w[1].y) / 2.0);
+            g.ys.extend(edges.chain([end]));
+            g.cells.extend((0..found.len() * cols).map(|i| GridCell {
+                row: i / cols + base,
+                col: i % cols,
+                down: 1,
+                across: 1,
+                ..Default::default()
+            }));
+            g.area.h = end - g.area.y;
+            g.fill(&words);
+            g.ruled = false;
+            g.wrap();
+            g.ruled = ruled;
+        }
+
+        // Plain rows or a painted heading that stand just above the first band have no lines of
+        // their own either. Take the connected multi-column rows from the top down.
+        let over: Vec<Seg> = flat
+            .iter()
+            .copied()
+            .filter(|s| {
+                let (x, y) = centre(&s.area);
+                y < g.area.y && x > g.area.x && x < g.area.right() && !all.iter().any(|a| inside(a, x, y))
+            })
+            .cloned()
+            .collect();
+        let listed = crate::layout::lines(over);
+        let mut above: Vec<(Area, f32, Vec<Seg>)> = vec![];
+        let mut limit = g.area.y;
+        for line in listed.into_iter().rev() {
+            let parts: Vec<&Seg> = line.iter().collect();
+            if parts.is_empty() {
+                continue;
+            }
+            let area = line_box(&line);
+            if area.bottom() > limit + 2.0 {
+                continue;
+            }
+            if column_words(&g.xs, &parts).is_none_or(|n| n < 2) {
+                break;
+            }
+            let band = painted
+                .iter()
+                .filter(|f| {
+                    let (x, y) = centre(&area);
+                    inside(f, x, y) || shared(f, &area) > area.w * area.h * 0.5
+                })
+                .max_by(|a, b| a.h.total_cmp(&b.h));
+            let anchor = band.map_or(area.bottom(), |f| f.bottom().max(area.bottom()));
+            let height = band.map_or(area.h, |f| f.h.max(area.h));
+            if limit - anchor > (area.h * 2.2).max(height * 1.6) {
+                break;
+            }
+            limit = band.map_or(area.y, |f| f.y.min(area.y));
+            above.push((area, limit, line));
+        }
+        if !above.is_empty() {
+            above.reverse();
+            let count = above.len();
+            let mut ys: Vec<f32> = vec![above[0].1];
+            for w in above.windows(2) {
+                ys.push((w[0].0.bottom() + w[1].0.y) / 2.0);
+            }
+            for c in &mut g.cells {
+                c.row += count;
+            }
+            let cols = g.cols();
+            for row in 0..count {
+                for col in 0..cols {
+                    g.cells.push(GridCell {
+                        row,
+                        col,
+                        down: 1,
+                        across: 1,
+                        ..Default::default()
+                    });
+                }
+            }
+            g.ys.splice(0..0, ys);
+            g.area = grid_area(g);
+            let words: Vec<Seg> = above.into_iter().flat_map(|(_, _, l)| l).collect();
+            g.fill(&words);
+            g.ruled = false;
+            g.wrap();
+            g.ruled = ruled;
+        }
     }
     grids
 }
@@ -857,8 +1125,8 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
     } else {
         crate::statements::marked(pages, o)
     };
+    let running = crate::layout::running(pages);
     if o.areas.is_empty() {
-        let running = crate::layout::running(pages);
         for (p, l) in pages.iter().enumerate() {
             let own: Vec<usize> = (0..l.blocks.len())
                 .filter(|b| !running.skip.contains(&(p, *b)))
@@ -950,6 +1218,118 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
         last = Some((s.page, s.bottom, head));
         out.push((vec![s.grid.part(s.page)], s.grid, s.scanned, own));
     }
+    // A table whose last row wraps onto the next page may leave only that tail there, with no
+    // table of its own. Put it back on the row it continues.
+    for (parts, grid, _, _) in out.iter_mut() {
+        let Some(last) = parts.last() else { continue };
+        let (p, next) = (last.page, last.page + 1);
+        if next >= pages.len() || grid.cols() < 2 {
+            continue;
+        }
+        let own = |page: usize| -> Vec<usize> {
+            (0..pages[page].blocks.len())
+                .filter(|k| !running.skip.contains(&(page, *k)))
+                .collect()
+        };
+        let open = own(p).last().is_some_and(|k| {
+            let b = &pages[p].blocks[*k];
+            matches!(b, Block::Table { .. }) && shared(&b.area(), &last.area) > 0.0
+        });
+        if !open {
+            continue;
+        }
+        let Some(&first) = own(next).first() else { continue };
+        let block = &pages[next].blocks[first];
+        if matches!(block, Block::Table { .. } | Block::Picture { .. }) {
+            continue;
+        }
+        let area = block.area();
+        if area.y > pages[next].height * 0.4 {
+            continue;
+        }
+        let mut segs = vec![];
+        let (mut first_col, mut later) = (false, false);
+        let mut fits = true;
+        for s in pages[next]
+            .segs
+            .iter()
+            .filter(|s| s.turn == 0 && s.thing.is_none() && !s.text.trim().is_empty())
+        {
+            let (x, y) = centre(&s.area);
+            if !inside(&area, x, y) {
+                continue;
+            }
+            let words = if s.words.is_empty() {
+                vec![(s.text.clone(), s.area)]
+            } else {
+                s.words.clone()
+            };
+            for (_, w) in &words {
+                let (wx, _) = centre(w);
+                if wx < grid.xs[0] - 4.0 || wx > grid.xs[grid.xs.len() - 1] + 4.0 {
+                    fits = false;
+                }
+                if wx < grid.xs[1] - 1.0 {
+                    first_col = true;
+                } else {
+                    later = true;
+                }
+            }
+            segs.push((s.clone(), words));
+        }
+        if !fits || first_col || !later || segs.is_empty() {
+            continue;
+        }
+        let old_bottom = *grid.ys.last().unwrap_or(&area.y);
+        let height = (area.h + 4.0).max(8.0);
+        let new_bottom = old_bottom + height;
+        let shift = old_bottom + 2.0 - area.y;
+        let mapped: Vec<Seg> = segs
+            .into_iter()
+            .map(|(mut s, words)| {
+                s.area.y += shift;
+                s.words = words
+                    .into_iter()
+                    .map(|(t, mut a)| {
+                        a.y += shift;
+                        (t, a)
+                    })
+                    .collect();
+                s
+            })
+            .collect();
+        let row = grid.rows();
+        for col in 0..grid.cols() {
+            grid.cells.push(GridCell {
+                row,
+                col,
+                down: 1,
+                across: 1,
+                ..Default::default()
+            });
+        }
+        grid.ys.push(new_bottom);
+        grid.area.h = new_bottom - grid.area.y;
+        grid.fill(&mapped);
+        let columns = grid.xs[1..grid.xs.len() - 1].to_vec();
+        parts.push(TableArea {
+            page: next,
+            area: Area {
+                x: grid.xs[0],
+                y: area.y,
+                w: grid.xs[grid.xs.len() - 1] - grid.xs[0],
+                h: height,
+            },
+            columns,
+            rows: vec![],
+            follows: Some(true),
+        });
+    }
+    for (parts, grid, _, _) in out.iter_mut() {
+        if parts.len() > 1 && !grid.ruled {
+            grid.wrap();
+        }
+    }
     let reader = Reader::new(
         out.iter().flat_map(|t| t.1.cells.iter().map(GridCell::text)),
         o.decimal,
@@ -982,6 +1362,98 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
                 "Details printed again beside the entries on page {} were left out",
                 left.join(", ")
             ));
+        }
+    }
+    // A word inside the table area that never reached a cell would otherwise disappear when only
+    // the table is written. Name it and point to marking the table by hand.
+    for (parts, grid, _, notes) in out.iter_mut() {
+        let mut missing: Vec<String> = vec![];
+        let known: std::collections::HashSet<String> = grid
+            .cells
+            .iter()
+            .flat_map(|c| c.text().split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+            .collect();
+        let normalize = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let corpus: String = normalize(&grid.cells.iter().map(GridCell::text).collect::<Vec<_>>().join(" "));
+        for part in parts.iter() {
+            let Some(page) = pages.get(part.page) else { continue };
+            for seg in page.segs.iter().filter(|s| !s.text.trim().is_empty()) {
+                let (sx, sy) = centre(&seg.area);
+                let on = inside(&part.area, sx, sy)
+                    || seg.words.iter().any(|w| {
+                        let (x, y) = centre(&w.1);
+                        inside(&part.area, x, y)
+                    });
+                if !on {
+                    continue;
+                }
+                for t in seg.text.split_whitespace() {
+                    let n = normalize(t);
+                    let found = known.contains(t) || (n.len() >= 2 && corpus.contains(&n));
+                    if !found && !missing.iter().any(|m| m == t) {
+                        missing.push(t.to_owned());
+                    }
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let shown = missing.iter().take(24).cloned().collect::<Vec<_>>().join(" ");
+            let more = if missing.len() > 24 { " …" } else { "" };
+            notes.push(format!(
+                "Text inside the table was left out: “{shown}{more}”. Compare it with the page, or use Choose tables in a PDF to mark the area and check its cells."
+            ));
+        }
+    }
+    // Lines outside every table that still stand in columns, or blocks between marked parts,
+    // would disappear from a workbook that holds only the tables.
+    for (p, page) in pages.iter().enumerate() {
+        let mut left: Vec<String> = vec![];
+        for (k, block) in page.blocks.iter().enumerate() {
+            if running.skip.contains(&(p, k)) || matches!(block, Block::Table { .. } | Block::Picture { .. }) {
+                continue;
+            }
+            let text = block.text().trim().to_owned();
+            if text.is_empty() {
+                continue;
+            }
+            let tabular = match block {
+                Block::Paragraph { form, .. } | Block::Heading { form, .. } => !form.tabs.is_empty(),
+                _ => false,
+            };
+            if !tabular {
+                continue;
+            }
+            let a = block.area();
+            let near = out.iter().any(|(parts, _, _, _)| {
+                parts
+                    .iter()
+                    .any(|part| part.page == p && a.x < part.area.right() + 4.0 && a.right() > part.area.x - 4.0)
+            });
+            if !near {
+                continue;
+            }
+            let shown = text.replace('\t', " ");
+            let seen = out.iter().any(|(_, grid, _, _)| {
+                let all: String = grid.cells.iter().map(GridCell::text).collect::<Vec<_>>().join(" ");
+                shown.split_whitespace().all(|w| all.split_whitespace().any(|c| c == w))
+            });
+            if !seen && !left.contains(&shown) {
+                left.push(shown);
+            }
+        }
+        if !left.is_empty() {
+            let list = left.iter().take(4).cloned().collect::<Vec<_>>().join("; ");
+            let more = if left.len() > 4 { " …" } else { "" };
+            let note = format!(
+                "Text on page {} was not inside a table and is not in the table export: “{list}{more}”. Compare it with the page, or use Choose tables in a PDF to include it."
+            , p + 1);
+            let at = out
+                .iter()
+                .position(|(parts, _, _, _)| parts.iter().any(|part| part.page == p))
+                .or_else(|| (!out.is_empty()).then_some(0));
+            if let Some((_, _, _, notes)) = at.and_then(|i| out.get_mut(i)) {
+                notes.push(note);
+            }
         }
     }
     let mut names = std::collections::HashMap::new();
