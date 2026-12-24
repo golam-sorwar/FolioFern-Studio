@@ -801,7 +801,7 @@ async function printOutput(o: OutputFile) {
     if (f.info?.type !== 'pdf') return;
     const info: PdfInfo = f.info;
     printHandle.value = f.handle;
-    printSource.value = { info: { value: info }, tab: { file: f, title: o.name }, settle: () => Promise.resolve(true) };
+    printSource.value = { info: { value: info }, tab: { file: f, title: o.name }, ready: () => Promise.resolve(true) };
   } catch (e) {
     report(e);
   }

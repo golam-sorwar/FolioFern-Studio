@@ -120,6 +120,8 @@ export function chooseAnother(): void {
  * Resolves false when pending text could not be kept. The recorded mode stays as it was.
  */
 export const modeSetters = new Map<string, (mode: string) => void | Promise<boolean>>();
+/** Open PDFs that must finish what is on screen before another tool is given their document. */
+export const handovers = new Map<string, { unfinished: () => boolean; ready: () => Promise<boolean> }>();
 /** Opens export for the Markdown document already on screen, including unsaved text. */
 export const studioActions = new Map<string, { export: () => void }>();
 function openMarkdownExport(): boolean {
@@ -173,7 +175,7 @@ function preferSessions(list: OpenedFile[]): OpenedFile[] {
   });
 }
 /** Opens a tool with files and, where a form is concerned, values already filled in. */
-export function openTool(tool: string, files: OpenedFile[] = [], values: Values = {}): void {
+export function openTool(tool: string, files: OpenedFile[] = [], values: Values = {}, finished = false): void {
   const t = toolById(tool);
   if (!t) return;
   if (tool === 'markdown-to-pdf' && openMarkdownExport()) return;
@@ -222,6 +224,23 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
     return;
   }
   const from = decision.filesFrom ? tabs.find((x) => x.id === decision.filesFrom) : undefined;
+  const held = finished
+    ? undefined
+    : tabs.find(
+        (x) =>
+          x.kind === 'document' &&
+          (files.length ? files.some((f) => f.handle && f.handle === x.file.handle) : x === from) &&
+          handovers.get(x.id)?.unfinished(),
+      );
+  if (held) {
+    // Its question, when there is one, is asked in front of its own document.
+    activeId.value = held.id;
+    void handovers
+      .get(held.id)!
+      .ready()
+      .then((ok) => ok && openTool(tool, files, values, true));
+    return;
+  }
   const chosen = preferSessions(files.length ? files : from?.kind === 'document' ? [carryDocument(from)] : []);
   const same = tabs.find(
     (x) =>
@@ -449,6 +468,7 @@ export function closeTab(id: string, sure = false): void {
   savers.delete(id);
   actions.delete(id);
   modeSetters.delete(id);
+  handovers.delete(id);
   reviewedTables.delete(id);
   if (originId.value === id) {
     originId.value = '';

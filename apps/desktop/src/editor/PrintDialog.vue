@@ -280,7 +280,7 @@ function setupFor(
   };
 }
 const ready = ref(false);
-void ed.settle().then((ok) => {
+void ed.ready().then((ok) => {
   if (ok) {
     ready.value = true;
     made.touch();

@@ -12,6 +12,11 @@ export const carried = shallowRef<{ from: Editor; pages: Set<number> } | null>(n
 export async function send(from: Editor, to: Editor, pages: Set<number>, after?: number, move = false): Promise<boolean> {
   if (!pages.size || from === to) return false;
   if (!(await from.settle()) || !(await to.settle())) return false;
+  // Copied pages would take the marked content with them.
+  if (from.marks.value.length) {
+    notify('Remove the marked content first', `Areas marked for redaction in ${from.tab.title} can still be read.`, 'error');
+    return false;
+  }
   const list = ranges(pages),
     at = after ?? to.info.value.pages.length;
   if (!(await to.edit({ op: 'insert-from', input: 1, pages: list, after: at }, [from.id]))) {

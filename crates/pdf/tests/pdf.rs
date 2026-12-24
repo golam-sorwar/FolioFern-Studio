@@ -559,6 +559,15 @@ fn imposition_and_stamps() {
     draw::stamp(&mut d, &[0, 1, 2, 3, 4], &s).unwrap();
     let b = d.save().unwrap();
     assert!(text(&b, 4).contains("Page 5 of 5"));
+    // Digits fill up a Bates number and leave the page number as it is said.
+    let mut bates = sample(2);
+    let both = draw::Stamp {
+        text: "Page {page} as {bates}",
+        digits: 6,
+        ..s
+    };
+    draw::stamp(&mut bates, &[0, 1], &both).unwrap();
+    assert!(text(&bates.save().unwrap(), 1).contains("Page 2 as 000002"));
     let mut x = Doc::open(&b, None).unwrap();
     impose::n_up(&mut x, 2, 1, 842.0, 595.0, 10.0).unwrap();
     let o = x.save().unwrap();

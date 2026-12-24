@@ -62,7 +62,7 @@ async function describe(t: TagFact) {
   if (await fix(t, { alt: texts[t.index] ?? '' })) delete texts[t.index];
 }
 async function issues() {
-  if (await ed.settle()) await exportOnce(ed.id, [{ op: 'access-report' }], `${stem(ed.tab.file.name)}-reading aloud.csv`);
+  if (await ed.ready()) await exportOnce(ed.id, [{ op: 'access-report' }], `${stem(ed.tab.file.name)}-reading aloud.csv`);
 }
 </script>
 <template>

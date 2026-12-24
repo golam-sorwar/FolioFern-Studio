@@ -33,7 +33,7 @@ import { plural } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { hint, typing, useShortcuts, useVisible } from '@/lib/shortcuts';
 import { carriedFile } from '@/lib/navigate';
-import { modeSetters, notify, openFiles, openTool, unsaved, type Tab } from '@/lib/store';
+import { handovers, modeSetters, notify, openFiles, openTool, unsaved, type Tab } from '@/lib/store';
 import { paint } from '@/lib/tiles';
 import { toolById, type Mode } from '@/lib/tools';
 const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
@@ -74,6 +74,7 @@ const ed = createEditor(props.tab, openedMode(props.tab.mode));
 provide(editorKey, ed);
 editors.set(props.tab.id, ed);
 unsaved.set(props.tab.id, () => ed.pending.value);
+handovers.set(props.tab.id, { unfinished: ed.unfinished, ready: ed.ready });
 const visible = useVisible(),
   root = useTemplateRef<HTMLElement>('root'),
   rail = useTemplateRef<HTMLElement>('rail');
@@ -367,7 +368,7 @@ const imageOnly = computed(() => {
   return !!c && c.kind !== 'empty' && c.kind !== 'text' && !c.blocks.some((b) => b.text.trim());
 });
 async function recognise() {
-  if (!(await ed.settle())) return;
+  if (!(await ed.ready())) return;
   openTool('ocr', [
     {
       handle: ed.id,
@@ -564,7 +565,7 @@ function chooseMode(id: string) {
 async function useMore(id: string) {
   more.value = false;
   const tool = toolById(id);
-  if (!tool || !(await ed.settle())) return;
+  if (!tool || !(await ed.ready())) return;
   const fields = tool.view === 'form' ? tool.fields : [];
   openTool(
     id,
@@ -1010,6 +1011,19 @@ useShortcuts({
       "
     />
     <PrintDialog v-if="printing" @close="printing = false" />
+    <ModalDialog v-if="ed.askRedaction.value" title="Marked content is not removed yet" @close="ed.askRedaction.value?.('cancel')"
+      ><p class="muted">
+        {{ plural(ed.marks.value.length, 'area is', 'areas are') }} marked for redaction. What lies under a mark can still be read
+        until it is removed. Removing it rebuilds every page as a picture.
+      </p>
+      <div class="actions">
+        <button type="button" class="btn" @click="ed.askRedaction.value?.('cancel')">Cancel</button
+        ><button type="button" class="btn danger" @click="ed.askRedaction.value?.('keep')">Continue without removing</button
+        ><button type="button" class="btn primary" autofocus @click="ed.askRedaction.value?.('remove')">
+          Remove, then continue
+        </button>
+      </div></ModalDialog
+    >
     <ModalDialog v-if="replacing" title="Replace the original file?" @close="replacing = false"
       ><p class="muted">
         The version of <strong>{{ props.tab.title }}</strong> on disk will be overwritten and can’t be brought back. Choose the

@@ -57,7 +57,7 @@ const handoffTools = [
     return `Current page ${ed.info.value.pages[ed.current.value]?.label ?? ed.current.value + 1}`;
   });
 async function handoff() {
-  if (!(await ed.settle())) return;
+  if (!(await ed.ready())) return;
   const id = handoffTool.value,
     t = toolById(id);
   if (!t) return;
