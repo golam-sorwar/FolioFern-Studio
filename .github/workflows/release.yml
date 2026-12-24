@@ -13,6 +13,7 @@ on:
         default: false
 permissions:
   contents: read
+# Files of a run are kept for 7 days. Published files belong to the release and stay.
 # A newer trial build replaces an older one. A build for a draft is never stopped, also not by a trial.
 concurrency:
   group: release-${{ github.ref }}-${{ (inputs.draft || inputs.publish) && 'draft' || 'trial' }}
@@ -48,11 +49,13 @@ jobs:
           path: vendor/ffmpeg/
           include-hidden-files: true
           if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: installer-media-source
           path: installers/
           if-no-files-found: error
+          retention-days: 7
   # Windows waits for its media engine. The others don't, since Mac machines are often queued for.
   build:
     strategy:
@@ -204,11 +207,13 @@ jobs:
           name: tried-${{ matrix.name }}
           path: tried/
           if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: installer-${{ matrix.name }}
           path: installers/
           if-no-files-found: error
+          retention-days: 7
   build-windows:
     needs: media
     strategy:
