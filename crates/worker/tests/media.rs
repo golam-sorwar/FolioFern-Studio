@@ -102,8 +102,11 @@ impl Bench {
     }
     /// Makes a source with the other FFmpeg. Names in braces stand for files of this folder.
     fn make(&self, name: &str, args: &str) -> PathBuf {
+        self.make_with(independent("ffmpeg"), name, args)
+    }
+
+    fn make_with(&self, mut c: Command, name: &str, args: &str) -> PathBuf {
         let to = self.path(name);
-        let mut c = independent("ffmpeg");
         c.current_dir(self.dir.path()).args(["-v", "error", "-y"]);
         for a in args.split(" | ") {
             c.arg(a);
@@ -501,10 +504,20 @@ fn joined_music_has_no_gap() {
         ("ogg", "libvorbis"),
     ] {
         let [one, two] = [("a", "-t | 2.5"), ("b", "-ss | 2.5")].map(|(n, part)| {
-            b.make(
-                &format!("{n}.{ext}"),
-                &format!("-i | whole.wav | {part} | -c:a | {codec} | -b:a | 192k"),
-            )
+            let name = format!("{n}.{ext}");
+            let args = format!("-i | whole.wav | {part} | -c:a | {codec} | -b:a | 192k");
+            // Homebrew's standard build decodes Vorbis but lacks its encoder.
+            // Only make this fixture with the pinned encoder. The system reader
+            // still identifies the input and decodes the complete joined result.
+            if ext == "ogg" {
+                let encoder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/ffmpeg/quirehut-ffmpeg");
+                if encoder.is_file() {
+                    let path = b.make_with(Command::new(encoder), &name, &args);
+                    assert_eq!(of_kind(&show(&path), "audio")[0]["codec_name"], "vorbis");
+                    return path;
+                }
+            }
+            b.make(&name, &args)
         });
         let made = b.one(&[&one, &two], "flac", json!({"task": "merge"}));
         let (old, new) = (samples(&whole), samples(&made.file));
@@ -854,7 +867,57 @@ fn a_mark_stands_where_it_was_put() {
             json!({"text": "Draft & <copy>", "position": position, "height": 180}),
         );
         assert_eq!(made.facts.height, Some(180));
-        let (low, high) = halves(&made.file, 1.);
+        // Different YUV converters round the same grey to 31 or 32. Calibrate
+        // the brightness test to the measured background of this frame.
+        let frame = system(
+            "ffmpeg",
+            &[
+                "-v",
+                "error",
+                "-ss",
+                "1",
+                "-i",
+                made.file.to_str().unwrap(),
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ],
+        );
+        assert_eq!(frame.len(), 320 * 180);
+        let mut sorted = frame.clone();
+        let background = *sorted.select_nth_unstable(frame.len() / 2).1;
+        assert!(background.abs_diff(32) <= 2, "{position}: background {background}");
+        let mut ink = Vec::new();
+        for (i, &v) in frame.iter().enumerate() {
+            if v > background + 40 {
+                ink.push((i % 320, i / 320));
+            }
+        }
+        assert!(ink.len() > 50, "{position}: too little visible ink");
+        let (x0, y0, x1, y1) = ink.iter().fold((320, 180, 0, 0), |(l, t, r, b), &(x, y)| {
+            (l.min(x), t.min(y), r.max(x), b.max(y))
+        });
+        let bounds = (x0, y0, x1, y1);
+        match position {
+            "bottom-right" => assert!(x0 > 160 && y0 > 120 && x1 >= 308 && y1 >= 168, "{bounds:?}"),
+            "centre" => assert!(
+                (x0 + x1).abs_diff(319) <= 6 && (y0 + y1).abs_diff(179) <= 6,
+                "{bounds:?}"
+            ),
+            "tile" => assert!(x0 < 80 && y0 < 45 && x1 > 240 && y1 > 135, "{bounds:?}"),
+            _ => unreachable!(),
+        }
+        // Keep the original regions and contrast requirements, without
+        // downsampling the letters or rounding their brightness a second time.
+        let calibrated = |region: &[u8]| {
+            let mean = region.iter().map(|&v| f64::from(v)).sum::<f64>() / region.len() as f64;
+            mean + 32. - f64::from(background)
+        };
+        let (low, high) = (calibrated(&frame[320 * 120..]), calibrated(&frame[..320 * 90]));
         assert_eq!(high > 32.5, position != "bottom-right", "{position}: {low} {high}");
         assert!(position != "bottom-right" || low > 33., "{position}: {low} {high}");
     }
