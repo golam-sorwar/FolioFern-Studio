@@ -1406,8 +1406,15 @@ useShortcuts({
   color: var(--tint-ink);
   background: var(--tint);
 }
-@media (max-width: 1360px) {
+/* Labels go before the tools need a second row. */
+@media (max-width: 1660px) {
   .strip .seg button:not([aria-selected='true']):not([aria-pressed='true']) span {
+    display: none;
+  }
+}
+@media (max-width: 1360px) {
+  .strip .protect span,
+  .strip [aria-label='Editing'] span {
     display: none;
   }
 }
