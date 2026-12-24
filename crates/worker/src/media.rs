@@ -1089,7 +1089,7 @@ fn verify(
     if film && !readable(made.codec()) {
         cmd.args(["-c:v", "copy"]);
     }
-    cmd.args(["-enc_time_base", "-1", "-f", "null", "-"]);
+    cmd.args(["-enc_time_base", "demux", "-f", "null", "-"]);
     if !execute(cmd, "verifying", made.duration, progress)? {
         return Err(FfError::verify("the encoded media failed the playback check"));
     }
@@ -2129,7 +2129,7 @@ mod tests {
             .args(["-v", "error", "-xerror", "-i"])
             .arg(file)
             // Counted in the times of the file: MKV rounds them to milliseconds, not to frames.
-            .args(["-enc_time_base", "-1", "-f", "null", "-"])
+            .args(["-enc_time_base", "demux", "-f", "null", "-"])
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&read.stderr).into_owned();

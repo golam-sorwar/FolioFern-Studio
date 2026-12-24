@@ -206,7 +206,8 @@ jobs:
       - name: Mixed-direction PDF rotations and extraction
         run: |
           for seed in 2 13; do
-            result=$(cargo run --locked -p ff-pdf --example stress -- crates/pdf/tests/made/arabic.pdf "$seed" 100)
+            # The workspace test build already compiles examples with the shared feature set.
+            result=$(target/debug/examples/stress crates/pdf/tests/made/arabic.pdf "$seed" 100)
             echo "$result"
             grep -F 'arabic.pdf: ok 100 refused 0 bad 0 ' <<< "$result"
           done

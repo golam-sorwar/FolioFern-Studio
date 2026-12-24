@@ -169,7 +169,7 @@ impl Bench {
                     "-map",
                     "0:a?",
                     "-enc_time_base",
-                    "-1",
+                    "demux",
                     "-f",
                     "null",
                     "-",
