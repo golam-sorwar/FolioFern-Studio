@@ -2,10 +2,7 @@
 name: ci
 on:
   push:
-    # Verify stabilisation pushes before a pull request is opened.
-    branches: [main, quality/level5-stabilisation]
-  pull_request:
-  workflow_dispatch:
+    branches: [main]
 permissions:
   contents: read
 concurrency:
