@@ -586,6 +586,16 @@ impl Broker {
             self.recovery.keep_draft(id, d, &p.base, &p.log).is_ok()
         };
     }
+    /// Forgets a recovered draft only once the one that takes its place is on the disk. When that
+    /// can't be done, the old draft stays and is offered again.
+    fn hand_over_draft(&self, session: &str, p: &mut Paper, old: &str) -> Result<()> {
+        self.keep_draft(session, p, &[]);
+        let replaced = p.kept && self.recovery.settle(session).is_ok();
+        if replaced || !self.keeps_unsaved() {
+            self.recovery.forget(old)?;
+        }
+        Ok(())
+    }
     pub(crate) fn recover_draft(&self, id: &str) -> Result<Reply> {
         let (d, base, steps) = self.recovery.draft(id)?;
         let mut p = self.blank(d.name, &fs::read(base)?)?;
@@ -604,8 +614,7 @@ impl Broker {
         p.saved = u64::MAX;
         let o = self.enter(p)?;
         let own = self.paper(&o.session)?;
-        self.keep_draft(&o.session, &mut lock(&own), &[]);
-        self.recovery.forget(id)?;
+        self.hand_over_draft(&o.session, &mut lock(&own), id)?;
         to_json(serde_json::json!({ "markdown": o }))
     }
 

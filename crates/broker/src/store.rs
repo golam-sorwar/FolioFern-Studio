@@ -650,6 +650,10 @@ impl Broker {
     }
     /// Notes the unsaved edits of a document, so they survive if the application ends unexpectedly.
     fn keep(&self, s: &str) {
+        // Editing goes on when the note cannot be written, for example on a full disk.
+        let _ = self.try_keep(s);
+    }
+    fn try_keep(&self, s: &str) -> Result<()> {
         let it = {
             let st = self.lock();
             st.sessions
@@ -657,8 +661,7 @@ impl Broker {
                 .filter(|x| st.settings.keep_unsaved && x.at != x.saved_at)
                 .map(|x| (x.file.clone(), x.edits[..x.at].to_vec()))
         };
-        // Editing goes on when the note cannot be written, for example on a full disk.
-        let _ = match it {
+        match it {
             Some((f, edits)) => self
                 .recovery
                 .keep(s, &Self::input(&f), revision(&f.identity), &edits, &self.scratch),
@@ -666,7 +669,19 @@ impl Broker {
                 self.recovery.drop(s);
                 Ok(())
             }
-        };
+        }
+    }
+    /// Forgets a recovered entry only once the one that takes its place is on the disk. When that
+    /// can't be done, the old entry stays and is offered again.
+    fn hand_over(&self, session: &str, old: &str) -> Result<()> {
+        if self
+            .try_keep(session)
+            .and_then(|()| self.recovery.settle(session))
+            .is_ok()
+        {
+            self.recovery.forget(old)?;
+        }
+        Ok(())
     }
     fn recover(&self, id: &str) -> Result<Reply> {
         let mut k = self.recovery.get(id)?;
@@ -702,8 +717,7 @@ impl Broker {
         file.name = k.name;
         let at = k.edits.len();
         let (session, a) = self.open(&file.handle, k.edits, at)?;
-        self.keep(&session);
-        self.recovery.forget(id)?;
+        self.hand_over(&session, id)?;
         let Reply::Json(s) = self.show(&session, a)? else {
             return Err(FfError::WorkerCrashed);
         };

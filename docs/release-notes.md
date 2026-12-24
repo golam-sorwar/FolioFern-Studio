@@ -37,6 +37,7 @@ Please update if you redact documents, type on pages or number them.
 - **Redaction:** areas you marked but had not removed could stay readable in the saved file. QuireHut now asks first.
 - **Adding to a page:** text or a drawing you had not yet added was left out of the saved file. It is added now.
 - **Page numbers** printed as 000001. They read 1, 2, 3.
+- **Recovery:** work brought back after a crash could be lost if its new copy could not be written. It now stays on offer.
 
 ## New in 0.4.0
 

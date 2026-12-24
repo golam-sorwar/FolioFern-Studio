@@ -260,6 +260,38 @@ fn a_crash_loses_nothing_that_was_typed() {
 }
 
 #[test]
+fn a_recovered_draft_stays_offered_until_its_new_note_is_written() {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let a = app_in(dir.clone());
+    let s = id(&a.open("a.md", b"one\n").unwrap());
+    a.write(&s, [0, 3], "mine", false);
+    let unsaved = dir.path().join("cache/unsaved");
+    let copy = dir.path().join("copy");
+    let run = fs::read_dir(&unsaved).unwrap().next().unwrap().unwrap().path();
+    fs::create_dir(&copy).unwrap();
+    for f in fs::read_dir(&run).unwrap().flatten() {
+        fs::copy(f.path(), copy.join(f.file_name())).unwrap();
+    }
+    a.b.close();
+    drop(a);
+    fs::create_dir_all(&unsaved).unwrap();
+    fs::rename(&copy, unsaved.join("crashed")).unwrap();
+    let b = app_in(dir.clone());
+
+    // A file stands where this run would keep its notes, so none can be written.
+    let run = fs::read_dir(dir.path().join("cache/work"))
+        .unwrap()
+        .flatten()
+        .find(|e| e.path().is_dir())
+        .unwrap();
+    fs::write(unsaved.join(run.file_name()), b"").unwrap();
+    let l = b.call(json!({"do":"unsaved"})).unwrap();
+    let o = b.call(json!({"do":"recover","id":l[0]["id"]})).unwrap()["markdown"].clone();
+    assert_eq!(o["text"], "mine\n", "the work is open all the same");
+    assert_eq!(b.call(json!({"do":"unsaved"})).unwrap()[0]["id"], l[0]["id"]);
+}
+
+#[test]
 fn a_change_that_nobody_compared_is_not_given_up() {
     let a = app();
     let s = id(&a.open("a.md", b"one\n").unwrap());

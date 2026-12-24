@@ -176,7 +176,13 @@ impl Recovery {
             let name = i.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let to = self.own().join(format!("{s}-{name}"));
             if !to.exists() {
-                fs::copy(&i.path, &to)?;
+                // Under another name until it is whole, so that a full disk leaves no half a
+                // picture that a later note would rely on.
+                let part = self.own().join(format!("{s}-part-{name}"));
+                if let Err(e) = fs::copy(&i.path, &part).and_then(|_| fs::rename(&part, &to)) {
+                    let _ = fs::remove_file(&part);
+                    return Err(e.into());
+                }
             }
             Ok(Input { path: to, ..i.clone() })
         };
@@ -202,6 +208,25 @@ impl Recovery {
             when: now(),
         };
         write(&self.file(s), &kept)
+    }
+    /// Makes sure that what is kept for `s` is on the disk, so that an older copy may go.
+    pub fn settle(&self, s: &str) -> Result<()> {
+        let entries = match fs::read_dir(self.own()) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        for e in entries {
+            let e = e?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&format!("{s}.")) || name.starts_with(&format!("{s}-")) {
+                // Windows only flushes a file that is open for writing.
+                fs::OpenOptions::new().write(true).open(e.path())?.sync_all()?;
+            }
+        }
+        #[cfg(unix)]
+        fs::File::open(self.own())?.sync_all()?;
+        Ok(())
     }
     pub fn drop(&self, s: &str) {
         Self::remove(&self.own(), s);
@@ -273,6 +298,49 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A full disk must leave no half a picture behind for the next note to rely on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_picture_that_did_not_fit_is_copied_whole_the_next_time() {
+        use std::process::Command;
+        let d = tempfile::tempdir().unwrap();
+        let drive = d.path().join("cache");
+        let work = d.path().join("work");
+        fs::create_dir_all(&drive).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        let mounted = Command::new("mount")
+            .args(["-t", "tmpfs", "-o", "size=256k", "tmpfs"])
+            .arg(&drive)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !mounted {
+            eprintln!("not run: making a drive needs an administrator");
+            return;
+        }
+        let picture = work.join("pasted");
+        fs::write(&picture, vec![7; 200 << 10]).unwrap();
+        fs::write(drive.join("fill"), vec![0; 128 << 10]).unwrap();
+        let r = Recovery::new(&drive, "run1");
+        let input = Input {
+            path: picture,
+            name: "pasted.png".into(),
+            ..Default::default()
+        };
+        let turn = Edit {
+            op: serde_json::from_value(serde_json::json!({"op":"rotate-pages","pages":"1","degrees":90})).unwrap(),
+            extras: vec![],
+        };
+        let keep = || r.keep("s1", &input, "x".into(), std::slice::from_ref(&turn), &work);
+        let full = keep();
+        fs::remove_file(drive.join("fill")).unwrap();
+        let roomy = keep().and_then(|()| r.settle("s1"));
+        let copied = fs::metadata(r.own().join("s1-pasted")).map(|m| m.len()).ok();
+        let _ = Command::new("umount").arg(&drive).status();
+        assert!(full.is_err(), "{full:?}");
+        roomy.unwrap();
+        assert_eq!(copied, Some(200 << 10));
+    }
+
     #[test]
     fn passwords_and_protected_documents_stay_out() {
         let d = tempfile::tempdir().unwrap();
