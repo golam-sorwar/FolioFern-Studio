@@ -5,7 +5,6 @@ import NavScreen from './NavScreen.vue'
 import PageCards from './PageCards.vue'
 import PageKicker from './PageKicker.vue'
 import SiteFooter from './SiteFooter.vue'
-import '@fontsource-variable/archivo/wdth.css'
 import './style.css'
 
 // The mobile menu covers the page. Dismiss it when focus leaves the header.
