@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useData, useRoute, withBase } from 'vitepress'
-import Icon from './Icon.vue'
+import ChevronIcon from './ChevronIcon.vue'
 import { href, sections } from './nav.js'
 
 const { page } = useData()
@@ -61,21 +61,22 @@ onUnmounted(() => {
         :aria-controls="'q-panel-' + section.id"
         :aria-label="section.text + ' menu'"
         @click="toggle(section.id)"
-      ><Icon name="chevron" :size="14" /></button>
+      ><ChevronIcon :size="14" /></button>
       <div :id="'q-panel-' + section.id" class="q-panel">
         <div class="q-panel-card">
-          <p class="q-panel-summary">{{ section.summary }}</p>
+          <div class="q-panel-intro">
+            <p>{{ section.text }}</p>
+            <span>{{ section.summary }}</span>
+            <a :href="withBase(href(section.link))" @click="hide">Open {{ section.text.toLowerCase() }} →</a>
+          </div>
           <ul>
-            <li v-for="[icon, title, detail, link] in section.items" :key="link">
-              <a :href="withBase(href(link))" @click="hide">
-                <span class="q-chip"><Icon :name="icon" /></span>
-                <span><strong>{{ title }}</strong><small>{{ detail }}</small></span>
-              </a>
+            <li v-for="[title, detail, link] in section.items" :key="link">
+              <a :href="withBase(href(link))" @click="hide"><strong>{{ title }}</strong><small>{{ detail }}</small></a>
             </li>
           </ul>
         </div>
       </div>
     </div>
-    <a class="q-nav-download" :href="withBase('/start.html')"><Icon name="download" :size="16" />Download</a>
+    <a class="q-nav-download" :href="withBase('/start.html')">Download</a>
   </nav>
 </template>

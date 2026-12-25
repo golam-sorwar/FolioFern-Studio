@@ -1,6 +1,5 @@
 <script setup>
 import { withBase } from 'vitepress'
-import Icon from './Icon.vue'
 import { href, sections } from './nav.js'
 
 const repo = 'https://github.com/golam-sorwar/QuireHut'
@@ -14,7 +13,7 @@ const repo = 'https://github.com/golam-sorwar/QuireHut'
           <p class="q-footer-title">Keep your files at home.</p>
           <p>Free and open source for Windows, macOS and Linux.</p>
         </div>
-        <a class="q-button q-button-mint" :href="withBase('/start.html')"><Icon name="download" :size="18" />Get QuireHut</a>
+        <a class="q-button q-button-solid" :href="withBase('/start.html')">Get QuireHut</a>
       </div>
       <div class="q-footer-links">
         <div class="q-footer-brand">
@@ -24,7 +23,7 @@ const repo = 'https://github.com/golam-sorwar/QuireHut'
         </div>
         <div v-for="section in sections" :key="section.id">
           <strong>{{ section.text }}</strong>
-          <a v-for="[, title, , link] in section.items.slice(0, 4)" :key="link" :href="withBase(href(link))">{{ title }}</a>
+          <a v-for="[title, , link] in section.items.slice(0, 4)" :key="link" :href="withBase(href(link))">{{ title }}</a>
         </div>
       </div>
       <p class="q-footer-legal">
