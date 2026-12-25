@@ -12,13 +12,13 @@ use crate::{
     },
     names::{ext, stem},
     publish::{place, staged_name, Identity, Outcome, Staged},
-    transfer::{verify_saved, Root},
+    transfer::{check_copy, verify_saved, Root},
 };
 use ff_core::{recipe::Conflict, FfError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
@@ -130,6 +130,13 @@ pub struct SyncPlanItem {
     pub conflict_copy_path: Option<String>,
 }
 
+/// A live anchor for each deletion and the files that must still be readable before deleting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct MirrorSource {
+    anchor: (String, Identity),
+    files: Vec<String>,
+}
+
 /// Reviewed plan produced by [`plan_sync`] and consumed by [`execute_sync`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,7 +155,7 @@ pub struct SyncPlan {
     #[serde(default)]
     pub large_delete: bool,
     #[serde(default)]
-    source_checks: [Option<(String, Identity)>; 2],
+    source_checks: [Option<MirrorSource>; 2],
     pub pending_delete_count: usize,
     pub skipped_count: usize,
     /// True whenever deletions were requested without explicit confirmation.
@@ -275,7 +282,7 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
         items.push(item);
     }
     // A name collision or skipped conflict cannot vouch for a missing volume.
-    let actionable: std::collections::HashSet<_> = items
+    let actionable: HashSet<_> = items
         .iter()
         .filter(|i| {
             matches!(
@@ -296,7 +303,26 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
             return None;
         }
         let root = if side == Side::Left { &left_canon } else { &right_canon };
-        compare.entries.iter().find_map(|e| {
+        let mut files = Vec::new();
+        for entry in &compare.entries {
+            let present = if side == Side::Left {
+                entry.left_size
+            } else {
+                entry.right_size
+            };
+            if present.is_none() {
+                continue;
+            }
+            // One-sided files need no content comparison, so they may not have been opened yet.
+            if open_regular_nofollow(&root.join(&entry.relative_path)).is_err() {
+                if warnings.len() < 1000 {
+                    warnings.push(format!("deletion blocked: could not read {}", entry.relative_path));
+                }
+                return None;
+            }
+            files.push(entry.relative_path.clone());
+        }
+        let anchor = compare.entries.iter().find_map(|e| {
             let present = if side == Side::Left { e.left_size } else { e.right_size };
             present?;
             if e.status != FolderDiffStatus::Identical && !actionable.contains(e.relative_path.as_str()) {
@@ -325,7 +351,8 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
                 return None;
             }
             Some((rel.clone(), Identity::of(&path).ok()?))
-        })
+        })?;
+        Some(MirrorSource { anchor, files })
     });
     let safety = DeleteSafety {
         left: blocked_source(
@@ -460,9 +487,23 @@ pub fn execute_sync(
         cancelled: false,
     };
 
-    cleanup_staged_files(plan);
+    let receipt_path = checkpoint_path.map(|path| path.with_added_extension("stage"));
+    if let Some(path) = &receipt_path {
+        // Uncertain ownership always leaves a partial file in place.
+        let _ = recover_stage(plan, &roots, path, cancel);
+    }
 
-    for (idx, item) in plan.items.iter().enumerate() {
+    // A mirror is not safe to prune until its copies have succeeded.
+    let deletion =
+        |item: &&SyncPlanItem| matches!(item.action, SyncActionKind::DeleteLeft | SyncActionKind::DeleteRight);
+    let ordered = plan
+        .items
+        .iter()
+        .filter(|item| !deletion(item))
+        .chain(plan.items.iter().filter(deletion));
+    let mut checked = false;
+    let mut preserved = HashSet::new();
+    for (idx, item) in ordered.enumerate() {
         if cancel() {
             report.cancelled = true;
             report.remaining_count = plan.items.len().saturating_sub(idx);
@@ -495,13 +536,48 @@ pub fn execute_sync(
             report.remaining_count = plan.items.len().saturating_sub(idx);
             break;
         }
-        let outcome = if checkpoint.completed.contains_key(&item.relative_path) {
-            // A completed pair no longer matches. Replaying a destructive decision needs a new review.
+        let deleting = deletion(&item);
+        if deleting && !checked && report.failed_count == 0 && report.conflict_count == 0 {
+            // Keep both may have reused an existing conflict copy that the preview marked as surplus.
+            // Include copies already verified by a previous run of this plan.
+            for kept in report.items.iter().filter(|r| r.action == SyncActionKind::KeepBoth) {
+                preserved.extend(kept.saved_paths.iter().map(|name| fold::rel_key(name)));
+            }
+            checked = plan
+                .source_checks
+                .iter()
+                .zip([&plan.left_root, &plan.right_root])
+                .all(|(source, root)| {
+                    source.as_ref().is_none_or(|s| {
+                        s.files
+                            .iter()
+                            .all(|rel| !cancel() && open_regular_nofollow(&root.join(rel)).is_ok())
+                    })
+                });
+        }
+        // A changed pair or an incomplete copy requires a new review before deletion.
+        let blocked = deleting && (!checked || report.failed_count != 0 || report.conflict_count != 0);
+        let retained = match item.action {
+            SyncActionKind::DeleteLeft => preserved.contains(&fold::rel_key(&format!("left:{}", item.relative_path))),
+            SyncActionKind::DeleteRight => preserved.contains(&fold::rel_key(&format!("right:{}", item.relative_path))),
+            _ => false,
+        };
+        let outcome = if retained {
+            Ok(SyncItemResult {
+                relative_path: item.relative_path.clone(),
+                action: item.action,
+                status: SyncItemStatus::Skipped,
+                bytes_copied: 0,
+                sha256: None,
+                saved_paths: Vec::new(),
+                detail: Some("kept as the conflict copy".into()),
+            })
+        } else if blocked || checkpoint.completed.contains_key(&item.relative_path) {
             Err(FfError::InputChanged)
         } else {
             match recover_completed_item(plan, item, cancel) {
                 Ok(Some(recovered)) => Ok(recovered),
-                Ok(None) => execute_item(plan, item, cancel),
+                Ok(None) => execute_item(plan, item, receipt_path.as_deref(), cancel),
                 Err(e) => Err(e),
             }
         };
@@ -1075,47 +1151,120 @@ fn is_strictly_newer(a_secs: Option<i64>, a_nanos: Option<u32>, b_secs: Option<i
     }
 }
 
-fn cleanup_staged_files(plan: &SyncPlan) {
-    let mut dirs = BTreeSet::new();
-    for item in &plan.items {
-        let Ok(rel) = validate_relative_path(&item.relative_path) else {
-            continue;
-        };
-        let parent = rel.parent().unwrap_or_else(|| Path::new(""));
-        match item.action {
-            SyncActionKind::CopyLeftToRight => {
-                dirs.insert(plan.right_root.join(parent));
-            }
-            SyncActionKind::CopyRightToLeft => {
-                dirs.insert(plan.left_root.join(parent));
-            }
-            SyncActionKind::KeepBoth => {
-                dirs.insert(plan.right_root.join(parent));
-                if plan.direction == SyncDirection::TwoWayReviewed {
-                    dirs.insert(plan.left_root.join(parent));
-                }
-            }
-            _ => {}
-        }
+// Some volumes can identify the drive but have no file numbers.
+fn stage_key(identity: &Identity) -> Option<(u64, u64)> {
+    identity.file_key().filter(|key| key.1 != 0)
+}
+
+/// Only remove the exact file we created, even if its name was reused during a copy.
+struct SyncStage {
+    path: PathBuf,
+    file: File,
+}
+impl SyncStage {
+    fn create(path: PathBuf) -> Result<Self> {
+        let file = File::create_new(&path)?;
+        Ok(Self { path, file })
     }
-    for dir in dirs {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            let staged = name
-                .strip_prefix('.')
-                .and_then(|n| n.strip_suffix(".tmp"))
-                .is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()));
-            if staged && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                let _ = fs::remove_file(entry.path());
+}
+impl Drop for SyncStage {
+    fn drop(&mut self) {
+        if let Ok(identity) = Identity::of_file(&self.file) {
+            if stage_key(&identity).is_some()
+                && self.path.symlink_metadata().is_ok_and(|m| m.is_file())
+                && identity.check(&self.path).is_ok()
+            {
+                let _ = fs::remove_file(&self.path);
             }
         }
     }
+}
+
+/// Keep the receipt beside the private checkpoint, never among the user's files.
+/// Its lock distinguishes an interrupted copy from a concurrent one.
+#[derive(Serialize, Deserialize)]
+struct StageReceipt {
+    plan: String,
+    to_left: bool,
+    relative: String,
+    name: String,
+    key: (u64, u64),
+}
+
+impl StageReceipt {
+    fn save(&self, path: &Path) -> Result<SyncStage> {
+        let mut receipt = SyncStage::create(path.to_owned())?;
+        receipt.file.try_lock().map_err(|_| FfError::InputChanged)?;
+        serde_json::to_writer(&mut receipt.file, self).map_err(|_| FfError::invalid("sync receipt"))?;
+        Ok(receipt)
+    }
+}
+
+fn recover_stage(plan: &SyncPlan, roots: &(Root, Root), path: &Path, cancel: &dyn Fn() -> bool) -> Result<()> {
+    let file = open_regular_nofollow(path)?;
+    file.try_lock().map_err(|_| FfError::InputChanged)?;
+    let record: StageReceipt =
+        serde_json::from_reader((&file).take(64 * 1024)).map_err(|_| FfError::invalid("sync receipt"))?;
+    if record.plan != plan.plan_id
+        || !record
+            .name
+            .strip_prefix('.')
+            .and_then(|s| s.strip_suffix(".tmp"))
+            .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(FfError::InputChanged);
+    }
+    let item = plan
+        .items
+        .iter()
+        .find(|i| i.relative_path == record.relative)
+        .ok_or(FfError::InputChanged)?;
+    let (src, dst, expected) = match (item.action, record.to_left) {
+        (SyncActionKind::CopyRightToLeft | SyncActionKind::KeepBoth, true) => {
+            (&roots.1, &roots.0, item.right_identity.as_ref())
+        }
+        (SyncActionKind::CopyLeftToRight | SyncActionKind::KeepBoth, false) => {
+            (&roots.0, &roots.1, item.left_identity.as_ref())
+        }
+        _ => return Err(FfError::InputChanged),
+    };
+    let rel = validate_relative_path(&record.relative)?;
+    let staged = rel.with_file_name(record.name);
+    if staged == rel {
+        return Err(FfError::InputChanged);
+    }
+    let expected = expected.ok_or(FfError::InputChanged)?;
+    check_copy(src, &rel, expected)?;
+    let mut input = open_regular_nofollow(&src.path.join(&rel))?;
+    let mut partial = open_regular_nofollow(&dst.path.join(&staged))?;
+    let identity = Identity::of_file(&partial)?;
+    if stage_key(&identity) != Some(record.key) || identity.len > expected.len || identity.same_file(expected) {
+        return Err(FfError::InputChanged);
+    }
+    check_copy(dst, &staged, &identity)?;
+    // A changed file or a reused file number is not evidence that these bytes belong to us.
+    let mut original = vec![0; COPY_BUF_SIZE];
+    let mut copy = vec![0; COPY_BUF_SIZE];
+    let mut left = identity.len;
+    while left > 0 {
+        if cancel() {
+            return Err(FfError::Cancelled);
+        }
+        let n = left.min(COPY_BUF_SIZE as u64) as usize;
+        input.read_exact(&mut original[..n])?;
+        partial.read_exact(&mut copy[..n])?;
+        if original[..n] != copy[..n] {
+            return Err(FfError::InputChanged);
+        }
+        left -= n as u64;
+    }
+    check_copy(dst, &staged, &identity)?;
+    safe_delete(&dst.path, &staged, Some(&identity))?;
+    let _receipt = SyncStage {
+        path: path.to_owned(),
+        file,
+    };
+    Ok(())
 }
 
 fn recover_completed_item(
@@ -1234,7 +1383,12 @@ fn find_conflict_copy(
     Ok(None)
 }
 
-fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool) -> Result<SyncItemResult> {
+fn execute_item(
+    plan: &SyncPlan,
+    item: &SyncPlanItem,
+    receipt: Option<&Path>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<SyncItemResult> {
     let rel = validate_relative_path(&item.relative_path)?;
 
     match item.action {
@@ -1259,6 +1413,8 @@ fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool)
         SyncActionKind::CopyLeftToRight => {
             let src = plan.left_root.join(&rel);
             let copy = verified_copy(
+                plan,
+                receipt,
                 &CopySpec {
                     src: &src,
                     expected_src: item.left_identity.as_ref(),
@@ -1282,6 +1438,8 @@ fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool)
         SyncActionKind::CopyRightToLeft => {
             let src = plan.right_root.join(&rel);
             let copy = verified_copy(
+                plan,
+                receipt,
                 &CopySpec {
                     src: &src,
                     expected_src: item.right_identity.as_ref(),
@@ -1302,7 +1460,7 @@ fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool)
                 detail: None,
             })
         }
-        SyncActionKind::KeepBoth => execute_keep_both(plan, item, &rel, cancel),
+        SyncActionKind::KeepBoth => execute_keep_both(plan, item, &rel, receipt, cancel),
         SyncActionKind::DeleteLeft => {
             if !plan.deletes_confirmed || plan.delete_confirmation_required || item.requires_delete_confirmation {
                 return Ok(SyncItemResult {
@@ -1315,9 +1473,10 @@ fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool)
                     detail: Some("deletion blocked: explicit confirmation is required".into()),
                 });
             }
-            let (source, identity) = plan.source_checks[1].as_ref().ok_or(FfError::InputChanged)?;
+            let (source, identity) = &plan.source_checks[1].as_ref().ok_or(FfError::InputChanged)?.anchor;
             identity.check(&plan.right_root.join(source))?;
             let _guard = open_regular_nofollow(&plan.right_root.join(source)).map_err(|_| FfError::InputChanged)?;
+            require_absent(&plan.right_root, &rel)?;
             safe_delete(&plan.left_root, &rel, item.left_identity.as_ref())?;
             Ok(SyncItemResult {
                 relative_path: item.relative_path.clone(),
@@ -1341,9 +1500,10 @@ fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool)
                     detail: Some("deletion blocked: explicit confirmation is required".into()),
                 });
             }
-            let (source, identity) = plan.source_checks[0].as_ref().ok_or(FfError::InputChanged)?;
+            let (source, identity) = &plan.source_checks[0].as_ref().ok_or(FfError::InputChanged)?.anchor;
             identity.check(&plan.left_root.join(source))?;
             let _guard = open_regular_nofollow(&plan.left_root.join(source)).map_err(|_| FfError::InputChanged)?;
+            require_absent(&plan.left_root, &rel)?;
             safe_delete(&plan.right_root, &rel, item.right_identity.as_ref())?;
             Ok(SyncItemResult {
                 relative_path: item.relative_path.clone(),
@@ -1362,6 +1522,7 @@ fn execute_keep_both(
     plan: &SyncPlan,
     item: &SyncPlanItem,
     rel: &Path,
+    receipt: Option<&Path>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<SyncItemResult> {
     let mut saved_paths = Vec::new();
@@ -1381,6 +1542,8 @@ fn execute_keep_both(
             saved_paths.push(format!("right:{saved_rel}"));
         } else {
             let copy = verified_copy(
+                plan,
+                receipt,
                 &CopySpec {
                     src: &src_left,
                     expected_src: item.left_identity.as_ref(),
@@ -1408,6 +1571,8 @@ fn execute_keep_both(
             saved_paths.push(format!("left:{saved_rel}"));
         } else {
             let copy = verified_copy(
+                plan,
+                receipt,
                 &CopySpec {
                     src: &src_right,
                     expected_src: item.right_identity.as_ref(),
@@ -1462,7 +1627,12 @@ struct CopyOutcome {
     sha256: String,
 }
 
-fn verified_copy(spec: &CopySpec<'_>, cancel: &dyn Fn() -> bool) -> Result<CopyOutcome> {
+fn verified_copy(
+    plan: &SyncPlan,
+    receipt: Option<&Path>,
+    spec: &CopySpec<'_>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<CopyOutcome> {
     if cancel() {
         return Err(FfError::Cancelled);
     }
@@ -1507,8 +1677,19 @@ fn verified_copy(spec: &CopySpec<'_>, cancel: &dyn Fn() -> bool) -> Result<CopyO
 
     disk::room(&dst_dir, src_id.len, false)?;
 
-    let staged = Staged(dst_dir.join(staged_name()));
-    let mut out = OpenOptions::new().write(true).create_new(true).open(&staged.0)?;
+    let name = staged_name();
+    let mut staged = SyncStage::create(dst_dir.join(&name))?;
+    let out = &mut staged.file;
+    let _record = receipt.and_then(|path| {
+        let record = StageReceipt {
+            plan: plan.plan_id.clone(),
+            to_left: spec.dst_root == plan.left_root,
+            relative: shown_rel(spec.dst_rel),
+            name,
+            key: stage_key(&Identity::of_file(out).ok()?)?,
+        };
+        record.save(path).ok()
+    });
     let mut hasher = Sha256::new();
     let mut written = 0u64;
     let mut buf = vec![0u8; COPY_BUF_SIZE];
@@ -1534,16 +1715,20 @@ fn verified_copy(spec: &CopySpec<'_>, cancel: &dyn Fn() -> bool) -> Result<CopyO
         return Err(FfError::InputChanged);
     }
 
-    preserve_metadata(&src_file, &out, &src_id);
+    preserve_metadata(&src_file, out, &src_id);
     out.sync_all()?;
-    drop(out);
+    let staged_identity = Identity::of_file(out)?;
 
-    let (readback_digest, readback_len) = hash_file_cancellable(&staged.0, src_id.len, cancel)?;
+    let (readback_digest, readback_len) = hash_file_cancellable(&staged.path, src_id.len, cancel)?;
     if readback_digest != expected_digest || readback_len != src_id.len {
         return Err(FfError::verify("copied bytes read back differ from source"));
     }
 
-    root.check()?;
+    check_copy(
+        &root,
+        &parent_rel.join(staged.path.file_name().ok_or(FfError::InputChanged)?),
+        &staged_identity,
+    )?;
     src_id.check(spec.src)?;
     if let Some(expected) = spec.expected_dst {
         expected.check(&dst_dir.join(base_name))?;
@@ -1555,12 +1740,12 @@ fn verified_copy(spec: &CopySpec<'_>, cancel: &dyn Fn() -> bool) -> Result<CopyO
             } else {
                 Conflict::Ask
             };
-            match place(&staged.0, &dst_dir, base_name, conflict)? {
+            match place(&staged.path, &dst_dir, base_name, conflict)? {
                 Outcome::Saved(p) => p,
                 Outcome::Skipped => return Err(FfError::DestinationExists),
             }
         }
-        CopyMode::ConflictCopy => place_conflict_copy(&staged.0, &dst_dir, base_name)?,
+        CopyMode::ConflictCopy => place_conflict_copy(&staged.path, &dst_dir, base_name)?,
     };
 
     let saved_name = saved_path
@@ -1607,6 +1792,23 @@ fn conflict_copy_rel_path(relative_path: &str, attempt: usize) -> String {
         Some((dir, file)) => format!("{dir}/{}", conflict_copy_name(file, attempt)),
         None => conflict_copy_name(relative_path, attempt),
     }
+}
+
+/// Only a missing component proves absence. A link or unreadable path needs a new review.
+fn require_absent(root: &Path, rel: &Path) -> Result<()> {
+    let mut path = root.to_path_buf();
+    for part in rel.components() {
+        let Component::Normal(name) = part else {
+            return Err(FfError::InputChanged);
+        };
+        path.push(name);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Ok(meta) if meta.is_dir() => {}
+            _ => return Err(FfError::InputChanged),
+        }
+    }
+    Err(FfError::InputChanged)
 }
 
 fn safe_delete(root: &Path, rel: &Path, expected: Option<&Identity>) -> Result<()> {
@@ -1697,7 +1899,7 @@ fn compute_plan_id(
     roots: &(Root, Root),
     direction: SyncDirection,
     items: &[SyncPlanItem],
-    sources: &[Option<(String, Identity)>; 2],
+    sources: &[Option<MirrorSource>; 2],
 ) -> Result<String> {
     let mut hasher = Sha256::new();
     serde_json::to_writer(&mut hasher, &(roots, direction, items)).map_err(|_| FfError::invalid("sync plan"))?;
@@ -1728,8 +1930,9 @@ fn save_checkpoint(path: &Path, checkpoint: &SyncCheckpoint) -> Result<()> {
         _ => Path::new("."),
     };
     fs::create_dir_all(dir)?;
-    let staged = Staged(dir.join(staged_name()));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&staged.0)?;
+    let temp = dir.join(staged_name());
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let staged = Staged(temp);
     file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
@@ -2299,6 +2502,111 @@ mod tests {
         assert_eq!(fs::read(left.path().join("Report.txt")).unwrap(), b"left report");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn one_readable_file_does_not_hide_an_unreadable_source_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let locked = left.path().join("zz.txt");
+        fs::write(&locked, b"cannot copy").unwrap();
+        fs::write(left.path().join("keep.txt"), b"same").unwrap();
+        fs::write(right.path().join("keep.txt"), b"same").unwrap();
+        let extra = right.path().join("a.txt");
+        fs::write(&extra, b"keep me").unwrap();
+        let opts = SyncOptions {
+            allow_deletes: true,
+            confirm_deletes: true,
+            ..Default::default()
+        };
+        let before = plan_sync(left.path(), right.path(), &opts).unwrap();
+        assert_eq!(before.delete_count, 1);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if File::open(&locked).is_ok() {
+            return;
+        }
+        let after = plan_sync(left.path(), right.path(), &opts).unwrap();
+        assert_eq!(after.delete_count, 0);
+        assert!(after.warnings.iter().any(|w| w.contains("deletion blocked")));
+        for plan in [before, after] {
+            let result = execute_sync(&plan, None, &|| false).unwrap();
+            assert_eq!(result.deleted_count, 0);
+            assert_eq!(fs::read(&extra).unwrap(), b"keep me");
+        }
+    }
+
+    #[test]
+    fn a_failed_copy_blocks_even_an_alphabetically_earlier_deletion() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        fs::write(left.path().join("b"), b"same").unwrap();
+        fs::write(right.path().join("b"), b"same").unwrap();
+        fs::write(left.path().join("z"), b"copy").unwrap();
+        fs::write(right.path().join("a"), b"keep").unwrap();
+        let plan = plan_sync(
+            left.path(),
+            right.path(),
+            &SyncOptions {
+                allow_deletes: true,
+                confirm_deletes: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.delete_count, 1);
+        fs::write(right.path().join("z"), b"newer").unwrap();
+        let result = execute_sync(&plan, None, &|| false).unwrap();
+        assert_eq!(result.deleted_count, 0);
+        assert_eq!(fs::read(right.path().join("a")).unwrap(), b"keep");
+        assert_eq!(fs::read(right.path().join("z")).unwrap(), b"newer");
+    }
+
+    #[test]
+    fn a_staging_name_is_not_permission_to_delete_a_file() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        fs::write(left.path().join("copy.txt"), b"new").unwrap();
+        let sentinel = right.path().join(".12345678901234567890123456789012.tmp");
+        fs::write(&sentinel, b"unrelated").unwrap();
+        let plan = plan_sync(left.path(), right.path(), &SyncOptions::default()).unwrap();
+        let report = execute_sync(&plan, None, &|| false).unwrap();
+        assert_eq!(report.copied_count, 1);
+        assert_eq!(fs::read(&sentinel).unwrap(), b"unrelated");
+    }
+
+    #[test]
+    fn an_active_or_changed_partial_copy_is_left_alone() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let path = state.path().join("checkpoint.stage");
+        fs::write(left.path().join("a"), b"original").unwrap();
+        let plan = plan_sync(left.path(), right.path(), &SyncOptions::default()).unwrap();
+        let roots = (Root::new(left.path()).unwrap(), Root::new(right.path()).unwrap());
+        let name = staged_name();
+        let partial = right.path().join(&name);
+        fs::write(&partial, b"ori").unwrap();
+        let receipt = StageReceipt {
+            plan: plan.plan_id.clone(),
+            to_left: false,
+            relative: "a".into(),
+            name,
+            key: Identity::of(&partial).unwrap().file_key().unwrap(),
+        };
+        let active = receipt.save(&path).unwrap();
+        assert!(recover_stage(&plan, &roots, &path, &|| false).is_err());
+        assert_eq!(fs::read(&partial).unwrap(), b"ori");
+        drop(active);
+        fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        fs::write(&partial, b"new").unwrap();
+        assert!(recover_stage(&plan, &roots, &path, &|| false).is_err());
+        assert_eq!(fs::read(&partial).unwrap(), b"new");
+        fs::rename(&partial, right.path().join("elsewhere")).unwrap();
+        fs::write(&partial, b"ori").unwrap();
+        assert!(recover_stage(&plan, &roots, &path, &|| false).is_err());
+        assert_eq!(fs::read(&partial).unwrap(), b"ori");
+    }
+
     #[test]
     fn an_interrupted_copy_or_delete_is_finished_from_the_destination_state() {
         let left = tempfile::tempdir().unwrap();
@@ -2320,7 +2628,19 @@ mod tests {
         fs::copy(left.path().join("copied.txt"), right.path().join("copied.txt")).unwrap();
         fs::remove_file(right.path().join("gone.txt")).unwrap();
         let stale = right.path().join(format!(".{}.tmp", "ab".repeat(16)));
-        fs::write(&stale, b"partial").unwrap();
+        fs::write(&stale, b"finish").unwrap();
+        let receipt = StageReceipt {
+            plan: plan.plan_id.clone(),
+            to_left: false,
+            relative: "copied.txt".into(),
+            name: stale.file_name().unwrap().to_string_lossy().into_owned(),
+            key: Identity::of(&stale).unwrap().file_key().unwrap(),
+        };
+        fs::write(
+            ckpt.with_added_extension("stage"),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
 
         let report = execute_sync(&plan, Some(&ckpt), &|| false).unwrap();
         assert_eq!(report.conflict_count, 0);
@@ -2332,6 +2652,66 @@ mod tests {
         let saved: SyncCheckpoint = serde_json::from_slice(&fs::read(&ckpt).unwrap()).unwrap();
         assert!(saved.completed.contains_key("copied.txt"));
         assert!(saved.completed.contains_key("gone.txt"));
+    }
+
+    #[test]
+    fn a_volume_number_alone_cannot_identify_a_staging_file() {
+        let identity: Identity = serde_json::from_str(r#"{"len":0,"modified":null,"unique":[4294967296,0]}"#).unwrap();
+        assert_eq!(stage_key(&identity), None);
+    }
+
+    #[test]
+    fn a_mirror_never_deletes_the_version_it_promised_to_keep() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let ckpt = state.path().join("sync.json");
+        fs::write(left.path().join("report.txt"), b"A").unwrap();
+        fs::write(right.path().join("report.txt"), b"B").unwrap();
+        let existing = right.path().join("report (conflict copy).txt");
+        fs::write(&existing, b"A").unwrap();
+        let opts = SyncOptions {
+            conflict_policy: SyncConflictPolicy::KeepBoth,
+            allow_deletes: true,
+            confirm_deletes: true,
+            ..Default::default()
+        };
+        let plan = plan_sync(left.path(), right.path(), &opts).unwrap();
+        for _ in 0..2 {
+            let result = execute_sync(&plan, Some(&ckpt), &|| false).unwrap();
+            let keep = result
+                .items
+                .iter()
+                .find(|r| r.action == SyncActionKind::KeepBoth)
+                .unwrap();
+            assert_eq!(keep.saved_paths.len(), 1);
+            let name = keep.saved_paths[0].strip_prefix("right:").unwrap();
+            assert_eq!(fs::read(right.path().join(name)).unwrap(), b"A");
+            assert_eq!(fs::read(right.path().join("report.txt")).unwrap(), b"B");
+            assert_eq!(fs::read_dir(right.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn a_file_returning_on_the_source_side_stops_a_reviewed_deletion() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        fs::write(left.path().join("anchor"), b"same").unwrap();
+        fs::write(right.path().join("anchor"), b"same").unwrap();
+        fs::write(right.path().join("data"), b"old").unwrap();
+        let opts = SyncOptions {
+            allow_deletes: true,
+            confirm_deletes: true,
+            ..Default::default()
+        };
+        let plan = plan_sync(left.path(), right.path(), &opts).unwrap();
+        assert_eq!(plan.delete_count, 1);
+        fs::write(left.path().join("data"), b"new").unwrap();
+        let result = execute_sync(&plan, None, &|| false).unwrap();
+        assert_eq!(result.deleted_count, 0);
+        assert_eq!(result.conflict_count, 1);
+        assert_eq!(fs::read(right.path().join("data")).unwrap(), b"old");
+        assert_eq!(fs::read(left.path().join("data")).unwrap(), b"new");
     }
 
     #[test]
