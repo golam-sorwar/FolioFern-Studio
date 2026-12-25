@@ -84,7 +84,8 @@ for (const name of ['quirehut-worker', 'quirehut-cli']) {
 
 const wanted = process.argv[2] ?? { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[platform];
 const requested = wanted.split(',').map((s) => s.trim()).filter(Boolean);
-const splitMacSigning = platform === 'darwin' && requested.includes('app');
+// Only run ad-hoc least-privilege re-signing when no Developer ID certificate is signing/notarizing the bundle.
+const splitMacSigning = platform === 'darwin' && requested.includes('app') && !process.env.APPLE_CERTIFICATE;
 if (splitMacSigning) {
   run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', 'app'], app);
   const identity = process.env.APPLE_SIGNING_IDENTITY || '-';

@@ -49,6 +49,7 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -100,6 +101,7 @@ jobs:
     if: ${{ !inputs.publish }}
     needs: plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -142,6 +144,7 @@ jobs:
           - { os: ubuntu-24.04, name: linux-x64 }
           - { os: macos-15, name: macos-apple-silicon }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     defaults: &defaults
       run:
         shell: bash
@@ -150,7 +153,10 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 12 }
       - uses: actions/setup-node@v7
-        with: { node-version: 26 }
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - if: runner.os == 'Linux'
         run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libheif-dev nasm meson ninja-build pkgconf xvfb python3-gi gir1.2-gtk-3.0
       - if: runner.os == 'Windows'
@@ -341,6 +347,7 @@ jobs:
         include:
           - { os: macos-15-intel, name: macos-intel }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     defaults: *defaults
     steps: *steps
   build-windows:
@@ -351,6 +358,7 @@ jobs:
         include:
           - { os: windows-2022, name: windows-x64 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     defaults: *defaults
     steps: *steps
 
@@ -359,6 +367,7 @@ jobs:
     if: ${{ inputs.draft && !inputs.publish }}
     needs: [media, build, build-intel, build-windows]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     concurrency: { group: release-write, cancel-in-progress: false }
     permissions:
       contents: write
@@ -382,11 +391,15 @@ jobs:
           if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" != "$GITHUB_SHA" ]; then
             echo "::warning::$GITHUB_REF_NAME has moved on. If GitHub refuses the draft, push a branch work/release-${tag#v} at $GITHUB_SHA and run this job again. A draft for a commit that is no longer the tip of main cannot be promoted."
           fi
-          state=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
-          if [ "$state" = false ]; then
+          states=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
+          count=$(printf '%s\n' "$states" | grep -c . || true)
+          if (( count > 1 )); then
+            echo "::error::More than one release exists for $tag. Remove the extra draft before continuing."
+            exit 1
+          elif [ "$states" = false ]; then
             echo "::error::$tag is already published, and its files are never replaced."
             exit 1
-          elif [ "$state" = true ]; then
+          elif [ "$states" = true ]; then
             gh release upload "$tag" all/* --clobber
             gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file docs/release-notes.md
           else
@@ -409,6 +422,7 @@ jobs:
     if: ${{ inputs.publish }}
     needs: [plan]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     concurrency: { group: release-write, cancel-in-progress: false }
     permissions:
       contents: write

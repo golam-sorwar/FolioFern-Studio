@@ -78,7 +78,9 @@ artifacts='{"total_count":5,"artifacts":[
 ]}'
 case "$1 $2" in
   'release list')
-    if [[ $CASE == public ]]; then echo '[{"tagName":"v1.2.3","isDraft":false}]'; else echo '[]'; fi ;;
+    if [[ $CASE == public ]]; then echo '[{"tagName":"v1.2.3","isDraft":false}]'
+    elif [[ $CASE == duplicate_drafts ]]; then echo '[{"tagName":"v1.2.3","isDraft":true},{"tagName":"v1.2.3","isDraft":true}]'
+    else echo '[]'; fi ;;
   'api repos/golam-sorwar/QuireHut/commits/main')
     echo x >> main_reads
     if [[ $CASE == stale_main || ( $CASE == main_moves_late && $(wc -l < main_reads) -gt 1 ) ]]; then
@@ -307,6 +309,14 @@ cp -r all bad_line && echo 'one two three' >> bad_line/SHA256SUMS.txt
 PROMOTE_MANIFEST_SHA256=$(sha256sum bad_line/SHA256SUMS.txt | awk '{print $1}') reject bad_line bad_line 'malformed line'
 
 # Draft release metadata and downloaded content checks
+reject duplicate_drafts --check-draft 'More than one draft'
+reject duplicate_drafts --check-publish 'More than one draft'
+mv docs/release-notes.md docs/release-notes.ok
+printf '## New in 1.2.3\n' > docs/release-notes.md
+reject missing_url --check-draft 'does not lead to v1.2.3'
+printf 'releases/download/v1.2.3/\n' > docs/release-notes.md
+reject missing_heading --check-draft 'Add release notes for v1.2.3'
+mv docs/release-notes.ok docs/release-notes.md
 reject wrong_draft_id all 'PROMOTE_DRAFT_ID'
 reject wrong_draft_tag all 'v9.9.9'
 reject prerelease all 'pre-release'

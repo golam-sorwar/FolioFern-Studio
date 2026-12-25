@@ -17,9 +17,12 @@ grep -Fq "releases/download/$tag/" docs/release-notes.md || stop "The release pa
 grep -Fxq "## New in $version" docs/release-notes.md || stop "Add release notes for $tag."
 
 check_unpublished() {
-  local public stray
-  public=$(gh release list --limit 100 --json tagName,isDraft | jq -r --arg tag "$tag" 'any(.[]; .tagName == $tag and .isDraft == false)')
+  local releases public drafts stray
+  releases=$(gh release list --limit 100 --json tagName,isDraft)
+  public=$(jq -r --arg tag "$tag" 'any(.[]; .tagName == $tag and .isDraft == false)' <<< "$releases")
   [ "$public" = false ] || stop "$tag is already public. Choose a new version and update the release notes, or run a trial."
+  drafts=$(jq -r --arg tag "$tag" '[.[] | select(.tagName == $tag and .isDraft == true)] | length' <<< "$releases")
+  (( drafts <= 1 )) || stop "More than one draft exists for $tag. Remove the extra draft before continuing."
   stray=$(gh api "repos/$expected_repo/git/matching-refs/tags/$tag" | jq -r --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)')
   [ "$stray" = false ] || stop "The tag $tag already exists. A draft would be published on its commit. Choose a new version."
 }
