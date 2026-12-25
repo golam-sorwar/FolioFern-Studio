@@ -25,6 +25,7 @@ import {
   type Host,
   type Screen,
   type Sink,
+  type TakeEntry,
 } from '@/lib/capture';
 import { createStitchStream, stitchFrames, stitchFramesSplit, type Frame } from '@/lib/stitch';
 import { AppError } from '@/lib/bridge';
@@ -160,6 +161,12 @@ function store(most = 1000) {
       return picture('saved.webm');
     }),
     drop: vi.fn(async (take: string) => void held.delete(take)),
+    meta: vi.fn(
+      async (
+        _take: string,
+        _info: { durationMs?: number; width?: number; height?: number; label?: string; bookmarks?: number[] },
+      ) => {},
+    ),
   };
   return sink satisfies Sink;
 }
@@ -927,6 +934,76 @@ describe('the page', () => {
     await settle();
     expect(notices[0]?.title).toBe('Saved');
     expect(unsaved.get('c')!()).toBe(false);
+  });
+
+  it('keeps an earlier recording’s marks when a later one is opened', async () => {
+    const sink = store(),
+      host = world().host,
+      w = page(host, sink);
+    await go(w, 'Record video');
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    Recorder.made[0]!.give(1);
+    await settle();
+    await button(w, 'Add bookmark').trigger('click');
+    await at(w, 'record-stop').trigger('click');
+    await settle();
+    expect(sink.meta).toHaveBeenCalledTimes(1);
+    expect(sink.meta.mock.calls[0]?.[0]).toBe('take1');
+    expect(sink.meta.mock.calls[0]?.[1]?.bookmarks?.length).toBe(1);
+    expect(w.text()).toContain('Jump to mark 1');
+
+    host.devices = world().devices;
+    await at(w, 'record-start').trigger('click');
+    await settle();
+    Recorder.made[1]!.give(2);
+    await settle();
+    await at(w, 'record-stop').trigger('click');
+    await settle();
+    expect(sink.meta).toHaveBeenCalledTimes(2);
+    expect(sink.meta.mock.calls[1]?.[0]).toBe('take2');
+    expect(w.text()).not.toContain('Jump to mark 1');
+
+    await at(w, 'recent-toggle').trigger('click');
+    await at(w, 'take-take1')
+      .findAll('button')
+      .find((b) => b.text() === 'Open')!
+      .trigger('click');
+    await settle();
+    expect(sink.meta).toHaveBeenCalledTimes(2);
+    expect(w.find('video').attributes('src')).toBe('/ffmedia/take1');
+    expect(at(w, 'recording-viewed').exists()).toBe(true);
+    expect(w.text()).toContain('Jump to mark 1');
+  });
+
+  it('opens a recovered recording without replacing its marks', async () => {
+    const kept: TakeEntry = {
+      take: 'old',
+      kind: 'recording',
+      made: 'webm',
+      status: 'recoverable',
+      createdAt: 1,
+      bytes: 10,
+      segments: 1,
+      durationMs: 4000,
+      width: 320,
+      height: 180,
+      label: 'Kept recording',
+      bookmarks: [1500],
+    };
+    const sink: Sink = store();
+    sink.list = vi.fn(async () => [kept]);
+    sink.recover = vi.fn(async () => ({ take: 'old', file: picture('Screen recording.webm', 'old') }));
+    const w = page(world().host, sink);
+    await settle();
+    await at(w, 'recent-toggle').trigger('click');
+    await button(w, 'Recover').trigger('click');
+    await settle();
+    expect(sink.meta).not.toHaveBeenCalled();
+    expect(sink.recover).toHaveBeenCalledWith('old');
+    expect(w.find('video').attributes('src')).toBe('/ffmedia/old');
+    expect(at(w, 'recording-viewed').text()).toContain('Kept recording');
+    expect(w.text()).toContain('Jump to mark 1');
   });
 
   it('says so when the window can’t play what it recorded, and still offers to save it', async () => {

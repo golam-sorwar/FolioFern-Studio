@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep a recording’s marks and size when another recording is opened.
 - Keep new captures temporary when recovery is off and protect recordings active in another window.
 - Leave the destination untouched when a mirror has only hidden or system files to copy and would delete visible files.
 

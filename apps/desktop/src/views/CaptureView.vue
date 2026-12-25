@@ -90,6 +90,7 @@ interface SessionTake {
   durationMs?: number;
   bytes?: number;
   label: string;
+  bookmarks?: number[];
   copied?: boolean;
 }
 
@@ -243,11 +244,28 @@ async function confirmDiscardTarget() {
   await discardTake(take);
 }
 
-function showRecording(take: string, file: OpenedFile, saved: boolean) {
+function showRecording(
+  take: string,
+  file: OpenedFile,
+  saved: boolean,
+  details?: { bookmarks?: number[]; durationMs?: number; width?: number; height?: number; label?: string },
+) {
   if (running.value) {
     notify('Still recording', 'Stop the current recording before opening another. This one stays in Recent captures.');
     return;
   }
+  // The recorder's own result already holds its marks. A different take must not inherit them.
+  viewed.value =
+    rec.take === take
+      ? null
+      : {
+          take,
+          bookmarks: details?.bookmarks ?? [],
+          durationMs: details?.durationMs ?? 0,
+          width: details?.width ?? 0,
+          height: details?.height ?? 0,
+          label: details?.label ?? 'Recording',
+        };
   rec.result = { take, file };
   rec.phase = 'done';
   recordingSaved.value = saved;
@@ -274,12 +292,13 @@ async function openRecoveredTake(entry: TakeEntry) {
       durationMs: entry.durationMs || undefined,
       bytes: entry.bytes || undefined,
       label: entry.label || (entry.kind === 'screenshot' ? 'Recovered screenshot' : 'Recovered recording'),
+      bookmarks: entry.bookmarks ? [...entry.bookmarks] : undefined,
     });
     if (entry.kind === 'screenshot') {
       await show(res.file, entry.take, entry.status === 'saved');
       mode.value = 'inspect';
     } else {
-      showRecording(entry.take, res.file, entry.status === 'saved');
+      showRecording(entry.take, res.file, entry.status === 'saved', entry);
     }
     recentOpen.value = false;
   } catch (e) {
@@ -565,6 +584,19 @@ const moreRecordSettings = ref(false);
 const videoArea = ref<Area | null>(null);
 const recordingSaved = ref(false);
 const unplayable = ref(false);
+/** Marks and size of a reopened take. Absent while the result is the recording that just finished. */
+const viewed = ref<{
+  take: string;
+  bookmarks: number[];
+  durationMs: number;
+  width: number;
+  height: number;
+  label: string;
+} | null>(null);
+/** Marks shown with the recording on screen. A reopened take keeps the marks it was saved with. */
+const shownMarks = computed(() =>
+  viewed.value && rec.result && viewed.value.take === rec.result.take ? viewed.value.bookmarks : rec.bookmarks,
+);
 
 const running = computed(() =>
   ['asking', 'choosing', 'countdown', 'starting', 'recording', 'paused', 'saving'].includes(rec.phase),
@@ -675,7 +707,8 @@ watch(
       if (minimizeOnRecord.value) void nativeCaptureVisibility(true);
       void refreshStorage();
     }
-    if (phase === 'done' && rec.result) {
+    if (phase === 'done' && prev === 'saving' && rec.result && rec.take === rec.result.take) {
+      viewed.value = null;
       if (native) {
         void nativeCaptureController(false);
         if (minimizeOnRecord.value) void nativeCaptureVisibility(true);
@@ -691,18 +724,23 @@ watch(
         durationMs: Math.round(rec.elapsed),
         bytes: rec.bytes,
         label: `${activePreset.value.name} recording`,
+        bookmarks: [...rec.bookmarks],
       });
       if (sink.meta) {
+        const savedTake = rec.result.take;
         void sink
-          .meta(rec.result.take, {
+          .meta(savedTake, {
             durationMs: Math.round(rec.elapsed),
             width: rec.actual?.width,
             height: rec.actual?.height,
             bookmarks: [...rec.bookmarks],
             label: `${activePreset.value.name} recording`,
           })
-          .catch(() => undefined);
+          .catch(() => notify('Recording details', 'The recording is kept. Its marks could not be saved.'));
       }
+    } else if (phase === 'done' && native) {
+      void nativeCaptureController(false);
+      if (minimizeOnRecord.value) void nativeCaptureVisibility(true);
     }
     if (phase === 'idle' && native) {
       void nativeCaptureController(false);
@@ -1241,7 +1279,7 @@ if (props.files?.[0]) void show(props.files[0]);
               @click="
                 item.kind === 'screenshot'
                   ? (show(item.file, item.take, item.status === 'saved'), (mode = 'inspect'), (recentOpen = false))
-                  : (showRecording(item.take, item.file, item.status === 'saved'), (recentOpen = false))
+                  : (showRecording(item.take, item.file, item.status === 'saved', item), (recentOpen = false))
               "
             >
               Open
@@ -1465,8 +1503,12 @@ if (props.files?.[0]) void show(props.files[0]);
           <template v-if="rec.actual.fps"> · {{ rec.actual.fps }} fps</template>
           <template v-if="rec.segments > 1"> · {{ rec.segments }} segments assembled</template>
         </p>
-        <div v-if="rec.bookmarks.length" class="row" aria-label="Recording bookmarks">
-          <button v-for="(bm, i) in rec.bookmarks" :key="i" type="button" class="btn" @click="seekBookmark(bm)">
+        <p v-if="viewed && rec.result && viewed.take === rec.result.take" class="muted small num" data-testid="recording-viewed">
+          {{ viewed.label }} · {{ duration(viewed.durationMs) }}
+          <template v-if="viewed.width && viewed.height"> · {{ viewed.width }} × {{ viewed.height }}</template>
+        </p>
+        <div v-if="shownMarks.length" class="row" aria-label="Recording bookmarks">
+          <button v-for="(bm, i) in shownMarks" :key="i" type="button" class="btn" @click="seekBookmark(bm)">
             Jump to mark {{ i + 1 }} ({{ duration(bm) }})
           </button>
         </div>
