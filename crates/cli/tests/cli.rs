@@ -1421,3 +1421,144 @@ fn a_cli_result_cannot_replace_its_own_input() {
     assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), original);
 }
+
+#[test]
+fn rename_manifest_cannot_alias_a_planned_target_and_leaves_sources_untouched() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("a.txt"), b"keep-a").unwrap();
+    std::fs::write(
+        d.join("rules.json"),
+        r#"[{"kind":"mapping","pairs":{"a.txt":"target.json"}}]"#,
+    )
+    .unwrap();
+
+    for manifest_arg in ["target.json", "TARGET.JSON"] {
+        let o = run(
+            d,
+            &[
+                "rename",
+                "a.txt",
+                "--rules",
+                "rules.json",
+                "--apply",
+                "--manifest",
+                manifest_arg,
+                "--conflict",
+                "replace",
+            ],
+        );
+        assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(std::fs::read(d.join("a.txt")).unwrap(), b"keep-a");
+        assert!(!d.join("target.json").exists());
+    }
+}
+
+#[test]
+fn copy_report_cannot_alias_destination_payload_or_lie_inside_source_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    std::fs::create_dir_all(d.join("dest")).unwrap();
+    std::fs::write(d.join("src/data.json"), b"{\"ok\":true}").unwrap();
+
+    // Non-existent report inside the source folder must be refused before copying.
+    let inside = run(d, &["copy", "src", "--to", "dest", "--report", "src/new-report.json"]);
+    assert_eq!(
+        inside.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&inside.stderr)
+    );
+    assert!(!d.join("src/new-report.json").exists());
+    assert!(!d.join("dest/src").exists());
+
+    // Report aliasing a planned destination payload path must be refused even with --conflict replace.
+    let dest_alias = run(
+        d,
+        &[
+            "copy",
+            "src",
+            "--to",
+            "dest",
+            "--report",
+            "dest/src/data.json",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(
+        dest_alias.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&dest_alias.stderr)
+    );
+    assert!(!d.join("dest/src/data.json").exists());
+
+    // Single-file copy where report aliases the destination file.
+    let file_alias = run(
+        d,
+        &[
+            "copy",
+            "src/data.json",
+            "--to",
+            "dest",
+            "--report",
+            "dest/DATA.JSON",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(
+        file_alias.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&file_alias.stderr)
+    );
+    assert!(!d.join("dest/data.json").exists());
+}
+
+#[test]
+fn archive_create_with_skip_reports_honestly_and_keeps_existing_archive() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("note.txt"), b"first").unwrap();
+    let first = run(d, &["archive", "create", "note.txt", "-o", "notes.zip", "--json"]);
+    assert_eq!(first.status.code(), Some(0));
+    let original = std::fs::read(d.join("notes.zip")).unwrap();
+
+    std::fs::write(d.join("note.txt"), b"second").unwrap();
+    let skipped_json = run(
+        d,
+        &[
+            "archive",
+            "create",
+            "note.txt",
+            "-o",
+            "notes.zip",
+            "--conflict",
+            "skip",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        skipped_json.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&skipped_json.stderr)
+    );
+    let parsed = json(&skipped_json);
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(parsed["files"], 0);
+    assert_eq!(parsed["skipped"], true);
+    assert_eq!(std::fs::read(d.join("notes.zip")).unwrap(), original);
+
+    let skipped_plain = run(
+        d,
+        &["archive", "create", "note.txt", "-o", "notes.zip", "--conflict", "skip"],
+    );
+    assert_eq!(skipped_plain.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&skipped_plain.stdout);
+    assert!(text.contains("skipped existing archive"), "unexpected output: {text}");
+    assert!(!text.contains("packed 1"), "unexpected output: {text}");
+}

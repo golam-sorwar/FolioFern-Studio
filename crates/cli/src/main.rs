@@ -802,9 +802,19 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             json,
         } => {
             let conflict: Conflict = parse(&conflict, "conflict rule")?;
-            return data_reconcile(
-                left, right, profile, key, amount, tolerance, currency, xlsx, csv, conflict, json,
-            );
+            return data_reconcile(ReconcileArgs {
+                left,
+                right,
+                profile,
+                keys: key,
+                amount,
+                tolerance,
+                currency,
+                xlsx_out: xlsx,
+                csv_out: csv,
+                conflict,
+                as_json: json,
+            });
         }
         Cmd::Compare {
             left,
@@ -817,16 +827,16 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             json,
         } => {
             let conflict: Conflict = parse(&conflict, "conflict rule")?;
-            return compare_files(
+            return compare_files(CompareArgs {
                 left,
                 right,
-                profile,
-                report,
+                profile_path: profile,
+                report_path: report,
                 ignore_whitespace,
                 ignore_line_endings,
                 conflict,
-                json,
-            );
+                as_json: json,
+            });
         }
         Cmd::Rename {
             files,
@@ -2013,15 +2023,120 @@ fn canonical_input(f: &PathBuf) -> Result<Input> {
     })
 }
 
+fn lexically_clean(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Resolves a path that may not exist yet by canonicalising its nearest existing ancestor
+/// and re-attaching the remaining normalised components.
+pub(crate) fn resolve_path(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    if let Ok(canon) = std::fs::canonicalize(&abs) {
+        return canon;
+    }
+    let clean = lexically_clean(&abs);
+    let mut tail = Vec::new();
+    let mut cur = clean.as_path();
+    loop {
+        if let Ok(canon) = std::fs::canonicalize(cur) {
+            let mut out = canon;
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match cur.file_name() {
+            Some(name) => {
+                tail.push(name.to_os_string());
+                match cur.parent() {
+                    Some(parent) if parent != cur => cur = parent,
+                    _ => break,
+                }
+            }
+            None => break,
+        }
+    }
+    clean
+}
+
+pub(crate) fn fold_component(name: &std::ffi::OsStr) -> String {
+    let text = name.to_string_lossy();
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'ß' | 'ẞ' => out.push_str("ss"),
+            'ς' => out.push('σ'),
+            'İ' => out.push('i'),
+            'ſ' => out.push('s'),
+            'ﬀ' => out.push_str("ff"),
+            'ﬁ' => out.push_str("fi"),
+            'ﬂ' => out.push_str("fl"),
+            'ﬃ' => out.push_str("ffi"),
+            'ﬄ' => out.push_str("ffl"),
+            'ﬅ' | 'ﬆ' => out.push_str("st"),
+            'µ' => out.push('μ'),
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+pub(crate) fn paths_alias(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Ok(ia), Ok(ib)) = (Identity::of(a), Identity::of(b)) {
+        if ia.same_file(&ib) {
+            return true;
+        }
+    }
+    let ra = resolve_path(a);
+    let rb = resolve_path(b);
+    if ra == rb {
+        return true;
+    }
+    let ca: Vec<String> = ra.components().map(|c| fold_component(c.as_os_str())).collect();
+    let cb: Vec<String> = rb.components().map(|c| fold_component(c.as_os_str())).collect();
+    ca == cb
+}
+
+pub(crate) fn path_inside_dir(path: &Path, dir: &Path) -> bool {
+    let resolved_path = resolve_path(path);
+    let Ok(canon_dir) = std::fs::canonicalize(dir) else {
+        return false;
+    };
+    if resolved_path.starts_with(&canon_dir) {
+        return true;
+    }
+    let pc: Vec<String> = resolved_path
+        .components()
+        .map(|c| fold_component(c.as_os_str()))
+        .collect();
+    let dc: Vec<String> = canon_dir.components().map(|c| fold_component(c.as_os_str())).collect();
+    pc.len() >= dc.len() && pc[..dc.len()] == dc[..]
+}
+
 fn refuse_output_alias(dest: &Path, inputs: &[PathBuf]) -> Result<()> {
-    let current = Identity::of(dest).ok();
     for input in inputs {
-        if input == dest
-            || current
-                .as_ref()
-                .zip(Identity::of(input).ok())
-                .is_some_and(|(d, i)| d.same_file(&i))
-        {
+        if paths_alias(dest, input) {
             return Err(FfError::invalid(
                 "choose another output name so the input files are kept",
             ));
@@ -2046,8 +2161,7 @@ fn stage_publish(tmp: &Path, dest: &Path, conflict: Conflict) -> Result<()> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn data_reconcile(
+struct ReconcileArgs {
     left: PathBuf,
     right: PathBuf,
     profile: Option<PathBuf>,
@@ -2059,7 +2173,22 @@ fn data_reconcile(
     csv_out: Option<PathBuf>,
     conflict: Conflict,
     as_json: bool,
-) -> Result<bool> {
+}
+
+fn data_reconcile(args: ReconcileArgs) -> Result<bool> {
+    let ReconcileArgs {
+        left,
+        right,
+        profile,
+        keys,
+        amount,
+        tolerance,
+        currency,
+        xlsx_out,
+        csv_out,
+        conflict,
+        as_json,
+    } = args;
     let s = scratch()?;
     let v = Viewer::new(worker()?, s.0.clone());
     let left_in = canonical_input(&left)?;
@@ -2169,8 +2298,7 @@ fn data_reconcile(
     Ok(clean)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn compare_files(
+struct CompareArgs {
     left: PathBuf,
     right: PathBuf,
     profile_path: Option<PathBuf>,
@@ -2179,7 +2307,19 @@ fn compare_files(
     ignore_line_endings: bool,
     conflict: Conflict,
     as_json: bool,
-) -> Result<bool> {
+}
+
+fn compare_files(args: CompareArgs) -> Result<bool> {
+    let CompareArgs {
+        left,
+        right,
+        profile_path,
+        report_path,
+        ignore_whitespace,
+        ignore_line_endings,
+        conflict,
+        as_json,
+    } = args;
     let s = scratch()?;
     let v = Viewer::new(worker()?, s.0.clone());
     let left_in = canonical_input(&left)?;
@@ -2350,12 +2490,20 @@ fn batch_rename(
         return Ok(ok);
     }
     if let Some(dest) = &manifest_out {
+        let mut protected = files.clone();
+        protected.push(rp.clone());
+        let planned = ff_export::rename::preview(&files, &rules)?;
+        for (src, item) in files.iter().zip(&planned) {
+            let parent = src
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            protected.push(parent.join(&item.proposed_name));
+        }
+        refuse_output_alias(dest, &protected)?;
         if dest.symlink_metadata().is_ok() && conflict != Conflict::Replace {
             return Err(FfError::DestinationExists);
         }
-        let mut inputs = files.clone();
-        inputs.push(rp.clone());
-        refuse_output_alias(dest, &inputs)?;
     }
     let manifest = ff_export::rename::apply(&files, &rules)?;
     if let Some(dest) = manifest_out {

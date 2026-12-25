@@ -428,6 +428,13 @@ pub fn extract_archive(
     };
     // Every entry passed. Names already taken are refused instead of replaced, also when the
     // destination file system would treat two names as the same.
+    let entry_exists = |path: &Path| -> std::io::Result<bool> {
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    };
     let moved = (|| -> Result<()> {
         let existing: HashSet<String> = fs::read_dir(&dest)?
             .map(|e| e.map(|e| fold::component_key(&e.file_name())))
@@ -435,20 +442,28 @@ pub fn extract_archive(
         let mut tops = vec![];
         for e in fs::read_dir(&stage)? {
             let e = e?;
-            if existing.contains(&fold::component_key(&e.file_name())) {
+            let name = e.file_name();
+            if existing.contains(&fold::component_key(&name)) || entry_exists(&dest.join(&name))? {
                 return Err(FfError::DestinationExists);
             }
-            tops.push(e.file_name());
+            tops.push(name);
         }
         let mut done: Vec<PathBuf> = vec![];
         for n in tops {
-            if let Err(e) = fs::rename(stage.join(&n), dest.join(&n)) {
+            let target = dest.join(&n);
+            if entry_exists(&target)? {
+                for d in done {
+                    let _ = fs::remove_dir_all(&d).or_else(|_| fs::remove_file(&d));
+                }
+                return Err(FfError::DestinationExists);
+            }
+            if let Err(e) = fs::rename(stage.join(&n), &target) {
                 for d in done {
                     let _ = fs::remove_dir_all(&d).or_else(|_| fs::remove_file(&d));
                 }
                 return Err(e.into());
             }
-            done.push(dest.join(&n));
+            done.push(target);
         }
         Ok(())
     })();
@@ -643,7 +658,7 @@ pub fn create_archive(sources: &[PathBuf], base_dir: &Path, out_path: &Path, opt
         return Err(FfError::DestinationExists);
     }
     if out_identity.is_some() && options.conflict == Conflict::Skip {
-        return Ok(items.len());
+        return Ok(0);
     }
     let dir = out_path
         .parent()
@@ -709,7 +724,11 @@ pub fn create_archive(sources: &[PathBuf], base_dir: &Path, out_path: &Path, opt
                 Outcome::Saved(_) => Ok(items.len()),
                 Outcome::Skipped => {
                     let _ = fs::remove_file(&part);
-                    Err(FfError::DestinationExists)
+                    if options.conflict == Conflict::Skip {
+                        Ok(0)
+                    } else {
+                        Err(FfError::DestinationExists)
+                    }
                 }
             }
         }
@@ -922,5 +941,41 @@ mod tests {
         );
         assert_eq!(fs::read(existing.join("Notes.txt")).unwrap(), b"keep me");
         assert_eq!(fs::read_dir(&existing).unwrap().count(), 1);
+
+        let eszett = build("eszett.zip", &[("ß.txt", b"incoming")]);
+        let apfs_like = t.path().join("apfs-like");
+        fs::create_dir(&apfs_like).unwrap();
+        fs::write(apfs_like.join("ss.txt"), b"keep original").unwrap();
+        assert_eq!(
+            extract_archive(&eszett, &apfs_like, None, &ExtractOptions::default()).unwrap_err(),
+            FfError::DestinationExists
+        );
+        assert_eq!(fs::read(apfs_like.join("ss.txt")).unwrap(), b"keep original");
+        assert_eq!(fs::read_dir(&apfs_like).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn creating_archive_with_skip_returns_zero_and_keeps_existing_file() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("doc.txt");
+        fs::write(&src, b"original").unwrap();
+        let out = t.path().join("pack.zip");
+        let opts = |conflict| CreateOptions {
+            format: ArchiveFormat::Zip,
+            password: None,
+            include_empty_dirs: false,
+            conflict,
+        };
+        assert_eq!(
+            create_archive(std::slice::from_ref(&src), t.path(), &out, &opts(Conflict::Ask)).unwrap(),
+            1
+        );
+        let original = fs::read(&out).unwrap();
+        fs::write(&src, b"changed").unwrap();
+        assert_eq!(
+            create_archive(std::slice::from_ref(&src), t.path(), &out, &opts(Conflict::Skip)).unwrap(),
+            0
+        );
+        assert_eq!(fs::read(&out).unwrap(), original);
     }
 }

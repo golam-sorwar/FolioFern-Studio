@@ -4,7 +4,7 @@ use ff_export::{
     archive::{self, ArchiveFormat, CreateOptions, ExtractOptions},
     folder_diff::{compare_folders, FolderCompareOptions},
     manifest_transfer::{self, ReceiveConflictPolicy, ReceiveItemState},
-    sync::{execute_sync, plan_sync, SyncConflictPolicy, SyncDirection, SyncOptions},
+    sync::{execute_sync, plan_sync, SyncConflictPolicy, SyncDirection, SyncExecutionReport, SyncOptions},
 };
 use serde_json::json;
 use std::{fs, path::PathBuf};
@@ -130,7 +130,7 @@ pub fn sync_folders(
         return Ok(plan.conflict_count == 0 && plan.pending_delete_count == 0 && !deletion_blocked);
     }
     let report = execute_sync(&plan, None, &|| false)?;
-    let ok = report.failed_count == 0 && !report.cancelled && !deletion_blocked;
+    let ok = sync_apply_ok(&report, deletion_blocked);
     let value = json!({
         "version": 1,
         "copied": report.copied_count,
@@ -224,11 +224,18 @@ pub fn archive_create(
             conflict,
         },
     )?;
-    print_json(
-        as_json,
-        &json!({"version": 1, "files": n}),
-        &format!("packed {n} files"),
-    );
+    let skipped = n == 0 && conflict == ff_core::recipe::Conflict::Skip && out.symlink_metadata().is_ok();
+    let value = if skipped {
+        json!({"version": 1, "files": 0, "skipped": true})
+    } else {
+        json!({"version": 1, "files": n})
+    };
+    let plain = if skipped {
+        "skipped existing archive".to_string()
+    } else {
+        format!("packed {n} files")
+    };
+    print_json(as_json, &value, &plain);
     Ok(true)
 }
 
@@ -327,4 +334,36 @@ pub fn manifest_receive(
         ),
     );
     Ok(ok)
+}
+
+fn sync_apply_ok(report: &SyncExecutionReport, deletion_blocked: bool) -> bool {
+    report.failed_count == 0 && report.conflict_count == 0 && !report.cancelled && !deletion_blocked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_apply_returns_false_when_conflicts_remain() {
+        let mut report = SyncExecutionReport {
+            plan_id: "test".into(),
+            items: vec![],
+            copied_count: 0,
+            kept_both_count: 0,
+            deleted_count: 0,
+            resumed_from_checkpoint: 0,
+            skipped_count: 0,
+            conflict_count: 0,
+            failed_count: 0,
+            remaining_count: 0,
+            bytes_copied: 0,
+            cancelled: false,
+        };
+        assert!(sync_apply_ok(&report, false));
+        report.conflict_count = 1;
+        assert!(!sync_apply_ok(&report, false));
+        report.conflict_count = 0;
+        assert!(!sync_apply_ok(&report, true));
+    }
 }

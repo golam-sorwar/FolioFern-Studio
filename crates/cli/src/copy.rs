@@ -1,7 +1,7 @@
 //! `quirehut-cli copy`: copies between folders and drives, with every copy read back.
 use clap::Args;
 use ff_core::*;
-use ff_export::{publish, Identity, Outcome};
+use ff_export::{publish, transfer, Outcome};
 use ff_jobs::{
     transfer::{prepare, From},
     Transfers,
@@ -64,23 +64,30 @@ fn save(list: &str, to: &Path, conflict: recipe::Conflict) -> Result<()> {
 }
 
 fn refuse_report_alias(report: &Path, from: &[PathBuf]) -> Result<()> {
-    let report_id = Identity::of(report).ok();
-    let report_canon = std::fs::canonicalize(report).ok();
     for source in from {
-        if source == report {
+        if super::paths_alias(report, source) {
             return Err(FfError::invalid("choose a separate file for the report"));
         }
-        if let (Some(rid), Ok(sid)) = (&report_id, Identity::of(source)) {
-            if rid.same_file(&sid) {
-                return Err(FfError::invalid("choose a separate file for the report"));
-            }
+        if source.is_dir() && super::path_inside_dir(report, source) {
+            return Err(FfError::invalid("choose a report outside the folder being copied"));
         }
-        if report_id.is_some() && source.is_dir() {
-            if let (Some(report_path), Ok(source_dir)) = (&report_canon, std::fs::canonicalize(source)) {
-                if report_path.starts_with(&source_dir) {
-                    return Err(FfError::invalid("choose a report outside the folder being copied"));
-                }
-            }
+    }
+    Ok(())
+}
+
+fn refuse_report_destination_alias(report: &Path, from: &From, to: &Path, hidden: bool) -> Result<()> {
+    let to_root = transfer::Root::new(to)?;
+    let listing = match from {
+        From::Folder(folder) => {
+            let root = transfer::Root::new(folder)?;
+            transfer::list_folder(&root, hidden)?
+        }
+        From::Files(files) => transfer::list_files(files)?,
+    };
+    for entry in &listing.entries {
+        let planned = to_root.path.join(&entry.to);
+        if super::paths_alias(report, &planned) {
+            return Err(FfError::invalid("choose a report path separate from the copied files"));
         }
     }
     Ok(())
@@ -92,11 +99,11 @@ pub fn copy(a: CopyArgs) -> Result<bool> {
         None => ListFormat::Json,
         Some(p) => {
             let end = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
+            refuse_report_alias(p, &a.from)?;
             // Before any copying: a list that can't be saved afterwards would be a bad surprise.
             if p.symlink_metadata().is_ok() && conflict != recipe::Conflict::Replace {
                 return Err(FfError::DestinationExists);
             }
-            refuse_report_alias(p, &a.from)?;
             super::parse(&end.to_lowercase(), "kind of report")?
         }
     };
@@ -106,6 +113,9 @@ pub fn copy(a: CopyArgs) -> Result<bool> {
         many => From::Files(many.to_vec()),
     };
     let (ready, plan) = prepare(&from, &a.to, conflict, a.remove, a.hidden)?;
+    if let Some(p) = &a.report {
+        refuse_report_destination_alias(p, &from, &a.to, a.hidden)?;
+    }
     if a.dry_run {
         if a.json {
             println!("{}", json!({ "plan": plan }));
