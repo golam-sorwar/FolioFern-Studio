@@ -1,0 +1,5 @@
+# Vue Test Utils still pulls older major versions through js-beautify.
+# Remove these overrides when both parents accept the patched releases.
+overrides:
+  'js-beautify@2.0.3>glob': '^14.0.6'
+  'editorconfig@3.0.2>minimatch': '^11.0.8'
