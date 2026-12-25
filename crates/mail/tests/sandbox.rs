@@ -14,7 +14,11 @@ fn read_reply(r: &mut BufReader<TcpStream>) -> (u16, String) {
     let mut last = (0u16, String::new());
     loop {
         let mut line = String::new();
-        let n = r.read_line(&mut line).unwrap();
+        // A simulated drop closes the socket. That is the end of the reply, not a failed test.
+        let n = match r.read_line(&mut line) {
+            Ok(n) => n,
+            Err(_) => break,
+        };
         if n == 0 {
             break;
         }
@@ -49,37 +53,51 @@ fn smtp_send(project: &MailProject, from: &str, to: &[&str], raw: &str, auth: bo
     let mut w = stream.try_clone().unwrap();
     let mut r = BufReader::new(stream);
     let mut out = vec![read_reply(&mut r)];
-    let send = |w: &mut TcpStream, line: &str| {
-        w.write_all(line.as_bytes()).unwrap();
-        w.write_all(b"\r\n").unwrap();
-        w.flush().unwrap();
-    };
-    send(&mut w, "EHLO test.local");
-    out.push(read_reply(&mut r));
+    // Stop when the server has already closed. A connection-interruption rule does that on purpose.
+    // Body lines have no reply of their own; the server answers only after the final dot.
+    fn write_line(w: &mut TcpStream, line: &str) -> bool {
+        w.write_all(line.as_bytes()).is_ok() && w.write_all(b"\r\n").is_ok() && w.flush().is_ok()
+    }
+    fn exchange(w: &mut TcpStream, r: &mut BufReader<TcpStream>, out: &mut Vec<(u16, String)>, line: &str) -> bool {
+        if !write_line(w, line) {
+            return false;
+        }
+        out.push(read_reply(r));
+        true
+    }
+    if !exchange(&mut w, &mut r, &mut out, "EHLO test.local") {
+        return out;
+    }
     if auth {
         let payload = STANDARD.encode(format!("\0{}\0{}", project.smtp_user, project.smtp_password));
-        send(&mut w, &format!("AUTH PLAIN {payload}"));
-        out.push(read_reply(&mut r));
-    }
-    send(&mut w, &format!("MAIL FROM:<{from}>"));
-    out.push(read_reply(&mut r));
-    for addr in to {
-        send(&mut w, &format!("RCPT TO:<{addr}>"));
-        out.push(read_reply(&mut r));
-    }
-    send(&mut w, "DATA");
-    out.push(read_reply(&mut r));
-    for line in raw.replace("\r\n", "\n").split('\n') {
-        if line.starts_with('.') {
-            send(&mut w, &format!(".{line}"));
-        } else {
-            send(&mut w, line);
+        if !exchange(&mut w, &mut r, &mut out, &format!("AUTH PLAIN {payload}")) {
+            return out;
         }
     }
-    send(&mut w, ".");
-    out.push(read_reply(&mut r));
-    send(&mut w, "QUIT");
-    out.push(read_reply(&mut r));
+    if !exchange(&mut w, &mut r, &mut out, &format!("MAIL FROM:<{from}>")) {
+        return out;
+    }
+    for addr in to {
+        if !exchange(&mut w, &mut r, &mut out, &format!("RCPT TO:<{addr}>")) {
+            return out;
+        }
+    }
+    if !exchange(&mut w, &mut r, &mut out, "DATA") {
+        return out;
+    }
+    for line in raw.replace("\r\n", "\n").split('\n') {
+        let dotted = if line.starts_with('.') {
+            format!(".{line}")
+        } else {
+            line.to_string()
+        };
+        if !write_line(&mut w, &dotted) {
+            return out;
+        }
+    }
+    if !exchange(&mut w, &mut r, &mut out, ".") || !exchange(&mut w, &mut r, &mut out, "QUIT") {
+        return out;
+    }
     out
 }
 
