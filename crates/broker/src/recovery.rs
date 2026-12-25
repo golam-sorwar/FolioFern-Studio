@@ -2,7 +2,7 @@
 //!
 //! The document itself is never copied. Anything that holds a password, and any change to a
 //! protected document, stays out of these files.
-use crate::settings::{read_up_to, write};
+use crate::settings::{read_up_to, write, write_with};
 use ff_core::{
     protocol::{Edit, Input},
     *,
@@ -11,13 +11,39 @@ use ff_export::Identity;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 use ts_rs::TS;
 
 const LIMIT: u64 = 256 << 20;
+
+/// A checkpoint that the reader cannot reopen must never replace a usable one.
+fn write_review(path: &Path, value: &impl Serialize, limit: u64) -> Result<()> {
+    struct Bounded<'a> {
+        file: &'a mut fs::File,
+        left: u64,
+    }
+    impl Write for Bounded<'_> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if buf.len() as u64 > self.left {
+                return Err(io::Error::other("too much data for a recovery copy"));
+            }
+            let n = self.file.write(buf)?;
+            self.left -= n as u64;
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.file.flush()
+        }
+    }
+    write_with(path, |file| {
+        let mut out = BufWriter::new(Bounded { file, left: limit });
+        serde_json::to_writer(&mut out, value).map_err(io::Error::from)?;
+        Ok(out.flush()?)
+    })
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct Kept {
@@ -45,6 +71,7 @@ pub struct Draft {
 /// table itself is kept when no file holds it.
 #[derive(Serialize, Deserialize)]
 pub enum Side {
+    Empty,
     File {
         path: PathBuf,
         name: String,
@@ -53,9 +80,34 @@ pub enum Side {
     },
     Table(String),
 }
+/// A table may already have a preview while the next changes are still queued.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransformDraft {
+    pub steps: Vec<TransformStep>,
+    pub applied: Vec<TransformStep>,
+    pub saved: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transforms {
+    pub left: TransformDraft,
+    pub right: TransformDraft,
+}
+impl Transforms {
+    fn changes(&self) -> usize {
+        [&self.left, &self.right]
+            .into_iter()
+            .filter(|t| !t.saved)
+            .map(|t| t.steps.len())
+            .sum()
+    }
+}
 /// The decisions on a comparison that were not saved, and what to compare again to apply them.
 #[derive(Serialize, Deserialize)]
 pub struct Review {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transforms: Option<Transforms>,
     pub name: String,
     pub left: Side,
     pub right: Side,
@@ -77,6 +129,20 @@ pub struct Unsaved {
     /// Milliseconds since 1970.
     #[ts(type = "number")]
     pub when: u64,
+}
+
+/// Only parts made by the current attempt may be rolled back if a later side or the review fails.
+#[derive(Default)]
+pub(crate) struct ReviewParts(Vec<(PathBuf, Identity)>);
+
+impl Drop for ReviewParts {
+    fn drop(&mut self) {
+        for (path, expected) in &self.0 {
+            if expected.check(path).is_ok() {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
 }
 
 pub struct Recovery {
@@ -185,7 +251,12 @@ impl Recovery {
     }
 
     /// A copy of a file that would not outlive a crash, or a table that no file holds.
-    pub fn keep_part(&self, s: &str, put: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    pub(crate) fn keep_part(
+        &self,
+        s: &str,
+        pending: &mut ReviewParts,
+        put: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<PathBuf> {
         self.ready()?;
         let n = ff_jobs::id();
         // Under another name until it is whole, so that a full disk leaves no half of it.
@@ -193,24 +264,43 @@ impl Recovery {
             self.own().join(format!("{s}-part-{n}")),
             self.own().join(format!("{s}-{n}")),
         );
-        if let Err(e) = put(&part).and_then(|()| Ok(fs::rename(&part, &to)?)) {
-            let _ = fs::remove_file(&part);
-            return Err(e);
-        }
+        let identity = put(&part)
+            .and_then(|()| {
+                let f = fs::OpenOptions::new().write(true).open(&part)?;
+                f.sync_all()?;
+                let identity = Identity::of_file(&f)?;
+                drop(f);
+                fs::rename(&part, &to)?;
+                Ok(identity)
+            })
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&part);
+            })?;
+        pending.0.push((to.clone(), identity));
         Ok(to)
+    }
+    pub(crate) fn keep_table(&self, s: &str, pending: &mut ReviewParts, table: &DataTable) -> Result<PathBuf> {
+        self.keep_part(s, pending, |p| write_review(p, table, LIMIT))
     }
     /// Notes a review. The notes before stay until these are on the disk, and only then do the parts
     /// that nothing refers to any more go.
-    pub fn keep_review(&self, s: &str, r: &mut Review) -> Result<()> {
+    pub(crate) fn keep_review(&self, s: &str, r: &mut Review, mut pending: ReviewParts) -> Result<()> {
         self.ready()?;
         r.when = now();
-        write(&self.own().join(format!("{s}.review")), r)?;
+        #[cfg(unix)]
+        if !pending.0.is_empty() {
+            fs::File::open(self.own())?.sync_all()?;
+        }
+        write_review(&self.own().join(format!("{s}.review")), r, LIMIT)?;
+        // Once the rename succeeds, even a subsequent sync failure must leave the new rows intact.
+        pending.0.clear();
         self.settle(s)?;
         let used: Vec<PathBuf> = [&r.left, &r.right]
             .iter()
-            .map(|side| match side {
-                Side::File { path, .. } => path.clone(),
-                Side::Table(name) => self.own().join(name),
+            .filter_map(|side| match side {
+                Side::Empty => None,
+                Side::File { path, .. } => Some(path.clone()),
+                Side::Table(name) => Some(self.own().join(name)),
             })
             .collect();
         for e in fs::read_dir(self.own())?.flatten() {
@@ -345,8 +435,12 @@ impl Recovery {
                     if let Some(r) = read_up_to::<Review>(&f.path(), LIMIT) {
                         out.push(Unsaved {
                             id: format!("{name}/{s}"),
-                            name: r.name,
-                            changes: r.decisions.len(),
+                            name: if r.decisions.is_empty() && !r.check.is_empty() {
+                                format!("{} (no decisions)", r.name)
+                            } else {
+                                r.name
+                            },
+                            changes: r.decisions.len() + r.transforms.as_ref().map_or(0, Transforms::changes),
                             when: r.when * 1000,
                         });
                     }
@@ -394,6 +488,51 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_failed_second_side_removes_only_the_new_parts() {
+        let d = tempfile::tempdir().unwrap();
+        let recovery = Recovery::new(d.path(), "current");
+        recovery.ready().unwrap();
+        let old = recovery.own().join("draft-old");
+        let checkpoint = recovery.own().join("draft.review");
+        fs::write(&old, b"previous rows").unwrap();
+        fs::write(&checkpoint, b"previous review").unwrap();
+        let attempt = || -> Result<()> {
+            let mut pending = ReviewParts::default();
+            recovery.keep_part("draft", &mut pending, |p| Ok(fs::write(p, b"new rows")?))?;
+            recovery.keep_part("draft", &mut pending, |p| write_review(p, &"too large", 1))?;
+            Ok(())
+        };
+        for _ in 0..2 {
+            assert!(attempt().is_err());
+            assert_eq!(fs::read(&old).unwrap(), b"previous rows");
+            assert_eq!(fs::read(&checkpoint).unwrap(), b"previous review");
+            assert_eq!(fs::read_dir(recovery.own()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn oversized_review_does_not_replace_the_last_readable_checkpoint() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("steps.review");
+        let prior = serde_json::json!({"steps":["sort","append"]});
+        let limit = serde_json::to_vec(&prior).unwrap().len() as u64;
+        write_review(&path, &prior, limit).unwrap();
+        for next in [
+            serde_json::json!({"steps":["sort","append!"]}),
+            serde_json::json!("x".repeat(32_768)),
+        ] {
+            assert!(write_review(&path, &next, limit).is_err());
+            assert_eq!(read_up_to(&path, limit), Some(prior.clone()));
+            assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
     /// A full disk must leave no half a picture behind for the next note to rely on.
     #[cfg(target_os = "linux")]
     #[test]

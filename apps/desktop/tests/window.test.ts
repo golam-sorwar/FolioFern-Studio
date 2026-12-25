@@ -69,6 +69,14 @@ describe('search in ordinary words', () => {
 
   it('leads with the tool an everyday phrase means', () => {
     const asked: [string, string][] = [
+      ['PDF to spreadsheet', 'pdf-to-excel'],
+      ['Scan to PDF', 'scan'],
+      ['Remove bg', 'remove-background'],
+      ['Background removal', 'remove-background'],
+      ['Blur background', 'remove-background'],
+      ['Flip PDF', 'rotate-pdf'],
+      ['Make PDF searchable', 'ocr'],
+      ['Prepare passport photo', 'resize-image'],
       ['sign a contract', 'sign'],
       ['e-sign', 'sign'],
       ['add my signature', 'add-content'],

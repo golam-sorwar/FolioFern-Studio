@@ -929,3 +929,44 @@ fn a_selection_is_printed_alone_on_a_page_that_ends_with_it() {
     };
     assert!(make("part-all", src, &o, vec![]).pages[0].contains("After."));
 }
+
+#[test]
+fn mentioning_a_file_in_prose_or_code_does_not_share_it() {
+    let src = b"Do not share secret.csv or `pay.txt`.\n\n```json\n{\"data\":{\"url\":\"secret.csv\"}}\n```";
+    let d = markup::read_markdown(src, &MarkdownOptions::default()).unwrap();
+    let mut b = markup::Beside::default();
+    b.files
+        .extend([("secret.csv".into(), vec![1]), ("pay.txt".into(), vec![2])]);
+    let (files, _) = web::to_bundle(&d, "a", &b).unwrap();
+    assert_eq!(files, vec![("a.md".into(), src.to_vec())]);
+}
+
+#[test]
+fn bundles_take_only_data_named_by_a_chart_or_map() {
+    let src = br#"[data](tables/data.csv)
+
+```vega-lite
+{"data":{"url":"tables/data.csv"},"title":"secret.csv"}
+```
+
+```map
+{"base":{"data":"land.geojson"},"points":{"data":{"url":"secret.csv","values":[]}}}
+```
+"#;
+    let d = markup::read_markdown(src, &MarkdownOptions::default()).unwrap();
+    let mut b = markup::Beside::default();
+    b.files.extend([
+        ("data.csv".into(), vec![1]),
+        ("secret.csv".into(), vec![2]),
+        ("land.geojson".into(), vec![3]),
+    ]);
+    let (files, _) = web::to_bundle(&d, "a", &b).unwrap();
+    assert_eq!(
+        files,
+        vec![
+            ("a.md".into(), src.to_vec()),
+            ("tables/data.csv".into(), vec![1]),
+            ("land.geojson".into(), vec![3])
+        ]
+    );
+}

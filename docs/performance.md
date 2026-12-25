@@ -1,6 +1,16 @@
 # Performance
 
-Measured on 22 December 2026. These are results from a virtual Linux machine without a graphics card. **The reference Mac and Windows laptop have not been measured**, so the brief's targets are not confirmed there.
+The [mixed order benchmark](benchmarks.md#mixed-order-on-macos) took 4.98 s on macOS arm64. The maximum resident set reported by `/usr/bin/time -l` was 327,254,016 bytes. This is a debug process measurement and does not establish a combined peak for all processes.
+
+## macOS engine sample
+
+Run `FF_PROFILE=debug node scripts/measure.mjs` after `cargo all`. On the same Mac, resizing a 12 MP JPEG to 1920 pixels took 0.34 s. Encoding to at most 200 KB took 2.85 s. The highest sampled combined resident memory of the harness and direct workers was 276 MiB. The first tile of a 100-page scan took 0.03 s. Cancelling AVIF took 0.01 s. Resident memory rose from 165 to 175 MiB over 30 further openings and closes. Two endpoints cannot establish whether growth continues. Repeat on release builds and measure native startup and idle CPU separately.
+
+A local development launch on the same host reached a visible 1254 × 784 window in 4.468 s including the build and development server. The window appeared 1.309 s after first observing the native process. A single sample 12 s later showed 0.0% CPU and 134,240 KiB RSS for that process. This sample excludes WebKit helpers. See the [isolated app sample](benchmarks.md#mac-startup-and-viewer-lifetime) for warm launch and two minutes of main process CPU measurements.
+
+## Earlier Linux measurements
+
+Measured on 22 December 2026. These are results from a virtual Linux machine without a graphics card. **Release results on the reference Mac and Windows laptop are pending**, so the brief's targets are not confirmed there.
 
 ## Engine
 
@@ -76,3 +86,5 @@ Error rates on synthetic pages of four lines. The degraded copy has half the res
 | Portuguese | 0.0% | 0.0% | 0.0% | 0.0% |
 | Spanish | 0.0% | 0.0% | 0.9% | 5.0% |
 | Bengali | 0.7% | 4.5% | 0.7% | 4.5% |
+
+Use `FF_PROFILE=debug node scripts/measure.mjs --long` to sample memory after each ten openings, check that the viewer stops once no document remains and render a tile again. When all document sessions are closed the viewer now becomes eligible for shutdown after ten seconds of inactivity. The broker checks every five seconds. Open sessions keep the selected resource profile.

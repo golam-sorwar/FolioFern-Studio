@@ -33,22 +33,34 @@ const from = shallowRef<Grant | null>(null),
   conflict = ref<Conflict>('number'),
   remove = ref(false),
   hidden = ref(false),
-  busy = ref(false);
+  busy = ref(false),
+  starting = ref(false),
+  picking = ref(false),
+  confirmed = ref(false),
+  conflictLimit = ref(200);
+const locked = computed(() => starting.value || picking.value || !!id.value);
 const request = computed(() =>
   from.value && to.value
     ? { from: from.value.grant, to: to.value.grant, conflict: conflict.value, remove: remove.value, hidden: hidden.value }
     : null,
 );
 async function pick(what: 'folder' | 'files' | 'to') {
+  if (locked.value) return;
+  picking.value = true;
   try {
     const g = what === 'to' ? await call('pickFolder') : await call('pickTransfer', { folder: what === 'folder' });
     if (g) (what === 'to' ? to : from).value = g;
   } catch (e) {
     report(e);
+  } finally {
+    picking.value = false;
   }
 }
 let asked = 0;
-watch(request, async (r) => {
+async function reviewPlan() {
+  const r = request.value;
+  confirmed.value = false;
+  conflictLimit.value = 200;
   const n = ++asked;
   plan.value = null;
   busy.value = !!r;
@@ -61,19 +73,30 @@ watch(request, async (r) => {
   } finally {
     if (n === asked) busy.value = false;
   }
-});
+}
+watch(request, reviewPlan, { flush: 'sync' });
 const short = computed(() => !!plan.value && plan.value.free !== null && plan.value.needed > plan.value.free);
+const mayStart = computed(() => {
+  const p = plan.value;
+  if (!p?.files || locked.value || short.value || busy.value || !request.value) return false;
+  return conflict.value !== 'replace' || (!!p.review && (!p.conflicts.length || confirmed.value));
+});
 async function begin() {
-  if (!request.value) return;
-  busy.value = true;
+  const r = request.value;
+  const reviewed = plan.value;
+  if (!r || !reviewed || !mayStart.value) return;
+  starting.value = true;
+  confirmed.value = false;
   try {
-    const t = await call('startTransfer', { request: request.value });
-    await refreshTransfers();
-    id.value = t;
+    id.value = await call('startTransfer', { request: { ...r, review: reviewed.review ?? undefined } });
+    plan.value = null;
+    // A failed refresh must never resubmit a transfer that was accepted.
+    await refreshTransfers().catch(report);
   } catch (e) {
     report(e);
+    await reviewPlan();
   } finally {
-    busy.value = false;
+    starting.value = false;
   }
 }
 
@@ -145,18 +168,22 @@ const text = (r: TransferRow) =>
           <p v-if="from" class="clip picked"><AppIcon :name="from.folder ? 'folder' : 'copy'" :size="20" />{{ from.name }}</p>
           <p v-else class="muted">Files stay where they are unless you choose to move them.</p>
           <div class="row wrap">
-            <button type="button" class="btn" @click="pick('folder')">Choose a folder or drive</button
-            ><button type="button" class="btn" @click="pick('files')">Choose files</button>
+            <button type="button" class="btn" :disabled="locked" @click="pick('folder')">Choose a folder or drive</button
+            ><button type="button" class="btn" :disabled="locked" @click="pick('files')">Choose files</button>
           </div>
         </section>
         <section aria-labelledby="t-to">
           <h2 id="t-to">To</h2>
           <p v-if="to" class="clip picked"><AppIcon name="folder" :size="20" />{{ to.name }}</p>
           <p v-else class="muted">A folder gets its own place inside the destination.</p>
-          <div class="row"><button type="button" class="btn" @click="pick('to')">Choose the destination</button></div>
+          <div class="row">
+            <button type="button" class="btn" :disabled="locked" @click="pick('to')">Choose the destination</button>
+          </div>
         </section>
       </div>
-      <p v-if="busy" class="muted" role="status">Looking through the files</p>
+      <p v-if="starting" role="status">Checking files before starting…</p>
+      <button v-else-if="id" class="btn" type="button" @click="act(refreshTransfers())">Refresh transfer status</button>
+      <p v-else-if="busy" class="muted" role="status">Looking through the files</p>
       <div v-else-if="plan" class="stack" role="status">
         <p>
           <strong>{{ plural(plan.files, 'file') }}, {{ bytes(plan.bytes) }}.</strong>
@@ -169,6 +196,17 @@ const text = (r: TransferRow) =>
         <p v-if="plan.taken" class="muted">
           {{ plural(plan.taken, 'name is', 'names are') }} taken by a different file at the destination.
         </p>
+        <template v-if="plan.conflicts.length">
+          <p>
+            {{ plural(plan.conflicts.length, 'file') }} at the destination{{ conflict === 'replace' ? ' may be replaced' : '' }}.
+          </p>
+          <ul class="out" tabindex="0" aria-label="Files at the destination">
+            <li v-for="name in plan.conflicts.slice(0, conflictLimit)" :key="name" class="name">{{ name }}</li>
+          </ul>
+          <button v-if="plan.conflicts.length > conflictLimit" type="button" class="link" @click="conflictLimit += PAGE">
+            Show more ({{ plan.conflicts.length - conflictLimit }} remaining)
+          </button>
+        </template>
         <p v-if="short" class="note bad">
           <AppIcon name="warning" :size="18" />There isn’t enough space: {{ bytes(plan.needed) }} is needed.
         </p>
@@ -181,6 +219,9 @@ const text = (r: TransferRow) =>
           </ul>
         </details>
       </div>
+      <button v-else-if="request" type="button" class="btn" :disabled="locked" @click="reviewPlan">
+        Check the folders again
+      </button>
     </template>
     <template v-else>
       <div class="row head">
@@ -221,23 +262,30 @@ const text = (r: TransferRow) =>
       <div v-if="!now" class="stack side">
         <div class="field">
           <label class="label" for="t-taken">When a name is taken</label>
-          <select id="t-taken" v-model="conflict" class="select">
+          <select id="t-taken" v-model="conflict" :disabled="locked" class="select">
             <option value="number">Keep both</option>
             <option value="skip">Skip the file</option>
-            <option value="replace">Replace the older copy there</option>
+            <option value="replace">Replace the file there</option>
           </select>
-          <span v-if="conflict === 'replace'" class="hint">Files with these names at the destination are overwritten.</span>
+          <span v-if="conflict === 'replace'" class="hint"
+            >Different files with the same names will be overwritten, even if they are newer.</span
+          >
         </div>
         <ToggleSwitch
           v-model="remove"
+          :disabled="locked"
           label="Move instead of copy"
           hint="Removes each original after its copy was compared and the original was read once more. Files with tags or other details that can’t be copied keep their original."
         />
-        <ToggleSwitch v-model="hidden" label="Include hidden files" />
+        <ToggleSwitch v-model="hidden" :disabled="locked" label="Include hidden files" />
         <p v-if="remove" class="note warn">
           <AppIcon name="warning" :size="18" />Originals are deleted for good, not put in the bin.
         </p>
-        <button type="button" class="btn primary wide" :disabled="!plan || !plan.files || short || busy" @click="begin">
+        <label v-if="conflict === 'replace' && plan?.conflicts.length && !starting">
+          <input v-model="confirmed" type="checkbox" :disabled="locked" /> Replace the listed files in {{ to?.name }}. This cannot
+          be undone.
+        </label>
+        <button type="button" class="btn primary wide" :disabled="!mayStart" @click="begin">
           {{ remove ? 'Move' : 'Copy' }}{{ plan?.files ? ` ${plural(plan.files, 'file')}` : '' }}
         </button>
       </div>
@@ -272,6 +320,9 @@ const text = (r: TransferRow) =>
             Stop
           </button>
         </template>
+        <p v-if="now.state === 'halted' || (over(now.state) && now.state !== 'completed')" class="hint">
+          Retry leaves conflicting files alone. Start a new transfer to review replacements.
+        </p>
         <button
           v-if="now.state === 'halted' || (over(now.state) && now.state !== 'completed')"
           type="button"

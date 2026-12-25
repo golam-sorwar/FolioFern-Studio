@@ -80,4 +80,28 @@ p.add('<</Type/Annot/Subtype/Widget/FT/Btn/T(news)/TU(Newsletter)/Rect[200 664 2
 p.stream('0.07 0.39 0.29 RG 2 w 4 9 m 8 5 l 14 14 l S', '/Type/XObject/Subtype/Form/BBox[0 0 18 18]'); p.stream('', '/Type/XObject/Subtype/Form/BBox[0 0 18 18]')
 p.save(out / 'form.pdf', p.add('<</Type/Catalog/Pages 3 0 R/AcroForm<</Fields[5 0 R 6 0 R]/DR<</Font<</F 1 0 R>>>>/DA(/F 11 Tf 0 g)>>>>'))
 (out / 'notes.md').write_text('# Meeting notes\n\nThe group agreed **three** actions:\n\n- Repair the river path\n- Order new signs\n- Share the survey\n\n| Task | Owner |\n|---|---|\n| Signs | Workshop |\n')
+
+
+# A scanned order and two placements of one photograph, with small searchable text and a link.
+def mixed_order():
+    import io
+    p = Pdf()
+    def jpeg(name, quality, colour):
+        image = Image.open(out / name)
+        buf = io.BytesIO()
+        image.save(buf, 'JPEG', quality=quality)
+        return p.stream(buf.getvalue(), f'/Type/XObject/Subtype/Image/Width {image.width}/Height {image.height}/ColorSpace/Device{colour}/BitsPerComponent 8/Filter/DCTDecode')
+    receipt = jpeg('receipt.png', 80, 'Gray')
+    hills = jpeg('hills.jpg', 78, 'RGB')
+    font = p.add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>')
+    content = p.stream('''q 258 0 0 365 30 380 cm /Receipt Do Q
+q 256 0 0 192 306 520 cm /Photo Do Q
+q 64 0 0 48 306 430 cm /Photo Do Q
+BT /F 6 Tf 30 350 Td (Order 0048213   Total EUR 186.40) Tj ET
+BT /F 12 Tf 30 770 Td (Delivery receipt) Tj ET''')
+    link = p.add('<</Type/Annot/Subtype/Link/Rect[30 346 146 360]/A<</S/URI/URI(https://example.invalid/order)>>>>')
+    pages = p.add('<</Type/Pages/Count 1/Kids[7 0 R]>>')
+    p.add(f'<</Type/Page/Parent {pages} 0 R/MediaBox[0 0 595 842]/Contents {content} 0 R/Annots[{link} 0 R]/Resources<</Font<</F {font} 0 R>>/XObject<</Receipt {receipt} 0 R/Photo {hills} 0 R>>>>>>')
+    p.save(out / 'mixed-order.pdf', p.add(f'<</Type/Catalog/Pages {pages} 0 R>>'))
+mixed_order()
 print('\n'.join(sorted(x.name for x in out.iterdir())))

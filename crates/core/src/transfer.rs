@@ -22,6 +22,9 @@ pub struct TransferRequest {
     #[serde(default)]
     #[ts(as = "Option<_>", optional)]
     pub hidden: bool,
+    // Supplied only when starting the reviewed operation.
+    #[ts(optional)]
+    pub review: Option<String>,
 }
 
 /// What a transfer would do. Nothing was written.
@@ -42,6 +45,10 @@ pub struct TransferPlan {
     pub free: Option<u64>,
     /// Space the copies need there.
     pub needed: u64,
+    // Single-use approval for this replacement review.
+    pub review: Option<String>,
+    // Relative names, including equal-sized files that may differ.
+    pub conflicts: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

@@ -11,4 +11,4 @@ export type SavedSize = { name: string, width: number, height: number, ppi?: num
 /**
  * What a place that takes the picture asks for besides its size.
  */
-format?: ImageFormat, maxBytes?: number, policy?: MetadataPolicy, };
+format?: ImageFormat, maxBytes?: number, lossless?: boolean, policy?: MetadataPolicy, };

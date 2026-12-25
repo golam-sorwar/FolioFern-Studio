@@ -69,6 +69,7 @@ pub struct Work {
 
 #[derive(Default)]
 pub(crate) struct State {
+    replacement: Option<(String, TransferRequest, transfer::Prepared)>,
     pub(crate) files: HashMap<String, FileRef>,
     sessions: HashMap<String, Sess>,
     grants: HashMap<String, Allowed>,
@@ -111,6 +112,7 @@ pub struct Broker {
     /// What a rename cut off by a crash got back at this start, until the window has been told.
     restored: Mutex<ff_export::rename::Restored>,
     pub(crate) watch_state: Mutex<watch::Tracker>,
+    pub(crate) mail: Arc<ff_mail::MailService>,
     program: Program,
 }
 
@@ -125,6 +127,24 @@ pub(crate) fn to_json(v: impl serde::Serialize) -> Result<Reply> {
         .map(Reply::Json)
         .map_err(|_| FfError::invalid("reply"))
 }
+fn save_mail_bytes(shell: &Arc<dyn Shell>, scratch: &Path, name: &str, bytes: &[u8]) -> Result<bool> {
+    let safe: String = ff_export::sanitise(name).chars().take(180).collect();
+    let Some(to) = shell.pick_save(&safe) else {
+        return Ok(false);
+    };
+    let dir = to.parent().ok_or_else(|| FfError::invalid("choose a folder"))?;
+    let file_name = to
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| FfError::invalid("choose a file name"))?;
+    let staged = scratch.join(id());
+    fs::write(&staged, bytes)?;
+    let published = ff_export::publish(&staged, dir, file_name, Conflict::Replace, &[]);
+    let _ = fs::remove_file(&staged);
+    published?;
+    Ok(true)
+}
+
 /// A result never takes the place of a file it was made from through a plain save.
 fn keep_original(to: &Path, guards: &[(PathBuf, Identity)]) -> Result<()> {
     if is_one_of(to, guards) {
@@ -254,6 +274,16 @@ impl Broker {
         let saved = history.clone();
         queue.on_saved(move |p| saved.add(p, Visit::Saved));
         let viewer = |s: &Path| Viewer::new(program.clone(), s.to_path_buf());
+        let mail_out = shell.clone();
+        let mail = ff_mail::MailService::new(
+            &places.config.join("mail"),
+            Arc::new(move |e: ff_mail::MailEvent| {
+                mail_out.emit(Event::Mail {
+                    project: e.project_id,
+                    kind: e.kind,
+                });
+            }),
+        )?;
         let b = Arc::new(Self {
             history,
             recovery: Recovery::new(&places.cache, &run),
@@ -270,6 +300,7 @@ impl Broker {
             scanned: AtomicU32::new(0),
             restored: Mutex::new(restored),
             watch_state: Mutex::default(),
+            mail,
             program: program.clone(),
             shell,
             scratch,
@@ -286,6 +317,7 @@ impl Broker {
             places,
         });
         let _ = ff_jobs::process::ADDED_FONTS.set(b.fonts());
+        b.mail.start_auto();
         let w = Arc::downgrade(&b);
         std::thread::spawn(move || watch::run(w));
         let w = Arc::downgrade(&b);
@@ -295,8 +327,14 @@ impl Broker {
             std::thread::sleep(Duration::from_secs(5));
             match w.upgrade() {
                 Some(b) => {
-                    let idle = profile::idle(b.lock().settings.resource);
-                    for v in [&b.viewer, &b.thumbs, &b.writer, &b.checks, &b.compares, &b.reader] {
+                    let (idle, empty) = {
+                        let state = b.lock();
+                        (profile::idle(state.settings.resource), state.sessions.is_empty())
+                    };
+                    // Keep the viewer warm between quick opens, but give its rendering
+                    // caches back to the system once the last document has been closed.
+                    b.viewer.tend(if empty { Duration::from_secs(10) } else { idle });
+                    for v in [&b.thumbs, &b.writer, &b.checks, &b.compares, &b.reader] {
                         v.tend(idle);
                     }
                 }
@@ -880,7 +918,9 @@ impl Broker {
         if !recovery::plain(review) {
             return Err(FfError::invalid("unsaved comparison"));
         }
-        if decisions.is_empty() || !self.keeps_unsaved() {
+        // An empty review with its comparison remembers an undone decision.
+        // An empty list alone clears the checkpoint after a save or close.
+        if (decisions.is_empty() && from.is_none()) || !self.keeps_unsaved() {
             self.recovery.drop(review);
             return Ok(true);
         }
@@ -889,16 +929,27 @@ impl Broker {
                 return Ok(false);
             };
             kept.decisions = decisions;
-            self.recovery.keep_review(review, &mut kept)?;
+            self.recovery
+                .keep_review(review, &mut kept, recovery::ReviewParts::default())?;
             return Ok(true);
         };
         let handles = [&from.left.handle, &from.right.handle];
         let mut used = from.origins.iter().chain(handles.into_iter().flatten());
-        if used.any(|h| self.file(h).is_ok_and(|f| !f.password.0.is_empty())) {
+        if used.any(|h| !self.file(h).is_ok_and(|f| f.password.0.is_empty())) {
             self.recovery.drop(review);
+            if from.transforms.is_some() {
+                return Err(FfError::invalid(
+                    "recovery is unavailable for protected or missing files. Save your steps separately",
+                ));
+            }
             return Ok(true);
         }
+        let empty = |s: &ComparedSide| s.table.is_none() && s.handle.is_none();
+        let draft = from.transforms.is_some() && from.check.is_empty() && decisions.is_empty();
         for s in [&from.left, &from.right] {
+            if draft && empty(s) {
+                continue;
+            }
             if s.table.is_none() {
                 let f = self.file(s.handle.as_deref().ok_or_else(|| missing("file"))?)?;
                 if f.identity.check(&f.path).is_err() {
@@ -906,11 +957,15 @@ impl Broker {
                 }
             }
         }
-        let side = |s: &ComparedSide| -> Result<(Side, String)> {
+        let mut pending = recovery::ReviewParts::default();
+        let mut side = |s: &ComparedSide| -> Result<(Side, String)> {
+            if draft && empty(s) {
+                return Ok((Side::Empty, String::new()));
+            }
             let unchanged = s.handle.as_deref().and_then(|h| self.file(h).ok());
             let unchanged = unchanged.filter(|f| f.identity.check(&f.path).is_ok());
             if let (None, Some(table)) = (&unchanged, &s.table) {
-                let to = self.recovery.keep_part(review, |p| write(p, table))?;
+                let to = self.recovery.keep_table(review, &mut pending, table)?;
                 let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 return Ok((Side::Table(name), table.source_name.clone()));
             }
@@ -920,7 +975,7 @@ impl Broker {
             if self.scratches().iter().any(|d| path.starts_with(d)) {
                 path = self
                     .recovery
-                    .keep_part(review, |p| Ok(fs::copy(&f.path, p).map(|_| ())?))?;
+                    .keep_part(review, &mut pending, |p| Ok(fs::copy(&f.path, p).map(|_| ())?))?;
                 seen = revision(&Identity::of(&path)?);
             }
             let kept = Side::File {
@@ -932,8 +987,18 @@ impl Broker {
             Ok((kept, f.name))
         };
         let ((left, a), (right, b)) = (side(&from.left)?, side(&from.right)?);
+        let name = if draft {
+            let names = [a, b].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>();
+            if names.is_empty() {
+                return Err(missing("table"));
+            }
+            format!("Table steps for {}", names.join(" and "))
+        } else {
+            format!("Comparison of {a} and {b}")
+        };
         let mut kept = Review {
-            name: format!("Comparison of {a} and {b}"),
+            name,
+            transforms: from.transforms.clone(),
             left,
             right,
             options: from.options.clone(),
@@ -941,7 +1006,7 @@ impl Broker {
             decisions,
             when: 0,
         };
-        self.recovery.keep_review(review, &mut kept)?;
+        self.recovery.keep_review(review, &mut kept, pending)?;
         Ok(true)
     }
     /// What was compared and decided. The notes stay until the page has made new ones of its own.
@@ -949,6 +1014,7 @@ impl Broker {
         let (r, dir) = self.recovery.review(id)?;
         let side = |s: Side| -> Result<Value> {
             let (path, name, seen, options) = match s {
+                Side::Empty => return Ok(json!({ "empty": true })),
                 Side::Table(t) => return Ok(json!({ "table": Recovery::table(&dir, &t)? })),
                 Side::File {
                     path,
@@ -983,6 +1049,7 @@ impl Broker {
         let (left, right) = (side(r.left)?, side(r.right)?);
         to_json(json!({ "review": {
             "id": id, "left": left, "right": right, "options": r.options, "decisions": r.decisions, "check": r.check,
+            "transforms": r.transforms,
         } }))
     }
     fn goto(&self, s: &str, step: isize) -> Result<Reply> {
@@ -1037,24 +1104,42 @@ impl Broker {
     fn scan(&self, ask: &ScanAsk) -> Result<ScanAnswer> {
         let (work, keep) = (self.scratch.join(id()), self.scratch.join(id()));
         fs::create_dir(&work)?;
-        let r = self.scanning.ask(&self.program, &work, ask, |p| {
+        // getcwd in the worker resolves aliases such as /var -> /private/var on macOS.
+        let real = fs::canonicalize(&work)?;
+        let mut failure = None;
+        let r = self.scanning.ask(&self.program, &real, ask, |p| {
             let ScanAnswer::Page(p) = p else { return };
-            let n = self.scanned.fetch_add(1, Relaxed) + 1;
-            let to = keep.join(format!("Scanned page {n:03}.png"));
-            // The worker names the file, so only one in its own folder is taken.
-            if p.file.parent() == Some(work.as_path())
-                && fs::create_dir_all(&keep).is_ok()
-                && fs::rename(&p.file, &to).is_ok()
-            {
-                for file in self.add(vec![to]) {
-                    self.shell.emit(Event::Scanned {
-                        file: Box::new(file),
-                        blank: p.blank,
-                    });
+            let save = || -> Result<()> {
+                // A worker can name only a regular file directly inside this request's folder.
+                if p.file.parent() != Some(real.as_path()) || !fs::symlink_metadata(&p.file)?.is_file() {
+                    return Err(FfError::invalid("the scanner returned an unexpected page"));
+                }
+                fs::create_dir_all(&keep)?;
+                let n = self.scanned.fetch_add(1, Relaxed) + 1;
+                let to = keep.join(format!("Scanned page {n:03}.png"));
+                fs::rename(&p.file, &to)?;
+                let file = self
+                    .add(vec![to])
+                    .pop()
+                    .filter(|f| !f.handle.is_empty())
+                    .ok_or_else(|| FfError::invalid("could not open the scanned page"))?;
+                self.shell.emit(Event::Scanned {
+                    file: Box::new(file),
+                    blank: p.blank,
+                });
+                Ok(())
+            };
+            if failure.is_none() {
+                failure = save().err();
+                if failure.is_some() {
+                    self.scanning.cancel();
                 }
             }
         });
         let _ = fs::remove_dir_all(&work);
+        if let Some(error) = failure {
+            return Err(error);
+        }
         match r? {
             ScanAnswer::Done(Some(e)) => Err(e),
             a => Ok(a),
@@ -1790,7 +1875,15 @@ impl Broker {
                 manifest_handle,
                 manifest,
                 policy,
-            } => self.receive_transfer(&source, &destination, manifest_handle.as_deref(), &manifest, &policy),
+                replacements,
+            } => self.receive_transfer(
+                &source,
+                &destination,
+                manifest_handle.as_deref(),
+                &manifest,
+                &policy,
+                &replacements,
+            ),
             Command::ForgetUnsaved { id } => {
                 self.recovery.forget(&id)?;
                 done()
@@ -2336,8 +2429,40 @@ impl Broker {
                 };
                 to_json(a.map(|a| self.grant(a)))
             }
-            Command::PlanTransfer { request } => to_json(self.prepare(&request)?.1),
-            Command::StartTransfer { request } => to_json(self.transfers.start(self.prepare(&request)?.0)?),
+            Command::PlanTransfer { request } => {
+                let (prepared, mut plan) = self.prepare(&request)?;
+                if request.conflict == Conflict::Replace {
+                    let token = id();
+                    plan.review = Some(token.clone());
+                    self.lock().replacement = Some((token, request, prepared));
+                }
+                to_json(plan)
+            }
+            Command::StartTransfer { mut request } => {
+                let review = request.review.take();
+                let prepared = if request.conflict == Conflict::Replace {
+                    let mut state = self.lock();
+                    let valid = state
+                        .replacement
+                        .as_ref()
+                        .is_some_and(|(token, original, _)| review.as_ref() == Some(token) && *original == request);
+                    if !valid {
+                        return Err(FfError::invalid("review the files again before replacing copies"));
+                    }
+                    let prior = state.replacement.take().ok_or_else(|| missing("transfer review"))?.2;
+                    drop(state);
+                    let current = self.prepare(&request)?.0;
+                    if prior != current {
+                        return Err(FfError::invalid(
+                            "the files changed. Check the list again before replacing copies",
+                        ));
+                    }
+                    current
+                } else {
+                    self.prepare(&request)?.0
+                };
+                to_json(self.transfers.start(prepared)?)
+            }
             Command::Transfers => to_json(self.transfers.list()),
             Command::TransferRows { id, from, count, only } => to_json(self.transfers.rows(&id, from, count, only)?),
             Command::PauseTransfer { id, on } => {
@@ -2520,6 +2645,94 @@ impl Broker {
                 to_json(r)
             }
 
+            Command::MailWorkspace => to_json(self.mail.workspace()?),
+            Command::MailNewProject { name, color } => to_json(self.mail.new_project(name, color)?),
+            Command::MailUpdateProject { project } => to_json(self.mail.update_project(project)?),
+            Command::MailDeleteProject { project } => {
+                self.mail.delete_project(&project)?;
+                done()
+            }
+            Command::MailStartProject { project } => to_json(self.mail.start_project(&project)?),
+            Command::MailStopProject { project } => to_json(self.mail.stop_project(&project)?),
+            Command::MailTestConnection { project } => to_json(self.mail.test_connection(&project)?),
+            Command::MailSendSample { project, to } => to_json(self.mail.send_sample(&project, to)?),
+            Command::MailInbox { project, query } => to_json(self.mail.inbox(&project, query)?),
+            Command::MailMessage { project, id, mark_read } => to_json(self.mail.message(&project, id, mark_read)?),
+            Command::MailSetFlags {
+                project,
+                ids,
+                read,
+                starred,
+                folder,
+                add_tag,
+                remove_tag,
+            } => {
+                self.mail.set_flags(
+                    &project,
+                    &ids,
+                    ff_mail::MailFlags {
+                        read,
+                        starred,
+                        folder,
+                        add_tag,
+                        remove_tag,
+                    },
+                )?;
+                done()
+            }
+            Command::MailDeleteMessages { project, ids } => to_json(self.mail.delete_messages(&project, &ids)?),
+            Command::MailClearInbox { project } => to_json(self.mail.clear_messages(&project)?),
+            Command::MailAttempts { project, limit } => to_json(self.mail.attempts(&project, limit.unwrap_or(100))?),
+            Command::MailSaveMessage { project, id } => {
+                let bytes = self.mail.raw_bytes(&project, id)?;
+                to_json(save_mail_bytes(
+                    &self.shell,
+                    &self.scratch,
+                    &format!("message-{id}.eml"),
+                    &bytes,
+                )?)
+            }
+            Command::MailSaveAttachment { project, id, index } => {
+                let (name, _kind, bytes) = self.mail.attachment_bytes(&project, id, index)?;
+                to_json(save_mail_bytes(&self.shell, &self.scratch, &name, &bytes)?)
+            }
+            Command::MailImportMessages { project } => {
+                self.mail.project(&project)?;
+                let files = self.shell.pick_files(true, &["eml"]);
+                let mut count = 0u32;
+                for path in files {
+                    let meta = match fs::metadata(&path) {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    if !meta.is_file() || meta.len() > 50 << 20 {
+                        continue;
+                    }
+                    let bytes = match fs::read(&path) {
+                        Ok(b) => b,
+                        Err(_) => continue,
+                    };
+                    if self.mail.import_eml(&project, &bytes, "local file").is_ok() {
+                        count += 1;
+                    }
+                }
+                to_json(count)
+            }
+            Command::MailExportMbox { project } => {
+                let p = self.mail.project(&project)?;
+                let bytes = self.mail.export_mbox(&project)?;
+                to_json(save_mail_bytes(
+                    &self.shell,
+                    &self.scratch,
+                    &format!("{}-messages.mbox", p.name),
+                    &bytes,
+                )?)
+            }
+            Command::MailCompare { project, left, right } => {
+                to_json(self.mail.compare_messages(&project, left, right)?)
+            }
+            Command::MailDisableSimulations { project } => to_json(self.mail.disable_simulations(&project)?),
+
             Command::Settings => to_json(&self.lock().settings),
             Command::SetSettings { settings } => {
                 settings.check()?;
@@ -2670,6 +2883,7 @@ impl Broker {
     }
     /// Ends all work and removes private files.
     pub fn close(&self) {
+        self.mail.stop_all();
         self.transfers.close();
         self.queue.close();
         self.batches.end_all();

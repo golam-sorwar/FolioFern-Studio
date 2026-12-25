@@ -108,7 +108,10 @@ export function explain(e: FfError): { title: string; next: string; stays?: bool
     case 'wrongPassword':
       return { title: 'That password didn’t work', next: 'Check it and try again. Passwords are case-sensitive.' };
     case 'permissionDenied':
-      return { title: 'The author restricted changes to this file', next: 'Open it with the permissions password.' };
+      return {
+        title: 'This file is marked as restricted',
+        next: 'Unlock it or save your changes as a new copy. If it requires a password to open, enter that password first.',
+      };
     case 'sizeUnreachable':
       return {
         title: `The smallest acceptable result is ${bytes(e.smallestBytes)}`,
@@ -273,7 +276,7 @@ const notes: Record<string, string> = {
   'small-print': 'Check that small text in pictures is still readable',
   'crop-is-reversible': 'Cropped content is hidden, not deleted',
   'text-became-pixels': 'The redacted copy is made of page pictures. Run text recognition to search it',
-  'no-permissions-password': 'The limits can’t be lifted later',
+  'no-permissions-password': 'The limits can be removed from a copy',
   'pages-without-text': 'Some pages have no text',
   'comments-without-appearance':
     'Some comments have no drawing of their own, so they weren’t made part of the page. Compare with the original',
@@ -386,6 +389,7 @@ export function note(w: Warning): string {
   if (w.code === 'office-left-out') return `Not carried over or shown differently: ${w.detail}`;
   if (w.code === 'letters-missing') return `No font on this computer has these characters: ${w.detail}`;
   if (w.code === 'slides-hidden') return `${plural(Number(w.detail), 'hidden slide')} left out`;
+  if (w.code === 'bundle-entry') return `Included in the ZIP: ${w.detail}`;
   if (w.code === 'files-not-chosen') return `It asks for files you didn’t choose: ${w.detail}`;
   if (w.code === 'pictures-unreadable')
     return `These files are no pictures that can be read, so their descriptions stand in their place: ${w.detail}`;

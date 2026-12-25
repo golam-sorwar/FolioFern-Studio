@@ -4,7 +4,7 @@ use ff_export::{
     archive::{self, ArchiveFormat, CreateOptions, ExtractOptions},
     folder_diff::{compare_folders, FolderCompareOptions},
     manifest_transfer::{self, ReceiveConflictPolicy, ReceiveItemState},
-    sync::{execute_sync, plan_sync, SyncConflictPolicy, SyncDirection, SyncOptions},
+    sync::{execute_sync, plan_sync, SyncConflictPolicy, SyncDirection, SyncExecutionReport, SyncOptions},
 };
 use serde_json::json;
 use std::{fs, path::PathBuf};
@@ -49,7 +49,12 @@ pub fn folders(left: PathBuf, right: PathBuf, content: bool, as_json: bool) -> R
         },
     )?;
     let s = &report.summary;
-    let same = s.changed == 0 && s.left_only == 0 && s.right_only == 0 && s.inaccessible_count == 0;
+    let same = s.changed == 0
+        && s.left_only == 0
+        && s.right_only == 0
+        && s.probable_duplicate == 0
+        && s.inaccessible_count == 0
+        && s.skipped_symlinks == 0;
     let value = json!({
         "version": 1,
         "equal": same,
@@ -96,6 +101,7 @@ pub fn sync_folders(
             ..SyncOptions::default()
         },
     )?;
+    let deletion_blocked = plan.warnings.iter().any(|w| w.contains("deletion blocked"));
     if !apply {
         let value = json!({
             "version": 1,
@@ -105,6 +111,8 @@ pub fn sync_folders(
             "conflicts": plan.conflict_count,
             "deletes": plan.delete_count,
             "pendingDeletes": plan.pending_delete_count,
+            "skipped": plan.skipped_count,
+            "warnings": plan.warnings,
         });
         print_json(
             as_json,
@@ -114,15 +122,22 @@ pub fn sync_folders(
                 plan.copy_count, plan.conflict_count, plan.delete_count
             ),
         );
-        return Ok(plan.conflict_count == 0 && plan.pending_delete_count == 0);
+        if !as_json {
+            for warning in &plan.warnings {
+                println!("warning: {warning}");
+            }
+        }
+        return Ok(plan.conflict_count == 0 && plan.pending_delete_count == 0 && !deletion_blocked);
     }
     let report = execute_sync(&plan, None, &|| false)?;
-    let ok = report.failed_count == 0 && !report.cancelled;
+    let ok = sync_apply_ok(&report, deletion_blocked);
     let value = json!({
         "version": 1,
         "copied": report.copied_count,
         "failed": report.failed_count,
         "conflicts": report.conflict_count,
+        "skipped": report.skipped_count,
+        "deletionBlocked": deletion_blocked,
     });
     print_json(
         as_json,
@@ -178,10 +193,18 @@ pub fn archive_extract(
     Ok(true)
 }
 
-pub fn archive_create(files: Vec<PathBuf>, out: PathBuf, format: &str, password: bool, as_json: bool) -> Result<bool> {
+pub fn archive_create(
+    files: Vec<PathBuf>,
+    out: PathBuf,
+    format: &str,
+    password: bool,
+    conflict: &str,
+    as_json: bool,
+) -> Result<bool> {
     if files.is_empty() {
         return Err(FfError::invalid("choose the files to pack"));
     }
+    let conflict: ff_core::recipe::Conflict = super::parse(conflict, "conflict rule")?;
     let base = files
         .first()
         .and_then(|p| p.parent())
@@ -198,20 +221,28 @@ pub fn archive_create(files: Vec<PathBuf>, out: PathBuf, format: &str, password:
             format: archive_format(format)?,
             password: asked_password(password)?,
             include_empty_dirs: true,
+            conflict,
         },
     )?;
-    print_json(
-        as_json,
-        &json!({"version": 1, "files": n}),
-        &format!("packed {n} files"),
-    );
+    let skipped = n == 0 && conflict == ff_core::recipe::Conflict::Skip && out.symlink_metadata().is_ok();
+    let value = if skipped {
+        json!({"version": 1, "files": 0, "skipped": true})
+    } else {
+        json!({"version": 1, "files": n})
+    };
+    let plain = if skipped {
+        "skipped existing archive".to_string()
+    } else {
+        format!("packed {n} files")
+    };
+    print_json(as_json, &value, &plain);
     Ok(true)
 }
 
 pub fn manifest_build(folder: PathBuf, out: Option<PathBuf>, as_json: bool) -> Result<bool> {
     let manifest = manifest_transfer::build_send_manifest(&folder, None)?;
     if let Some(dest) = out {
-        fs::write(&dest, serde_json::to_vec_pretty(&manifest).unwrap_or_default())?;
+        manifest_transfer::save_new_manifest(&dest, &manifest)?;
     }
     let value = json!({
         "version": 1,
@@ -246,7 +277,11 @@ pub fn manifest_receive(
     };
     let raw = fs::read(&manifest_path).map_err(|_| FfError::invalid("the manifest cannot be read"))?;
     let manifest = serde_json::from_slice(&raw).map_err(|e| FfError::invalid(format!("transfer manifest: {e}")))?;
+    if fs::canonicalize(&state).is_ok_and(|path| fs::canonicalize(&manifest_path).is_ok_and(|input| path == input)) {
+        return Err(FfError::invalid("choose a progress file separate from the manifest"));
+    }
     if !apply {
+        manifest_transfer::check_session_path(&manifest, &source, &destination, &state)?;
         let seen = manifest_transfer::load_session_state(&state)?;
         let plan = manifest_transfer::review_receive_plan(&manifest, &source, &destination, seen.as_ref(), policy)?;
         let failed = plan
@@ -299,4 +334,36 @@ pub fn manifest_receive(
         ),
     );
     Ok(ok)
+}
+
+fn sync_apply_ok(report: &SyncExecutionReport, deletion_blocked: bool) -> bool {
+    report.failed_count == 0 && report.conflict_count == 0 && !report.cancelled && !deletion_blocked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_apply_returns_false_when_conflicts_remain() {
+        let mut report = SyncExecutionReport {
+            plan_id: "test".into(),
+            items: vec![],
+            copied_count: 0,
+            kept_both_count: 0,
+            deleted_count: 0,
+            resumed_from_checkpoint: 0,
+            skipped_count: 0,
+            conflict_count: 0,
+            failed_count: 0,
+            remaining_count: 0,
+            bytes_copied: 0,
+            cancelled: false,
+        };
+        assert!(sync_apply_ok(&report, false));
+        report.conflict_count = 1;
+        assert!(!sync_apply_ok(&report, false));
+        report.conflict_count = 0;
+        assert!(!sync_apply_ok(&report, true));
+    }
 }

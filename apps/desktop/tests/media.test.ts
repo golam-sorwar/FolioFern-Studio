@@ -42,10 +42,40 @@ describe('video and sound', () => {
       [80, 91.5],
     ]);
     expect(readParts('9-5')).toBeNull();
+    expect(readParts('1-2,')).toBeNull();
+    expect(readParts('1-2,3,5-6')).toBeNull();
+    expect(readParts('1-2,3-6')).toEqual([
+      [1, 2],
+      [3, 6],
+    ]);
+    expect(readParts('1-2, 3,5-6')).toEqual([
+      [1, 2],
+      [3.5, 6],
+    ]);
     expect(readParts('')).toEqual([]);
     expect(readParts(writeParts([[1.25, 2.5]]))).toEqual([[1.25, 2.5]]);
     expect(readTimes('1:30 4:05.5, 12:00')).toEqual([90, 245.5, 720]);
     expect(readTimes('1:30 x')).toBeNull();
+    for (const bad of ['1:99', '1:60:00', '0:60.5', '9'.repeat(500)]) expect(readTime(bad)).toBeNull();
+    for (const bad of ['', ',', ' ; ; ', '1:99', '1,2,3']) expect(readTimes(bad)).toBeNull();
+    expect(readTimes('0,25 1:02,5; 2:03')).toEqual([0.25, 62.5, 123]);
+    expect(readParts('1,5-2,5; 3,5-4,5')).toEqual([
+      [1.5, 2.5],
+      [3.5, 4.5],
+    ]);
+  });
+  it('validates chosen positions for audio and video before building the request', async () => {
+    const { mediaTools } = await import('@/lib/media');
+    const { start, problems } = await import('@/lib/tools');
+    for (const id of ['split-audio', 'split-video']) {
+      const tool = mediaTools.find((t) => t.id === id);
+      if (tool?.view !== 'form') throw new Error(id);
+      const values = { ...start(tool.fields), by: 'times', times: '1,5 1:15,5' };
+      for (const invalid of ['', ';  ;', '1:99'])
+        expect(problems(tool.fields, { ...values, times: invalid })).toHaveProperty('times');
+      expect(problems(tool.fields, values)).not.toHaveProperty('times');
+      expect(tool.build(values, []).steps[0]).toMatchObject({ settings: { times: [1.5, 75.5] } });
+    }
   });
   it('asks the engine only for what is shown', async () => {
     const { mediaTools } = await import('@/lib/media');

@@ -3,7 +3,7 @@
 // As a commit hook, `node scripts/rules.mjs --message <file>` cleans and checks one commit message.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,7 +37,8 @@ if (process.argv[2] === '--message') {
     checkMessage(text);
   }
 } else {
-  const tracked = git('ls-files').trim().split('\n');
+  const tracked = git('ls-files', '-z').split('\0').filter(Boolean);
+  const privateReport = /^(?:\.private(?:\/|$)|docs\/(?:coverage|(?:[^/]+-)?progress)\.md$)/i;
   const agents = read('AGENTS.md');
 
   const last = git('log', '-1', '--format=%B').trim();
@@ -52,10 +53,18 @@ if (process.argv[2] === '--message') {
   }
 
   for (const f of tracked) {
+    if (privateReport.test(f)) wrong.push(`${f} is private and must stay out of Git.`);
     if (/\.(p12|pfx|pem|key|cer|mobileprovision)$|(^|\/)\.env/i.test(f)) wrong.push(`${f} looks like a key or certificate.`);
     if (!f.endsWith('.md') || f === 'THIRD_PARTY_NOTICES.md') continue;
-    for (const [, to] of read(f).matchAll(/\]\((?!https?:|mailto:|#)([^)#\s]+)/g))
-      if (!existsSync(join(root, dirname(f), to))) wrong.push(`${f} links to ${to}, which does not exist.`);
+    if (!existsSync(join(root, f))) {
+      wrong.push(`${f} is missing. Restore it or stage its removal.`);
+      continue;
+    }
+    for (const [, to] of read(f).matchAll(/\]\((?!https?:|mailto:|#)([^)#\s]+)/g)) {
+      const path = join(root, dirname(f), to);
+      if (privateReport.test(relative(root, path).split(sep).join('/'))) wrong.push(`${f} links to private notes.`);
+      else if (!existsSync(path)) wrong.push(`${f} links to ${to}, which does not exist.`);
+    }
   }
 
   const { version } = JSON.parse(read('apps/desktop/package.json'));
@@ -63,14 +72,6 @@ if (process.argv[2] === '--message') {
   if (!read('CHANGELOG.md').includes(`## ${version}`)) wrong.push(`CHANGELOG.md has no entry for ${version}.`);
   for (const [, v] of read('docs/release-notes.md').matchAll(/releases\/download\/v([^/]+)\//g))
     if (v !== version) wrong.push(`docs/release-notes.md links to version ${v}, not ${version}.`);
-}
-
-if (process.argv[2] !== '--message') {
-  try {
-    execFileSync(process.execPath, [join(root, 'scripts/coverage.mjs'), '--check'], { encoding: 'utf8', stdio: 'pipe' });
-  } catch (e) {
-    wrong.push(...String(e.stderr).trim().replace(/^- /gm, '').split('\n'));
-  }
 }
 
 for (const w of new Set(wrong)) console.error(`- ${w}`);

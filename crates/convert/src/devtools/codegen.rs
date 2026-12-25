@@ -37,7 +37,7 @@ pub fn table_from_json_records(input: &str) -> Result<DataTable> {
     if input.len() > MAX_JSON_BYTES {
         return Err(FfError::invalid("JSON input exceeds size limit"));
     }
-    let val: Value = serde_json::from_str(input).map_err(|e| FfError::invalid(format!("invalid JSON: {e}")))?;
+    let val = crate::data::sources::json_records(input)?;
     let records: Vec<&serde_json::Map<String, Value>> = match &val {
         Value::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
@@ -835,6 +835,13 @@ mod tests {
             {"id": 2, "full-name": "Ada", "class": null, "default": false, "score": null, "note": "", "in": "path\\file"}
         ]"#;
         table_from_json_records(json).unwrap()
+    }
+
+    #[test]
+    fn exact_json_codegen_keeps_large_ids_and_refuses_duplicate_fields() {
+        let table = table_from_json_records(r#"[{"id":1234567890123456789012345}]"#).unwrap();
+        assert_eq!(table.rows[0].cells[0], "1234567890123456789012345");
+        assert!(table_from_json_records(r#"[{"id":1,"id":2}]"#).is_err());
     }
 
     #[test]

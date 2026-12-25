@@ -181,11 +181,13 @@ pub fn publish_noted(
     if conflict == Conflict::Ask && want.symlink_metadata().is_ok() {
         return Err(FfError::DestinationExists);
     }
-    let staged = Staged(dir.join(staged_name()));
+    let temp = dir.join(staged_name());
+    let mut out = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    // Only the file we just created belongs to this save. Recovery can now note its identity.
+    let staged = Staged(temp);
     if let Some(note) = note {
         note(&staged.0, &hex(&digest(File::open(result)?)?.0));
     }
-    let mut out = OpenOptions::new().write(true).create_new(true).open(&staged.0)?;
     let mut input = File::open(result)?;
     let (mut h, mut n, mut buf) = (Sha256::new(), 0u64, vec![0u8; 1 << 18]);
     loop {

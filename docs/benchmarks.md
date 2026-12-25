@@ -1,5 +1,15 @@
 # Local engine checks
 
+## Mixed order on macOS
+
+On an Apple M3 Pro with 18 GiB, macOS 27.3 arm64, a debug CLI run compressed the synthetic `mixed-order.pdf` from 1,490,780 to 481,403 bytes with `compress --max 500000`. The 4.98 s run overlapped other tests. The original SHA-256 stayed unchanged. Generate the file with `python3 tests/fixtures/make.py <folder>`.
+
+qpdf accepted both files. Poppler at 288 DPI showed no changed samples in the six-point text or receipt. The mean absolute RGB differences on a 0–255 scale were 0.893 for the large photograph and 0.255 for its thumbnail. Maximum channel differences were 38 and 8. Both placements still used the same image object. The link and extracted text matched. Tesseract read order 48213 and total 186.40 from the compressed scan.
+
+A second run added a QR code from Developer Tools, the synthetic logo, an editable Reference field with value 0048213 and an Order details bookmark using PyMuPDF. The 1,506,061-byte input became 490,529 bytes under the same cap in 1.21 s. The maximum process RSS was 365,330,432 bytes. The field value, link, bookmark, original hash and extracted text matched. qpdf accepted both copies. At 288 DPI the QR, logo, field, tiny text and receipt regions matched pixel for pixel. The photo and thumbnail mean absolute differences were 0.8931 and 0.2552. macOS Vision decoded `order-48213` from both QR crops. These separately timed runs used different inputs under different loads.
+
+## Earlier Linux run
+
 These measurements come from a single Linux development run. They cover individual engines. They do not measure packaged application performance.
 
 ## PDF compression
@@ -42,3 +52,11 @@ Video work was measured on 23 December 2026 on a shared Linux machine with 4 cor
 In a file of 4.8 GB and 36 minutes, the list of tracks took 0.1 s, twelve pictures along the file 1.3 to 2.2 s, the loudness curve 4 to 11 s, and a sample of five seconds from minute 33 took 2.2 to 3.5 s, over two runs. The largest process used 274 MiB with 2160p, 191 MiB with 1080p and 95 MiB with the 4.8 GB file.
 
 The checks leave encoding by graphics cards, real HDR footage, battery impact, high-volume recovery and desktop responsiveness unmeasured. Successful probing alone cannot establish audiovisual quality.
+
+## Mac startup and viewer lifetime
+
+A locally staged 301 MiB app used optimized arm64 binaries, embedded desktop assets, bundled engines and a separate application identifier and home. On the M3 Pro above, the first visible main window appeared 2.019 s after spawning the executable. Three subsequent launches took 0.601 s, 0.618 s and 0.665 s. The probe polled for a normal window belonging to that process. This excludes installer checks and opening a document.
+
+After 12 s to settle, the main process used 0.033% of one core over 120.11 s. Samples every five seconds showed RSS falling from 80,928 to 21,248 KiB. WebKit services were excluded and other builds ran during sampling. The Mac installer trial now records CPU time and RSS for one minute after opening a test document.
+
+On the same machine the debug harness and direct workers used 165 MiB at baseline and 194 MiB after 120 open, render and close cycles. The viewer was still running after 20 seconds without a document. With the shorter idle period for an empty viewer, the repeated test started at 171 MiB, held at 181 MiB from cycle 70 through 120 and fell to 9 MiB after viewer shutdown. Reopening rendered the first tile again. These measurements include concurrent builds. They cover one generated 100-page scan and exclude the web view.

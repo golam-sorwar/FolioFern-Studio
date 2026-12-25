@@ -242,3 +242,36 @@ it('says so when there is no room for the update, and keeps the download', async
   expect(u.error).toContain('free disk space');
   expect(u.phase).toBe('ready');
 });
+
+it('clears a stale up-to-date status if the next check fails', async () => {
+  bridge.run.mockResolvedValueOnce(null).mockRejectedValueOnce('network');
+  await checkUpdates();
+  expect(u.phase).toBe('current');
+  await checkUpdates();
+  expect(u.phase).toBe('idle');
+  expect(u.error).toContain('connection');
+});
+
+it('does not retry a cancelled download when unrelated preferences are saved', async () => {
+  settings.checkUpdates = settings.downloadUpdates = true;
+  bridge.run.mockResolvedValueOnce(offer).mockRejectedValueOnce('cancelled');
+  stop = await startUpdates();
+  await flushPromises();
+  expect(u.cancelled).toBe(true);
+  savingSettings.value = 1;
+  await nextTick();
+  savingSettings.value = 0;
+  await flushPromises();
+  expect(bridge.run.mock.calls).toEqual([['check'], ['download']]);
+});
+
+it('reports an uncertain installation without offering to repeat it', async () => {
+  u.offer = offer;
+  u.phase = 'ready';
+  u.confirm = true;
+  bridge.run.mockRejectedValueOnce('durability');
+  await installUpdate();
+  expect(u.error).toContain('could not confirm');
+  expect(u.phase).toBe('idle');
+  expect(u.offer).toBeNull();
+});

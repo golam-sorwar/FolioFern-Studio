@@ -3,7 +3,7 @@ use crate::{id, Notes};
 use ff_core::{recipe::Conflict, *};
 use ff_export::{
     report,
-    transfer::{self, copy, Entry, Listing, Root, Step},
+    transfer::{self, copy_reviewed, Entry, Listing, Root, Step},
     Identity,
 };
 use serde::{Deserialize, Serialize};
@@ -28,8 +28,9 @@ pub enum From {
     Files(Vec<PathBuf>),
 }
 /// A transfer that was listed and can begin.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
+    replacements: HashMap<usize, transfer::Replacement>,
     from: Option<Root>,
     to: Root,
     list: Vec<Entry>,
@@ -127,6 +128,7 @@ impl Meter {
     }
 }
 struct Run {
+    replacements: HashMap<usize, transfer::Replacement>,
     from: Option<Root>,
     from_name: String,
     to: Root,
@@ -292,9 +294,17 @@ pub fn prepare(
         free: ff_export::disk::free(&to.path),
         ..Default::default()
     };
-    for e in &entries {
+    let mut replacements = HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
         plan.bytes += e.identity.len;
-        match std::fs::symlink_metadata(to.path.join(&e.to)) {
+        let existing = std::fs::symlink_metadata(to.path.join(&e.to));
+        if let Ok(m) = &existing {
+            plan.conflicts.push(transfer::shown(&e.to));
+            if conflict == Conflict::Replace && m.is_file() {
+                replacements.insert(i, transfer::replacement(&to, &e.to)?);
+            }
+        }
+        match existing {
             Ok(m) if m.is_file() && m.len() == e.identity.len => plan.present += 1,
             Ok(_) => {
                 plan.taken += 1;
@@ -304,6 +314,7 @@ pub fn prepare(
         }
     }
     let p = Prepared {
+        replacements,
         from: root,
         to,
         list: entries,
@@ -345,9 +356,9 @@ impl Transfers {
             .sum();
         ff_export::disk::room(&p.to.path, needed, false)?;
         let rows = p.list.iter().map(|_| Row::new()).collect();
-        self.begin(p, rows)
+        self.begin(p, rows, None)
     }
-    fn begin(&self, p: Prepared, rows: Vec<Row>) -> Result<String> {
+    fn begin(&self, p: Prepared, rows: Vec<Row>, recovery: Option<&Notes>) -> Result<String> {
         let id = id();
         let note = Note {
             from: p.from.clone(),
@@ -356,13 +367,30 @@ impl Transfers {
             conflict: p.conflict,
             remove: p.remove,
         };
-        if let Some(n) = self.0.notes() {
+        if let Some(n) = recovery {
+            // Do not discard the old checkpoint until the replacement and its progress are durable.
+            let lines = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.state.finished())
+                .map(|(i, row)| Line::Over {
+                    i,
+                    state: row.state,
+                    saved: row.saved.clone(),
+                    digest: row.digest.clone(),
+                });
+            if let Err(e) = n.begin(&id, &note).and_then(|()| n.checkpoint(&id, lines)) {
+                n.end(&id);
+                return Err(e);
+            }
+        } else if let Some(n) = self.0.notes() {
             // A copy is just as safe without the note, for example when a name can't be written down.
             if n.begin(&id, &note).is_err() {
                 n.end(&id);
             }
         }
         let mut run = Run {
+            replacements: p.replacements,
             from_name: p.from.as_ref().map_or_else(|| "Chosen files".into(), Root::name),
             from: p.from,
             to: p.to,
@@ -391,7 +419,6 @@ impl Transfers {
         run.rows = run.entries.iter().map(|_| Row::new()).collect();
         for (i, row) in rows.into_iter().enumerate() {
             if row.state.finished() {
-                self.0.note_over(&id, i, &row);
                 run.end_row(i, row);
             }
         }
@@ -479,9 +506,11 @@ impl Transfers {
         for h in std::mem::take(&mut r.partial) {
             transfer::clear_staged(&r.to, &h);
         }
-        if let Some(c) = conflict {
-            r.conflict = c;
-        }
+        r.replacements.clear();
+        r.conflict = match conflict.unwrap_or(r.conflict) {
+            Conflict::Replace => Conflict::Ask,
+            policy => policy,
+        };
         let mut entries = (*r.entries).clone();
         for (i, e) in entries.iter_mut().enumerate() {
             let state = r.rows[i].state;
@@ -612,15 +641,21 @@ impl Transfers {
         }
         let started = self.begin(
             Prepared {
+                replacements: HashMap::new(),
                 from,
                 to,
                 list: entries,
                 left_out: vec![],
                 left_out_count: 0,
                 remove: note.remove,
-                conflict: note.conflict,
+                conflict: if note.conflict == Conflict::Replace {
+                    Conflict::Ask
+                } else {
+                    note.conflict
+                },
             },
             rows,
+            Some(&n),
         )?;
         n.forget(id)?;
         Ok(started)
@@ -786,9 +821,36 @@ impl Inner {
         let mut unlucky: Vec<usize> = vec![];
         let mut end = None;
         for i in 0..count {
-            let done = self.lock().runs.get(id).is_none_or(|r| r.rows[i].state.finished());
-            if done {
-                continue;
+            // Saved paths are hints. Recheck even same-length copies, outside the queue lock.
+            let previous = {
+                let s = self.lock();
+                let Some(run) = s.runs.get(id) else { return };
+                let row = &run.rows[i];
+                if row.state == FileState::Skipped {
+                    continue;
+                }
+                row.saved
+                    .clone()
+                    .zip(row.digest.clone())
+                    .map(|(rel, digest)| (run.to.clone(), rel, digest))
+            };
+            if let Some((root, rel, digest)) = previous {
+                let result = self
+                    .permission(id)
+                    .and_then(|()| transfer::verify_saved(&root, &rel, &digest, &mut |_| self.permission(id)));
+                let mut s = self.lock();
+                let Some(run) = s.runs.get_mut(id) else { return };
+                match result {
+                    Ok(identity) => {
+                        run.written.extend(identity.file_key());
+                        continue;
+                    }
+                    Err(FfError::Cancelled) => {
+                        end = Some((TransferState::Cancelled, None));
+                        break;
+                    }
+                    Err(_) => run.again(i),
+                }
             }
             match self.file(id, i, &mut unlucky) {
                 After::Next => {}
@@ -834,7 +896,7 @@ impl Inner {
         if self.permission(id).is_err() {
             return After::Stop;
         }
-        let (entries, to, conflict, remove, written) = {
+        let (entries, to, conflict, remove, written, approved) = {
             let mut s = self.lock();
             let Some(r) = s.runs.get_mut(id) else {
                 return After::Stop;
@@ -843,7 +905,14 @@ impl Inner {
             r.current = Some(i);
             r.meter.last = Some(Instant::now());
             let written = std::mem::take(&mut r.written);
-            (r.entries.clone(), r.to.clone(), r.conflict, r.remove, written)
+            (
+                r.entries.clone(),
+                r.to.clone(),
+                r.conflict,
+                r.remove,
+                written,
+                r.replacements.remove(&i),
+            )
         };
         let e = &entries[i];
         let plan = transfer::Plan {
@@ -860,7 +929,7 @@ impl Inner {
                 n.add(id, &Line::Begun { i, hidden });
             }
         };
-        let r = copy(e, &plan, &mut begun, &mut |step, n| {
+        let r = copy_reviewed(e, &plan, approved.as_ref(), &mut begun, &mut |step, n| {
             self.moved(id, i, step, n);
             self.permission(id)
         });

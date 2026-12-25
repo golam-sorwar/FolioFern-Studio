@@ -2,7 +2,8 @@
 //! CSV, TSV and XLSX keep leading zeros, long digit IDs and quoted newlines.
 //! JSON, XML, HTML and Markdown use the readers in `sources`.
 //! Formulas are never evaluated and external workbook links are never followed.
-use super::sources::{import_html_tables, import_json, import_markdown_tables, import_xml};
+use super::dates::parse_date;
+use super::sources::{import_html_tables_with_options, import_json, import_markdown_tables_with_options, import_xml};
 use ff_core::{
     DataCellType, DataColumnMeta, DataImportOptions, DataRow, DataSourceKind, DataTable, FfError, Result, Warning,
 };
@@ -67,8 +68,10 @@ pub fn import_bytes(bytes: &[u8], file_name: &str, options: &DataImportOptions) 
     match ext.as_deref() {
         Some("json") => return import_json(bytes, file_name, options),
         Some("xml") => return import_xml(bytes, file_name, options),
-        Some("html" | "htm") => return import_html_tables(bytes, file_name, 0),
-        Some("md" | "markdown" | "mdown" | "mkd") => return import_markdown_tables(bytes, file_name, 0),
+        Some("html" | "htm") => return import_html_tables_with_options(bytes, file_name, 0, options),
+        Some("md" | "markdown" | "mdown" | "mkd") => {
+            return import_markdown_tables_with_options(bytes, file_name, 0, options)
+        }
         _ => {}
     }
     let is_zip_magic = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
@@ -618,8 +621,12 @@ fn import_xlsx(bytes: &[u8], file_name: &str, options: &DataImportOptions) -> Re
         has_external_links = true;
     }
 
-    let workbook_1904 =
-        xml_kids(book_doc.root(), "workbookPr").any(|n| matches!(xml_attr(n, "date1904"), Some("1" | "true")));
+    let workbook_1904 = xml_kids(book_doc.root(), "workbookPr").any(|n| {
+        xml_attr(n, "date1904").is_some_and(|v| {
+            let v = v.trim();
+            v == "1" || v.eq_ignore_ascii_case("true")
+        })
+    });
     let from_1904 = match options.date_convention.as_deref() {
         Some("1904") => true,
         Some("1900") => false,
@@ -811,6 +818,7 @@ fn parse_worksheet(
                 }
                 "inlineStr" => xml_text_runs(c_node),
                 "str" => raw_v.to_owned(),
+                "d" => raw_v.trim().to_owned(),
                 "b" => {
                     if matches!(raw_v.trim(), "1" | "true" | "TRUE") {
                         "true".into()
@@ -930,15 +938,15 @@ fn build_table(
             ));
         }
     }
-    let (mut headers, data_slice) = if use_header {
+    let (mut headers, data_start) = if use_header {
         if header_idx >= parsed.len() {
             return Err(FfError::invalid(format!(
                 "header row {header_idx} is past the end of the table ({} rows)",
                 parsed.len()
             )));
         }
-        let raw_headers = &parsed[header_idx].cells;
-        let hdrs: Vec<String> = raw_headers
+        let hdrs: Vec<String> = parsed[header_idx]
+            .cells
             .iter()
             .enumerate()
             .map(|(i, h)| {
@@ -949,15 +957,15 @@ fn build_table(
                 }
             })
             .collect();
-        (hdrs, &parsed[header_idx + 1..])
+        (hdrs, header_idx + 1)
     } else {
         let max_cols = parsed.iter().map(|r| r.cells.len()).max().unwrap_or(0);
         let hdrs = (0..max_cols).map(|i| format!("Column {}", i + 1)).collect();
-        (hdrs, parsed.as_slice())
+        (hdrs, 0)
     };
 
     let header_len = headers.len();
-    let max_cols = data_slice
+    let max_cols = parsed[data_start..]
         .iter()
         .map(|r| r.cells.len().max(r.formulas.len()))
         .max()
@@ -973,11 +981,11 @@ fn build_table(
     warnings.extend(number_shared_headers(&mut headers));
 
     let mut ragged_count = 0usize;
-    let mut rows = Vec::with_capacity(data_slice.len());
-    for pr in data_slice {
+    let mut rows = Vec::with_capacity(parsed.len().saturating_sub(data_start));
+    for pr in parsed.into_iter().skip(data_start) {
         let orig_len = pr.cells.len();
-        let mut cells = pr.cells.clone();
-        let mut doubtful = pr.doubtful.clone();
+        let mut cells = pr.cells;
+        let mut doubtful = pr.doubtful;
         if use_header && orig_len != header_len {
             ragged_count += 1;
             let start = orig_len.min(header_len);
@@ -991,7 +999,7 @@ fn build_table(
         if cells.len() < max_cols {
             cells.resize(max_cols, String::new());
         }
-        let mut formulas = pr.formulas.clone();
+        let mut formulas = pr.formulas;
         if !formulas.is_empty() && formulas.len() < max_cols {
             formulas.resize(max_cols, None);
         }
@@ -1012,7 +1020,7 @@ fn build_table(
         ));
     }
 
-    let columns = infer_columns(&headers, &rows);
+    let columns = infer_columns(&headers, &rows, &meta.date_convention);
 
     Ok(DataTable {
         source_name: meta.source_name.to_owned(),
@@ -1059,7 +1067,7 @@ pub(crate) fn number_shared_headers(headers: &mut [String]) -> Option<Warning> {
     })
 }
 
-fn infer_columns(headers: &[String], rows: &[DataRow]) -> Vec<DataColumnMeta> {
+fn infer_columns(headers: &[String], rows: &[DataRow], date_convention: &str) -> Vec<DataColumnMeta> {
     headers
         .iter()
         .enumerate()
@@ -1099,7 +1107,7 @@ fn infer_columns(headers: &[String], rows: &[DataRow]) -> Vec<DataColumnMeta> {
                 if all_decimal && !is_int && !is_plain_decimal(trimmed) {
                     all_decimal = false;
                 }
-                if all_date && !is_iso_date_like(trimmed) {
+                if all_date && parse_date(trimmed, date_convention).is_none() {
                     all_date = false;
                 }
             }
@@ -1154,26 +1162,6 @@ fn is_plain_decimal(s: &str) -> bool {
     (!whole.is_empty() || !frac.is_empty())
         && whole.bytes().all(|b| b.is_ascii_digit())
         && frac.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn is_iso_date_like(s: &str) -> bool {
-    let date_part = s.split([' ', 'T']).next().unwrap_or(s);
-    let bytes = date_part.as_bytes();
-    if !date_part.is_ascii() || bytes.len() != 10 {
-        return false;
-    }
-    let sep = bytes[4];
-    if (sep != b'-' && sep != b'/') || bytes[7] != sep {
-        return false;
-    }
-    let (Ok(y), Ok(m), Ok(d)) = (
-        date_part[0..4].parse::<i32>(),
-        date_part[5..7].parse::<u32>(),
-        date_part[8..10].parse::<u32>(),
-    ) else {
-        return false;
-    };
-    (1000..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
 }
 
 #[cfg(test)]
@@ -1383,5 +1371,152 @@ mod tests {
         )
         .unwrap();
         assert_eq!(explicit.headers[0], "https://example.test/export");
+    }
+
+    #[test]
+    fn html_and_markdown_imports_keep_the_chosen_date_convention() {
+        let opts = DataImportOptions {
+            date_convention: Some("dmy".into()),
+            ..opts_with_header()
+        };
+        let html = import_bytes(
+            b"<table><tr><th>day</th></tr><tr><td>01/02/2025</td></tr></table>",
+            "people.html",
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(html.date_convention, "dmy");
+        assert_eq!(html.columns[0].inferred, DataCellType::Date);
+        let md = import_bytes(b"| day |\n| --- |\n| 01/02/2025 |\n", "people.md", &opts).unwrap();
+        assert_eq!(md.date_convention, "dmy");
+        assert_eq!(md.columns[0].inferred, DataCellType::Date);
+    }
+
+    #[test]
+    fn date_column_metadata_follows_the_chosen_convention() {
+        let csv = "id,day\n1,25/04/2026\n2,03/04/2026\n";
+        let dmy = import_bytes(
+            csv.as_bytes(),
+            "dmy.csv",
+            &DataImportOptions {
+                date_convention: Some("dmy".into()),
+                ..opts_with_header()
+            },
+        )
+        .unwrap();
+        assert_eq!(dmy.date_convention, "dmy");
+        assert_eq!(dmy.columns[1].inferred, DataCellType::Date);
+        assert_eq!(dmy.rows[0].cells[1], "25/04/2026");
+        assert_eq!(dmy.rows[1].cells[1], "03/04/2026");
+
+        // Under the default year-first convention, day-first slash dates are not dates.
+        let ymd = import_bytes(csv.as_bytes(), "ymd.csv", &opts_with_header()).unwrap();
+        assert_eq!(ymd.date_convention, "ymd");
+        assert_eq!(ymd.columns[1].inferred, DataCellType::Text);
+
+        let mdy_csv = "id,day\n1,04/25/2026\n2,03/04/2026\n";
+        let mdy = import_bytes(
+            mdy_csv.as_bytes(),
+            "mdy.csv",
+            &DataImportOptions {
+                date_convention: Some("mdy".into()),
+                ..opts_with_header()
+            },
+        )
+        .unwrap();
+        assert_eq!(mdy.date_convention, "mdy");
+        assert_eq!(mdy.columns[1].inferred, DataCellType::Date);
+    }
+
+    #[test]
+    fn xlsx_decodes_1900_and_1904_date_systems_accurately() {
+        let ns = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"";
+        let make_book = |workbook_pr: &str, rows_xml: &str| -> Vec<u8> {
+            let sheet_xml = format!(
+                "{}<worksheet {ns}><sheetData>\
+                 <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>id</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t>day</t></is></c></row>\
+                 {rows_xml}\
+                 </sheetData></worksheet>",
+                ooxml::HEAD
+            );
+            let styles_xml = format!(
+                "{}<styleSheet {ns}><cellXfs count=\"2\"><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/></cellXfs></styleSheet>",
+                ooxml::HEAD
+            );
+            let workbook_xml = format!(
+                "{}<workbook {ns} xmlns:r=\"{}\">{workbook_pr}<sheets><sheet name=\"Dates\" sheetId=\"1\" r:id=\"r1\"/></sheets></workbook>",
+                ooxml::HEAD,
+                ooxml::REL
+            );
+            let parts = vec![
+                (
+                    "[Content_Types].xml".into(),
+                    ooxml::types(&[
+                        ("/xl/workbook.xml".into(), "spreadsheetml.sheet.main"),
+                        ("/xl/styles.xml".into(), "spreadsheetml.styles"),
+                        ("/xl/worksheets/sheet1.xml".into(), "spreadsheetml.worksheet"),
+                    ])
+                    .into_bytes(),
+                ),
+                (
+                    "_rels/.rels".into(),
+                    ooxml::rels(&[("d1", "officeDocument", "xl/workbook.xml")]).into_bytes(),
+                ),
+                ("xl/workbook.xml".into(), workbook_xml.into_bytes()),
+                ("xl/styles.xml".into(), styles_xml.into_bytes()),
+                (
+                    "xl/_rels/workbook.xml.rels".into(),
+                    ooxml::rels(&[
+                        ("r1", "worksheet", "worksheets/sheet1.xml"),
+                        ("st", "styles", "styles.xml"),
+                    ])
+                    .into_bytes(),
+                ),
+                ("xl/worksheets/sheet1.xml".into(), sheet_xml.into_bytes()),
+            ];
+            ooxml::package(&parts).unwrap()
+        };
+
+        let rows_1900 = "\
+            <row r=\"2\"><c r=\"A2\"><v>1</v></c><c r=\"B2\" s=\"1\"><v>1</v></c></row>\
+            <row r=\"3\"><c r=\"A3\"><v>2</v></c><c r=\"B3\" s=\"1\"><v>59</v></c></row>\
+            <row r=\"4\"><c r=\"A4\"><v>3</v></c><c r=\"B4\" s=\"1\"><v>61</v></c></row>\
+            <row r=\"5\"><c r=\"A5\"><v>4</v></c><c r=\"B5\" s=\"1\"><v>45351</v></c></row>\
+            <row r=\"6\"><c r=\"A6\"><v>5</v></c><c r=\"B6\" s=\"1\"><v>46137</v></c></row>";
+        let book_1900 = make_book("", rows_1900);
+        let t1900 = import_bytes(&book_1900, "dates1900.xlsx", &opts_with_header()).unwrap();
+        assert_eq!(t1900.date_convention, "1900");
+        assert_eq!(t1900.columns[1].inferred, DataCellType::Date);
+        let days_1900: Vec<&str> = t1900.rows.iter().map(|r| r.cells[1].as_str()).collect();
+        assert_eq!(
+            days_1900,
+            vec!["1900-01-01", "1900-02-28", "1900-03-01", "2024-02-29", "2026-04-25"]
+        );
+
+        let rows_1904 = "\
+            <row r=\"2\"><c r=\"A2\"><v>1</v></c><c r=\"B2\" s=\"1\"><v>0</v></c></row>\
+            <row r=\"3\"><c r=\"A3\"><v>2</v></c><c r=\"B3\" s=\"1\"><v>1</v></c></row>\
+            <row r=\"4\"><c r=\"A4\"><v>3</v></c><c r=\"B4\" s=\"1\"><v>59</v></c></row>\
+            <row r=\"5\"><c r=\"A5\"><v>4</v></c><c r=\"B5\" s=\"1\"><v>60</v></c></row>\
+            <row r=\"6\"><c r=\"A6\"><v>5</v></c><c r=\"B6\" s=\"1\"><v>43889</v></c></row>\
+            <row r=\"7\"><c r=\"A7\"><v>6</v></c><c r=\"B7\" s=\"1\"><v>44675</v></c></row>";
+        for pr in ["<workbookPr date1904=\"1\"/>", "<workbookPr date1904=\"true\"/>"] {
+            let book_1904 = make_book(pr, rows_1904);
+            let t1904 = import_bytes(&book_1904, "dates1904.xlsx", &opts_with_header()).unwrap();
+            assert_eq!(t1904.date_convention, "1904");
+            assert_eq!(t1904.columns[1].inferred, DataCellType::Date);
+            let days_1904: Vec<&str> = t1904.rows.iter().map(|r| r.cells[1].as_str()).collect();
+            assert_eq!(
+                days_1904,
+                vec![
+                    "1904-01-01",
+                    "1904-01-02",
+                    "1904-02-29",
+                    "1904-03-01",
+                    "2024-02-29",
+                    "2026-04-25",
+                ]
+            );
+        }
     }
 }

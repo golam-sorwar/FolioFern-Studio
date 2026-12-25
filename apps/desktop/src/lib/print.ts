@@ -679,7 +679,7 @@ export function imagePlan(page: { width: number; height: number }, tile = PRINT_
 }
 
 /** Batch printing in explicit order, with safe stopping and retries. */
-export type PrintJobStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain' | 'skipped';
+export type PrintJobStatus = 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain' | 'dialog' | 'skipped';
 export interface PrintJob {
   id: string;
   name: string;
@@ -763,7 +763,7 @@ export interface QueueDraftJob {
   proofSent?: boolean;
 }
 export const QUEUE_STORAGE_KEY = 'quirehut.print.queue';
-const queueStatuses: readonly PrintJobStatus[] = ['pending', 'sending', 'sent', 'failed', 'uncertain', 'skipped'];
+const queueStatuses: readonly PrintJobStatus[] = ['pending', 'sending', 'sent', 'failed', 'uncertain', 'dialog', 'skipped'];
 const cleanText = (v: unknown, max: number): string | null => {
   if (typeof v !== 'string') return null;
   const t = v.trim();
@@ -964,6 +964,9 @@ export function recoveryFor(
   return null;
 }
 
+let preparing = false;
+let clearDialog: (() => void) | undefined;
+
 /** Prints page pictures through the system dialog, without the application's name in headers. */
 export async function printPages(
   session: string,
@@ -976,15 +979,32 @@ export async function printPages(
     sheet = new CSSStyleSheet(),
     urls: string[] = [],
     first = pages[list[0] ?? 0];
-  if (!first) return;
+  if (preparing) throw new Error('Another document is being prepared.');
+  if (!list.length || !first) throw new Error('Choose a page to print.');
   host.id = 'sheets';
   sheet.replaceSync(`@page { size: ${first.width}pt ${first.height}pt; margin: 0 }`);
-  const name = document.title;
+  preparing = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let name = '';
+  function clear() {
+    clearTimeout(timer);
+    window.removeEventListener('afterprint', clear);
+    host.remove();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+    urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+    if (clearDialog === clear) {
+      document.title = name;
+      clearDialog = undefined;
+    }
+  }
+  function check(n: number) {
+    if (!progress(n)) throw new Error('Print preparation cancelled.');
+  }
   try {
     for (const [n, i] of list.entries()) {
-      if (!progress(n)) return;
+      check(n);
       const p = pages[i];
-      if (!p) continue;
+      if (!p) throw new Error('Check the page numbers.');
       const plan = imagePlan(p),
         c = document.createElement('canvas');
       c.width = plan.width;
@@ -992,7 +1012,7 @@ export async function printPages(
       const ctx = c.getContext('2d');
       if (!ctx) throw new Error('print');
       for (const span of plan.spans) {
-        if (!progress(n)) return;
+        check(n);
         const piece = paint(
           await draw('tile', {
             session,
@@ -1016,19 +1036,21 @@ export async function printPages(
       host.append(img);
       await img.decode();
     }
+    check(list.length - 1);
+    // Native dialogs may return before printing or omit afterprint entirely.
+    clearDialog?.();
+    name = document.title;
+    clearDialog = clear;
+    window.addEventListener('afterprint', clear);
     document.adoptedStyleSheets.push(sheet);
     document.body.append(host);
     document.title = stem(title);
     await windowDo('print');
+    if (clearDialog === clear) timer = setTimeout(clear, 60_000);
+  } catch (e) {
+    clear();
+    throw e;
   } finally {
-    // Some systems return before the pages have been handed over.
-    setTimeout(() => {
-      host.remove();
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
-      urls.forEach((u) => URL.revokeObjectURL(u));
-    }, 60_000);
-    setTimeout(() => {
-      document.title = name;
-    }, 1500);
+    preparing = false;
   }
 }

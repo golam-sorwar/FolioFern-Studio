@@ -5,6 +5,7 @@ use ff_core::{
     recipe::{Conflict, Recipe},
     *,
 };
+use ff_mail::{MailInboxQuery, MailProject};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -470,6 +471,92 @@ pub enum Command {
         keep: Option<bool>,
     },
 
+    MailWorkspace,
+    MailNewProject {
+        name: String,
+        color: Option<String>,
+    },
+    MailUpdateProject {
+        project: MailProject,
+    },
+    MailDeleteProject {
+        project: String,
+    },
+    MailStartProject {
+        project: String,
+    },
+    MailStopProject {
+        project: String,
+    },
+    MailTestConnection {
+        project: String,
+    },
+    MailSendSample {
+        project: String,
+        #[serde(default)]
+        to: String,
+    },
+    MailInbox {
+        project: String,
+        #[serde(default)]
+        query: MailInboxQuery,
+    },
+    MailMessage {
+        project: String,
+        id: i64,
+        #[serde(default)]
+        mark_read: bool,
+    },
+    MailSetFlags {
+        project: String,
+        ids: Vec<i64>,
+        #[serde(default)]
+        read: Option<bool>,
+        #[serde(default)]
+        starred: Option<bool>,
+        #[serde(default)]
+        folder: Option<String>,
+        #[serde(default)]
+        add_tag: Option<String>,
+        #[serde(default)]
+        remove_tag: Option<String>,
+    },
+    MailDeleteMessages {
+        project: String,
+        ids: Vec<i64>,
+    },
+    MailClearInbox {
+        project: String,
+    },
+    MailAttempts {
+        project: String,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    MailSaveMessage {
+        project: String,
+        id: i64,
+    },
+    MailSaveAttachment {
+        project: String,
+        id: i64,
+        index: u32,
+    },
+    MailImportMessages {
+        project: String,
+    },
+    MailExportMbox {
+        project: String,
+    },
+    MailCompare {
+        project: String,
+        left: i64,
+        right: i64,
+    },
+    MailDisableSimulations {
+        project: String,
+    },
+
     Settings,
     SetSettings {
         settings: Settings,
@@ -628,6 +715,9 @@ pub enum Command {
         manifest: serde_json::Value,
         #[serde(default)]
         policy: String,
+        #[serde(default)]
+        #[ts(type = "Record<string, string>")]
+        replacements: serde_json::Value,
     },
 }
 
@@ -635,6 +725,8 @@ pub enum Command {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Compared {
+    #[serde(default)]
+    pub transforms: Option<crate::recovery::Transforms>,
     pub left: ComparedSide,
     pub right: ComparedSide,
     pub options: ReconcileOptions,
@@ -699,6 +791,11 @@ pub enum Event {
         change: MarkdownChange,
     },
     Transfer(TransferStatus),
+    /// A local Email Sandbox project changed: `message`, `attempt`, `flags`, `status` or `projects`.
+    Mail {
+        project: String,
+        kind: String,
+    },
 }
 
 /// The folder for temporary files of the queue. Its name is shown, never its place.

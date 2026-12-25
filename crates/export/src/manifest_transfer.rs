@@ -6,8 +6,10 @@
 //! and recorded in the session state file so an interrupted transfer resumes without duplicating
 //! already verified items.
 use crate::{
+    fold,
     names::numbered,
-    publish::{place, staged_name, Outcome, Staged},
+    publish::{place, staged_name, Identity, Outcome, Staged},
+    transfer::{check_copy, verify_saved, Root},
 };
 use ff_core::{recipe::Conflict, FfError, Result};
 use serde::{Deserialize, Serialize};
@@ -111,6 +113,9 @@ pub struct ReceivePlan {
     pub already_verified_files: usize,
     pub review_required_files: usize,
     pub conflict_files: usize,
+    /// Only files the user can explicitly agree to replace, bound to the reviewed bytes.
+    #[serde(default)]
+    pub replacements: BTreeMap<String, String>,
     pub items: Vec<ReceivePlanItem>,
 }
 
@@ -215,13 +220,15 @@ pub fn build_send_manifest(root: &Path, selected: Option<&[PathBuf]>) -> Result<
         });
     }
 
-    Ok(TransferManifest {
+    let manifest = TransferManifest {
         version: MANIFEST_VERSION,
         session_id: format!("{:032x}", rand::random::<u128>()),
         total_files: entries.len(),
         total_bytes,
         entries,
-    })
+    };
+    validate_manifest(&manifest)?;
+    Ok(manifest)
 }
 
 /// Inspects a manifest against `source_root`, `dest_root`, and an optional persisted session state.
@@ -252,6 +259,7 @@ pub fn review_receive_plan(
     }
 
     let mut items = Vec::with_capacity(manifest.entries.len());
+    let mut replacements = BTreeMap::new();
     let mut pending_files = 0usize;
     let mut already_verified_files = 0usize;
     let mut review_required_files = 0usize;
@@ -362,6 +370,9 @@ pub fn review_receive_plan(
                     });
                 }
                 ReceiveConflictPolicy::Replace => {
+                    let dest = canonical_dest.as_deref().ok_or(FfError::InputChanged)?;
+                    let mark = replacement_mark(&canonical_source, dest, &manifest.session_id, entry, None)?;
+                    replacements.insert(entry.relative_path.clone(), mark);
                     pending_files += 1;
                     items.push(ReceivePlanItem {
                         relative_path: entry.relative_path.clone(),
@@ -406,8 +417,60 @@ pub fn review_receive_plan(
         already_verified_files,
         review_required_files,
         conflict_files,
+        replacements,
         items,
     })
+}
+
+// The file may have changed without changing length or modification time. Re-read its bytes
+// at commit and bind the review to both folders without exposing either path to the page.
+fn replacement_mark(
+    source: &Path,
+    dest: &Path,
+    session: &str,
+    entry: &TransferManifestEntry,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<String> {
+    let rel = validate_relative_path(&entry.relative_path)?;
+    let mut file = open_file_no_symlink(dest, &rel)?;
+    let identity = Identity::of_file(&file)?;
+    let (digest, len) = hash_file(&mut file, Some(identity.len), cancel)?;
+    if len != identity.len {
+        return Err(FfError::InputChanged);
+    }
+    check_copy(&Root::new(dest)?, &rel, &identity)?;
+    let mut hash = Sha256::new();
+    for dir in [source, dest] {
+        hash.update(dir.as_os_str().as_encoded_bytes());
+        hash.update([0]);
+    }
+    hash.update(serde_json::to_vec(&(session, entry, identity)).map_err(|_| FfError::InputChanged)?);
+    hash.update(digest);
+    Ok(hex(&hash.finalize().into()))
+}
+
+/// A progress file may live inside either folder, but must never stand in for a transferred file.
+pub fn check_session_path(manifest: &TransferManifest, source: &Path, dest: &Path, path: &Path) -> Result<()> {
+    let state = resolved(path);
+    for root in [source, dest] {
+        let Ok(rel) = state.strip_prefix(resolved(root)) else {
+            continue;
+        };
+        // Removable volumes may ignore case or Unicode form even when the host normally distinguishes them.
+        // Reserve progress names independently of either before a file exists.
+        let folded = fold::rel_key(&crate::transfer::shown(rel));
+        if rel.as_os_str().is_empty()
+            || manifest.entries.iter().any(|entry| {
+                let item = fold::rel_key(&entry.relative_path);
+                folded == item || folded.starts_with(&format!("{item}/")) || item.starts_with(&format!("{folded}/"))
+            })
+        {
+            return Err(FfError::invalid(
+                "the progress file conflicts with a transfer file. Choose a different state path",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Executes a resumable, verified receive session from `source_root` into `dest_root`.
@@ -423,9 +486,28 @@ pub fn execute_receive_session(
     policy: ReceiveConflictPolicy,
     cancel: &dyn Fn() -> bool,
 ) -> Result<ReceiveReport> {
+    execute_reviewed_session(manifest, source_root, dest_root, state_path, policy, None, cancel)
+}
+
+/// The desktop supplies its reviewed files even when the list is empty. A direct command
+/// with an explicit replacement policy can instead approve the current destination at launch.
+pub fn execute_reviewed_session(
+    manifest: &TransferManifest,
+    source_root: &Path,
+    dest_root: &Path,
+    state_path: &Path,
+    policy: ReceiveConflictPolicy,
+    replacements: Option<&BTreeMap<String, String>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<ReceiveReport> {
     validate_manifest(manifest)?;
     let canonical_source = canonical_dir(source_root)?;
+    check_session_path(manifest, &canonical_source, dest_root, state_path)?;
+    let mut checkpoint = checkpoint_identity(state_path)?;
     let earlier = load_session_state(state_path)?;
+    if checkpoint.is_some() != earlier.is_some() {
+        return Err(FfError::InputChanged);
+    }
 
     match fs::symlink_metadata(dest_root) {
         Ok(m) if m.file_type().is_symlink() => {
@@ -437,7 +519,7 @@ pub fn execute_receive_session(
             // A folder that held copies and is gone may be on a drive that is away. Making it
             // again would fill the disk underneath instead.
             let gone = destination_key(&resolved(dest_root));
-            if earlier.as_ref().is_some_and(|s| s.destinations.contains_key(&gone)) {
+            if replacements.is_some() || earlier.as_ref().is_some_and(|s| s.destinations.contains_key(&gone)) {
                 return Err(FfError::invalid(
                     "the folder that files were copied to is not there. Connect its drive, or choose another folder",
                 ));
@@ -451,6 +533,7 @@ pub fn execute_receive_session(
         return Err(FfError::invalid("destination folder cannot be the source folder"));
     }
 
+    let destination = Root::new(&canonical_dest)?;
     let mut state = match earlier {
         Some(existing) => {
             validate_session_state(&existing, manifest)?;
@@ -465,6 +548,15 @@ pub fn execute_receive_session(
             destinations: BTreeMap::new(),
         },
     };
+
+    // Reserve the name before numbering copies so that a generated name cannot take it.
+    if checkpoint.is_none()
+        && policy == ReceiveConflictPolicy::KeepBoth
+        && resolved(state_path).starts_with(&canonical_dest)
+        && !cancel()
+    {
+        checkpoint = Some(write_checkpoint(state_path, &state, None)?);
+    }
 
     let mut report = ReceiveReport {
         session_id: manifest.session_id.clone(),
@@ -561,10 +653,9 @@ pub fn execute_receive_session(
         let probe = probe_destination(&canonical_dest, &rel);
         let place_conflict = match probe {
             DestProbe::Free => match policy {
-                ReceiveConflictPolicy::Review => Conflict::Ask,
+                ReceiveConflictPolicy::Review | ReceiveConflictPolicy::Replace => Conflict::Ask,
                 ReceiveConflictPolicy::Skip => Conflict::Skip,
                 ReceiveConflictPolicy::KeepBoth => Conflict::Number,
-                ReceiveConflictPolicy::Replace => Conflict::Replace,
             },
             DestProbe::ExistingFile => match policy {
                 ReceiveConflictPolicy::Review => {
@@ -657,9 +748,40 @@ pub fn execute_receive_session(
             continue;
         };
 
+        destination.check()?;
+        let previous = (place_conflict == Conflict::Replace)
+            .then(|| Identity::of(&dest_dir.join(file_name)))
+            .transpose()?;
         let staged = Staged(dest_dir.join(staged_name()));
+        let commit = || {
+            destination.check()?;
+            if checkpoint_identity(state_path)? != checkpoint {
+                return Err(FfError::InputChanged);
+            }
+            if let Some(identity) = &previous {
+                if checkpoint.as_ref().is_some_and(|c| c.same_file(identity)) {
+                    return Err(FfError::DestinationExists);
+                }
+                if let Some(approved) = replacements {
+                    let mark = approved.get(&entry.relative_path).ok_or(FfError::DestinationExists)?;
+                    let current = replacement_mark(
+                        &canonical_source,
+                        &canonical_dest,
+                        &manifest.session_id,
+                        entry,
+                        Some(cancel),
+                    )
+                    .map_err(|_| FfError::DestinationExists)?;
+                    if &current != mark {
+                        return Err(FfError::DestinationExists);
+                    }
+                }
+                check_copy(&destination, &rel, identity).map_err(|_| FfError::DestinationExists)?;
+            }
+            place(&staged.0, &dest_dir, file_name, place_conflict)
+        };
         match copy_and_verify_staged(&mut src, &staged.0, entry.bytes, &expected_sha, cancel) {
-            StagedCopyResult::Verified(verified_sha) => match place(&staged.0, &dest_dir, file_name, place_conflict) {
+            StagedCopyResult::Verified(verified_sha) => match commit() {
                 Ok(Outcome::Saved(saved_path)) => {
                     let saved_rel = saved_path
                         .strip_prefix(&canonical_dest)
@@ -672,7 +794,7 @@ pub fn execute_receive_session(
                             .or_default()
                             .insert(entry.relative_path.clone(), saved.clone());
                     }
-                    save_session_state(state_path, &state)?;
+                    checkpoint = Some(write_checkpoint(state_path, &state, checkpoint.as_ref())?);
                     report.copied_files += 1;
                     report.copied_bytes = report.copied_bytes.saturating_add(entry.bytes);
                     report.items.push(ReceiveItemReport {
@@ -707,7 +829,7 @@ pub fn execute_receive_session(
                         verified_sha256: None,
                         state: ReceiveItemState::DestinationConflict,
                         saved_relative_path: None,
-                        detail: Some("destination file appeared before commit; review required".into()),
+                        detail: Some("destination file appeared or changed before commit; review required".into()),
                     });
                 }
                 Err(e) => {
@@ -805,28 +927,64 @@ pub fn load_session_state(path: &Path) -> Result<Option<ReceiveSessionState>> {
 
 /// Persists [`ReceiveSessionState`] atomically via a sibling temporary file and rename.
 pub fn save_session_state(path: &Path, state: &ReceiveSessionState) -> Result<()> {
-    if let Ok(m) = fs::symlink_metadata(path) {
-        if m.file_type().is_symlink() {
-            return Err(FfError::invalid("session state path cannot be a symbolic link"));
-        }
-        if !m.is_file() {
-            return Err(FfError::invalid("session state path is not a regular file"));
+    let previous = checkpoint_identity(path)?;
+    if let Some(existing) = load_session_state(path)? {
+        if existing.session_id != state.session_id {
+            return Err(FfError::DestinationExists);
         }
     }
+    write_checkpoint(path, state, previous.as_ref()).map(|_| ())
+}
+
+fn checkpoint_identity(path: &Path) -> Result<Option<Identity>> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => Ok(Some(Identity::of(path)?)),
+        Ok(_) => Err(FfError::invalid("the progress file must be a regular file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Publish a new list without replacing an earlier list or one of its own inputs.
+pub fn save_new_manifest(path: &Path, manifest: &TransferManifest) -> Result<()> {
+    validate_manifest(manifest)?;
+    write_json(path, manifest, None).map(|_| ())
+}
+
+fn write_checkpoint(path: &Path, state: &ReceiveSessionState, previous: Option<&Identity>) -> Result<Identity> {
+    write_json(path, state, previous)
+}
+
+fn write_json(path: &Path, value: &impl Serialize, previous: Option<&Identity>) -> Result<Identity> {
     let parent = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
     fs::create_dir_all(parent)?;
-    let payload = serde_json::to_vec_pretty(state).map_err(|e| FfError::invalid(format!("session state: {e}")))?;
     let staged = Staged(parent.join(staged_name()));
     let mut out = OpenOptions::new().write(true).create_new(true).open(&staged.0)?;
-    out.write_all(&payload)?;
+    {
+        let mut writer = io::BufWriter::new(&mut out);
+        serde_json::to_writer_pretty(&mut writer, value)
+            .map_err(|e| FfError::invalid(format!("transfer file: {e}")))?;
+        writer.flush()?;
+    }
     out.sync_all()?;
     drop(out);
-    fs::rename(&staged.0, path)?;
-    sync_dir(parent);
-    Ok(())
+    let saved = Identity::of(&staged.0)?;
+    if let Some(expected) = previous {
+        if checkpoint_identity(path)?.as_ref() != Some(expected) {
+            return Err(FfError::InputChanged);
+        }
+        fs::rename(&staged.0, path)?;
+        sync_dir(parent);
+    } else if let Some(name) = path.file_name().and_then(OsStr::to_str) {
+        place(&staged.0, parent, name, Conflict::Ask)?;
+    } else {
+        fs::hard_link(&staged.0, path)?;
+        sync_dir(parent);
+    }
+    Ok(saved)
 }
 
 fn canonical_dir(path: &Path) -> Result<PathBuf> {
@@ -994,11 +1152,17 @@ pub fn validate_manifest(manifest: &TransferManifest) -> Result<()> {
     }
 
     let mut seen = BTreeSet::new();
+    let mut portable = BTreeSet::new();
     let mut total_bytes = 0u64;
     for entry in &manifest.entries {
         validate_relative_path(&entry.relative_path)?;
         if !seen.insert(entry.relative_path.as_str()) {
             return Err(FfError::invalid("manifest contains duplicate relative paths"));
+        }
+        if !portable.insert(fold::rel_key(&entry.relative_path)) {
+            return Err(FfError::invalid(
+                "manifest contains paths that differ only by letter case or Unicode form",
+            ));
         }
         if entry.sha256.len() != 64 || !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(FfError::invalid("manifest contains a malformed SHA-256 digest"));
@@ -1006,6 +1170,14 @@ pub fn validate_manifest(manifest: &TransferManifest) -> Result<()> {
         total_bytes = total_bytes
             .checked_add(entry.bytes)
             .ok_or_else(|| FfError::invalid("manifest total byte count overflows"))?;
+    }
+    for key in &portable {
+        for (idx, _) in key.match_indices('/') {
+            let prefix = &key[..idx];
+            if portable.contains(prefix) {
+                return Err(FfError::invalid("manifest uses one name as both a file and a folder"));
+            }
+        }
     }
     if total_bytes != manifest.total_bytes {
         return Err(FfError::invalid("manifest total bytes do not match its entries"));
@@ -1053,16 +1225,27 @@ fn verified_copy(
     let noted = state
         .and_then(|s| s.destinations.get(&destination_key(canonical_dest)))
         .and_then(|d| d.get(&entry.relative_path));
-    let expected_sha = entry.sha256.to_ascii_lowercase();
+    let destination = Root::new(canonical_dest).ok()?;
+    let expected = entry.sha256.to_ascii_lowercase();
     noted
+        .filter(|name| **name != entry.relative_path)
         .into_iter()
         .chain([&entry.relative_path])
         .find(|name| {
             validate_relative_path(name).is_ok_and(|rel| {
-                matches!(
-                    open_source_verified(canonical_dest, &rel, entry.bytes, &expected_sha, cancel),
-                    OpenSourceResult::Verified(_)
-                )
+                if !resolve_existing_no_symlink(canonical_dest, &rel)
+                    .is_ok_and(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == entry.bytes))
+                {
+                    return false;
+                }
+                verify_saved(&destination, &rel, &expected, &mut |_| {
+                    if cancel.is_some_and(|stop| stop()) {
+                        Err(FfError::Cancelled)
+                    } else {
+                        Ok(())
+                    }
+                })
+                .is_ok_and(|identity| identity.len == entry.bytes)
             })
         })
         .cloned()
@@ -1186,9 +1369,17 @@ fn next_numbered_relative(canonical_dest: &Path, rel: &Path) -> Result<String> {
     } else {
         canonical_dest.join(parent_rel)
     };
+    let existing: BTreeSet<String> = fs::read_dir(&parent_abs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| fold::component_key(&entry.file_name()))
+        .collect();
     for k in 2..MAX_KEEP_BOTH_ATTEMPTS {
         let candidate_name = numbered(file_name, k);
-        if parent_abs.join(&candidate_name).symlink_metadata().is_err() {
+        if !existing.contains(&fold::key(&candidate_name))
+            && parent_abs.join(&candidate_name).symlink_metadata().is_err()
+        {
             let candidate_rel = if parent_rel.as_os_str().is_empty() {
                 PathBuf::from(candidate_name)
             } else {
@@ -1710,6 +1901,60 @@ mod tests {
     }
 
     /// One source file, its manifest, and a place for the saved progress.
+    #[test]
+    fn writing_a_manifest_never_overwrites_its_inputs_or_an_existing_list() {
+        let (t, manifest) = one_file(b"original");
+        let input = t.path().join("src/alpha.bin");
+        assert_eq!(save_new_manifest(&input, &manifest), Err(FfError::DestinationExists));
+        assert_eq!(fs::read(input).unwrap(), b"original");
+        let list = t.path().join("list.json");
+        save_new_manifest(&list, &manifest).unwrap();
+        let decoded: TransferManifest = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+        assert_eq!(decoded, manifest);
+        assert_eq!(save_new_manifest(&list, &manifest), Err(FfError::DestinationExists));
+    }
+
+    #[test]
+    fn progress_cannot_overwrite_a_transfer_or_its_numbered_copy() {
+        let (t, manifest) = one_file(b"incoming");
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        let receive = |path: &Path, policy| execute_receive_session(&manifest, &src, &dst, path, policy, &|| false);
+        let target = dst.join("alpha.bin");
+        assert!(receive(&target, ReceiveConflictPolicy::Review).is_err());
+        assert!(receive(&dst.join("ALPHA.bin"), ReceiveConflictPolicy::Review).is_err());
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 0);
+        assert!(!target.exists());
+        fs::write(&target, b"old").unwrap();
+        let state = dst.join("alpha (2).bin");
+        let report = receive(&state, ReceiveConflictPolicy::KeepBoth).unwrap();
+        assert_eq!(report.copied_files, 1);
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(fs::read(dst.join("alpha (3).bin")).unwrap(), b"incoming");
+        assert_eq!(fs::read(src.join("alpha.bin")).unwrap(), b"incoming");
+        assert_eq!(
+            receive(&state, ReceiveConflictPolicy::KeepBoth)
+                .unwrap()
+                .already_verified_files,
+            1
+        );
+    }
+
+    #[test]
+    fn a_new_or_changed_file_is_never_replaced_by_transfer_progress() {
+        let t = tempdir().unwrap();
+        let path = t.path().join("state");
+        let state = ReceiveSessionState {
+            version: SESSION_STATE_VERSION,
+            session_id: "abc".into(),
+            destinations: BTreeMap::new(),
+        };
+        let previous = write_checkpoint(&path, &state, None).unwrap();
+        fs::write(&path, b"unexpected").unwrap();
+        assert!(write_checkpoint(&path, &state, None).is_err());
+        assert!(write_checkpoint(&path, &state, Some(&previous)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"unexpected");
+    }
+
     fn one_file(bytes: &[u8]) -> (tempfile::TempDir, TransferManifest) {
         let t = tempdir().unwrap();
         fs::create_dir(t.path().join("src")).unwrap();
@@ -1827,5 +2072,100 @@ mod tests {
         assert_eq!((full.failed_files, full.copied_files), (1, 0));
         assert_eq!(left, ["fill"], "nothing partial stays");
         assert_eq!(roomy.unwrap().copied_files, 1);
+    }
+
+    #[test]
+    fn offline_replace_does_not_overwrite_new_work_during_staging() {
+        for existing in [false, true] {
+            let (t, manifest) = one_file(b"copy this");
+            let dest = t.path().join("dst");
+            let target = dest.join("alpha.bin");
+            if existing {
+                fs::write(&target, b"old").unwrap();
+            }
+            let run = execute_receive_session(
+                &manifest,
+                &t.path().join("src"),
+                &dest,
+                &t.path().join("state.json"),
+                ReceiveConflictPolicy::Replace,
+                &|| {
+                    if fs::read_dir(&dest).unwrap().count() > usize::from(existing) {
+                        fs::write(&target, b"new work").unwrap();
+                    }
+                    false
+                },
+            )
+            .unwrap();
+            assert_eq!(fs::read(&target).unwrap(), b"new work");
+            assert_eq!((run.copied_files, run.conflict_files), (0, 1));
+        }
+    }
+
+    #[test]
+    fn offline_verification_rejects_a_disappearing_copy() {
+        let (t, manifest) = one_file(b"original");
+        let target = t.path().join("dst/alpha.bin");
+        fs::write(&target, b"original").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let report = into(&t, &manifest, "dst", &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                fs::remove_file(&target).unwrap();
+            }
+            false
+        })
+        .unwrap();
+        assert_eq!(report.already_verified_files, 0);
+        assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+
+    fn manual_manifest(paths: &[&str]) -> TransferManifest {
+        let entries: Vec<_> = paths
+            .iter()
+            .map(|path| TransferManifestEntry {
+                relative_path: (*path).into(),
+                bytes: 1,
+                sha256: "ab".repeat(32),
+                modified_secs: None,
+                modified_nanos: None,
+            })
+            .collect();
+        TransferManifest {
+            version: MANIFEST_VERSION,
+            session_id: "a".repeat(32),
+            total_files: entries.len(),
+            total_bytes: entries.len() as u64,
+            entries,
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_case_and_unicode_name_collisions() {
+        for paths in [
+            vec!["Report.txt", "report.txt"],
+            vec!["caf\u{e9}.txt", "cafe\u{301}.txt"],
+            vec!["folder", "folder/file.txt"],
+        ] {
+            let manifest = manual_manifest(&paths);
+            assert!(validate_manifest(&manifest).is_err(), "{paths:?}");
+        }
+        assert!(validate_manifest(&manual_manifest(&["Dir/file.txt", "dir/other.txt"])).is_ok());
+    }
+
+    #[test]
+    fn progress_path_is_reserved_in_its_unicode_form_too() {
+        let t = tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dst).unwrap();
+        let manifest = manual_manifest(&["caf\u{e9}.bin"]);
+        for name in ["caf\u{e9}.bin", "CAF\u{c9}.BIN", "cafe\u{301}.bin"] {
+            assert!(
+                check_session_path(&manifest, &src, &dst, &dst.join(name)).is_err(),
+                "{name}"
+            );
+        }
+        assert!(check_session_path(&manifest, &src, &dst, &dst.join("other.json")).is_ok());
     }
 }

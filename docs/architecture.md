@@ -37,9 +37,13 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 | Spreadsheets and comparisons | `crates/convert/src/data` and `diff.rs` | One table model for import, match, export and the extra text sources |
 | Folders, archives and offline copy lists | `crates/export` (`folder_diff`, `sync`, `archive`, `manifest_transfer`), called by the broker | The worker does not see these paths. ZIP, TAR and TAR.GZ only |
 | Developer tools, letters and icon sizes | `crates/convert/src/devtools`, `templates.rs` and `crates/imaging/src/assets.rs` | Offline text tools, generated letters, and a check of each declared picture size |
+| Local Email Sandbox | `crates/mail` with SQLite, SMTP capture, MIME parsing, validation and REST API; `crates/broker` owns project/command integration and events | Loopback capture for test apps, with no delivery to real recipients, owned by the broker and stored locally |
 | Signatures | RustCrypto (CMS, PKCS#12, RSA, ECDSA) | Maintained, no system dependency |
 
 ## Decisions worth knowing
+
+- **Interrupted commands** publish versioned state through the export layer. A separate private receipt records each temporary copy and its file identity. A progress list alone cannot authorise removing a file.
+- **Updates** download to a temporary file in the native shell. The verifier reads a memory mapping. A raw Linux AppImage is staged and checked on its destination volume before an atomic rename.
 
 - **Paragraph editing** (`crates/pdf/src/block.rs`, `reflow.rs`) groups text operators into lines and paragraphs, lays the new text out again, and repaints only the lines that changed, at the place of the original operators. Unchanged lines keep their bytes. Underlines, links and what follows move along.
 - **Fonts** are chosen in this order: the paragraph's own embedded font, the same font elsewhere in the document, the same font on this computer if its licence allows embedding, and last a similar included font, which is reported. A letter is used only when the embedded font really contains its outline.

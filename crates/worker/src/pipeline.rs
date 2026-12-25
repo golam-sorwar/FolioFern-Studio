@@ -483,8 +483,9 @@ fn step(c: &mut Context, v: Value, op: &Operation) -> Result<Value> {
                 if p.source_format != "tiff" {
                     frames.truncate(1);
                 }
+                let dpi = ocr::image_dpi(p.ppi);
                 recognised_text(c, &o, *format, frames.len(), &mut |i| {
-                    Ok((frames[i].image.clone(), 300.0))
+                    Ok((frames[i].image.clone(), dpi))
                 })?;
                 Ok(Value::Nothing)
             }
@@ -603,10 +604,6 @@ fn publish(c: &mut Context, b: &[u8], stem: &str, op: &Operation) -> Result<()> 
     let paper = [*width as f64, *height as f64, *margin as f64];
     let d = markup::read_markdown(b, settings)?;
     let mut beside = beside(c, files)?;
-    let bundle = |all: &markdown::web::Files| {
-        let parts: Vec<_> = all.iter().map(|f| (f.0.clone(), f.1.clone())).collect();
-        ooxml::package(&parts)
-    };
     let (made, mut told) = match format {
         MdFormat::Docx => {
             let (b, w) = markdown::word::to_docx(
@@ -624,14 +621,15 @@ fn publish(c: &mut Context, b: &[u8], stem: &str, op: &Operation) -> Result<()> 
         }
         MdFormat::HtmlFiles => {
             let (f, w) = markdown::web::to_html_files(&d, stem, settings, &mut beside)?;
-            (vec![(bundle(&f)?, "zip")], w)
+            (vec![(ooxml::package(&f)?, "zip")], w)
         }
         MdFormat::Markdown => {
-            let (mut f, w) = markdown::web::to_bundle(&d, stem, &beside)?;
+            let (mut f, mut w) = markdown::web::to_bundle(&d, stem, &beside)?;
             if f.len() == 1 {
                 (vec![(f.remove(0).1, "md")], w)
             } else {
-                (vec![(bundle(&f)?, "zip")], w)
+                w.extend(f.iter().map(|(name, _)| Warning::new("bundle-entry", name.clone())));
+                (vec![(ooxml::package(&f)?, "zip")], w)
             }
         }
         MdFormat::Svg => {
@@ -787,9 +785,6 @@ fn append(into: &mut Doc, i: &Input, paper: &Paper) -> Result<(Vec<lopdf::Object
         return Ok((ids, vec![]));
     }
     let mut d = Doc::open(&b, i.key())?;
-    if !d.may_edit {
-        return Err(FfError::PermissionDenied);
-    }
     inspect::strip_signatures(&mut d)?;
     let o = outline::read(&d);
     Ok((into.absorb(d)?, o))
@@ -952,7 +947,7 @@ fn recognised_text(c: &mut Context, o: &ocr::Options, format: OcrFormat, pages: 
         c.say("recognising", i, Some(pages));
         let (img, dpi) = at(i)?;
         if matches!(format, OcrFormat::Text | OcrFormat::Hocr | OcrFormat::Tsv) {
-            let mut r = ocr::report(&img, o, format)?;
+            let mut r = ocr::report_at_dpi(&img, o, format, dpi)?;
             let blank = format == OcrFormat::Text && r.iter().all(|b| b.is_ascii_whitespace());
             found |= !blank;
             if blank {
@@ -1014,9 +1009,6 @@ fn unprotect(d: &mut Doc) {
 
 fn pdf_step(c: &mut Context, mut d: Box<Doc>, op: &Operation) -> Result<Value> {
     use Operation::*;
-    if op.needs_edit_permission() && !d.may_edit {
-        return Err(FfError::PermissionDenied);
-    }
     if d.was_encrypted && matches!(op, Split { .. } | ArchivePdf { .. }) {
         unprotect(&mut d);
     }
@@ -1707,7 +1699,7 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
                 }
                 w.push(Warning::new(
                     "no-tables",
-                    "no tables were found; each line of text became one row",
+                    "no tables were found; each line of text became one row. Use Choose tables in a PDF to mark a table if the rows should be columns",
                 ));
                 t = tables::plain(&l);
             }
@@ -1745,9 +1737,6 @@ fn convert(c: &mut Context, d: &mut Doc, op: &Operation) -> Result<()> {
 /// Document-to-document steps, shared with the interactive editor.
 pub fn edit_doc(c: &Context, mut d: Doc, op: &Operation) -> Result<Doc> {
     use Operation::*;
-    if op.needs_edit_permission() && !d.may_edit {
-        return Err(FfError::PermissionDenied);
-    }
     inspect::strip_signatures(&mut d)?;
     if d.was_encrypted {
         unprotect(&mut d);
@@ -2334,4 +2323,44 @@ pub fn find_replace(d: &mut Doc, op: &Operation) -> Result<edit::Replaced> {
             expect: *expect,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_left_out_of_a_pdf_table_is_a_visible_warning() {
+        let html = "<html><body style='font-family:Liberation Sans'><table border=1 cellpadding=4><tr><td>Code</td><td>Town</td><td>Amount</td></tr><tr><td>001</td><td>Galway</td><td>1,250.50</td></tr><tr><td>002</td><td>Cork</td><td>-75</td></tr></table><p>Beside and below note for review</p></body></html>";
+        let (pdf, _) = markup::html_to_pdf(html.as_bytes(), None, Default::default()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.pdf");
+        std::fs::write(&path, &pdf).unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let work = Work {
+            inputs: vec![Input {
+                path,
+                name: "a.pdf".into(),
+                password: Secret::default(),
+            }],
+            steps: vec![Operation::PdfToXlsx {
+                tables: TableOptions::default(),
+            }],
+            out,
+        };
+        let made = run(&work, &|_, _, _| {}).unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].ext, "xlsx");
+        let warning = made[0]
+            .facts
+            .warnings
+            .iter()
+            .find(|w| w.code == "table-note")
+            .unwrap_or_else(|| panic!("{:?}", made[0].facts.warnings));
+        assert!(
+            warning.detail.contains("Beside and below note for review") && warning.detail.contains("page 1"),
+            "{warning:?}"
+        );
+    }
 }

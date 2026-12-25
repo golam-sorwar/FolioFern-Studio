@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Edit one picture: every change is a setting over the untouched original, previewed live. */
-import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
+import { computed, onUnmounted, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
 import type { ImageFormat } from '@/bindings/ImageFormat';
 import type { Operation } from '@/bindings/Operation';
 import type { ImageInfo } from '@/bindings/ImageInfo';
@@ -16,6 +16,7 @@ import CopyResult from '@/components/CopyResult.vue';
 import CurveEditor from '@/components/CurveEditor.vue';
 import CornerBox from '@/components/CornerBox.vue';
 import ColourField from '@/components/ColourField.vue';
+import ModalDialog from '@/components/ModalDialog.vue';
 import NumberInput from '@/components/NumberInput.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import SizeLimit from '@/components/SizeLimit.vue';
@@ -279,13 +280,26 @@ function preset(e: Event) {
   unit.value = 'px';
 }
 /** What the place that takes the picture asks for besides its size. */
-function demand(x: Pick<(typeof settings.sizes)[number], 'format' | 'maxBytes' | 'policy' | 'background'>) {
+function demand(x: Pick<(typeof settings.sizes)[number], 'format' | 'maxBytes' | 'policy' | 'background' | 'lossless'>) {
   if (!x.format) return;
-  Object.assign(s, { format: x.format, lossless: false, background: x.background ?? s.background, policy: x.policy ?? s.policy });
-  // A change of format clears the limit, so it is set after that.
-  void nextTick(() => {
-    s.limit = x.maxBytes ?? null;
+  const lossless = x.format === 'webp' && !!x.lossless;
+  Object.assign(s, {
+    format: x.format,
+    lossless,
+    limit: lossless ? null : (x.maxBytes ?? null),
+    background: x.background ?? s.background,
+    policy: x.policy ?? s.policy,
   });
+}
+function setFormat(format: ImageFormat) {
+  if (s.format === format) return;
+  s.format = format;
+  s.lossless = false;
+  s.limit = null;
+}
+function setLossless(on: boolean) {
+  s.lossless = on;
+  if (on) s.limit = null;
 }
 const fits: { value: ResizeMode; label: string; text: string }[] = [
   { value: 'cover', label: 'Fill and crop', text: 'Trims what doesn’t fit' },
@@ -359,7 +373,14 @@ async function keepSize() {
         mode: s.mode,
         anchor: s.anchor,
         background: s.background,
-        ...(everything.value ? { format: s.format, maxBytes: s.limit ?? undefined, policy: s.policy } : {}),
+        ...(everything.value
+          ? {
+              format: s.format,
+              lossless: s.lossless || undefined,
+              maxBytes: s.lossless ? undefined : (s.limit ?? undefined),
+              policy: s.policy,
+            }
+          : {}),
       },
     ],
   });
@@ -379,7 +400,12 @@ function useSize(x: (typeof settings.sizes)[number]) {
   unit.value = 'px';
 }
 const asks = (x: (typeof settings.sizes)[number]) =>
-  [`${x.width} × ${x.height}`, formats.find(([f]) => f === x.format)?.[1], x.maxBytes && `up to ${bytes(x.maxBytes)}`]
+  [
+    `${x.width} × ${x.height}`,
+    formats.find(([f]) => f === x.format)?.[1],
+    x.lossless && 'Lossless',
+    x.maxBytes && `up to ${bytes(x.maxBytes)}`,
+  ]
     .filter(Boolean)
     .join(', ');
 /** Where a head belongs, as fractions of the height: highest crown, lowest crown, highest chin, lowest chin. */
@@ -773,13 +799,6 @@ const formats: [ImageFormat, string][] = [
 ];
 const lossy = computed(() => ['jpeg', 'webp', 'avif'].includes(s.format)),
   limitable = computed(() => ['jpeg', 'webp', 'avif'].includes(s.format));
-watch(
-  () => s.format,
-  (f) => {
-    if (f !== 'webp') s.lossless = false;
-    if (!limitable.value) s.limit = null;
-  },
-);
 const opaque = computed(() => s.format === 'jpeg' || s.format === 'bmp');
 
 async function keep() {
@@ -788,7 +807,13 @@ async function keep() {
     props.tab.session.dirty = false;
   }
 }
+const reviewBatch = ref(false);
 function many() {
+  if (s.hide.areas.length) reviewBatch.value = true;
+  else openBatch();
+}
+function openBatch() {
+  reviewBatch.value = false;
   handoff.value = {
     steps: [
       ...studio.geometry(s),
@@ -803,9 +828,7 @@ function many() {
     extras: studio.extras(s),
   };
   if (s.sheet) notify('Pages will be found one by one', 'Each picture is straightened to its own sheet.');
-  const left = [s.crop && 'the crop', s.hide.areas.length && 'hidden areas'].filter(Boolean).join(' and ');
-  if (left)
-    notify(`Not carried over: ${left}`, 'These belong to one picture. Everything else applies to the whole batch.', 'error');
+  if (s.crop) notify('The crop stays with this picture', 'Review the full pictures in the batch.');
   show('batch');
 }
 const mm = computed(() => dims.value.o.map((v) => ((v / ppi.value) * 25.4).toFixed(1)));
@@ -1076,7 +1099,9 @@ useShortcuts({
               v-model="everything"
               label="With format, size limit and photo details"
               :hint="
-                [formats.find(([f]) => f === s.format)?.[1], s.limit && `up to ${bytes(s.limit)}`].filter(Boolean).join(', ')
+                [formats.find(([f]) => f === s.format)?.[1], s.lossless && 'Lossless', s.limit && `up to ${bytes(s.limit)}`]
+                  .filter(Boolean)
+                  .join(', ')
               "
             />
             <button v-else type="button" class="link start" @click="naming = ''">
@@ -1544,13 +1569,19 @@ useShortcuts({
                 type="button"
                 role="radio"
                 :aria-checked="s.format === f"
-                @click="s.format = f"
+                @click="setFormat(f)"
               >
                 {{ n }}
               </button>
             </div>
           </div>
-          <ToggleSwitch v-if="s.format === 'webp'" v-model="s.lossless" label="Lossless" hint="Identical pixels, larger file" />
+          <ToggleSwitch
+            v-if="s.format === 'webp'"
+            :model-value="s.lossless"
+            @update:model-value="setLossless"
+            label="Lossless"
+            hint="Identical pixels, larger file"
+          />
           <SliderField v-if="lossy && !s.lossless && !s.limit" v-model="s.quality" label="Quality" :min="1" :rest="90" unit="%" />
           <div v-if="limitable && !s.lossless" class="field">
             <span class="label">Size limit</span><SizeLimit v-model="s.limit" label="Size limit" /><span class="hint"
@@ -1613,6 +1644,16 @@ useShortcuts({
       ><span v-if="info.extensionMismatch" class="warned">The file’s extension doesn’t match its contents</span
       ><span class="grow" /><span>{{ tab.session.dirty ? 'Unsaved changes' : 'No changes' }}</span>
     </div>
+    <ModalDialog v-if="reviewBatch" title="Hidden areas will be visible" @close="reviewBatch = false">
+      <p>
+        Batch starts with the original pictures. It leaves out every area you covered, blurred or pixelated, including on this
+        picture. Save each picture separately to keep those changes.
+      </p>
+      <div class="actions">
+        <button type="button" class="btn" autofocus @click="reviewBatch = false">Cancel</button>
+        <button type="button" class="btn" @click="openBatch">Continue without hidden areas</button>
+      </div>
+    </ModalDialog>
   </div>
 </template>
 <style scoped>

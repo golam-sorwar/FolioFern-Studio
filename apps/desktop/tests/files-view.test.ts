@@ -208,3 +208,105 @@ it('counts the deletions that still wait for a yes', async () => {
   await press(page, 'Preview');
   expect(page.text()).toContain('0 deletions, 2 deletions not confirmed.');
 });
+
+it('requires a source folder after opening a manifest and forgets review counts when the destination changes', async () => {
+  answers.pickFiles = () => [{ handle: 'h', name: 'list.json' }];
+  answers.openTransferManifest = () => ({ sessionId: 's', totalFiles: 2, totalBytes: 9, entries: [] });
+  answers.reviewTransfer = () => ({ alreadyVerifiedFiles: 2 });
+  const page = mount(FilesView, { props: { section: 'transfer-manifest' } });
+  await press(page, 'Open a saved list');
+  await press(page, 'Destination folder');
+  expect(enabled(page, 'Review')).toBe(false);
+  expect(enabled(page, 'Copy verified files')).toBe(false);
+  await press(page, 'Source folder');
+  await press(page, 'Review');
+  expect(page.text()).toContain('2 already verified');
+  await press(page, 'Destination folder');
+  expect(page.text()).not.toContain('2 already verified');
+  expect(enabled(page, 'Review')).toBe(true);
+});
+
+it('clears folder comparisons on input changes, including in-flight results', async () => {
+  const result = { summary: { changed: 1 }, entries: [{ relativePath: 'stale.txt', status: 'changed' }], inaccessible: [] };
+  answers.compareFolders = () => result;
+  const page = mount(FilesView, { props: { section: 'compare-folders' } });
+  await press(page, 'Left folder');
+  await press(page, 'Right folder');
+  await press(page, 'Compare');
+  expect(page.text()).toContain('stale.txt');
+  await press(page, 'Left folder');
+  expect(page.text()).not.toContain('stale.txt');
+  let done!: (value: unknown) => void;
+  answers.compareFolders = () => new Promise((resolve) => (done = resolve));
+  await button(page, 'Compare').trigger('click');
+  await page.get('input[type="checkbox"]').setValue(false);
+  done(result);
+  await flushPromises();
+  expect(page.text()).not.toContain('stale.txt');
+});
+
+it('requires a current review and explicit consent for every replacement', async () => {
+  answers.buildTransferManifest = () => ({
+    sessionId: 's',
+    totalFiles: 1,
+    totalBytes: 3,
+    entries: [{ relativePath: 'x.txt', bytes: 3 }],
+  });
+  const result = {
+    pendingFiles: 1,
+    replacements: { 'x.txt': 'proof' },
+    items: [{ state: 'pending', relativePath: 'x.txt', detail: 'will be replaced' }],
+  };
+  answers.reviewTransfer = () => result;
+  answers.receiveTransfer = () => ({ copiedFiles: 1 });
+  const page = mount(FilesView, { props: { section: 'transfer-manifest' } });
+  for (const action of ['Source folder', 'Destination folder', 'Build manifest']) await press(page, action);
+  const policy = page.get('select[aria-label="Destination conflict"]');
+  await policy.setValue('replace');
+  expect(enabled(page, 'Copy verified files')).toBe(false);
+  for (const change of ['Source folder', 'Destination folder', 'Build manifest']) {
+    await press(page, 'Review');
+    expect(page.text()).toContain('x.txt');
+    expect(enabled(page, 'Copy verified files')).toBe(false);
+    await page.get('input[type="checkbox"]').setValue(true);
+    expect(enabled(page, 'Copy verified files')).toBe(true);
+    await press(page, change);
+    expect(enabled(page, 'Copy verified files')).toBe(false);
+  }
+  let resolve!: (p: unknown) => void;
+  answers.reviewTransfer = () => new Promise((done) => (resolve = done));
+  await button(page, 'Review').trigger('click');
+  await policy.setValue('skip');
+  await policy.setValue('replace');
+  resolve(result);
+  await flushPromises();
+  expect(page.text()).not.toContain('x.txt');
+  expect(enabled(page, 'Copy verified files')).toBe(false);
+  answers.reviewTransfer = () => result;
+  await press(page, 'Review');
+  await page.get('input[type="checkbox"]').setValue(true);
+  await press(page, 'Copy verified files');
+  expect(bridge.call).toHaveBeenCalledWith('receiveTransfer', expect.objectContaining({ replacements: result.replacements }));
+  expect(enabled(page, 'Copy verified files')).toBe(false);
+});
+
+it('stops after the current group, preserving the manifest for recovery', async () => {
+  const entries = Array.from({ length: 18 }, (_, i) => ({ relativePath: String(i), bytes: 2 }));
+  answers.buildTransferManifest = () => ({ sessionId: 'same', totalFiles: 18, totalBytes: 36, entries });
+  let finish!: (r: unknown) => void;
+  answers.receiveTransfer = () => new Promise((resolve) => (finish = resolve));
+  const page = mount(FilesView, { props: { section: 'transfer-manifest' } });
+  for (const name of ['Source folder', 'Destination folder', 'Build manifest', 'Copy verified files', 'Stop after this group'])
+    await press(page, name);
+  finish({ copiedFiles: 16 });
+  await flushPromises();
+  expect(page.text()).toContain('16 of 18 checked');
+  expect(page.text()).toContain('Stopped');
+  const sent = () => bridge.call.mock.calls.filter(([name]) => name === 'receiveTransfer').map(([, args]) => args.manifest);
+  expect(sent()).toEqual([{ sessionId: 'same', totalFiles: 16, totalBytes: 32, entries: entries.slice(0, 16) }]);
+  answers.receiveTransfer = ({ manifest }) =>
+    (manifest as { totalFiles: number }).totalFiles === 16 ? { alreadyVerifiedFiles: 16 } : { copiedFiles: 2 };
+  await press(page, 'Copy verified files');
+  expect(page.text()).toContain('2 copied, 16 already verified');
+  expect(sent().at(-1)).toEqual({ sessionId: 'same', totalFiles: 2, totalBytes: 4, entries: entries.slice(16) });
+});

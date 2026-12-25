@@ -67,6 +67,9 @@ fn engine(name: &str) -> Result<Command> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .args(["-hide_banner", "-v", "error"]);
+    if name == "ffmpeg" {
+        c.args(["-filter_threads", "2", "-filter_complex_threads", "2"]);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -116,8 +119,17 @@ fn local_input(cmd: &mut Command, path: &Path) -> Result<()> {
     if !path.is_file() {
         return Err(FfError::invalid("select a regular media file"));
     }
-    cmd.args(["-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-i"])
-        .arg(std::path::absolute(path)?);
+    // Decoder options apply only to the next input. Repeat for every clip in a join.
+    cmd.args([
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        FORMATS,
+        "-threads",
+        "2",
+        "-i",
+    ])
+    .arg(std::path::absolute(path)?);
     Ok(())
 }
 const FORMATS: &str =
@@ -129,7 +141,7 @@ fn own_input(cmd: &mut Command, path: &Path, format: &str) {
     if format == "concat" {
         cmd.args(["-safe", "0", "-auto_convert", "0"]);
     }
-    cmd.arg("-i").arg(path);
+    cmd.args(["-threads", "2", "-i"]).arg(path);
 }
 
 /// Turns HDR into the colours of ordinary screens. The engine reads the original colours from the video itself.
@@ -358,17 +370,7 @@ fn follow(mut cmd: Command, phase: &str, seconds: f64, progress: &Progress<'_>) 
 
 fn ffmpeg() -> Result<Command> {
     let mut cmd = engine("ffmpeg")?;
-    cmd.args([
-        "-nostdin",
-        "-nostats",
-        "-xerror",
-        "-progress",
-        "pipe:1",
-        "-threads",
-        "2",
-        "-filter_threads",
-        "2",
-    ]);
+    cmd.args(["-nostdin", "-nostats", "-xerror", "-progress", "pipe:1"]);
     Ok(cmd)
 }
 
@@ -597,6 +599,15 @@ impl Plan<'_> {
         self.join.as_ref().map_or(1, |j| j.feeds.len())
     }
 
+    /// Whether the picture can be copied unchanged while only sound is processed.
+    fn copying_picture(&self) -> bool {
+        !self.settings.copies()
+            && self
+                .choices
+                .iter()
+                .any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy)
+    }
+
     fn converted(&self) -> impl Iterator<Item = &Choice> {
         self.choices
             .iter()
@@ -753,7 +764,7 @@ impl Plan<'_> {
             if to > from && (to < self.source.duration || self.kept.0.len() > 1) {
                 cmd.arg("-t").arg(format!("{:.6}", to - from));
             }
-            if self.source.alpha && !self.settings.copies() && self.source.codec() == "vp9" {
+            if self.source.alpha && !self.settings.copies() && !self.copying_picture() && self.source.codec() == "vp9" {
                 cmd.args(["-c:v", "libvpx-vp9"]);
             }
             if self.forgiving {
@@ -944,25 +955,74 @@ impl Plan<'_> {
             }
         }
         if s.copies() {
-            map_copies(&mut cmd, self.target, self.choices);
+            if self.captions.is_empty() {
+                map_copies(&mut cmd, self.target, self.choices);
+            } else {
+                let mut n = 0;
+                for c in self
+                    .choices
+                    .iter()
+                    .filter(|c| c.deal != Deal::Lose && c.track.kind != Kind::Text)
+                {
+                    cmd.arg("-map").arg(format!("0:{}", c.track.index));
+                    track_options(&mut cmd, self.target, n, c);
+                    n += 1;
+                }
+                for (feed, language) in &self.captions {
+                    let codec = match self.target.mux {
+                        "mp4" | "mov" => "mov_text",
+                        "webm" => "webvtt",
+                        _ => "subrip",
+                    };
+                    cmd.arg("-map")
+                        .arg(format!("{feed}:s:0"))
+                        .arg(format!("-c:{n}"))
+                        .arg(codec);
+                    if !language.is_empty() {
+                        cmd.arg(format!("-metadata:s:{n}")).arg(format!("language={language}"));
+                        name_language(&mut cmd, self.target, &n.to_string(), language);
+                    }
+                    n += 1;
+                }
+            }
             finish(&mut cmd, self.target, self.file);
             return execute(cmd, "encoding", self.seconds, self.progress);
         }
         let film = !self.target.video.is_empty();
         let first = pass == Some(1);
+        let copy_picture = self.copying_picture();
         let tracks: Vec<String> = if first {
             vec![]
         } else {
             (0..self.sounds).map(|n| self.track(n, false)).collect()
         };
-        let graph = self.graph(film.then(|| self.picture(encoder.name)), &tracks);
-        cmd.arg("-filter_complex").arg(graph);
+        let graph = self.graph((film && !copy_picture).then(|| self.picture(encoder.name)), &tracks);
+        if !graph.is_empty() {
+            cmd.arg("-filter_complex").arg(graph);
+        }
         if film {
-            cmd.args(["-map", "[v]"]);
-            if !s.strip_metadata && self.join.is_none() {
-                cmd.args(["-map_metadata:s:v:0", "0:s:V:0"]);
+            if copy_picture {
+                let copied = self
+                    .choices
+                    .iter()
+                    .find(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
+                let index = copied.map_or(0, |c| c.track.index);
+                cmd.arg("-map").arg(format!("0:{index}"));
+                cmd.args(["-c:v", "copy"]);
+                // Apple's players show HEVC only under this name.
+                if copied.is_some_and(|c| c.track.codec == "hevc") && matches!(self.target.mux, "mp4" | "mov") {
+                    cmd.args(["-tag:v", "hvc1"]);
+                }
+                if !s.strip_metadata && self.join.is_none() {
+                    cmd.args(["-map_metadata:s:v:0", "0:s:V:0"]);
+                }
+            } else {
+                cmd.args(["-map", "[v]"]);
+                if !s.strip_metadata && self.join.is_none() {
+                    cmd.args(["-map_metadata:s:v:0", "0:s:V:0"]);
+                }
+                self.video_options(&mut cmd, encoder);
             }
-            self.video_options(&mut cmd, encoder);
         }
         if let Some(n) = pass {
             cmd.arg("-pass").arg(n.to_string()).args(["-passlogfile", "media-pass"]);
@@ -1087,7 +1147,7 @@ fn verify(
     if film && !readable(made.codec()) {
         cmd.args(["-c:v", "copy"]);
     }
-    cmd.args(["-enc_time_base", "-1", "-f", "null", "-"]);
+    cmd.args(["-enc_time_base", "demux", "-f", "null", "-"]);
     if !execute(cmd, "verifying", made.duration, progress)? {
         return Err(FfError::verify("the encoded media failed the playback check"));
     }
@@ -1227,10 +1287,11 @@ fn check(source: &Source, s: &Settings, target: &Container, list: &[Choice]) -> 
             title(source.codec())
         )));
     }
-    if film && !s.copies() && !readable(source.codec()) {
+    let copy_picture = film && !s.copies() && list.iter().any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
+    if film && !s.copies() && !copy_picture && !readable(source.codec()) {
         return Err(unreadable(source));
     }
-    if film && source.hdr && !s.copies() && s.hdr != "standard" && !gif {
+    if film && source.hdr && !s.copies() && !copy_picture && s.hdr != "standard" && !gif {
         if s.draws() || shape(s).is_some_and(|_| s.fit == "blur") {
             return Err(FfError::invalid("choose standard colours to draw on an HDR video"));
         }
@@ -1381,14 +1442,27 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
     };
     if !s.copies() {
         plan.prepare(extra, out, &mut warnings)?;
+    } else if s.captions == "add" || s.caption_shift != 0. {
+        plan.prepare_captions(extra, out, &mut warnings)?;
     }
     let mut smallest = u64::MAX;
     let planned = plan.rate;
     let codec = streams::picture_codec(source, &s, target);
+    let copy_picture = !s.copies() && film && list.iter().any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
     let Attempts {
         list: encoders,
         stand_in,
-    } = attempts(&s, codec, target, &encoders())?;
+    } = if copy_picture {
+        Attempts {
+            list: vec![Encoder {
+                name: "copy",
+                card: false,
+            }],
+            stand_in: 1,
+        }
+    } else {
+        attempts(&s, codec, target, &encoders())?
+    };
     for (index, &encoder) in encoders.iter().enumerate() {
         // A limit that was too small stays the answer; another codec is only for a missing encoder.
         if index >= stand_in && smallest != u64::MAX {
@@ -1432,7 +1506,7 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
             if s.backdrop == "clear" && !plan.key.is_empty() {
                 key::verify(&plan, &made, out)?;
             }
-            if index >= stand_in {
+            if !copy_picture && index >= stand_in {
                 warnings.push(Warning::new("av1-instead", ""));
             } else if s.hardware && !encoder.card && encoders[0].card {
                 warnings.push(Warning::new("card-not-used", ""));
@@ -1530,6 +1604,37 @@ impl Plan<'_> {
             self.sound = Some(add(self, again, input.path.clone(), None));
         }
 
+        self.prepare_captions(extra, out, warnings)?;
+        let edited = s.retimed() || s.preview.is_some() || s.start > 0. || s.duration.is_some() || self.join.is_some();
+        if edited && !s.strip_metadata && !self.source.chapters.is_empty() {
+            let list = cut::chapters(self.source, &self.kept, self.speed);
+            let file = out.join("chapters.txt");
+            cut::write_chapters(&list, &file)?;
+            self.chapters = Some(add(self, &[], file, Some("ffmetadata")));
+        }
+        if s.normalize && !gif {
+            for n in 0..self.sounds {
+                let found = self.listen(n)?;
+                self.loudness.push(found);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_captions(&mut self, extra: Option<&Input>, out: &Path, warnings: &mut Vec<Warning>) -> Result<()> {
+        let s = self.settings;
+        let film = !self.target.video.is_empty();
+        let add = |plan: &mut Self, options: &[&str], path: PathBuf, own| {
+            plan.feeds.push(Feed {
+                options: options.iter().map(|o| o.to_string()).collect(),
+                path,
+                own,
+            });
+            plan.first_feed() + plan.feeds.len() - 1
+        };
+        let need = || extra.ok_or_else(|| FfError::invalid("choose the second file as well"));
+        let (fw, fh) = frame(s, self.source.width as f64, self.source.height as f64);
+        let size = (even(fw), even(fh));
         let (kept, speed) = (self.kept.clone(), self.speed);
         let place = |a: f64, b: f64| kept.place(a, b, speed);
         if film && matches!(s.captions.as_str(), "burn" | "add") {
@@ -1584,19 +1689,6 @@ impl Plan<'_> {
             }
             again.append(&mut self.captions);
             self.captions = again;
-        }
-        let edited = s.retimed() || s.preview.is_some() || s.start > 0. || s.duration.is_some() || self.join.is_some();
-        if edited && !s.strip_metadata && !self.source.chapters.is_empty() {
-            let list = cut::chapters(self.source, &self.kept, self.speed);
-            let file = out.join("chapters.txt");
-            cut::write_chapters(&list, &file)?;
-            self.chapters = Some(add(self, &[], file, Some("ffmetadata")));
-        }
-        if s.normalize && !gif {
-            for n in 0..self.sounds {
-                let found = self.listen(n)?;
-                self.loudness.push(found);
-            }
         }
         Ok(())
     }
@@ -1886,6 +1978,22 @@ mod tests {
     use source::probe;
 
     #[test]
+    fn decoder_threads_are_limited_for_each_input() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut cmd = Command::new("ffmpeg");
+        local_input(&mut cmd, file.path()).unwrap();
+        local_input(&mut cmd, file.path()).unwrap();
+        own_input(&mut cmd, file.path(), "concat");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(
+            args.windows(3)
+                .filter(|a| a[0] == "-threads" && a[1] == "2" && a[2] == "-i")
+                .count(),
+            3
+        );
+    }
+
+    #[test]
     fn budgets_allow_for_mux_and_every_track() {
         assert_eq!(video_budget(1_000_000, 10.0, 2, 96).unwrap(), 576);
         assert!(video_budget(100_000, 60., 1, 128).is_err());
@@ -2096,18 +2204,22 @@ mod tests {
         }
     }
 
+    fn other_programs() -> Option<[PathBuf; 2]> {
+        let own = programs()?;
+        ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+            .into_iter()
+            .map(|dir| ["ffmpeg", "ffprobe"].map(|n| Path::new(dir).join(n)))
+            .find(|pair| pair[1] != own[1] && pair.iter().all(|f| f.is_file()))
+    }
+
     /// Another FFmpeg on the computer reads the result from start to end and names its codec.
     fn read_by_another(file: &Path) -> Option<String> {
-        let mine = programs()?;
-        let [ffmpeg, ffprobe] = ["ffmpeg", "ffprobe"].map(|n| Path::new("/usr/bin").join(n));
-        if !ffprobe.is_file() || ffprobe == mine[1] {
-            return None;
-        }
+        let [ffmpeg, ffprobe] = other_programs()?;
         let read = Command::new(ffmpeg)
             .args(["-v", "error", "-xerror", "-i"])
             .arg(file)
             // Counted in the times of the file: MKV rounds them to milliseconds, not to frames.
-            .args(["-enc_time_base", "-1", "-f", "null", "-"])
+            .args(["-enc_time_base", "demux", "-f", "null", "-"])
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&read.stderr).into_owned();
@@ -2211,7 +2323,8 @@ mod tests {
     fn a_video_that_cannot_be_decoded_is_copied_and_never_failed_silently() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("phone.mov");
-        let made = Command::new("/usr/bin/ffmpeg")
+        let Some([other, _]) = other_programs() else { return };
+        let made = Command::new(other)
             .args([
                 "-v",
                 "quiet",

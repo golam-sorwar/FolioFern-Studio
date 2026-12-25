@@ -45,6 +45,7 @@ pub struct SavedSize {
     /// What a place that takes the picture asks for besides its size.
     pub format: Option<ff_core::ImageFormat>,
     pub max_bytes: Option<u64>,
+    pub lossless: Option<bool>,
     pub policy: Option<ff_core::MetadataPolicy>,
 }
 impl SavedSize {
@@ -55,6 +56,8 @@ impl SavedSize {
             && side(self.width)
             && side(self.height)
             && self.ppi.is_none_or(|p| (1.0..=10_000.0).contains(&p))
+            && (self.lossless != Some(true)
+                || (self.format == Some(ff_core::ImageFormat::Webp) && self.max_bytes.is_none()))
             && self.max_bytes.is_none_or(|n| (1_000..=1 << 40).contains(&n))
             && self.background.as_ref().is_none_or(|b| b.len() <= 9)
     }
@@ -118,8 +121,8 @@ pub struct Settings {
     pub clip_email: ClipLimit,
     pub clip_messaging: ClipLimit,
     pub markdown: MarkdownView,
-    /// Sidebar shortcuts. A new profile starts with none. Missing on an older file, which keeps the five workspaces.
-    #[serde(default = "legacy_pins")]
+    /// Sidebar shortcuts. Nothing is pinned unless the person chooses it.
+    #[serde(default)]
     pub pins: Vec<String>,
     /// `kept` is an older Home. `fresh` is a profile created with the newer shortcuts.
     #[serde(default = "kept_home")]
@@ -170,12 +173,6 @@ impl Default for Settings {
             home_set: "fresh".into(),
         }
     }
-}
-
-fn legacy_pins() -> Vec<String> {
-    ["markdown-studio", "data-studio", "capture", "files", "developer-tools"]
-        .map(String::from)
-        .to_vec()
 }
 
 fn kept_home() -> String {
@@ -292,6 +289,13 @@ pub struct WatchRule {
 
 /// Replaces a file completely or not at all.
 pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
+    write_with(path, |f| {
+        f.write_all(&serde_json::to_vec_pretty(value).map_err(|_| FfError::invalid("settings"))?)?;
+        Ok(())
+    })
+}
+/// Let larger private files stream into the same atomic replacement.
+pub(crate) fn write_with(path: &Path, put: impl FnOnce(&mut fs::File) -> Result<()>) -> Result<()> {
     let dir = path.parent().ok_or_else(|| FfError::invalid("settings folder"))?;
     fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.tmp", ff_jobs::id()));
@@ -304,7 +308,7 @@ pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
             o.mode(0o600);
         }
         let mut f = o.open(&tmp)?;
-        f.write_all(&serde_json::to_vec_pretty(value).map_err(|_| FfError::invalid("settings"))?)?;
+        put(&mut f)?;
         f.sync_all()?;
         fs::rename(&tmp, path)?;
         Ok(())
@@ -368,10 +372,7 @@ mod tests {
         let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&opted_in).unwrap()).unwrap();
         assert_eq!(restored, opted_in);
         assert_eq!(s.home_set, "kept");
-        assert_eq!(
-            s.pins,
-            ["markdown-studio", "data-studio", "capture", "files", "developer-tools"]
-        );
+        assert!(s.pins.is_empty());
         assert_eq!(Settings::default().home_set, "fresh");
         assert!(Settings::default().pins.is_empty());
     }
@@ -392,4 +393,18 @@ mod tests {
         s.prints[0].name = "\n".into();
         assert!(s.check().is_err());
     }
+}
+
+#[test]
+fn saved_webp_sizes_keep_lossless_separate_from_a_byte_limit() {
+    let old = serde_json::json!({"name":"card", "width":600,"height":600,"format":"webp"});
+    let mut value = old.clone();
+    value["lossless"] = true.into();
+    let size: SavedSize = serde_json::from_value(value).unwrap();
+    assert!(size.fits());
+    assert_eq!(serde_json::to_value(&size).unwrap()["lossless"], true);
+    let mut mixed = serde_json::to_value(&size).unwrap();
+    mixed["maxBytes"] = 40000.into();
+    assert!(!serde_json::from_value::<SavedSize>(mixed).unwrap().fits());
+    assert!(serde_json::from_value::<SavedSize>(old).unwrap().fits());
 }

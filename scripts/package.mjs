@@ -12,6 +12,9 @@ const pins = JSON.parse(readFileSync(join(root, 'packaging/engines.json'), 'utf8
 const app = join(root, 'apps/desktop');
 const shell = join(app, 'src-tauri');
 const { platform } = process;
+// Match release.yml on a Mac without an Apple certificate. The installer verifies the complete bundle.
+if (platform === 'darwin' && !process.env.APPLE_SIGNING_IDENTITY && !process.env.APPLE_CERTIFICATE)
+  process.env.APPLE_SIGNING_IDENTITY = '-';
 const run = (file, args, cwd = root) => execFileSync(file, args, { cwd, stdio: 'inherit', shell: platform === 'win32' });
 const triple = /host: (\S+)/.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
 const exe = platform === 'win32' ? '.exe' : '';

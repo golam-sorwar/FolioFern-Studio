@@ -32,6 +32,8 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 
 ## Download
 
+The links below install the [latest published release](https://github.com/golam-sorwar/QuireHut/releases/latest). Check the version on that page before downloading. The source on `main` may be newer. On macOS, select QuireHut in Applications and press ⌘I to check the installed version.
+
 This is version 0.5.0. [What is new in it](CHANGELOG.md#050--data-files-and-capture)
 
 | Your computer | Download | Then |
@@ -89,7 +91,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 <details>
 <summary><b>Update, remove, or solve a problem</b></summary>
 
-**Update:** download the new version and install it over the old one. Your settings, history and recipes are kept. From 0.5.0 on, **Settings → Updates** can look for a new version, but only when you ask or turn it on. Earlier versions can't. To hear about new versions by e-mail, choose **Watch → Custom → Releases** at the top of this page.
+**Update:** download the new version and install it over the old one. Your settings, history and recipes are kept. From 0.5.0 on, **Settings → Updates** can look for a new version, but only when you ask or turn it on. Automatic checks and background downloads start off. You can review the release notes and choose when to install the signed update and restart. Earlier versions require a manual download. To hear about new versions by e-mail, choose **Watch → Custom → Releases** at the top of this page.
 
 **Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove quire-hut`.
 
@@ -135,7 +137,7 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 | **A calmer window** | Home, All tools, Batch, History and Settings in the sidebar, with your own pinned tools below. An open file stays in its tab from one tool to the next |
 | **[Data Studio](docs/help.md#data-studio)** | Compare two tables from Excel, CSV, JSON, XML, web pages or Markdown, and save the rows that differ |
 | **[Files](docs/help.md#files)** | Rename many files, compare and sync two folders, and pack or open ZIP and TAR, each with a preview first |
-| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours, QR codes and barcodes, without a website |
+| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours, HTML preview, local Email Sandbox with SMTP capture and REST API, QR codes and barcodes, without a website |
 | **Reading** | Read aloud with the voices of your computer, focus mode, a magnifier, and search in every open PDF |
 | **Scanning and printing** | Choose the output apart from the profile, scan one page again, print several files in order with a proof copy |
 | **[Updates](docs/help.md#updates)** | Look for a new version when you ask. Checking by itself is off until you turn it on |
@@ -172,6 +174,7 @@ quirehut-cli help
 
 ```sh
 quirehut-cli compare old.docx new.docx
+quirehut-cli har session.har         # print a masked local traffic report
 quirehut-cli data --help            # compare two spreadsheets
 quirehut-cli folders --help         # compare two folders
 quirehut-cli rename --help          # rename many files, with a preview
@@ -244,7 +247,7 @@ To change the code:
 
 This is an early version, tested most on Linux. On Windows and Mac, automatic checks install it, convert files and open it, but nobody has used it there by hand yet. Keep copies of important files.
 
-[Changes](CHANGELOG.md) · [Progress](docs/progress.md) · [Coverage of every requirement](docs/coverage.md) · [Performance](docs/performance.md) · [Known limits](docs/limitations.md)
+[Changes](CHANGELOG.md) · [Performance](docs/performance.md) · [Known limits](docs/limitations.md)
 
 ## Licence
 

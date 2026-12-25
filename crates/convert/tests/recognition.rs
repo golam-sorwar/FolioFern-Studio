@@ -173,7 +173,16 @@ fn shaded_small_and_turned_print_on_one_page_is_read() {
         let n = drawn(&format!(
             "<body style='font-family:Liberation Sans;font-size:10pt'><p>{t}</p></body>"
         ));
-        let n = image::imageops::crop_imm(&n, 200, 190, 800, 90).to_image();
+        // Font metrics vary by platform. Centre the complete note in the same 800 by 90 strip.
+        let (left, top, right, bottom) = n
+            .enumerate_pixels()
+            .filter(|(_, _, p)| p[0] < 180)
+            .fold((n.width(), n.height(), 0, 0), |(l, t, r, b), (x, y, _)| {
+                (l.min(x), t.min(y), r.max(x), b.max(y))
+            });
+        assert!(right > left && bottom > top && right - left < 780 && bottom - top < 80);
+        let y = (top + bottom) / 2 - 45;
+        let n = image::imageops::crop_imm(&n, left - 8, y, 800, 90).to_image();
         let n = if turn == 90 {
             image::imageops::rotate90(&n)
         } else {

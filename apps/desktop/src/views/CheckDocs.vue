@@ -137,7 +137,10 @@ const facts = computed(() => {
       i.fonts.length > 0 && `${i.fonts.slice(0, 4).join(', ')}${i.fonts.length > 4 ? ` and ${i.fonts.length - 4} more` : ''}`,
     );
     add('Form', i.formFields > 0 && plural(i.formFields, 'field'));
-    add('Protected', i.encrypted && (i.mayEdit ? 'With a password' : 'With a password, changes are restricted'));
+    add(
+      'Protected',
+      i.encrypted && (i.mayEdit ? 'With a password' : 'With a password. Author restricted changes, but a copy can be edited'),
+    );
     add('Signed', i.signed && 'Yes. Any change needs a new copy');
     add('Attached files', i.attachments.length > 0 && String(i.attachments.length));
   } else if (i.type === 'image') {

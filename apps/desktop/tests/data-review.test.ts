@@ -181,6 +181,33 @@ describe('what Data Studio shows and saves', () => {
     w.unmount();
   });
 
+  it('compares a table without a file using the date convention chosen for it', async () => {
+    application();
+    const w = studio();
+    await w.get('select[aria-label="Date convention"]').setValue('dmy');
+    await flushPromises();
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    const sent = runs.find((r) => r.kind === 'data.reconcile')!;
+    expect(sent.params.leftTable.dateConvention).toBe('dmy');
+    expect(sent.params.rightTable.dateConvention).toBe('ymd');
+    w.unmount();
+  });
+
+  it('keeps a different date convention on each side of the comparison', async () => {
+    application();
+    const w = studio();
+    await click(w, 'Right');
+    await w.get('select[aria-label="Date convention"]').setValue('dmy');
+    await flushPromises();
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    const sent = runs.find((r) => r.kind === 'data.reconcile')!;
+    expect(sent.params.leftTable.dateConvention).toBe('ymd');
+    expect(sent.params.rightTable.dateConvention).toBe('dmy');
+    w.unmount();
+  });
+
   it('cannot save a comparison once its rules or tables have changed', async () => {
     application();
     const w = await comparedStudio();
@@ -362,4 +389,183 @@ describe('what Data Studio shows and saves', () => {
     expect(await press('ArrowLeft')).toBe('2. Match columns');
     w.unmount();
   });
+});
+
+it('requires the queued recipe to be applied and keeps it unsaved after exporting the report', async () => {
+  application({ 'data.transform': () => table('changed', 'T') });
+  const w = await comparedStudio({ id: 'steps' });
+  await click(w, '1. Open');
+  await click(w, 'Transform (0)');
+  await click(w, 'Add step');
+  expect(disabled(w, '4. Save')).toBe(true);
+  expect(disabled(w, '2. Match columns')).toBe(true);
+  await click(w, 'Apply preview');
+  await click(w, '2. Match columns');
+  await click(w, 'Compare tables');
+  expect(runs.findLast((r) => r.kind === 'data.reconcile')!.params.leftTable.rows[0].cells[0]).toBe('T');
+  await click(w, '4. Save');
+  await click(w, 'Save JSON report');
+  expect(unsaved.get('steps')?.()).toBe(true);
+  await click(w, '1. Open');
+  await click(w, 'Change file');
+  expect(w.text()).toContain('Discard your transform steps?');
+  await click(w, 'Keep reviewing');
+  expect(button(w, 'Transform (1)')).toBeDefined();
+  await w.get('button[aria-label="Paste cells into left table"]').trigger('click');
+  expect(w.text()).toContain('Discard your transform steps?');
+  await click(w, 'Keep reviewing');
+  await w.get('button[aria-label="Remove step 1"]').trigger('click');
+  expect(disabled(w, '2. Match columns')).toBe(true);
+  expect(unsaved.get('steps')?.()).toBe(true);
+  w.unmount();
+});
+
+it('saves only the selected steps, reloads for review, and lets undo return to the saved recipe', async () => {
+  const steps = [{ op: 'sort', column: 'id', descending: false, numeric: false }];
+  application({ 'data.loadProfile': () => ({ version: 1, steps }) });
+  const w = studio({ id: 'recipe' });
+  await click(w, 'Transform (0)');
+  await click(w, 'Add step');
+  await click(w, 'Save steps');
+  expect(runs.at(-1)?.params).toEqual({ profile: { version: 1, steps } });
+  expect(unsaved.get('recipe')?.()).toBe(false);
+  await click(w, 'Add step');
+  expect(unsaved.get('recipe')?.()).toBe(true);
+  await click(w, 'Undo');
+  expect(unsaved.get('recipe')?.()).toBe(false);
+  await click(w, 'Right');
+  await click(w, 'Load steps');
+  expect(w.text()).toContain('Sort by id');
+  expect(disabled(w, '2. Match columns')).toBe(true);
+  expect(runs.some((r) => r.kind === 'data.transform')).toBe(false);
+  w.unmount();
+});
+
+it('requires applying a join again when its right input changes', async () => {
+  application({ 'data.transform': () => table('joined') });
+  const w = studio();
+  await click(w, 'Transform (0)');
+  await w.get('[aria-label="Transform operation"]').setValue('join');
+  await click(w, 'Add step');
+  await click(w, 'Apply preview');
+  expect(disabled(w, '2. Match columns')).toBe(false);
+  await w.get('button[aria-label="Paste cells into right table"]').trigger('click');
+  await w.get('#pasted-cells').setValue('id\nabc');
+  await click(w, 'Use as right table');
+  expect(disabled(w, '2. Match columns')).toBe(true);
+  await click(w, 'Left');
+  await click(w, 'Apply preview');
+  expect(disabled(w, '2. Match columns')).toBe(false);
+  expect(runs.filter((r) => r.kind === 'data.transform').at(-1)?.params.rightTable.rows[0].cells[0]).toBe('C1');
+  w.unmount();
+});
+
+it('protects the open source files when saving reports or steps', async () => {
+  application();
+  const w = mount(DataStudio, {
+    props: {
+      files: [
+        { handle: 'L', name: 'L.csv' },
+        { handle: 'R', name: 'R.csv' },
+      ] as never,
+    },
+  });
+  await flushPromises();
+  await click(w, '2. Match columns');
+  await click(w, 'Compare tables');
+  await click(w, '4. Save');
+  await click(w, 'Save JSON report');
+  expect(runs.at(-1)?.handles).toEqual(['L', 'R']);
+  await click(w, '1. Open');
+  await click(w, 'Transform (0)');
+  await click(w, 'Add step');
+  await click(w, 'Save steps');
+  expect(runs.at(-1)?.handles).toEqual(['L', 'R']);
+  w.unmount();
+});
+
+it('warns before loading over unsaved steps and accepts only one concurrent export', async () => {
+  application();
+  const w = await comparedStudio({ id: 'protected' });
+  await click(w, '1. Open');
+  await click(w, 'Transform (0)');
+  await click(w, 'Add step');
+  await click(w, 'Load steps');
+  expect(w.text()).toContain('Discard your transform steps?');
+  await click(w, 'Keep reviewing');
+  expect(runs.filter((r) => r.kind === 'data.loadProfile')).toHaveLength(0);
+  await click(w, 'Undo');
+  await click(w, '4. Save');
+  let done!: (r: unknown) => void;
+  const choose = vi.fn(() => new Promise((resolve) => (done = resolve)));
+  chooseName = choose;
+  await click(w, 'Save JSON report');
+  await click(w, 'Save JSON report');
+  expect(choose).toHaveBeenCalledTimes(1);
+  done(null);
+  await flushPromises();
+  expect(disabled(w, 'Save JSON report')).toBe(false);
+  w.unmount();
+});
+
+it('protects both initial tables until the slower import finishes', async () => {
+  let finish!: (table: DataTable) => void;
+  application({
+    'data.import': (run) => (run.handles[0] === 'L' ? table('left.csv') : new Promise<DataTable>((ok) => (finish = ok))),
+  });
+  const w = studio({
+    initialLeft: null,
+    initialRight: null,
+    files: [
+      { handle: 'L', name: 'left.csv' },
+      { handle: 'R', name: 'right.csv' },
+    ],
+  });
+  try {
+    await flushPromises();
+    const paste = w.get<HTMLButtonElement>('button[aria-label="Paste cells into right table"]');
+    expect(paste.element.disabled).toBe(true);
+    expect(w.text()).toContain('Opening right.csv');
+    finish(table('right.csv', 'RIGHT'));
+    await flushPromises();
+    expect(paste.element.disabled).toBe(false);
+    expect(w.text()).toContain('RIGHT');
+    expect(disabled(w, 'Match columns')).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});
+
+it('treats undoing the only saved decision as an unsaved review change', async () => {
+  application();
+  const id = 'undone';
+  const w = await comparedStudio({ id });
+  try {
+    await decide(w, 'DUP', 'Mark matched');
+    await click(w, 'Save results');
+    await click(w, 'Save JSON report');
+    expect(unsaved.get(id)?.()).toBe(false);
+    await click(w, '3. Review');
+    await click(w, 'Undo');
+    expect(unsaved.get(id)?.()).toBe(true);
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    expect(w.text()).toContain('Discard your review decisions?');
+    await click(w, 'Keep reviewing');
+    await click(w, '3. Review');
+    await click(w, 'Redo');
+    expect(unsaved.get(id)?.()).toBe(false);
+    await click(w, 'Undo');
+    await click(w, 'Save results');
+    await click(w, 'Save Excel workbook');
+    expect(unsaved.get(id)?.()).toBe(false);
+    await click(w, '3. Review');
+    await click(w, 'Redo');
+    expect(unsaved.get(id)?.()).toBe(true);
+    await click(w, 'Undo');
+    expect(unsaved.get(id)?.()).toBe(false);
+  } finally {
+    w.unmount();
+    unsaved.delete(id);
+  }
 });

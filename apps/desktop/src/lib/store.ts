@@ -624,6 +624,8 @@ function takeIn() {
 
 /** The view that waits for pages from a scanner. */
 export const scanned = shallowRef<((file: OpenedFile, blank: boolean) => void) | null>(null);
+/** Email Sandbox changes from the local SMTP capture service. */
+export const mailEvents = shallowReactive(new Map<string, number>());
 
 export async function start(): Promise<void> {
   const listening = listen((e) => {
@@ -643,7 +645,9 @@ export async function start(): Promise<void> {
     } else if (e.type === 'scanned') scanned.value?.(e.data.file, e.data.blank);
     else if (e.type === 'markdown') outside.set(e.data.session, e.data.change);
     else if (e.type === 'transfer') transfers.set(e.data.id, e.data);
-    else Object.assign(settings, e.data);
+    else if (e.type === 'mail') {
+      mailEvents.set(e.data.project, (mailEvents.get(e.data.project) ?? 0) + 1);
+    } else Object.assign(settings, e.data);
   }, leave);
   try {
     Object.assign(settings, await call('settings'));

@@ -58,7 +58,7 @@ export function tableFromPdf(
   },
   sourceName: string,
 ): DataTable {
-  const columns = Math.max(0, found.columns, ...found.cells.map((c) => c.column + 1));
+  const columns = found.cells.reduce((max, cell) => Math.max(max, cell.column + 1), Math.max(0, found.columns));
   const rowCount = found.cells.reduce((max, c) => Math.max(max, c.row + 1), 0);
   const grid = Array.from({ length: rowCount }, () => Array<string>(columns).fill(''));
   const doubts = new Map<number, number[]>();
@@ -321,13 +321,13 @@ export async function invokeDataCommand<T>(name: string, args?: Record<string, u
     },
     dataSaveProfile: {
       kind: 'data.saveProfile',
-      handles: [],
+      handles: Array.isArray(a.origins) ? a.origins.map(String) : [],
       saveGrant: a.grant ? String(a.grant) : undefined,
       params: { profile: a.profile ?? {} },
     },
     dataExport: {
       kind: 'data.export',
-      handles: [],
+      handles: Array.isArray(a.origins) ? a.origins.map(String) : [],
       saveGrant: a.grant ? String(a.grant) : undefined,
       params: { format: a.format ?? 'xlsx', report: a.report ?? {} },
     },
@@ -632,6 +632,36 @@ export function sliceWindow(
   };
 }
 
+/** Whether two loaded tables hold the same columns and rows, without building one large JSON string. */
+function sameStringArray(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameOptionalArray<T>(a: T[] | undefined, b: T[] | undefined, same: (x: T, y: T) => boolean): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!same(a[i]!, b[i]!)) return false;
+  return true;
+}
+
+export function sameTableContent(a: DataTable, b: DataTable): boolean {
+  if (!sameStringArray(a.headers, b.headers) || a.rows.length !== b.rows.length) return false;
+  for (let i = 0; i < a.rows.length; i++) {
+    const left = a.rows[i]!;
+    const right = b.rows[i]!;
+    if (left.sourceRow !== right.sourceRow || !sameStringArray(left.cells, right.cells)) return false;
+    if (
+      !sameOptionalArray(left.formulas, right.formulas, (x, y) => x === y) ||
+      !sameOptionalArray(left.doubtful, right.doubtful, (x, y) => x === y)
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Filters reconcile entries by match status and free-text query across keys, values, diffs, reasons, and row numbers. */
 export function filterEntries(entries: ReconcileEntry[], filter: EntryFilter): ReconcileEntry[] {
   const status = filter.status && filter.status !== 'all' ? filter.status : null;
@@ -641,34 +671,43 @@ export function filterEntries(entries: ReconcileEntry[], filter: EntryFilter): R
     if (status && entry.status !== status) return false;
     if (!query) return true;
 
-    const haystacks: string[] = [
-      entry.id,
-      entry.status,
-      entry.reason,
-      ...entry.keyValues,
-      entry.currency ?? '',
-      entry.leftAmount ?? '',
-      entry.rightAmount ?? '',
-      entry.decision?.note ?? '',
-    ];
+    const has = (part: string | null | undefined) => Boolean(part) && part!.toLowerCase().includes(query);
+    if (
+      has(entry.id) ||
+      has(entry.status) ||
+      has(entry.reason) ||
+      entry.keyValues.some(has) ||
+      has(entry.currency) ||
+      has(entry.leftAmount) ||
+      has(entry.rightAmount) ||
+      has(entry.decision?.note)
+    )
+      return true;
 
     for (const loc of entry.leftRows) {
-      haystacks.push(`left row ${loc.sourceRow}`, String(loc.sourceRow), loc.sheet ?? '');
+      if (has(`left row ${loc.sourceRow}`) || has(String(loc.sourceRow)) || has(loc.sheet)) return true;
     }
     for (const loc of entry.rightRows) {
-      haystacks.push(`right row ${loc.sourceRow}`, String(loc.sourceRow), loc.sheet ?? '');
+      if (has(`right row ${loc.sourceRow}`) || has(String(loc.sourceRow)) || has(loc.sheet)) return true;
     }
     for (const row of entry.leftValues) {
-      for (const [k, v] of Object.entries(row)) haystacks.push(k, v);
+      for (const [k, v] of Object.entries(row)) if (has(k) || has(v)) return true;
     }
     for (const row of entry.rightValues) {
-      for (const [k, v] of Object.entries(row)) haystacks.push(k, v);
+      for (const [k, v] of Object.entries(row)) if (has(k) || has(v)) return true;
     }
     for (const diff of entry.diffs) {
-      haystacks.push(diff.leftColumn, diff.rightColumn, diff.leftValue, diff.rightValue, diff.reason, diff.delta ?? '');
+      if (
+        has(diff.leftColumn) ||
+        has(diff.rightColumn) ||
+        has(diff.leftValue) ||
+        has(diff.rightValue) ||
+        has(diff.reason) ||
+        has(diff.delta)
+      )
+        return true;
     }
-
-    return haystacks.some((part) => part.toLowerCase().includes(query));
+    return false;
   });
 }
 
@@ -1012,23 +1051,29 @@ export function formatRowLocations(leftRows: RowLocation[], rightRows: RowLocati
 export interface ComparedSide {
   handle: string | null;
   import: DataImportOptions;
-  table: DataTable;
+  table: DataTable | null;
 }
+
+type TransformDraft = { steps: TransformStep[]; applied: TransformStep[]; saved: boolean };
+type Transforms = Record<'left' | 'right', TransformDraft>;
+type RecoveredSide = { file: OpenedFile; options: DataImportOptions } | { table: DataTable } | { empty: true };
 
 export interface ComparedFrom {
   left: ComparedSide;
   right: ComparedSide;
   /** Files the tables were taken from. */
   origins: string[];
-  /** The result as compared, which the decisions belong to. */
-  base: ReconcileReport;
+  /** A recipe can be edited before a comparison exists. */
+  base: ReconcileReport | null;
+  transforms?: Transforms;
 }
 
 /** What was compared and decided when the application last ended unexpectedly. */
 export interface RecoveredReview {
   id: string;
-  left: { file: OpenedFile; options: DataImportOptions } | { table: DataTable };
-  right: { file: OpenedFile; options: DataImportOptions } | { table: DataTable };
+  left: RecoveredSide;
+  right: RecoveredSide;
+  transforms?: Transforms | null;
   options: ReconcileOptions;
   decisions: ManualDecision[];
   check: string;
@@ -1036,9 +1081,17 @@ export interface RecoveredReview {
 
 /** A short mark of a result. Decisions name its entries, so they are only applied to the same ones again. */
 export function reviewCheck(base: ReconcileReport): string {
-  const text = JSON.stringify(base.entries);
   let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  const write = (text: string) => {
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  };
+  // Hashing entry by entry hashes the same text as JSON.stringify(base.entries) without one huge copy.
+  write('[');
+  for (let i = 0; i < base.entries.length; i++) {
+    if (i) write(',');
+    write(JSON.stringify(base.entries[i]));
+  }
+  write(']');
   return `${base.entries.length}:${(hash >>> 0).toString(16)}`;
 }
 
@@ -1049,27 +1102,37 @@ export function reviewCheck(base: ReconcileReport): string {
 export function reviewKeeper(review: string): (decisions: ManualDecision[], from: ComparedFrom | null) => Promise<void> {
   /** The comparison that was described already. */
   let described: ComparedFrom | null = null;
+  // A failed reply can follow an actual write. Opt-out must also clear that checkpoint.
+  let attempted = false;
   let queue: Promise<void> = Promise.resolve();
   async function send(decisions: ManualDecision[], from: ComparedFrom | null): Promise<void> {
-    if (!decisions.length || !from) {
-      if (described) await call('keepReview', { review, decisions: [] });
+    if (!from) {
+      if (attempted && !(await call('keepReview', { review, decisions: [] })))
+        throw new Error('Recovery could not clear the local copy.');
+      attempted = false;
       described = null;
       return;
     }
-    if (described === from && (await call('keepReview', { review, decisions }))) return;
+    attempted = true;
+    // With no decisions, omitting the comparison would delete the checkpoint.
+    if (decisions.length && described === from && (await call('keepReview', { review, decisions }))) return;
     // A file is named, not copied. Its rows go along only if it no longer reads as it did.
     const say = (rows: boolean) => {
       const side = (s: ComparedSide) => ({ ...s, table: s.handle && !rows ? null : s.table });
       return {
         left: side(from.left),
         right: side(from.right),
-        options: from.base.options,
-        check: reviewCheck(from.base),
+        options: from.base?.options ?? defaultReconcileOptions(),
+        check: from.base ? reviewCheck(from.base) : '',
+        transforms: from.transforms,
         origins: from.origins,
       };
     };
-    if (!(await call('keepReview', { review, decisions, from: say(false) })))
-      await call('keepReview', { review, decisions, from: say(true) });
+    if (
+      !(await call('keepReview', { review, decisions, from: say(false) })) &&
+      !(await call('keepReview', { review, decisions, from: say(true) }))
+    )
+      throw new Error('Recovery could not keep the original rows. Save your work separately.');
     described = from;
   }
   return (decisions, from) => {

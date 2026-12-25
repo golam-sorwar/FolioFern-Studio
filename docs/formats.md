@@ -65,6 +65,8 @@ A web page holds no scripts and loads nothing. A PDF says what each part is, for
 
 ## Video and sound
 
+For split positions, use spaces or semicolons between times. A comma between digits marks a decimal fraction. For example, `1,5 1:15,5` means 1.5 and 75.5 seconds. Seconds in a clock time and the middle minutes in an hour time must be below 60.
+
 The engine is part of the application. It reads most files of phones, cameras, old computers and the web, and writes these:
 
 | Format | Picture | Sound |

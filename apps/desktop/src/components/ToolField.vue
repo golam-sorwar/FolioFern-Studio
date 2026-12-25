@@ -3,6 +3,7 @@ import { computed, ref, useId } from 'vue';
 import type { Anchor } from '@/bindings/Anchor';
 import { bundled, installed, loadFonts } from '@/lib/fonts';
 import { fromPt, toPt } from '@/lib/format';
+import { readParts, readTimes } from '@/lib/media';
 import { settings } from '@/lib/store';
 import type { Field, Value } from '@/lib/tools';
 import AnchorPicker from './AnchorPicker.vue';
@@ -25,6 +26,17 @@ const text = computed({
   set: (v: string) => {
     model.value = v;
   },
+});
+const positions = computed(() => {
+  if (props.field.key === 'times')
+    return readTimes(text.value)
+      ?.map((t) => t + ' s')
+      .join(' · ');
+  if (props.field.key === 'cuts')
+    return readParts(text.value)
+      ?.map(([a, b]) => a + '–' + b + ' s')
+      .join(' · ');
+  return '';
 });
 const number = computed({
   get: () => (model.value === null ? null : Number(model.value)),
@@ -136,5 +148,6 @@ const list = computed({
     </datalist>
     <span v-if="problem" class="bad" role="alert">{{ problem }}</span>
     <span v-else-if="field.hint" class="hint">{{ field.hint }}</span>
+    <span v-if="!problem && positions" class="hint" role="status">Positions in the original clip · {{ positions }}</span>
   </div>
 </template>

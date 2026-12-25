@@ -5,9 +5,9 @@ import { compactJson, readJson, writeJson, type JsonNode } from '@/lib/exact_jso
 
 export { lookRegex, testRegexBounded, type RegexMatchItem, type RegexResult } from '@/lib/regex';
 
-export type DevToolId = 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes';
+export type DevToolId = 'structured' | 'codegen' | 'text' | 'utilities' | 'logs-env' | 'http-jwt' | 'design' | 'codes' | 'email';
 
-export type DevToolCode = 'U01' | 'U02' | 'U03' | 'U04' | 'U05' | 'U06' | 'U07' | 'U08';
+export type DevToolCode = 'U01' | 'U02' | 'U03' | 'U04' | 'U05' | 'U06' | 'U07' | 'U08' | 'U09';
 
 export interface DevToolExample {
   label: string;
@@ -145,9 +145,9 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U05',
     title: 'Logs & .env Compare',
     category: 'Diagnostics',
-    summary: 'Filter log lines by level, and compare .env files with secret values masked by default.',
+    summary: 'Filter log lines by level, and compare .env files with likely secrets masked by default.',
     keywords: ['log', 'logs', 'env', 'dotenv', 'compare', 'secrets', 'mask', 'u05'],
-    privacyBadge: 'Secrets masked by default',
+    privacyBadge: 'Likely secrets masked by default',
     example: {
       label: 'Sample .env files',
       mode: 'env-compare',
@@ -161,7 +161,8 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U06',
     title: 'HAR & JWT Inspector',
     category: 'Network',
-    summary: 'Inspect local HAR captures with secrets masked and decode JWT claims locally without signature verification.',
+    summary:
+      'Inspect local HAR captures with sensitive fields masked by default and decode JWT claims locally without signature verification. Check paths and custom fields before sharing.',
     keywords: ['har', 'http', 'jwt', 'token', 'claims', 'headers', 'cookies', 'bearer', 'unverified', 'u06'],
     privacyBadge: UNVERIFIED_JWT_BADGE,
     example: {
@@ -176,14 +177,64 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U07',
     title: 'Design & Web Helpers',
     category: 'Design',
-    summary: 'WCAG colour contrast, CSS gradients and units, and removing scripts and remote links from HTML or SVG.',
-    keywords: ['svg', 'wcag', 'contrast', 'color', 'colour', 'gradient', 'css', 'units', 'rem', 'px', 'html', 'u07'],
+    summary:
+      'WCAG colour contrast, CSS gradients and units, a sandboxed HTML preview, and removing scripts and remote links from HTML or SVG.',
+    keywords: [
+      'svg',
+      'wcag',
+      'contrast',
+      'color',
+      'colour',
+      'gradient',
+      'css',
+      'units',
+      'rem',
+      'px',
+      'html',
+      'render',
+      'preview',
+      'u07',
+    ],
     privacyBadge: 'Inert preview — scripts & remote resources blocked',
     example: {
       label: 'Sample HTML snippet',
       mode: 'contrast',
       input:
         '<div class="card"><h3>Offline card</h3><p>Safe text only.</p><script>alert("blocked")</script><img src="https://example.test/pixel.png" onerror="alert(1)"></div>',
+    },
+  },
+  {
+    id: 'email',
+    code: 'U09',
+    title: 'Email Sandbox',
+    category: 'Email',
+    summary:
+      'Capture, inspect and test local email over SMTP without delivering anything to real recipients. Multiple projects, failure simulations, REST API and CLI.',
+    keywords: [
+      'email',
+      'sandbox',
+      'smtp',
+      'mail',
+      'testing',
+      'mail testing',
+      'email testing',
+      'local mail',
+      'mail catcher',
+      'mailpit',
+      'mailhog',
+      'mailtrap',
+      'email preview',
+      'inbox',
+      'otp',
+      'verification code',
+      'eml',
+      'u09',
+    ],
+    privacyBadge: 'Local only — never delivers',
+    example: {
+      label: 'Local Email Sandbox',
+      mode: 'inbox',
+      input: '',
     },
   },
   {
@@ -456,6 +507,40 @@ export interface InertSanitizeResult {
   blockedDangerousTags: number;
 }
 
+function decodeHtmlEntitiesLoose(text: string): string {
+  const named: Record<string, string> = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+    colon: ':',
+    tab: '\t',
+    newline: '\n',
+  };
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);?/gi, (full, body: string) => {
+    const lower = body.toLowerCase();
+    if (lower.startsWith('#x')) {
+      const code = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    if (lower.startsWith('#')) {
+      const code = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    return full.endsWith(';') ? (named[lower] ?? full) : full;
+  });
+}
+
+function isBlockedAttrUrl(rawValue: string): boolean {
+  const decoded = decodeHtmlEntitiesLoose(rawValue);
+  const compact = decoded.replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (/^(?:https?:|\/\/|ftp:|javascript:|vbscript:)/i.test(compact)) return true;
+  if (/^data:/i.test(compact) && !/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);/i.test(compact)) return true;
+  return false;
+}
+
 /**
  * Strips scripts, active tags, inline event handlers, javascript: URIs, and remote URLs
  * so HTML/SVG previews remain strictly inert and offline.
@@ -488,29 +573,33 @@ export function sanitizeInertMarkup(raw: string): InertSanitizeResult {
     return '';
   });
 
-  // Remove inline event handler attributes (onload, onclick, onerror, etc.).
-  html = html.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, () => {
-    blockedEvents += 1;
-    return '';
+  // Sanitize attributes inside HTML/SVG open tags, including slash-separated forms like <svg/onload=...>.
+  html = html.replace(/<[a-z][a-z0-9:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) => {
+    let clean = tag.replace(/[\s/]+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, () => {
+      blockedEvents += 1;
+      return '';
+    });
+    clean = clean.replace(
+      /([\s/]+)(src|href|xlink:href|action|formaction|poster|srcset|background|dynsrc|lowsrc|ping)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+      (match, _sep: string, attr: string, d: string | undefined, s: string | undefined, u: string | undefined) => {
+        const value = (d ?? s ?? u ?? '').trim();
+        if (isBlockedAttrUrl(value)) {
+          blockedRemoteRefs += 1;
+          return ` data-blocked-${attr.toLowerCase()}="blocked"`;
+        }
+        return match;
+      },
+    );
+    return clean;
   });
 
-  // Block remote URLs and active URI schemes in attributes.
-  html = html.replace(
-    /\s+(src|href|xlink:href|action|formaction|poster|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
-    (match, attr: string, d: string | undefined, s: string | undefined, u: string | undefined) => {
-      const value = (d ?? s ?? u ?? '').trim();
-      if (/^(?:https?:|\/\/|ftp:|javascript:|vbscript:|data:\s*text\/html)/i.test(value)) {
-        blockedRemoteRefs += 1;
-        return ` data-blocked-${attr.toLowerCase()}="blocked"`;
-      }
-      return match;
-    },
-  );
-
   // Block remote CSS url(...) references.
-  html = html.replace(/url\(\s*(['"]?)(https?:|\/\/|javascript:|data:\s*text\/html)[^)]*\1\s*\)/gi, () => {
-    blockedRemoteRefs += 1;
-    return 'none';
+  html = html.replace(/url\(\s*(['"]?)([^)]+?)\1\s*\)/gi, (match, _quote: string, inner: string) => {
+    if (isBlockedAttrUrl(inner.trim())) {
+      blockedRemoteRefs += 1;
+      return 'none';
+    }
+    return match;
   });
 
   return { html, blockedScripts, blockedEvents, blockedRemoteRefs, blockedDangerousTags };
@@ -521,19 +610,827 @@ export function hasUnsafeMarkup(raw: string): boolean {
   return res.blockedScripts > 0 || res.blockedEvents > 0 || res.blockedRemoteRefs > 0 || res.blockedDangerousTags > 0;
 }
 
+const HTML_PREVIEW_CSP =
+  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'";
+
+/** Wraps already sanitized markup in an offline document for a sandboxed preview frame. */
+export function htmlPreviewDocument(sanitizedHtml: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">`;
+  if (/<\s*head\b[^>]*>/i.test(sanitizedHtml)) {
+    return sanitizedHtml.replace(/<\s*head\b[^>]*>/i, (head) => `${head}${meta}`);
+  }
+  if (/<\s*html\b[^>]*>/i.test(sanitizedHtml)) {
+    return sanitizedHtml.replace(/<\s*html\b[^>]*>/i, (html) => `${html}<head>${meta}</head>`);
+  }
+  return `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body>${sanitizedHtml}</body></html>`;
+}
+
+function decodeHtmlEntities(text: string): string {
+  const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (full, body: string) => {
+    const lower = body.toLowerCase();
+    if (lower.startsWith('#x')) {
+      const code = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    if (lower.startsWith('#')) {
+      const code = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    return named[lower] ?? full;
+  });
+}
+
+/** Visible words of sanitized HTML, with scripts, styles and tags removed. */
+export function htmlTextContent(html: string): string {
+  const bare = html
+    .replace(/<(head|title|script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]*>/g, ' ');
+  return decodeHtmlEntities(bare).replace(/\s+/g, ' ').trim();
+}
+
+export interface HtmlFacts {
+  characters: number;
+  sanitizedCharacters: number;
+  textCharacters: number;
+  title: string;
+  language: string;
+  headings: number;
+  links: number;
+  images: number;
+  imagesWithoutAlt: number;
+  forms: number;
+  tables: number;
+  styles: number;
+}
+
+/** Local structure counts for the Tech Info view. */
+export function htmlFacts(raw: string, sanitized = sanitizeInertMarkup(raw).html): HtmlFacts {
+  const titleRaw = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(raw)?.[1] ?? '';
+  const langMatch = /<html\b[^>]*\blang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(raw);
+  return {
+    characters: raw.length,
+    sanitizedCharacters: sanitized.length,
+    textCharacters: htmlTextContent(sanitized).length,
+    title: decodeHtmlEntities(titleRaw.replace(/<[^>]*>/g, ' '))
+      .replace(/\s+/g, ' ')
+      .trim(),
+    language: (langMatch?.[1] ?? langMatch?.[2] ?? langMatch?.[3] ?? '').trim(),
+    headings: (sanitized.match(/<h[1-6]\b/gi) ?? []).length,
+    links: (sanitized.match(/<a\b[^>]*\bhref\s*=/gi) ?? []).length,
+    images: (sanitized.match(/<img\b/gi) ?? []).length,
+    imagesWithoutAlt: (sanitized.match(/<img\b(?![^>]*\balt\s*=)[^>]*>/gi) ?? []).length,
+    forms: (sanitized.match(/<form\b/gi) ?? []).length,
+    tables: (sanitized.match(/<table\b/gi) ?? []).length,
+    styles: (sanitized.match(/<style\b/gi) ?? []).length + (sanitized.match(/\sstyle\s*=/gi) ?? []).length,
+  };
+}
+
+/** What the HTML Check view reports about the input before it is rendered. */
+export function htmlCheckIssues(raw: string): string[] {
+  if (!raw.trim()) return [];
+  const sanitized = sanitizeInertMarkup(raw);
+  const facts = htmlFacts(raw, sanitized.html);
+  const out: string[] = [];
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (sanitized.blockedScripts) out.push(`${plural(sanitized.blockedScripts, 'script', 'scripts')} removed`);
+  if (sanitized.blockedEvents) out.push(`${plural(sanitized.blockedEvents, 'event handler', 'event handlers')} removed`);
+  if (sanitized.blockedRemoteRefs)
+    out.push(`${plural(sanitized.blockedRemoteRefs, 'remote or active reference', 'remote or active references')} removed`);
+  if (sanitized.blockedDangerousTags) out.push(`${plural(sanitized.blockedDangerousTags, 'active tag', 'active tags')} removed`);
+  if (facts.imagesWithoutAlt) out.push(`${plural(facts.imagesWithoutAlt, 'picture', 'pictures')} without alt text`);
+  if (facts.forms) out.push(`${plural(facts.forms, 'form', 'forms')} cannot be submitted in the preview`);
+  if (/<html\b/i.test(raw) && !facts.title) out.push('No title element');
+  if (!out.length) out.push('No problems found by these checks');
+  return out;
+}
+
+export interface EmailHeader {
+  name: string;
+  value: string;
+}
+
+export interface EmailSource {
+  headers: EmailHeader[];
+  body: string;
+}
+
+/** Splits an email source into its headers and body; plain HTML snippets have no headers. */
+export function splitEmailSource(raw: string): EmailSource {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  const blank = normalized.indexOf('\n\n');
+  if (blank < 0) return { headers: [], body: raw };
+  const head = normalized.slice(0, blank);
+  const lines = head.split('\n');
+  if (!head || /<\/?[a-z][\w-]*(?:\s[^>]*)?>/i.test(head)) return { headers: [], body: raw };
+  if (!lines.every((line) => /^[ \t]/.test(line) || /^[A-Za-z][A-Za-z0-9-]*:\s?/.test(line))) return { headers: [], body: raw };
+  const headers: EmailHeader[] = [];
+  for (const line of lines) {
+    if (/^[ \t]/.test(line) && headers.length) {
+      headers[headers.length - 1]!.value += ' ' + line.trim();
+      continue;
+    }
+    const match = /^([A-Za-z][A-Za-z0-9-]*):\s?(.*)$/.exec(line);
+    if (match) headers.push({ name: match[1]!, value: match[2]! });
+  }
+  if (!headers.length) return { headers: [], body: raw };
+  return { headers, body: normalized.slice(blank + 2) };
+}
+
+function lineNumbersOf(html: string, pattern: RegExp): number[] {
+  const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+  const lines: number[] = [];
+  let match: RegExpExecArray | null;
+  let guard = 0;
+  while ((match = re.exec(html)) && guard++ < 1000) {
+    const line = html.slice(0, match.index).split('\n').length;
+    if (!lines.includes(line)) lines.push(line);
+    if (lines.length >= 20) break;
+    if (match[0].length === 0) re.lastIndex += 1;
+  }
+  return lines;
+}
+
+export interface HtmlCheckFeature {
+  name: string;
+  status: 'blocked' | 'review' | 'info';
+  detail: string;
+  lines: number[];
+}
+
+export interface HtmlCheckReport {
+  issues: string[];
+  features: HtmlCheckFeature[];
+  warnings: number;
+  score: number;
+}
+
+/** Feature scan for the HTML Check view, with local-only scoring. */
+export function htmlCheckReport(raw: string): HtmlCheckReport {
+  const issues = htmlCheckIssues(raw);
+  if (!raw.trim()) return { issues, features: [], warnings: 0, score: 100 };
+  const rules: Array<Omit<HtmlCheckFeature, 'lines'> & { pattern: RegExp }> = [
+    { name: 'Script tag', pattern: /<script\b/gi, status: 'blocked', detail: 'Removed before preview' },
+    { name: 'Inline event handler', pattern: /[\s/]on[a-z]+\s*=/gi, status: 'blocked', detail: 'Removed before preview' },
+    {
+      name: 'Remote or active URL',
+      pattern:
+        /[\s/](?:src|href|xlink:href|action|formaction|poster|srcset|background|dynsrc|lowsrc|ping)\s*=\s*(?:"|')?(?:https?:|\/\/|javascript:|vbscript:|data:\s*text\/html)/gi,
+      status: 'blocked',
+      detail: 'Blocked before preview',
+    },
+    {
+      name: 'Picture without alt text',
+      pattern: /<img\b(?![^>]*\balt\s*=)[^>]*>/gi,
+      status: 'review',
+      detail: 'Add alt text',
+    },
+    { name: 'Form element', pattern: /<form\b/gi, status: 'review', detail: 'Cannot be submitted in the preview' },
+    { name: 'Style element', pattern: /<style\b/gi, status: 'review', detail: 'Some mail clients remove style blocks' },
+    {
+      name: 'Flex layout',
+      pattern: /display\s*:\s*(?:inline-)?flex\b/gi,
+      status: 'review',
+      detail: 'Not supported by many mail clients',
+    },
+    {
+      name: 'Grid layout',
+      pattern: /display\s*:\s*(?:inline-)?grid\b/gi,
+      status: 'review',
+      detail: 'Not supported by many mail clients',
+    },
+    {
+      name: 'Fixed or sticky position',
+      pattern: /position\s*:\s*(?:fixed|sticky)\b/gi,
+      status: 'review',
+      detail: 'Can be ignored by mail clients',
+    },
+    { name: '@media query', pattern: /@media\b/gi, status: 'info', detail: 'Check the mobile, tablet and desktop widths' },
+    {
+      name: 'Background image',
+      pattern: /background(?:-image)?\s*:[^;"']*(?:url\(|gradient\()/gi,
+      status: 'info',
+      detail: 'Background images can be blocked',
+    },
+    { name: 'Inline style attribute', pattern: /\sstyle\s*=/gi, status: 'info', detail: 'Kept in the preview' },
+    { name: 'Table layout', pattern: /<table\b/gi, status: 'info', detail: 'Tables stay usable in mail clients' },
+    { name: 'Role attribute', pattern: /\srole\s*=/gi, status: 'info', detail: 'Some clients ignore ARIA roles' },
+    { name: 'Lang attribute', pattern: /\slang\s*=/gi, status: 'info', detail: 'Some clients ignore the language' },
+    {
+      name: 'Class selector',
+      pattern: /\.[a-z][\w-]*\s*(?:,[^{]*)?\{/gi,
+      status: 'info',
+      detail: 'Some clients rewrite class names',
+    },
+  ];
+  const features = rules
+    .map(({ pattern, ...rule }) => ({ ...rule, lines: lineNumbersOf(raw, pattern) }))
+    .filter((feature) => feature.lines.length > 0);
+  const warnings = features.filter((feature) => feature.status !== 'info').length;
+  const penalties = features.reduce(
+    (total, feature) => total + (feature.status === 'blocked' ? 2 : feature.status === 'review' ? 1 : 0),
+    0,
+  );
+  return { issues, features, warnings, score: Math.max(0, 100 - penalties * 8) };
+}
+
+export interface SpamRuleFinding {
+  points: number;
+  rule: string;
+  description: string;
+}
+
+export interface SpamReport {
+  score: number;
+  max: number;
+  summary: string;
+  findings: SpamRuleFinding[];
+  domains: string[];
+}
+
+/** Local word, link and structure checks for Spam Analysis, with no promised score. */
+export function spamReport(raw: string): SpamReport {
+  if (!raw.trim()) return { score: 0, max: 5, summary: '', findings: [], domains: [] };
+  const sanitized = sanitizeInertMarkup(raw);
+  const text = htmlTextContent(sanitized.html);
+  const facts = htmlFacts(raw, sanitized.html);
+  const findings: SpamRuleFinding[] = [{ points: 0, rule: 'HTML_MESSAGE', description: 'BODY: HTML content included' }];
+  const suspicious = [
+    ...new Set(
+      (
+        text.match(
+          /\b(?:free|urgent|act now|winner|congratulations|guarantee|limited time|click here|verify your account|account suspended|risk-free)\b/gi,
+        ) ?? []
+      ).map((word) => word.toLowerCase()),
+    ),
+  ];
+  if (suspicious.length)
+    findings.push({
+      points: Math.min(2, suspicious.length * 0.5),
+      rule: 'WORDS_TO_REVIEW',
+      description: `Contains: ${suspicious.join(', ')}`,
+    });
+  if (!text && facts.images > 0)
+    findings.push({ points: 1.5, rule: 'PICTURE_ONLY', description: 'Pictures without visible text are hard to check' });
+  if (!/unsubscribe/i.test(raw)) findings.push({ points: 0.5, rule: 'NO_UNSUBSCRIBE', description: 'No unsubscribe text found' });
+  const caps = (text.match(/\b[A-Z]{4,}\b/g) ?? []).length;
+  if (caps >= 3) findings.push({ points: 0.5, rule: 'CAPITAL_WORDS', description: `${caps} words written in capitals` });
+  if (facts.forms)
+    findings.push({
+      points: 1,
+      rule: 'FORM_IN_MESSAGE',
+      description: `${facts.forms} form${facts.forms === 1 ? '' : 's'} cannot be submitted in the preview`,
+    });
+  if (facts.imagesWithoutAlt)
+    findings.push({
+      points: 0.5,
+      rule: 'MISSING_ALT_TEXT',
+      description: `${facts.imagesWithoutAlt} picture${facts.imagesWithoutAlt === 1 ? '' : 's'} without alt text`,
+    });
+  const score = Math.min(5, Math.round(findings.reduce((total, row) => total + row.points, 0) * 10) / 10);
+  const summary =
+    score <= 0.5
+      ? 'Few warning signs found'
+      : score <= 1.5
+        ? 'Some things to review'
+        : score <= 3
+          ? 'Several warning signs'
+          : 'Many warning signs';
+  const domains = [
+    ...new Set(
+      (raw.match(/https?:\/\/[^\s"'<>)]+/gi) ?? [])
+        .map((url) => {
+          try {
+            return new URL(url).hostname.replace(/^www\./, '');
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean),
+    ),
+  ].slice(0, 8);
+  return { score, max: 5, summary, findings, domains };
+}
+
 /* ─────────────────────────── U05: .env secret masking & diff ─────────────────────────── */
 
-const SECRET_KEY_RE =
-  /(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|APIKEY|API_KEY|PRIVATE_KEY|ACCESS_KEY|CLIENT_SECRET|AUTH|CREDENTIAL|CREDENTIALS|DSN|DATABASE_URL|CONNECTION_STRING|BEARER|COOKIE|SESSION|SIGNING|ENCRYPTION|CERT|CERTIFICATE|JWT|WEBHOOK|SALT|MASTER_KEY|KEY)(?:$|_)/i;
+function keyWords(name: string): string[] {
+  const trimmed = name.trim();
+  const out: string[] = [];
+  let word = '';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const c = trimmed[i]!;
+    if (!/[A-Za-z0-9]/.test(c)) {
+      if (word) {
+        out.push(word.toLowerCase());
+        word = '';
+      }
+      continue;
+    }
+    const prev = i > 0 ? trimmed[i - 1]! : '';
+    const next = trimmed[i + 1];
+    const boundary =
+      word.length > 0 &&
+      ((/[a-z0-9]/.test(prev) && /[A-Z]/.test(c)) ||
+        (/[A-Z]/.test(c) && !!next && /[a-z]/.test(next) && /[A-Z]/.test(prev) && /[A-Z]/.test(word)));
+    if (boundary) {
+      out.push(word.toLowerCase());
+      word = '';
+    }
+    word += c;
+  }
+  if (word) out.push(word.toLowerCase());
+  return out;
+}
+
+const SECRET_KEY_WORDS = new Set([
+  'pass',
+  'passwd',
+  'password',
+  'pwd',
+  'key',
+  'keys',
+  'secret',
+  'secrets',
+  'token',
+  'tokens',
+  'auth',
+  'authorization',
+  'cookie',
+  'cookies',
+  'apikey',
+  'accesskey',
+  'privatekey',
+  'secretkey',
+  'masterkey',
+  'signing',
+  'encryption',
+  'cert',
+  'certificate',
+  'dsn',
+  'credential',
+  'credentials',
+  'session',
+  'sid',
+  'sig',
+  'signature',
+  'bearer',
+  'jwt',
+  'csrf',
+  'xsrf',
+  'nonce',
+  'saml',
+  'assertion',
+  'codeverifier',
+  'clientcert',
+  'webhook',
+  'webhooks',
+  'salt',
+  'otp',
+  'pin',
+  'passcode',
+  'magic',
+  'state',
+  'relaystate',
+  'code',
+  'reset',
+  'recovery',
+  'activation',
+  'verify',
+  'verification',
+  'invite',
+  'invitation',
+  'unlock',
+  'confirm',
+  'confirmation',
+  'api',
+  'databaseurl',
+  'connectionstring',
+]);
+const SECRET_KEY_PARTS = [
+  'token',
+  'secret',
+  'passw',
+  'auth',
+  'cookie',
+  'apikey',
+  'accesskey',
+  'privatekey',
+  'clientcert',
+  'csrf',
+  'xsrf',
+  'nonce',
+  'saml',
+  'assertion',
+  'codeverifier',
+  'credential',
+  'session',
+  'signature',
+  'bearer',
+  'jwt',
+  'webhook',
+  'signing',
+  'encryption',
+  'cert',
+  'databaseurl',
+  'connectionstring',
+  'passcode',
+  'recovery',
+  'activation',
+  'verification',
+  'invitation',
+  'relaystate',
+];
+
+function keySensitive(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  if (!lower || ['author', 'authors', 'authority'].includes(lower)) return false;
+  if (keyWords(lower).some((w) => SECRET_KEY_WORDS.has(w))) return true;
+  if (lower.startsWith('author')) return false;
+  const compact = lower.replace(/[^a-z0-9]/g, '');
+  return SECRET_KEY_PARTS.some((p) => compact.includes(p));
+}
 
 export function isSecretEnvKey(key: string): boolean {
-  const trimmed = key.trim();
+  return keySensitive(key);
+}
+
+const JWT_RE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/;
+const KNOWN_TOKEN_RE =
+  /(?:sk_(?:live|test)_|sk-proj-|sk-[A-Za-z0-9_-]{16,}|rk_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|dop_v1_|npm_|pypi-|hf_)[A-Za-z0-9_./+=-]{4,}|(?:AKIA|ASIA)[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{16,}|ya29\.[A-Za-z0-9_-]{8,}|SG\.[A-Za-z0-9_-]{8,}/;
+const PEM_BLOCK_RE = /-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----/;
+const AUTH_SCHEME_RE = /^(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)\s+\S/i;
+const PROSE_SECRET_RE =
+  /\b((?:(?:api|access|private|secret|master|signing|encryption|client|auth|session|refresh|reset|verification|recovery|bearer)\s+)?(?:password|passwd|passcode|secret|token|apikey|key|credential|cookie|session|otp|pin|jwt))\b(\s+(?:is|was)\s+|\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>()"']+)/gi;
+
+const BENIGN_PROSE_STATUS_WORDS = new Set([
+  'required',
+  'invalid',
+  'expired',
+  'missing',
+  'empty',
+  'incorrect',
+  'wrong',
+  'valid',
+  'set',
+  'unset',
+  'masked',
+  'redacted',
+  'hidden',
+  'changed',
+  'updated',
+  'reset',
+  'not',
+  'too',
+  'none',
+  'null',
+  'true',
+  'false',
+  'ok',
+  'enabled',
+  'disabled',
+  'accepted',
+  'rejected',
+  'denied',
+  'granted',
+  'verified',
+  'unverified',
+  'checked',
+  'unchecked',
+  'unknown',
+]);
+
+function proseValueIsBenign(raw: string, isVerb: boolean): boolean {
+  const trimmed = raw
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/[.!?]+$/g, '');
+  if (!trimmed || isMaskedValue(trimmed)) return true;
+  if (!isVerb) return false;
+  return BENIGN_PROSE_STATUS_WORDS.has(trimmed.toLowerCase());
+}
+
+function decodePercentLossy(input: string): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < input.length; i += 1) {
+    if (input[i] === '%' && i + 2 < input.length) {
+      const hex = input.slice(i + 1, i + 3);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        bytes.push(Number.parseInt(hex, 16));
+        i += 2;
+        continue;
+      }
+    }
+    const ch = input.charCodeAt(i);
+    if (ch < 128) {
+      bytes.push(ch);
+    } else {
+      for (const b of new TextEncoder().encode(input[i]!)) bytes.push(b);
+    }
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes));
+}
+
+function isMaskedValue(value: string): boolean {
+  return value === MASKED_SECRET || value.includes('••••') || value === 'MASKED' || value === '[REDACTED]';
+}
+
+function looksLikeJwt(value: string): boolean {
+  const parts = value.split('.');
+  return (
+    parts.length === 3 &&
+    (parts[0]?.length ?? 0) >= 8 &&
+    parts[0]!.startsWith('eyJ') &&
+    parts.every((p) => /^[A-Za-z0-9_=-]*$/.test(p))
+  );
+}
+
+function hasKnownPrefix(value: string): boolean {
+  const trimmed = value.trim().replace(/^["'<(,]+|["'>),]+$/g, '');
+  if (KNOWN_TOKEN_RE.test(trimmed) || trimmed.includes('-----BEGIN ')) return true;
+  if ((trimmed.startsWith('AKIA') || trimmed.startsWith('ASIA')) && trimmed.length >= 16) return true;
+  if (trimmed.startsWith('AIza') && trimmed.length >= 20) return true;
+  return (trimmed.startsWith('ya29.') || trimmed.startsWith('SG.')) && trimmed.length >= 12;
+}
+
+function valueLooksOpaque(value: string): boolean {
+  if (value.length < 20 || /\s/.test(value) || value.includes('://') || value.startsWith('/') || /[?&]/.test(value)) return false;
+  const hasUpper = /[A-Z]/.test(value);
+  const hasLower = /[a-z]/.test(value);
+  const hasDigit = /[0-9]/.test(value);
+  const hasSymbol = /[^A-Za-z0-9]/.test(value);
+  const classes = Number(hasUpper) + Number(hasLower) + Number(hasDigit) + Number(hasSymbol);
+  const bytes = new TextEncoder().encode(value);
+  const counts = new Map<number, number>();
+  for (const b of bytes) counts.set(b, (counts.get(b) ?? 0) + 1);
+  let entropy = 0;
+  for (const n of counts.values()) {
+    const p = n / bytes.length;
+    entropy -= p * Math.log2(p);
+  }
+  const hexish = bytes.length >= 32 && bytes.every((b) => /[0-9a-fA-F]/.test(String.fromCharCode(b)));
+  return hexish || (classes >= 3 && entropy >= 3.8) || entropy >= 4.5;
+}
+
+function pathSegmentSensitive(part: string): boolean {
+  const norm = part.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!norm) return false;
+  const exact = new Set([
+    'token',
+    'accesstoken',
+    'refreshtoken',
+    'resettoken',
+    'idtoken',
+    'password',
+    'passwd',
+    'pass',
+    'pwd',
+    'secret',
+    'secrets',
+    'bearer',
+    'jwt',
+    'apikey',
+    'accesskey',
+    'accesskeyid',
+    'privatekey',
+    'key',
+    'keys',
+    'auth',
+    'authorization',
+    'credential',
+    'credentials',
+    'session',
+    'sid',
+    'sig',
+    'signature',
+    'sign',
+    'reset',
+    'webhook',
+    'webhooks',
+    'hook',
+    'hooks',
+    'verify',
+    'verification',
+    'confirm',
+    'confirmation',
+    'activate',
+    'activation',
+    'invite',
+    'invitation',
+    'recovery',
+    'recover',
+    'unlock',
+    'magic',
+    'otp',
+    'pin',
+    'passcode',
+    'nonce',
+    'csrf',
+    'xsrf',
+    'saml',
+    'assertion',
+    'codeverifier',
+    'clientcert',
+    'dsn',
+    'salt',
+  ]);
+  if (exact.has(norm)) return true;
+  if (norm.startsWith('author')) return false;
+  const parts = [
+    'token',
+    'secret',
+    'passw',
+    'password',
+    'passwd',
+    'credential',
+    'session',
+    'signature',
+    'bearer',
+    'jwt',
+    'apikey',
+    'accesskey',
+    'privatekey',
+    'clientcert',
+    'codeverifier',
+    'webhook',
+    'reset',
+    'verify',
+    'activation',
+    'invite',
+    'recovery',
+    'unlock',
+    'magic',
+    'salt',
+    'saml',
+    'assertion',
+    'csrf',
+    'xsrf',
+    'nonce',
+  ];
+  return parts.some((p) => norm.includes(p));
+}
+
+function segmentLooksLikeSecret(part: string): boolean {
+  const segment = part.trim();
+  if (segment.length < 8 || /\s/.test(segment)) return false;
+  if (looksLikeJwt(segment) || hasKnownPrefix(segment) || valueLooksOpaque(segment)) return true;
+  const upper = /[A-Z]/.test(segment);
+  const lower = /[a-z]/.test(segment);
+  const digit = /[0-9]/.test(segment);
+  const separator = /[_.-]/.test(segment);
+  if (segment.length >= 12 && upper && digit) return true;
+  if (segment.length >= 12 && upper && !lower && separator) return true;
+  if (segment.length >= 16 && upper && !lower) return true;
+  return segment.length >= 16 && digit && (upper || lower) && /^[A-Za-z0-9_-]+$/.test(segment);
+}
+
+function nameLooksLikeSecret(name: string): boolean {
+  const trimmed = name.trim();
   if (!trimmed) return false;
-  return SECRET_KEY_RE.test(trimmed);
+  if (textHasSecret(trimmed) || valueHasCredentialShape(trimmed)) return true;
+  return trimmed
+    .split(/[^A-Za-z0-9_.-]+/)
+    .filter(Boolean)
+    .some(segmentLooksLikeSecret);
+}
+
+function hostIsWebhook(host: string): boolean {
+  const h = host
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  const bare = h.split(':')[0] ?? h;
+  return bare.startsWith('hooks.') || bare.includes('webhook') || bare === 'maker.ifttt.com';
+}
+
+function queryValueSecret(value: string): boolean {
+  if (!value) return false;
+  if (/[%=;@?#:\s]/.test(value)) return true;
+  return valueHasCredentialShape(value);
+}
+
+function urlHasSecret(raw: string): boolean {
+  const value = raw.trim().replace(/^["'<(,]+|["'>),]+$/g, '');
+  if (!value) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
+  let rest = value;
+  if (scheme) rest = value.slice(scheme[0].length);
+  else if (value.startsWith('//')) rest = value.slice(2);
+  if (rest.includes('\\') || /\s/.test(value)) return value.includes('@') || value.includes('://');
+  const hash = rest.indexOf('#');
+  const fragment = hash >= 0 ? rest.slice(hash + 1) : null;
+  const beforeHash = hash >= 0 ? rest.slice(0, hash) : rest;
+  const q = beforeHash.indexOf('?');
+  const query = q >= 0 ? beforeHash.slice(q + 1) : null;
+  const beforeQuery = q >= 0 ? beforeHash.slice(0, q) : beforeHash;
+  let authority = '';
+  let path = '';
+  if (!scheme && !value.startsWith('//') && value.startsWith('/')) {
+    path = beforeQuery.replace(/^\/+/, '');
+  } else if (scheme || value.startsWith('//')) {
+    const slash = beforeQuery.indexOf('/');
+    if (slash >= 0) {
+      authority = beforeQuery.slice(0, slash);
+      path = beforeQuery.slice(slash + 1);
+    } else {
+      authority = beforeQuery;
+    }
+  } else {
+    const slash = beforeQuery.indexOf('/');
+    if (slash >= 0) {
+      const first = beforeQuery.slice(0, slash);
+      if (first.includes('.') || first.toLowerCase() === 'localhost' || first.includes(':')) {
+        authority = first;
+        path = beforeQuery.slice(slash + 1);
+      } else {
+        path = beforeQuery;
+      }
+    } else {
+      path = beforeQuery;
+    }
+  }
+  if (authority.includes('@')) return true;
+  const host = authority.startsWith('[')
+    ? authority.slice(0, authority.indexOf(']') >= 0 ? authority.indexOf(']') + 1 : authority.length)
+    : (authority.split(':')[0] ?? authority);
+  if (hostIsWebhook(host)) return true;
+  const checkPathSegments = (rawPath: string): boolean => {
+    const segments = rawPath.split('/').filter(Boolean);
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i]!;
+      if (segmentLooksLikeSecret(seg)) return true;
+      if (pathSegmentSensitive(seg) && (i + 1 < segments.length || /[:=]/.test(seg))) return true;
+      const low = seg.toLowerCase();
+      if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return true;
+    }
+    return false;
+  };
+  if (checkPathSegments(path) || (path.includes('%') && checkPathSegments(decodePercentLossy(path)))) return true;
+  if (query) {
+    for (const pair of query.split('&').filter(Boolean)) {
+      const eq = pair.indexOf('=');
+      if (eq >= 0) {
+        const key = pair.slice(0, eq);
+        const val = pair.slice(eq + 1);
+        if (nameLooksLikeSecret(key)) return true;
+        if (isMaskedValue(val)) continue;
+        if (keySensitive(key) || !/^[a-z0-9._-]+$/i.test(key) || queryValueSecret(val)) return true;
+      } else if (!isMaskedValue(pair) && (keySensitive(pair) || nameLooksLikeSecret(pair) || !/^[a-z0-9._-]+$/i.test(pair))) {
+        return true;
+      }
+    }
+  }
+  if (fragment && !isMaskedValue(fragment) && (fragment.includes('=') || keySensitive(fragment) || fragment.length >= 12))
+    return true;
+  return false;
+}
+
+function valueHasCredentialShape(raw: string): boolean {
+  const value = raw.trim();
+  if (!value) return false;
+  if (AUTH_SCHEME_RE.test(value) || looksLikeJwt(value) || hasKnownPrefix(value)) return true;
+  if ((value.includes('://') || value.startsWith('/') || value.includes('/')) && urlHasSecret(value)) return true;
+  if (value.includes('@') && (value.split(/\s+/)[0] ?? '').includes(':')) return true;
+  if (/^[0-9a-f]{32,}$/i.test(value)) return true;
+  return valueLooksOpaque(value);
+}
+
+function textHasSecret(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (valueHasCredentialShape(trimmed)) return true;
+  for (const rawToken of text.split(/[\s&,;"'<>()]+/)) {
+    const token = rawToken.replace(/[.:]+$/g, '');
+    if (!token) continue;
+    if (valueHasCredentialShape(token)) return true;
+    const sep = token.search(/[=:]/);
+    if (sep > 0) {
+      const key = token.slice(0, sep);
+      const value = token.slice(sep + 1);
+      if (nameLooksLikeSecret(key)) return true;
+      if (keySensitive(key) && value && !isMaskedValue(value)) return true;
+    }
+  }
+  const proseRe = new RegExp(PROSE_SECRET_RE.source, 'gi');
+  let proseMatch: RegExpExecArray | null;
+  while ((proseMatch = proseRe.exec(text)) !== null) {
+    const sep = proseMatch[2] ?? '';
+    const val = proseMatch[3] ?? '';
+    const isVerb = !sep.includes(':') && !sep.includes('=');
+    if (!proseValueIsBenign(val, isVerb)) return true;
+  }
+  return false;
+}
+
+export function isSecretEnvValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return valueHasCredentialShape(trimmed) || textHasSecret(trimmed);
 }
 
 export function maskEnvValue(key: string, value: string, revealSecrets = false): { masked: boolean; display: string } {
-  if (!revealSecrets && isSecretEnvKey(key)) {
+  if (!revealSecrets && (isSecretEnvKey(key) || isSecretEnvValue(value))) {
     return { masked: true, display: MASKED_SECRET };
   }
   return { masked: false, display: value };
@@ -582,7 +1479,7 @@ export function compareEnvTexts(leftText: string, rightText: string, options: { 
     const hasRight = Object.prototype.hasOwnProperty.call(right, key);
     const leftVal = left[key] ?? '';
     const rightVal = right[key] ?? '';
-    const secret = isSecretEnvKey(key);
+    const secret = isSecretEnvKey(key) || (hasLeft && isSecretEnvValue(leftVal)) || (hasRight && isSecretEnvValue(rightVal));
 
     let status: EnvDiffStatus;
     if (hasLeft && !hasRight) status = 'removed';
@@ -590,12 +1487,13 @@ export function compareEnvTexts(leftText: string, rightText: string, options: { 
     else if (leftVal === rightVal) status = 'same';
     else status = 'changed';
 
+    const mask = secret && !reveal;
     return {
       key,
       status,
       isSecret: secret,
-      leftDisplay: hasLeft ? maskEnvValue(key, leftVal, reveal).display : null,
-      rightDisplay: hasRight ? maskEnvValue(key, rightVal, reveal).display : null,
+      leftDisplay: hasLeft ? (mask ? MASKED_SECRET : leftVal) : null,
+      rightDisplay: hasRight ? (mask ? MASKED_SECRET : rightVal) : null,
     };
   });
 }
@@ -616,41 +1514,163 @@ export function formatEnvDiffPreview(rows: EnvDiffRow[]): string {
 
 /* ─────────────────────────── U06: HAR secret masking & JWT decode ─────────────────────────── */
 
-const SECRET_HEADER_RE =
-  /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-secret|x-session-token)$|(?:token|secret|password|auth|cookie|api[-_]?key)/i;
-
-const SECRET_QUERY_RE =
-  /^(?:token|access_token|refresh_token|id_token|api_key|apikey|key|secret|password|passwd|pwd|auth|sig|signature|session|session_id|jwt|code|client_secret|x-amz-signature|x-amz-security-token)$/i;
+const HEADER_NAME = /^:?[!#$%&'*+.^_`|~0-9a-z-]+$/i;
+const URL_HEADER_RE = /^(?:location|content-location|referer|referrer|origin|:path)$|(?:url|uri)$/i;
 
 export function isSecretHeaderName(name: string): boolean {
-  return SECRET_HEADER_RE.test(name.trim());
+  const trimmed = name.trim();
+  return keySensitive(trimmed) || /^(?:link|refresh)$/i.test(trimmed);
 }
 
 export function isSecretQueryParam(name: string): boolean {
-  return SECRET_QUERY_RE.test(name.trim());
+  return keySensitive(name);
 }
 
 export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string; maskedCount: number } {
-  if (revealSecrets) return { url: rawUrl, maskedCount: 0 };
+  if (revealSecrets || !rawUrl) return { url: rawUrl, maskedCount: 0 };
+  const hidden = { url: MASKED_SECRET, maskedCount: 1 };
   try {
-    const parsed = new URL(rawUrl);
-    let maskedCount = 0;
-    if (parsed.username || parsed.password) {
-      parsed.username = 'masked';
-      parsed.password = 'masked';
-      maskedCount += 1;
+    const parsed = new URL(rawUrl, 'https://local.invalid/');
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) return hidden;
+    // Do not guess where a malformed URL, embedded credentials or a second link ends.
+    if (/[\s\\<>]/.test(rawUrl)) return hidden;
+    const [beforeHash = '', ...fragment] = rawUrl.split('#', 2);
+    const [base = '', query] = beforeHash.split('?', 2);
+    if (/[@=;%]/.test(base) || beforeHash.indexOf('?') !== beforeHash.lastIndexOf('?')) return hidden;
+    if (hostIsWebhook(parsed.hostname)) return hidden;
+    // A token can be the next path segment instead of a query parameter.
+    const path = base.replace(/^(?:[a-z]+:)?\/\/[^/]*/i, '');
+    const pathSegments = path.split('/').filter(Boolean);
+    for (let i = 0; i < pathSegments.length; i += 1) {
+      const seg = pathSegments[i]!;
+      if (segmentLooksLikeSecret(seg)) return hidden;
+      if (pathSegmentSensitive(seg) && (i + 1 < pathSegments.length || /[:=]/.test(seg))) return hidden;
+      const low = seg.toLowerCase();
+      if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return hidden;
     }
-    const keys = Array.from(parsed.searchParams.keys());
-    for (const key of keys) {
-      if (isSecretQueryParam(key)) {
-        parsed.searchParams.set(key, 'MASKED');
-        maskedCount += 1;
+    let maskedCount = fragment.length;
+    const clean = query
+      ?.split('&')
+      .map((pair) => {
+        if (!pair) return pair;
+        const eq = pair.indexOf('=');
+        const key = pair.slice(0, eq);
+        // Encoded names, nested URLs and malformed pairs can hide another key.
+        if (eq <= 0 || !/^[a-z0-9._-]+$/i.test(key) || nameLooksLikeSecret(key)) {
+          maskedCount++;
+          return 'MASKED';
+        }
+        const value = pair.slice(eq + 1);
+        if (isSecretQueryParam(key) || /[%=;@:]/.test(value) || (!isMaskedValue(value) && valueHasCredentialShape(value))) {
+          maskedCount++;
+          return key + '=MASKED';
+        }
+        return pair;
+      })
+      .join('&');
+    return { url: base + (clean === undefined ? '' : '?' + clean) + (fragment.length ? '#MASKED' : ''), maskedCount };
+  } catch {
+    return hidden;
+  }
+}
+
+function redactJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (nameLooksLikeSecret(key)) {
+        out[MASKED_SECRET] = MASKED_SECRET;
+      } else if (keySensitive(key)) {
+        out[key] = MASKED_SECRET;
+      } else {
+        const clean = redactJsonValue(item);
+        out[key] = typeof clean === 'string' && (textHasSecret(clean) || valueHasCredentialShape(clean)) ? MASKED_SECRET : clean;
       }
     }
-    return { url: parsed.toString(), maskedCount };
-  } catch {
-    return { url: rawUrl, maskedCount: 0 };
+    return out;
   }
+  if (typeof value === 'string' && (textHasSecret(value) || valueHasCredentialShape(value))) return MASKED_SECRET;
+  return value;
+}
+
+function redactFormBody(body: string): string | null {
+  const trimmed = body.trim();
+  if (!trimmed || !trimmed.includes('=') || /[\r\n<>]/.test(trimmed) || /\s/.test(trimmed)) return null;
+  const pairs = trimmed.split('&').filter(Boolean);
+  if (!pairs.length || pairs.some((p) => !p.includes('='))) return null;
+  if (pairs.some((p) => !/^[A-Za-z0-9._-]+$/.test(p.split('=')[0] ?? '') || nameLooksLikeSecret(p.split('=')[0] ?? '')))
+    return MASKED_SECRET;
+  return pairs
+    .map((pair) => {
+      const eq = pair.indexOf('=');
+      const key = pair.slice(0, eq);
+      const value = pair.slice(eq + 1);
+      if (keySensitive(key) || /[%=;@?#:\s]/.test(value) || (!isMaskedValue(value) && valueHasCredentialShape(value))) {
+        return key + '=' + MASKED_SECRET;
+      }
+      return pair;
+    })
+    .join('&');
+}
+
+function redactFreeText(body: string): string {
+  let out = body.replace(new RegExp(PEM_BLOCK_RE.source, 'g'), MASKED_SECRET);
+  out = out.replace(new RegExp(JWT_RE.source, 'g'), MASKED_SECRET);
+  out = out.replace(new RegExp(KNOWN_TOKEN_RE.source, 'g'), MASKED_SECRET);
+  out = out.replace(
+    /\b(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)\s+[A-Za-z0-9._~+/=-]{4,}/gi,
+    MASKED_SECRET,
+  );
+  out = out.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, (url) => {
+    const masked = maskHarUrl(url);
+    return masked.maskedCount > 0 ? masked.url : url;
+  });
+  out = out.replace(/(^|[\s"'=(,;:])(\/[^\s"'<>]+)/g, (match, prefix: string, path: string) => {
+    if (!urlHasSecret(path)) return match;
+    const masked = maskHarUrl(path);
+    return masked.maskedCount > 0 ? prefix + masked.url : prefix + MASKED_SECRET;
+  });
+  out = out.replace(
+    /([A-Za-z0-9_.-]+)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>"']+)/g,
+    (match, key: string, sep: string, raw: string) => {
+      const value = raw.replace(/^["']|["']$/g, '');
+      if (nameLooksLikeSecret(key)) return MASKED_SECRET;
+      if (!isMaskedValue(value) && (keySensitive(key) || valueHasCredentialShape(value) || textHasSecret(value))) {
+        return key + sep + MASKED_SECRET;
+      }
+      return match;
+    },
+  );
+  out = out.replace(new RegExp(PROSE_SECRET_RE.source, 'gi'), (match, label: string, sep: string, raw: string) => {
+    const isVerb = !sep.includes(':') && !sep.includes('=');
+    if (proseValueIsBenign(raw, isVerb)) return match;
+    return label + sep + MASKED_SECRET;
+  });
+  return textHasSecret(out) ? MASKED_SECRET : out;
+}
+
+export function maskLogLine(line: string, revealSecrets = false): string {
+  if (revealSecrets || !line) return line;
+  return redactFreeText(line);
+}
+
+function maskScalarText(text: string): string {
+  if (nameLooksLikeSecret(text)) return MASKED_SECRET;
+  const cleaned = redactFreeText(text);
+  return cleaned !== text ? cleaned : text;
+}
+
+function redactBodySecrets(body: string): string {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return JSON.stringify(redactJsonValue(parsed));
+  } catch {
+    // Not JSON; try form fields and then free text.
+  }
+  const form = redactFormBody(body);
+  if (form !== null) return form;
+  return redactFreeText(body);
 }
 
 export interface HarHeaderView {
@@ -676,6 +1696,7 @@ export interface HarInspectionResult {
   ok: boolean;
   error: string | null;
   entries: HarEntryView[];
+  headerCount: number;
   maskedHeaderCount: number;
   maskedQueryCount: number;
   maskedBodyCount: number;
@@ -707,70 +1728,76 @@ export function inspectHar(
 ): HarInspectionResult {
   const revealSecrets = options.revealSecrets === true;
   const revealBodies = options.revealBodies === true;
-  if (!rawJson.trim()) {
-    return {
-      ok: false,
-      error: 'Paste a local HAR JSON file to inspect.',
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
-  }
-  if (rawJson.length > 5_000_000) {
-    return {
-      ok: false,
-      error: 'HAR input exceeds 5 MB local preview limit.',
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
-  }
+  const fail = (error: string): HarInspectionResult => ({
+    ok: false,
+    error,
+    entries: [],
+    headerCount: 0,
+    maskedHeaderCount: 0,
+    maskedQueryCount: 0,
+    maskedBodyCount: 0,
+  });
+  if (!rawJson.trim()) return fail('Paste a local HAR JSON file to inspect.');
+  if (rawJson.length > 5_000_000) return fail('HAR preview supports up to 5 million characters. Try a smaller capture.');
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
-  } catch (e) {
-    return {
-      ok: false,
-      error: `Invalid HAR JSON: ${e instanceof Error ? e.message : 'parse error'}`,
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
+  } catch {
+    // A parser message can include a snippet of the capture.
+    return fail('Invalid HAR JSON. Check the capture and try again.');
   }
   const log = (parsed as { log?: { entries?: unknown } })?.log;
-  if (!log || !Array.isArray(log.entries)) {
-    return {
-      ok: false,
-      error: 'Expected a HAR object with log.entries[].',
-      entries: [],
-      maskedHeaderCount: 0,
-      maskedQueryCount: 0,
-      maskedBodyCount: 0,
-    };
+  if (!log || !Array.isArray(log.entries)) return fail('Expected a HAR object with log.entries[].');
+  if (log.entries.length > 50000) return fail('This capture exceeds 50,000 entries. Nothing was processed.');
+  let headerCount = 0;
+  for (const entry of log.entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return fail('Invalid HAR entry. Nothing was processed.');
+    for (const part of [entry.request, entry.response]) {
+      if (part?.headers === undefined) continue;
+      if (
+        !Array.isArray(part.headers) ||
+        part.headers.some((h: RawHarHeader) => typeof h?.name !== 'string' || typeof h?.value !== 'string')
+      )
+        return fail('Invalid HAR header. Nothing was processed.');
+      headerCount += part.headers.length;
+      if (headerCount > 100000) return fail('This capture exceeds 100,000 headers. Nothing was processed.');
+    }
   }
-
   let maskedHeaderCount = 0;
   let maskedQueryCount = 0;
   let maskedBodyCount = 0;
 
   const mapHeaders = (rawHeaders: unknown): HarHeaderView[] => {
     if (!Array.isArray(rawHeaders)) return [];
-    return rawHeaders.slice(0, 200).map((item) => {
-      const h = item as RawHarHeader;
-      const name = String(h?.name ?? '');
-      const value = String(h?.value ?? '');
-      const shouldMask = !revealSecrets && isSecretHeaderName(name);
-      if (shouldMask) maskedHeaderCount += 1;
-      return { name, value: shouldMask ? MASKED_SECRET : value, masked: shouldMask };
+    return rawHeaders.map(({ name, value }: { name: string; value: string }) => {
+      if (!revealSecrets) {
+        if (!HEADER_NAME.test(name) || nameLooksLikeSecret(name)) {
+          maskedHeaderCount++;
+          return { name: MASKED_SECRET, value: MASKED_SECRET, masked: true };
+        }
+        const authScheme = /^\s*(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)(?:\s|$)/i.test(value);
+        const link =
+          URL_HEADER_RE.test(name.trim()) || /[?#@%]|:\/\//.test(value) || value.startsWith('/') || value.startsWith('//');
+        const clean =
+          isSecretHeaderName(name) || /[\r\n]/.test(value) || authScheme
+            ? MASKED_SECRET
+            : link
+              ? maskHarUrl(value).url
+              : textHasSecret(value) || valueHasCredentialShape(value)
+                ? MASKED_SECRET
+                : value;
+        if (clean !== value) {
+          maskedHeaderCount++;
+          return { name, value: clean, masked: true };
+        }
+      }
+      return { name, value, masked: false };
     });
   };
 
-  const entries: HarEntryView[] = log.entries.slice(0, 500).map((raw) => {
+  const entries: HarEntryView[] = log.entries.map((raw) => {
     const entry = raw as RawHarEntry;
-    const rawUrl = String(entry?.request?.url ?? '');
+    const rawUrl = typeof entry?.request?.url === 'string' ? entry.request.url : '';
     const { url, maskedCount } = maskHarUrl(rawUrl, revealSecrets);
     maskedQueryCount += maskedCount;
 
@@ -781,22 +1808,32 @@ export function inspectHar(
     const responseBodyMasked = rawResBody !== null && !revealBodies;
     if (requestBodyMasked) maskedBodyCount += 1;
     if (responseBodyMasked) maskedBodyCount += 1;
+    const showBody = (rawBody: string | null, masked: boolean): string | null => {
+      if (rawBody === null) return null;
+      if (masked) return MASKED_SECRET;
+      if (revealSecrets) return rawBody;
+      const clean = redactBodySecrets(rawBody);
+      if (clean !== rawBody) maskedBodyCount += 1;
+      return clean;
+    };
 
+    const rawMethod = typeof entry.request?.method === 'string' ? entry.request.method.toUpperCase() : 'UNKNOWN';
+    const method = revealSecrets ? rawMethod : maskScalarText(rawMethod);
     return {
-      method: String(entry?.request?.method ?? 'GET').toUpperCase(),
+      method,
       url,
-      status: Number(entry?.response?.status ?? 0),
-      timeMs: Math.round(Number(entry?.time ?? 0)),
+      status: typeof entry.response?.status === 'number' ? entry.response.status : 0,
+      timeMs: typeof entry.time === 'number' ? Math.round(entry.time) : 0,
       requestHeaders: mapHeaders(entry?.request?.headers),
       responseHeaders: mapHeaders(entry?.response?.headers),
-      requestBody: rawReqBody === null ? null : requestBodyMasked ? MASKED_SECRET : rawReqBody,
-      responseBody: rawResBody === null ? null : responseBodyMasked ? MASKED_SECRET : rawResBody,
+      requestBody: showBody(rawReqBody, requestBodyMasked),
+      responseBody: showBody(rawResBody, responseBodyMasked),
       requestBodyMasked,
       responseBodyMasked,
     };
   });
 
-  return { ok: true, error: null, entries, maskedHeaderCount, maskedQueryCount, maskedBodyCount };
+  return { ok: true, error: null, entries, headerCount, maskedHeaderCount, maskedQueryCount, maskedBodyCount };
 }
 
 export interface JwtDecodeResult {
@@ -992,8 +2029,7 @@ interface RecordField {
   long: boolean;
 }
 
-function fieldsOf(records: Map<string, JsonNode>[]): RecordField[] {
-  const names = new Set(records.flatMap((r) => [...r.keys()]));
+function fieldsOf(records: Map<string, JsonNode>[], names: Set<string>): RecordField[] {
   return [...names].map((name) => {
     const field: RecordField = { name, missing: false, empty: false, kinds: new Set(), long: false };
     for (const record of records) {
@@ -1028,6 +2064,27 @@ const DART_RESERVED = new Set(
     'assert async await break case catch class const continue default do else enum extends false final finally for if in ' +
     'is new null rethrow return super switch this throw true try var void when while with yield ' +
     'int double num bool String List Map Object BigInt dynamic hashCode runtimeType toString noSuchMethod'
+  ).split(' '),
+);
+const TYPE_WORDS = new Set(
+  (
+    'abstract arguments as async await boolean break case catch class const continue debugger declare default delete do else enum ' +
+    'eval export extends false finally for from function if implements import in instanceof interface let module namespace new null ' +
+    'number object package private protected public return static string super switch symbol this throw true try typeof var void ' +
+    'while with yield any bigint never undefined unknown'
+  ).split(' '),
+);
+const PHP_TYPES = new Set(
+  (
+    'and array callable clone die echo elseif empty enddeclare endfor endforeach endif endswitch endwhile exit final float foreach ' +
+    'global goto include include_once insteadof int isset iterable list match mixed or parent print readonly require require_once ' +
+    'self trait unset use xor bool resource numeric __halt_compiler fn yield'
+  ).split(' '),
+);
+const DART_TYPES = new Set(
+  (
+    'abstract as base covariant deferred export extension external factory Function get hide implements import interface late ' +
+    'library mixin Never Null on operator part required sealed set show static typedef _'
   ).split(' '),
 );
 const PHP_RESERVED = new Set(['this', 'GLOBALS']);
@@ -1118,11 +2175,18 @@ export function generateCodeFromJson(
     }
     records.push(record);
   }
-  const fields = fieldsOf(records);
-  if (!fields.length) return refuse('The records have no fields.');
-  if (records.length * fields.length > MOST_CELLS) return refuse('There are too many records and fields to show at once.');
+  const names = new Set(records.flatMap((record) => [...record.keys()]));
+  if (!names.size) return refuse('The records have no fields.');
+  if (records.length * names.size > MOST_CELLS) return refuse('There are too many records and fields to show at once.');
+  const fields = fieldsOf(records, names);
   const cleaned = typeName.replace(/[^A-Za-z0-9_]/g, '') || 'RecordItem';
-  const safeName = /^\d/.test(cleaned) ? `T${cleaned}` : cleaned;
+  const reserved =
+    target === 'dart'
+      ? DART_RESERVED.has(cleaned) || DART_TYPES.has(cleaned)
+      : target === 'php'
+        ? TYPE_WORDS.has(cleaned.toLowerCase()) || PHP_TYPES.has(cleaned.toLowerCase())
+        : TYPE_WORDS.has(cleaned);
+  const safeName = /^\d/.test(cleaned) ? `T${cleaned}` : reserved ? `${cleaned}Item` : cleaned;
   const done = (output: string) => ({ ok: true, output, error: null });
 
   if (target === 'typescript') {
@@ -1153,7 +2217,9 @@ export function generateCodeFromJson(
 
   // SQL INSERT, with the quoting of the SQL standard.
   if (fields.some((f) => !f.name || f.name.includes('\0'))) return refuse('A field name can’t be used as an SQL column.');
-  const table = sqlName(safeName.toLowerCase());
+  if (typeName.includes('\0')) return refuse('An SQL table name cannot contain a null character.');
+  // Keep the existing lowercase convention for ordinary names. Preserve quoted identifiers verbatim.
+  const table = sqlName(/^[A-Za-z_][A-Za-z0-9_]*$/.test(typeName) ? typeName.toLowerCase() : typeName || 'recorditem');
   const columns = fields.map((f) => sqlName(f.name)).join(', ');
   const statements: string[] = [];
   for (const record of records) {
@@ -1287,13 +2353,19 @@ export function readTimestamp(
   raw: string,
   unit: TimeUnit = 'auto',
 ): { ok: true; ms: number; unit: 'seconds' | 'milliseconds' } | { ok: false; error: string } {
-  const num = Number(raw.trim());
+  const text = raw.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text))
+    return { ok: false, error: 'Enter a decimal Unix timestamp.' };
+  const num = Number(text);
   if (!Number.isFinite(num)) return { ok: false, error: 'Enter a numeric Unix timestamp in seconds or milliseconds.' };
   if (unit === 'auto' && Math.abs(num) >= 1e14) {
     return { ok: false, error: 'This looks like microseconds or nanoseconds. Enter seconds or milliseconds.' };
   }
   const used = unit === 'auto' ? (Math.abs(num) >= MILLISECONDS_FROM ? 'milliseconds' : 'seconds') : unit;
-  const ms = used === 'seconds' ? num * 1000 : num;
+  // Shift the decimal point before converting to binary so 1.001 seconds becomes exactly 1001 ms.
+  const [digits, power = '0'] = text.toLowerCase().split('e');
+  const ms = used === 'seconds' ? Number(digits + 'e' + (Number(power) + 3)) : num;
+  if (!Number.isInteger(ms)) return { ok: false, error: 'Use whole milliseconds or seconds with millisecond precision.' };
   const year = new Date(ms).getUTCFullYear();
   if (!(year >= 0 && year <= 9999)) return { ok: false, error: 'Timestamp out of range.' };
   return { ok: true, ms, unit: used };

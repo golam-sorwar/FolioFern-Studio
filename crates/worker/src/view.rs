@@ -276,9 +276,6 @@ impl PdfDoc {
             });
         }
         let draft = self.draft.as_mut().ok_or(FfError::WorkerCrashed)?;
-        if !draft.base.may_edit {
-            return Err(FfError::PermissionDenied);
-        }
         let mut d = draft.base.copy();
         // The caller learns which fonts were replaced and asks before it saves.
         (q.page, q.substitute) = (0, true);
@@ -474,7 +471,7 @@ fn picture_of(input: &Input, page: usize) -> Result<(DynamicImage, f32)> {
     if page >= p.frames.len() {
         return Err(FfError::invalid("that page does not exist"));
     }
-    Ok((p.frames.swap_remove(page).image, 300.0))
+    Ok((p.frames.swap_remove(page).image, ocr::image_dpi(p.ppi)))
 }
 
 impl Viewer {

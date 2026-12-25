@@ -1732,12 +1732,4 @@ impl Operation {
     pub fn holds_secret(&self) -> bool {
         matches!(self, Self::Protect { .. } | Self::SignPdf { .. })
     }
-    /// Whether the step may load a document the author restricted against editing.
-    pub fn needs_edit_permission(&self) -> bool {
-        !matches!(self.kinds(), (Kind::Image, _))
-            && !matches!(
-                self,
-                Self::RenderPages { .. } | Self::OcrData { .. } | Self::Translate { .. } | Self::FindPassages { .. }
-            )
-    }
 }

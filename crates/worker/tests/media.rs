@@ -19,6 +19,13 @@ struct Bench {
     n: std::cell::Cell<usize>,
 }
 
+fn system_dir() -> Option<&'static Path> {
+    ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        .into_iter()
+        .map(Path::new)
+        .find(|dir| ["ffmpeg", "ffprobe"].iter().all(|n| dir.join(n).is_file()))
+}
+
 /// Needs our engine and a second FFmpeg that looks at the results, as on Ubuntu.
 fn bench() -> Option<Bench> {
     let ours = media::available();
@@ -26,16 +33,46 @@ fn bench() -> Option<Bench> {
         ours || std::env::var_os("FF_NEEDS_MEDIA").is_none(),
         "run node scripts/ffmpeg.mjs"
     );
-    (ours && Path::new("/usr/bin/ffprobe").is_file()).then(|| Bench {
+    let independent = system_dir().is_some();
+    assert!(
+        independent || std::env::var_os("FF_NEEDS_MEDIA").is_none(),
+        "install system ffmpeg and ffprobe for independent verification"
+    );
+    if !ours || !independent {
+        eprintln!("SKIP media: requires QuireHut media engine and system ffmpeg/ffprobe");
+        return None;
+    }
+    Some(Bench {
         dir: tempfile::tempdir().unwrap(),
         n: Default::default(),
     })
 }
 
+fn independent(program: &str) -> Command {
+    let mut cmd = Command::new(system_dir().unwrap().join(program));
+    // Parallel test cases would otherwise each use the entire machine.
+    if program == "ffmpeg" {
+        cmd.args([
+            "-nostdin",
+            "-threads",
+            "2",
+            "-filter_threads",
+            "2",
+            "-filter_complex_threads",
+            "2",
+        ]);
+    }
+    cmd
+}
+
 fn system(program: &str, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(format!("/usr/bin/{program}")).args(args).output().unwrap();
+    let out = independent(program).args(args).output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{program} {args:?}: {said}");
+    assert!(
+        out.status.success(),
+        "{program} {args:?} returned {}: {said}",
+        out.status
+    );
     out.stdout
 }
 
@@ -65,13 +102,16 @@ impl Bench {
     }
     /// Makes a source with the other FFmpeg. Names in braces stand for files of this folder.
     fn make(&self, name: &str, args: &str) -> PathBuf {
+        self.make_with(independent("ffmpeg"), name, args)
+    }
+
+    fn make_with(&self, mut c: Command, name: &str, args: &str) -> PathBuf {
         let to = self.path(name);
-        let mut c = Command::new("/usr/bin/ffmpeg");
         c.current_dir(self.dir.path()).args(["-v", "error", "-y"]);
         for a in args.split(" | ") {
             c.arg(a);
         }
-        let out = c.arg(&to).output().unwrap();
+        let out = c.args(["-threads", "2"]).arg(&to).output().unwrap();
         assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
         to
     }
@@ -127,8 +167,12 @@ impl Bench {
                     "-xerror",
                     "-i",
                     p.file.to_str().unwrap(),
+                    "-map",
+                    "0:v?",
+                    "-map",
+                    "0:a?",
                     "-enc_time_base",
-                    "-1",
+                    "demux",
                     "-f",
                     "null",
                     "-",
@@ -300,19 +344,21 @@ fn hdr_stays_hdr_unless_ordinary_colours_are_chosen() {
     let Some(b) = bench() else { return };
     let source = b.make(
         "hdr.mkv",
-        "-f | lavfi | -i | testsrc2=s=320x180:r=25:d=2,format=yuv420p10le | -c:v | libx264 | -profile:v | high10 | -color_primaries | bt2020 | -color_trc | smpte2084 | -colorspace | bt2020nc",
+        "-f | lavfi | -i | testsrc2=s=320x180:r=25:d=2,format=yuv420p10le | -c:v | libx264 | -profile:v | high10 | -x264-params | colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc | -color_primaries | bt2020 | -color_trc | smpte2084 | -colorspace | bt2020nc",
     );
-    let colours = |p: &Produced| {
-        let v = show(&p.file);
+    let colours = |file: &Path| {
+        let v = show(file);
         let s = of_kind(&v, "video")[0].clone();
         ["codec_name", "pix_fmt", "color_transfer", "color_primaries"].map(|k| s[k].as_str().unwrap_or("").to_owned())
     };
+    // Some system FFmpeg builds drop the transfer and primaries unless x264 writes them directly.
+    assert_eq!(colours(&source), ["h264", "yuv420p10le", "smpte2084", "bt2020"]);
     let kept = b.one(&[&source], "mp4", json!({}));
-    assert_eq!(colours(&kept), ["av1", "yuv420p10le", "smpte2084", "bt2020"]);
+    assert_eq!(colours(&kept.file), ["av1", "yuv420p10le", "smpte2084", "bt2020"]);
     let plain = b.one(&[&source], "mp4", json!({"hdr": "standard"}));
-    assert_eq!(colours(&plain), ["h264", "yuv420p", "bt709", "bt709"]);
+    assert_eq!(colours(&plain.file), ["h264", "yuv420p", "bt709", "bt709"]);
     let copy = b.one(&[&source], "mov", json!({"preset": "original"}));
-    assert_eq!(colours(&copy)[2], "smpte2084");
+    assert_eq!(colours(&copy.file)[2], "smpte2084");
     for s in [json!({"codec": "h264"}), json!({"text": "Mark"})] {
         assert!(matches!(
             b.go(&[&source], "mp4", s),
@@ -458,10 +504,20 @@ fn joined_music_has_no_gap() {
         ("ogg", "libvorbis"),
     ] {
         let [one, two] = [("a", "-t | 2.5"), ("b", "-ss | 2.5")].map(|(n, part)| {
-            b.make(
-                &format!("{n}.{ext}"),
-                &format!("-i | whole.wav | {part} | -c:a | {codec} | -b:a | 192k"),
-            )
+            let name = format!("{n}.{ext}");
+            let args = format!("-i | whole.wav | {part} | -c:a | {codec} | -b:a | 192k");
+            // Homebrew's standard build decodes Vorbis but lacks its encoder.
+            // Only make this fixture with the pinned encoder. The system reader
+            // still identifies the input and decodes the complete joined result.
+            if ext == "ogg" {
+                let encoder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/ffmpeg/quirehut-ffmpeg");
+                if encoder.is_file() {
+                    let path = b.make_with(Command::new(encoder), &name, &args);
+                    assert_eq!(of_kind(&show(&path), "audio")[0]["codec_name"], "vorbis");
+                    return path;
+                }
+            }
+            b.make(&name, &args)
         });
         let made = b.one(&[&one, &two], "flac", json!({"task": "merge"}));
         let (old, new) = (samples(&whole), samples(&made.file));
@@ -526,7 +582,7 @@ fn loudness_reaches_its_aim() {
     );
     for aim in [-16., -23.] {
         let made = b.one(&[&source], "flac", json!({"normalize": true, "loudness": aim}));
-        let out = Command::new("/usr/bin/ffmpeg")
+        let out = independent("ffmpeg")
             .args([
                 "-nostats",
                 "-i",
@@ -540,6 +596,7 @@ fn loudness_reaches_its_aim() {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "ffmpeg returned {}: {said}", out.status);
         let (_, end) = said.rsplit_once("I:").unwrap();
         let now: f64 = end.split_whitespace().next().unwrap().parse().unwrap();
         eprintln!("asked for {aim}, got {now} LUFS");
@@ -658,6 +715,85 @@ fn a_cover_is_added_and_kept() {
 }
 
 #[test]
+fn adding_or_replacing_sound_with_the_original_preset_is_refused() {
+    let Some(b) = bench() else { return };
+    let silent = b.make(
+        "silent.mp4",
+        "-f | lavfi | -i | testsrc2=s=160x90:r=25:d=2 | -c:v | libx264",
+    );
+    let music = b.make("tone.mp3", "-f | lavfi | -i | sine=3000:d=1 | -c:a | libmp3lame");
+    for sound in ["replace", "mix", "add"] {
+        for format in ["mp4", "mkv"] {
+            let err = b
+                .go(
+                    &[&silent, &music],
+                    format,
+                    json!({"sound": sound, "preset": "original"}),
+                )
+                .expect_err("copying cannot add, mix or replace sound");
+            assert!(err.to_string().contains("encoding preset"), "{sound} {format}: {err:?}");
+        }
+    }
+}
+
+fn picture_hash(file: &Path) -> String {
+    let said = system(
+        "ffmpeg",
+        &[
+            "-v",
+            "error",
+            "-i",
+            file.to_str().unwrap(),
+            "-map",
+            "0:V:0",
+            "-c:v",
+            "copy",
+            "-f",
+            "hash",
+            "-hash",
+            "sha256",
+            "-",
+        ],
+    );
+    String::from_utf8(said).unwrap().trim().to_owned()
+}
+
+#[test]
+fn adding_or_replacing_sound_copies_the_unmodified_picture_stream() {
+    let Some(b) = bench() else { return };
+    let film = b.make(
+        "film.mp4",
+        "-f | lavfi | -i | testsrc2=s=160x90:r=25:d=2 | -f | lavfi | -i | sine=300:d=2 | -c:v | libx264 | -c:a | aac",
+    );
+    let music = b.make("music.mp3", "-f | lavfi | -i | sine=3000:d=1 | -c:a | libmp3lame");
+    let original = picture_hash(&film);
+    for sound in ["mix", "replace", "add"] {
+        let made = b.one(&[&film, &music], "mp4", json!({"sound": sound}));
+        assert!(
+            !made.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+            "{sound} emitted false av1-instead warning: {:?}",
+            made.facts.warnings
+        );
+        assert_eq!(
+            picture_hash(&made.file),
+            original,
+            "{sound} re-encoded the picture instead of copying it"
+        );
+        let info = show(&made.file);
+        assert_eq!(of_kind(&info, "video")[0]["codec_name"], "h264", "{sound}");
+    }
+    // A container that cannot hold H.264 has to convert the picture; requesting a height does too.
+    let webm = b.one(&[&film, &music], "webm", json!({"sound": "replace"})).file;
+    assert_eq!(of_kind(&show(&webm), "video")[0]["codec_name"], "vp9");
+    assert_ne!(picture_hash(&webm), original);
+    let smaller = b
+        .one(&[&film, &music], "mp4", json!({"sound": "replace", "height": 64}))
+        .file;
+    assert_ne!(picture_hash(&smaller), original);
+    assert_eq!(of_kind(&show(&smaller), "video")[0]["height"], 64);
+}
+
+#[test]
 fn a_second_sound_is_mixed_added_or_put_in_place() {
     let Some(b) = bench() else { return };
     let film = b.make(
@@ -668,7 +804,7 @@ fn a_second_sound_is_mixed_added_or_put_in_place() {
     let music = b.make("music.mp3", "-f | lavfi | -i | sine=3000:d=1.5 | -c:a | libmp3lame");
     let energy = |p: &Path, at: f64, band: u32| -> f64 {
         let filter = format!("bandpass=f={band}:width_type=h:w=100,volumedetect");
-        let out = Command::new("/usr/bin/ffmpeg")
+        let out = independent("ffmpeg")
             .args([
                 "-nostats",
                 "-ss",
@@ -688,6 +824,7 @@ fn a_second_sound_is_mixed_added_or_put_in_place() {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "ffmpeg returned {}: {said}", out.status);
         let (_, v) = said.split_once("mean_volume: ").unwrap();
         v.split_whitespace().next().unwrap().parse().unwrap()
     };
@@ -703,6 +840,14 @@ fn a_second_sound_is_mixed_added_or_put_in_place() {
     let again = json!({"sound": "replace", "soundLoop": true, "preset": "small"});
     let replaced = b.one(&[&film, &music], "mp4", again).file;
     assert!(energy(&replaced, 4.8, 3000) > -40. && energy(&replaced, 4.8, 300) < -45.);
+    let replaced_info = show(&replaced);
+    assert_eq!(of_kind(&replaced_info, "audio").len(), 1);
+    assert_eq!(of_kind(&replaced_info, "video").len(), 1);
+    assert!(
+        (seconds(&replaced_info) - 6.).abs() < 0.1,
+        "{}",
+        seconds(&replaced_info)
+    );
     let tracks = |p: &Path| of_kind(&show(p), "audio").len();
     assert_eq!(tracks(&b.one(&[&film, &music], "mkv", json!({"sound": "add"})).file), 2);
     let given = b.one(&[&silent, &music], "mp4", json!({"sound": "mix"})).file;
@@ -774,6 +919,29 @@ fn subtitles_are_taken_out_moved_added_and_burned_in() {
     let added = b.one(&[&plain, &words], "mp4", json!({"captions": "add"}));
     assert_eq!(of_kind(&show(&added.file), "subtitle")[0]["codec_name"], "mov_text");
 
+    // Copying video with original preset or copy codec keeps the added subtitle and never drops it.
+    let plain_hash = picture_hash(&plain);
+    for settings in [
+        json!({"captions": "add", "preset": "original"}),
+        json!({"captions": "add", "codec": "copy"}),
+    ] {
+        let copied = b.one(&[&plain, &words], "mp4", settings.clone());
+        assert!(
+            !copied.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+            "{settings}: {:?}",
+            copied.facts.warnings
+        );
+        assert_eq!(picture_hash(&copied.file), plain_hash, "{settings}");
+        let info = show(&copied.file);
+        let subs = of_kind(&info, "subtitle");
+        assert_eq!(subs.len(), 1, "{settings}");
+        assert_eq!(subs[0]["codec_name"], "mov_text", "{settings}");
+        let named = b.path("copied-sub.mp4");
+        fs::copy(&copied.file, &named).unwrap();
+        let extracted = text(&b.one(&[&named], "srt", json!({"task": "captions"})));
+        assert!(extracted.contains("Hello there"), "{settings}: {extracted}");
+    }
+
     // A removed part takes its words away and pulls later ones forward.
     let cut = b.one(&[&source], "mkv", json!({"cuts": [[0.5, 3.5]]}));
     let v = show(&cut.file);
@@ -809,7 +977,57 @@ fn a_mark_stands_where_it_was_put() {
             json!({"text": "Draft & <copy>", "position": position, "height": 180}),
         );
         assert_eq!(made.facts.height, Some(180));
-        let (low, high) = halves(&made.file, 1.);
+        // Different YUV converters round the same grey to 31 or 32. Calibrate
+        // the brightness test to the measured background of this frame.
+        let frame = system(
+            "ffmpeg",
+            &[
+                "-v",
+                "error",
+                "-ss",
+                "1",
+                "-i",
+                made.file.to_str().unwrap(),
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ],
+        );
+        assert_eq!(frame.len(), 320 * 180);
+        let mut sorted = frame.clone();
+        let background = *sorted.select_nth_unstable(frame.len() / 2).1;
+        assert!(background.abs_diff(32) <= 2, "{position}: background {background}");
+        let mut ink = Vec::new();
+        for (i, &v) in frame.iter().enumerate() {
+            if v > background + 40 {
+                ink.push((i % 320, i / 320));
+            }
+        }
+        assert!(ink.len() > 50, "{position}: too little visible ink");
+        let (x0, y0, x1, y1) = ink.iter().fold((320, 180, 0, 0), |(l, t, r, b), &(x, y)| {
+            (l.min(x), t.min(y), r.max(x), b.max(y))
+        });
+        let bounds = (x0, y0, x1, y1);
+        match position {
+            "bottom-right" => assert!(x0 > 160 && y0 > 120 && x1 >= 308 && y1 >= 168, "{bounds:?}"),
+            "centre" => assert!(
+                (x0 + x1).abs_diff(319) <= 6 && (y0 + y1).abs_diff(179) <= 6,
+                "{bounds:?}"
+            ),
+            "tile" => assert!(x0 < 80 && y0 < 45 && x1 > 240 && y1 > 135, "{bounds:?}"),
+            _ => unreachable!(),
+        }
+        // Keep the original regions and contrast requirements, without
+        // downsampling the letters or rounding their brightness a second time.
+        let calibrated = |region: &[u8]| {
+            let mean = region.iter().map(|&v| f64::from(v)).sum::<f64>() / region.len() as f64;
+            mean + 32. - f64::from(background)
+        };
+        let (low, high) = (calibrated(&frame[320 * 120..]), calibrated(&frame[..320 * 90]));
         assert_eq!(high > 32.5, position != "bottom-right", "{position}: {low} {high}");
         assert!(position != "bottom-right" || low > 33., "{position}: {low} {high}");
     }
@@ -1116,4 +1334,99 @@ fn a_sample_and_a_light_copy_are_quick_and_start_where_asked() {
     let wave: Vec<u64> = serde_json::from_value(wave).unwrap();
     // Ten bars for each second, and a tone in the first of them.
     assert!((0..20).all(|s| wave[s * 10] > 30 && wave[s * 10 + 5] < 5), "{wave:?}");
+}
+
+#[test]
+fn an_unreadable_audio_track_is_not_presented_as_silence() {
+    let Some(b) = bench() else { return };
+    let path = b.make(
+        "silent.m4a",
+        "-f | lavfi | -i | anullsrc=d=2 | -c:a | aac | -movflags | +faststart",
+    );
+    let input = Input {
+        path,
+        name: "silent.m4a".into(),
+        ..Default::default()
+    };
+    let ask = MediaAsk::Wave { points: 200 };
+    assert_eq!(look::answer(&input, &ask).unwrap(), json!(vec![0; 200]));
+    // Keep the advertised duration and track, but lose all except the first byte of sound.
+    let bytes = fs::read(&input.path).unwrap();
+    let data = bytes.windows(4).position(|part| part == b"mdat").unwrap() + 4;
+    fs::write(&input.path, &bytes[..data + 1]).unwrap();
+    assert_eq!(seconds(&show(&input.path)), 2.);
+    assert!(look::answer(&input, &ask).is_err());
+}
+
+#[test]
+fn audio_only_copy_strips_metadata_and_tags_hevc_as_hvc1() {
+    let Some(b) = bench() else { return };
+    let film = b.make(
+        "tagged.mp4",
+        "-f | lavfi | -i | testsrc2=s=160x90:r=25:d=2 | -f | lavfi | -i | sine=300:d=2 | -c:v | libx264 | -c:a | aac | -metadata | title=SecretTitle | -metadata | artist=SecretArtist",
+    );
+    let music = b.make("tone.mp3", "-f | lavfi | -i | sine=1000:d=1 | -c:a | libmp3lame");
+    let original = picture_hash(&film);
+    let stripped = b.one(
+        &[&film, &music],
+        "mp4",
+        json!({"sound": "replace", "stripMetadata": true}),
+    );
+    assert!(
+        !stripped.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+        "{:?}",
+        stripped.facts.warnings
+    );
+    assert_eq!(picture_hash(&stripped.file), original);
+    let tags = show(&stripped.file)["format"]["tags"].to_string();
+    assert!(
+        !tags.contains("SecretTitle") && !tags.contains("SecretArtist"),
+        "{tags}"
+    );
+
+    // When system FFmpeg can encode HEVC, verify stream copy with stripMetadata and hev1 -> hvc1 tag.
+    let hevc = b.path("hevc-hev1.mp4");
+    let made_hevc = independent("ffmpeg")
+        .current_dir(b.dir.path())
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x96:r=24:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=440:d=2",
+            "-c:v",
+            "libx265",
+            "-tag:v",
+            "hev1",
+            "-c:a",
+            "aac",
+            "-metadata",
+            "title=PrivateClip",
+        ])
+        .arg(&hevc)
+        .status();
+    if made_hevc.is_ok_and(|s| s.success()) {
+        let hevc_hash = picture_hash(&hevc);
+        let out = b.one(
+            &[&hevc, &music],
+            "mp4",
+            json!({"sound": "replace", "stripMetadata": true}),
+        );
+        assert!(
+            !out.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+            "{:?}",
+            out.facts.warnings
+        );
+        assert_eq!(picture_hash(&out.file), hevc_hash);
+        let info = show(&out.file);
+        assert_eq!(of_kind(&info, "video")[0]["codec_name"], "hevc");
+        assert_eq!(of_kind(&info, "video")[0]["codec_tag_string"], "hvc1");
+        assert!(!info["format"]["tags"].to_string().contains("PrivateClip"));
+    }
 }

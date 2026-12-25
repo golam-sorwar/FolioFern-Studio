@@ -1054,16 +1054,50 @@ fn a_run_stopped_while_saving_neither_repeats_a_result_nor_leaves_a_copy_behind(
         }),
     )
     .unwrap();
-    // The second was still being written.
-    let half = d.join("out").join(".0123.tmp");
+    // Keep a second name for the real staging file and leave it with a private receipt,
+    // just as when a process stops part way through a write.
+    let temp = d.join("private");
+    let work = temp.join(format!("quirehut-work-{}", ff_jobs::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::fs::write(work.join("lock"), b"").unwrap();
+    let half = d.join("out").join(format!(".{}.tmp", ff_jobs::id()));
+    ff_export::publish_noted(
+        &d.join("result"),
+        d,
+        "copy",
+        ff_core::recipe::Conflict::Number,
+        &[],
+        Some(&|staged, _| {
+            std::fs::hard_link(staged, &half).unwrap();
+            let key = ff_export::Identity::of(staged).unwrap().file_key().unwrap();
+            std::fs::write(
+                work.join(format!("stage-{}", ff_jobs::id())),
+                serde_json::to_vec(&(&half, key)).unwrap(),
+            )
+            .unwrap();
+        }),
+    )
+    .unwrap();
     std::fs::write(&half, b"half").unwrap();
     let second = serde_json::json!({"placing": input("b.jpg"), "staged": half, "name": "b.png", "sha": "0"});
-    std::fs::write(d.join("state.json.done"), format!("{}\n{second}\n", noted.borrow())).unwrap();
+    let victim = d.join("unrelated.txt");
+    std::fs::write(&victim, b"original").unwrap();
+    let forged = serde_json::json!({"placing":input("b.jpg"),"staged":victim,"name":"b.png","sha":"0"});
+    let log = format!("{}\n{second}\n{forged}\n", noted.borrow());
+    std::fs::write(d.join("state.json.done"), &log).unwrap();
     std::fs::write(d.join("state.json"), r#"{"version":1,"state":"running","items":[]}"#).unwrap();
 
-    let o = run(
-        d,
-        &[
+    let o = Command::new(env!("CARGO_BIN_EXE_quirehut-cli"))
+        .current_dir(d)
+        .env("TMPDIR", &temp)
+        .env("TMP", &temp)
+        .env("TEMP", &temp)
+        .args([
             "convert",
             "--to",
             "png",
@@ -1073,8 +1107,12 @@ fn a_run_stopped_while_saving_neither_repeats_a_result_nor_leaves_a_copy_behind(
             "state.json",
             "a.jpg",
             "b.jpg",
-        ],
-    );
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(std::fs::read(victim).unwrap(), b"original");
+    assert_eq!(std::fs::read_to_string(d.join("state.json.done")).unwrap(), log);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     let mut left: Vec<_> = std::fs::read_dir(d.join("out"))
         .unwrap()
@@ -1083,4 +1121,444 @@ fn a_run_stopped_while_saving_neither_repeats_a_result_nor_leaves_a_copy_behind(
     left.sort();
     assert_eq!(left, ["a.png", "b.png"]);
     assert_eq!(std::fs::read(d.join("out/a.png")).unwrap(), b"made by the stopped run");
+}
+
+#[test]
+fn har_reports_keep_late_entries_and_headers_without_exposing_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.har");
+    let mut entries = vec![serde_json::json!({"request":{"url":"/ok"}}); 500];
+    let mut headers = vec![serde_json::json!({"name":"Accept","value":"text/plain"}); 200];
+    headers.push(serde_json::json!({"name":"Location","value":"/auth?page=3&code=MARKER"}));
+    entries.push(serde_json::json!({
+        "request":{"url":"//user:MARKER@example.test/","headers":[{"name":"Referer","value":"https://example.test/?token=MARKER"}]},
+        "response":{"headers":headers,"content":{"text":"MARKER"}}
+    }));
+    let raw = serde_json::json!({"log":{"entries":entries}}).to_string();
+    std::fs::write(&path, &raw).unwrap();
+    let result = run(dir.path(), &["har", "sample.har"]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    for output in [&result.stdout, &result.stderr] {
+        assert!(!String::from_utf8_lossy(output).contains("MARKER"));
+    }
+    let report = json(&result);
+    assert_eq!(report["matched_entries"], 501);
+    assert_eq!(
+        report["entries"][500]["response_headers"][200]["value"],
+        "/auth?page=3&code=[REDACTED]"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), raw);
+}
+
+#[test]
+fn job_state_cannot_replace_the_source_or_existing_side_files() {
+    let t = folder();
+    let d = t.path();
+    let original = std::fs::read(d.join("photo.jpg")).unwrap();
+    let save = |path: &str| {
+        run(
+            d,
+            &["resize", "--width", "20", "photo.jpg", "-o", "out", "--state", path],
+        )
+    };
+    std::fs::hard_link(d.join("photo.jpg"), d.join("also.jpg")).unwrap();
+    for path in ["photo.jpg", "also.jpg"] {
+        assert_eq!(save(path).status.code(), Some(2));
+        assert_eq!(std::fs::read(d.join(path)).unwrap(), original);
+    }
+    for path in ["state.json.part", "state.json.done"] {
+        std::fs::write(d.join(path), b"unrelated").unwrap();
+    }
+    let made = save("state.json");
+    assert_eq!(made.status.code(), Some(0), "{}", String::from_utf8_lossy(&made.stderr));
+    for path in ["state.json.part", "state.json.done"] {
+        assert_eq!(std::fs::read(d.join(path)).unwrap(), b"unrelated");
+    }
+    assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), original);
+}
+
+#[test]
+fn one_hundred_inputs_with_a_collision_retry_only_the_bad_picture() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir(d.join("out")).unwrap();
+    std::fs::write(d.join("out/000.png"), b"previous").unwrap();
+    let img = image::RgbImage::from_pixel(17, 19, image::Rgb([43, 19, 220]));
+    let names: Vec<_> = (0..100).map(|i| format!("{i:03}.jpg")).collect();
+    for name in &names {
+        img.save(d.join(name)).unwrap();
+    }
+    std::fs::write(d.join("056.jpg"), b"truncated").unwrap();
+    let job = |flag: &str| {
+        let mut args = vec!["convert", "--to", "png", "-o", "out", "--json", flag, "state.json"];
+        args.extend(names.iter().map(String::as_str));
+        run(d, &args)
+    };
+    let first = job("--state");
+    assert_eq!(
+        first.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert_eq!(json(&first)["summary"]["completed"], 99);
+    assert_eq!(std::fs::read(d.join("056.jpg")).unwrap(), b"truncated");
+    img.save(d.join("056.jpg")).unwrap();
+    let retry = job("--retry-failed");
+    assert_eq!(
+        retry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let report = json(&retry);
+    assert_eq!(report["items"].as_array().unwrap().len(), 1);
+    assert_eq!(report["items"][0]["input"], "056.jpg");
+    assert_eq!(std::fs::read(d.join("out/000.png")).unwrap(), b"previous");
+    let files = std::fs::read_dir(d.join("out"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), 101);
+    for f in files {
+        if f != d.join("out/000.png") {
+            assert_eq!(image::image_dimensions(f).unwrap(), (17, 19));
+        }
+    }
+    let again = job("--retry-failed");
+    assert!(again.status.success());
+    assert_eq!(json(&again)["summary"]["total"], 0);
+}
+
+#[test]
+fn folder_comparison_keeps_missing_files_counted_when_content_is_duplicated() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir(d.join("left")).unwrap();
+    std::fs::create_dir(d.join("right")).unwrap();
+    std::fs::write(d.join("left/left-name.txt"), b"same bytes").unwrap();
+    std::fs::write(d.join("right/right-name.txt"), b"same bytes").unwrap();
+    let o = run(d, &["folders", "left", "right", "--content", "--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let v = json(&o);
+    assert_eq!(v["equal"], false);
+    assert_eq!(v["summary"]["leftOnly"], 1);
+    assert_eq!(v["summary"]["rightOnly"], 1);
+    assert_eq!(v["summary"]["probableDuplicate"], 2);
+    assert_eq!(v["summary"]["identical"], 0);
+}
+
+#[test]
+fn existing_cli_outputs_need_explicit_replacement_and_cannot_replace_inputs() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("a.txt"), b"one").unwrap();
+    std::fs::write(d.join("b.txt"), b"two").unwrap();
+    std::fs::write(d.join("report.md"), b"keep report").unwrap();
+    let compare = |more: &[&str]| {
+        let mut args = vec!["compare", "a.txt", "b.txt", "--report", "report.md"];
+        args.extend_from_slice(more);
+        run(d, &args)
+    };
+    assert_eq!(compare(&[]).status.code(), Some(2));
+    assert_eq!(std::fs::read(d.join("report.md")).unwrap(), b"keep report");
+    assert_eq!(compare(&["--conflict", "replace"]).status.code(), Some(1));
+    assert_ne!(std::fs::read(d.join("report.md")).unwrap(), b"keep report");
+
+    assert_eq!(
+        run(
+            d,
+            &[
+                "compare",
+                "a.txt",
+                "b.txt",
+                "--report",
+                "a.txt",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("a.txt")).unwrap(), b"one");
+
+    std::fs::write(
+        d.join("rules.json"),
+        r#"[{"kind":"mapping","pairs":{"a.txt":"renamed_a.txt"}}]"#,
+    )
+    .unwrap();
+    std::fs::write(d.join("undo.json"), b"keep undo").unwrap();
+    let rename = |more: &[&str]| {
+        let mut args = vec![
+            "rename",
+            "a.txt",
+            "--rules",
+            "rules.json",
+            "--apply",
+            "--manifest",
+            "undo.json",
+        ];
+        args.extend_from_slice(more);
+        run(d, &args)
+    };
+    assert_eq!(rename(&[]).status.code(), Some(2));
+    assert!(d.join("a.txt").is_file() && std::fs::read(d.join("undo.json")).unwrap() == b"keep undo");
+    assert_eq!(rename(&["--conflict", "replace"]).status.code(), Some(0));
+    assert!(d.join("renamed_a.txt").is_file());
+    assert_ne!(std::fs::read(d.join("undo.json")).unwrap(), b"keep undo");
+    assert_eq!(
+        run(
+            d,
+            &[
+                "rename",
+                "renamed_a.txt",
+                "--rules",
+                "rules.json",
+                "--apply",
+                "--manifest",
+                "renamed_a.txt",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("renamed_a.txt")).unwrap(), b"one");
+
+    std::fs::write(d.join("note.txt"), b"note").unwrap();
+    assert_eq!(
+        run(d, &["archive", "create", "note.txt", "-o", "notes.zip"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let first = std::fs::read(d.join("notes.zip")).unwrap();
+    assert_eq!(
+        run(d, &["archive", "create", "note.txt", "-o", "notes.zip"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("notes.zip")).unwrap(), first);
+    assert_eq!(
+        run(
+            d,
+            &[
+                "archive",
+                "create",
+                "note.txt",
+                "-o",
+                "notes.zip",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(0)
+    );
+    assert_eq!(
+        run(
+            d,
+            &[
+                "archive",
+                "create",
+                "note.txt",
+                "-o",
+                "note.txt",
+                "--conflict",
+                "replace"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(std::fs::read(d.join("note.txt")).unwrap(), b"note");
+}
+
+#[test]
+fn a_cli_result_cannot_replace_its_own_input() {
+    let t = folder();
+    let d = t.path();
+    let original = std::fs::read(d.join("photo.jpg")).unwrap();
+    let o = run(
+        d,
+        &[
+            "resize",
+            "--width",
+            "20",
+            "photo.jpg",
+            "-o",
+            ".",
+            "--name",
+            "photo.jpg",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), original);
+
+    std::fs::create_dir(d.join("disk")).unwrap();
+    let o = run(
+        d,
+        &[
+            "copy",
+            "photo.jpg",
+            "--to",
+            "disk",
+            "--report",
+            "photo.jpg",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read(d.join("photo.jpg")).unwrap(), original);
+}
+
+#[test]
+fn rename_manifest_cannot_alias_a_planned_target_and_leaves_sources_untouched() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("a.txt"), b"keep-a").unwrap();
+    std::fs::write(
+        d.join("rules.json"),
+        r#"[{"kind":"mapping","pairs":{"a.txt":"target.json"}}]"#,
+    )
+    .unwrap();
+
+    for manifest_arg in ["target.json", "TARGET.JSON"] {
+        let o = run(
+            d,
+            &[
+                "rename",
+                "a.txt",
+                "--rules",
+                "rules.json",
+                "--apply",
+                "--manifest",
+                manifest_arg,
+                "--conflict",
+                "replace",
+            ],
+        );
+        assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(std::fs::read(d.join("a.txt")).unwrap(), b"keep-a");
+        assert!(!d.join("target.json").exists());
+    }
+}
+
+#[test]
+fn copy_report_cannot_alias_destination_payload_or_lie_inside_source_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    std::fs::create_dir_all(d.join("dest")).unwrap();
+    std::fs::write(d.join("src/data.json"), b"{\"ok\":true}").unwrap();
+
+    // Non-existent report inside the source folder must be refused before copying.
+    let inside = run(d, &["copy", "src", "--to", "dest", "--report", "src/new-report.json"]);
+    assert_eq!(
+        inside.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&inside.stderr)
+    );
+    assert!(!d.join("src/new-report.json").exists());
+    assert!(!d.join("dest/src").exists());
+
+    // Report aliasing a planned destination payload path must be refused even with --conflict replace.
+    let dest_alias = run(
+        d,
+        &[
+            "copy",
+            "src",
+            "--to",
+            "dest",
+            "--report",
+            "dest/src/data.json",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(
+        dest_alias.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&dest_alias.stderr)
+    );
+    assert!(!d.join("dest/src/data.json").exists());
+
+    // Single-file copy where report aliases the destination file.
+    let file_alias = run(
+        d,
+        &[
+            "copy",
+            "src/data.json",
+            "--to",
+            "dest",
+            "--report",
+            "dest/DATA.JSON",
+            "--conflict",
+            "replace",
+        ],
+    );
+    assert_eq!(
+        file_alias.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&file_alias.stderr)
+    );
+    assert!(!d.join("dest/data.json").exists());
+}
+
+#[test]
+fn archive_create_with_skip_reports_honestly_and_keeps_existing_archive() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::write(d.join("note.txt"), b"first").unwrap();
+    let first = run(d, &["archive", "create", "note.txt", "-o", "notes.zip", "--json"]);
+    assert_eq!(first.status.code(), Some(0));
+    let original = std::fs::read(d.join("notes.zip")).unwrap();
+
+    std::fs::write(d.join("note.txt"), b"second").unwrap();
+    let skipped_json = run(
+        d,
+        &[
+            "archive",
+            "create",
+            "note.txt",
+            "-o",
+            "notes.zip",
+            "--conflict",
+            "skip",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        skipped_json.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&skipped_json.stderr)
+    );
+    let parsed = json(&skipped_json);
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(parsed["files"], 0);
+    assert_eq!(parsed["skipped"], true);
+    assert_eq!(std::fs::read(d.join("notes.zip")).unwrap(), original);
+
+    let skipped_plain = run(
+        d,
+        &["archive", "create", "note.txt", "-o", "notes.zip", "--conflict", "skip"],
+    );
+    assert_eq!(skipped_plain.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&skipped_plain.stdout);
+    assert!(text.contains("skipped existing archive"), "unexpected output: {text}");
+    assert!(!text.contains("packed 1"), "unexpected output: {text}");
 }

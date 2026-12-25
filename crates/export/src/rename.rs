@@ -4,7 +4,7 @@
 //! finished or cleanly undone rename removes it. A rename that was killed leaves it, and [`recover`]
 //! puts the files back under their old names; the record's own name says whether any may have its new
 //! one yet. Nothing here ever writes over a file.
-use crate::{names::numbered, publish::Identity};
+use crate::{fold, names::numbered, publish::Identity};
 use ff_core::{FfError, RenameCase, RenamePreviewItem, RenameRule, RenameUndoEntry, RenameUndoManifest, Result};
 use regex::{NoExpand, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -87,9 +87,7 @@ pub fn preview(paths: &[PathBuf], rules: &[RenameRule]) -> Result<Vec<RenamePrev
         let (meta_size, meta_mtime) = read_preview_metadata(path);
         let proposed_name = apply_rules(&original_name, idx, meta_size, meta_mtime, &compiled);
         let changed = proposed_name != original_name;
-        let case_only = changed
-            && (original_name.eq_ignore_ascii_case(&proposed_name)
-                || original_name.to_lowercase() == proposed_name.to_lowercase());
+        let case_only = changed && fold::key(&original_name) == fold::key(&proposed_name);
         let error = validate_proposed_name(&parent, &proposed_name);
         let source_id = Identity::of(path).ok();
 
@@ -110,7 +108,7 @@ pub fn preview(paths: &[PathBuf], rules: &[RenameRule]) -> Result<Vec<RenamePrev
     let mut target_groups: HashMap<(PathBuf, String), Vec<usize>> = HashMap::new();
     for (idx, entry) in entries.iter().enumerate() {
         if entry.error.is_none() {
-            let key = (entry.dir_key.clone(), entry.proposed_name.to_lowercase());
+            let key = (entry.dir_key.clone(), fold::key(&entry.proposed_name));
             target_groups.entry(key).or_default().push(idx);
         }
     }
@@ -128,7 +126,7 @@ pub fn preview(paths: &[PathBuf], rules: &[RenameRule]) -> Result<Vec<RenamePrev
     let mut all_source_keys: HashMap<(PathBuf, String), Vec<usize>> = HashMap::new();
     let mut moving_sources: Vec<(PathBuf, Option<Identity>)> = Vec::new();
     for (idx, entry) in entries.iter().enumerate() {
-        let key = (entry.dir_key.clone(), entry.original_name.to_lowercase());
+        let key = (entry.dir_key.clone(), fold::key(&entry.original_name));
         all_source_keys.entry(key).or_default().push(idx);
         if entry.changed {
             moving_sources.push((entry.path.clone(), entry.source_id.clone()));
@@ -137,7 +135,7 @@ pub fn preview(paths: &[PathBuf], rules: &[RenameRule]) -> Result<Vec<RenamePrev
 
     let mut out = Vec::with_capacity(entries.len());
     for (idx, mut entry) in entries.into_iter().enumerate() {
-        let target_key = (entry.dir_key.clone(), entry.proposed_name.to_lowercase());
+        let target_key = (entry.dir_key.clone(), fold::key(&entry.proposed_name));
         let cycle = entry.changed
             && all_source_keys
                 .get(&target_key)
@@ -301,8 +299,8 @@ pub fn undo(manifest: &RenameUndoManifest) -> Result<usize> {
             return Err(FfError::invalid("undo entry must stay within the same folder"));
         }
 
-        if !seen_to.insert((to_dir.clone(), to_name.to_lowercase()))
-            || !seen_from.insert((from_dir, from_name.to_lowercase()))
+        if !seen_to.insert((to_dir.clone(), fold::key(&to_name)))
+            || !seen_from.insert((from_dir, fold::key(&from_name)))
         {
             return Err(FfError::invalid("undo manifest contains colliding paths"));
         }
@@ -796,9 +794,20 @@ fn is_moving_source(target: &Path, moving_sources: &[(PathBuf, Option<Identity>)
     let Ok(target_id) = Identity::of(target) else {
         return false;
     };
-    moving_sources
-        .iter()
-        .any(|(_, src_id)| src_id.as_ref().is_some_and(|id| id.same_file(&target_id)))
+    // A path that is genuinely the same directory entry under another case or Unicode form
+    // may move with its source. A separate hard link under another name must stay an external collision.
+    let folder = |path: &Path| match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    moving_sources.iter().any(|(src, src_id)| {
+        let same_name_form = canonical_dir(&folder(src)) == canonical_dir(&folder(target))
+            && src
+                .file_name()
+                .zip(target.file_name())
+                .is_some_and(|(a, b)| fold::key(&a.to_string_lossy()) == fold::key(&b.to_string_lossy()));
+        same_name_form && src_id.as_ref().is_some_and(|id| id.same_file(&target_id))
+    })
 }
 
 fn detect_delimiter(first_line: &str) -> Result<char> {
@@ -2018,5 +2027,42 @@ mod tests {
         assert!(filled.is_err());
         assert!(out.is_err(), "{out:?}");
         assert_eq!(names, ["a.txt", "fill"]);
+    }
+
+    #[test]
+    fn a_hard_link_under_another_name_is_an_external_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let a = d.join("a.txt");
+        let alias = d.join("alias.txt");
+        fs::write(&a, b"original").unwrap();
+        fs::hard_link(&a, &alias).unwrap();
+        let mut pairs = BTreeMap::new();
+        pairs.insert("a.txt".into(), "alias.txt".into());
+        let rules = [RenameRule::Mapping { pairs }];
+        let items = preview(std::slice::from_ref(&a), &rules).unwrap();
+        assert!(items[0].error.is_some(), "a separate hard link is still a name in use");
+        assert!(apply(std::slice::from_ref(&a), &rules).is_err());
+        assert_eq!(fs::read(&a).unwrap(), b"original");
+        assert_eq!(fs::read(&alias).unwrap(), b"original");
+        assert_eq!(dir_names(d), ["a.txt", "alias.txt"]);
+    }
+
+    #[test]
+    fn unicode_normalisation_collisions_are_flagged_in_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let a = d.join("first.txt");
+        let b = d.join("second.txt");
+        fs::write(&a, b"1").unwrap();
+        fs::write(&b, b"2").unwrap();
+        let mut pairs = BTreeMap::new();
+        pairs.insert("first.txt".into(), "caf\u{e9}.txt".into());
+        pairs.insert("second.txt".into(), "cafe\u{301}.txt".into());
+        let rules = [RenameRule::Mapping { pairs }];
+        let items = preview(&[a.clone(), b.clone()], &rules).unwrap();
+        assert!(items.iter().all(|item| item.error.is_some()));
+        assert!(apply(&[a, b], &rules).is_err());
+        assert_eq!(dir_names(d), ["first.txt", "second.txt"]);
     }
 }

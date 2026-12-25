@@ -5,6 +5,7 @@ import type { OcrPage } from '@/bindings/OcrPage';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Point } from '@/bindings/Point';
 import { asError, take } from './bridge';
+import { mac } from './shortcuts';
 import { explain } from './format';
 
 /* ── What the web view offers ── */
@@ -180,8 +181,12 @@ export function support(h: Host): { picture: string; record: string; microphone:
 }
 
 /** Plain words for a refusal of the screen or the microphone. */
-export function mediaProblem(e: unknown, what: 'screen' | 'microphone'): string {
+export function mediaProblem(e: unknown, what: 'screen' | 'microphone', onMac = mac): string {
   const name = typeof e === 'object' && e !== null && 'name' in e ? String(e.name) : '';
+  if (onMac && (name === 'NotAllowedError' || name === 'SecurityError'))
+    return what === 'screen'
+      ? 'Nothing was shared. If you cancelled, try again. Otherwise check System Settings → Privacy & Security → Screen & System Audio Recording (Screen Recording on older Macs).'
+      : 'The microphone was not allowed. Check System Settings → Privacy & Security → Microphone, or turn “Record the microphone” off.';
   if (name === 'NotAllowedError' || name === 'SecurityError')
     return what === 'screen'
       ? 'Nothing was shared. The request was cancelled or refused. If the system refused it, allow screen recording in its privacy settings.'
@@ -191,6 +196,8 @@ export function mediaProblem(e: unknown, what: 'screen' | 'microphone'): string 
   if (name === 'NotReadableError')
     return `The system would not hand over the ${what}. Another program may be using it, or a permission is missing.`;
   if (name === 'TimeoutError') return 'No picture arrived from the shared screen.';
+  if (name === 'AbortError' && what === 'microphone')
+    return 'The microphone request stopped. Try again or turn the microphone off.';
   if (name === 'AbortError') return 'Sharing stopped before a picture arrived.';
   if (name === 'InvalidStateError') return 'The system did not take that as a request. Press the button again.';
   return what === 'screen' ? 'The screen could not be captured.' : 'The microphone could not be used.';
@@ -354,6 +361,7 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
     recorder = null;
     release();
     id = '';
+    writes = Promise.resolve();
     Object.assign(state, { phase: 'idle', elapsed: 0, bytes: 0, problem: '', note: '', result: null });
     Object.assign(state, { computer: 'off', microphone: false });
     before = 0;
@@ -361,9 +369,10 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
   }
   /** Gives up and removes what was recorded. */
   async function cancel(): Promise<void> {
-    const drop = id || state.result?.take;
+    const drop = id || state.result?.take,
+      pending = writes;
     reset();
-    await writes.catch(() => undefined);
+    await pending.catch(() => undefined);
     if (drop) await sink.drop(drop).catch(() => undefined);
   }
   function fail(problem: string): void {
@@ -378,7 +387,13 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
     state.phase = 'saving';
     if (note) state.note = note;
     halt();
-    await Promise.race([stopped, pause(PATIENCE)]);
+    const ended = await Promise.race([stopped.then(() => true), pause(PATIENCE).then(() => false)]);
+    if (mine !== round) return;
+    if (recorder) recorder.ondataavailable = null;
+    if (!ended)
+      state.note = [state.note, 'The recorder did not finish in time. The recording may be incomplete.']
+        .filter(Boolean)
+        .join(' ');
     release();
     await writes;
     if (mine !== round) return;
@@ -407,6 +422,7 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
           return;
         }
         await handOver(sink, id, state.bytes, bytes);
+        if (mine !== round) return;
         state.bytes += bytes.length;
       } catch (e) {
         if (mine !== round) return;
@@ -476,8 +492,8 @@ export function createRecorder(h: Host, sink: Sink, clock: () => number = () => 
         state.phase = 'choosing';
         // Never answered when the choice is given up, and nothing more happens then.
         const area = await new Promise<Area>((ok) => (chosen = ok));
-        chosen = null;
         if (mine !== round) return;
+        chosen = null;
         state.phase = 'starting';
         state.live = state.size = null;
         cut = seen.cut(area);

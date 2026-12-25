@@ -2,6 +2,7 @@
 pub mod archive;
 pub mod disk;
 pub mod files;
+mod fold;
 pub mod folder_diff;
 pub mod manifest_transfer;
 pub mod names;

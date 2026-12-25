@@ -236,6 +236,16 @@ fn main() {
         tauri::RunEvent::Opened { urls } => {
             hand_over(app, urls.into_iter().filter_map(|u| u.to_file_path().ok()).collect())
         }
+        // Keep native Quit from interrupting replacement. Tauri's restart has an explicit exit code.
+        tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+            if app
+                .state::<updates::Updates>()
+                .installing
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                api.prevent_exit();
+            }
+        }
         tauri::RunEvent::Exit => app.state::<Arc<Broker>>().close(),
         _ => {}
     });

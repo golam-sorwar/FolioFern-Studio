@@ -651,6 +651,16 @@ pub fn issues(doc: &Doc) -> Vec<(&'static str, String, Option<usize>)> {
     if !all.is_empty() && last == 0 && doc.page_ids().len() > 1 {
         out.push(("Headings", "The document has no headings".into(), None));
     }
+    let mut hidden_by_page: BTreeMap<usize, Vec<&'static str>> = BTreeMap::new();
+    for issue in crate::clean::text_issues(doc).into_iter().filter(|i| i.suspicious) {
+        let kinds = hidden_by_page.entry(issue.page).or_default();
+        if !kinds.contains(&issue.kind) {
+            kinds.push(issue.kind);
+        }
+    }
+    for (page, kinds) in hidden_by_page {
+        out.push(("Hidden text", format!("{} on the page", kinds.join(", ")), Some(page)));
+    }
     for (page, id) in doc.page_ids().into_iter().enumerate() {
         // Pages with pictures but no words can't be read aloud at all.
         if let Ok(c) = walk::walk(doc, id) {

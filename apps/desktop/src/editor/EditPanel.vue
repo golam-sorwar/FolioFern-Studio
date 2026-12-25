@@ -199,12 +199,7 @@ const run = computed(() => {
 <template>
   <h2>Edit original</h2>
   <SegmentedControl v-model="ed.editTool.value" label="What to edit" :options="tools" />
-  <div v-if="!ed.info.value.mayEdit" class="note warn">
-    <AppIcon name="lock" :size="18" /><span
-      >The author restricted changes to this file. Open it with the permissions password to edit it.</span
-    >
-  </div>
-  <div v-else-if="ed.info.value.signed" class="note warn">
+  <div v-if="ed.info.value.signed" class="note warn">
     <AppIcon name="signature" :size="18" /><span
       >This document is signed. Any change ends the signature, so changes are saved as a new copy.</span
     >

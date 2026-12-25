@@ -24,7 +24,7 @@ const helpers = (app) => {
     shot: async (name) => shots && page.screenshot({ path: join(shots, `${name}.png`) }),
     /** The start page of Markdown Studio, or its next tab. */
     studio: async () => {
-      await page.keyboard.press('Control+k');
+      await page.keyboard.press('ControlOrMeta+k');
       await page.keyboard.type('Markdown Studio');
       await page.waitForTimeout(150);
       await page.keyboard.press('Enter');
@@ -32,7 +32,7 @@ const helpers = (app) => {
     },
     /** Opens a tool the way a person would: through the search box. */
     tool: async (name, heading = name, level = 1) => {
-      await page.keyboard.press('Control+k');
+      await page.keyboard.press('ControlOrMeta+k');
       await page.keyboard.type(name);
       await page.waitForTimeout(150);
       await page.keyboard.press('Enter');
@@ -92,6 +92,217 @@ async function reachable(page, what) {
 }
 
 const flows = {
+  async 'developer-tools'({ page, answer, out, tool, view, press }) {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await tool('Developer Tools', 'Developer Tools', 2);
+    await view().getByTestId('tool-tab-http-jwt').click();
+    await press('HAR Inspector');
+    const entries = Array.from({ length: 501 }, (_, i) => ({
+      request: { method: 'GET', url: '/items/' + i + '?token=PRIVATE_QUERY' },
+      response: { status: 200 },
+    }));
+    entries[0].request.headers = [
+      ...Array.from({ length: 200 }, (_, i) => ({ name: 'X-Count', value: String(i) })),
+      { name: 'Referer', value: 'https://example.test/?access_token=PRIVATE_REF' },
+    ];
+    entries[500].response.headers = [{ name: 'Location', value: '../next?code=PRIVATE_REDIRECT' }];
+    entries[500].response.content = { text: 'PRIVATE_BODY' };
+    const input = view().getByLabel('Local HAR JSON');
+    await input.fill(JSON.stringify({ log: { entries } }));
+    await view().getByTestId('har-mask-summary').filter({ hasText: 'Processed 501 entries and 202 headers' }).waitFor();
+    const seen = [];
+    for (let i = 0; i <= 5; i++) {
+      if (i) await press('Next');
+      const text = await view().getByTestId('preview-output').innerText();
+      assert.doesNotMatch(text, /PRIVATE_/);
+      seen.push(...JSON.parse(text));
+    }
+    assert.equal(seen.length, entries.length);
+    assert.equal(seen[0].requestHeaders.length, 201);
+    assert.equal(seen[0].requestHeaders[200].masked, true);
+    assert.equal(seen[500].responseHeaders[0].masked, true);
+    assert.ok(seen[500].url.startsWith('/items/500?'));
+    assert.equal(await view().getByRole('button', { name: 'Next', exact: true }).isDisabled(), true);
+    await view().getByTestId('har-reveal-secrets').check();
+    await view().getByTestId('har-reveal-bodies').check();
+    await view().getByTestId('preview-output').filter({ hasText: 'PRIVATE_BODY' }).waitFor();
+    await view().getByTestId('copy-output-btn').click();
+    await view().getByTestId('devtools-status').filter({ hasText: 'Copied output' }).waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.doesNotMatch(copied, /PRIVATE_/);
+    assert.deepEqual(JSON.parse(copied), seen);
+    const file = join(out, 'safe.txt');
+    await answer(file);
+    await view().getByTestId('save-output-btn').click();
+    await view().getByTestId('devtools-status').filter({ hasText: 'Saved output locally.' }).waitFor();
+    assert.equal(readFileSync(file, 'utf8'), copied);
+    await press('Clear');
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await view().getByTestId('copy-output-btn').isDisabled(), true);
+    await view().getByTestId('tool-tab-design').click();
+    await press('HTML Preview');
+    await view()
+      .getByLabel('HTML snippet', { exact: true })
+      .fill('<h3 style="color:rgb(200, 0, 0)">Rendered card</h3><script>alert(1)</script>');
+    const inner = view().getByTestId('html-preview').contentFrame();
+    const heading = inner.getByRole('heading', { name: 'Rendered card' });
+    await heading.waitFor();
+    assert.equal(await heading.evaluate((el) => getComputedStyle(el).color), 'rgb(200, 0, 0)');
+    assert.equal(await inner.locator('script').count(), 0);
+  },
+
+  async 'reviewed-ledger'({ page, answer, tool, choose, press, view, home, out }) {
+    const pdf = join(home, 'ledger.pdf'), xlsx = join(home, 'orders.xlsx');
+    execFileSync('python3', ['-I', '-c', `
+import sys, runpy
+from openpyxl import Workbook
+script, pdf, xlsx = sys.argv[1:]
+sys.argv = [script, pdf]
+rows = runpy.run_path(script)['rows']
+sheet = Workbook()
+sheet.active.append(['Column ' + str(i) for i in range(1, 6)])
+rows[1][2] = '9007199254740999'
+for row in rows: sheet.active.append(row)
+sheet.active.append(['000009','', '9007199254740997', '', ''])
+sheet.save(xlsx)
+`, join(root, 'tests/fixtures/ledger.py'), pdf, xlsx]);
+    const before = [digest(pdf), digest(xlsx)];
+    await tool('Choose tables in a PDF');
+    await choose(pdf);
+    await press('Find tables');
+    await view().getByText('1 cell to check').waitFor();
+    assert.equal(await view().locator('.preview tr').count(), 62);
+    await press('Open in Data Studio');
+    await answer(xlsx);
+    await press('Choose right file');
+    await press('Match columns');
+    await view().getByLabel('Key toggle for row 1', { exact: true }).check();
+    await press('Compare tables');
+    await view().getByText('62/62 · 63/63', { exact: true }).waitFor();
+    await press('Changed (1)');
+    await view().getByLabel('Decision note').fill('Checked the reference');
+    await press('Accept left');
+    await press('Save results');
+    const report = join(out, 'exceptions.xlsx');
+    await answer(report);
+    await press('Save Excel workbook');
+    await until(() => existsSync(report), 'exported Excel workbook');
+    const entries = JSON.parse(execFileSync('python3', ['-I', '-c', `
+import json,sys
+from openpyxl import load_workbook
+book = load_workbook(sys.argv[1])
+def records(name):
+    rows = list(book[name].values)
+    return [dict(zip(rows[0], row)) for row in rows[1:]]
+print(json.dumps(dict(exceptions=records('Exceptions'), matched=records('Matched'), decisions=records('Decisions'))))
+`, report]).toString());
+    assert.equal(entries.exceptions.length, 1);
+    assert.equal(entries.exceptions[0].Key, '000009');
+    assert.match(entries.exceptions[0]['Right Values'], /Column 3=9007199254740997/);
+    assert.equal(entries.matched.length, 62);
+    assert.equal(entries.decisions.length, 1);
+    assert.equal(entries.decisions[0].Action, 'accept-left');
+    const entry = entries.matched.find((row) => row['Entry ID'] === entries.decisions[0]['Entry ID']);
+    assert.equal(entry.Key, '000000');
+    assert.equal(entry.Decision, 'accept-left');
+    assert.equal(entry.Note, 'Checked the reference');
+    assert.match(entry['Left Values'], /Column 3=9007199254740993/);
+    assert.equal(entry['Right Values'], entry['Left Values'].replace('9007199254740993', '9007199254740999'));
+    assert.deepEqual([digest(pdf), digest(xlsx)], before);
+  },
+
+  async 'data-studio'({ page, answer, out, tool, view, press, crash }) {
+    const source = join(out, 'right.csv');
+    writeFileSync(source, 'ID,Amount\n007,10\n9007199254740993,31\n');
+    const before = digest(source);
+    await tool('Data Studio');
+    await press('Paste cells into left table');
+    const dialog = page.getByRole('dialog', { name: 'Paste cells into left table' });
+    await dialog.getByLabel('Pasted cells').fill('ID\tAmount\n007\t20\n007\t10\n9007199254740993\t30');
+    await dialog.getByRole('button', { name: 'Use as left table' }).click();
+    await answer(source);
+    await press('Choose right file');
+    await view().getByText('2 rows', { exact: true }).waitFor();
+    const tab = (name) => view().getByRole('tab', { name, exact: true }).click();
+    await tab('Left');
+    await tab('Transform (0)');
+    await view().getByLabel('Transform operation').selectOption('sort');
+    await view().getByLabel('Target column').selectOption('Amount');
+    const checkpoint = page.waitForResponse((response) =>
+      response.url().endsWith('/call') && response.request().postDataJSON()?.do === 'keepReview',
+    );
+    await press('Add step');
+    const match = view().getByRole('button', { name: 'Match columns', exact: true });
+    assert.equal(await match.isDisabled(), true);
+    assert.equal(await (await checkpoint).json(), true, 'the broker retained the queued transform');
+    await crash();
+    await page.getByRole('heading', { name: 'Changes that weren’t saved' }).waitFor();
+    await page.getByRole('button', { name: /^Open .* with its changes$/ }).click();
+    await view().getByRole('tab', { name: 'Transform (1)', exact: true }).waitFor();
+    await view().getByText(/Steps are unsaved/).waitFor();
+    assert.equal(await match.isDisabled(), true, 'restart must not apply a queued sort');
+    await press('Apply preview');
+    await match.click();
+    await press('Compare tables');
+    await view().getByText('3/3 · 2/2', { exact: true }).waitFor();
+    await press('Save results');
+    const file = join(out, 'comparison.json');
+    await answer(file);
+    await press('Save JSON report');
+    await until(() => existsSync(file), 'saved comparison');
+    const { entries, summary } = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(summary.ambiguousGroups, 1);
+    assert.equal(summary.changed, 1);
+    assert.equal(entries.length, 2);
+    const group = entries.find((e) => e.status === 'ambiguous');
+    assert.deepEqual(group.leftValues, [{ ID: '007', Amount: '10' }, { ID: '007', Amount: '20' }]);
+    assert.deepEqual(group.rightValues, [{ ID: '007', Amount: '10' }]);
+    const changed = entries.find((e) => e.status === 'changed');
+    assert.deepEqual(changed.leftValues, [{ ID: '9007199254740993', Amount: '30' }]);
+    assert.deepEqual(changed.rightValues, [{ ID: '9007199254740993', Amount: '31' }]);
+    assert.equal(digest(source), before);
+    await tab('1. Open');
+    await press('Paste cells into left table');
+    await page.getByRole('dialog', { name: 'Discard your transform steps?' }).getByRole('button', { name: 'Keep reviewing' }).click();
+    await view().getByText(/Steps are unsaved/).waitFor();
+    await press('Undo');
+    assert.equal(await match.isDisabled(), true);
+    assert.equal(await view().getByRole('tab', { name: '4. Save' }).isDisabled(), true);
+    await press('Redo');
+    const recipe = join(out, 'steps.json');
+    await answer(recipe);
+    await press('Save steps');
+    await until(() => existsSync(recipe), 'saved transformation recipe');
+    assert.deepEqual(JSON.parse(readFileSync(recipe, 'utf8')), {
+      version: 1,
+      steps: [{ op: 'sort', column: 'Amount', descending: false, numeric: false }],
+    });
+    await answer(recipe);
+    await press('Load steps');
+    await view().getByText(/Steps loaded/).waitFor();
+    await press('Apply preview');
+    await view().getByLabel('Applied transform steps').waitFor();
+    assert.equal(digest(source), before);
+  },
+
+  async updates({ page, remote }) {
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const tab = page.getByRole('tab', { name: 'Updates', exact: true });
+    await tab.focus();
+    await page.keyboard.press('Enter');
+    const panel = page.getByRole('tabpanel', { name: 'Updates' });
+    await panel.getByText('Use the desktop app to check for updates.').waitFor();
+    assert.equal(await panel.getByRole('button', { name: 'Check for updates' }).isDisabled(), true);
+    for (const name of [/Check automatically/, /Download in the background/]) {
+      const control = panel.getByRole('switch', { name });
+      assert.equal(await control.getAttribute('aria-checked'), 'false');
+      assert.equal(await control.isDisabled(), true);
+    }
+    await reachable(page, 'Updates');
+    assert.deepEqual(remote, []);
+  },
+
   async images({ page, answer, shot, fx, view, notices }) {
     const before = digest(join(fx, 'hills.jpg'));
     await shot('home');
@@ -131,6 +342,14 @@ const flows = {
     await settle();
     await view().getByRole('textbox', { name: 'Width' }).fill('600');
     await view().getByRole('textbox', { name: 'Width' }).press('Enter');
+    await tab('Export');
+    await page.getByRole('radio', { name: 'WebP', exact: true }).click();
+    const lossless = page.getByRole('switch', { name: 'Lossless' });
+    const limit = view().getByRole('textbox', { name: 'Size limit', exact: true });
+    await limit.fill('200');
+    await limit.press('Enter');
+    await lossless.click();
+    await tab('Resize');
     await page.getByRole('button', { name: /^Save \d+ × \d+ for later$/ }).click();
     await page.getByLabel('Name for this size').fill('Shop picture');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -138,6 +357,14 @@ const flows = {
       .getByRole('button', { name: /Shop picture/ })
       .first()
       .waitFor();
+    await tab('Export');
+    await lossless.click();
+    assert.equal(await limit.inputValue(), '');
+    await tab('Resize');
+    await view().getByRole('button', { name: /^Shop picture/ }).click();
+    await tab('Export');
+    assert.equal(await lossless.getAttribute('aria-checked'), 'true');
+    await tab('Resize');
     await page.getByLabel('Guides for a face').selectOption('passport');
     await settle();
     await shot('studio-size');
@@ -364,7 +591,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   async document({ page, answer, shot, out }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.waitForTimeout(900);
     await shot('read');
@@ -407,7 +634,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       return read(f);
     };
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.waitForTimeout(900);
 
@@ -437,7 +664,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.getByText('1 area marked').waitFor();
 
     // Another tool is given the document only after the same question.
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('ControlOrMeta+k');
     await page.keyboard.type('Compress PDF');
     await page.waitForTimeout(200);
     await page.keyboard.press('Enter');
@@ -478,7 +705,13 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
         return out.stream.getAudioTracks()[0];
       };
       navigator.mediaDevices.getUserMedia = async () => new MediaStream([await tone(1000)]);
+      let firstPicture = true;
+      let refused = false;
       navigator.mediaDevices.getDisplayMedia = async (asked) => {
+        if (!refused) {
+          refused = true;
+          throw new DOMException('No screen selected', 'NotAllowedError');
+        }
         const c = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
         const g = c.getContext('2d');
         let turn = 0;
@@ -491,6 +724,27 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
           g.fillRect(600, 320, 20, 20);
         };
         paint();
+        if (firstPicture) {
+          // A canvas stream may round the first red pixel to #FF0100 in YUV.
+          // Feed exact RGBA pixels for the colour picker and lossless PNG checks.
+          firstPicture = false;
+          const track = new MediaStreamTrackGenerator({ kind: 'video' });
+          const writer = track.writable.getWriter();
+          const pixels = g.getImageData(0, 0, c.width, c.height).data;
+          const timer = setInterval(async () => {
+            if (track.readyState === 'ended') return clearInterval(timer);
+            if (writer.desiredSize <= 0) return;
+            const frame = new VideoFrame(pixels, {
+              format: 'RGBA', codedWidth: c.width, codedHeight: c.height, timestamp: Math.round(performance.now() * 1000),
+            });
+            try {
+              await writer.write(frame);
+            } finally {
+              frame.close();
+            }
+          }, 40);
+          return new MediaStream([track]);
+        }
         setInterval(paint, 40);
         const screen = c.captureStream(30);
         if (asked.audio) screen.addTrack(await tone(440));
@@ -510,10 +764,14 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       }, readFileSync(file).toString('base64'));
 
     await tool('Capture and record');
-    await view().getByRole('button', { name: 'Take a screen picture' }).click();
+    const takeScreen = view().getByRole('button', { name: 'Take a screen picture' });
+    await takeScreen.focus();
+    await page.keyboard.press('Enter');
+    await view().getByRole('alert').filter({ hasText: 'Nothing was shared' }).waitFor();
+    assert.equal(await takeScreen.isEnabled(), true);
+    await takeScreen.click();
     await view().getByText('640 × 360 pixels').waitFor();
-    const box = await view().locator('.frame canvas').boundingBox();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await view().getByTestId('picture-frame').click();
     await view().getByText('#FF0000', { exact: true }).waitFor();
     await shot('capture-picture');
     await answer(join(out, 'screen.png'));
@@ -541,6 +799,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     // Covering the red part leaves none of it in the saved file.
     await view().getByRole('button', { name: 'Annotate or redact' }).click();
     await page.getByRole('button', { name: 'Add an area' }).click();
+    await page.getByRole('button', { name: 'Use these settings on many images' }).click();
+    const privacy = page.getByRole('dialog', { name: 'Hidden areas will be visible' });
+    await privacy.getByRole('button', { name: 'Cancel' }).click();
+    await privacy.waitFor({ state: 'hidden' });
     await page.getByRole('tab', { name: 'Export', exact: true }).click();
     await page.getByRole('radio', { name: 'PNG', exact: true }).click();
     await answer(join(out, 'covered.png'));
@@ -552,7 +814,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByRole('radio', { name: 'Screen' }).click();
     const state = view().getByTestId('recording-state');
     await view().getByRole('button', { name: 'Start recording' }).click();
-    await state.getByText('Recording', { exact: true }).waitFor();
+    await state.getByRole('status').filter({ hasText: /^Recording$/ }).waitFor();
+    await state.getByRole('timer').waitFor();
+    assert.equal(await state.getByRole('status').getByRole('timer').count(), 0);
     await page.waitForTimeout(2500);
     await view().getByRole('button', { name: 'Pause' }).click();
     await state.getByText('Paused').waitFor();
@@ -635,7 +899,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const radio = (name) => page.getByRole('radio', { name, exact: true }).click();
     const panel = page.locator('.inspector');
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
     // The tiles of the first page as one text, whatever order they were drawn in.
     const pixels = `[...document.querySelector('.pages canvas').parentElement.querySelectorAll('canvas')]
@@ -652,7 +916,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.ok((await page.evaluate(pixels)) === seen, 'the page looks the same while a paragraph is open');
     await page.keyboard.type('x');
     await until(async () => (await page.evaluate(pixels)) !== seen, 'typing shows on the page');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await until(async () => (await page.evaluate(pixels)) === seen, 'undoing brings the exact page back');
     await page.keyboard.press('Escape');
     await typing.waitFor({ state: 'detached' });
@@ -664,12 +928,13 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const before = await low.boundingBox();
     await para.click();
     await typing.press('End');
-    await typing.press('Control+End');
+    await typing.press('ControlOrMeta+End');
+    assert.ok(await typing.evaluate((e) => e.selectionStart === e.value.length && e.selectionEnd === e.value.length));
     await page.keyboard.type(' Volunteers from three villages have offered to help with the work, and tools are ready.');
     await panel.getByRole('group', { name: 'Style' }).waitFor();
     await shot('edit-text');
     // Style two words found by selecting them.
-    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ControlOrMeta+Home');
     for (let i = 0; i < 10; i++) await page.keyboard.press('Shift+ArrowRight');
     await panel.getByRole('button', { name: 'Bold' }).click();
     await panel.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -678,7 +943,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const after = await low.boundingBox();
     assert.ok(after.y > before.y + 10, 'the text below makes room');
     await now.click();
-    await typing.press('Control+Home');
+    await typing.press('ControlOrMeta+Home');
+    assert.ok(await typing.evaluate((e) => e.selectionStart === 0 && e.selectionEnd === 0));
     await until(
       async () => (await panel.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed')) === 'true',
       'the bar shows that the text is bold',
@@ -725,7 +991,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   /** A paragraph that outgrows its page says so, and goes on where somebody wants it to. */
   async onward({ page, answer, shot, out }) {
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     await page.locator('.inspector').getByRole('radio', { name: 'Type', exact: true }).click();
@@ -739,7 +1005,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await wheel(/^Edit paragraph: The same two people/);
     await page.getByRole('button', { name: /^Edit paragraph: The same two people/ }).click();
     const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
-    await typing.press('Control+End');
+    await typing.press('ControlOrMeta+End');
+    assert.ok(await typing.evaluate((e) => e.selectionStart === e.value.length && e.selectionEnd === e.value.length));
     const more = Array.from(
       { length: 50 },
       (_, i) => ` Visit ${i + 1} found the gauge full and the path beside the old quarry dry.`,
@@ -757,7 +1024,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.mouse.wheel(0, 420);
     await page.waitForTimeout(900);
     await shot('onward-preview');
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await typing.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: /^Edit paragraph: .*Visit 50 found/ }).waitFor();
     await answer(join(out, 'onward.pdf'));
@@ -777,7 +1044,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   async recovery({ page, answer, shot, crash }) {
     const mode = (name) => page.locator('.strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
     const compare = page.getByRole('button', { name: 'Compare with the original' });
     assert.ok(await compare.isDisabled(), 'nothing to compare yet');
@@ -830,7 +1097,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   /** Columns edited as one text. */
   async rebuild({ page, answer, shot, out }) {
     await answer('scans.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     await page.getByRole('button', { name: 'Turn into editable text…' }).click();
     await page.getByRole('button', { name: 'Find text' }).click();
@@ -865,7 +1132,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
   async columns({ page, answer, shot, out }) {
     await answer(join(root, 'crates/pdf/tests/made/columns.pdf'));
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     const text = (start) => page.getByRole('button', { name: new RegExp(`^Text: ${start}`) });
@@ -877,7 +1144,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const typing = page.getByRole('textbox', { name: /^Paragraph text/ });
     await typing.waitFor();
     await page.locator('.edit .sel').first().waitFor();
-    await typing.press('Control+Home');
+    await typing.press('ControlOrMeta+Home');
+    assert.ok(await typing.evaluate((e) => e.selectionStart === 0 && e.selectionEnd === 0));
     await page.keyboard.type('After a long and rather wet winter, the surveyors returned. ');
     await page.waitForTimeout(700);
     await shot('columns');
@@ -898,7 +1166,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     // Nothing stands anywhere while a page is being read again.
     const place = async (l) => (await l.boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN };
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
     await page.locator('.strip').getByRole('tab', { name: 'Edit', exact: true }).click();
     const pic = page.getByRole('button', { name: 'Picture 1', exact: true });
@@ -936,7 +1204,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await title.click();
     await panel.getByRole('heading', { name: '2 items selected' }).waitFor();
     await page.locator('.held').press('Shift+ArrowDown');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await page.waitForTimeout(1200);
     assert.ok(Math.abs((await place(pic)).y - before[0].y) < 1, 'the move came back after it was undone');
     assert.ok(Math.abs((await place(pic)).x - before[0].x) < 1, 'an earlier step was undone instead');
@@ -1126,7 +1394,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await saveAs('scans.pdf');
     await answer(join(out, 'scans.pdf'));
     await page.getByRole('button', { name: 'Home', exact: true }).click();
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await view().getByText('of 4', { exact: true }).waitFor({ timeout: 30000 });
     await view().getByRole('button', { name: 'Two pages' }).click();
     await page.waitForTimeout(500);
@@ -1171,7 +1439,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.ok(readFileSync(join(out, 'all.zip')).includes('form-filled-Ana Ñandú.pdf'));
     // Reloading would lose everything that is not saved.
     await page.evaluate(() => (window.kept = true));
-    await page.keyboard.press('Control+r');
+    await page.keyboard.press('ControlOrMeta+r');
     await page.keyboard.press('F5');
     await page.waitForTimeout(300);
     assert.ok(await page.evaluate(() => window.kept), 'the window was reloaded');
@@ -1352,6 +1620,36 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.ok(!readFileSync(list, 'utf8').includes(home), 'the list names no place');
 
     await side.getByRole('button', { name: 'Copy something else' }).click();
+    await from();
+    await page.getByText('12 files seem to be there already').waitFor();
+    // Replacement consent is for the reviewed files only, including changes of the same size.
+    const target = join(out, 'card/trip/photo 3.raw');
+    writeFileSync(target, 'before');
+    const policy = side.getByRole('combobox', { name: 'When a name is taken' });
+    await policy.selectOption('replace');
+    const consent = side.getByRole('checkbox', { name: /Replace the listed files/ });
+    const copy = side.getByRole('button', { name: 'Copy 12 files' });
+    await consent.waitFor();
+    await page.getByRole('list', { name: 'Files at the destination' }).getByText(/photo 3[.]raw/).waitFor();
+    assert.ok(await copy.isDisabled(), 'replacement requires explicit consent');
+    await consent.check();
+    await policy.selectOption('skip');
+    await consent.waitFor({ state: 'hidden' });
+    await policy.selectOption('replace');
+    await consent.waitFor();
+    assert.ok(!(await consent.isChecked()), 'switching policies invalidates consent');
+    await consent.check();
+    writeFileSync(target, 'after!');
+    await copy.click();
+    await until(async () => (await consent.isVisible()) && !(await consent.isChecked()), 'changed destination needs another review');
+    assert.equal(readFileSync(target, 'utf8'), 'after!');
+    assert.ok(await copy.isDisabled());
+    await consent.check();
+    await copy.click();
+    await side.getByRole('heading', { name: 'Finished' }).waitFor();
+    assert.deepEqual(readFileSync(target), readFileSync(join(card, 'trip/photo 3.raw')));
+    await side.getByRole('button', { name: 'Copy something else' }).click();
+    await policy.selectOption('number');
     await from();
     await page.getByText('12 files seem to be there already').waitFor();
     writeFileSync(join(out, 'card/trip/photo 3.raw'), 'something else');
@@ -1626,12 +1924,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   /** A typed request shows its steps, files and result before it runs; other words only search. */
   async ask({ page, answer, view, press, saveAs, shot, fx, tool, choose }) {
     const ask = async (text) => {
-      await page.keyboard.press('Control+k');
+      await page.keyboard.press('ControlOrMeta+k');
       await page.keyboard.type(text);
       await page.waitForTimeout(200);
     };
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.getByRole('button', { name: 'Save a copy' }).waitFor();
     await ask('extract pages 2-3 then compress below 1 MB');
     const row = page.getByRole('option').first();
@@ -1665,7 +1963,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       .waitFor();
     await page.waitForTimeout(200);
     await shot('inspect');
-    await page.keyboard.press('Control+w');
+    await page.keyboard.press('ControlOrMeta+w');
     await tool('Check document');
     await choose('hills.jpg');
     await view().getByText('Dimensions', { exact: true }).waitFor();
@@ -1748,9 +2046,13 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     assert.deepEqual(readdirSync(out), ['survey-compressed.pdf'], 'nothing is saved after Cancel');
     await save('Skip these');
-    await page.waitForFunction(() => /Save as/.test(document.querySelector('.host:not([style*="none"])')?.textContent ?? ''));
+    // The ZIP button also says “Save as” while both files are still drafts.
+    const remaining = view().getByRole('button', { name: 'Save as…', exact: true });
+    await remaining.waitFor();
+    await until(() => remaining.isEnabled(), 'only the skipped draft remains after saving');
     assert.deepEqual(readdirSync(out).sort(), ['survey-compressed.pdf', 'survey-revised-compressed.pdf']);
     assert.equal(readFileSync(join(out, 'survey-compressed.pdf'), 'utf8'), 'older');
+    execFileSync('qpdf', ['--check', join(out, 'survey-revised-compressed.pdf')]);
   },
 
   /** What makes a PDF large, a limit out of reach with ways to go on, and rebuilt pages whose loss was shown first. */
@@ -1816,32 +2118,40 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
   /** A missing language keeps its place, files are tried before they are kept, and nothing else stands in. */
   async languages({ page, answer, shot, out, post, tool, choose, press, view, told }) {
-    const model = '/usr/share/tesseract-ocr/5/tessdata/por.traineddata';
-    assert.ok(existsSync(model), 'this flow needs the Portuguese model of the system');
+    const model = ['/usr/share/tesseract-ocr/5', '/opt/homebrew/share', '/usr/local/share']
+      .map((dir) => join(dir, 'tessdata/por.traineddata')).find((file) => existsSync(file));
+    assert.ok(model, 'this flow needs the Portuguese model of the system');
+    const { installed, models } = await post('/call', { do: 'languages' });
+    const missing = models.filter((m) =>
+      m.kind === 'language' && m.files.length && !installed.some((i) => i.id === m.id) && !['eng', 'ben', 'por'].includes(m.id));
+    const first = missing.find((m) => m.id === 'cym') ?? missing[0];
+    const second = missing.find((m) => m.id === 'gle' && m !== first) ?? missing.find((m) => m !== first);
+    assert.ok(first && second, 'two absent OCR models are needed for missing-language checks');
+    const query = second.id === 'gle' ? 'gaeilge' : second.name;
     await post('/call', {
       do: 'setSettings',
-      settings: { ...(await post('/call', { do: 'settings' })), ocrLanguages: ['cym', 'eng'], ocrFavourites: ['ben'] },
+      settings: { ...(await post('/call', { do: 'settings' })), ocrLanguages: [first.id, 'eng'], ocrFavourites: ['ben'] },
     });
     await tool('Recognise text');
     await choose('scans.pdf');
     const chosen = view().getByRole('group', { name: 'Languages in the document' });
-    await chosen.getByText('Welsh').waitFor();
+    await chosen.getByText(first.name).waitFor();
     await chosen.getByText('Not installed').waitFor();
     await press('Recognise text');
-    await view().getByText('Text recognition for Welsh isn’t installed').waitFor();
+    await view().getByText(`Text recognition for ${first.name} isn’t installed`).waitFor();
     await press('Back to settings');
-    await view().getByRole('button', { name: 'Remove Welsh' }).click();
+    await view().getByRole('button', { name: `Remove ${first.name}` }).click();
     const add = view().getByRole('searchbox', { name: 'Add a language' });
     await add.fill('bangla');
     await page.keyboard.press('Enter');
     await view().getByRole('button', { name: 'Move Bengali up' }).click();
     await shot('languages-chosen');
-    await add.fill('gaeilge');
+    await add.fill(query);
     await view()
-      .getByRole('button', { name: /^Irish/ })
+      .getByRole('button', { name: new RegExp('^' + second.name.split(' (')[0]) })
       .click();
     const dialog = page.getByRole('dialog', { name: 'Recognition languages' });
-    assert.equal(await dialog.getByRole('searchbox').inputValue(), 'gaeilge');
+    assert.equal(await dialog.getByRole('searchbox').inputValue(), query);
     await dialog
       .getByText(/^Not installed/)
       .first()
@@ -1900,7 +2210,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await dialog.getByRole('button', { name: 'Add files…' }).click();
     await dialog.getByText('model.bin wasn’t added').waitFor();
     await shot('models-dialog');
-    if (!real) return console.log('     models: stopped before adding a real model, because FF_COMPONENT_TESTS is not set');
+    if (!real) return skip('stopped before adding a real model, because FF_COMPONENT_TESTS is not set');
     await answer(real);
     await dialog.getByRole('button', { name: 'Add a folder…' }).click();
     await dialog.getByRole('button', { name: 'Remove English to German' }).waitFor({ timeout: 60000 });
@@ -1975,7 +2285,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const panel = page.locator('.host:visible .inspector'),
       mode = (name) => page.locator('.host:visible .strip').getByRole('tab', { name, exact: true }).click();
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
 
     const jump = page.getByRole('textbox', { name: 'Go to page' });
@@ -2030,7 +2340,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
     // Two pages go to another open PDF without the mouse.
     await answer('form.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.tabs .tab').nth(1).waitFor();
     await page.locator('.tabs').getByRole('tab', { name: 'survey.pdf' }).click();
     await mode('Pages');
@@ -2072,9 +2382,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   /** Sheets for printing keep their letters. */
   async printing({ page, answer, shot, out }) {
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.pages canvas').first().waitFor();
-    await page.keyboard.press('Control+p');
+    await page.keyboard.press('ControlOrMeta+p');
     const box = page.getByRole('dialog', { name: 'Print' });
     await box.getByText('Side 1 of 6').waitFor({ timeout: 60000 });
     await box.getByLabel('Layout').selectOption('booklet');
@@ -2143,7 +2453,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
     // Reading structure, a named place and a contents page in the editor.
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.host:visible .pages canvas').first().waitFor();
     const panel = page.locator('.host:visible .inspector');
     await panel.getByText('Reading structure', { exact: true }).click();
@@ -2350,7 +2660,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await until(() => live.evaluate((e) => e.scrollTop === 0), 'the preview is at its beginning again');
     await shot('md-split');
     // Untouched, it is written back as it was.
-    await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
+    await Promise.all([told('Saved'), page.keyboard.press('ControlOrMeta+s')]);
     assert.deepEqual(readFileSync(file), before, 'an untouched document stays the same to the byte');
 
     // The words under the colours stand where the field shows them.
@@ -2362,31 +2672,31 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.ok(Math.abs(lines[0] - lines[1]) <= 2 && lines[2], `field and colours differ: ${lines}`);
 
     await text.focus();
-    await page.keyboard.press('Control+Home');
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+Home');
+    await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('\n## Ünï 👩‍👩‍👧\n\nHello *there* world');
     await live.getByText('Hello there world').waitFor();
     await shot('md-typed');
-    await page.keyboard.press('Control+z');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await until(async () => !(await text.inputValue()).includes('there world'), 'words go one after the other');
     assert.match(await text.inputValue(), /Hello/);
-    for (let i = 0; i < 20; i++) await page.keyboard.press('Control+z');
+    for (let i = 0; i < 20; i++) await page.keyboard.press('ControlOrMeta+z');
     await until(async () => (await text.inputValue()).replaceAll('\n', '\r\n') === before.toString(), 'everything is taken back');
     await view().getByText('Saved', { exact: true }).waitFor();
-    for (let i = 0; i < 20 && !/Hello/.test(await text.inputValue()); i++) await page.keyboard.press('Control+y');
+    for (let i = 0; i < 20 && !/Hello/.test(await text.inputValue()); i++) await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+z' : 'ControlOrMeta+y');
 
     // Letters put together by an input method come as one step, and nothing disturbs them before that.
     const ime = await page.context().newCDPSession(page),
       calm = await text.inputValue();
     await text.focus();
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+End');
     for (const w of ['k', 'か', 'かn', 'かん', '漢'])
       await ime.send('Input.imeSetComposition', { text: w, selectionStart: w.length, selectionEnd: w.length });
     await ime.send('Input.insertText', { text: '漢字' });
     await until(async () => (await text.inputValue()) === `${calm}漢字`, 'the finished word is there once');
     await live.getByText(/漢字$/).waitFor();
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await until(async () => (await text.inputValue()) === calm, 'one step takes it back');
 
     // Outline, both-way scrolling and a click in the preview.
@@ -2439,16 +2749,16 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await shot('md-small');
 
     // What was not saved is there again after a crash, and can be taken back.
-    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ControlOrMeta+Home');
     await page.waitForTimeout(400);
     await crash();
     await page.getByRole('button', { name: /^Open Größe\.md with its changes/ }).click();
     await until(async () => /Hello/.test(await text.inputValue()), 'the draft is back');
     await text.focus();
-    await page.keyboard.press('Control+z');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await until(async () => !/Hello/.test(await text.inputValue()), 'steps from before the crash can be taken back');
-    await page.keyboard.press('Control+y');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+z' : 'ControlOrMeta+y');
     await until(async () => /Ünï/.test(await text.inputValue()), 'and made again');
     await page.getByRole('button', { name: /^Close Größe/ }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
@@ -2469,7 +2779,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await changed;
     await until(async () => /TWO/.test(await text.inputValue()), 'loaded again');
     await text.focus();
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('mine');
     writeFileSync(file, '# Notes\n\nONE\n\nTWO\n\nthree\n');
     await view().getByRole('button', { name: 'Compare…' }).click();
@@ -2478,7 +2788,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await shot('md-compare');
     await box.getByRole('button', { name: 'Keep both' }).click();
     await until(async () => (await text.inputValue()) === '# Notes\n\nONE\n\nTWO\n\nthree\nmine', 'both changes are there');
-    await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
+    await Promise.all([told('Saved'), page.keyboard.press('ControlOrMeta+s')]);
     assert.equal(readFileSync(file, 'utf8'), '# Notes\n\nONE\n\nTWO\n\nthree\nmine');
     renameSync(file, join(home, 'other.md'));
     await view().getByRole('button', { name: 'Go on with the new name' }).click();
@@ -2489,11 +2799,11 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await until(() => existsSync(join(home, 'other.md')), 'written again');
     // Another folder: the address of a picture has to change.
     await text.focus();
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('\n\n![P](p.png)');
     mkdirSync(join(home, 'deep'));
     await answer(join(home, 'deep', 'copy.md'));
-    await page.keyboard.press('Control+Shift+s');
+    await page.keyboard.press('ControlOrMeta+Shift+s');
     await box.getByText('../p.png').waitFor();
     await shot('md-moving');
     await box.getByRole('button', { name: 'Change them' }).click();
@@ -2532,7 +2842,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     };
     const paste = async (words) => {
       await page.evaluate((w) => navigator.clipboard.writeText(w), words);
-      await page.keyboard.press('Control+v');
+      await page.keyboard.press('ControlOrMeta+v');
     };
     const act = async (name) => {
       await view().getByRole('button', { name: 'Table', exact: true }).click();
@@ -2549,7 +2859,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await page.keyboard.type('7');
     await live.locator('td', { hasText: 'new' }).waitFor();
     assert.match(await value(), /\| new +\| +7 +\|/);
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
 
     // Values from a spreadsheet are looked at first and stay what they are.
     await to('Text');
@@ -2579,7 +2889,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.equal(await value(), before, 'nothing changes before it is confirmed');
     await box.getByRole('button', { name: /^Repair (one place|\d+ places)$/ }).click();
     await until(async () => (await value()) !== before, 'repaired');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await until(async () => (await value()) === before, 'one step takes the repair back');
 
     // Lists.
@@ -2603,12 +2913,12 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await to('| 007');
     await page.keyboard.press('Shift+Enter');
     await until(async () => (await value()).includes('007<br>'), 'a new line inside of the cell');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     const rows = await value();
     await page.keyboard.press('Enter');
     assert.equal(await value(), rows, 'Enter goes down a row and breaks none');
     await to('[ ] task');
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await until(async () => (await value()).includes('- [x] task'), 'ticked');
     await until(async () => (await view().locator('.line.near').count()) === 1, 'only the line with the cursor is marked');
     await shot('md-tables');
@@ -2630,9 +2940,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       value = () => text.inputValue();
     await live.getByRole('heading', { name: 'Words' }).waitFor();
     await text.focus();
-    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ControlOrMeta+Home');
 
-    await page.keyboard.press('Control+h');
+    await page.keyboard.press('ControlOrMeta+h');
     await page.keyboard.type('cat (\\d+)');
     await view().getByRole('button', { name: 'Regular expression' }).click();
     await view().getByText('1 of 2', { exact: true }).waitFor();
@@ -2646,20 +2956,20 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await view().getByRole('textbox', { name: 'Find', exact: true }).fill('(');
     await view().locator('.finder .bad').waitFor();
     await page.keyboard.press('Escape');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await until(async () => (await value()).includes('cat 12, cat 7'), 'one step takes all back');
 
     // Several cursors.
-    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ControlOrMeta+Home');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    for (let i = 0; i < 3; i++) await page.keyboard.press('Control+d');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ControlOrMeta+d');
     await page.keyboard.type('cow');
     await until(async () => /cow 12, cow 7[^]*cow end/.test(await value()), 'written at three places');
     await page.keyboard.press('Escape');
 
     // A slash in an empty line offers blocks.
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('\n/tab');
     await page.getByRole('option', { name: 'Table', exact: true }).waitFor();
     await shot('md-slash');
@@ -2670,7 +2980,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     );
 
     // A link with its dialog.
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('\n\n');
     await view().getByRole('button', { name: 'Link…', exact: true }).click();
     await box.getByRole('textbox', { name: 'Words' }).fill('up [there');
@@ -2690,7 +3000,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
     // A screenshot is kept beside the document only after a question.
     await clip(40, 30);
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+End');
     await text.evaluate((f) => {
       const data = new DataTransfer();
       data.items.add(new File([new Uint8Array(4)], 'image.png', { type: 'image/png' }));
@@ -2705,7 +3015,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.equal(readdirSync(join(home, 'assets')).length, 1);
     await live.getByRole('img', { name: 'Blue Größe' }).waitFor();
 
-    await page.keyboard.press('Control+Shift+o');
+    await page.keyboard.press('ControlOrMeta+Shift+o');
     await box.getByRole('combobox', { name: 'Name' }).fill('same');
     await shot('md-switch');
     await page.keyboard.press('ArrowDown');
@@ -2808,10 +3118,10 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.equal(await letter.getByRole('button', { name: /^Save this drawing/ }).count(), 0, 'an old one isn’t saved');
     await shot('md-drawing-wrong');
     assert.match(await letter.getByRole('alert').textContent(), /^Line 5, column \d+: /, 'the line of the document');
-    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ControlOrMeta+Home');
     await page.keyboard.press('Enter');
     await letter.getByText(/^Line 6, column/).waitFor();
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await letter.getByText(/^Line 5, column/).waitFor();
     await letter.getByRole('alert').click();
     const line = () => text.evaluate((f) => f.value.slice(0, f.selectionStart).split('\n').length);
@@ -2837,7 +3147,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await pdf.click();
     await ask.getByRole('button', { name: 'Fix it' }).click();
     await until(async () => (await line()) === 5, 'back at the line of the mistake');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await until(async () => !/Desk\] -->/.test(await value()), 'the mistake is gone');
     await letter.locator('.sheet:not(.stale) img').waitFor();
 
@@ -2873,7 +3183,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
     // An example is looked at and put in, also with the keyboard alone.
     await text.focus();
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('\n/drawing…');
     await page.keyboard.press('Enter');
     const example = page.getByRole('dialog', { name: 'Insert a drawing' });
@@ -2919,7 +3229,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const file = join(home, 'notes', 'meeting.md');
     mkdirSync(join(home, 'notes', 'pictures'), { recursive: true });
     await answer(file);
-    await Promise.all([told('Saved'), page.keyboard.press('Control+s')]);
+    await Promise.all([told('Saved'), page.keyboard.press('ControlOrMeta+s')]);
     assert.equal(readFileSync(file, 'utf8'), await value());
     await page.getByRole('button', { name: 'Close meeting.md' }).click();
 
@@ -2983,20 +3293,20 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     const before = await value(),
       lines = view().locator('.source .line');
     const many = await lines.count();
-    await page.keyboard.press('Control+Shift+m');
+    await page.keyboard.press('ControlOrMeta+Shift+m');
     await until(async () => (await lines.count()) < many, 'the section is folded');
     await shot('md-folded');
-    await page.keyboard.press('Control+Shift+m');
+    await page.keyboard.press('ControlOrMeta+Shift+m');
     await until(async () => (await lines.count()) === many, 'and opened');
     assert.equal(await value(), before);
 
     // A formatting command and the palette, which knows the actions of this tab.
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('ControlOrMeta+k');
     await page.keyboard.type('list of contents');
     await page.waitForTimeout(200);
     await page.keyboard.press('Enter');
     await until(async () => (await value()).includes('<!-- contents -->'), 'contents were put in');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
 
     // The look is remembered.
     await view().getByRole('button', { name: 'How it looks' }).click();
@@ -3118,11 +3428,16 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       await other.getByText(loss).waitFor();
       await until(() => keep.isEnabled(), `${name} is made`, 600);
       if (name.endsWith('docx')) await shot('md-formats');
+      if (name === 'harvest.zip') await other.getByText(/Included in the ZIP: .*hills.jpg/).waitFor();
       await answer(join(home, name));
       await keep.click();
       await other.waitFor({ state: 'hidden' });
       assert.ok(readFileSync(join(home, name)).toString('latin1').startsWith(start), name);
     }
+    const entries = execFileSync('unzip', ['-Z1', join(home, 'harvest.zip')]).toString().trim().split(/\r?\n/);
+    const hills = entries.find((n) => n.endsWith('hills.jpg'));
+    assert.ok(hills);
+    assert.deepEqual(execFileSync('unzip', ['-p', join(home, 'harvest.zip'), hills]), readFileSync(picture));
     const web = readFileSync(join(home, 'harvest.html'), 'utf8');
     assert.doesNotMatch(web, /<script|https?:\/\/(?!www\.w3\.org)/);
     await view().getByRole('button', { name: 'Other formats…' }).click();
@@ -3176,7 +3491,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       ['PNG picture', 'wide.png', '\x89PNG'],
       ['JPEG picture', 'wide.jpg', '\xff\xd8'],
     ]) {
-      await page.keyboard.press('Control+k');
+      await page.keyboard.press('ControlOrMeta+k');
       await page.keyboard.type('selection as a picture');
       await page.waitForTimeout(200);
       await page.keyboard.press('Enter');
@@ -3200,8 +3515,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       await view()
         .getByText(/SANE scanner software|isn’t available on this system/)
         .waitFor({ timeout: 30000 });
-      console.log('     device: only the message was checked, because SANE is not installed');
-      return;
+      return skip('only the unavailable message was checked because SANE is not installed');
     }
     const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem');
     await view().getByLabel('Resolution').selectOption('75');
@@ -3239,7 +3553,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
   /** Profiles of scanning: a preview with marked parts, cleaning that can be taken back, an ID card, receipts, a book. */
   async profiles({ page, shot, tool, press, saveAs, view }) {
-    if (!simulated) return console.log('     profiles: not run, because SANE is not installed');
+    if (!simulated) return skip('not run, because SANE is not installed');
     await tool('Scan from a device');
     const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem'),
       look = page.getByRole('dialog'),
@@ -3342,7 +3656,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
   /** A pile whose fronts and backs jam: nothing is lost, and the pages end in order. */
   async jam({ page, shot, tool, press, view }) {
-    if (!simulated) return console.log('     jam: not run, because SANE is not installed');
+    if (!simulated) return skip('not run, because SANE is not installed');
     await tool('Scan from a device');
     const pages = view().getByRole('list', { name: 'Scanned pages' }).getByRole('listitem');
     await view().getByLabel('Resolution').selectOption('600');
@@ -3386,8 +3700,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 
   /** Nothing is cut off at the smallest supported window, and the keyboard reaches the main actions. */
   async clips({ page, tool, choose, answer, view, press, saveAs, shot, out, home }) {
-    const system = (name, args) => execFileSync(`/usr/bin/${name}`, ['-v', 'error', ...args], { encoding: 'utf8' });
-    if (!existsSync('/usr/bin/ffmpeg')) return console.log('     clips: not run, because ffmpeg is not installed');
+    const dir = systemDirs.find((d) => ['ffmpeg', 'ffprobe'].every((name) => existsSync(join(d, name))));
+    if (!dir) return skip('install ffmpeg and ffprobe');
+    const system = (name, args) => execFileSync(join(dir, name), ['-v', 'error', ...args], { encoding: 'utf8' });
     const file = (n) => join(home, n);
     const picture = (s, more = '') => ['-f', 'lavfi', '-i', `testsrc2=s=640x360:r=25:d=${s}${more}`];
     const tone = (s, hz) => ['-f', 'lavfi', '-i', `sine=${hz}:d=${s}`];
@@ -3608,7 +3923,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       await route.continue();
     });
     await answer('survey.pdf');
-    await page.keyboard.press('Control+o');
+    await page.keyboard.press('ControlOrMeta+o');
     await page.getByText('Opening survey.pdf…').waitFor();
     await shot('opening');
     release();
@@ -3647,7 +3962,9 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
 };
 
 // SANE brings a simulated scanner; its settings are kept apart from those of this computer.
-const simulated = existsSync('/usr/bin/scanimage');
+const systemDirs = ['/usr/bin', '/opt/homebrew/bin', '/usr/local/bin'];
+const simulated = systemDirs.some((d) => existsSync(join(d, 'scanimage')));
+const skip = (reason) => ({ skipped: reason });
 if (simulated) {
   const d = mkdtempSync(join(tmpdir(), 'ff-sane-'));
   writeFileSync(join(d, 'dll.conf'), 'test\n');
@@ -3693,9 +4010,11 @@ const one = async ([name, flow], port) => {
   const app = await launch({ port, theme: process.env.FF_THEME ?? 'light' });
   app.page.setDefaultTimeout(10000);
   try {
-    await flow(helpers(app));
+    const result = await flow(helpers(app));
     assert.deepEqual(app.errors, [], 'the page reported errors');
     assert.deepEqual(app.remote, [], 'the page contacted another computer');
+    if (result?.skipped && process.env.FF_REQUIRE_FLOWS) throw new Error(result.skipped);
+    if (result?.skipped) return console.log(`SKIP ${name}: ${result.skipped}`);
     console.log(`ok   ${name} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
   } catch (e) {
     failed++;
@@ -3730,7 +4049,7 @@ const expected = `
   images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
   objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
   languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
-  studio drawings papers device profiles jam clips access small-window
+  studio drawings papers device profiles jam clips access small-window developer-tools data-studio updates reviewed-ledger
 `
   .trim()
   .split(/\s+/);
@@ -3743,11 +4062,13 @@ assert.deepEqual(
   'the flows are not the ones listed above',
 );
 const wanted = process.argv.slice(2);
-const unknown = wanted.filter((n) => !(n in flows));
+assert.equal(new Set(wanted).size, wanted.length, 'a flow was requested twice');
+const unknown = wanted.filter((n) => !Object.hasOwn(flows, n));
 assert.deepEqual(unknown, [], 'there are no such flows');
 const list = Object.keys(flows).filter((n) => !wanted.length || wanted.includes(n));
 const first = Number(process.env.FF_PORT) || 4820;
 if (process.env.FF_ALONE) {
+  assert.equal(list.length, 1, 'an isolated run needs exactly one flow');
   await one([list[0], flows[list[0]]], first);
 } else {
   // Two at a time keeps timing realistic on small machines.

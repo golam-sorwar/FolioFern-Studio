@@ -102,6 +102,14 @@ enum Act {
     After(Ops),
 }
 impl Patch {
+    /// Several changed operators can share the same enclosing description.
+    pub(crate) fn unsay_all<'a>(tags: impl IntoIterator<Item = &'a std::rc::Rc<walk::Tag>>) -> Vec<Self> {
+        let mut seen = std::collections::HashSet::new();
+        tags.into_iter()
+            .filter(|t| seen.insert(&t.path))
+            .map(|t| Self::unsay(t))
+            .collect()
+    }
     /// For a tag whose contents change: what it says they stand for would no longer be true.
     pub fn unsay(t: &walk::Tag) -> Self {
         let (last, home) = t.path.split_last().map_or((0, &[][..]), |(l, h)| (*l, h));
@@ -466,6 +474,11 @@ pub fn replace_line(
         .collect();
     let per = |d: f64| Object::Real(-d * 1000.0 / (s.size * s.stretch));
 
+    // A replacement invalidates only the accessible descriptions enclosing this line.
+    let tags = Patch::unsay_all(l.shows.iter().flat_map(|&k| &c.shows[k].tags));
+    if !tags.is_empty() {
+        apply(doc, page, tags)?;
+    }
     // Later operators first, so earlier indexes stay valid.
     for &k in l.shows.iter().skip(1).rev() {
         let adv = c.shows[k].advance;
@@ -586,7 +599,7 @@ pub fn replace_run(
     }
     let after = overflow(doc, id, &c, l, new)?;
     replace_line(doc, id, &c, l, new, substitute, fit)?;
-    doc.drop_actual_text(id)?;
+
     if !fit {
         if let Some(m) = after {
             doc.warn("text-overflow", m);
@@ -798,25 +811,6 @@ fn matches(t: &str, find: &str, case: bool, whole: bool) -> Vec<(usize, usize)> 
     }
     out
 }
-impl Doc {
-    /// Replacement text in tags would otherwise keep the old wording.
-    pub(crate) fn drop_actual_text(&mut self, page: ObjectId) -> Result<()> {
-        let data = self.page_content(page)?;
-        if !data.windows(10).any(|w| w == b"ActualText") {
-            return Ok(());
-        }
-        let mut ops = walk::decode(&data)?;
-        for o in &mut ops {
-            if o.operator == "BDC" {
-                if let Some(Object::Dictionary(d)) = o.operands.get_mut(1) {
-                    d.remove(b"ActualText");
-                }
-            }
-        }
-        self.set_page_content(page, walk::encode(ops)?)
-    }
-}
-
 pub fn replace_image(doc: &mut Doc, page: usize, object: usize, bytes: &[u8], everywhere: bool) -> Result<()> {
     let id = doc.page(page)?;
     let c = walk::walk(doc, id)?;

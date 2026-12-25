@@ -4,7 +4,7 @@ The owner's implementation brief 1.0 is the master specification. This page keep
 
 ## Never
 
-- Accounts, activation, quotas, adverts, telemetry or remote calls.
+- Accounts, activation, quotas, adverts, telemetry or remote calls except for GitHub release checks and downloads the user requests or enables.
 - Changing an original, unless the person chose Replace after a clear warning. Signed originals are never replaced. Redacted, protected and repaired results are always new files.
 - Silently flattening, dropping pages, lowering resolution, substituting fonts, removing transparency or discarding animation.
 - Adding the author's name, the application's name, a logo, a hidden identifier or the system user name to any output, including metadata, sidecars, archives, reports and print titles. The default comment author is "Reviewer".

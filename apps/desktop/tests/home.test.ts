@@ -30,6 +30,18 @@ beforeEach(() => {
 });
 
 describe('Home', () => {
+  it('shows a restored review without a misleading zero change count', () => {
+    const name = 'Comparison of left and right (no decisions)';
+    store.leftovers.value = [{ id: 'run/review', name, changes: 0, when: 1000 }];
+    const w = mount(HomeView);
+    try {
+      expect(w.text()).toContain(name);
+      expect(w.text()).not.toContain('0 changes');
+    } finally {
+      w.unmount();
+      store.leftovers.value = [];
+    }
+  });
   it('shows everyday tools beside favourites, without repeating one', async () => {
     const w = mount(HomeView);
     await flushPromises();

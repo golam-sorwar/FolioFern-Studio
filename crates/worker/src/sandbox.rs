@@ -32,6 +32,12 @@ pub fn enter_for_devices() {
     // SAFETY: as above. The first filter would refuse these messages, so only this one is set.
     unsafe {
         libc::setpgid(0, 0);
+        let core = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        libc::setrlimit(libc::RLIMIT_CORE, &core);
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
         libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
         no_network(true);
     }
@@ -80,7 +86,9 @@ unsafe fn no_network(devices: bool) {
 
 #[cfg(target_os = "macos")]
 pub fn enter(_limit_memory: bool) {
-    // The parent starts workers under a sandbox profile that denies networking.
+    // The parent also starts workers under a denying profile; applying it here keeps a worker
+    // started on its own from reaching the network.
+    ensure_network_denied();
     // SAFETY: plain system calls with valid arguments.
     unsafe {
         libc::setpgid(0, 0);
@@ -89,6 +97,32 @@ pub fn enter(_limit_memory: bool) {
             rlim_max: 0,
         };
         libc::setrlimit(libc::RLIMIT_CORE, &core);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_network_denied() {
+    unsafe extern "C" {
+        fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, filter_type: libc::c_int) -> libc::c_int;
+        fn sandbox_init(profile: *const libc::c_char, flags: u64, errorbuf: *mut *mut libc::c_char) -> libc::c_int;
+        fn sandbox_free_error(errorbuf: *mut libc::c_char);
+    }
+    // A parent may already have applied the profile through sandbox-exec.
+    // SAFETY: a read-only query with static C string and our own process id.
+    if unsafe { sandbox_check(libc::getpid(), c"network-outbound".as_ptr(), 0) } == 1 {
+        return;
+    }
+    let profile = c"(version 1)(allow default)(deny network*)";
+    let mut error: *mut libc::c_char = std::ptr::null_mut();
+    // SAFETY: the profile is a valid static C string and the error slot is writable.
+    let rc = unsafe { sandbox_init(profile.as_ptr(), 0, &mut error) };
+    if !error.is_null() {
+        // SAFETY: sandbox_init allocated this error string for us to free.
+        unsafe { sandbox_free_error(error) };
+    }
+    if rc != 0 {
+        // Never read an untrusted file without network isolation.
+        std::process::abort();
     }
 }
 /// On Windows the parent places workers in a job object with a memory limit.
@@ -125,5 +159,47 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::process::Command;
+
+    #[test]
+    fn a_worker_started_on_its_own_cannot_reach_the_network() {
+        let exe = std::env::current_exe().unwrap();
+        let out = Command::new(exe)
+            .arg("--exact")
+            .arg("sandbox::tests::network_probe_child")
+            .arg("--nocapture")
+            .env("FF_SANDBOX_PROBE", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "probe failed: {}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn network_probe_child() {
+        if std::env::var_os("FF_SANDBOX_PROBE").is_none() {
+            return;
+        }
+        super::enter(true);
+        let tcp = std::net::TcpStream::connect("127.0.0.1:9").unwrap_err();
+        assert_eq!(tcp.kind(), std::io::ErrorKind::PermissionDenied, "{tcp}");
+        let tcp6 = std::net::TcpStream::connect("[::1]:9").unwrap_err();
+        assert_eq!(tcp6.kind(), std::io::ErrorKind::PermissionDenied, "{tcp6}");
+        assert!(std::net::UdpSocket::bind("127.0.0.1:0").is_err());
+        assert!(std::net::UdpSocket::bind("[::1]:0").is_err());
+        // Ordinary local file access still works.
+        let path = std::env::temp_dir().join("quirehut-sandbox-probe.txt");
+        std::fs::write(&path, b"ok").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"ok");
+        let _ = std::fs::remove_file(path);
     }
 }

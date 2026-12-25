@@ -78,7 +78,40 @@ impl Source {
         if !output.status.success() {
             return Err(damage());
         }
-        let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| damage())?;
+        let mut report: Value = serde_json::from_slice(&output.stdout).map_err(|_| damage())?;
+        // Matroska may omit the transfer function that the decoder sees on the pictures.
+        // Probe only high-depth video without a known transfer, before choosing a codec.
+        if let Some(video) = report["streams"].as_array_mut().and_then(|streams| {
+            streams
+                .iter_mut()
+                .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+        }) {
+            let format = video["pix_fmt"].as_str().unwrap_or_default();
+            if matches!(video["color_transfer"].as_str(), None | Some("unknown"))
+                && ["10", "12", "14", "16"].iter().any(|depth| format.contains(depth))
+            {
+                let mut probe = engine("ffprobe")?;
+                probe.args([
+                    "-select_streams",
+                    "V:0",
+                    "-read_intervals",
+                    "%+#12",
+                    "-show_entries",
+                    "frame=color_transfer",
+                    "-of",
+                    "csv=p=0",
+                ]);
+                local_input(&mut probe, path)?;
+                let frames = probe.output()?;
+                if let Some(transfer) = String::from_utf8_lossy(&frames.stdout)
+                    .lines()
+                    .filter_map(|line| line.split(',').next())
+                    .find(|t| matches!(*t, "smpte2084" | "arib-std-b67"))
+                {
+                    video["color_transfer"] = Value::from(transfer);
+                }
+            }
+        }
         let mut source = Self::from_report(path, &report).ok_or_else(damage)?;
         if !source.variable && source.fps > 0. && source.width > 0 {
             source.variable = source.uneven()?;

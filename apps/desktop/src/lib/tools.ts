@@ -366,7 +366,8 @@ export const tools: Tool[] = [
     summary: 'Format and inspect text, and make QR codes and barcodes, on this computer. Nothing is sent away',
     icon: 'code',
     group: 'Automate',
-    aliases: 'json base64 uuid cron jwt har regex qr barcode developer',
+    aliases:
+      'json base64 uuid cron jwt har regex qr barcode developer email sandbox smtp mail testing email testing local mail mail catcher email preview',
     kinds: ['file'],
   },
   {
@@ -2309,10 +2310,12 @@ export function problems(fields: Field[], v: Values): Record<string, string> {
     if (f.key === 'limit' && v.preset === 'target' && !x) out[f.key] = 'Enter a target size';
     if (f.key === 'approve' && v.preset === 'reconstruct' && x !== true)
       out[f.key] = 'Approve the loss of interactive content to proceed';
+    if ((f.type === 'choice' || f.type === 'select') && !f.options.some(([value]) => value === x))
+      out[f.key] = 'Choose an available option';
     if (f.type === 'number' || f.type === 'length') {
       if (x === null || x === '') {
         if (f.type === 'length' || !f.optional) out[f.key] = 'Enter a number';
-      } else if (!Number.isFinite(Number(x))) out[f.key] = 'Enter a number';
+      } else if (typeof x !== 'number' || !Number.isFinite(x)) out[f.key] = 'Enter a number';
       else if (f.min !== undefined && Number(x) < f.min)
         out[f.key] = f.type === 'length' ? 'Use a larger value' : `Use ${f.min} or more`;
       else if (f.max !== undefined && Number(x) > f.max)

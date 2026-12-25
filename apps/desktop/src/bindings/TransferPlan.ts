@@ -24,4 +24,4 @@ free: number | null,
 /**
  * Space the copies need there.
  */
-needed: number, };
+needed: number, review: string | null, conflicts: Array<string>, };

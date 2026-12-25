@@ -443,3 +443,50 @@ fn moving_keeps_an_original_whose_details_would_be_lost() {
     }
     assert_eq!(p.there().len(), 3, "the contents are copied either way");
 }
+
+#[test]
+fn a_move_keeps_the_original_if_the_destination_disappears_during_the_final_read() {
+    let p = Place::new();
+    p.put("card/a.txt", "original");
+    let e = &p.list().entries[0];
+    let done = p.go_with(e, Conflict::Number, true, &mut |step, _| {
+        if matches!(step, Step::Again) {
+            fs::remove_file(p.at("disk/card/a.txt")).unwrap();
+        }
+        Ok(())
+    });
+    assert!(p.at("card/a.txt").exists());
+    assert_eq!(fs::read(p.at("card/a.txt")).unwrap(), b"original");
+    assert!(done.is_err());
+}
+
+#[test]
+fn a_copy_removed_during_comparison_is_not_reported_as_present() {
+    let p = Place::new();
+    p.put("card/a.txt", "original");
+    p.put("disk/card/a.txt", "original");
+    let e = &p.list().entries[0];
+    let result = p.go_with(e, Conflict::Number, false, &mut |step, _| {
+        if matches!(step, Step::Check) {
+            fs::remove_file(p.at("disk/card/a.txt")).unwrap();
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+}
+
+#[test]
+fn replace_spares_a_file_that_changed_during_the_copy() {
+    let p = Place::new();
+    p.put("card/a.txt", "original");
+    p.put("disk/card/a.txt", "old");
+    let e = &p.list().entries[0];
+    let result = p.go_with(e, Conflict::Replace, false, &mut |step, _| {
+        if matches!(step, Step::Check) {
+            p.put("disk/card/a.txt", "fresh work");
+        }
+        Ok(())
+    });
+    assert_eq!(fs::read(p.at("disk/card/a.txt")).unwrap(), b"fresh work");
+    assert!(result.is_err());
+}

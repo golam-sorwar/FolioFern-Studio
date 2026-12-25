@@ -39,7 +39,7 @@ const s = (ms) => `${(ms / 1000).toFixed(2)} s`;
 const mib = (kib) => `${Math.round(kib / 1024)} MiB`;
 
 /** Memory of the engine and its workers, in KiB. Linux only. */
-const family = (pid) =>
+const linuxFamily = (pid) =>
   readdirSync('/proc')
     .filter((p) => /^\d+$/.test(p))
     .flatMap((p) => {
@@ -53,7 +53,16 @@ const family = (pid) =>
     })
     .reduce((a, b) => a + b, 0);
 
-const linux = process.platform === 'linux';
+// macOS reports RSS in KiB. Only count the harness and its direct workers.
+const macFamily = (pid) => {
+  const list = execFileSync('ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' });
+  return list.trim().split('\n').reduce((total, row) => {
+    const [id, parent, rss] = row.trim().split(/\s+/).map(Number);
+    return total + (id === pid || parent === pid ? rss : 0);
+  }, 0);
+};
+const family = process.platform === 'darwin' ? macFamily : process.platform === 'linux' ? linuxFamily : null;
+const profile = process.env.FF_PROFILE === 'debug' ? 'debug' : 'release';
 let server;
 try {
   execFileSync(process.platform === 'win32' ? 'python' : 'python3', [
@@ -73,10 +82,14 @@ pages[0].save(d + "/long.pdf", save_all=True, append_images=pages[1:], resolutio
     home,
   ]);
   mkdirSync(join(home, 'out'));
-  server = spawn(join(root, 'target/release/ff-harness'), [join(root, 'apps/desktop/dist'), join(home, 'state'), '4890'], {
+  server = spawn(join(root, 'target', profile, 'ff-harness'), [join(root, 'apps/desktop/dist'), join(home, 'state'), '4890'], {
     stdio: ['ignore', 'pipe', 'inherit'],
   });
-  await new Promise((ok) => server.stdout.once('data', ok));
+  await new Promise((ok, no) => {
+    server.once('error', no);
+    server.once('exit', (code) => no(new Error(`The harness exited before listening (${code})`)));
+    server.stdout.once('data', ok);
+  });
 
   const run = async (name, steps) => {
     const f = await pick(name);
@@ -92,7 +105,8 @@ pages[0].save(d + "/long.pdf", save_all=True, append_images=pages[1:], resolutio
     }
   };
   let peak = 0;
-  const watch = linux ? setInterval(() => (peak = Math.max(peak, family(server.pid))), 25) : null;
+  const watch = family ? setInterval(() => (peak = Math.max(peak, family(server.pid))), process.platform === 'darwin' ? 100 : 25) : null;
+  watch?.unref();
   const small = [
     { op: 'resize', longest: 1920 },
     { op: 'encode', format: 'jpeg', quality: 85 },
@@ -110,7 +124,8 @@ pages[0].save(d + "/long.pdf", save_all=True, append_images=pages[1:], resolutio
     ),
     'no target',
   );
-  if (linux) add('Highest memory during these jobs', mib(peak), 'below 512 MiB');
+  clearInterval(watch);
+  if (family && peak) add('Highest sampled RSS during these jobs', mib(peak), 'below 512 MiB');
 
   const pdf = await pick('long.pdf');
   const first = async () => {
@@ -118,27 +133,52 @@ pages[0].save(d + "/long.pdf", save_all=True, append_images=pages[1:], resolutio
     await call('tile', { session: o.session, page: 0, scale: 1.25, x: 0, y: 0, w: 512, h: 512 });
     return o.session;
   };
-  let session;
+  const viewing = () => {
+    // Limit argument inspection to children of the disposable test harness.
+    const children = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' })
+      .trim().split('\n').map((line) => line.trim().split(/\s+/)).filter(([, ppid]) => Number(ppid) === server.pid);
+    if (!children.length) return false;
+    const pids = [server.pid, ...children.map(([pid]) => pid)].join(',');
+    const command = execFileSync('ps', ['-ww', '-p', pids, '-o', 'args='], { encoding: 'utf8' });
+    return /quirehut-worker\s+view(?:\s|$)/.test(command);
+  };
+  const times = [];
+  for (let i = 0; i < 5; i++) {
+    const begin = performance.now();
+    const session = await first();
+    times.push(performance.now() - begin);
+    await call('close', { session });
+  }
   add(
     'First page of a 100-page scan',
-    s(
-      await best(5, async () => {
-        session = await first();
-      }),
-    ),
+    s(times.sort((a, b) => a - b)[2]),
     'within 1.5 s',
   );
-  await call('close', { session });
-
-  if (linux) {
+  if (family) {
     const settle = async () => {
       await sleep(600);
       return family(server.pid);
     };
     for (let i = 0; i < 5; i++) await call('close', { session: await first() });
-    const before = await settle();
-    for (let i = 0; i < 30; i++) await call('close', { session: await first() });
-    add('Memory after 30 more openings', `${mib(before)}, then ${mib(await settle())}`, 'no steady growth');
+    const cycles = process.argv.includes('--long') ? 120 : 30;
+    const rss = [await settle()];
+    if (cycles === 120 && !viewing()) throw Error('Could not observe the viewer process');
+    for (let i = 1; i <= cycles; i++) {
+      await call('close', { session: await first() });
+      if (i % 10 === 0) rss.push(await settle());
+    }
+    if (rss.some((value) => !Number.isFinite(value) || value <= 0)) throw Error('Missing resident memory sample');
+    add(`RSS at baseline and every 10 open/close cycles through ${cycles}`, rss.map(mib).join(', '), 'no steady growth');
+    if (cycles === 120) {
+      if (rss.every((value, i) => i === 0 || value > rss[i - 1]))
+        throw Error(`RSS rose at every sample: ${rss.map(mib).join(', ')}`);
+      const start = performance.now();
+      while (viewing() && performance.now() - start < 20000) await sleep(500);
+      if (viewing()) throw Error('Viewer still holds memory 20 seconds after the last close');
+      add('RSS after closing the final document', mib(await settle()), 'viewer stopped');
+      await call('close', { session: await first() });
+      if (!viewing()) throw Error('The viewer did not restart');
+    }
   }
 
   const f = await pick('photo.jpg');
@@ -151,12 +191,18 @@ pages[0].save(d + "/long.pdf", save_all=True, append_images=pages[1:], resolutio
   await sleep(700);
   const stop = await timed(async () => {
     await call('cancel', { job });
-    while ((await call('snapshot', { job })).state !== 'cancelled') await sleep(5);
+    const deadline = performance.now() + 30000;
+    for (;;) {
+      const { state } = await call('snapshot', { job });
+      if (state === 'cancelled') break;
+      if (['failed', 'completed'].includes(state) || performance.now() > deadline)
+        throw new Error(`Cancellation was not confirmed. Last state was ${state}.`);
+      await sleep(5);
+    }
   });
   add('Cancelling a running AVIF export', s(stop), 'within 2 s');
-  clearInterval(watch);
   console.log(
-    `Measured on ${cpus().length} × ${cpus()[0].model.trim()}, ${Math.round(totalmem() / 2 ** 30)} GiB, ${process.platform} ${process.arch}.\n`,
+    `Measured with ${profile} binaries on ${cpus().length} × ${cpus()[0].model.trim()}, ${Math.round(totalmem() / 2 ** 30)} GiB, ${process.platform} ${process.arch}.\n`,
   );
   console.log(`| Measurement | Result | Target |\n| --- | --- | --- |\n${rows.join('\n')}`);
 } finally {

@@ -55,14 +55,16 @@ fn plan(source: &Source, format: &str, settings: &Value) -> Result<Value> {
         });
     let codec = streams::picture_codec(source, &s, &target);
     let film = !target.video.is_empty();
-    let encoder = if film && !s.copies() {
+    let copy_picture = film && !s.copies() && list.iter().any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
+    let encoder = if film && !s.copies() && !copy_picture {
         picture_encoder(&s, codec, &target)
     } else {
         None
     };
     // Lists of codecs promise more than a computer has, so the engine is asked.
     let problem = problem.or_else(|| {
-        (film && !s.copies() && encoder.is_none()).then(|| format!("this computer can’t write {} video", title(codec)))
+        (film && !s.copies() && !copy_picture && encoder.is_none())
+            .then(|| format!("this computer can’t write {} video", title(codec)))
     });
     let sounds = list
         .iter()
@@ -89,7 +91,7 @@ fn wave(source: &Source, points: usize) -> Result<Vec<u8>> {
         return Ok(vec![]);
     }
     let mut cmd = engine("ffmpeg")?;
-    cmd.args(["-nostdin", "-threads", "2"]);
+    cmd.args(["-nostdin", "-xerror"]);
     local_input(&mut cmd, &source.path)?;
     cmd.args([
         "-map",
@@ -121,7 +123,9 @@ fn wave(source: &Source, points: usize) -> Result<Vec<u8>> {
         odd = full % 2;
         buffer[0] = buffer[full - 1];
     }
-    let _ = child.wait();
+    if !child.wait()?.success() || at == 0 || odd != 0 {
+        return Err(FfError::damaged("the audio could not be read for the waveform"));
+    }
     Ok(peaks
         .into_iter()
         .map(|p| (p as f64 / 32768. * 100.).ceil().min(100.) as u8)

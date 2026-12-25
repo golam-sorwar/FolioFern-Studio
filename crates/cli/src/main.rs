@@ -3,6 +3,7 @@
 //! Exit codes: 0 everything succeeded, 1 at least one file failed, 2 the request was not valid.
 mod copy;
 mod local;
+mod mail;
 use clap::{Args, Parser, Subcommand};
 use ff_core::{
     protocol::{Answer, Ask, Input},
@@ -10,7 +11,7 @@ use ff_core::{
     recipe::{validate_pattern, validate_steps, Conflict, Recipe},
     *,
 };
-use ff_export::{files::collect, names::forecast, publish, Identity, Outcome};
+use ff_export::{files::collect, is_one_of, names::forecast, publish, Identity, Outcome};
 use ff_jobs::{Item, Program, Queue, Target, Viewer};
 use serde_json::json;
 use std::{
@@ -72,6 +73,8 @@ struct Common {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    /// Inspect a local HAR file as JSON with secrets and bodies masked
+    Har { file: PathBuf },
     /// Show facts about files
     Inspect {
         #[arg(required = true)]
@@ -332,6 +335,9 @@ enum Cmd {
         /// Export CSV exceptions file (.csv)
         #[arg(long)]
         csv: Option<PathBuf>,
+        /// When an exported file exists: ask (report an error) or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         /// Print machine-readable JSON report to stdout
         #[arg(long)]
         json: bool,
@@ -352,6 +358,9 @@ enum Cmd {
         /// Ignore CRLF vs LF differences in text files
         #[arg(long)]
         ignore_line_endings: bool,
+        /// When a report file exists: ask (report an error) or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         /// Print machine-readable JSON report to stdout
         #[arg(long)]
         json: bool,
@@ -372,6 +381,9 @@ enum Cmd {
         /// Undo a previous rename using its manifest JSON
         #[arg(long)]
         undo: Option<PathBuf>,
+        /// When an undo manifest exists: ask (report an error) or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         /// Print machine-readable JSON to stdout
         #[arg(long)]
         json: bool,
@@ -413,6 +425,8 @@ enum Cmd {
         #[command(subcommand)]
         action: ManifestCmd,
     },
+    /// Inspect and manage the QuireHut Email Sandbox
+    Mail(mail::MailArgs),
 }
 
 #[derive(Subcommand)]
@@ -446,6 +460,9 @@ enum ArchiveCmd {
         /// zip, tar or tar-gz
         #[arg(long, default_value = "zip")]
         format: String,
+        /// When the archive exists: ask (report an error), number or replace
+        #[arg(long, default_value = "ask")]
+        conflict: String,
         #[arg(long)]
         password: bool,
         #[arg(long)]
@@ -589,23 +606,86 @@ impl Drop for Scratch {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+fn valid_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// A progress list may be edited outside this program. Only a separate receipt in the
+// locked work folder can identify a temporary file as ours after an interruption.
+fn remember_stage(work: &Path, staged: &Path) -> Result<()> {
+    let identity = Identity::of(staged)?;
+    let Some(key) = identity.file_key() else { return Ok(()) };
+    let receipt = work.join(format!("stage-{}", ff_jobs::id()));
+    let mut file = std::fs::File::create_new(receipt)?;
+    serde_json::to_writer(&mut file, &(staged, key)).map_err(|_| FfError::invalid("cannot record a temporary copy"))?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn clear_stages(work: &Path) {
+    let Ok(files) = std::fs::read_dir(work) else { return };
+    for receipt in files.flatten() {
+        if !receipt
+            .file_name()
+            .to_string_lossy()
+            .strip_prefix("stage-")
+            .is_some_and(valid_id)
+            || !receipt.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(receipt.path()) else {
+            continue;
+        };
+        let Ok((staged, key)) = serde_json::from_reader::<_, (PathBuf, (u64, u64))>(file.take(65536)) else {
+            continue;
+        };
+        if staged
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix('.'))
+            .and_then(|n| n.strip_suffix(".tmp"))
+            .is_some_and(valid_id)
+            && staged.symlink_metadata().is_ok_and(|m| m.is_file())
+            && Identity::of(&staged).is_ok_and(|i| i.file_key() == Some(key))
+        {
+            let _ = std::fs::remove_file(staged);
+        }
+    }
+}
+
 fn scratch() -> Result<Scratch> {
     const NAME: &str = "quirehut-work-";
     let temp = std::env::temp_dir();
-    for e in std::fs::read_dir(&temp)?.flatten() {
-        let p = e.path();
-        if e.file_name().to_string_lossy().starts_with(NAME)
-            && std::fs::File::open(p.join("lock")).is_ok_and(|f| f.try_lock().is_ok())
-        {
-            let _ = std::fs::remove_dir_all(p);
-        }
-    }
     let d = temp.join(format!("{NAME}{}", ff_jobs::id()));
     std::fs::create_dir(&d)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
+    }
+    for e in std::fs::read_dir(&temp)?.flatten() {
+        let p = e.path();
+        if !e.file_name().to_string_lossy().strip_prefix(NAME).is_some_and(valid_id)
+            || !e.file_type().is_ok_and(|t| t.is_dir())
+        {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let own = std::fs::metadata(&d)?.uid();
+            if !e.metadata().is_ok_and(|m| m.uid() == own && m.mode() & 0o077 == 0) {
+                continue;
+            }
+        }
+        let Ok(lock) = std::fs::File::open(p.join("lock")) else {
+            continue;
+        };
+        if lock.try_lock().is_ok() {
+            clear_stages(&p);
+            let _ = std::fs::remove_dir_all(p);
+        }
     }
     // Locked before it gets its final name, so another run never sees it unlocked.
     let made = d.join("lock.new");
@@ -685,8 +765,29 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     };
     let mut beside = vec![];
     let (c, steps, combine, pattern): (Common, Vec<Vec<Operation>>, bool, String) = match cmd {
+        Cmd::Har { file } => {
+            let s = scratch()?;
+            let viewer = Viewer::new(worker()?, s.0.clone());
+            let Answer::Tool(report) = viewer
+                .ask(
+                    None,
+                    Ask::RunTool {
+                        kind: "devtools.har".into(),
+                        inputs: vec![canonical_input(&file)?],
+                        params: json!({}),
+                        out: None,
+                    },
+                )?
+                .0
+            else {
+                return Err(FfError::WorkerCrashed);
+            };
+            writeln!(std::io::stdout().lock(), "{report}")?;
+            return Ok(true);
+        }
         Cmd::Inspect { files, json } => return inspect(files, json),
         Cmd::Copy(a) => return copy::copy(a),
+        Cmd::Mail(a) => return mail::run(a),
         Cmd::Data {
             left,
             right,
@@ -697,9 +798,23 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             currency,
             xlsx,
             csv,
+            conflict,
             json,
         } => {
-            return data_reconcile(left, right, profile, key, amount, tolerance, currency, xlsx, csv, json);
+            let conflict: Conflict = parse(&conflict, "conflict rule")?;
+            return data_reconcile(ReconcileArgs {
+                left,
+                right,
+                profile,
+                keys: key,
+                amount,
+                tolerance,
+                currency,
+                xlsx_out: xlsx,
+                csv_out: csv,
+                conflict,
+                as_json: json,
+            });
         }
         Cmd::Compare {
             left,
@@ -708,17 +823,20 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             report,
             ignore_whitespace,
             ignore_line_endings,
+            conflict,
             json,
         } => {
-            return compare_files(
+            let conflict: Conflict = parse(&conflict, "conflict rule")?;
+            return compare_files(CompareArgs {
                 left,
                 right,
-                profile,
-                report,
+                profile_path: profile,
+                report_path: report,
                 ignore_whitespace,
                 ignore_line_endings,
-                json,
-            );
+                conflict,
+                as_json: json,
+            });
         }
         Cmd::Rename {
             files,
@@ -726,8 +844,12 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             apply,
             manifest,
             undo,
+            conflict,
             json,
-        } => return batch_rename(files, rules, apply, manifest, undo, json),
+        } => {
+            let conflict: Conflict = parse(&conflict, "conflict rule")?;
+            return batch_rename(files, rules, apply, manifest, undo, conflict, json);
+        }
         Cmd::Folders {
             left,
             right,
@@ -760,9 +882,10 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                 files,
                 out,
                 format,
+                conflict,
                 password,
                 json,
-            } => return local::archive_create(files, out, &format, password, json),
+            } => return local::archive_create(files, out, &format, password, &conflict, json),
         },
         Cmd::Manifest { action } => match action {
             ManifestCmd::Build { folder, out, json } => return local::manifest_build(folder, out, json),
@@ -1214,31 +1337,26 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         ))
     };
     let own = c.files.iter().map(identify).collect::<Result<Vec<_>>>()?;
-    let mut previous_completed: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-    if let Some(state_path) = &c.retry_failed {
-        let raw = std::fs::read_to_string(state_path)
-            .map_err(|_| FfError::invalid(format!("{} cannot be read", state_path.display())))?;
-        let saved: serde_json::Value =
-            serde_json::from_str(&raw).map_err(|e| FfError::invalid(format!("state file: {e}")))?;
-        if saved.get("version").and_then(|v| v.as_u64()) != Some(1) {
-            return Err(FfError::invalid("unsupported job state version"));
-        }
-        if let Some(items) = saved.get("items").and_then(|v| v.as_array()) {
-            for item in items {
-                let done = item.get("state").and_then(|v| v.as_str()) == Some("completed");
-                if done {
-                    if let Some(p) = item.get("path").and_then(|v| v.as_str()) {
-                        previous_completed.insert(PathBuf::from(p));
-                    }
-                }
-            }
-        }
-    }
-    if let Some(state_path) = &c.retry_failed {
-        // What finished in a run that was cut off before it could write its state.
-        previous_completed.extend(finished_in(&done_list(state_path)));
-    }
     let beside = beside.iter().map(identify).collect::<Result<Vec<_>>>()?;
+    let all_guards: Vec<(PathBuf, Identity)> = own.iter().chain(&beside).map(|(_, g)| g.clone()).collect();
+    let keep = c.state.as_ref().or(c.retry_failed.as_ref());
+    let mut previous_completed = std::collections::HashSet::new();
+    let mut previous_state = None;
+    if let Some(path) = keep {
+        if let Ok(identity) = Identity::of(path) {
+            if own
+                .iter()
+                .chain(&beside)
+                .any(|(_, (input, id))| path == input || identity.same_file(id))
+            {
+                return Err(FfError::invalid("choose a separate file for the job state"));
+            }
+            if c.retry_failed.as_ref() != Some(path) {
+                return Err(FfError::invalid("choose a new state file or use --retry-failed"));
+            }
+            previous_state = Some(identity);
+        }
+    }
     if !c.dry_run {
         std::fs::create_dir_all(&c.out)?;
     }
@@ -1247,6 +1365,24 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     } else {
         std::fs::canonicalize(&c.out)?
     };
+    if let Some(state_path) = &c.retry_failed {
+        let saved = read_state(state_path)?;
+        let items = saved["items"]
+            .as_array()
+            .ok_or_else(|| FfError::invalid("missing items in job state"))?;
+        let inputs: std::collections::HashSet<_> = own.iter().map(|(input, _)| input.path.clone()).collect();
+        for item in items {
+            if item["state"] == "completed" {
+                if let Some(p) = item["path"].as_str().map(PathBuf::from).filter(|p| inputs.contains(p)) {
+                    previous_completed.insert(p);
+                }
+            }
+        }
+        if saved["state"] == "running" {
+            let journal = saved["journal"].as_str().filter(|id| valid_id(id));
+            previous_completed.extend(finished_in(&done_list(state_path, journal), &out, &inputs)?);
+        }
+    }
     let make = |v: Vec<(Input, (PathBuf, Identity))>, s: &Vec<Operation>| {
         let (inputs, guards): (Vec<_>, Vec<_>) = v.into_iter().unzip();
         Item {
@@ -1311,6 +1447,22 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         }
         return Ok(true);
     }
+    for (idx, item) in items.iter().enumerate() {
+        if let Target::Folder(folder, Conflict::Replace) = &item.target {
+            let expected = forecast(&item.pattern, &item.name, idx + 1, &item.steps, None)?;
+            if expected.exact {
+                let destination = folder.join(&expected.name);
+                if item.guards.iter().any(|(path, id)| {
+                    path == &destination
+                        || Identity::of(&destination)
+                            .ok()
+                            .is_some_and(|current| id.same_file(&current))
+                }) {
+                    return Err(FfError::invalid("choose another name so the original file is kept"));
+                }
+            }
+        }
+    }
     let item_paths: Vec<String> = items
         .iter()
         .map(|i| {
@@ -1320,7 +1472,12 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         })
         .collect();
     // Write initial interrupted/queued state before running so a crash can resume failed/pending items.
-    let keep = c.state.as_ref().or(c.retry_failed.as_ref());
+    let s = scratch()?;
+    let journal = ff_jobs::id();
+    let done = keep
+        .filter(|_| c.zip.is_none())
+        .map(|p| Journal::new(done_list(p, Some(&journal))))
+        .transpose()?;
     if let Some(state_path) = keep {
         let queued = items.iter().zip(&item_paths).map(|(i, path)| {
             json!({
@@ -1334,23 +1491,12 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         let initial = json!({
             "version": 1,
             "state": "running",
+            "journal":journal,
             "params": recipe_params,
             "items": previous_completed.iter().map(|p| finished_before(p)).chain(queued).collect::<Vec<_>>()
         });
-        // A list left by another run must be gone before this state can be read with it. The list
-        // of the run being retried goes only after what it holds is in the state.
-        let retried = c.retry_failed.as_ref() == Some(state_path);
-        if !retried {
-            let _ = std::fs::remove_file(done_list(state_path));
-        }
-        save_state(state_path, &initial)?;
-        if retried {
-            let _ = std::fs::remove_file(done_list(state_path));
-        }
+        previous_state = Some(save_state(state_path, &initial, &s.0, previous_state.as_ref())?);
     }
-    // Results that only go into an archive are not saved until it is written.
-    let done = keep.filter(|_| c.zip.is_none()).map(|p| done_list(p));
-    let s = scratch()?;
     let (tx, rx) = mpsc::channel();
     let q = Queue::new(
         worker()?,
@@ -1362,7 +1508,11 @@ fn run(mut cmd: Cmd) -> Result<bool> {
     q.set_limit(speed);
     if let Some(list) = done.clone() {
         let paths = item_paths.clone();
+        let work = s.0.clone();
         q.on_placing(move |i, staged, name, sha| {
+            if let Err(e) = remember_stage(&work, staged) {
+                eprintln!("note: temporary copy could not be recorded: {e}");
+            }
             let line = json!({"placing": paths.get(i), "staged": staged, "name": name, "sha": sha});
             if let Err(x) = note_line(&list, &line) {
                 eprintln!("note: progress could not be saved: {x}");
@@ -1429,7 +1579,11 @@ fn run(mut cmd: Cmd) -> Result<bool> {
         let tmp = s.0.join("results.zip");
         ff_export::pack::pack(&parts, &tmp)?;
         let name = ff_export::sanitise(name.trim_end_matches(".zip")) + ".zip";
-        if let Outcome::Saved(p) = publish(&tmp, &out, &name, conflict, &[])? {
+        if conflict == Conflict::Replace && is_one_of(&out.join(&name), &all_guards) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(FfError::invalid("choose another name so the original file is kept"));
+        }
+        if let Outcome::Saved(p) = publish(&tmp, &out, &name, conflict, &all_guards)? {
             if !c.json {
                 println!("{}", p.file_name().unwrap_or_default().to_string_lossy());
             }
@@ -1477,8 +1631,10 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             "params": recipe_params,
             "items": state_items
         });
-        save_state(state_path, &saved)?;
-        let _ = std::fs::remove_file(done_list(state_path));
+        save_state(state_path, &saved, &s.0, previous_state.as_ref())?;
+        if let Some(log) = done {
+            log.remove_own();
+        }
     }
     if c.json {
         println!(
@@ -1501,30 +1657,85 @@ fn run(mut cmd: Cmd) -> Result<bool> {
 }
 
 /// Where finished files are listed one by one, so that a run cut off midway does not make them again.
-fn done_list(state: &Path) -> PathBuf {
+fn done_list(state: &Path, id: Option<&str>) -> PathBuf {
     let mut name = state.as_os_str().to_owned();
     name.push(".done");
+    if let Some(id) = id {
+        name.push(".");
+        name.push(id);
+    }
     PathBuf::from(name)
 }
 
-fn note_line(list: &Path, value: &serde_json::Value) -> std::io::Result<()> {
-    let mut file = std::fs::OpenOptions::new().append(true).create(true).open(list)?;
-    // One write, so that lines from two threads do not run into each other.
-    file.write_all(format!("{value}\n").as_bytes())
+#[derive(Clone)]
+struct Journal {
+    path: PathBuf,
+    file: std::sync::Arc<std::sync::Mutex<std::fs::File>>,
+}
+impl Journal {
+    fn new(path: PathBuf) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let file = std::fs::File::create_new(&path)?;
+        Ok(Self {
+            path,
+            file: std::sync::Arc::new(std::sync::Mutex::new(file)),
+        })
+    }
+    fn remove_own(&self) {
+        let Ok(file) = self.file.lock() else { return };
+        if Identity::of_file(&file).is_ok_and(|id| id.file_key().is_some() && id.check(&self.path).is_ok()) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+fn note_line(list: &Journal, value: &serde_json::Value) -> std::io::Result<()> {
+    let mut file = list
+        .file
+        .lock()
+        .map_err(|_| std::io::Error::other("job state is busy"))?;
+    writeln!(file, "{value}")?;
+    file.sync_data()
 }
 
-/// The inputs a stopped run had finished. A result it was still putting in place counts only when
-/// it is there, and the temporary copy it may have left behind is removed.
-fn finished_in(list: &Path) -> std::collections::HashSet<PathBuf> {
-    let text = std::fs::read_to_string(list).unwrap_or_default();
-    let (mut done, mut begun) = (std::collections::HashSet::new(), vec![]);
-    for line in text.lines() {
-        match serde_json::from_str::<serde_json::Value>(line) {
-            Ok(serde_json::Value::String(path)) => {
-                done.insert(PathBuf::from(path));
+fn read_state(path: &Path) -> Result<serde_json::Value> {
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 64 << 20)
+    {
+        return Err(FfError::invalid("choose a readable job state file up to 64 MiB"));
+    }
+    let saved: serde_json::Value =
+        serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?.take(64 << 20)))
+            .map_err(|e| FfError::invalid(format!("state file: {e}")))?;
+    if saved["version"] != 1 || !saved["state"].is_string() {
+        return Err(FfError::invalid("unsupported job state"));
+    }
+    Ok(saved)
+}
+
+// Read only. Neither paths nor names in a progress list give permission to change files.
+fn finished_in(
+    list: &Path,
+    out: &Path,
+    inputs: &std::collections::HashSet<PathBuf>,
+) -> Result<std::collections::HashSet<PathBuf>> {
+    use std::io::BufRead;
+    let mut done = std::collections::HashSet::new();
+    match list.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(done),
+        Ok(m) if m.is_file() && m.len() <= 64 << 20 => {}
+        _ => return Err(FfError::invalid("the progress list cannot be read safely")),
+    }
+    let mut begun = vec![];
+    for line in std::io::BufReader::new(std::fs::File::open(list)?.take(64 << 20)).lines() {
+        match serde_json::from_str::<serde_json::Value>(&line?) {
+            Ok(serde_json::Value::String(p)) if inputs.contains(Path::new(&p)) => {
+                done.insert(PathBuf::from(p));
             }
-            Ok(v) => begun.push(v),
-            Err(_) => {}
+            Ok(v) if v.is_object() => begun.push(v),
+            _ => {}
         }
     }
     for v in begun {
@@ -1534,20 +1745,23 @@ fn finished_in(list: &Path) -> std::collections::HashSet<PathBuf> {
         else {
             continue;
         };
-        let (input, staged) = (PathBuf::from(input), Path::new(staged));
-        if done.contains(&input) {
-            continue;
-        }
-        if staged.is_file() {
-            let _ = std::fs::remove_file(staged);
-        } else if staged
-            .parent()
-            .is_some_and(|dir| ff_export::find_saved(dir, name, sha).is_some())
+        let input = Path::new(input);
+        let staged = Path::new(staged);
+        if inputs.contains(input)
+            && !done.contains(input)
+            && staged.parent().and_then(|p| p.canonicalize().ok()).as_deref() == Some(out)
+            && staged
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            && Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
+            && sha.len() == 64
+            && sha.bytes().all(|b| b.is_ascii_hexdigit())
+            && ff_export::find_saved(out, name, sha).is_some()
         {
-            done.insert(input);
+            done.insert(input.to_owned());
         }
     }
-    done
+    Ok(done)
 }
 
 fn finished_before(input: &Path) -> serde_json::Value {
@@ -1561,15 +1775,30 @@ fn finished_before(input: &Path) -> serde_json::Value {
 }
 
 /// Replaces the state file in one step, so that a run cut off while saving leaves the earlier one.
-fn save_state(path: &Path, state: &serde_json::Value) -> Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    std::fs::write(&part, serde_json::to_vec_pretty(state).unwrap_or_default())?;
-    std::fs::rename(&part, path)?;
-    Ok(())
+fn save_state(path: &Path, state: &serde_json::Value, scratch: &Path, previous: Option<&Identity>) -> Result<Identity> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| FfError::invalid("choose a state file name"))?;
+    std::fs::create_dir_all(dir)?;
+    let temp = scratch.join(ff_jobs::id());
+    let file = std::fs::File::create_new(&temp)?;
+    let mut buffer = std::io::BufWriter::new(file);
+    serde_json::to_writer(&mut buffer, state).map_err(|_| FfError::invalid("could not write job state"))?;
+    buffer.flush()?;
+    drop(buffer);
+    let guards = previous.map(|id| (path.to_path_buf(), id.clone()));
+    let policy = if previous.is_some() {
+        Conflict::Replace
+    } else {
+        Conflict::Ask
+    };
+    publish(&temp, dir, name, policy, guards.as_slice())?;
+    Identity::of(path)
 }
 
 fn components(action: Option<ComponentCmd>, search: String, only: bool, as_json: bool) -> Result<bool> {
@@ -1794,7 +2023,129 @@ fn canonical_input(f: &PathBuf) -> Result<Input> {
     })
 }
 
-fn stage_publish(tmp: &Path, dest: &Path) -> Result<()> {
+fn lexically_clean(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Resolves a path that may not exist yet by canonicalising its nearest existing ancestor
+/// and re-attaching the remaining normalised components.
+pub(crate) fn resolve_path(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    if let Ok(canon) = std::fs::canonicalize(&abs) {
+        return canon;
+    }
+    let clean = lexically_clean(&abs);
+    let mut tail = Vec::new();
+    let mut cur = clean.as_path();
+    loop {
+        if let Ok(canon) = std::fs::canonicalize(cur) {
+            let mut out = canon;
+            for part in tail.into_iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match cur.file_name() {
+            Some(name) => {
+                tail.push(name.to_os_string());
+                match cur.parent() {
+                    Some(parent) if parent != cur => cur = parent,
+                    _ => break,
+                }
+            }
+            None => break,
+        }
+    }
+    clean
+}
+
+pub(crate) fn fold_component(name: &std::ffi::OsStr) -> String {
+    let text = name.to_string_lossy();
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'ß' | 'ẞ' => out.push_str("ss"),
+            'ς' => out.push('σ'),
+            'İ' => out.push('i'),
+            'ſ' => out.push('s'),
+            'ﬀ' => out.push_str("ff"),
+            'ﬁ' => out.push_str("fi"),
+            'ﬂ' => out.push_str("fl"),
+            'ﬃ' => out.push_str("ffi"),
+            'ﬄ' => out.push_str("ffl"),
+            'ﬅ' | 'ﬆ' => out.push_str("st"),
+            'µ' => out.push('μ'),
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+pub(crate) fn paths_alias(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Ok(ia), Ok(ib)) = (Identity::of(a), Identity::of(b)) {
+        if ia.same_file(&ib) {
+            return true;
+        }
+    }
+    let ra = resolve_path(a);
+    let rb = resolve_path(b);
+    if ra == rb {
+        return true;
+    }
+    let ca: Vec<String> = ra.components().map(|c| fold_component(c.as_os_str())).collect();
+    let cb: Vec<String> = rb.components().map(|c| fold_component(c.as_os_str())).collect();
+    ca == cb
+}
+
+pub(crate) fn path_inside_dir(path: &Path, dir: &Path) -> bool {
+    let resolved_path = resolve_path(path);
+    let Ok(canon_dir) = std::fs::canonicalize(dir) else {
+        return false;
+    };
+    if resolved_path.starts_with(&canon_dir) {
+        return true;
+    }
+    let pc: Vec<String> = resolved_path
+        .components()
+        .map(|c| fold_component(c.as_os_str()))
+        .collect();
+    let dc: Vec<String> = canon_dir.components().map(|c| fold_component(c.as_os_str())).collect();
+    pc.len() >= dc.len() && pc[..dc.len()] == dc[..]
+}
+
+fn refuse_output_alias(dest: &Path, inputs: &[PathBuf]) -> Result<()> {
+    for input in inputs {
+        if paths_alias(dest, input) {
+            return Err(FfError::invalid(
+                "choose another output name so the input files are kept",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn stage_publish(tmp: &Path, dest: &Path, conflict: Conflict) -> Result<()> {
     let dir = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1804,12 +2155,13 @@ fn stage_publish(tmp: &Path, dest: &Path) -> Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| FfError::invalid("invalid output path"))?;
-    publish(tmp, dir, &name, Conflict::Replace, &[])?;
-    Ok(())
+    match publish(tmp, dir, &name, conflict, &[])? {
+        Outcome::Saved(_) => Ok(()),
+        Outcome::Skipped => Err(FfError::DestinationExists),
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn data_reconcile(
+struct ReconcileArgs {
     left: PathBuf,
     right: PathBuf,
     profile: Option<PathBuf>,
@@ -1819,12 +2171,35 @@ fn data_reconcile(
     currency: Option<String>,
     xlsx_out: Option<PathBuf>,
     csv_out: Option<PathBuf>,
+    conflict: Conflict,
     as_json: bool,
-) -> Result<bool> {
+}
+
+fn data_reconcile(args: ReconcileArgs) -> Result<bool> {
+    let ReconcileArgs {
+        left,
+        right,
+        profile,
+        keys,
+        amount,
+        tolerance,
+        currency,
+        xlsx_out,
+        csv_out,
+        conflict,
+        as_json,
+    } = args;
     let s = scratch()?;
     let v = Viewer::new(worker()?, s.0.clone());
     let left_in = canonical_input(&left)?;
     let right_in = canonical_input(&right)?;
+    let mut inputs = vec![left_in.path.clone(), right_in.path.clone()];
+    if let Some(p) = &profile {
+        inputs.push(p.clone());
+    }
+    for dest in [&xlsx_out, &csv_out].into_iter().flatten() {
+        refuse_output_alias(dest, &inputs)?;
+    }
     let mut options: ReconcileOptions = if let Some(p) = profile {
         let raw =
             std::fs::read_to_string(&p).map_err(|_| FfError::invalid(format!("{} cannot be read", p.display())))?;
@@ -1897,7 +2272,7 @@ fn data_reconcile(
                     out: Some(tmp.clone()),
                 },
             )?;
-            stage_publish(&tmp, &path)?;
+            stage_publish(&tmp, &path, conflict)?;
         }
     }
     let summary = &report_val["summary"];
@@ -1923,19 +2298,39 @@ fn data_reconcile(
     Ok(clean)
 }
 
-fn compare_files(
+struct CompareArgs {
     left: PathBuf,
     right: PathBuf,
     profile_path: Option<PathBuf>,
     report_path: Option<PathBuf>,
     ignore_whitespace: bool,
     ignore_line_endings: bool,
+    conflict: Conflict,
     as_json: bool,
-) -> Result<bool> {
+}
+
+fn compare_files(args: CompareArgs) -> Result<bool> {
+    let CompareArgs {
+        left,
+        right,
+        profile_path,
+        report_path,
+        ignore_whitespace,
+        ignore_line_endings,
+        conflict,
+        as_json,
+    } = args;
     let s = scratch()?;
     let v = Viewer::new(worker()?, s.0.clone());
     let left_in = canonical_input(&left)?;
     let right_in = canonical_input(&right)?;
+    if let Some(dest) = &report_path {
+        let mut inputs = vec![left_in.path.clone(), right_in.path.clone()];
+        if let Some(profile) = &profile_path {
+            inputs.push(profile.clone());
+        }
+        refuse_output_alias(dest, &inputs)?;
+    }
     let profile_val: Option<serde_json::Value> = match profile_path {
         Some(p) => {
             let raw =
@@ -1984,7 +2379,7 @@ fn compare_files(
         if let Some(rp) = report_path {
             let tmp = s.0.join("pdf-compare.json");
             std::fs::write(&tmp, serde_json::to_vec_pretty(&out_val).unwrap_or_default())?;
-            stage_publish(&tmp, &rp)?;
+            stage_publish(&tmp, &rp, conflict)?;
         }
         if as_json {
             println!("{}", serde_json::to_string(&out_val).unwrap_or_default());
@@ -2020,7 +2415,7 @@ fn compare_files(
         return Err(FfError::WorkerCrashed);
     };
     if let (Some(tmp), Some(dest)) = (tmp_report, report_path) {
-        stage_publish(&tmp, &dest)?;
+        stage_publish(&tmp, &dest, conflict)?;
     }
     let equal = val.get("equal").and_then(|v| v.as_bool()).unwrap_or(false);
     if as_json {
@@ -2043,6 +2438,7 @@ fn batch_rename(
     apply: bool,
     manifest_out: Option<PathBuf>,
     undo_path: Option<PathBuf>,
+    conflict: Conflict,
     as_json: bool,
 ) -> Result<bool> {
     if let Some(mp) = undo_path {
@@ -2093,12 +2489,28 @@ fn batch_rename(
         }
         return Ok(ok);
     }
+    if let Some(dest) = &manifest_out {
+        let mut protected = files.clone();
+        protected.push(rp.clone());
+        let planned = ff_export::rename::preview(&files, &rules)?;
+        for (src, item) in files.iter().zip(&planned) {
+            let parent = src
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            protected.push(parent.join(&item.proposed_name));
+        }
+        refuse_output_alias(dest, &protected)?;
+        if dest.symlink_metadata().is_ok() && conflict != Conflict::Replace {
+            return Err(FfError::DestinationExists);
+        }
+    }
     let manifest = ff_export::rename::apply(&files, &rules)?;
     if let Some(dest) = manifest_out {
         let s = scratch()?;
         let tmp = s.0.join("rename-undo.json");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&manifest).unwrap_or_default())?;
-        stage_publish(&tmp, &dest)?;
+        stage_publish(&tmp, &dest, conflict)?;
     }
     if as_json {
         println!("{}", serde_json::to_string(&manifest).unwrap_or_default());

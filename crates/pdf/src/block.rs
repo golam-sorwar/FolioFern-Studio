@@ -21,10 +21,12 @@ pub struct Item {
     pub advance: f64,
     pub under: Option<Rule>,
     pub strike: Option<Rule>,
+    /// The words come from a tag that says what this glyph stands for, rather than from its own code.
+    pub said: bool,
 }
 impl Item {
     pub fn space(&self) -> bool {
-        self.text.chars().all(char::is_whitespace)
+        !self.text.is_empty() && self.text.chars().all(char::is_whitespace)
     }
 }
 /// A line drawn under or through text, relative to the baseline.
@@ -283,12 +285,36 @@ fn piece(k: usize, s: &Show) -> Option<Piece> {
     let mut items: Vec<Item> = vec![];
     // Text that reads from the right may have been painted in that order.
     let mut glyphs: Vec<&crate::walk::Glyph> = s.glyphs.iter().collect();
-    if s.glyphs.iter().any(|g| g.text.chars().any(crate::bidi::is_rtl)) {
+    let said = s.said.as_ref().map(|(_, t)| t.as_ref()).filter(|t| {
+        // A lone bracket named the other way round is handled by reading direction.
+        let one = s.glyphs.len() == 1
+            && t.chars().count() == 1
+            && t.chars().all(|c| crate::bidi::mirrored(c).is_some())
+            && s.glyphs[0].text.chars().count() == 1
+            && s.glyphs[0].text.chars().all(|c| crate::bidi::mirrored(c).is_some());
+        !one
+    });
+    let tagged = said.is_some_and(|t| t.chars().any(crate::bidi::is_rtl));
+    if tagged || s.glyphs.iter().any(|g| g.text.chars().any(crate::bidi::is_rtl)) {
         glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
-    for g in glyphs {
+    // A tag describes the whole run. Put its words where reading begins, so straightening keeps them there.
+    let holder = said.map(|t| {
+        if crate::bidi::reads_from_right([t].into_iter()) {
+            glyphs.len().saturating_sub(1)
+        } else {
+            0
+        }
+    });
+    for (n, g) in glyphs.into_iter().enumerate() {
+        let (text, exact) = match said {
+            Some(t) if holder == Some(n) => (t.to_owned(), true),
+            Some(_) => (String::new(), false),
+            None if s.font.silent(g.code) => (String::new(), false),
+            None => (g.text.clone(), false),
+        };
         let i = Item {
-            text: g.text.clone(),
+            text,
             show: k,
             code: Some(g.code),
             x: x0 + g.x * ux,
@@ -296,6 +322,7 @@ fn piece(k: usize, s: &Show) -> Option<Piece> {
             advance: g.advance * ux,
             under: None,
             strike: None,
+            said: exact,
         };
         fill_gap(&mut items, &i, size * s.stretch.abs());
         items.push(i);
@@ -320,6 +347,7 @@ fn fill_gap(items: &mut Vec<Item>, next: &Item, em: f64) {
             advance: gap,
             under: None,
             strike: None,
+            said: false,
         });
     }
 }

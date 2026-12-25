@@ -3,7 +3,7 @@ use ff_core::*;
 use ff_pdf::{
     annot, archive, compress,
     doc::{name, rect, text},
-    draw, edit, forms, images, impose, outline, pages, redact, render, salvage, split, Doc, Pdfium,
+    draw, edit, fields, forms, images, impose, outline, pages, redact, render, salvage, split, Doc, Pdfium,
 };
 use lopdf::{Dictionary, Object, ObjectId, Stream};
 
@@ -793,4 +793,391 @@ fn comments_without_a_drawing_reach_the_sheets_they_are_printed_on() {
         let n = shot.get_pixel(half + 203, 82).0;
         assert!(n[0] > 200 && n[2] < 100, "{n:?}");
     }
+}
+
+/// A glyph font with reordered letters still reads as its description, and editing beside it keeps that description.
+#[test]
+fn accessible_descriptions_survive_editing_in_other_scripts() {
+    use ff_pdf::{inspect, reflow};
+    let bengali = "প্রিয়";
+    let hindi = "नमस्ते";
+    let hex = |t: &str| -> String {
+        let mut s = String::from("FEFF");
+        for u in t.encode_utf16() {
+            s += &format!("{u:04X}");
+        }
+        s
+    };
+    let src = format!(
+        "BT /F1 14 Tf 40 310 Td /Span <</ActualText <{}>>> BDC (Hello) Tj EMC /Span <</ActualText <{}>>> BDC (World) Tj EMC ( Again) Tj ET",
+        hex(bengali),
+        hex(hindi)
+    );
+    // Use a clean synthetic page with the standard font.
+    let mut d2 = blank(1);
+    let p = d2.page(0).unwrap();
+    let font = dict([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Helvetica")),
+        ("Encoding", name("WinAnsiEncoding")),
+    ]);
+    d2.dict_mut(p)
+        .unwrap()
+        .set("Resources", dict([("Font", dict([("F1", font.into())]).into())]));
+    d2.set_page_content(p, src.into_bytes()).unwrap();
+    let bytes = d2.save().unwrap();
+    d2 = Doc::open(&bytes, None).unwrap();
+    let old = inspect::page_content(&d2, 0)
+        .unwrap()
+        .blocks
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(old.text, format!("{bengali}{hindi} Again"));
+    let new = format!("{bengali}{hindi} Then");
+    let r = reflow::edit_text(
+        &mut d2,
+        &reflow::Request {
+            page: 0,
+            block: old.index,
+            linked: &[],
+            old: &old.text,
+            text: &new,
+            styles: &[],
+            align: None,
+            leading: None,
+            area: Some(Area { w: 360.0, ..old.area }),
+            substitute: false,
+            push: false,
+            fit: TextFit::Wrap,
+            next: None,
+        },
+    );
+    r.unwrap();
+    let out = d2.save().unwrap();
+    let d3 = Doc::open(&out, None).unwrap();
+    let after = inspect::page_content(&d3, 0)
+        .unwrap()
+        .blocks
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(after.text, new);
+    let seen = Pdfium::get().unwrap().open(out, None).unwrap().text(0).unwrap().plain();
+    assert_eq!(seen.split_whitespace().collect::<Vec<_>>().join(" "), new);
+}
+
+/// Bengali conjuncts keep every glyph when another word in the line changes.
+#[test]
+fn shaping_survives_editing_another_word() {
+    use ff_pdf::{inspect, reflow};
+    let mut d = blank(1);
+    let text = "প্রিয় বাসিন্দা";
+    draw::add_text(&mut d, 0, &area(30.0, 50.0, 300.0, 30.0), text, 16.0, "#000000", false).unwrap();
+    let src = d.save().unwrap();
+    let mut d = Doc::open(&src, None).unwrap();
+    let before = inspect::page_content(&d, 0).unwrap().blocks.into_iter().next().unwrap();
+    assert_eq!(before.text, text);
+    assert!(!before.text.contains('\u{FFFD}'));
+    let new = before.text.replace("বাসিন্দা", "বন্ধু");
+    reflow::edit_text(
+        &mut d,
+        &reflow::Request {
+            page: 0,
+            block: before.index,
+            linked: &[],
+            old: &before.text,
+            text: &new,
+            styles: &[],
+            align: None,
+            leading: None,
+            area: None,
+            substitute: true,
+            push: false,
+            fit: TextFit::Wrap,
+            next: None,
+        },
+    )
+    .unwrap();
+    let out = d.save().unwrap();
+    let after = inspect::page_content(&Doc::open(&out, None).unwrap(), 0)
+        .unwrap()
+        .blocks
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(after.text, new);
+    let seen = Pdfium::get().unwrap().open(out, None).unwrap().text(0).unwrap().plain();
+    assert_eq!(seen.split_whitespace().collect::<Vec<_>>().join(" "), new);
+}
+
+/// Opened fields keep their value and name the missing characters; new fields always have their default font.
+#[test]
+fn form_fields_keep_their_characters_and_default_font() {
+    let mut d = blank(1);
+    forms::add_field(
+        &mut d,
+        0,
+        &area(40.0, 100.0, 180.0, 24.0),
+        FieldKind::Text,
+        "n",
+        &[],
+        false,
+        "",
+    )
+    .unwrap();
+    let r = forms::fill(
+        &mut d,
+        &[FieldValue {
+            name: "n".into(),
+            value: "A\u{0001}B".into(),
+        }],
+    );
+    assert!(r.is_err(), "a character with no shape is not dropped silently");
+    // A form that already has another font still gets Helvetica for its default appearance.
+    let mut d = blank(1);
+    let other = dict([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Times-Roman")),
+    ]);
+    let dr = dict([("Font", dict([("Other", other.into())]).into())]);
+    let cat = d.root_id().unwrap();
+    d.dict_mut(cat)
+        .unwrap()
+        .set("AcroForm", dict([("Fields", Object::Array(vec![])), ("DR", dr.into())]));
+    fields::add(
+        &mut d,
+        &NewField {
+            page: 0,
+            area: area(40.0, 40.0, 160.0, 24.0),
+            kind: FieldKind::Text,
+            name: "place".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let form = d.sub(d.catalog().unwrap(), "AcroForm").unwrap();
+    let fonts = d.sub(d.sub(form, "DR").unwrap(), "Font").unwrap();
+    assert!(fonts.has(b"Helv") && fonts.has(b"Other"));
+    // Missing emoji still become a visible replacement with a warning.
+    let mut d = blank(1);
+    fields::add(
+        &mut d,
+        &NewField {
+            page: 0,
+            area: area(40.0, 40.0, 160.0, 24.0),
+            kind: FieldKind::Text,
+            name: "note".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    forms::fill(
+        &mut d,
+        &[FieldValue {
+            name: "note".into(),
+            value: "A😀B".into(),
+        }],
+    )
+    .unwrap();
+    assert!(d.warnings.iter().any(|w| w.code == "field-glyphs-missing"));
+    assert_eq!(
+        forms::fields(&d).into_iter().find(|f| f.name == "note").unwrap().value,
+        "A😀B"
+    );
+}
+
+/// A visual signature's separate pen lifts stay separate when drawn, flattened and printed.
+#[test]
+fn a_drawn_signature_keeps_separate_strokes() {
+    let pts = vec![
+        Point { x: 50.0, y: 50.0 },
+        Point { x: 120.0, y: 50.0 },
+        Point { x: 50.0, y: 100.0 },
+        Point { x: 120.0, y: 100.0 },
+    ];
+    let check = |b: &[u8]| {
+        let img = view(b).render(0, 72.0).unwrap();
+        let ink = |y: u32| (50..=120).filter(|x| img.get_pixel(*x, y).0[0] < 128).count();
+        assert!(ink(50) > 30 && ink(100) > 30);
+        assert_eq!(ink(75), 0, "the strokes were joined");
+    };
+    let mut d = blank(1);
+    draw::add_shape(&mut d, 0, ShapeKind::Polyline, &pts, &[2], "#000000", 2.0, None, 1.0).unwrap();
+    check(&d.save().unwrap());
+    let mut d = blank(1);
+    annot::add_drawn(&mut d, 0, AnnotKind::Ink, &[], &pts, &[2], "#000000", "", "Ada").unwrap();
+    assert_eq!(annot::remarks(&d)[0].strokes.len(), 2);
+    annot::flatten(&mut d, true, false).unwrap();
+    check(&d.save().unwrap());
+}
+
+/// A signed document with broken evidence or a certification mark is never signed over.
+#[test]
+fn damaged_or_locked_signed_documents_are_not_signed_over() {
+    use ff_pdf::sign::{self, Extra, Identity, Note};
+    use std::time::SystemTime;
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let o = std::process::Command::new("openssl")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    run(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "k.pem",
+        "-out",
+        "c.pem",
+        "-days",
+        "30",
+        "-subj",
+        "/CN=Ada Example",
+    ]);
+    run(&[
+        "pkcs12",
+        "-export",
+        "-inkey",
+        "k.pem",
+        "-in",
+        "c.pem",
+        "-out",
+        "id.p12",
+        "-passout",
+        "pass:synthetic",
+    ]);
+    let who = Identity::open(&std::fs::read(dir.path().join("id.p12")).unwrap(), "synthetic").unwrap();
+    let note = Note {
+        reason: "",
+        location: "",
+        place: None,
+        when: SystemTime::now(),
+    };
+    let mut d = blank(1);
+    draw::add_text(
+        &mut d,
+        0,
+        &area(40.0, 60.0, 220.0, 40.0),
+        "Signed page",
+        14.0,
+        "#000000",
+        false,
+    )
+    .unwrap();
+    let src = d.save().unwrap();
+    let signed = sign::sign_with(
+        &src,
+        &who,
+        &note,
+        &Extra {
+            certify: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let err = sign::sign(&signed, &who, &note).unwrap_err();
+    assert!(err.to_string().contains("certified"), "{err}");
+    // Damage only the signature value; the document still opens, but its evidence is broken.
+    let mut spoilt = signed.clone();
+    let at = spoilt.windows(10).position(|w| w == b"/Contents ").unwrap();
+    let hex = spoilt[at..].iter().position(|b| *b == b'<').unwrap() + at + 1;
+    spoilt[hex + 20] = if spoilt[hex + 20] == b'0' { b'1' } else { b'0' };
+    assert!(sign::verify(&spoilt).iter().any(|s| s.integrity == Integrity::Broken));
+    let err = sign::sign(&spoilt, &who, &note).unwrap_err();
+    assert!(err.to_string().contains("broken signature"), "{err}");
+    assert!(sign::review(&spoilt, &who, &note, &Extra::default()).is_err());
+    // A certification mark with no signature at all is still a reason to refuse.
+    let mut d = blank(1);
+    let sig = d.d.add_object(dict([
+        ("Type", name("Sig")),
+        (
+            "Reference",
+            Object::Array(vec![dict([
+                ("Type", name("SigRef")),
+                ("TransformMethod", name("DocMDP")),
+                (
+                    "TransformParams",
+                    dict([("Type", name("TransformParams")), ("P", 1.into()), ("V", name("1.2"))]).into(),
+                ),
+            ])
+            .into()]),
+        ),
+    ]));
+    let root = d.root_id().unwrap();
+    d.dict_mut(root).unwrap().set("Perms", dict([("DocMDP", sig.into())]));
+    let err = sign::sign(&d.save().unwrap(), &who, &note).unwrap_err();
+    assert!(err.to_string().contains("certified"), "{err}");
+}
+
+#[test]
+fn right_to_left_description_survives_editing() {
+    use ff_pdf::{inspect, reflow};
+    let hebrew = "שלום";
+    let hex = |t: &str| -> String {
+        let mut s = String::from("FEFF");
+        for u in t.encode_utf16() {
+            s += &format!("{u:04X}");
+        }
+        s
+    };
+    let src = format!(
+        "BT /F1 14 Tf 40 310 Td /Span <</ActualText <{}>>> BDC (abcd) Tj EMC ( Again) Tj ET",
+        hex(hebrew)
+    );
+    let mut d = blank(1);
+    let p = d.page(0).unwrap();
+    let font = dict([
+        ("Type", name("Font")),
+        ("Subtype", name("Type1")),
+        ("BaseFont", name("Helvetica")),
+        ("Encoding", name("WinAnsiEncoding")),
+    ]);
+    d.dict_mut(p)
+        .unwrap()
+        .set("Resources", dict([("Font", dict([("F1", font.into())]).into())]));
+    d.set_page_content(p, src.into_bytes()).unwrap();
+    let bytes = d.save().unwrap();
+    let mut d = Doc::open(&bytes, None).unwrap();
+    let old = inspect::page_content(&d, 0).unwrap().blocks.into_iter().next().unwrap();
+    assert_eq!(old.text, format!("{hebrew} Again"));
+    let new = format!("{hebrew} Then");
+    reflow::edit_text(
+        &mut d,
+        &reflow::Request {
+            page: 0,
+            block: old.index,
+            linked: &[],
+            old: &old.text,
+            text: &new,
+            styles: &[],
+            align: None,
+            leading: None,
+            area: None,
+            substitute: false,
+            push: false,
+            fit: TextFit::Wrap,
+            next: None,
+        },
+    )
+    .unwrap();
+    let out = d.save().unwrap();
+    let d2 = Doc::open(&out, None).unwrap();
+    let after = inspect::page_content(&d2, 0)
+        .unwrap()
+        .blocks
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(after.text, new);
+    let seen = Pdfium::get().unwrap().open(out, None).unwrap().text(0).unwrap().plain();
+    assert_eq!(seen.split_whitespace().collect::<Vec<_>>().join(" "), new);
 }

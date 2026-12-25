@@ -113,6 +113,14 @@ fn number(t: &str) -> Option<f64> {
     let sane = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.');
     t.parse::<f64>().ok().filter(|v| v.is_finite() && !name && sane)
 }
+pub(crate) fn chosen(files: &[(String, Vec<u8>)], name: &str) -> Option<usize> {
+    let tail = |n: &str| n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned();
+    files.iter().position(|f| f.0 == name).or_else(|| {
+        let mut same = files.iter().enumerate().filter(|(_, f)| tail(&f.0) == tail(name));
+        // Two files of the same name could be mixed up.
+        same.next().map(|(i, _)| i).filter(|_| same.next().is_none())
+    })
+}
 /// The bytes of a chosen file. Addresses are never followed.
 pub fn file<'a>(b: &Board<'a>, name: &str, at: (usize, usize)) -> Made<&'a [u8]> {
     if name.contains("://") || name.starts_with("//") || name.starts_with("data:") {
@@ -122,12 +130,7 @@ pub fn file<'a>(b: &Board<'a>, name: &str, at: (usize, usize)) -> Made<&'a [u8]>
             "addresses are not followed; choose the file from this computer instead",
         ));
     }
-    let tail = |n: &str| n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned();
-    let found = b.files.iter().find(|f| f.0 == name).or_else(|| {
-        let mut same = b.files.iter().filter(|f| tail(&f.0) == tail(name));
-        // Two files of the same name could be mixed up.
-        same.next().filter(|_| same.next().is_none())
-    });
+    let found = chosen(b.files, name).map(|i| &b.files[i]);
     found.map(|f| f.1.as_slice()).ok_or_else(|| {
         trouble(
             at.0,

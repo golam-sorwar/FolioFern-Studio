@@ -25,10 +25,10 @@ export const blocked = computed(() => {
   if (working.value || underway.value) return 'Wait for running or paused jobs and transfers to finish.';
   if (savingSettings.value) return 'Wait for settings to finish saving.';
   if (leftovers.value.length) return 'Review recovered work before restarting.';
-  // A page that is not known to be harmless, and can't say what it holds, is kept safe.
-  const unknown = (tab: (typeof tabs)[number]) => tab.kind === 'tool' && !unsaved.has(tab.id) && !holdsNothing.has(tab.tool);
-  const names = tabs.filter((tab) => hasUnsaved(tab) || unknown(tab)).map((t) => t.title);
+  const names = tabs.filter((tab) => hasUnsaved(tab)).map((t) => t.title);
   if (names.length) return 'Save or close unsaved work first: ' + names.join(', ');
+  const tools = tabs.filter((tab) => tab.kind === 'tool' && !unsaved.has(tab.id) && !holdsNothing.has(tab.tool));
+  if (tools.length) return 'Save your work and close ' + tools.map((t) => t.title).join(', ') + ' before restarting.';
   return '';
 });
 const errors = {
@@ -38,6 +38,7 @@ const errors = {
   network: 'Could not reach GitHub or read the update. Check your connection and try again.',
   storage: 'Could not save the download. Check free disk space and try again.',
   space: 'There isn’t enough free disk space for this update. Free some space and try again.',
+  durability: 'Update replaced the application, but the drive could not confirm the change. Check the drive before restarting.',
   install: 'Installation failed. Check permissions and disk space, then download again.',
   work: 'Save your changes and finish running tasks before restarting.',
   expired: 'The download is no longer available. Check for updates again.',
@@ -54,7 +55,6 @@ export function openUpdates(check = false) {
 }
 export async function checkUpdates(automatic = false) {
   if (!['idle', 'current', 'available'].includes(updates.phase) || (automatic && !settings.checkUpdates)) return;
-  const previous = updates.phase;
   Object.assign(updates, { phase: 'checking', error: '', cancelled: false, automatic });
   try {
     updates.offer = await updater('check');
@@ -67,7 +67,7 @@ export async function checkUpdates(automatic = false) {
     updates.phase = updates.offer ? 'available' : 'current';
     if (updates.offer && settings.downloadUpdates && settings.checkUpdates) await downloadUpdate(true);
   } catch (e) {
-    updates.phase = previous;
+    updates.phase = updates.offer ? 'available' : 'idle';
     updates.error = message(e);
   }
 }
@@ -101,7 +101,7 @@ export async function downloadUpdate(automatic = false) {
     updates.cancelled = e === 'cancelled';
     updates.error = updates.cancelled ? '' : message(e);
     updates.phase = 'available';
-    if (e === 'signature' || e === 'expired') {
+    if (e === 'signature' || e === 'expired' || e === 'durability') {
       updates.offer = null;
       updates.phase = 'idle';
     }
@@ -135,7 +135,7 @@ export async function installUpdate() {
     updates.error = message(e);
     // The download is still there when the only trouble is running work or a full disk.
     updates.phase = e === 'work' || e === 'space' ? 'ready' : 'available';
-    if (e === 'signature' || e === 'expired') {
+    if (e === 'signature' || e === 'expired' || e === 'durability') {
       updates.offer = null;
       updates.phase = 'idle';
     }
@@ -171,14 +171,14 @@ export async function startUpdates() {
     }
   };
   const timer = window.setInterval(due, 30 * 60 * 1000);
+  let enabled = false;
   const stop = watch(
     () => [settings.checkUpdates, settings.downloadUpdates, !!savingSettings.value],
-    ([check, download], before) => {
-      // Saving some other preference must not start or stop a download.
-      if (!before || before[0] !== check || before[1] !== download) {
-        if ((!check || !download) && updates.automatic) void stopDownload();
-        else if (check && download && updates.phase === 'available') void downloadUpdate(true);
-      }
+    ([check, download, saving]) => {
+      if ((!check || !download) && updates.automatic) void stopDownload();
+      if (saving) return;
+      if (check && download && !enabled && updates.phase === 'available') void downloadUpdate(true);
+      enabled = !!(check && download);
       due();
     },
     { immediate: true },

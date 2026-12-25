@@ -263,7 +263,7 @@ export function strokePath(points: PadPoint[], breaks: number[]): string {
 }
 </script>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import type { Point } from '@/bindings/Point';
 import ColourField from '@/components/ColourField.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
@@ -388,7 +388,8 @@ function down(e: PointerEvent) {
   if (mode.value !== 'draw' || (e.button ?? 0) !== 0) return;
   const el = e.currentTarget as SVGElement;
   reused.value = null;
-  const stroke: PadPoint[] = [];
+  // A reactive stroke updates the preview while the pen is down, even between frames.
+  const stroke = reactive<PadPoint[]>([]);
   strokes.value.push(stroke);
   active.value = stroke;
   const add = (m: PointerEvent) => {
@@ -464,18 +465,28 @@ function renderTyped() {
     const style = styles.find((s) => s.id === styleId.value) ?? styles[0]!,
       size = Math.max(36, Math.min(120, 1280 / Math.max(6, text.length) / 0.6)),
       c = document.createElement('canvas');
-    c.width = 1400;
-    c.height = Math.ceil(size * 1.8);
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
       typed.value = null;
       trouble.value = 'Type is not available here; draw the signature instead.';
       return;
     }
-    ctx.font = `${typeItalic.value ? 'italic ' : ''}${typeBold.value ? '700 ' : '400 '}${size}px ${style.family}`;
+    const font = `${typeItalic.value ? 'italic ' : ''}${typeBold.value ? '700 ' : '400 '}${size}px ${style.family}`;
+    ctx.font = font;
+    ctx.direction = 'ltr';
+    ctx.textAlign = 'left';
+    const bounds = ctx.measureText(text),
+      x = Math.ceil(Math.max(0, bounds.actualBoundingBoxLeft)) + 4,
+      y = Math.ceil(Math.max(size, bounds.actualBoundingBoxAscent)) + 4;
+    c.width = x + Math.ceil(Math.max(bounds.width, bounds.actualBoundingBoxRight)) + 4;
+    c.height = y + Math.ceil(Math.max(size * 0.4, bounds.actualBoundingBoxDescent)) + 4;
+    // Resizing clears the canvas state, including the measured font.
+    ctx.font = font;
+    ctx.direction = 'ltr';
+    ctx.textAlign = 'left';
     ctx.fillStyle = '#000';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(text, 40, Math.round(size * 1.3));
+    ctx.fillText(text, x, y);
     const data = ctx.getImageData(0, 0, c.width, c.height).data,
       mask = new Uint8Array(c.width * c.height);
     for (let i = 0; i < mask.length; i++) mask[i] = data[i * 4 + 3] ?? 0;

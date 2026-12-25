@@ -139,6 +139,112 @@ fn shift_text(s: &Show, u: Matrix) -> Result<Patch> {
     ))
 }
 
+/// A tilted line can start at the height of another paragraph. A reader following
+/// painting order may then attach its leftmost number to that paragraph. Paint
+/// the first word in reading order first, with its original glyphs and positions.
+fn start_on_right(doc: &mut Doc, page: ObjectId, b: &Block, old: &Contents, u: Matrix) -> Result<bool> {
+    if !b.rtl || !b.home.is_empty() {
+        return Ok(false);
+    }
+    let Some(row) = b.rows.iter().find(|r| {
+        r.items
+            .iter()
+            .any(|g| g.text.chars().any(|c| crate::bidi::mirrored(c).is_some()))
+    }) else {
+        return Ok(false);
+    };
+    let (Some(left), Some(right)) = (row.items.first(), row.items.last()) else {
+        return Ok(false);
+    };
+    let moved = walk::walk(doc, page)?;
+    let locate = |k: usize| {
+        let expected = old.shows[k].matrix.then(u);
+        let mut matches = moved.shows.iter().filter(|s| {
+            s.path.len() == 1
+                && !s.glyphs.is_empty()
+                && s.matrix.0.iter().zip(expected.0).all(|(a, b)| (a - b).abs() < 0.001)
+        });
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
+    };
+    let (Some(first), Some(last)) = (locate(left.show), locate(right.show)) else {
+        return Ok(false);
+    };
+    let (a, z) = (first.path[0], last.path[0]);
+    if a >= z || !last.tags.is_empty() || last.mode != 0 || last.stretch <= 0.0 || last.size <= 0.0 {
+        return Ok(false);
+    }
+    let Some(split) = last.glyphs.iter().rposition(|g| g.text == " ").map(|i| i + 1) else {
+        return Ok(false);
+    };
+    let word = &last.glyphs[split..];
+    if word.is_empty() || !word.iter().all(|g| g.text.chars().any(crate::bidi::is_rtl)) {
+        return Ok(false);
+    }
+    let mut ops = walk::decode(&doc.page_content(page)?)?;
+    // Only split a shifted run whose text matrix is explicitly restored before the next operator.
+    if !ops
+        .get(z + 1)
+        .is_some_and(|o| o.operator == "Tm" && o.operands.len() == 6)
+    {
+        return Ok(false);
+    }
+    let Some(start) = ops[..a].iter().rposition(|o| o.operator == "BT") else {
+        return Ok(false);
+    };
+    // Never cross a paint or graphics-state change, or move a word out of a structure tag.
+    let depth = ops[..start]
+        .iter()
+        .try_fold(0usize, |n, op| match op.operator.as_str() {
+            "BMC" | "BDC" => Some(n + 1),
+            "EMC" => n.checked_sub(1),
+            _ => Some(n),
+        });
+    if depth != Some(0) {
+        return Ok(false);
+    }
+    let mut marks = Vec::new();
+    for o in &ops[start..z] {
+        match o.operator.as_str() {
+            "BT" | "ET" | "Tm" | "Tc" | "Tw" | "Tf" | "Tj" | "TJ" => (),
+            "BMC" if o.operands.first().and_then(|v| v.as_name().ok()) == Some(b"ReversedChars") => marks.push(true),
+            "BDC" if matches!(o.operands.get(1), Some(Object::Dictionary(d)) if d.len() == 1 && d.has(b"ActualText")) => {
+                marks.push(false)
+            }
+            "EMC" if marks.pop().is_some() => (),
+            _ => return Ok(false),
+        }
+    }
+    if marks != [true] || ops[z].operator != "Tj" {
+        return Ok(false);
+    }
+    let [Object::String(bytes, kind)] = ops[z].operands.as_mut_slice() else {
+        return Ok(false);
+    };
+    let width = if last.font.is_wide() { 2 } else { 1 };
+    if bytes.len() != last.glyphs.len() * width {
+        return Ok(false);
+    }
+    let suffix = Object::String(bytes.split_off(split * width), *kind);
+    let at = Matrix::translate(word[0].x, 0.).then(last.tm);
+    let mut head = vec![
+        op("q", vec![]),
+        op("BT", vec![]),
+        op("BMC", vec![crate::doc::name("ReversedChars")]),
+    ];
+    head.extend(text_state(last));
+    head.extend([
+        exact("Tm", at),
+        op("Tj", vec![suffix]),
+        op("EMC", vec![]),
+        op("ET", vec![]),
+        op("Q", vec![]),
+    ]);
+    ops.splice(start..start, head);
+    doc.set_page_content(page, walk::encode(ops)?)?;
+    Ok(true)
+}
+
 /// Changes chosen things together.
 pub fn change(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change) -> Result<()> {
     carry(doc, page, refs, q, None)
@@ -448,7 +554,62 @@ fn carry(doc: &mut Doc, page: usize, refs: &[ObjectRef], q: &Change, each: Optio
             }
         }
     }
-    checked(doc, id, &c, &touched, |doc| apply(doc, id, patches))?;
+    // A tilt can move a bracket into the reading direction of another line.
+    // The operators and their tags still agree, so verify what a reader copies.
+    let verify = !q.copy
+        && goes.iter().any(|(items, m)| {
+            !rests(*m)
+                && items.iter().any(|i| {
+                    let Item::Text(k) = i else {
+                        return false;
+                    };
+                    let text = all[*k].text();
+                    text.chars().any(crate::bidi::is_rtl) && text.chars().any(|c| crate::bidi::mirrored(c).is_some())
+                })
+        });
+    let brackets = |d: &Doc| -> Result<_> {
+        let bytes = d.single(page)?.save_quickly()?;
+        let read = crate::Pdfium::get()?.open(bytes, None)?.text(0)?;
+        let mut marks = std::collections::BTreeMap::<char, usize>::new();
+        let mut text = String::new();
+        // Line breaks can change after rotation, but word boundaries must survive.
+        let mut boundary = false;
+        for (c, _) in read.chars {
+            if c.is_whitespace() {
+                boundary = !text.is_empty();
+                continue;
+            }
+            if boundary {
+                text.push(' ');
+                boundary = false;
+            }
+            text.push(c);
+            if crate::bidi::mirrored(c).is_some() {
+                *marks.entry(c).or_default() += 1;
+            }
+        }
+        Ok((marks, text))
+    };
+    let original = verify.then(|| brackets(doc)).transpose()?;
+    checked(doc, id, &c, &touched, |doc| {
+        apply(doc, id, patches)?;
+        if let Some(before) = original {
+            if brackets(doc)?.0 != before.0 {
+                if let [Item::Text(k)] = picked.as_slice() {
+                    if q.order.is_none()
+                        && start_on_right(doc, id, &all[*k], &c, goes[0].1)?
+                        && brackets(doc)? == before
+                    {
+                        return Ok(());
+                    }
+                }
+                return Err(FfError::edit(
+                    "this position changes a bracket when copied. Move the text away from nearby lines or turn it less",
+                ));
+            }
+        }
+        Ok(())
+    })?;
     let (w, h) = geo.size();
     let mut past = false;
     for (list, u) in &goes {
@@ -509,8 +670,14 @@ pub fn delete(doc: &mut Doc, page: usize, items: &[Item]) -> Result<()> {
             }
         }
     }
+    let tags = touched
+        .shows
+        .iter()
+        .flat_map(|&k| &c.shows[k].tags)
+        .chain(touched.pictures.iter().flat_map(|&k| &c.pictures[k].tags))
+        .chain(touched.shapes.iter().flat_map(|&k| &c.shapes[k].tags));
+    patches.extend(Patch::unsay_all(tags));
     checked(doc, id, &c, &touched, |doc| apply(doc, id, patches))?;
-    doc.drop_actual_text(id)?;
     for (path, old) in pictures {
         release_picture(doc, id, &path, old)?;
     }
@@ -795,5 +962,68 @@ impl Follow {
     }
     pub fn annotations(&self, doc: &mut Doc, page: ObjectId) -> Result<()> {
         move_annotations(doc, page, &self.areas, self.by)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn painting_the_first_rtl_word_first_preserves_glyph_positions_and_ink() {
+        let mut d = Doc::open(include_bytes!("../tests/made/arabic.pdf"), None).unwrap();
+        let id = d.page(0).unwrap();
+        let geo = d.geo(id).unwrap();
+        let c = walk::walk(&d, id).unwrap();
+        let blocks = block::blocks(&c, &geo);
+        let b = blocks.iter().find(|b| b.text().contains("(2024)")).unwrap();
+        let u = Matrix::translate(-180., -240.)
+            .then(Matrix::scale(0.9, 0.9))
+            .then(Matrix::rotate(-10.))
+            .then(Matrix::translate(180., 240.));
+        let patches = b
+            .rows
+            .iter()
+            .flat_map(|r| &r.shows)
+            .map(|&k| shift_text(&c.shows[k], u).unwrap())
+            .collect();
+        apply(&mut d, id, patches).unwrap();
+        let snapshot = |doc: &Doc| {
+            let bytes = doc.single(0).unwrap().save_quickly().unwrap();
+            let image = crate::Pdfium::get()
+                .unwrap()
+                .open(bytes, None)
+                .unwrap()
+                .render(0, 288.)
+                .unwrap();
+            let mut glyphs = Vec::new();
+            for s in walk::walk(doc, id).unwrap().shows {
+                for g in s.glyphs {
+                    let (x, y) = s.matrix.apply(g.x, s.rise);
+                    glyphs.push((g.code, (x * 1000.).round() as i64, (y * 1000.).round() as i64));
+                }
+            }
+            glyphs.sort_unstable();
+            (image, glyphs)
+        };
+        let before = snapshot(&d);
+        assert!(start_on_right(&mut d, id, b, &c, u).unwrap());
+        let after = snapshot(&d);
+        assert_eq!(before.1, after.1);
+        // A reader may truncate fractional CID widths before adding them. At 288 dpi the
+        // accumulated difference for this word is below one pixel. Check both directions.
+        assert_eq!(before.0.dimensions(), after.0.dimensions());
+        for (src, dst) in [(&before.0, &after.0), (&after.0, &before.0)] {
+            for (x, y, p) in src.enumerate_pixels() {
+                if p[0] < 128 && dst.get_pixel(x, y)[0] >= 128 {
+                    assert!(
+                        (y.saturating_sub(1)..=(y + 1).min(dst.height() - 1))
+                            .any(|j| (x.saturating_sub(1)..=(x + 1).min(dst.width() - 1))
+                                .any(|i| dst.get_pixel(i, j)[0] < 128)),
+                        "ink lost at ({x}, {y})"
+                    );
+                }
+            }
+        }
     }
 }

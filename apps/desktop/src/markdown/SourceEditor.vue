@@ -558,6 +558,15 @@ function key(e: KeyboardEvent) {
     void (p === combo('undo') ? d.undo() : d.redo());
     return;
   }
+  if (/^Mod\+(Shift\+)?(Home|End)$/.test(p)) {
+    e.preventDefault();
+    const at = e.key === 'Home' ? 0 : l.length;
+    const anchor = e.shiftKey ? (backward ? s.end : s.start) : at;
+    backward = at < anchor;
+    d.extras.value = [];
+    d.selection.value = { start: Math.min(anchor, at), end: Math.max(anchor, at) };
+    return;
+  }
   if (p === 'Mod+A') {
     e.preventDefault();
     backward = false;

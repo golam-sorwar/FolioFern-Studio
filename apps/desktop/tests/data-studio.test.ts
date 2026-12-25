@@ -15,6 +15,8 @@ import {
   redoDecision,
   redoStep,
   removeStep,
+  reviewCheck,
+  sameTableContent,
   sliceWindow,
   suggestMappings,
   tableFromPdf,
@@ -251,6 +253,17 @@ function buildNineRowFixture(): ReconcileReport {
 }
 
 describe('a reviewed PDF table', () => {
+  it('keeps the last reviewed cell in a large PDF without spreading every cell as a call argument', () => {
+    const cells = Array.from({ length: 160000 }, (_, i) => ({
+      row: Math.floor(i / 16),
+      column: i % 16,
+      text: String(i),
+      doubt: '',
+    }));
+    const table = tableFromPdf({ name: 'large', columns: 16, parts: [], cells }, 'large.pdf');
+    expect(table.rows[9999]?.cells[15]).toBe('159999');
+  });
+
   it('keeps every cell and names the pages it came from', () => {
     const table = tableFromPdf(
       {
@@ -497,6 +510,62 @@ describe('reversible transform stack', () => {
     const s6 = addStep(undoStep(s5), dateStep);
     expect(canRedoStep(s6)).toBe(false);
     expect(s6.steps).toEqual([sortStep, dedupeStep, dateStep]);
+  });
+});
+
+describe('memory-friendly review and table checks', () => {
+  it('keeps the review check equal to hashing the whole entries JSON', () => {
+    const report = buildNineRowFixture();
+    const text = JSON.stringify(report.entries);
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    expect(reviewCheck(report)).toBe(`${report.entries.length}:${(hash >>> 0).toString(16)}`);
+  });
+
+  it('compares 100,000-row tables exactly without stringifying them', () => {
+    const rows = Array.from({ length: 100_000 }, (_, i) => ({
+      sourceRow: i + 2,
+      cells: [String(i + 1).padStart(6, '0'), '10.00'],
+    }));
+    const table: DataTable = {
+      sourceName: 'large-ledger.csv',
+      sourceKind: 'csv',
+      sheetName: null,
+      availableSheets: [],
+      delimiter: ',',
+      encoding: 'utf-8',
+      dateConvention: 'ymd',
+      headers: ['InvoiceNo', 'Amount'],
+      columns: [],
+      rows,
+      warnings: [],
+    };
+    const copy = { ...table, rows: rows.map((row) => ({ ...row, cells: [...row.cells] })) };
+    expect(sameTableContent(table, copy)).toBe(true);
+    copy.rows[99_999] = { sourceRow: 100_001, cells: ['100000', '10.01'] };
+    expect(sameTableContent(table, copy)).toBe(false);
+  });
+
+  it('compares table rows without stringifying them and notices changed cells', () => {
+    const left: DataTable = {
+      sourceName: 'a.csv',
+      sourceKind: 'csv',
+      sheetName: null,
+      availableSheets: [],
+      delimiter: ',',
+      encoding: 'utf-8',
+      dateConvention: 'ymd',
+      headers: ['id', 'amount'],
+      columns: [],
+      rows: [{ sourceRow: 2, cells: ['1', '10.00'] }],
+      warnings: [],
+    };
+    const right: DataTable = { ...left, sourceName: 'b.csv', warnings: [{ code: 'note', detail: 'x' }] };
+    expect(sameTableContent(left, right)).toBe(true);
+    expect(sameTableContent(left, { ...right, rows: [{ sourceRow: 2, cells: ['1', '10.01'] }] })).toBe(false);
+    expect(sameTableContent(left, { ...right, rows: [{ sourceRow: 2, cells: ['1', '10.00'], formulas: ['A1'] as never }] })).toBe(
+      false,
+    );
   });
 });
 

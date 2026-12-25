@@ -205,6 +205,12 @@ impl Fonts {
     }
     /// Shapes text in one face; the caller has checked that it holds every character.
     pub fn shape_in(&mut self, text: &str, face: usize) -> Result<Vec<Glyph>> {
+        if let Some(c) = text.chars().find(|c| c.is_control()) {
+            return Err(FfError::UnsupportedFont {
+                font: self.name(face),
+                detail: format!("no letter stands for control character U+{:04X}", c as u32),
+            });
+        }
         let parts = runs(text, self.from_right);
         self.shape_parts(parts.into_iter().map(|(t, back)| (face, t.to_owned(), back)).collect())
     }
@@ -307,21 +313,35 @@ impl Fonts {
             ttf_parser::Face::parse(FACES[f].1, 0)
                 .ok()
                 .and_then(|x| x.glyph_index(c))
-                .is_some()
+                .is_some_and(|g| g.0 != 0)
         };
-        let shown = |c: &(usize, char)| !c.1.is_control() && !matches!(c.1, '\u{FEFF}' | '\u{FE0E}' | '\u{FE0F}');
+        // Line breaks are handled by the caller that lays text out.
+        let shown = |c: &(usize, char)| !matches!(c.1, '\u{FEFF}' | '\r' | '\n');
         let mut out: Vec<(usize, char)> = Vec::new();
-        for (at, c) in text.char_indices().filter(shown) {
+        for (at, raw) in text.char_indices().filter(shown) {
+            let c = if raw == '\t' { ' ' } else { raw };
+            if c.is_control() {
+                return Err(FfError::UnsupportedFont {
+                    font: FACES[base].0.into(),
+                    detail: format!("no letter stands for control character U+{:04X}", c as u32),
+                });
+            }
             let bengali = matches!(c, '\u{0964}' | '\u{0965}' | '\u{0980}'..='\u{09FF}');
             // Neutral characters continue the current run so conjuncts and spaces shape together.
             let neutral = matches!(c, ' ' | '\u{200C}' | '\u{200D}');
-            // A mark stays with its letter wherever that letter's font has it.
-            let before = out
-                .last()
-                .map(|l| l.0)
-                .filter(|f| neutral || unicode_normalization::char::is_combining_mark(c) && self.has(*f, c));
+            let selector = matches!(c, '\u{FE0E}' | '\u{FE0F}');
+            // A mark or a presentation selector stays with its letter wherever it stands.
+            let before = out.last().map(|l| l.0).filter(|f| {
+                neutral || selector || unicode_normalization::char::is_combining_mark(c) && self.has(*f, c)
+            });
             let face = match before {
                 Some(f) => f,
+                None if selector => {
+                    return Err(FfError::UnsupportedFont {
+                        font: FACES[base].0.into(),
+                        detail: format!("no letter stands before “{c}”"),
+                    })
+                }
                 None if bengali && covers(beng, c) => beng,
                 None if neutral || covers(base, c) => base,
                 None if self.installed_too => self.borrow(&text[at..], c, style).ok_or_else(|| {

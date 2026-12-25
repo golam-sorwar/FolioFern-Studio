@@ -28,6 +28,10 @@ Under **Edit → Type**, a note above the paragraph says when lines have no room
 
 ## Compress a picture
 
+Choosing **Lossless** for WebP clears any byte limit. A saved size with format settings remembers this choice. Changing the output format clears the previous limit.
+
+**Use these settings on many images** starts from the originals. Covered, blurred and pixelated areas are visible again in the batch. Cancel and save each picture separately if those areas must stay hidden.
+
 Choose **Compress image** and open a picture. Compare the preview with the original before saving a copy. For a strict limit, “under 200 KB” allows at most 199,999 bytes. If keeping the selected quality prevents a match, review the dimensions and quality before changing them.
 
 **Divider**, **Side by side** and **Difference** show both pictures at the same spot, at 100, 200 or 400 %. Difference is black where nothing changed; 8× and 32× make small changes visible. The line below says how many pixels differ and by how much, measured in the two files. In the picture editor, **Compare** does the same with your edited picture before and after it is packed into its format.
@@ -45,6 +49,15 @@ Under **Background**, **Remove the background** finds the subject with a model o
 **Copy picture** puts the pixels on the clipboard, **Copy file** the finished file. Copy the file again if you close QuireHut before pasting something you have not saved.
 
 ![Image compression settings and preview](screenshots/compress.webp)
+
+## Capture and record
+
+Open **Capture and record** from the sidebar or search (for example *screenshot*, *snip*, *screen recorder*, *tutorial*, *scrolling screenshot*, *eyedropper* or *OCR*).
+
+- **Screenshot:** Choose **Area**, **Window** or **Display**, set an optional delay (3, 5 or 10 seconds), and pick PNG, JPEG or WebP. On macOS, QuireHut hides briefly and lets you select directly over other apps, with optional pointer and window shadow. **Guided scrolling capture** stitches frames you scroll yourself while skipping sticky headers and unchanged frames.
+- **Record video:** Pick a preset (**Everyday**, **Tutorial**, **Smooth demo**, **Vertical** or **Square**), turn on the microphone or computer sound where your system supports it, and optionally set a countdown or timed stop. While recording, use the persistent status bar, the floating always-on-top recording bar or the **Capture** menu to **Pause**, **Resume**, **Mute mic**, **Add bookmark** or **Stop**. Stop always keeps what was recorded.
+- **Inspect & annotate:** Open or paste any picture to **Copy image**, **Save**, **Annotate or redact** (irreversible redaction in Picture Studio), **Crop**, sample **Colour** values (HEX, RGB, HSL), **Measure** distances in pixels, cut or copy an **Area**, or **Read the text** with offline OCR.
+- **Recent captures & recovery:** Repeated screenshots and recordings stay independent in the **Recent captures** tray with their own status (**Unsaved**, **Saved**, **Recoverable** or **Incomplete**). Unsaved takes stay in local temporary storage until you save or discard them.
 
 ## Convert video or extract audio
 
@@ -70,6 +83,8 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 
 **Original** copies without loss, so it is quick, but parts then begin at the nearest key frame. The other choices cut exactly.
 
+**Add sound to a video** copies the picture stream as it is when the output format can hold its video codec, so only the sound is written again. Another output format that cannot hold the video codec, a quality choice that resizes the picture, or a picture setting converts the picture. **Original** is refused for adding, mixing or replacing sound because the new sound still has to be written.
+
 ## See work that is running
 
 **Batch** in the sidebar is one place for both. **Set up** runs the same steps on many files. **What’s running** lists what works and what waits, with speed and remaining time once they can be told. A number on Batch means something is still going. **Ctrl+J** (**⌘J** on a Mac) opens What’s running.
@@ -86,7 +101,8 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 
 1. Open **Copy files safely** and choose where the files come from and where they go.
 2. Look at the summary: what is there already, which names are taken and what is left out. Links are never followed.
-3. Choose **Copy**. Each copy is read back from the destination and compared before it counts.
+3. If you choose **Replace**, review the names and confirm. If the files change, check the list again. Retrying or resuming after restart does not renew replacement approval. Start a new transfer to approve replacements again.
+4. Choose **Copy**. Each copy is read back from the destination and compared before it counts.
 
 Originals stay unless you choose **Move instead of copy**. Then each one is removed after its copy was compared and the original was read once more. An original with tags or other details that can't be copied stays, and the list says so. If the drive is unplugged or full, connect it or make space, and choose **Go on**. Eject a drive before you unplug it.
 
@@ -118,7 +134,7 @@ Open it and choose **Scan**, then **Straighten the page**. Drag the corners if n
 
 Press **Ctrl+K** (**⌘K**) and type a request, such as "compress below 2 MB" or "extract pages 5-12". The steps are shown before anything runs.
 
-**Check document** shows what is in a PDF or picture. Choose **Check every page** for scans, resolution, missing letters and signatures.
+**Check document** shows what is in a PDF or picture. Choose **Check every page** for scans, resolution, missing letters, hidden text and signatures. A hidden-text finding names the page and kind, including invisible, white, tiny, clipped, covered and transparent text; text-recognition layers are marked apart.
 
 ## Edit a PDF
 
@@ -149,6 +165,8 @@ Saving or printing adds what you have typed or drawn but not yet added. If areas
 
 - **Ctrl+Enter** (⌘ Return) applies a paragraph and **Escape** leaves it unchanged. Arrow keys move a chosen item by one point, or ten with Shift.
 - When a letter is in neither the document nor your computer in the right font, you see a similar one and decide. You can also add the font from a file.
+- Joined letters in Bengali, Hindi, Arabic and mixed direction stay together when a line is rewritten. Characters with no available glyph, including most emoji, are refused instead of being left out; form fields show a warning when they use `?` instead.
+- Signing refuses a document with a broken signature or an existing certification that forbids changes already in the file.
 - **Find and replace** shows every match. Untick those you want to keep.
 - On a scan, choose **Turn into editable text…**, pick the paragraphs and check the words. The old letters are taken out of the picture.
 
@@ -158,9 +176,13 @@ Choose **PDF to Excel** and open the statement. All pages become one sheet calle
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
+Striped (banded) tables with wrapped multi-line rows and multi-page tables stay together. In Word, dark header shading is kept. In Excel, header text, merged cells and printed column widths are kept without cell shading or font colours. When text inside a table or around it (such as headings, notes or footers) is left out, the result names it with its page number in the warnings and on the **To check** sheet so you can review it with **Choose tables in a PDF**.
+
 If a row or column is divided in the wrong place, use **Choose tables in a PDF**. Switch between **Columns** and **Rows**, then drag a line, double-click it to remove it, or double-click a free place to add one. On the keyboard, the arrow keys move a line and Delete removes it. **Goes on with the table before it** joins or separates the parts on two pages.
 
 ## Markdown Studio
+
+Under **Other formats**, choose **Markdown with its files** and check the ZIP entries before saving. Pictures, file links, bibliographies and supported chart and map data can be included. Naming a file in a paragraph or ordinary code block does not attach it.
 
 Choose **Markdown Studio** on **Home** or under **All tools**, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. The place you were at stays.
 
@@ -201,6 +223,8 @@ On the command line: `quirehut-cli markdown README.md --with picture.png --conte
 
 ## Scan from a device
 
+While a scan or export starts, wait for the result before submitting again. After a partial export, check which pages were saved before closing.
+
 Choose **Scan from a device** and what you scan. On Linux this needs the SANE scanner software. Scanners on a network aren’t searched. Use **Test connection** to ask the scanner for its options without feeding a sheet, and **Refresh** to look again without losing your choices.
 
 - **Parts of the glass:** choose **Quick preview…**, draw around each part and choose **Scan**. **Photos on the glass** finds separate photos by itself.
@@ -213,9 +237,13 @@ Choose **Scan from a device** and what you scan. On Linux this needs the SANE sc
 
 ## Print
 
+**Stop after this file** lets the current file finish and leaves the rest pending. Passing a document to the system dialog does not tell QuireHut whether you printed or cancelled it. Submission to a queue does not confirm paper output. Check the printer before trying again.
+
 Choose a **Preset**, such as a draft, a booklet or a poster, or save your own settings as one. For a printer that prints one side, choose **Turn the pile by hand** under **Two-sided**, try two sheets with the calibration guide, and follow the reload steps. Page shortcuts include the current, selected, odd and even pages. Turn **Form values** off to hide filled answers from the printout. **Print several files** queues documents in order with a total, proof copy and explicit retry. The preview warns when pages would be cut off and the sheet count is the true physical count.
 
 ## Recognise text in scans
+
+Recognition uses the scan’s recorded resolution when available. Large PDF pages may use a lower resolution. TSV and hOCR give word boxes in pixels. JSON uses points and aligns selection boxes with the line height.
 
 60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, choose **Add or remove a language**, then **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
 
@@ -232,7 +260,7 @@ When filling a form in the document, the panel lists required fields, values tha
 ## Passwords and signatures
 
 - **Protect PDF** encrypts the file. A forgotten password cannot be recovered.
-- Limits on printing or copying depend on the reader respecting them.
+- Limits on printing, copying or editing depend on the reader respecting them. Files that open without a password (or once opened with their open password) can still be edited, merged or unlocked in QuireHut even when the author flagged changes as restricted; saving or unlocking writes a copy with those restrictions removed.
 - A **visual mark** (drawn, typed or a picture) is only a picture of a signature or initials. **Sign with a certificate** proves who signed and that nothing changed. Editing afterwards breaks it, so sign last.
 - **Check document** reports whether a file changed after signing. It reads revocation evidence already in the file and never looks online; missing evidence stays unknown.
 - If another program changes the file while you edit it, a warning offers **Compare**, **Save a working copy** and **Open the file again**. The changed original is never overwritten silently.
@@ -240,9 +268,15 @@ When filling a form in the document, the panel lists required fields, values tha
 
 ## Many files
 
+On the command line, choose a new file for `--state`. After interruption, use `--retry-failed` with that file and the same inputs, settings and destination. Keep the progress file beside the state file until recovery finishes.
+
 **Batch** runs the same steps on many files. One damaged file doesn't stop the rest. Save the steps as a recipe to reuse them, or attach them to a folder so new files are handled while the application is open.
 
 ## Data Studio
+
+In **Transform**, choose **Apply preview** before comparing. **Save steps** keeps one side’s steps as JSON, including search and filter values. It leaves out table rows. A report or a column mapping does not save these steps. Use **Load steps**, check the columns and apply the preview again.
+
+With **Keep unfinished work** on, Home can offer unsaved steps after an unexpected shutdown. Steps that were waiting still need **Apply preview**. Recovery copies can contain pasted rows, filters and replacements. For sensitive data, turn off **Keep local recovery copies for this tab** in Transform before adding steps. Detection of sensitive fields can miss private values. Save important steps separately.
 
 Finds what differs between two tables, such as a bank export and your own list. A table can be CSV, TSV, Excel, JSON, XML, HTML, Markdown, or cells you paste.
 
@@ -253,19 +287,21 @@ Finds what differs between two tables, such as a bank export and your own list. 
 
 A table you checked under **Choose tables in a PDF** can be opened here with its cells. The other tabs join, filter and clean a table. Your files are never changed.
 
-Amounts such as 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 2,300 or 12,50, is left out of the totals and listed. Review decisions are kept while the tab is open, so save an Excel or JSON report to keep them.
+Dates follow the chosen date convention, so `01/02/2025` read as day/month or month/day is compared by calendar day, not by its letters. Amounts such as 1,234.50, 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 13,734 or 12,50, is left out of the totals and transforms and listed rather than guessed as 13.734. Review decisions are kept while the tab is open, so save an Excel or JSON report to keep them.
 
 ## Updates
 
 Open **Settings → Updates** to check for a newer version by hand. QuireHut contacts GitHub Releases only when you ask, or once a day if **Check automatically** is on. Both network options are off by default. **Download in the background** downloads an offered update while you keep working; you still choose when to install it.
 
-The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut verifies the package signature and signed version, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an install fails, the current copy stays in place and says what to do next. The native menu has **Help → Update Settings…** and **Help → Check for Updates…** with keyboard shortcuts.
+The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut verifies the package signature and signed version, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an install fails, the current copy stays in place and says what to do next. Use **Help → Update Settings…** (⌘⌥U on Mac, Ctrl+Alt+U elsewhere) or **Help → Check for Updates…** (⌘⇧U on Mac, Ctrl+Shift+U elsewhere). Development builds can check and download. Installation requires a packaged app.
 
 A cancelled download stays cancelled until you press **Download update** or a newer version appears. QuireHut checks for free disk space before it downloads and before it installs.
 
 GitHub sees your IP address when QuireHut checks for an update. No account is needed, your files, history and settings are never sent, and no check happens while you work offline.
 
 ## Files
+
+Review the destination and the listed names before confirming a replacement. Review again after changing the folders, list or conflict policy. **Stop after this group** finishes the current group of up to 16 files. Reopen the same list and review again to continue.
 
 Every change is shown first, and nothing happens until you agree.
 
@@ -274,9 +310,13 @@ Every change is shown first, and nothing happens until you agree.
 - **Pack and open** ZIP, TAR and TAR.GZ. 7z can't be read or written. A password is used once and not kept.
 - **Offline transfer:** make a list of files with their checksums, then copy the files to another folder, each checked against the list. **Open a saved list** to use it later or on another computer. Files in the destination that match the list count as verified. To check a folder you received, choose it as both source and destination and press **Review**. A file counted as verified is read again every time. If the copy was changed or deleted, or you choose another folder, it is copied or reported again. The window shows how many files were in conflict, skipped or could not be copied.
 
+For a command-line manifest, choose a new output name. Choose a progress file separate from the list and the transferred files. Names differing only in letter case are reserved too.
+
 To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-safely).
 
 ## Developer Tools
+
+In **HAR Inspector**, move between pages to inspect requests. Revealing values affects the preview only. Copy and Save use the masked report across all pages, including webhook addresses, reset links and credentials under unexpected field names. From a terminal, `quirehut-cli har session.har` prints a masked JSON report. **Log Filter** and **.env** tools also mask recognised credentials and tokens by default in preview, copy and saved output. Check for private details in paths and custom fields before sharing.
 
 Small tools for text you would otherwise paste into a website. Everything stays on this computer, nothing is opened or sent, and secrets are hidden until you show them.
 
@@ -287,13 +327,33 @@ Small tools for text you would otherwise paste into a website. Everything stays 
 | Utilities | Regular expressions, UUIDs, times, cron |
 | Logs and .env | Filter a log, compare two .env files |
 | HAR and JWT | Read a recording of web traffic or a token. A token is read, not verified |
-| Design, QR and barcodes | Contrast of two colours, gradients, sizes, QR codes for links, Wi-Fi and contacts, and EAN-13 or Code 128 barcodes, saved as SVG or PNG |
+| Design, QR and barcodes | Contrast of two colours, gradients, sizes, sanitized HTML previews with mobile, tablet and desktop widths, text, source, local checks and tech info (including email headers from pasted email source), QR codes for links, Wi-Fi and contacts, and EAN-13 or Code 128 barcodes, saved as SVG or PNG |
+| Email Sandbox | Local SMTP capture for test apps, SQLite inbox, rendered/plain/header/raw inspection, attachments, validation, failure simulation, REST API and CLI examples |
+
+### Email Sandbox
+
+**Email Sandbox** is inside Developer Tools. Choose **Start sandbox** to listen on `127.0.0.1:1025` for SMTP and `127.0.0.1:8025` for the local REST API by default. It captures every message for any recipient and never forwards mail to real recipients. Start and stop it independently of other tools; it keeps capturing while you work elsewhere in QuireHut.
+
+The default project is ready with host `127.0.0.1` and port `1025`; generated username and password values are kept in the project and used in the setup examples. Create separate projects for separate applications. Each project has its own inbox, SMTP/API ports, optional authentication, identification colour, retention limits, routing tags, notifications and failure rules. Enable **Start automatically with QuireHut** when a project should start with the app. If a port is in use, the sandbox says so and suggests another port or stopping the other program.
+
+Open **Connection setup** for copyable examples generated from the current settings: Laravel, PHP, Node.js, Python, Django, Ruby on Rails, .NET, WordPress, Docker and generic SMTP, plus REST API and `quirehut-cli mail` examples. **Test connection** checks the local SMTP listener. **Send sample email** sends a real message through the SMTP listener into the inbox.
+
+The inbox shows unread and starred messages, tags, attachments, repeated-message markers, search, multiple selection, import/export, delete and clear with confirmation. Selecting a message opens Preview, Plain text, HTML source, Headers, Raw source, Attachments, Links, Checks and Developer tools. Verification codes, password-reset and activation links can be copied; EML and attachments can be saved locally. Links are never opened automatically.
+
+**Failure simulation** can reject or delay messages by sender, recipient, subject or message count, including temporary failure, permanent rejection, recipient rejection, authentication failure, slow response, connection interruption, message size rejection, rate limiting, selected-message failure and failure followed by a successful retry. **Disable all simulations** returns the project to normal capture.
+
+**Activity and storage** shows totals, today's count, active projects, accepted/rejected attempts, repeated messages, storage use and connection problems. Captured messages, attachments and settings stay in `email-sandbox.sqlite` under QuireHut's configuration folder and survive restarts.
+
+Both the SMTP listener and local REST API bind to loopback addresses only (`127.0.0.1`, `::1` or `localhost`). From a terminal, `quirehut-cli mail --api http://127.0.0.1:8025 list` lists messages; `wait`, `show`, `raw`, `attachments`, `attachment`, `codes`, `clear --yes`, `attempts`, `stats`, `simulations` and `disable-simulations` are also available. Nothing is sent to the internet, blacklists are not queried, and remote images and scripts stay blocked in previews.
 
 ## Capture
+
+Wait for the recording to finish saving before closing the tab. Cancelling discards that take. A new recording starts from the beginning.
 
 - **Screen picture.** Press **Take a screen picture** and choose what to share when the system asks. **Save picture…** keeps it.
 - **Recording.** Turn on **Record the microphone** for your voice, then **Start recording**. You can pause, stop or cancel, and one recording holds up to 4 GB. Save it before closing the application.
 - **Picture.** **Open a picture…**, then **Annotate or redact** (use **Solid** to remove what is underneath), **Read the text**, pick a colour or measure. Choose **Area** to drag a rectangle, then save or annotate only that part.
+- **On Mac**, if a request is refused, check **System Settings → Privacy & Security**. Look under **Microphone** or **Screen & System Audio Recording**. If you cancelled the request yourself, you can simply try again.
 - **On Windows**, **Record only an area** lets you draw the area after choosing the screen or window, and **Record computer sound** adds what the computer plays. The page says whether that sound is really being recorded. These two are not available on macOS or Linux.
 - **On Linux**, recording needs the GStreamer “bad” and “libav” plug-ins and the desktop's screen sharing. A recording can't play in the window, and needs **Repair** before trimming or converting.
 

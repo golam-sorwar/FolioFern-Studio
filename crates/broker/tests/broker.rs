@@ -537,6 +537,168 @@ fn merge_protect_unlock_split() {
     }
 }
 
+/// A file that opens without a password but restricts editing can be saved without restrictions.
+#[test]
+fn unlock_removes_restrictions_from_a_file_that_opens_freely() {
+    let a = app();
+    let f = a.file("statement.pdf", &document(2));
+    let g = a.folder();
+    let p = a.job(
+        json!([f]),
+        json!([{"op":"protect","user":"","owner":"owner","allow":{"print":true,"copy":true,"edit":false}}]),
+        json!({"destination":{"grant":g},"pattern":"restricted.pdf"}),
+    );
+    assert_eq!(p.state, JobState::Completed, "{p:?}");
+    let before = std::fs::read(a.path("out/restricted.pdf")).unwrap();
+    let opened = ff_pdf::Doc::open(&before, None).unwrap();
+    assert!(opened.was_encrypted && !opened.may_edit);
+    let locked = a.pick(&[a.path("out/restricted.pdf")]);
+    let info = a.call(json!({"do":"inspect","handle":locked["handle"]})).unwrap();
+    assert_eq!(info["info"]["mayEdit"], false, "{info}");
+    let u = a.job(
+        json!([locked]),
+        json!([{"op":"unlock"}]),
+        json!({"destination":{"grant":g},"pattern":"{stem}-unlocked.pdf"}),
+    );
+    assert_eq!(u.state, JobState::Completed, "{u:?}");
+    let after = std::fs::read(a.path("out/restricted-unlocked.pdf")).unwrap();
+    let plain = ff_pdf::Doc::open(&after, None).unwrap();
+    assert!(!plain.was_encrypted && plain.may_edit && plain.page_ids().len() == 2);
+    assert_eq!(ff_pdf::Pdfium::get().unwrap().open(after, None).unwrap().pages, 2);
+}
+
+/// Restricted files can be edited and merged without the permissions password.
+#[test]
+fn editing_and_merging_work_on_a_file_with_author_restrictions() {
+    let a = app();
+    let f = a.file("statement.pdf", &document(2));
+    let g = a.folder();
+    let p = a.job(
+        json!([f]),
+        json!([{"op":"protect","user":"","owner":"owner","allow":{"print":true,"copy":true,"edit":false}}]),
+        json!({"destination":{"grant":g},"pattern":"restricted.pdf"}),
+    );
+    assert_eq!(p.state, JobState::Completed, "{p:?}");
+    let locked = a.pick(&[a.path("out/restricted.pdf")]);
+    let info = a.call(json!({"do":"inspect","handle":locked["handle"]})).unwrap();
+    assert_eq!(info["info"]["mayEdit"], false, "{info}");
+
+    let rotated = a.job(
+        json!([locked]),
+        json!([{"op":"rotate-pages","pages":"all","degrees":90}]),
+        json!({"destination":{"grant":g},"pattern":"{stem}-turned.pdf"}),
+    );
+    assert_eq!(rotated.state, JobState::Completed, "{rotated:?}");
+    let turned = std::fs::read(a.path("out/restricted-turned.pdf")).unwrap();
+    let d = ff_pdf::Doc::open(&turned, None).unwrap();
+    assert!(!d.was_encrypted && d.page_ids().len() == 2);
+
+    let merged = a.job(
+        json!([locked]),
+        json!([{"op":"assemble","items":[{"input":0,"pages":"all","rotate":0}]}]),
+        json!({"destination":{"grant":g},"pattern":"{stem}-merged.pdf"}),
+    );
+    assert_eq!(merged.state, JobState::Completed, "{merged:?}");
+
+    let s = a.call(json!({"do":"open","handle":locked["handle"]})).unwrap();
+    let id = s["session"].clone();
+    let draft = a.call(json!({
+        "do":"draft","session":id,
+        "op":{"op":"edit-text","page":0,"block":0,"old":"Page 1 text","text":"Page A text"}
+    }));
+    assert!(draft.is_ok(), "{draft:?}");
+    let e = a
+        .call(json!({"do":"edit","session":id,"op":{"op":"rotate-pages","pages":"1","degrees":90},"extras":[]}))
+        .unwrap();
+    assert_eq!(e["dirty"], true, "{e:?}");
+    *a.shell.save.lock().unwrap() = Some(a.path("out/edited.pdf"));
+    let grant = a.call(json!({"do":"pickSave","name":"edited.pdf"})).unwrap()["grant"].clone();
+    let saved = a
+        .call(json!({"do":"saveSession","session":id,"grant":grant,"replaceOriginal":false}))
+        .unwrap();
+    assert_eq!(saved["dirty"], false, "{saved:?}");
+    let edited = std::fs::read(a.path("out/edited.pdf")).unwrap();
+    let d = ff_pdf::Doc::open(&edited, None).unwrap();
+    assert!(!d.was_encrypted && d.page_ids().len() == 2);
+}
+
+/// The Email Sandbox commands start a loopback listener, capture real SMTP mail and expose it to the interface.
+#[test]
+fn email_sandbox_commands_capture_messages_and_never_deliver() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let a = app();
+    let free = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let ws = a.call(json!({"do":"mailWorkspace"})).unwrap();
+    let mut project = ws["projects"][0]["project"].clone();
+    let smtp_port = free();
+    let api_port = free();
+    project["smtpPort"] = json!(smtp_port);
+    project["apiPort"] = json!(api_port);
+    let view = a.call(json!({"do":"mailUpdateProject","project":project})).unwrap();
+    assert_eq!(view["project"]["smtpPort"], smtp_port);
+    let status = a.call(json!({"do":"mailStartProject","project":"default"})).unwrap();
+    assert_eq!(
+        (status["smtpRunning"].as_bool(), status["apiRunning"].as_bool()),
+        (Some(true), Some(true))
+    );
+    let test = a.call(json!({"do":"mailTestConnection","project":"default"})).unwrap();
+    assert_eq!(test["ok"], true, "{test}");
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", smtp_port)).unwrap();
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    assert!(line.starts_with("220"));
+    let send = |s: &mut std::net::TcpStream, l: &str| {
+        s.write_all(l.as_bytes()).unwrap();
+        s.write_all(b"\r\n").unwrap();
+        s.flush().unwrap();
+    };
+    for cmd in [
+        "EHLO broker.test",
+        "MAIL FROM:<app@example.test>",
+        "RCPT TO:<user@example.test>",
+        "DATA",
+    ] {
+        send(&mut s, cmd);
+        loop {
+            line.clear();
+            r.read_line(&mut line).unwrap();
+            if line.len() < 4 || &line[3..4] != "-" {
+                break;
+            }
+        }
+    }
+    send(&mut s, "From: App <app@example.test>\r\nTo: user@example.test\r\nSubject: Broker SMTP 778899\r\n\r\nHello from broker test");
+    send(&mut s, ".");
+    loop {
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        if line.starts_with("250") {
+            break;
+        }
+    }
+    send(&mut s, "QUIT");
+    let inbox = a
+        .call(json!({"do":"mailInbox","project":"default","query":{"search":"778899"}}))
+        .unwrap();
+    assert_eq!(inbox["total"], 1, "{inbox}");
+    let id = inbox["messages"][0]["id"].as_i64().unwrap();
+    assert_eq!(inbox["messages"][0]["subject"], "Broker SMTP 778899");
+    let detail = a
+        .call(json!({"do":"mailMessage","project":"default","id":id,"markRead":true}))
+        .unwrap();
+    assert_eq!(detail["message"]["read"], true);
+    assert!(detail["text"].as_str().unwrap().contains("Hello from broker test"));
+    let sample = a
+        .call(json!({"do":"mailSendSample","project":"default","to":"dev@example.test"}))
+        .unwrap();
+    assert_eq!(sample["accepted"], true, "{sample}");
+    let stopped = a.call(json!({"do":"mailStopProject","project":"default"})).unwrap();
+    assert_eq!(stopped["smtpRunning"], false);
+    a.b.close();
+}
+
 /// Every PDF tool produces an openable result from the same document.
 #[test]
 fn every_pdf_tool_runs() {
@@ -645,10 +807,14 @@ fn languages_are_added_used_and_removed() {
         Ok(_) => assert!(here("cym")),
         o => panic!("{o:?}"),
     }
-    let model = std::path::PathBuf::from("/usr/share/tesseract-ocr/5/tessdata/eng.traineddata");
-    if !model.is_file() {
+    let Some(model) = ["/usr/share/tesseract-ocr/5", "/opt/homebrew/share", "/usr/local/share"]
+        .iter()
+        .map(|dir| PathBuf::from(dir).join("tessdata/eng.traineddata"))
+        .find(|file| file.is_file())
+    else {
+        eprintln!("SKIP OCR import: eng.traineddata unavailable");
         return;
-    }
+    };
     // The copy gets its place from its content, whatever the file is called.
     let mine = a.path("somebody.traineddata");
     std::fs::copy(&model, &mine).unwrap();
@@ -2185,6 +2351,59 @@ fn review_decisions_survive_a_crash() {
     );
     a.call(json!({"do":"forgetUnsaved","id":l[0]["id"]})).unwrap();
     assert!(!kept.exists(), "{:?}", parts(&a));
+
+    // Undoing a saved decision returns to zero decisions, but the review is still unsaved.
+    let mut reversed = from(json!([]));
+    reversed["left"]["handle"] = a.file("again.csv", b"id,amount\nA1,10\n")["handle"].clone();
+    assert_eq!(keep(&a, vec![], Some(reversed)), true);
+    restart(&mut a);
+    let list = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["changes"], 0);
+    assert_eq!(
+        list[0]["name"],
+        "Comparison of again.csv and Pasted cells (no decisions)"
+    );
+    let recovered = a.call(json!({"do":"recover","id":list[0]["id"]})).unwrap();
+    assert_eq!(recovered["review"]["decisions"], json!([]));
+    assert_eq!(recovered["review"]["check"], "7:abc");
+    assert_eq!(
+        recovered["review"]["right"]["table"]["rows"][0]["cells"],
+        json!(["A1", "11"])
+    );
+    a.call(json!({"do":"forgetUnsaved","id":list[0]["id"]})).unwrap();
+    assert!(!kept.exists());
+
+    // A single table can have applied steps followed by edits that are still queued.
+    let sort = json!({"op":"sort","column":"id","numeric":false,"descending":true});
+    let transforms = json!({
+        "left":{"steps":[],"applied":[],"saved":true},
+        "right":{"steps":[sort,{"op":"remove-duplicates","columns":["id"],"keepLast":false}],
+                 "applied":[sort],"saved":false}
+    });
+    let mut recipe = from(json!([]));
+    recipe["left"]["handle"] = Value::Null;
+    recipe["transforms"] = transforms.clone();
+    recipe["check"] = json!("");
+    assert_eq!(keep(&a, vec![], Some(recipe.clone())), true);
+    // Both temporary tables are already on disk when an unnamed draft is refused.
+    let previous = parts(&a);
+    recipe["left"]["table"] = table("");
+    recipe["right"]["table"] = table("");
+    assert!(a
+        .call(json!({"do":"keepReview","review":"r1","decisions":[],"from":recipe}))
+        .is_err());
+    assert_eq!(parts(&a), previous);
+    restart(&mut a);
+    let list = a.call(json!({"do":"unsaved"})).unwrap();
+    assert_eq!(list[0]["changes"], 2);
+    assert_eq!(list[0]["name"], "Table steps for Pasted cells");
+    let r = a.call(json!({"do":"recover","id":list[0]["id"]})).unwrap();
+    assert_eq!(r["review"]["transforms"], transforms);
+    assert_eq!(r["review"]["left"], json!({"empty":true}));
+    assert_eq!(r["review"]["right"]["table"]["rows"][0]["cells"], json!(["A1", "11"]));
+    a.call(json!({"do":"forgetUnsaved","id":list[0]["id"]})).unwrap();
+    assert!(!kept.exists());
 }
 
 #[test]
@@ -2222,6 +2441,17 @@ fn review_decisions_are_not_written_down_when_they_may_not_be() {
     assert_eq!(a.call(ask(json!([locked]))).unwrap(), true);
     assert!(!kept.exists());
 
+    let mut recipe = ask(json!([locked]));
+    recipe["from"]["transforms"] = json!({
+        "left":{"steps":[{"op":"append"}],"applied":[],"saved":false},
+        "right":{"steps":[],"applied":[],"saved":true}
+    });
+    assert!(a.call(recipe.clone()).is_err());
+    recipe["from"]["origins"] = json!(["no-longer-open"]);
+    assert!(a.call(recipe.clone()).is_err());
+    assert!(!kept.exists());
+    recipe["from"]["origins"] = json!([]);
+
     // The setting is off: what was kept goes, and nothing new is written.
     a.call(ask(json!([]))).unwrap();
     let mut settings = a.call(json!({"do":"settings"})).unwrap();
@@ -2229,6 +2459,7 @@ fn review_decisions_are_not_written_down_when_they_may_not_be() {
     a.call(json!({"do":"setSettings","settings":settings})).unwrap();
     assert!(!kept.exists());
     a.call(ask(json!([]))).unwrap();
+    assert_eq!(a.call(recipe).unwrap(), true);
     assert!(!kept.exists());
     assert!(a
         .call(json!({"do":"keepReview","review":"../x","decisions":decisions}))

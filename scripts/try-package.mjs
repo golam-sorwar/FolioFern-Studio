@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Installs a finished installer on a throw-away machine and uses it: `node scripts/try-package.mjs windows-x64`.
 // Meant for build servers. It changes the computer it runs on.
+import { measureIdle } from '../tests/fixtures/mac-idle.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -56,6 +57,7 @@ mkdirSync(config, { recursive: true });
 writeFileSync(join(config, 'settings.json'), JSON.stringify(kept));
 writeFileSync(join(config, 'recents.json'), JSON.stringify([listed]));
 
+const expectedVersion = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8')).version;
 let dir;
 if (platform === 'linux') {
   run('sudo', ['apt-get', 'install', '-y', '--no-install-recommends', file('.deb')]);
@@ -75,6 +77,15 @@ if (platform === 'linux') {
   assert.deepEqual(readFileSync(info), previous, 'a bad download changed the installed app');
   writeFileSync(join(served, 'SHA256SUMS.txt'), `${createHash('sha256').update(data).digest('hex')}  ${n}\n`);
   install();
+  // A stale release link must not replace a newer install.
+  const installedVersion = () => execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', info], { encoding: 'utf8' }).trim();
+  assert.equal(installedVersion(), expectedVersion, 'installer copied a different version');
+  const shipped = readFileSync(info);
+  run('plutil', ['-replace', 'CFBundleShortVersionString', '-string', '9999.0.0', info]);
+  const newer = readFileSync(info);
+  assert.throws(install, 'a downgrade was accepted');
+  assert.deepEqual(readFileSync(info), newer, 'a downgrade changed the installed app');
+  writeFileSync(info, shipped);
   // Once more, as an update, and once by hand as most people do it.
   install();
   run('rm', ['-rf', '/Applications/QuireHut.app']);
@@ -85,6 +96,7 @@ if (platform === 'linux') {
     run('xcrun', ['stapler', 'validate', '/Applications/QuireHut.app']);
     run('spctl', ['--assess', '--type', 'execute', '--verbose', '/Applications/QuireHut.app']);
   }
+  assert.equal(installedVersion(), expectedVersion, 'the disk image has a different version');
   dir = '/Applications/QuireHut.app/Contents/MacOS';
 } else {
   run(file('-setup.exe'), ['/S']);
@@ -94,6 +106,7 @@ if (platform === 'linux') {
 console.log(readdirSync(dir).filter((f) => /quirehut/i.test(f)));
 const exe = platform === 'win32' ? '.exe' : '';
 const cli = join(dir, `quirehut-cli${exe}`);
+assert.equal(execFileSync(cli, ['--version'], { encoding: 'utf8' }).trim(), `quirehut-cli ${expectedVersion}`);
 
 // The engine, the worker and the fonts must all be found from the installed place.
 const work = mkdtempSync(join(tmpdir(), 'ff-try-'));
@@ -200,7 +213,11 @@ try {
 } catch (e) {
   console.log(`No picture of the screen: ${e.message}`);
 }
-close(child);
+try {
+  if (platform === 'darwin') await measureIdle(child);
+} finally {
+  close(child);
+}
 await wait(2000);
 for (const [k, v] of Object.entries(kept))
   assert.deepEqual(JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))[k], v, `the update lost the setting ${k}`);

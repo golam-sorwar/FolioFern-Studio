@@ -467,11 +467,20 @@ fn precheck(source: &[u8], view: &Doc, extra: &Extra) -> Result<()> {
         return Err(FfError::invalid("remove the password before signing"));
     }
     let existing = verify(source);
-    let locked =
-        (view.catalog()?.has(b"Perms") && existing.iter().any(|s| s.integrity != Integrity::Broken) && certified(view))
-            || existing
-                .iter()
-                .any(|s| s.certified == Some(1) && s.integrity != Integrity::Broken);
+    if clean_index(source, view) && existing.iter().any(|s| s.integrity == Integrity::Broken) {
+        return Err(FfError::invalid(
+            "this document has a broken signature; save a copy without signatures before signing",
+        ));
+    }
+    if existing
+        .iter()
+        .any(|s| s.certified.is_some() && s.allowed == Some(false))
+    {
+        return Err(FfError::invalid(
+            "an existing signature does not allow the changes already in this document",
+        ));
+    }
+    let locked = (view.catalog()?.has(b"Perms") && certified(view)) || existing.iter().any(|s| s.certified == Some(1));
     if locked {
         return Err(FfError::invalid(
             "the author certified this document against further changes",

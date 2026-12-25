@@ -6,6 +6,7 @@ use crate::{
     Pdfium,
 };
 use ff_core::{CleanPart, FfError, HiddenItem, Result};
+use image::GenericImageView;
 use lopdf::{content::Operation, Dictionary, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet};
 
@@ -245,40 +246,283 @@ fn words(s: &walk::Show) -> String {
 }
 /// Paints solid enough to hide what is below it.
 fn solid(doc: &Doc, page: ObjectId, s: &walk::Shape) -> bool {
+    if !(s.filled && s.simple && !s.shade && s.bounds[2] - s.bounds[0] > 3.0 && s.bounds[3] - s.bounds[1] > 3.0) {
+        return false;
+    }
     let res = doc.resources(page);
-    s.filled
-        && s.simple
-        && !s.shade
-        && s.bounds[2] - s.bounds[0] > 3.0
-        && s.bounds[3] - s.bounds[1] > 3.0
-        && s.at.look.states.iter().all(|o| {
-            let d = o
-                .operands
-                .first()
-                .and_then(|n| n.as_name().ok())
-                .and_then(|n| doc.sub(doc.sub(&res, "ExtGState")?, &String::from_utf8_lossy(n)));
+    let (mut alpha, mut blend_ok) = (1.0, true);
+    for o in &s.at.look.states {
+        if o.operator != "gs" {
+            continue;
+        }
+        let Some(d) = o
+            .operands
+            .first()
+            .and_then(|n| n.as_name().ok())
+            .and_then(|n| doc.sub(doc.sub(&res, "ExtGState")?, std::str::from_utf8(n).ok()?))
+        else {
             // A state that can't be looked up here may be transparent, so nothing is claimed.
-            o.operator != "gs"
-                || d.is_some_and(|d| {
-                    doc.key(d, "ca").and_then(num).is_none_or(|a| a > 0.99)
-                        && doc
-                            .key(d, "BM")
-                            .is_none_or(|b| b.as_name().is_ok_and(|n| matches!(n, b"Normal" | b"Compatible")))
-                })
-        })
+            return false;
+        };
+        if let Some(a) = doc.key(d, "ca").and_then(num) {
+            alpha = a;
+        }
+        if let Some(b) = doc.key(d, "BM").and_then(|b| b.as_name().ok()) {
+            blend_ok = matches!(b, b"Normal" | b"Compatible");
+        }
+    }
+    alpha > 0.99 && blend_ok
 }
+/// Why text is not visible on the page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HiddenKind {
+    Invisible,
+    Transparent,
+    White,
+    Tiny,
+    Clipped,
+    Recognised,
+}
+
+impl HiddenKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Invisible => "invisible text",
+            Self::Transparent => "transparent text",
+            Self::White => "white text",
+            Self::Tiny => "tiny text",
+            Self::Clipped => "clipped text",
+            Self::Recognised => "recognised text over a picture",
+        }
+    }
+
+    /// Legitimate recognition layers over a scan are not suspicious by themselves.
+    fn suspicious(self) -> bool {
+        self != Self::Recognised
+    }
+}
+
+#[derive(Clone)]
+struct HiddenShow {
+    path: Vec<usize>,
+    kind: HiddenKind,
+}
+
 /// What the content of one page hides.
 #[derive(Default)]
 struct Page {
     /// Operators whose result nobody sees, by reason.
-    unseen: Vec<Vec<usize>>,
+    unseen: Vec<HiddenShow>,
     outside: Vec<Vec<usize>>,
+    outside_text: usize,
     /// Text or pictures still whole below something that covers or crops them.
     covered: Vec<String>,
+    covered_text: usize,
 }
+
+fn near_white(hex: &str) -> bool {
+    let Some(rgb) = hex.strip_prefix('#') else {
+        return false;
+    };
+    if rgb.len() != 6 {
+        return false;
+    }
+    let channel = |i: usize| u8::from_str_radix(&rgb[i..i + 2], 16).ok();
+    matches!((channel(0), channel(2), channel(4)), (Some(r), Some(g), Some(b)) if r >= 245 && g >= 245 && b >= 245)
+}
+
+fn shown_size(s: &walk::Show) -> f64 {
+    let m = s.matrix.0;
+    let scale = (m[2] * m[2] + m[3] * m[3])
+        .sqrt()
+        .max((m[0] * m[0] + m[1] * m[1]).sqrt());
+    if scale.is_finite() {
+        s.size.abs() * scale
+    } else {
+        s.size.abs()
+    }
+}
+
+fn alpha_hidden(doc: &Doc, res: &Dictionary, s: &walk::Show) -> bool {
+    let mut fill = 1.0;
+    let mut stroke = 1.0;
+    for op in &s.at.look.states {
+        if op.operator != "gs" {
+            continue;
+        }
+        let Some(name) = op.operands.first().and_then(|o| o.as_name().ok()) else {
+            continue;
+        };
+        let Some(state) = doc
+            .sub(res, "ExtGState")
+            .and_then(|states| std::str::from_utf8(name).ok().and_then(|k| doc.sub(states, k)))
+        else {
+            continue;
+        };
+        if let Some(v) = doc.key(state, "ca").and_then(num) {
+            fill = v;
+        }
+        if let Some(v) = doc.key(state, "CA").and_then(num) {
+            stroke = v;
+        }
+    }
+    let stroke_only = matches!(s.mode, 1 | 5);
+    (if stroke_only { stroke } else { fill }) <= 0.02
+}
+
+fn box_area(b: [f64; 4]) -> f64 {
+    (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
+}
+
+fn glyph_hit(s: &walk::Show, c: &[f64; 4]) -> bool {
+    s.glyphs.iter().filter(|g| !g.text.trim().is_empty()).any(|g| {
+        let (x, y) = s.matrix.apply(g.x + g.advance / 2.0, s.rise + 0.3 * s.size);
+        c[0] <= x && x <= c[2] && c[1] <= y && y <= c[3]
+    })
+}
+
+fn ocr_font(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("scantext") || lower.contains("glyphless") || lower.starts_with("ocr")
+}
+
+fn over_picture(c: &walk::Contents, b: [f64; 4]) -> bool {
+    let area = box_area(b);
+    c.pictures.iter().any(|p| {
+        p.width >= 32 && p.height >= 32 && {
+            let pb = p.bounds();
+            let seen = [b[0].max(pb[0]), b[1].max(pb[1]), b[2].min(pb[2]), b[3].min(pb[3])];
+            let part = box_area(seen);
+            area > 0.0 && part >= 0.5 * area
+        }
+    })
+}
+
+/// Checks whether the region of `p` covered by `overlap` is uniformly near-white.
+/// Returns `false` conservatively when the picture cannot be decoded or contains darker pixels.
+fn picture_is_light_under(doc: &Doc, p: &walk::Picture, overlap: [f64; 4]) -> bool {
+    if p.width == 0 || p.height == 0 || u64::from(p.width) * u64::from(p.height) > 16_000_000 {
+        return false;
+    }
+    let full = p.matrix.bounds([0.0, 0.0, 1.0, 1.0]);
+    let fw = full[2] - full[0];
+    let fh = full[3] - full[1];
+    if fw <= 1e-6 || fh <= 1e-6 {
+        return false;
+    }
+    let Some(id) = p.id else {
+        return false;
+    };
+    let Ok(Object::Stream(stream)) = doc.d.get_object(id) else {
+        return false;
+    };
+    let Ok(Some(img)) = images::pixels(doc, stream) else {
+        return false;
+    };
+    let (iw, ih) = img.dimensions();
+    if iw == 0 || ih == 0 {
+        return false;
+    }
+    let u0 = ((overlap[0] - full[0]) / fw).clamp(0.0, 1.0);
+    let u1 = ((overlap[2] - full[0]) / fw).clamp(0.0, 1.0);
+    let v0 = (1.0 - (overlap[3] - full[1]) / fh).clamp(0.0, 1.0);
+    let v1 = (1.0 - (overlap[1] - full[1]) / fh).clamp(0.0, 1.0);
+    let x0 = ((u0 * f64::from(iw - 1)).floor() as u32).min(iw - 1);
+    let x1 = ((u1 * f64::from(iw - 1)).ceil() as u32).min(iw - 1);
+    let y0 = ((v0 * f64::from(ih - 1)).floor() as u32).min(ih - 1);
+    let y1 = ((v1 * f64::from(ih - 1)).ceil() as u32).min(ih - 1);
+    let steps_x = (x1.saturating_sub(x0) + 1).min(8);
+    let steps_y = (y1.saturating_sub(y0) + 1).min(8);
+    let mut min_lum = 255.0_f64;
+    let mut sum_lum = 0.0_f64;
+    let mut count = 0u32;
+    for sy in 0..steps_y {
+        let y = if steps_y <= 1 {
+            y0
+        } else {
+            y0 + (y1 - y0) * sy / (steps_y - 1)
+        };
+        for sx in 0..steps_x {
+            let x = if steps_x <= 1 {
+                x0
+            } else {
+                x0 + (x1 - x0) * sx / (steps_x - 1)
+            };
+            let px = img.get_pixel(x, y);
+            let a = f64::from(px[3]) / 255.0;
+            let r = f64::from(px[0]) * a + 255.0 * (1.0 - a);
+            let g = f64::from(px[1]) * a + 255.0 * (1.0 - a);
+            let b = f64::from(px[2]) * a + 255.0 * (1.0 - a);
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            min_lum = min_lum.min(lum);
+            sum_lum += lum;
+            count += 1;
+        }
+    }
+    count > 0 && min_lum >= 235.0 && (sum_lum / f64::from(count)) >= 242.0
+}
+
+fn on_dark_background(doc: &Doc, c: &walk::Contents, s: &walk::Show, b: [f64; 4]) -> bool {
+    let below = c.shapes.iter().any(|shape| {
+        shape.path < s.path
+            && shape.filled
+            && !shape.shade
+            && box_area(shape.bounds) > 4.0
+            && !near_white(&shape.at.fill)
+            && glyph_hit(s, &shape.bounds)
+    });
+    if below {
+        return true;
+    }
+    c.pictures.iter().any(|p| {
+        p.path < s.path && p.width >= 32 && p.height >= 32 && {
+            let pb = p.bounds();
+            let overlap = [b[0].max(pb[0]), b[1].max(pb[1]), b[2].min(pb[2]), b[3].min(pb[3])];
+            box_area(overlap) > 0.5 * box_area(b) && glyph_hit(s, &pb) && !picture_is_light_under(doc, p, overlap)
+        }
+    })
+}
+
+fn same_colour_below(c: &walk::Contents, s: &walk::Show) -> bool {
+    if s.at.fill.is_empty() {
+        return false;
+    }
+    c.shapes.iter().any(|shape| {
+        shape.path < s.path && shape.filled && !shape.shade && shape.at.fill == s.at.fill && glyph_hit(s, &shape.bounds)
+    })
+}
+
+fn clipped_away(s: &walk::Show, crop: [f64; 4], clip: Option<[f64; 4]>) -> bool {
+    let Some(clip) = clip else {
+        return false;
+    };
+    let limit = [
+        clip[0].max(crop[0]),
+        clip[1].max(crop[1]),
+        clip[2].min(crop[2]),
+        clip[3].min(crop[3]),
+    ];
+    if limit[2] <= limit[0] || limit[3] <= limit[1] {
+        return true;
+    }
+    !s.glyphs.iter().filter(|g| !g.text.trim().is_empty()).any(|g| {
+        let (x, y) = s.matrix.apply(g.x + g.advance / 2.0, s.rise + 0.3 * s.size);
+        limit[0] <= x && x <= limit[2] && limit[1] <= y && y <= limit[3]
+    })
+}
+
+/// Text that is not shown as ordinary page text, with the reason and whether it looks suspicious.
+#[derive(Clone, Copy)]
+pub(crate) struct TextIssue {
+    pub page: usize,
+    pub kind: &'static str,
+    pub suspicious: bool,
+}
+
 fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
     let c = walk::walk(doc, page)?;
     let crop = doc.geo(page)?.crop;
+    let res = doc.resources(page);
     let mut out = Page::default();
     let covers: Vec<&walk::Shape> = c.shapes.iter().filter(|s| solid(doc, page, s)).take(2000).collect();
     // Marks that a viewer shows over the page and that anyone can delete.
@@ -301,20 +545,70 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
         let b = text_box(s);
         if !meet(b, crop) {
             out.outside.push(s.path.clone());
+            out.outside_text += 1;
             continue;
         }
+        let hit = |c: &[f64; 4]| glyph_hit(s, c);
         if s.mode == 3 || s.mode == 7 {
-            out.unseen.push(s.path.clone());
+            let kind = if s.mode == 3 && (over_picture(&c, b) || ocr_font(&s.font.name)) {
+                HiddenKind::Recognised
+            } else {
+                HiddenKind::Invisible
+            };
+            out.unseen.push(HiddenShow {
+                path: s.path.clone(),
+                kind,
+            });
             continue;
         }
-        let hit = |c: &[f64; 4]| {
-            s.glyphs.iter().filter(|g| !g.text.trim().is_empty()).any(|g| {
-                let (x, y) = s.matrix.apply(g.x + g.advance / 2.0, s.rise + 0.3 * s.size);
-                c[0] <= x && x <= c[2] && c[1] <= y && y <= c[3]
-            })
-        };
+        if alpha_hidden(doc, &res, s) {
+            out.unseen.push(HiddenShow {
+                path: s.path.clone(),
+                kind: HiddenKind::Transparent,
+            });
+            continue;
+        }
+        if shown_size(s) <= 1.5 {
+            out.unseen.push(HiddenShow {
+                path: s.path.clone(),
+                kind: HiddenKind::Tiny,
+            });
+            continue;
+        }
+        if near_white(&s.at.fill) && !on_dark_background(doc, &c, s, b) {
+            out.unseen.push(HiddenShow {
+                path: s.path.clone(),
+                kind: HiddenKind::White,
+            });
+            continue;
+        }
+        if clipped_away(s, crop, s.at.clip) {
+            out.unseen.push(HiddenShow {
+                path: s.path.clone(),
+                kind: HiddenKind::Clipped,
+            });
+            continue;
+        }
+        if same_colour_below(&c, s) {
+            out.unseen.push(HiddenShow {
+                path: s.path.clone(),
+                kind: HiddenKind::Invisible,
+            });
+            continue;
+        }
         if covers.iter().any(|c| c.path > s.path && hit(&c.bounds)) || marks.iter().any(hit) {
             out.covered.push(words(s));
+            out.covered_text += 1;
+            continue;
+        }
+        if c.pictures.iter().any(|p| {
+            p.path > s.path && p.width >= 32 && p.height >= 32 && box_area(p.bounds()) > 100.0 && {
+                let pb = p.bounds();
+                meet(pb, b) && hit(&pb)
+            }
+        }) {
+            out.covered.push(words(s));
+            out.covered_text += 1;
         }
     }
     for p in &c.pictures {
@@ -346,6 +640,38 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
         }
     }
     Ok(out)
+}
+
+/// Invisible, white, tiny, clipped and covered text, with legitimate OCR layers marked apart.
+pub(crate) fn text_issues(doc: &Doc) -> Vec<TextIssue> {
+    let mut out = Vec::new();
+    for (page, id) in doc.page_ids().into_iter().enumerate() {
+        let Ok(p) = look(doc, id) else {
+            continue;
+        };
+        for h in p.unseen {
+            out.push(TextIssue {
+                page,
+                kind: h.kind.label(),
+                suspicious: h.kind.suspicious(),
+            });
+        }
+        if p.covered_text > 0 {
+            out.push(TextIssue {
+                page,
+                kind: "covered text",
+                suspicious: true,
+            });
+        }
+        if p.outside_text > 0 {
+            out.push(TextIssue {
+                page,
+                kind: "text outside the page",
+                suspicious: true,
+            });
+        }
+    }
+    out
 }
 
 /// Rewrites streams without the operators that paint what is to go.
@@ -615,7 +941,7 @@ fn content(doc: &mut Doc, parts: &[CleanPart]) -> Result<()> {
             steps: HashMap::new(),
         };
         if text {
-            w.gone.extend(p.unseen);
+            w.gone.extend(p.unseen.into_iter().map(|h| h.path));
         }
         if outside {
             w.gone.extend(p.outside);
@@ -909,7 +1235,7 @@ pub fn clean(doc: &mut Doc, parts: &[CleanPart]) -> Result<()> {
     doc.warn(
         "sanitised",
         if removed.is_empty() {
-            "nothing hidden was found".into()
+            "nothing in the chosen parts was found".into()
         } else {
             removed.join(", ")
         },
@@ -1097,7 +1423,7 @@ pub fn find(source: &[u8], password: Option<&str>) -> Result<Vec<HiddenItem>> {
         }
         match look(&doc, page) {
             Ok(p) => {
-                p.unseen.iter().for_each(|_| unseen.add("", Some(i)));
+                p.unseen.iter().for_each(|h| unseen.add(h.kind.label(), Some(i)));
                 p.outside.iter().for_each(|_| outside.add("", Some(i)));
                 p.covered.into_iter().for_each(|w| covered.add(w, Some(i)));
             }

@@ -94,7 +94,7 @@ export function estimateOverflow(f: FormField, value: string): boolean {
 export function reviewForm(
   fields: FormField[],
   entries: Record<string, string>,
-  opts: { signed?: boolean; encrypted?: boolean; mayEdit?: boolean; xfa?: boolean } = {},
+  opts: { signed?: boolean; xfa?: boolean } = {},
 ): FormIssue[] {
   const out: FormIssue[] = [],
     seen = new Set<string>();
@@ -135,8 +135,6 @@ export function reviewForm(
     if (estimateOverflow(f, current)) out.push({ name: f.name, kind: 'overflow', text: `“${f.name}” may not fit its box` });
   }
   if (opts.xfa) out.push({ name: '', kind: 'xfa', text: 'This form uses XFA. It can’t be filled safely here' });
-  if (opts.encrypted && opts.mayEdit === false)
-    out.push({ name: '', kind: 'locked', text: 'The author restricted changes in this file. Filling may be refused' });
   if (opts.signed)
     out.push({
       name: '',
@@ -557,8 +555,6 @@ watch(
 const issues = computed(() =>
   reviewForm(fields.value, ed.entries, {
     signed: info.value.signed,
-    encrypted: info.value.encrypted,
-    mayEdit: info.value.mayEdit,
     xfa: info.value.xfa,
   }),
 );
@@ -1080,8 +1076,8 @@ onUnmounted(() => {
           <AppIcon name="warning" :size="18" />This form uses XFA, which can’t be filled safely here.
         </div>
         <div v-if="info.encrypted" class="note warn">
-          <AppIcon name="shield" :size="18" />This file is password protected. If the author restricted changes, filling is
-          refused; open it with the permissions password to change it. Passwords are never saved in drafts or logs.
+          <AppIcon name="shield" :size="18" />This file is password protected. Saving changes makes a new copy that opens without
+          its password. Passwords are never saved in drafts or logs.
         </div>
         <div v-if="info.signed" class="note warn">
           <AppIcon name="info" :size="18" />This document is signed. Applying entries or saving a copy removes its signature. Your

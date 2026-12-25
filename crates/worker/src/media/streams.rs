@@ -111,6 +111,7 @@ pub fn choices(source: &Source, s: &Settings, target: &Container) -> Vec<Choice>
                 Kind::Video if copies && fits => (Deal::Copy, "", ""),
                 Kind::Video if copies => (Deal::Lose, "", "cannot-hold"),
                 Kind::Video if t.nth > 0 => (Deal::Lose, "", "one-picture"),
+                Kind::Video if s.audio_only && fits => (Deal::Copy, "", ""),
                 Kind::Video => (Deal::Convert, picture, ""),
                 Kind::Audio if gif => (Deal::Lose, "", "cannot-hold"),
                 Kind::Audio if s.mute || s.sound == "replace" => (Deal::Lose, "", "asked"),

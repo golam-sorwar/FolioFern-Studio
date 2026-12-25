@@ -48,7 +48,10 @@ struct Desk {
 impl Desk {
     /// A simulated scanner beside its cable. Nothing when the software for it is missing.
     fn new() -> Option<Self> {
-        if !Path::new("/usr/bin/scanimage").is_file() {
+        if !["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+            .iter()
+            .any(|d| Path::new(d).join("scanimage").is_file())
+        {
             eprintln!("not run: SANE is not installed");
             return None;
         }
@@ -61,12 +64,23 @@ impl Desk {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let worker = root.join("../../target/debug/quirehut-worker");
         assert!(worker.is_file(), "build ff-worker first");
+        // A system-provided temporary folder can sit below a symlink.
+        #[cfg(unix)]
+        let cache = {
+            let real = dir.path().join("real-cache");
+            std::fs::create_dir(&real).unwrap();
+            let link = dir.path().join("cache");
+            std::os::unix::fs::symlink(real, &link).unwrap();
+            link
+        };
+        #[cfg(not(unix))]
+        let cache = dir.path().join("cache");
         let b = Broker::new(
             std::sync::Arc::new(Quiet(Mutex::new(tx), dir.path().join("saved.pdf"))),
             Places {
                 worker,
                 config: dir.path().join("config"),
-                cache: dir.path().join("cache"),
+                cache,
                 version: "test".into(),
             },
         )
@@ -84,7 +98,9 @@ impl Desk {
     fn plug(&self, scanners: u32, more: &str) {
         let at = |n: &str| self.dir.path().join("settings").join(n);
         // The network driver must be dropped before the devices are listed.
-        std::fs::write(at("dll.conf"), "net\ntest\n").unwrap();
+        // Some SANE test drivers clamp number_of_devices to at least one.
+        let drivers = if scanners == 0 { "net\n" } else { "net\ntest\n" };
+        std::fs::write(at("dll.conf"), drivers).unwrap();
         std::fs::write(
             at("test.conf"),
             format!("number_of_devices {scanners}\nmode Gray\ndepth 8\nresolution 75\ntest-picture \"Solid white\"\n{more}\n"),
@@ -139,7 +155,7 @@ fn simulated_scanners_deliver_pages_and_can_be_stopped() {
     assert_eq!(a["sources"], json!(["Flatbed", "Automatic Document Feeder"]));
     assert!(a["resolutions"].as_array().unwrap().contains(&json!(300)), "{a}");
 
-    call(order("Flatbed", false, 100)).unwrap();
+    assert_eq!(call(order("Flatbed", false, 100)).unwrap(), json!(1));
     let p = pages();
     assert_eq!(p.len(), 1);
     assert!(p[0].1, "a white sheet is reported as empty");

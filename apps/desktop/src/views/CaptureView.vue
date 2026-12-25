@@ -168,15 +168,21 @@ function record() {
   // It has been saved, and a long recording is large. Another tool may still be using it.
   if (last && !handed.has(last)) void sink.drop(last).catch(() => undefined);
 }
-async function saveRecording() {
-  if (!rec.result) return;
+const savingTakes = ref(new Set<string>());
+async function saveTake(take: string | undefined) {
+  if (!take || savingTakes.value.has(take)) return;
+  savingTakes.value.add(take);
   try {
-    const file = await sink.save(rec.result.take);
+    const file = await sink.save(take);
     if (!file) return;
-    recordingSaved.value = true;
+    // The chooser may return after the person discarded this capture and made another.
+    if (rec.result?.take === take) recordingSaved.value = true;
+    if (picture.value?.take === take) pictureSaved.value = true;
     saved(file);
   } catch (e) {
     report(e);
+  } finally {
+    savingTakes.value.delete(take);
   }
 }
 function handOn(tool: 'convert-video' | 'repair-media', values: Record<string, string> = {}) {
@@ -277,19 +283,6 @@ async function edit(mode: 'mark' | 'crop') {
   if (p.take) handed.add(p.take);
   await openFiles([p.file], mode);
 }
-async function savePicture() {
-  const p = picture.value;
-  if (!p?.take) return;
-  try {
-    const file = await sink.save(p.take);
-    if (!file) return;
-    pictureSaved.value = true;
-    saved(file);
-  } catch (e) {
-    report(e);
-  }
-}
-
 /* ── A part of the picture ── */
 
 const area = ref<Area | null>(null),
@@ -462,12 +455,16 @@ if (props.files?.[0]) void show(props.files[0]);
       <p v-if="shotProblem" class="note bad" role="alert" data-testid="shot-problem">{{ shotProblem }}</p>
       <p v-if="countdown" class="countdown num" role="status">The picture is taken in {{ countdown }} s</p>
 
-      <p class="state" role="status" data-testid="recording-state" :data-phase="rec.phase">
+      <p class="state" data-testid="recording-state" :data-phase="rec.phase">
         <span v-if="rec.phase === 'recording' || rec.phase === 'paused'" class="dot" :class="rec.phase" aria-hidden="true" />
-        <strong>{{ says }}</strong>
-        <span v-if="['recording', 'paused', 'saving', 'done'].includes(rec.phase)" class="num" data-testid="recording-timer">{{
-          duration(rec.elapsed)
-        }}</span>
+        <strong role="status">{{ says }}</strong>
+        <span
+          v-if="['recording', 'paused', 'saving', 'done'].includes(rec.phase)"
+          class="num"
+          role="timer"
+          data-testid="recording-timer"
+          >{{ duration(rec.elapsed) }}</span
+        >
         <span v-if="rec.bytes" class="muted num">{{ bytes(rec.bytes) }}</span>
       </p>
       <p v-if="sound" class="muted" :class="{ 'note warn': sound.missing }" role="status" data-testid="recording-sound">
@@ -513,7 +510,15 @@ if (props.files?.[0]) void show(props.files[0]);
           @error="unplayable = true"
         />
         <div class="row">
-          <button type="button" class="btn primary" data-testid="save-recording" @click="saveRecording">Save recording…</button>
+          <button
+            type="button"
+            class="btn primary"
+            data-testid="save-recording"
+            :disabled="savingTakes.has(rec.result.take)"
+            @click="saveTake(rec.result.take)"
+          >
+            Save recording…
+          </button>
           <button v-if="unplayable" type="button" class="btn" @click="handOn('repair-media')">Repair</button>
           <template v-else>
             <button type="button" class="btn" @click="handOn('convert-video')">Convert or trim</button>
@@ -687,7 +692,15 @@ if (props.files?.[0]) void show(props.files[0]);
           <p class="muted num">{{ picture.full[0] }} × {{ picture.full[1] }} pixels</p>
           <template v-if="picture.take">
             <div class="row">
-              <button type="button" class="btn grow" data-testid="save-picture" @click="savePicture">Save picture…</button>
+              <button
+                type="button"
+                class="btn grow"
+                data-testid="save-picture"
+                :disabled="savingTakes.has(picture.take)"
+                @click="saveTake(picture.take)"
+              >
+                Save picture…
+              </button>
               <button type="button" class="btn quiet" data-testid="discard-picture" @click="forget">Discard</button>
             </div>
           </template>

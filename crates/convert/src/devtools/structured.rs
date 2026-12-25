@@ -109,17 +109,49 @@ pub fn detect_duplicate_json_keys(input: &str) -> std::result::Result<Vec<Duplic
             message: format!("input exceeds the {} MiB limit", MAX_INPUT_BYTES / (1024 * 1024)),
         });
     }
+    scan_json(input, false).map(|(_, duplicates)| duplicates)
+}
+
+/// Keep each number as written. Object keys and strings compare by decoded value.
+pub(crate) enum ExactJson<'a> {
+    Null,
+    Bool(bool),
+    String(String),
+    Number(&'a str),
+    Array(Vec<ExactJson<'a>>, &'a str),
+    Object(std::collections::BTreeMap<String, ExactJson<'a>>, &'a str),
+}
+
+/// The caller checks its input budget. Refuse duplicates before creating a map that would erase one.
+pub(crate) fn unique_json(input: &str, retain: bool) -> Result<ExactJson<'_>> {
+    let (value, duplicates) = scan_json(input, retain).map_err(|e| {
+        FfError::invalid(format!(
+            "JSON error at line {}, column {}: {}",
+            e.line, e.column, e.message
+        ))
+    })?;
+    if let Some(first) = duplicates.first() {
+        return Err(FfError::invalid(format!(
+            "Duplicate JSON field at line {}, column {}. Give each field a unique name.",
+            first.line, first.column
+        )));
+    }
+    Ok(value)
+}
+
+fn scan_json(input: &str, retain: bool) -> std::result::Result<(ExactJson<'_>, Vec<DuplicateKey>), PositionError> {
     let mut scanner = JsonScanner::new(input);
+    scanner.retain = retain;
     scanner.skip_ws();
     if scanner.is_eof() {
         return Err(scanner.err("empty JSON input"));
     }
-    scanner.parse_value("$", 0)?;
+    let value = scanner.parse_value("$", 0)?;
     scanner.skip_ws();
     if !scanner.is_eof() {
         return Err(scanner.err("unexpected trailing characters after JSON value"));
     }
-    Ok(scanner.duplicates)
+    Ok((value, scanner.duplicates))
 }
 
 struct JsonScanner<'a> {
@@ -129,6 +161,7 @@ struct JsonScanner<'a> {
     line: usize,
     col: usize,
     duplicates: Vec<DuplicateKey>,
+    retain: bool,
 }
 
 impl<'a> JsonScanner<'a> {
@@ -140,6 +173,7 @@ impl<'a> JsonScanner<'a> {
             line: 1,
             col: 1,
             duplicates: Vec::new(),
+            retain: false,
         }
     }
 
@@ -206,7 +240,7 @@ impl<'a> JsonScanner<'a> {
         }
     }
 
-    fn parse_value(&mut self, path: &str, depth: usize) -> std::result::Result<(), PositionError> {
+    fn parse_value(&mut self, path: &str, depth: usize) -> std::result::Result<ExactJson<'a>, PositionError> {
         if depth > MAX_DEPTH {
             return Err(self.err(format!("JSON nesting depth exceeds {MAX_DEPTH}")));
         }
@@ -217,14 +251,15 @@ impl<'a> JsonScanner<'a> {
         match b {
             b'{' => self.parse_object(path, depth + 1),
             b'[' => self.parse_array(path, depth + 1),
-            b'"' => {
-                self.parse_string()?;
-                Ok(())
+            b'"' => self.parse_string().map(ExactJson::String),
+            b't' => self.expect_literal("true").map(|()| ExactJson::Bool(true)),
+            b'f' => self.expect_literal("false").map(|()| ExactJson::Bool(false)),
+            b'n' => self.expect_literal("null").map(|()| ExactJson::Null),
+            b'-' | b'0'..=b'9' => {
+                let start = self.pos;
+                self.parse_number()?;
+                Ok(ExactJson::Number(&self.src[start..self.pos]))
             }
-            b't' => self.expect_literal("true"),
-            b'f' => self.expect_literal("false"),
-            b'n' => self.expect_literal("null"),
-            b'-' | b'0'..=b'9' => self.parse_number(),
             _ => Err(self.err(format!("unexpected character '{}'", self.peek_char_display()))),
         }
     }
@@ -249,12 +284,14 @@ impl<'a> JsonScanner<'a> {
         Ok(())
     }
 
-    fn parse_object(&mut self, path: &str, depth: usize) -> std::result::Result<(), PositionError> {
+    fn parse_object(&mut self, path: &str, depth: usize) -> std::result::Result<ExactJson<'a>, PositionError> {
+        let start = self.pos;
+        let mut map = std::collections::BTreeMap::new();
         self.bump_ascii(); // '{'
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.bump_ascii();
-            return Ok(());
+            return Ok(ExactJson::Object(map, &self.src[start..self.pos]));
         }
         let mut seen: HashSet<String> = HashSet::new();
         loop {
@@ -266,10 +303,10 @@ impl<'a> JsonScanner<'a> {
             let key_col = self.col;
             let key = self.parse_string()?;
             let child_path = format!("{path}.{key}");
-            if !seen.insert(key.clone()) {
+            if (self.retain && map.contains_key(&key)) || (!self.retain && !seen.insert(key.clone())) {
                 self.duplicates.push(DuplicateKey {
                     path: child_path.clone(),
-                    key,
+                    key: key.clone(),
                     line: key_line,
                     column: key_col,
                 });
@@ -279,7 +316,10 @@ impl<'a> JsonScanner<'a> {
                 return Err(self.err("expected ':' after object key"));
             }
             self.bump_ascii();
-            self.parse_value(&child_path, depth)?;
+            let value = self.parse_value(&child_path, depth)?;
+            if self.retain {
+                map.insert(key, value);
+            }
             self.skip_ws();
             match self.peek() {
                 Some(b',') => {
@@ -287,24 +327,29 @@ impl<'a> JsonScanner<'a> {
                 }
                 Some(b'}') => {
                     self.bump_ascii();
-                    return Ok(());
+                    return Ok(ExactJson::Object(map, &self.src[start..self.pos]));
                 }
                 _ => return Err(self.err("expected ',' or '}' in JSON object")),
             }
         }
     }
 
-    fn parse_array(&mut self, path: &str, depth: usize) -> std::result::Result<(), PositionError> {
+    fn parse_array(&mut self, path: &str, depth: usize) -> std::result::Result<ExactJson<'a>, PositionError> {
+        let start = self.pos;
+        let mut items = Vec::new();
         self.bump_ascii(); // '['
         self.skip_ws();
         if self.peek() == Some(b']') {
             self.bump_ascii();
-            return Ok(());
+            return Ok(ExactJson::Array(items, &self.src[start..self.pos]));
         }
         let mut idx = 0usize;
         loop {
             let child_path = format!("{path}[{idx}]");
-            self.parse_value(&child_path, depth)?;
+            let value = self.parse_value(&child_path, depth)?;
+            if self.retain {
+                items.push(value);
+            }
             idx += 1;
             self.skip_ws();
             match self.peek() {
@@ -313,7 +358,7 @@ impl<'a> JsonScanner<'a> {
                 }
                 Some(b']') => {
                     self.bump_ascii();
-                    return Ok(());
+                    return Ok(ExactJson::Array(items, &self.src[start..self.pos]));
                 }
                 _ => return Err(self.err("expected ',' or ']' in JSON array")),
             }
@@ -485,31 +530,63 @@ pub fn format_json(input: &str, indent: usize) -> Result<ConversionOutput> {
         .map_err(|e| FfError::invalid(format!("JSON error at line {}, column {}: {e}", e.line(), e.column())))?;
     let mut warnings = duplicate_warnings(&duplicates);
     collect_value_warnings(&val, "$", &mut warnings);
-    let indent_width = indent.clamp(1, 8);
-    let indent_bytes = " ".repeat(indent_width);
-    let formatter = serde_json::ser::PrettyFormatter::with_indent(indent_bytes.as_bytes());
-    let mut buf = Vec::new();
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-    val.serialize(&mut ser)
-        .map_err(|e| FfError::invalid(format!("failed to format JSON: {e}")))?;
-    let output = String::from_utf8(buf).map_err(|e| FfError::invalid(format!("UTF-8 error: {e}")))?;
+    let output = layout_json(input, indent.clamp(1, 8));
     Ok(ConversionOutput { output, warnings })
 }
 
 pub fn minify_json(input: &str) -> Result<ConversionOutput> {
-    check_size(input)?;
-    let duplicates = detect_duplicate_json_keys(input).map_err(|e| {
-        FfError::invalid(format!(
+    let result = validate_json(input);
+    if let Some(e) = result.error {
+        return Err(FfError::invalid(format!(
             "JSON error at line {}, column {}: {}",
             e.line, e.column, e.message
-        ))
-    })?;
-    let val: Value = serde_json::from_str(input)
-        .map_err(|e| FfError::invalid(format!("JSON error at line {}, column {}: {e}", e.line(), e.column())))?;
-    let mut warnings = duplicate_warnings(&duplicates);
-    collect_value_warnings(&val, "$", &mut warnings);
-    let output = serde_json::to_string(&val).map_err(|e| FfError::invalid(format!("failed to minify JSON: {e}")))?;
-    Ok(ConversionOutput { output, warnings })
+        )));
+    }
+    Ok(ConversionOutput {
+        output: layout_json(input, 0),
+        warnings: result.warnings,
+    })
+}
+
+/// Change only whitespace between tokens of an already validated document.
+pub(crate) fn layout_json(input: &str, indent: usize) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut depth = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut previous = ' ';
+    for ch in input.chars() {
+        if quoted {
+            out.push(ch);
+            if ch == '"' && !escaped {
+                quoted = false;
+            }
+            escaped = ch == '\\' && !escaped;
+            continue;
+        }
+        if ch.is_ascii_whitespace() {
+            continue;
+        }
+        let closing = matches!(ch, ']' | '}');
+        if closing {
+            depth -= 1;
+        }
+        if indent > 0 {
+            if previous == ':' {
+                out.push(' ');
+            } else if previous == ',' || (matches!(previous, '{' | '[') != closing) {
+                out.push('\n');
+                out.extend(std::iter::repeat_n(' ', indent * depth));
+            }
+        }
+        if matches!(ch, '[' | '{') {
+            depth += 1;
+        }
+        quoted = ch == '"';
+        out.push(ch);
+        previous = ch;
+    }
+    out
 }
 
 fn duplicate_warnings(duplicates: &[DuplicateKey]) -> Vec<Warning> {
@@ -519,7 +596,7 @@ fn duplicate_warnings(duplicates: &[DuplicateKey]) -> Vec<Warning> {
             Warning::new(
                 "duplicate-key",
                 format!(
-                    "duplicate key '{}' at {} (line {}, column {}); later value overwrites earlier one",
+                    "duplicate key '{}' at {} (line {}, column {}); readers may keep only the last value",
                     d.key, d.path, d.line, d.column
                 ),
             )
@@ -2231,6 +2308,9 @@ pub fn validate_structured(input: &str, format: StructuredFormat) -> ValidationR
 
 pub fn convert_structured(input: &str, from: StructuredFormat, to: StructuredFormat) -> Result<ConversionOutput> {
     check_size(input)?;
+    if from == StructuredFormat::Json && to == StructuredFormat::Json {
+        return format_json(input, 2);
+    }
     if from == StructuredFormat::Xml || to == StructuredFormat::Xml {
         if from == StructuredFormat::Xml && to == StructuredFormat::Xml {
             return format_xml(input, 2);
@@ -2295,6 +2375,15 @@ pub fn convert_structured(input: &str, from: StructuredFormat, to: StructuredFor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_json_reformatting_preserves_duplicates_escapes_and_numbers() {
+        let src = r#"{"z":1234567890123456789012345,"z":1.2300,"a":["a, b{}\": x",[],{},-0,1e+15]}"#;
+        let formatted = format_json(src, 2).unwrap();
+        assert!(formatted.warnings.iter().any(|w| w.code == "duplicate-key"));
+        assert_eq!(minify_json(&formatted.output).unwrap().output, src);
+        assert_eq!(minify_json(src).unwrap().output, src);
+    }
 
     #[test]
     fn json_format_minify_and_exact_error_position() {

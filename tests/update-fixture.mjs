@@ -1,5 +1,5 @@
 // An isolated application and a throwaway in-memory signing key. Never reads the user's keys.
-// With `linux` the package is a single program, and two more are signed that can't be installed.
+// With `linux` the package is a single program, and three more are signed that can't be installed.
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -26,12 +26,32 @@ function signed(file) {
   return base64('untrusted comment: test\n'+base64('ED',id,sig)+'\ntrusted comment: '+comment+'\n'+base64(seal)+'\n');
 }
 if (linux) {
-  writeFileSync('installed/QuireHut.AppImage', 'old program', {mode:0o755});
-  writeFileSync('update.bin', Buffer.concat([Buffer.from('\x7fELF'), randomBytes(4<<20)]));
+  const header = Buffer.alloc(64);
+  header.write('\x7fELF\x02\x01');
+  header.write('AI\x02',8);
+  header.writeUInt16LE(62,18);
+  writeFileSync('installed/QuireHut.AppImage', header, {mode:0o755});
+  // Synthetic layout only. The last section ends after the table.
+  const runtime = Buffer.alloc(256);
+  header.copy(runtime);
+  runtime.writeBigUInt64LE(64n,40);
+  runtime.writeUInt16LE(64,58);
+  runtime.writeUInt16LE(2,60);
+  runtime.writeBigUInt64LE(192n,128+24);
+  runtime.writeBigUInt64LE(64n,128+32);
+  const filesystem = randomBytes(4<<20);
+  filesystem.write('hsqs');
+  filesystem.writeUInt16LE(4,28);
+  filesystem.writeBigUInt64LE(BigInt(filesystem.length),40);
+  filesystem.writeBigUInt64LE(96n,64);
+  filesystem.writeBigUInt64LE(120n,72);
+  const image = Buffer.concat([runtime,filesystem]);
+  writeFileSync('update.bin', image);
+  writeFileSync('short.bin', image.subarray(0,-1));
   writeFileSync('notes.txt', 'signed, but not a program. '.repeat(4));
   writeFileSync('readme', 'signed, but no program inside');
   execFileSync('tar',['-czf','empty.tar.gz','readme']);
-  for (const file of ['notes.txt','empty.tar.gz']) writeFileSync(file+'.sig', signed(file));
+  for (const file of ['notes.txt','empty.tar.gz','short.bin']) writeFileSync(file+'.sig', signed(file));
 }
 const data=readFileSync(linux ? 'update.bin' : 'update.tar.gz');
 const signature=signed(linux ? 'update.bin' : 'update.tar.gz');

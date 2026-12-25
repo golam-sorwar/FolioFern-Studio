@@ -27,8 +27,7 @@ export function testRegexBounded(pattern: string, text: string, flags = 'g', max
   if (!pattern) return { ok: true, matches: [], truncated: false, cut: false, error: null };
   if (pattern.length > 512) return failed('Pattern exceeds 512 characters.');
   const boundedText = text.slice(0, REGEX_TEXT_LIMIT);
-  const safeFlags = flags.replace(/[^gimsu]/g, '');
-  const effFlags = safeFlags.includes('g') ? safeFlags : `${safeFlags}g`;
+  const effFlags = flags.includes('g') ? flags : `${flags}g`;
   try {
     const re = new RegExp(pattern, effFlags);
     const matches: RegexMatchItem[] = [];
@@ -38,15 +37,15 @@ export function testRegexBounded(pattern: string, text: string, flags = 'g', max
     while ((m = re.exec(boundedText)) !== null) {
       const groups = m.slice(1).map((g) => g ?? '');
       listed += groups.reduce((n, g) => n + g.length, m[0].length);
-      if (listed > LISTED_LIMIT) {
+      if (listed > LISTED_LIMIT || matches.length >= maxMatches) {
         truncated = true;
         break;
       }
       matches.push({ match: m[0], index: m.index, groups });
-      if (m[0].length === 0) re.lastIndex += 1;
-      if (matches.length >= maxMatches) {
-        truncated = true;
-        break;
+      // A Unicode expression starting inside a surrogate pair can rematch the previous position.
+      if (m[0].length === 0) {
+        const unicode = effFlags.includes('u') || effFlags.includes('v');
+        re.lastIndex += unicode && (boundedText.codePointAt(re.lastIndex) ?? 0) > 0xffff ? 2 : 1;
       }
     }
     return { ok: true, matches, truncated, cut: text.length > boundedText.length, error: null };

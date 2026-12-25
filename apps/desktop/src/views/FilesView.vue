@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Rename, compare, sync, archives and offline transfer. The page keeps grants, never places. */
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import type { Grant } from '@/bindings/Grant';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { RenameCase } from '@/bindings/RenameCase';
@@ -91,6 +91,17 @@ const PAGE = 200;
 const compareLimit = ref(PAGE);
 const syncLimit = ref(PAGE);
 const unreadable = ref<string[]>([]);
+let comparisonRevision = 0;
+watch(
+  [leftFolder, rightFolder, compareContent],
+  () => {
+    comparisonRevision++;
+    folderRows.value = [];
+    unreadable.value = [];
+    folderSummary.value = '';
+  },
+  { flush: 'sync' },
+);
 
 const syncDirection = ref<'oneWayUpdate' | 'twoWayReviewed'>('oneWayUpdate');
 const syncPolicy = ref<'preview' | 'keepBoth' | 'preferLeft' | 'preferRight' | 'skip'>('preview');
@@ -132,11 +143,58 @@ const packFormat = ref<'zip' | 'tar' | 'tar-gz'>('zip');
 
 const sourceFolder = ref<Grant | null>(null);
 const destFolder = ref<Grant | null>(null);
-const transfer = ref<{ sessionId: string; totalFiles: number; totalBytes: number; entries: { relativePath: string }[] } | null>(
-  null,
-);
+const transfer = shallowRef<{
+  sessionId: string;
+  totalFiles: number;
+  totalBytes: number;
+  entries: { relativePath: string; bytes: number }[];
+} | null>(null);
 const transferPolicy = ref('review');
 const transferNote = ref('');
+type TransferItem = {
+  relativePath: string;
+  state: string;
+  detail?: string;
+  destinationPath?: string;
+  savedRelativePath?: string;
+};
+type TransferPlan = {
+  pendingFiles: number;
+  alreadyVerifiedFiles: number;
+  reviewRequiredFiles: number;
+  conflictFiles: number;
+  items: TransferItem[];
+  replacements: Record<string, string>;
+};
+const review = shallowRef<TransferPlan | null>(null);
+const transferRows = shallowRef<TransferItem[]>([]);
+const transferLimit = ref(PAGE);
+const confirmed = ref(false);
+const replacementNames = computed(() => Object.keys(review.value?.replacements ?? {}));
+const copyAllowed = computed(() =>
+  Boolean(
+    transfer.value?.totalFiles &&
+    sourceFolder.value &&
+    destFolder.value &&
+    (transferPolicy.value !== 'replace' || (review.value && (!replacementNames.value.length || confirmed.value))),
+  ),
+);
+let revision = 0;
+const copying = ref(false);
+const stop = ref(false);
+watch(
+  [sourceFolder, destFolder, transferPolicy, transfer],
+  () => {
+    revision++;
+    confirmed.value = false;
+    review.value = null;
+    transferRows.value = [];
+    transferLimit.value = PAGE;
+    const list = transfer.value;
+    transferNote.value = list ? `${list.totalFiles} files, ${list.totalBytes} bytes. Review the destination before copying.` : '';
+  },
+  { flush: 'sync' },
+);
 
 function currentRule(): RenameRule {
   if (kind.value === 'suffix') return { kind: 'suffix', text: text.value };
@@ -214,6 +272,9 @@ async function undoRename() {
 }
 
 async function chooseFolder(which: 'left' | 'right' | 'extract' | 'source' | 'dest') {
+  const transferFolder = which === 'source' || which === 'dest';
+  if (transferFolder && busy.value) return;
+  if (transferFolder) busy.value = true;
   try {
     const grant = await call('pickFolder');
     if (!grant) return;
@@ -224,6 +285,8 @@ async function chooseFolder(which: 'left' | 'right' | 'extract' | 'source' | 'de
     else destFolder.value = grant;
   } catch (e) {
     report(e);
+  } finally {
+    if (transferFolder) busy.value = false;
   }
 }
 
@@ -231,6 +294,7 @@ async function compareFolders() {
   if (!leftFolder.value || !rightFolder.value || busy.value) return;
   busy.value = true;
   try {
+    const requested = comparisonRevision;
     const report = normalizeCompareReport(
       await call('compareFolders', {
         left: leftFolder.value.grant,
@@ -238,6 +302,7 @@ async function compareFolders() {
         options: { compareContent: compareContent.value, verifyDuplicates: compareContent.value, includeHidden: true },
       }),
     );
+    if (requested !== comparisonRevision) return;
     const s = report.summary;
     folderSummary.value = `${s.identical} identical, ${s.changed} changed, ${s.leftOnly} only on the left, ${s.rightOnly} only on the right.`;
     compareLimit.value = PAGE;
@@ -446,11 +511,11 @@ async function buildManifest() {
 
 async function openManifest() {
   if (busy.value) return;
+  busy.value = true;
   try {
     const picked = await call('pickFiles', { many: false, kinds: ['file'] });
     const file = picked.find((item) => item.handle);
     if (!file) return;
-    busy.value = true;
     const list = await call('openTransferManifest', { handle: file.handle });
     transfer.value = list;
     transferNote.value = `${list.totalFiles} files, ${list.totalBytes} bytes, listed in ${file.name}. Choose the folder the files are in and the destination, then review.`;
@@ -478,46 +543,87 @@ async function saveManifest() {
 
 async function reviewOrCopy(apply: boolean) {
   if (!transfer.value || !sourceFolder.value || !destFolder.value || busy.value) return;
+  if (apply && !copyAllowed.value) return;
+  const asked = revision;
+  const list = transfer.value;
+  const args = { source: sourceFolder.value.grant, destination: destFolder.value.grant, policy: transferPolicy.value };
+  const approved = review.value?.replacements ?? {};
   busy.value = true;
+  copying.value = apply;
+  stop.value = false;
+  confirmed.value = false;
+  review.value = null;
+  transferLimit.value = PAGE;
+  transferRows.value = [];
+  transferNote.value = apply ? 'Checking files before copying…' : 'Checking both folders…';
+  let processed = 0;
   try {
-    const args = {
-      source: sourceFolder.value.grant,
-      destination: destFolder.value.grant,
-      manifest: transfer.value,
-      policy: transferPolicy.value,
-    };
     if (!apply) {
-      const plan = (await call('reviewTransfer', args)) as {
-        pendingFiles?: number;
-        alreadyVerifiedFiles?: number;
-        reviewRequiredFiles?: number;
-        conflictFiles?: number;
-        items?: { state: string }[];
-      };
-      const failed = plan.items?.filter((item) => item.state === 'failed').length ?? 0;
+      const plan = (await call('reviewTransfer', { ...args, manifest: list })) as TransferPlan;
+      if (asked !== revision) return;
+      review.value = plan;
+      transferRows.value = plan.items ?? [];
+      const failed = transferRows.value.filter((item) => item.state === 'failed').length;
       transferNote.value = `${plan.pendingFiles ?? 0} ready, ${plan.alreadyVerifiedFiles ?? 0} already verified, ${plan.reviewRequiredFiles ?? 0} changed since the manifest, ${plan.conflictFiles ?? 0} already at the destination, ${failed} can’t be copied.`;
       return;
     }
-    const report = (await call('receiveTransfer', args)) as {
-      copiedFiles?: number;
-      alreadyVerifiedFiles?: number;
-      reviewRequiredFiles?: number;
-      conflictFiles?: number;
-      skippedFiles?: number;
-      failedFiles?: number;
-    };
-    const review = report.reviewRequiredFiles ?? 0,
-      conflicts = report.conflictFiles ?? 0,
-      failed = report.failedFiles ?? 0;
-    transferNote.value = `${report.copiedFiles ?? 0} copied, ${report.alreadyVerifiedFiles ?? 0} already verified, ${conflicts} in conflict (${report.skippedFiles ?? 0} skipped), ${failed} failed, ${review} still need review.`;
+    const rows: TransferItem[] = [];
+    let copied = 0,
+      verified = 0,
+      changed = 0,
+      conflicts = 0,
+      skipped = 0,
+      failed = 0;
+    // Keep the session id so every completed copy can be found after a stop or a restart.
+    const group = 16;
+    do {
+      const entries = list.entries.slice(processed, processed + group);
+      const manifest =
+        list.entries.length <= group
+          ? list
+          : { ...list, entries, totalFiles: entries.length, totalBytes: entries.reduce((n, item) => n + item.bytes, 0) };
+      const replacements = Object.fromEntries(
+        entries
+          .filter((item) => Object.hasOwn(approved, item.relativePath))
+          .map((item) => [item.relativePath, approved[item.relativePath]!]),
+      );
+      const result = (await call('receiveTransfer', { ...args, manifest, replacements })) as {
+        copiedFiles: number;
+        alreadyVerifiedFiles: number;
+        reviewRequiredFiles: number;
+        conflictFiles: number;
+        skippedFiles: number;
+        failedFiles: number;
+        items: TransferItem[];
+      };
+      if (asked !== revision) return;
+      copied += result.copiedFiles ?? 0;
+      verified += result.alreadyVerifiedFiles ?? 0;
+      changed += result.reviewRequiredFiles ?? 0;
+      conflicts += result.conflictFiles ?? 0;
+      skipped += result.skippedFiles ?? 0;
+      failed += result.failedFiles ?? 0;
+      for (const row of result.items ?? []) rows.push(row);
+      processed += entries.length;
+      transferNote.value = `${processed} of ${list.totalFiles} checked. ${copied} copied, ${verified} already verified, ${conflicts} in conflict (${skipped} skipped), ${failed} failed, ${changed} still need review.`;
+    } while (processed < list.entries.length && !stop.value);
+    transferRows.value = rows;
+    const stopped = processed < list.entries.length;
+    if (stopped) transferNote.value += ' Stopped. Review again to resume. Completed copies will be checked.';
+    const issues = changed || conflicts || failed;
     notify(
-      review || conflicts || failed ? 'Some files were not copied' : 'Transfer updated',
+      stopped ? 'Transfer stopped' : issues ? 'Some files were not copied' : 'Transfer updated',
       transferNote.value,
-      review || conflicts || failed ? 'error' : 'info',
+      issues ? 'error' : 'info',
     );
   } catch (e) {
+    if (asked === revision)
+      transferNote.value = apply
+        ? 'Copy interrupted. Review again to check completed copies and resume.'
+        : 'Could not check the folders. Review again.';
     report(e);
   } finally {
+    copying.value = false;
     busy.value = false;
   }
 }
@@ -732,9 +838,9 @@ async function reviewOrCopy(apply: boolean) {
 
     <template v-else>
       <div class="row">
-        <button type="button" class="btn" @click="chooseFolder('source')">Source folder</button>
+        <button type="button" class="btn" :disabled="busy" @click="chooseFolder('source')">Source folder</button>
         <span class="muted">{{ sourceFolder?.name ?? 'Not chosen' }}</span>
-        <button type="button" class="btn" @click="chooseFolder('dest')">Destination folder</button>
+        <button type="button" class="btn" :disabled="busy" @click="chooseFolder('dest')">Destination folder</button>
         <span class="muted">{{ destFolder?.name ?? 'Not chosen' }}</span>
       </div>
       <div class="row">
@@ -743,7 +849,7 @@ async function reviewOrCopy(apply: boolean) {
         <button type="button" class="btn" :disabled="!transfer || busy" @click="saveManifest">Save manifest</button>
         <label class="field"
           >When a file is already there
-          <select v-model="transferPolicy" class="select" aria-label="Destination conflict">
+          <select v-model="transferPolicy" :disabled="copying" class="select" aria-label="Destination conflict">
             <option value="review">Ask by leaving it</option>
             <option value="skip">Skip it</option>
             <option value="keepBoth">Keep both</option>
@@ -752,14 +858,50 @@ async function reviewOrCopy(apply: boolean) {
         </label>
       </div>
       <div class="row">
-        <button type="button" class="btn" :disabled="!transfer || !destFolder || busy" @click="reviewOrCopy(false)">
+        <button
+          type="button"
+          class="btn"
+          :disabled="!transfer || !sourceFolder || !destFolder || busy"
+          @click="reviewOrCopy(false)"
+        >
           Review
         </button>
-        <button type="button" class="btn primary" :disabled="!transfer || !destFolder || busy" @click="reviewOrCopy(true)">
+        <button type="button" class="btn primary" :disabled="!copyAllowed || busy" @click="reviewOrCopy(true)">
           Copy verified files
         </button>
       </div>
-      <p class="muted">{{ transferNote || 'A manifest records names and checksums. Copying stays on this computer.' }}</p>
+      <button v-if="copying" type="button" class="btn" :disabled="stop" @click="stop = true">
+        {{ stop ? 'Stopping…' : 'Stop after this group' }}
+      </button>
+      <p v-if="transferPolicy === 'replace' && !review && !busy" class="hint">Review both folders before replacing files.</p>
+      <p class="muted" role="status">
+        {{ transferNote || 'A manifest records names and checksums. Copying stays on this computer.' }}
+      </p>
+      <template v-if="replacementNames.length">
+        <ul class="names">
+          <li v-for="name in replacementNames" :key="name">{{ name }}</li>
+        </ul>
+        <label
+          ><input v-model="confirmed" type="checkbox" /> Replace the {{ replacementNames.length }} listed
+          {{ replacementNames.length === 1 ? 'file' : 'files' }} in {{ destFolder?.name }}. This cannot be undone.</label
+        >
+      </template>
+      <ul v-if="transferRows.length" class="names">
+        <li v-for="item in transferRows.slice(0, transferLimit)" :key="item.relativePath">
+          <span>{{ item.relativePath }}</span>
+          <span
+            v-if="
+              (item.savedRelativePath || item.destinationPath) &&
+              (item.savedRelativePath || item.destinationPath) !== item.relativePath
+            "
+            >→ {{ item.savedRelativePath || item.destinationPath }}</span
+          >
+          <span class="muted">{{ item.detail || (item.state === 'verifiedCopied' ? 'Copied and verified' : 'Ready') }}</span>
+        </li>
+      </ul>
+      <button v-if="transferRows.length > transferLimit" type="button" class="btn" @click="transferLimit += PAGE">
+        Show more ({{ transferRows.length - transferLimit }} remaining)
+      </button>
     </template>
   </section>
 </template>
@@ -809,6 +951,7 @@ fieldset {
   gap: 6px;
 }
 .names li {
+  overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

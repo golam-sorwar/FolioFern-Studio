@@ -868,3 +868,162 @@ fn letters_painted_one_by_one_are_shaped_together_in_a_new_style() {
     let single = width("BT /F1 24 Tf 40 300 Td (A) Tj (V) Tj (A) Tj (V) Tj (A) Tj (V) Tj ET");
     assert!((whole - single).abs() < 0.2, "{whole} and {single}");
 }
+
+#[test]
+fn replacing_a_word_keeps_the_other_accessible_spans() {
+    for search in [false, true] {
+        let mut d = hand("BT /F1 14 Tf 40 310 Td /Span <</MCID 1 /ActualText (Old)>> BDC (Old) Tj EMC 0 -120 Td /Span <</MCID 2 /ActualText (office)>> BDC (ofice) Tj EMC ET", 0, None);
+        if search {
+            let r = ff_pdf::edit::find_replace(
+                &mut d,
+                &[0],
+                &ff_pdf::edit::Replace {
+                    find: "Old",
+                    new: "New",
+                    case: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(r.done, 1);
+        } else {
+            ff_pdf::edit::replace_run(&mut d, 0, 0, "Old", "New", false, false).unwrap();
+        }
+        let bytes = d.save().unwrap();
+        let d = Doc::open(&bytes, None).unwrap();
+        let data = d.page_content(d.page(0).unwrap()).unwrap();
+        let text = String::from_utf8_lossy(&data);
+        assert_eq!(text.matches("ActualText").count(), 1, "{text}");
+        assert!(text.contains("office") && text.matches("MCID").count() == 2, "{text}");
+        assert!(Pdfium::get()
+            .unwrap()
+            .open(bytes, None)
+            .unwrap()
+            .text(0)
+            .unwrap()
+            .plain()
+            .contains("New"));
+    }
+}
+
+#[test]
+fn deleting_or_rebuilding_a_tagged_object_preserves_other_descriptions() {
+    use ff_pdf::rebuild::{rebuild, Rebuild};
+    for mode in ["text", "shape", "rebuild"] {
+        let paint = if mode == "rebuild" { 3 } else { 0 };
+        let source = format!(
+            "/Figure <</MCID 3 /ActualText (block)>> BDC 42 310 5 10 re f EMC
+             BT /F1 14 Tf 40 310 Td {paint} Tr /Span <</MCID 1 /ActualText (Old)>> BDC
+             (Old) Tj EMC 0 Tr 0 -120 Td /Span <</MCID 2 /ActualText (office)>> BDC (ofice) Tj EMC ET"
+        );
+        let mut d = hand(&source, 0, None);
+        match mode {
+            "text" => object::delete(&mut d, 0, &[object::Item::Text(0)]).unwrap(),
+            "shape" => object::delete(&mut d, 0, &[object::Item::Shape(0)]).unwrap(),
+            _ => rebuild(
+                &mut d,
+                0,
+                &Rebuild {
+                    clear: &[Area {
+                        x: 38.,
+                        y: 77.,
+                        w: 35.,
+                        h: 17.,
+                    }],
+                    paragraphs: &[],
+                    font: None,
+                    bold: None,
+                },
+            )
+            .unwrap(),
+        }
+        let bytes = d.save().unwrap();
+        let d = Doc::open(&bytes, None).unwrap();
+        let data = d.page_content(d.page(0).unwrap()).unwrap();
+        let text = String::from_utf8_lossy(&data);
+        assert!(
+            text.contains("office") && text.matches("MCID").count() == 3,
+            "{mode}: {text}"
+        );
+        assert_eq!(text.contains("block"), mode == "text", "{mode}: {text}");
+        assert_eq!(text.contains("Old"), mode == "shape", "{mode}: {text}");
+        Pdfium::get().unwrap().open(bytes, None).unwrap().text(0).unwrap();
+    }
+}
+
+#[test]
+fn moving_a_mixed_direction_block_never_loses_a_bracket() {
+    for (dx, dy, angle, tagged) in [
+        (7., -10., 10., false),
+        (19., -9., 10., false),
+        (7., -10., 0., false),
+        (0., 18., 5., false),
+        (7., -10., 10., true),
+    ] {
+        let mut d = right_to_left();
+        let page = d.page(0).unwrap();
+        if tagged {
+            // Moving a word across a structure boundary must still be refused.
+            let mut ops = ff_pdf::walk::decode(&d.page_content(page).unwrap()).unwrap();
+            let tag = ops
+                .iter_mut()
+                .filter(|o| o.operator == "BDC")
+                .filter_map(|o| o.operands.get_mut(1)?.as_dict_mut().ok())
+                .find(|t| t.get(b"ActualText").and_then(Object::as_str).is_ok_and(|s| s == b")"))
+                .unwrap();
+            tag.set("MCID", 1);
+            d.set_page_content(page, ff_pdf::walk::encode(ops).unwrap()).unwrap();
+        }
+        let b = block(&d, "(2024)");
+        let before = d.page_content(page).unwrap();
+        let original = plain(&mut right_to_left());
+        let r = object::change(
+            &mut d,
+            0,
+            &[ObjectRef {
+                kind: ObjectKind::Text,
+                index: b.index,
+                area: b.area,
+            }],
+            &object::Change {
+                to: Some(Area {
+                    x: b.area.x + dx,
+                    y: b.area.y + dy,
+                    w: b.area.w * 0.9,
+                    h: b.area.h * 0.9,
+                }),
+                angle,
+                ..Default::default()
+            },
+        );
+        if tagged {
+            let e = r.unwrap_err();
+            assert!(format!("{e:?}").contains("bracket"), "{e:?}");
+            assert_eq!(d.page_content(page).unwrap(), before);
+            continue;
+        }
+        r.unwrap();
+        let seen = plain(&mut d);
+        let moved = block(&d, "(2024)");
+        assert_eq!(moved.text, b.text);
+        assert!((moved.angle as f64 - angle).abs() < 0.001);
+        let count = |bytes: &[u8]| {
+            bytes
+                .windows(b"/ActualText".len())
+                .filter(|w| *w == b"/ActualText")
+                .count()
+        };
+        assert_eq!(count(&before), count(&d.page_content(page).unwrap()));
+        if angle == 10. {
+            assert_eq!(
+                seen.split_whitespace().collect::<Vec<_>>(),
+                original.split_whitespace().collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            (seen.matches('(').count(), seen.matches(')').count()),
+            (1, 1),
+            "{dx}, {dy}, {angle}: {seen}"
+        );
+    }
+}

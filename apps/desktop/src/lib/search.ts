@@ -35,6 +35,11 @@ const to = (from: string) =>
   new RegExp(`^(?:(?:convert|change|turn|save) )?(?:${from})(?: (?:file|files|document|documents))? (?:to|into|as) (?:a )?pdf$`);
 /** Everyday words for what a tool does, where its own words would not find it or would put another one first. */
 const meant: [RegExp, string[]][] = [
+  [/^(?:convert )?pdf (?:to|into) (?:spreadsheet|excel|xlsx?)$/, ['pdf-to-excel']],
+  [/^scan (?:to|into|as) pdf$/, ['scan', 'images-to-pdf']],
+  [/^(?:(?:remove|blur) (?:bg|background)|background removal)$/, ['remove-background']],
+  [/^flip pdf$/, ['rotate-pdf']],
+  [/^(?:prepare |make )?passport photo$/, ['resize-image', 'prepare-upload', 'remove-background']],
   // A bare “sign” stays with certificates; a drawn or typed signature is offered beside it.
   [new RegExp(`^(?:e-?)?(?:sign|signing)(?: here)?${paper}$|^e-?signature$`), ['sign', 'add-content']],
   [

@@ -48,7 +48,13 @@ impl Root {
     }
     /// Accepts the folder under its present number, after its drive was connected again.
     pub fn renew(&mut self) -> Result<()> {
-        self.key = folder_key(&self.path).map_err(|_| gone())?;
+        let current = folder_key(&self.path).map_err(|_| gone())?;
+        // A remount may change the device number. A new folder at the same path
+        // is not the selected one, even when it contains a file of the same name.
+        if current.1 != self.key.1 || (cfg!(windows) && current.0 != self.key.0) {
+            return Err(gone());
+        }
+        self.key = current;
         Ok(())
     }
     pub fn name(&self) -> String {
@@ -85,7 +91,7 @@ fn folder_key(p: &Path) -> io::Result<(u64, u64)> {
 }
 
 /// One file to copy.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub root: PathBuf,
     /// Place inside `root`.
@@ -220,6 +226,11 @@ pub fn check_places(from: &Root, to: &Root) -> Result<()> {
             "choose a destination outside the folder that is copied",
         ));
     }
+    if from.path.starts_with(&to.path) {
+        return Err(FfError::invalid(
+            "choose a destination outside the folder that holds it",
+        ));
+    }
     let same = from.path.parent() == Some(to.path.as_path())
         || folder_key(&to.path.join(from.path.file_name().unwrap_or_default())).is_ok_and(|k| k == from.key);
     if same {
@@ -264,8 +275,59 @@ pub struct Plan<'a> {
     pub written: &'a HashSet<(u64, u64)>,
 }
 
+/// Only valid during the reviewed run. Recovery must obtain new approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replacement {
+    identity: Identity,
+    digest: String,
+}
+
+pub fn replacement(root: &Root, rel: &Path) -> Result<Replacement> {
+    root.check()?;
+    let (_, mut file) = open_inside(&root.path, rel)?;
+    let identity = Identity::of_file(&file)?;
+    let (digest, size) = hash(&mut file, identity.len, &mut |_| Ok(()))?;
+    if size != identity.len {
+        return Err(FfError::InputChanged);
+    }
+    check_copy(root, rel, &identity)?;
+    Ok(Replacement {
+        identity,
+        digest: hex(&digest),
+    })
+}
+
 /// Copies one file. `begun` hears the hidden name before anything is written under it.
 pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) -> Result<Done> {
+    copy_inner(e, plan, None, begun, tick)
+}
+
+/// A file not present at review time can never be replaced.
+pub fn copy_reviewed(
+    e: &Entry,
+    plan: &Plan,
+    approved: Option<&Replacement>,
+    begun: &mut dyn FnMut(&Path),
+    tick: Tick,
+) -> Result<Done> {
+    let checked = Plan {
+        conflict: if plan.conflict == Conflict::Replace && approved.is_none() {
+            Conflict::Ask
+        } else {
+            plan.conflict
+        },
+        ..*plan
+    };
+    copy_inner(e, &checked, approved, begun, tick)
+}
+
+fn copy_inner(
+    e: &Entry,
+    plan: &Plan,
+    approved: Option<&Replacement>,
+    begun: &mut dyn FnMut(&Path),
+    tick: Tick,
+) -> Result<Done> {
     plan.to.check()?;
     let (parent, mut src) = open_inside(&e.root, &e.rel)?;
     if Identity::of_file(&src)? != e.identity {
@@ -278,6 +340,7 @@ pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) ->
     let inside = e.to.parent().unwrap_or(Path::new(""));
     let dir = enter(&plan.to.path, inside, true)?;
     let mut conflict = plan.conflict;
+    let mut replace = None;
     if let Ok(m) = dir.join(name).symlink_metadata() {
         if m.is_file() {
             let there = Identity::of(&dir.join(name))?;
@@ -289,6 +352,10 @@ pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) ->
                 let (_, mut old) = open_inside(&plan.to.path, &inside.join(name))?;
                 let (other, _) = hash(&mut old, there.len, &mut |n| tick(Step::Check, n))?;
                 if own == other {
+                    if !still(&parent, e)? || Identity::of_file(&src)? != e.identity {
+                        return Err(FfError::InputChanged);
+                    }
+                    check_copy(plan.to, &inside.join(name), &there)?;
                     // Its original stays even when moving, since the copy was not made here.
                     return Ok(Done {
                         state: FileState::Present,
@@ -302,6 +369,8 @@ pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) ->
             }
             if conflict == Conflict::Replace && there.file_key().is_none_or(|k| plan.written.contains(&k)) {
                 conflict = Conflict::Number;
+            } else if conflict == Conflict::Replace {
+                replace = Some(there);
             }
         }
         match conflict {
@@ -345,17 +414,32 @@ pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) ->
     drop(out);
 
     let mut back = open_plain(&staged.0)?;
+    let staged_identity = Identity::of_file(&back)?;
     let (copy, m) = hash(&mut back, len, &mut |n| tick(Step::Check, n))?;
     if copy != own || m != len {
         return Err(FfError::verify(
             "the copy read back from the drive differs from the original",
         ));
     }
-    let key = Identity::of_file(&back)?.file_key();
+    let key = staged_identity.file_key();
     drop(back);
     // The folders may have been changed for links while the file was written.
     plan.to.check()?;
     enter(&plan.to.path, inside, false)?;
+    staged_identity.check(&staged.0)?;
+    if let Some(previous) = replace {
+        if let Some(review) = approved {
+            if previous != review.identity
+                || verify_saved(plan.to, &e.to, &review.digest, &mut |_| tick(Step::Check, 0))? != previous
+            {
+                return Err(FfError::InputChanged);
+            }
+        }
+        check_copy(plan.to, &inside.join(name), &previous)?;
+    } else if conflict == Conflict::Replace {
+        // There was no destination to replace when this file started.
+        conflict = Conflict::Ask;
+    }
     let to = match place(&staged.0, &dir, name, conflict)? {
         Outcome::Saved(p) => p,
         Outcome::Skipped => return Ok(skipped()),
@@ -364,9 +448,10 @@ pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) ->
     if landed.len != len || key.is_some() && landed.file_key() != key {
         return Err(FfError::verify("the copy did not get its name"));
     }
+    let saved = inside.join(to.file_name().unwrap_or_default());
     let mut done = Done {
         state: FileState::Copied,
-        saved: Some(inside.join(to.file_name().unwrap_or_default())),
+        saved: Some(saved.clone()),
         digest: Some(hex(&own)),
         note: None,
         key,
@@ -374,9 +459,13 @@ pub fn copy(e: &Entry, plan: &Plan, begun: &mut dyn FnMut(&Path), tick: Tick) ->
     if plan.remove {
         // An earlier attempt may have made these folders and ended before they were on the drive.
         let safe = inside.ancestors().try_for_each(|a| sync_folder(&plan.to.path.join(a)));
-        match safe.and_then(|()| remove(&parent, e, &own, &landed, tick)) {
+        let check = || check_copy(plan.to, &saved, &landed);
+        match safe.and_then(|()| remove(&parent, e, &own, &landed, tick, check)) {
             Ok(()) => done.state = FileState::Moved,
-            Err(x) => (done.state, done.note) = (FileState::Kept, Some(x)),
+            Err(x) => {
+                check()?;
+                (done.state, done.note) = (FileState::Kept, Some(x));
+            }
         }
     }
     Ok(done)
@@ -391,8 +480,43 @@ fn skipped() -> Done {
     }
 }
 
+/// The name must still lead to this exact verified file, without going through a link.
+pub(crate) fn check_copy(root: &Root, rel: &Path, expected: &Identity) -> Result<()> {
+    root.check()?;
+    let (_, current) = open_inside(&root.path, rel)?;
+    if Identity::of_file(&current)? != *expected {
+        return Err(FfError::InputChanged);
+    }
+    Ok(())
+}
+
+/// Re-read a completed copy before trusting a recovery note or a previous attempt.
+pub fn verify_saved(
+    root: &Root,
+    rel: &Path,
+    expected: &str,
+    tick: &mut dyn FnMut(u64) -> Result<()>,
+) -> Result<Identity> {
+    root.check()?;
+    let (_, mut file) = open_inside(&root.path, rel)?;
+    let before = Identity::of_file(&file)?;
+    let (digest, size) = hash(&mut file, before.len, tick)?;
+    if size != before.len || hex(&digest) != expected {
+        return Err(FfError::verify("the saved copy has changed"));
+    }
+    check_copy(root, rel, &before)?;
+    Ok(before)
+}
+
 /// Deletes an original whose copy was proven, after reading it once more.
-fn remove(parent: &File, e: &Entry, own: &[u8; 32], copy: &Identity, tick: Tick) -> Result<()> {
+fn remove(
+    parent: &File,
+    e: &Entry,
+    own: &[u8; 32],
+    copy: &Identity,
+    tick: Tick,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let (_, mut src) = open_inside(&e.root, &e.rel)?;
     // Without numbers of files, the copy could be the original under another name.
     if e.identity.file_key().is_none() || copy.file_key().is_none() || copy.same_file(&e.identity) {
@@ -410,6 +534,7 @@ fn remove(parent: &File, e: &Entry, own: &[u8; 32], copy: &Identity, tick: Tick)
         return Err(FfError::InputChanged);
     }
     drop(src);
+    check()?;
     unlink(parent, e)?;
     Ok(())
 }

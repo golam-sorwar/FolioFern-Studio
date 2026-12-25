@@ -70,6 +70,17 @@ impl Notes {
         fs::rename(part, self.own(id, "json"))?;
         Ok(())
     }
+    /// Save all completed rows before replacing another run's recovery note.
+    pub(crate) fn checkpoint(&self, id: &str, rows: impl Iterator<Item = impl Serialize>) -> Result<()> {
+        let mut file = private(&self.own(id, "log"), false)?;
+        for row in rows {
+            serde_json::to_writer(&mut file, &row).map_err(|_| FfError::invalid("could not save transfer progress"))?;
+            file.write_all(b"\n")?;
+        }
+        file.sync_all()?;
+        Ok(())
+    }
+
     /// Adds a line. Without a note there is nothing to add to.
     pub fn add(&self, id: &str, line: &impl Serialize) {
         if !self.own(id, "json").exists() {

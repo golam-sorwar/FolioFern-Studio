@@ -249,6 +249,20 @@ pub fn check_with(source: &[u8], password: Option<&str>, trusted: &[x509_cert::C
     if !named.is_empty() {
         add(Privacy, Warning, "descriptive-data", named.join(", "), vec![]);
     }
+    let text_issues = crate::clean::text_issues(&doc);
+    let suspicious: Vec<_> = text_issues.iter().filter(|i| i.suspicious).collect();
+    if !suspicious.is_empty() {
+        let mut kinds: Vec<&str> = Vec::new();
+        for issue in &suspicious {
+            if !kinds.contains(&issue.kind) {
+                kinds.push(issue.kind);
+            }
+        }
+        let mut pages: Vec<usize> = suspicious.iter().map(|i| i.page).collect();
+        pages.sort_unstable();
+        pages.dedup();
+        add(Privacy, Warning, "hidden-text", kinds.join(", "), pages);
+    }
     if info.scripts > 0 {
         add(Privacy, Problem, "scripts", info.scripts.to_string(), vec![]);
     }

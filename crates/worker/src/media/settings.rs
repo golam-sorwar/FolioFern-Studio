@@ -90,6 +90,9 @@ pub struct Settings {
     /// "colour", "file" or "clear".
     pub backdrop: String,
     pub backdrop_colour: String,
+    /// The request only changes sound and can copy the picture stream as it is.
+    #[serde(skip)]
+    pub audio_only: bool,
 }
 
 impl Settings {
@@ -111,13 +114,75 @@ impl Settings {
 
 const MOST: usize = 200;
 
+/// Whether the request asks to change the picture, a size limit or the timing instead of only sound.
+fn changes_picture(raw: &Value) -> bool {
+    let Some(o) = raw.as_object() else {
+        return false;
+    };
+    let text = |key: &str| o.get(key).and_then(Value::as_str).unwrap_or("");
+    let flag = |key: &str| o.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let number = |key: &str| o.get(key).and_then(Value::as_f64);
+    let given = |key: &str| o.get(key).is_some_and(|v| !v.is_null());
+    !matches!(text("task"), "")
+        || !matches!(text("codec"), "" | "auto")
+        || [
+            "maxBytes",
+            "bitrateKbps",
+            "quality",
+            "height",
+            "fps",
+            "preview",
+            "previewAt",
+            "duration",
+            "speed",
+            "partBytes",
+        ]
+        .into_iter()
+        .any(given)
+        || number("start").is_some_and(|v| v != 0.)
+        || flag("hardware")
+        || !matches!(text("rotation"), "" | "none")
+        || flag("flipHorizontal")
+        || flag("flipVertical")
+        || !matches!(text("crop"), "" | "none")
+        || text("hdr") == "standard"
+        || o.get("cuts").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+        || o.get("times").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
+        || !text("text").trim().is_empty()
+        || flag("picture")
+        || text("captions") == "burn"
+        || !text("key").is_empty()
+        || matches!(text("preset"), "small" | "maximum" | "email" | "messaging" | "web")
+}
+
+/// Whether the request changes sound at all.
+fn changes_sound(raw: &Value, s: &Settings) -> bool {
+    let Some(o) = raw.as_object() else {
+        return false;
+    };
+    let flag = |key: &str| o.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let given = |key: &str| o.get(key).is_some_and(|v| !v.is_null());
+    !s.sound.is_empty()
+        || s.mute
+        || s.normalize
+        || s.denoise
+        || s.fade_in > 0.
+        || s.fade_out > 0.
+        || !matches!(s.channel_mode.as_str(), "" | "keep")
+        || ["audioKbps", "sampleRate", "channels", "bits", "loudness"]
+            .into_iter()
+            .any(given)
+        || flag("mute")
+}
+
 pub fn parse(settings: &Value) -> Result<Settings> {
-    let mut s: Settings = serde_json::from_value(if settings.is_null() {
+    let raw = if settings.is_null() {
         json!({})
     } else {
         settings.clone()
-    })
-    .map_err(|_| FfError::invalid("check media settings and numeric values"))?;
+    };
+    let mut s: Settings =
+        serde_json::from_value(raw.clone()).map_err(|_| FfError::invalid("check media settings and numeric values"))?;
     let one = |v: &str, all: &[&str]| v.is_empty() || all.contains(&v);
     if !one(&s.rotation, &["none", "right", "left", "half"])
         || !one(&s.crop, &["none", "portrait", "square", "landscape"])
@@ -177,6 +242,7 @@ pub fn parse(settings: &Value) -> Result<Settings> {
     {
         return Err(FfError::invalid("each part needs a start before its end"));
     }
+    s.audio_only = !changes_picture(&raw) && changes_sound(&raw, &s);
     if !matches!(
         s.codec.as_str(),
         "" | "auto" | "copy" | "h264" | "hevc" | "av1" | "vp8" | "vp9"
@@ -202,6 +268,7 @@ pub fn parse(settings: &Value) -> Result<Settings> {
     let whole = !matches!(s.task.as_str(), "split" | "merge") && s.preview.is_none();
     if s.preset == "original" || s.codec == "copy" {
         if (whole && (s.start > 0. || s.duration.is_some()))
+            || (!whole && (s.captions == "add" || s.caption_shift != 0.))
             || s.retimed()
             || s.draws()
             || s.flip_horizontal
@@ -218,13 +285,14 @@ pub fn parse(settings: &Value) -> Result<Settings> {
             || s.denoise
             || s.fade_in > 0.
             || s.fade_out > 0.
+            || !s.sound.is_empty()
             || s.sample_rate.is_some()
             || s.channels.is_some()
             || s.audio_kbps.is_some()
             || !matches!(s.codec.as_str(), "" | "auto" | "copy")
         {
             return Err(FfError::invalid(
-                "choose an encoding preset to trim, resize or compress",
+                "choose an encoding preset to trim, resize, compress, add, mix or replace sound",
             ));
         }
         s.codec = "copy".into();

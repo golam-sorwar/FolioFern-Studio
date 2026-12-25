@@ -32,92 +32,112 @@ export async function launch({
     });
     return s;
   };
-  let server = await start();
-  const url = `http://127.0.0.1:${port}`,
-    post = async (p, b) => (await fetch(url + p, { method: 'POST', body: JSON.stringify(b) })).json();
-  const now = await post('/call', { do: 'settings' });
-  await post('/call', {
-    do: 'setSettings',
-    settings: { ...now, theme, ...settings },
-  });
-  const browser = await chromium.launch({ executablePath: process.env.FF_CHROMIUM }),
-    ctx = await browser.newContext({
-      viewport: { width, height },
-      deviceScaleFactor: scale,
-    }),
-    page = await ctx.newPage(),
-    errors = [],
-    refused = [],
-    remote = [],
-    waiting = new Set();
-  page.on('request', (r) => waiting.add(r));
-  for (const end of ['requestfinished', 'requestfailed']) page.on(end, (r) => waiting.delete(r));
-  page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => {
-    if (m.type() === 'error' && !/400/.test(m.text())) errors.push(m.text());
-  });
-  page.on('request', (r) => {
-    if (!r.url().startsWith(url) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) remote.push(r.url());
-  });
-  // The page recovers from a stopped worker with a message, which a flow could otherwise pass over.
-  page.on('response', async (r) => {
-    if (r.status() !== 400) return;
-    const said = await r.text().catch(() => '');
-    refused.push(`${(r.request().postData() ?? '').slice(0, 300)} → ${said.slice(0, 200)}`);
-    if (/workerCrashed|\"internal/.test(said)) errors.push(`${r.request().postData()} failed`);
-  });
-  // Messages leave by themselves, so they are kept for the report of a failed flow.
-  const notices = [],
-    began = Date.now();
-  await page.exposeFunction('noticed', (t) => notices.push(`${((Date.now() - began) / 1000).toFixed(1)} s ${t}`));
-  await page.addInitScript(() =>
-    new MutationObserver((all) => {
-      for (const m of all) for (const n of m.addedNodes) if (n.classList?.contains('notice')) window.noticed(n.textContent);
-    }).observe(document, { childList: true, subtree: true }),
-  );
-  await page.goto(url);
-  await page.getByRole('heading', { level: 1 }).waitFor();
-  return {
-    page,
-    errors,
-    /** What the engine said no to, in case a flow stops because of it. */
-    refused,
-    notices,
-    remote,
-    /** Requests the harness has not answered, to tell a stuck server from a stuck page. */
-    waiting: () => [...waiting].map((r) => r.url().replace(url, '')),
-    out,
-    fx,
-    post,
-    home,
-    /** Queues the answer to the next native dialog. */
-    answer: (...files) =>
-      post(
-        '/shell',
-        files.map((f) => (f.startsWith('/') ? f : join(fx, f))),
-      ),
-    drop: (...files) =>
-      post(
-        '/drop',
-        files.map((f) => (f.startsWith('/') ? f : join(fx, f))),
-      ),
-    /** Puts a plain picture on the system's clipboard. */
-    clip: (w, h) => post('/clip', [w, h]),
-    /** Ends the application the hard way, as a crash would, and starts it again. */
-    crash: async () => {
-      await page.goto('about:blank');
-      const gone = new Promise((ok) => server.once('exit', ok));
-      server.kill('SIGKILL');
-      await gone;
-      server = await start();
-      await page.goto(url);
-      await page.getByRole('heading', { level: 1 }).waitFor();
-    },
-    log: () => post('/log', null),
-    close: async () => {
-      await browser.close();
-      server.kill();
+  let server, browser;
+  const close = async () => {
+    try {
+      await browser?.close();
+    } finally {
+      if (server && server.exitCode === null && server.signalCode === null) {
+        const gone = new Promise((ok) => server.once('exit', ok));
+        server.kill();
+        await gone;
+      }
       rmSync(home, { recursive: true, force: true });
-    },
+    }
   };
+  try {
+    server = await start();
+    const url = `http://127.0.0.1:${port}`,
+      post = async (p, b) => (await fetch(url + p, { method: 'POST', body: JSON.stringify(b) })).json();
+    const now = await post('/call', { do: 'settings' });
+    await post('/call', {
+      do: 'setSettings',
+      settings: { ...now, theme, ...settings },
+    });
+    browser = await chromium.launch({ executablePath: process.env.FF_CHROMIUM });
+    const ctx = await browser.newContext({
+        viewport: { width, height },
+        deviceScaleFactor: scale,
+      }),
+      page = await ctx.newPage(),
+      errors = [],
+      refused = [],
+      remote = [],
+      waiting = new Set();
+    page.on('request', (r) => waiting.add(r));
+    for (const end of ['requestfinished', 'requestfailed']) page.on(end, (r) => waiting.delete(r));
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !/400/.test(m.text())) errors.push(m.text());
+    });
+    page.on('request', (r) => {
+      if (!r.url().startsWith(url) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) remote.push(r.url());
+    });
+    // The page recovers from a stopped worker with a message, which a flow could otherwise pass over.
+    page.on('response', async (r) => {
+      if (r.status() !== 400) return;
+      const said = await r.text().catch(() => '');
+      refused.push(`${(r.request().postData() ?? '').slice(0, 300)} → ${said.slice(0, 200)}`);
+      if (/workerCrashed|\"internal/.test(said)) errors.push(`${r.request().postData()} failed`);
+    });
+    // Messages leave by themselves, so they are kept for the report of a failed flow.
+    const notices = [],
+      began = Date.now();
+    // A page binding also injects a script into sandboxed HTML previews.
+    page.on('console', (m) => {
+      if (m.type() === 'debug' && m.text().startsWith('notice: '))
+        notices.push(`${((Date.now() - began) / 1000).toFixed(1)} s ${m.text().slice(8)}`);
+    });
+    const observeNotices = () => page.evaluate(() =>
+      new MutationObserver((all) => {
+        for (const m of all) for (const n of m.addedNodes) if (n.classList?.contains('notice')) console.debug('notice: ' + n.textContent);
+      }).observe(document, { childList: true, subtree: true }),
+    );
+    await page.goto(url);
+    await observeNotices();
+    page.on('domcontentloaded', () => observeNotices().catch((e) => errors.push(String(e))));
+    await page.getByRole('heading', { level: 1 }).waitFor();
+    return {
+      page,
+      errors,
+      /** What the engine said no to, in case a flow stops because of it. */
+      refused,
+      notices,
+      remote,
+      /** Requests the harness has not answered, to tell a stuck server from a stuck page. */
+      waiting: () => [...waiting].map((r) => r.url().replace(url, '')),
+      out,
+      fx,
+      post,
+      home,
+      /** Queues the answer to the next native dialog. */
+      answer: (...files) =>
+        post(
+          '/shell',
+          files.map((f) => (f.startsWith('/') ? f : join(fx, f))),
+        ),
+      drop: (...files) =>
+        post(
+          '/drop',
+          files.map((f) => (f.startsWith('/') ? f : join(fx, f))),
+        ),
+      /** Puts a plain picture on the system's clipboard. */
+      clip: (w, h) => post('/clip', [w, h]),
+      /** Ends the application the hard way, as a crash would, and starts it again. */
+      crash: async () => {
+        await page.goto('about:blank');
+        const gone = new Promise((ok) => server.once('exit', ok));
+        server.kill('SIGKILL');
+        await gone;
+        server = await start();
+        await page.goto(url);
+        await page.getByRole('heading', { level: 1 }).waitFor();
+      },
+      log: () => post('/log', null),
+      close,
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
