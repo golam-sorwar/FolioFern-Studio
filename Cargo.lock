@@ -1841,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "ff-broker"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ff-core",
  "ff-export",
@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "ff-cli"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clap",
  "ff-core",
@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "ff-convert"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -1905,7 +1905,7 @@ dependencies = [
 
 [[package]]
 name = "ff-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1915,7 +1915,7 @@ dependencies = [
 
 [[package]]
 name = "ff-export"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ff-core",
  "flate2",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "ff-harness"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ff-broker",
  "serde_json",
@@ -1941,7 +1941,7 @@ dependencies = [
 
 [[package]]
 name = "ff-imaging"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "avif-serialize",
  "ff-core",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "ff-jobs"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ff-core",
  "ff-export",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "ff-mail"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "ff-core",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "ff-pdf"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cms",
  "der",
@@ -2029,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "ff-resize"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -2037,11 +2037,11 @@ dependencies = [
 
 [[package]]
 name = "ff-translate"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "ff-worker"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ff-convert",
  "ff-core",
@@ -4901,7 +4901,7 @@ dependencies = [
 
 [[package]]
 name = "quirehut-desktop"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "arboard",
  "ff-broker",

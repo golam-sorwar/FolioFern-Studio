@@ -92,8 +92,13 @@ main() {
   }
   mkdir "$work/image"
   # The image shows the licence and waits for an answer.
-  yes | PAGER=cat hdiutil attach "$work/$file" -nobrowse -readonly -mountpoint "$work/image" >/dev/null || true
-  [ -d "$work/image/QuireHut.app" ] || { echo "The disk image could not be opened." >&2; exit 1; }
+  local attach_err="$work/attach.err"
+  yes | PAGER=cat hdiutil attach "$work/$file" -nobrowse -readonly -mountpoint "$work/image" >/dev/null 2>"$attach_err" || true
+  if [ ! -d "$work/image/QuireHut.app" ]; then
+    [ -s "$attach_err" ] && cat "$attach_err" >&2
+    echo "The disk image could not be opened." >&2
+    exit 1
+  fi
 
   local candidate="$work/image/QuireHut.app" target="$to/QuireHut.app"
   local version current staged original=""

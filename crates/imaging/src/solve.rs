@@ -476,13 +476,18 @@ fn finish(
             dpi: None,
         });
     }
+    let (fact_w, fact_h) = if f == ImageFormat::Ico {
+        (info.width, info.height)
+    } else {
+        (w, h)
+    };
     Ok(Encoded {
         bytes,
         ext: f.ext(),
         facts: OutputFacts {
             bytes: n,
-            width: Some(w),
-            height: Some(h),
+            width: Some(fact_w),
+            height: Some(fact_h),
             pages: None,
             quality,
             unchanged,

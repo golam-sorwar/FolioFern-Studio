@@ -390,6 +390,45 @@ fn an_icon_holds_every_size_with_clean_edges() {
 }
 
 #[test]
+fn ico_facts_report_actual_entry_dimensions() {
+    let img = RgbImage::from_pixel(640, 480, Rgb([20, 40, 60]));
+    let e = run(&png(img), &[r#"{"op":"encode","format":"ico"}"#]).unwrap();
+    let info = ff_imaging::decode::inspect(&e.bytes, "icon.ico").unwrap();
+    assert_eq!((e.facts.width, e.facts.height), (Some(256), Some(256)));
+    assert_eq!((e.facts.width, e.facts.height), (Some(info.width), Some(info.height)));
+}
+
+#[test]
+fn opaque_pad_resize_reports_alpha_flattening_only_when_transparent_pixels_exist() {
+    let opaque = RgbImage::from_pixel(640, 480, Rgb([100, 120, 140]));
+    let src = png(opaque);
+    // Explicit opaque background leaves no transparency, so JPEG emits no alpha-flattened warning.
+    let e = run(
+        &src,
+        &[
+            r##"{"op":"resize","width":500,"height":500,"mode":"pad","background":"#ffffff"}"##,
+            r#"{"op":"encode","format":"jpeg"}"#,
+        ],
+    )
+    .unwrap();
+    assert!(!e.facts.warnings.iter().any(|w| w.code == "alpha-flattened"));
+    // Transparent default pad bars on PNG remain transparent.
+    let e_png = run(&src, &[r#"{"op":"resize","width":500,"height":500,"mode":"pad"}"#, PNG]).unwrap();
+    let p = pixels(&e_png.bytes);
+    assert_eq!(p.get_pixel(0, 0).0[3], 0);
+    // When those transparent pad bars are encoded to JPEG, alpha-flattened accurately reports the fill.
+    let e_jpg = run(
+        &src,
+        &[
+            r#"{"op":"resize","width":500,"height":500,"mode":"pad"}"#,
+            r#"{"op":"encode","format":"jpeg"}"#,
+        ],
+    )
+    .unwrap();
+    assert!(e_jpg.facts.warnings.iter().any(|w| w.code == "alpha-flattened"));
+}
+
+#[test]
 fn animations_keep_their_timing_and_number_of_plays() {
     let gif = {
         let mut out = vec![];

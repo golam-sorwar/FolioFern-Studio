@@ -2,7 +2,7 @@
 
 Everything happens on this computer. Results are new files unless you choose Replace.
 
-This page describes version 0.6.0. If you still have 0.4.0, [update](../README.md#download) before you rely on redaction.
+This page describes version 0.6.1. If you still have 0.4.0, [update](../README.md#download) before you rely on redaction.
 
 **Jump to:** [Edit a PDF](#edit-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
 

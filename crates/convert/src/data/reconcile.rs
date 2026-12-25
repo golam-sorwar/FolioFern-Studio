@@ -295,6 +295,74 @@ fn amount_notes(left: &DataTable, right: &DataTable, columns: (usize, usize)) ->
     notes
 }
 
+/// Warns when amounts mix currencies, mix labeled and unlabeled rows, or use signs that could
+/// mean more than one currency.
+fn currency_notes(
+    left: &DataTable,
+    right: &DataTable,
+    columns: (usize, usize),
+    options: &ReconcileOptions,
+) -> Vec<Warning> {
+    let mut written: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
+    let mut unlabeled = 0usize;
+    for (table, column) in [(left, columns.0), (right, columns.1)] {
+        for row in &table.rows {
+            let text = row.cells.get(column).map_or("", |c| c.trim());
+            if text.is_empty() {
+                continue;
+            }
+            if let Some(read) = read_amount(text) {
+                match read.currency {
+                    Some(c) => {
+                        written.insert(c);
+                    }
+                    None => unlabeled += 1,
+                }
+            }
+        }
+    }
+    if written.is_empty() {
+        return Vec::new();
+    }
+    let mut notes = Vec::new();
+    let ambiguous_signs: Vec<&str> = written.iter().copied().filter(|c| iso_code(c).is_none()).collect();
+    let default_code = options.default_currency.as_deref().and_then(named_currency);
+    let has_currency_col = options.mappings.iter().any(|m| m.is_currency);
+    if written.len() > 1 {
+        let list: Vec<&str> = written.iter().copied().collect();
+        notes.push(Warning::new(
+            "mixed_currencies",
+            format!(
+                "Amounts use more than one currency ({}). Totals are kept separate by currency.",
+                list.join(", ")
+            ),
+        ));
+    }
+    if !ambiguous_signs.is_empty() && (written.len() > 1 || default_code.is_some()) {
+        notes.push(Warning::new(
+            "ambiguous_currency",
+            format!(
+                "Currency sign {} does not say which currency it means, so it is kept separate instead of being assumed to match a currency code.",
+                ambiguous_signs.join(", ")
+            ),
+        ));
+    }
+    if unlabeled > 0
+        && default_code.is_none()
+        && !has_currency_col
+        && (written.len() > 1 || !options.require_matching_currency)
+    {
+        let what = if unlabeled == 1 { "amount has" } else { "amounts have" };
+        notes.push(Warning::new(
+            "unlabeled_currencies",
+            format!(
+                "{unlabeled} {what} no currency written beside the number. Turn on require matching currency or map a currency column to prevent matching against labeled amounts."
+            ),
+        ));
+    }
+    notes
+}
+
 /// Says which date cells could not be read under their table's chosen convention.
 fn date_notes(left: &DataTable, right: &DataTable, columns: &[(&ColumnMapping, usize, usize)]) -> Vec<Warning> {
     let mut unread = 0usize;
@@ -741,6 +809,7 @@ fn compare_tables(
     }
     if let Some((_, li, ri)) = amount_col {
         warnings.extend(amount_notes(left, right, (li, ri)));
+        warnings.extend(currency_notes(left, right, (li, ri), options));
     }
 
     let summary = compute_summary(left.rows.len(), right.rows.len(), &keyed_entries, options)?;
@@ -964,7 +1033,15 @@ fn currency_name<'a>(
     match currency {
         // A code is what the row itself says, so it comes before the column or the default.
         Some(code) if iso_code(code).is_some() && (several || all_written || named.is_some()) => code,
-        Some(sign) if iso_code(sign).is_none() => named.unwrap_or(if several { sign } else { "UNSPECIFIED" }),
+        // A sign that means more than one currency (such as $) must not be folded into a named
+        // currency code like EUR.
+        Some(sign) if iso_code(sign).is_none() => {
+            if several || all_written || named.is_some() {
+                sign
+            } else {
+                "UNSPECIFIED"
+            }
+        }
         _ => named.unwrap_or("UNSPECIFIED"),
     }
 }
@@ -1258,13 +1335,18 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
                     let (ld, rd) = (l.value, r.value);
                     // USD 250 and EUR 250 are different sums of money. A currency column or the
                     // default currency speaks for a side that has no currency beside its amount.
+                    let left_eff = l.currency.or(left_fallback);
+                    let right_eff = r.currency.or(right_fallback);
                     let pair = (l.currency.or(r.currency.and(left_fallback)))
                         .zip(r.currency.or(l.currency.and(right_fallback)));
                     let differing = pair.filter(|(a, b)| a != b);
-                    if ld == rd && differing.is_none() {
+                    let one_sided_currency =
+                        options.require_matching_currency && (left_eff.is_some() != right_eff.is_some());
+                    if ld == rd && differing.is_none() && !one_sided_currency {
                         continue;
                     }
                     let within_tol = differing.is_none()
+                        && !one_sided_currency
                         && (!options.require_matching_currency || currency_matches)
                         && amount_tolerance
                             .zip(ld.abs_diff(rd))
@@ -1272,7 +1354,9 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
                     if within_tol {
                         continue;
                     }
-                    let delta = rd.checked_sub(ld).filter(|_| differing.is_none());
+                    let delta = rd
+                        .checked_sub(ld)
+                        .filter(|_| differing.is_none() && !one_sided_currency);
                     let delta = delta.map(|d| d.format_fixed(2));
                     let reason = if let Some((a, b)) = differing {
                         match (iso_code(a), iso_code(b)) {
@@ -1282,6 +1366,12 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
                             (Some(code), None) => {
                                 format!("{b} does not say which currency, so it is not taken as {code}")
                             }
+                            _ => "Currencies differ".into(),
+                        }
+                    } else if one_sided_currency {
+                        match (left_eff, right_eff) {
+                            (Some(c), None) => format!("Left says {c}, right does not say which currency"),
+                            (None, Some(c)) => format!("Right says {c}, left does not say which currency"),
                             _ => "Currencies differ".into(),
                         }
                     } else if options.require_matching_currency && !currency_matches {
@@ -1895,6 +1985,133 @@ mod tests {
             buckets(&report),
             [("EUR", "500.00", "500.00"), ("USD", "250.00", "250.00")]
         );
+    }
+
+    #[test]
+    fn mixed_inline_currency_signs_codes_and_unlabeled_amounts_are_not_silently_folded() {
+        let left = import_csv("id,amount\n1,$100.00\n2,€100.00\n3,100.00\n", "left.csv");
+        let right = import_csv("id,amount\n1,€100.00\n2,100.00\n3,$100.00\n", "right.csv");
+
+        // 1. Default options: $ vs EUR is Changed, totals stay in separate buckets, and warnings
+        // explain mixed, ambiguous, and unlabeled currencies.
+        let default_opts = ReconcileOptions {
+            default_currency: None,
+            ..base_options()
+        };
+        let default_report = reconcile(&left, &right, &default_opts).unwrap();
+        fn entry<'a>(r: &'a ReconcileReport, key: &str) -> &'a ReconcileEntry {
+            r.entries.iter().find(|e| e.key_values[0] == key).unwrap()
+        }
+
+        assert_eq!(entry(&default_report, "1").status, MatchStatus::Changed);
+        assert_eq!(
+            entry(&default_report, "1").diffs[0].reason,
+            "$ does not say which currency, so it is not taken as EUR"
+        );
+        assert_eq!(entry(&default_report, "1").diffs[0].delta, None);
+        assert_eq!(
+            buckets(&default_report),
+            [
+                ("$", "100.00", "100.00"),
+                ("EUR", "100.00", "100.00"),
+                ("UNSPECIFIED", "100.00", "100.00"),
+            ]
+        );
+        assert!(warned(&default_report, "mixed_currencies").is_some());
+        assert!(warned(&default_report, "ambiguous_currency").is_some());
+        assert!(warned(&default_report, "unlabeled_currencies").is_some());
+
+        // 2. require_matching_currency: inline currency vs unlabeled amount must NOT match.
+        let strict_opts = ReconcileOptions {
+            default_currency: None,
+            require_matching_currency: true,
+            ..base_options()
+        };
+        let strict_report = reconcile(&left, &right, &strict_opts).unwrap();
+        assert_eq!(strict_report.summary.matched, 0);
+        assert_eq!(strict_report.summary.changed, 3);
+        assert_eq!(
+            entry(&strict_report, "1").diffs[0].reason,
+            "$ does not say which currency, so it is not taken as EUR"
+        );
+        assert_eq!(
+            entry(&strict_report, "2").diffs[0].reason,
+            "Left says EUR, right does not say which currency"
+        );
+        assert_eq!(entry(&strict_report, "2").diffs[0].delta, None);
+        assert_eq!(
+            entry(&strict_report, "3").diffs[0].reason,
+            "Right says $, left does not say which currency"
+        );
+        assert_eq!(entry(&strict_report, "3").diffs[0].delta, None);
+        assert_eq!(
+            buckets(&strict_report),
+            [
+                ("$", "100.00", "100.00"),
+                ("EUR", "100.00", "100.00"),
+                ("UNSPECIFIED", "100.00", "100.00"),
+            ]
+        );
+        for tot in &strict_report.summary.currency_totals {
+            assert_eq!(tot.difference, "0.00");
+            assert_eq!(tot.matched_total, "0.00");
+            assert_eq!(tot.changed_left_total, "100.00");
+            assert_eq!(tot.changed_right_total, "100.00");
+        }
+        assert!(warned(&strict_report, "mixed_currencies").is_some());
+        assert!(warned(&strict_report, "ambiguous_currency").is_some());
+        assert!(warned(&strict_report, "unlabeled_currencies").is_some());
+
+        // 3. Explicit default_currency: Some("EUR"): $ must stay in its own "$" bucket and must
+        // NEVER be folded into EUR.
+        let eur_opts = ReconcileOptions {
+            default_currency: Some("EUR".into()),
+            ..base_options()
+        };
+        let eur_report = reconcile(&left, &right, &eur_opts).unwrap();
+        assert_eq!(eur_report.summary.matched, 1);
+        assert_eq!(eur_report.summary.changed, 2);
+        assert_eq!(entry(&eur_report, "1").status, MatchStatus::Changed);
+        assert_eq!(entry(&eur_report, "2").status, MatchStatus::Matched);
+        assert_eq!(entry(&eur_report, "3").status, MatchStatus::Changed);
+        assert_eq!(
+            entry(&eur_report, "1").diffs[0].reason,
+            "$ does not say which currency, so it is not taken as EUR"
+        );
+        assert_eq!(
+            entry(&eur_report, "3").diffs[0].reason,
+            "$ does not say which currency, so it is not taken as EUR"
+        );
+        assert_eq!(eur_report.summary.currency_totals.len(), 2);
+        let dollar = &eur_report.summary.currency_totals[0];
+        assert_eq!(dollar.currency, "$");
+        assert_eq!(dollar.left_total, "100.00");
+        assert_eq!(dollar.right_total, "100.00");
+        assert_eq!(dollar.difference, "0.00");
+        assert_eq!(dollar.matched_total, "0.00");
+        assert_eq!(dollar.changed_left_total, "100.00");
+        assert_eq!(dollar.changed_right_total, "100.00");
+        let eur = &eur_report.summary.currency_totals[1];
+        assert_eq!(eur.currency, "EUR");
+        assert_eq!(eur.left_total, "200.00");
+        assert_eq!(eur.right_total, "200.00");
+        assert_eq!(eur.difference, "0.00");
+        assert_eq!(eur.matched_total, "100.00");
+        assert_eq!(eur.changed_left_total, "100.00");
+        assert_eq!(eur.changed_right_total, "100.00");
+        assert!(warned(&eur_report, "mixed_currencies").is_some());
+        assert!(warned(&eur_report, "ambiguous_currency").is_some());
+
+        // Exports reflect the exact same buckets and warnings.
+        let json = crate::data::export::export_json(&eur_report).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["totals"].as_array().unwrap().len(), 2);
+        assert_eq!(parsed["totals"][0]["currency"], "$");
+        assert_eq!(parsed["totals"][0]["leftTotal"], "100.00");
+        assert_eq!(parsed["totals"][1]["currency"], "EUR");
+        assert_eq!(parsed["totals"][1]["leftTotal"], "200.00");
+        let csv = crate::data::export::export_csv_exceptions(&strict_report);
+        assert_eq!(csv.lines().count(), 4); // header + 3 changed rows
     }
 
     fn with_date_convention(mut table: DataTable, convention: &str) -> DataTable {

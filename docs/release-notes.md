@@ -6,12 +6,12 @@ The desktop application and its command-line tools use the QuireHut name.
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-windows-x64-setup.exe) | Open the file |
-| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
-| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
-| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-windows-x64-setup.exe) | Open the file |
+| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
+| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
+| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon.
 
@@ -28,18 +28,16 @@ The installers are not signed, so your computer asks you to confirm once.
 
 - **Mac, with the disk image:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 
-Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/SHA256SUMS.txt).
+Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/SHA256SUMS.txt).
 
-## New in 0.6.0
+## New in 0.6.1
 
-- Open a file from Home and describe what you want to do. Search suggests nearby matches if you misspell a tool name.
-- Find form fields, visible signatures and certificate signing in the PDF editor. Review pending changes before switching tools.
-- Compress a PDF straight from the results of a scan or a set of pictures. Check which files still need attention after a batch.
-- See how picture edits affect transparency and compare the latest result before saving.
-- Review table warnings, folder conflicts and proposed deletions. Interrupted work and incomplete copies are easier to spot.
-- Try local test mail in **Developer Tools → Email Sandbox**. Inspect a message and its source without sending mail outside your computer.
+- Keeps ambiguous currency signs such as `$` separate from a default currency like `EUR` in Data Studio totals, checks inline currencies when matching currency is required, and flags mixed or unlabeled currencies.
+- Tightens macOS permissions so only the desktop app asks for microphone access when recording, and masks custom IP headers in `quirehut-cli har`.
+- Reports actual ICO dimensions after conversion, avoids panicking when `quirehut-cli languages` output is piped to a shorter viewer, and cleans up CLI help text and Mac installer error messages.
+- Drops the standalone "Every change" link line from the plain-text notes shown in the in-app updater dialog.
 
-Your settings, history and recipes are kept. Check for an update in **Settings → Updates** or install over your existing version. Keep a separate backup before mirroring folders and check sensitive files before sharing.
+Your settings, history and recipes are kept. Check for an update in **Settings → Updates** or install over your existing version.
 
 [Every change](https://github.com/golam-sorwar/QuireHut/blob/main/CHANGELOG.md)
 
@@ -56,6 +54,6 @@ Your settings, history and recipes are kept. Check for an update in **Settings �
 
 ## Good to know
 
-This is an early version, tested most on Linux. On Windows and Mac, an automatic check installs it, converts files and opens it, but nobody has used it there by hand yet. Screen capture, the microphone and updating have not been tried on real computers. HEIC pictures open on Linux; on Windows and Mac they need the codec of the system, which has not been tried yet. Keep copies of important files, and see the [known limits](https://github.com/golam-sorwar/QuireHut/blob/main/docs/limitations.md).
+This is an early version, tested most on Linux. On Windows and Mac, an automatic check installs it, converts files and opens it, but nobody has used it there by hand yet. The published update feed and signed payloads were verified; end-to-end native auto-update on real Windows, Linux and macOS machines remains pending verification. Screen capture and the microphone have not been tried on real computers. HEIC pictures open on Linux; on Windows and Mac they need the codec of the system, which has not been tried yet. Keep copies of important files, and see the [known limits](https://github.com/golam-sorwar/QuireHut/blob/main/docs/limitations.md).
 
 [Help](https://github.com/golam-sorwar/QuireHut/blob/main/docs/help.md) · [Changes](https://github.com/golam-sorwar/QuireHut/blob/main/CHANGELOG.md) · [Report a problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose)

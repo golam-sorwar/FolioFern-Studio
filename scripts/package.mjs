@@ -83,4 +83,27 @@ for (const name of ['quirehut-worker', 'quirehut-cli']) {
 }
 
 const wanted = process.argv[2] ?? { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[platform];
-run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', wanted], app);
+const requested = wanted.split(',').map((s) => s.trim()).filter(Boolean);
+const splitMacSigning = platform === 'darwin' && requested.includes('app');
+if (splitMacSigning) {
+  run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', 'app'], app);
+  const identity = process.env.APPLE_SIGNING_IDENTITY || '-';
+  const appBundle = join(root, 'target/release/bundle/macos/QuireHut.app');
+  const macosBin = join(appBundle, 'Contents/MacOS');
+  const workerEntitlements = join(shell, 'entitlements-worker.plist');
+  const appEntitlements = join(shell, 'entitlements.plist');
+  const signArgs = (extra, target) => ['--force', '--options', 'runtime', '--sign', identity, ...extra, target];
+  // Re-sign sidecars with least-privilege entitlements (Tauri applies one plist to every executable).
+  run('codesign', signArgs(identity === '-' ? ['--entitlements', workerEntitlements] : [], join(macosBin, 'quirehut-worker')));
+  for (const name of ['quirehut-cli', 'quirehut-tesseract', ...mediaPrograms]) {
+    run('codesign', signArgs([], join(macosBin, name)));
+  }
+  run('codesign', signArgs(['--entitlements', appEntitlements], appBundle));
+  run('codesign', ['--verify', '--deep', '--strict', appBundle]);
+  const rest = requested.filter((b) => b !== 'app');
+  if (rest.length > 0) {
+    run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', rest.join(',')], app);
+  }
+} else {
+  run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', wanted], app);
+}

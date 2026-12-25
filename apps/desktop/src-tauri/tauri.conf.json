@@ -66,6 +66,7 @@
           "pdf"
         ],
         "mimeType": "application/pdf",
+        "name": "PDF",
         "role": "Editor",
         "rank": "Alternate"
       },

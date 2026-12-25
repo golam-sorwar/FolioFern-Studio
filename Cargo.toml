@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/mail", "crates/resize", "crates/translate", "crates/imaging", "crates/pdf", "crates/convert", "crates/export", "crates/worker", "crates/jobs", "crates/broker", "crates/cli", "crates/harness", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 license = "Apache-2.0"
 publish = false

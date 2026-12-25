@@ -8,8 +8,14 @@ const dir = process.argv[2];
 if (!dir) throw new Error('Expected the folder of gathered release assets.');
 const { version } = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8'));
 const page = readFileSync(join(root, 'docs/release-notes.md'), 'utf8');
-const notes = page.split('## New in ' + version + '\n')[1]?.split('\n## ')[0]
-  .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '').replaceAll('`', '').trim();
+const section = page.split('## New in ' + version + '\n')[1]?.split('\n## ')[0];
+const notes = section
+  ?.replace(/^[ \t]*\[[^\]]+\]\([^)]+\)[ \t]*$/gm, '')
+  .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+  .replaceAll('**', '')
+  .replaceAll('`', '')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim();
 if (!notes) throw new Error('Add release notes for ' + version + ' before preparing the draft.');
 const files = {
   'darwin-aarch64': 'macos-apple-silicon.app.tar.gz',

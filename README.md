@@ -13,7 +13,7 @@ Free and open source. No account, no uploads, no watermarks, no tracking.
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
-**[Download](#download)** · [What it does](#what-it-does) · [New in 0.6.0](#new-in-060) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
+**[Download](#download)** · [What it does](#what-it-does) · [New in 0.6.1](#new-in-061) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
 
 </div>
 
@@ -34,7 +34,7 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 
 The links below install the [latest published release](https://github.com/golam-sorwar/QuireHut/releases/latest). Check the version on that page before downloading. The source on `main` may be newer. On macOS, select QuireHut in Applications and press ⌘I to check the installed version.
 
-This is version 0.6.0. [What is new in it](CHANGELOG.md#060--finding-tools-and-protecting-work)
+This is version 0.6.1. [What is new in it](CHANGELOG.md#061--financial-accuracy-and-post-release-fixes)
 
 | Your computer | Download | Then |
 | --- | --- | --- |
@@ -147,11 +147,11 @@ Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as
 
 [Supported formats](docs/formats.md) · [Platform support and limitations](docs/limitations.md)
 
-### New in 0.6.0
+### New in 0.6.1
 
-Open files directly from Home or describe a task in your own words. See relevant actions as you read a PDF. Compress a scan or a PDF made from pictures without opening it again. Review skipped files, folder changes and table warnings before relying on a result. [Email Sandbox](docs/help.md#developer-tools) in Developer Tools lets you inspect test mail locally.
+Keeps ambiguous currency signs separate from a default currency in Data Studio totals and checks inline currencies when matching currency is required, tightens macOS permissions per program, masks custom IP headers in HAR reports, fixes ICO dimension reporting and broken-pipe exits in `quirehut-cli`, and cleans up updater notes and documentation.
 
-[Full release notes](CHANGELOG.md#060--finding-tools-and-protecting-work)
+[Full release notes](CHANGELOG.md#061--financial-accuracy-and-post-release-fixes)
 
 ## First steps
 

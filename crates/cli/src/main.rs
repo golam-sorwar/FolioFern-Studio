@@ -25,7 +25,7 @@ use std::{
 #[command(
     name = "quirehut-cli",
     version,
-    about = "Convert, resize, compress and organise images and PDFs. Works offline."
+    about = "Work offline with documents, pictures, media, tables, files and developer tools."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -248,7 +248,8 @@ enum Cmd {
         #[command(flatten)]
         c: Common,
     },
-    /// Find the passages of PDFs that share the most with a question, with their pages
+    /// Find the passages of PDFs that share the most with a question, with their pages.
+    /// Always writes Markdown (.md); --name sets the base name and .md is appended if omitted.
     Ask {
         #[arg(long)]
         question: String,
@@ -1922,10 +1923,23 @@ fn components(action: Option<ComponentCmd>, search: String, only: bool, as_json:
     }
 }
 
+/// Writes one line to a writer, returning `Ok(false)` when a downstream pipe closes.
+fn write_line_to(out: &mut impl Write, line: &str) -> std::io::Result<bool> {
+    match writeln!(out, "{line}") {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn write_stdout_line(line: &str) -> std::io::Result<bool> {
+    write_line_to(&mut std::io::stdout().lock(), line)
+}
+
 fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: bool) -> Result<bool> {
     let s = scratch()?;
     let v = Viewer::new(worker()?, s.0.clone());
-    let put = |x: serde_json::Value| println!("{}", serde_json::to_string_pretty(&x).unwrap_or_default());
+    let put = |x: serde_json::Value| write_stdout_line(&serde_json::to_string_pretty(&x).unwrap_or_default());
     match action {
         None => {
             let Answer::Languages(mut l) = v.ask(None, Ask::Languages)?.0 else {
@@ -1943,7 +1957,7 @@ fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: b
                 l.models = keep;
                 put(
                     json!({"version": 1, "sources": languages::SOURCES.map(|s| json!({"tier": s.0, "project": s.1, "revision": s.2})), "languages": l}),
-                );
+                )?;
             } else {
                 for m in keep {
                     let on: Vec<_> = here(&m.id)
@@ -1958,7 +1972,9 @@ fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: b
                     } else {
                         on.join(", ")
                     };
-                    println!("{:28} {:36} {:24} {on}", m.id, m.name, m.script);
+                    if !write_stdout_line(&format!("{:28} {:36} {:24} {on}", m.id, m.name, m.script))? {
+                        return Ok(true);
+                    }
                 }
             }
             Ok(true)
@@ -1975,12 +1991,20 @@ fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: b
             };
             let good = a.iter().all(|x| x.error.is_none());
             if as_json {
-                put(json!({ "files": a }));
+                put(json!({ "files": a }))?;
             } else {
                 for x in a {
                     match (&x.error, &x.id, x.tier) {
                         (None, Some(id), Some(t)) => {
-                            println!("{} -> {} ({}, {})", x.file, id, languages::name(id), t.folder())
+                            if !write_stdout_line(&format!(
+                                "{} -> {} ({}, {})",
+                                x.file,
+                                id,
+                                languages::name(id),
+                                t.folder()
+                            ))? {
+                                return Ok(good);
+                            }
                         }
                         (e, ..) => eprintln!("{}: {}", x.file, e.as_ref().map_or_else(String::new, |e| e.to_string())),
                     }
@@ -1999,11 +2023,13 @@ fn languages(action: Option<LanguageCmd>, search: String, only: bool, as_json: b
             };
             let good = m.iter().all(|i| i.problem.is_empty());
             if as_json {
-                put(json!({ "installed": m }));
+                put(json!({ "installed": m }))?;
             } else {
                 for i in m {
                     let r = if i.problem.is_empty() { "works" } else { &i.problem };
-                    println!("{:28} {:10} {r}", i.id, i.tier.folder());
+                    if !write_stdout_line(&format!("{:28} {:10} {r}", i.id, i.tier.folder()))? {
+                        return Ok(good);
+                    }
                 }
             }
             Ok(good)
@@ -2577,4 +2603,27 @@ fn batch_rename(
         println!("Renamed {} files (batch {})", manifest.entries.len(), manifest.batch_id);
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct BrokenPipeWriter;
+
+    impl Write for BrokenPipeWriter {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pipe closed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_line_to_stops_quietly_on_broken_pipe() {
+        let mut w = BrokenPipeWriter;
+        assert!(!write_line_to(&mut w, "eng  English  Latin  installed").unwrap());
+    }
 }

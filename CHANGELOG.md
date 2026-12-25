@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1 · Financial accuracy and post-release fixes
+
+- Keep ambiguous currency signs such as `$` in their own totals bucket instead of folding them into a default currency like `EUR`, enforce `requireMatchingCurrency` for inline currency tokens, and report mixed, ambiguous or unlabeled currencies in Data Studio and `quirehut-cli data`.
+- Apply least-privilege macOS entitlements per executable when packaging so only the desktop app keeps microphone access and only unsigned `quirehut-worker` builds allow loading `libpdfium.dylib`.
+- Mask standard and custom IP headers such as `X-Upstream-IP` and `X-Forwarded-For` in `quirehut-cli har`.
+- Report actual written ICO dimensions in conversion facts, exit cleanly on broken stdout pipes in `quirehut-cli languages`, broaden the top-level `quirehut-cli --help` summary, and note in `quirehut-cli ask --help` that `.md` is appended when omitted.
+- Show `PDF` as the macOS document type name, print `hdiutil attach` error details when `packaging/install-mac.sh` cannot open a disk image, and drop the standalone "Every change" link line from the plain-text notes in `latest.json`.
+- Update version references and align update-verification wording across help, release notes and known limits.
+
 ## 0.6.0 · Finding tools and protecting work
 
 - Find tools by task, file type and approximate spelling. Open files from Home and see relevant actions while reading a PDF.

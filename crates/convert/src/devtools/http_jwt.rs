@@ -488,6 +488,10 @@ fn valid_header_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
 }
 
+fn is_ip_header(lower: &str) -> bool {
+    matches!(lower, "forwarded" | "x-forwarded-for" | "ip") || lower.ends_with("-ip") || lower.ends_with("_ip")
+}
+
 fn mask_header(name: &str, value: &str) -> Option<String> {
     let lower = name.trim().to_ascii_lowercase();
     let scheme = value.split_whitespace().next().unwrap_or_default();
@@ -499,6 +503,7 @@ fn mask_header(name: &str, value: &str) -> Option<String> {
         || name_looks_like_secret(name)
         || auth_scheme
         || key_sensitive(name)
+        || is_ip_header(&lower)
         || matches!(lower.as_str(), "link" | "refresh")
         || value.contains(['\n', '\r'])
     {
@@ -1803,5 +1808,58 @@ mod tests {
         for secret in [&password, &token, &prose] {
             assert!(!exported.contains(secret.as_str()), "secret leaked in export: {secret}");
         }
+    }
+
+    #[test]
+    fn custom_and_standard_ip_headers_are_redacted() {
+        let har = serde_json::json!({
+            "log": {
+                "version": "1.2",
+                "entries": [{
+                    "startedDateTime": "2026-01-01T00:00:00Z",
+                    "request": {
+                        "method": "GET",
+                        "url": "https://example.test/api/items",
+                        "headers": [
+                            {"name": "X-Forwarded-For", "value": "192.0.2.1"},
+                            {"name": "X-Real-IP", "value": "198.51.100.4"},
+                            {"name": "CF-Connecting-IP", "value": "2001:db8::1"},
+                            {"name": "Forwarded", "value": "for=192.0.2.43"}
+                        ],
+                        "queryString": []
+                    },
+                    "response": {
+                        "status": 200,
+                        "headers": [
+                            {"name": "Content-Type", "value": "application/json"},
+                            {"name": "X-Upstream-IP", "value": "203.0.113.7"}
+                        ],
+                        "content": {"size": 2, "mimeType": "application/json"}
+                    },
+                    "timings": {"wait": 1.0}
+                }]
+            }
+        })
+        .to_string();
+
+        let report = inspect_har(har.as_bytes(), &HarFilter::default()).unwrap();
+        let entry = &report.entries[0];
+        for h in &entry.request_headers {
+            assert!(h.redacted, "expected request header {} to be redacted", h.name);
+            assert_eq!(h.value, REDACTED_VALUE);
+        }
+        let upstream = entry
+            .response_headers
+            .iter()
+            .find(|h| h.name == "X-Upstream-IP")
+            .unwrap();
+        assert!(upstream.redacted);
+        assert_eq!(upstream.value, REDACTED_VALUE);
+        let ct = entry
+            .response_headers
+            .iter()
+            .find(|h| h.name == "Content-Type")
+            .unwrap();
+        assert!(!ct.redacted);
     }
 }
