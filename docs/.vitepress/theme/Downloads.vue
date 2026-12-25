@@ -106,7 +106,7 @@ onMounted(() => {
         <a :href="release.releaseUrl">Release notes</a>
       </div>
       <p v-if="suggested === 'mobile'">QuireHut runs on desktop computers. Open this page on your computer to install it.</p>
-      <p v-else>Choose your computer to download the latest release from GitHub. Sizes for {{ release.tag }} range from {{ sizeRange }} and include offline document and media tools.</p>
+      <p v-else>Choose your computer to download the latest release from GitHub. Downloads for {{ release.tag }} are {{ sizeRange }} and include offline document and media tools.</p>
     </div>
 
     <div class="safety-notice" role="note" aria-label="Before you open the installer">

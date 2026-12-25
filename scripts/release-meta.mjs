@@ -55,6 +55,9 @@ function validateDate(raw, { allowTimestamp = false } = {}) {
     ? input.match(/^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/)
     : input.match(/^(\d{4}-\d{2}-\d{2})$/)
   if (!match) fail(`Expected date YYYY-MM-DD, got "${raw}"`)
+  if (input.includes('T') && !Number.isFinite(Date.parse(input))) {
+    fail(`Invalid release timestamp "${raw}"`)
+  }
   const date = match[1]
   const parsed = new Date(`${date}T00:00:00Z`)
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
