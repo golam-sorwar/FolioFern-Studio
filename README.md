@@ -17,7 +17,7 @@ Free, open-source desktop software for Windows, macOS and Linux. Work offline wi
 
 </div>
 
-![Rewriting a paragraph in a PDF, with the page list on the left and text settings on the right](docs/screenshots/edit-pdf.webp)
+![A report open in the PDF editor: a paragraph being rewritten above a table, with the page list on the left and text settings on the right](docs/screenshots/show-pdf.webp)
 
 ## Why QuireHut
 
@@ -58,16 +58,16 @@ Open **Settings → Updates** for manual checks. Automatic checks and background
 
 ## What it does
 
-Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as “Compare documents”, “Data Studio” or “Developer Tools”. Select a screenshot to see it full size.
+Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as “Compare documents”, “Data Studio” or “Developer Tools”. Select a screenshot to see it full size. The pictures show the version in development, so the latest release can look a little different.
 
-| [Markdown Studio](docs/help.md#markdown-studio) | [Developer Tools](docs/help.md#developer-tools) |
+| [Markdown Studio](docs/help.md#markdown-studio) | [Developer Tools](docs/developer-tools.md) |
 | --- | --- |
 | [![Markdown source for a garden plan beside a live preview of its table and flowchart](docs/screenshots/markdown.webp)](docs/screenshots/markdown.webp) | [![A sample JSON record beside the TypeScript interface generated from it](docs/screenshots/developer-tools.webp)](docs/screenshots/developer-tools.webp) |
-| Write with a live preview of tables, formulas and [diagrams](docs/diagrams.md). Publish to PDF, Word, HTML or images with a cover and table of contents. | Format JSON, generate code, test regular expressions, inspect logs and create QR codes. Preview test emails in the local [Email Sandbox](docs/help.md#email-sandbox) without delivering them. |
+| Write with a live preview of tables, formulas and [diagrams](docs/diagrams.md). Publish to PDF, Word, HTML or images with a cover and table of contents. | Format JSON, generate code, test regular expressions, inspect logs and create QR codes. Preview test emails in the local [Email Sandbox](docs/developer-tools.md#email-sandbox) without delivering them. |
 
 | [Data Studio](docs/help.md#data-studio) | [PDF tables to Excel](docs/help.md#bank-statements-to-excel) |
 | --- | --- |
-| [![Orders and payments matched by order number, with changed amounts and missing rows counted separately](docs/screenshots/data-studio.webp)](docs/screenshots/data-studio.webp) | [![A statement with detected column boundaries, extracted cells and a total that needs checking](docs/screenshots/tables.webp)](docs/screenshots/tables.webp) |
+| [![Orders compared with payments: totals for matched, changed and missing rows above each changed amount](docs/screenshots/data-studio.webp)](docs/screenshots/data-studio.webp) | [![A statement with detected column boundaries, extracted cells and a total that needs checking](docs/screenshots/tables.webp)](docs/screenshots/tables.webp) |
 | Compare orders with payments or reconcile two spreadsheets. Clean columns, review missing and changed rows, then export the differences to Excel or CSV. | Select a table, adjust its columns and check the extracted values against the original. Join tables across pages and send the reviewed cells to Data Studio. |
 
 | [Edit and compare PDFs](docs/help.md#edit-a-pdf) | [Forms and signatures](docs/help.md#fill-many-forms-from-a-spreadsheet) |
@@ -82,7 +82,7 @@ Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as
 
 | [Capture and record](docs/help.md#capture) | [Video and audio](docs/help.md#convert-video-or-extract-audio) |
 | --- | --- |
-| [![A screenshot of the tool catalogue open in the colour picker with hex, RGB and HSL values](docs/screenshots/capture.webp)](docs/screenshots/capture.webp) | [![Original and compressed video previews above a timeline with adjustable start and end points](docs/screenshots/video.webp)](docs/screenshots/video.webp) |
+| [![A landscape open for inspection, beside tools for reading colours, measuring and copying text](docs/screenshots/capture.webp)](docs/screenshots/capture.webp) | [![A video preview above a timeline with adjustable start and end points, beside format and size settings](docs/screenshots/video.webp)](docs/screenshots/video.webp) |
 | Take a screenshot or record a window with narration. Mark up a picture, sample colours, measure distances or copy text. [Capture options vary by system](docs/limitations.md). | Preview a short sample before converting a full video. Trim, crop, join or repair clips, add subtitles, extract audio or make a GIF. |
 
 | [Files](docs/help.md#files) | [Batch processing](docs/help.md#many-files) |
@@ -95,8 +95,6 @@ Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as
 - **Organise and protect.** Merge, split, extract or rotate pages. Redact sensitive details, remove hidden information and set passwords before sharing.
 - **Convert.** Turn Office files, web pages and pictures into PDFs. Export PDF content to Word, PowerPoint, Markdown or HTML, or create a PDF/A copy for archiving.
 - **[Print](docs/help.md#print).** Lay out booklets, posters or several pages per sheet. Print on both sides with a one-sided printer.
-
-[Supported formats](docs/formats.md) · [Platform support and limitations](docs/limitations.md)
 
 Explore the [illustrated guides](https://golam-sorwar.github.io/QuireHut/tools.html) or [read the manual on GitHub](docs/help.md).
 
@@ -112,7 +110,15 @@ Three things to try:
 - **Make a file fit an upload limit:** choose **Compress PDF** or **Compress image** and give the largest size, such as 200 KB.
 - **Search a scan:** choose **Recognise text**. The page looks the same, and its words can be found and copied.
 
-The [help pages](docs/help.md) explain every part, with keyboard shortcuts.
+### Find your guide
+
+| Everyday use | Developers and IT |
+| --- | --- |
+| [User manual](docs/help.md) and [keyboard shortcuts](docs/shortcuts.md) | [Command line](docs/cli.md) |
+| [Supported formats](docs/formats.md) and [file limits](docs/limits.md) | [Developer Tools and Email Sandbox](docs/developer-tools.md) |
+| [What QuireHut can't do yet](docs/limitations.md) | [Architecture](docs/architecture.md) and [security model](docs/security.md) |
+| [Privacy and local storage](docs/privacy.md) | [Limits](docs/limits-reference.md) and [known gaps](docs/limitations-reference.md) in full |
+| [Troubleshooting](docs/troubleshooting.md) | [Contributing](CONTRIBUTING.md) |
 
 ## Command line
 

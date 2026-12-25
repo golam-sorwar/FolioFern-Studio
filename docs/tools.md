@@ -31,7 +31,7 @@ A visible mark cannot verify identity. If the recipient requires a digital signa
 
 For repeated forms, [fill many copies from a spreadsheet](help.md#fill-many-forms-from-a-spreadsheet).
 
-![The Name and Email columns mapped to fields for four copies of a PDF form](screenshots/forms.webp)
+![The name and news columns mapped to fields for four copies of a PDF form](screenshots/forms.webp)
 
 ### Merge PDFs
 
@@ -116,13 +116,13 @@ To find changed or missing orders, use two Excel or CSV files with a shared orde
 
 A repeated key can make a match uncertain. Check date order and currency units in both sources before relying on [the comparison](help.md#data-studio).
 
-![Data Studio showing a changed payment and orders found on just one side](screenshots/data-studio.webp)
+![Data Studio showing totals and each changed payment](screenshots/data-studio.webp)
 
 ## Capture and media
 
 [Capture a screenshot](help.md#capture-and-record) or record a short test before a walkthrough. Play it back to check framing and sound. [Recording support](help.md#capture) varies by system.
 
-![Inspecting a screenshot with the colour picker in Capture and record](screenshots/capture.webp)
+![A picture open for inspection in Capture and record](screenshots/capture.webp)
 
 ### Convert video or extract audio
 
