@@ -14,6 +14,8 @@
 
 ## Application · Unreleased
 
+- Large logs keep stack traces with blank lines together, and reading stops with a message if the file changes.
+
 - Read large logs in sections, search ahead and save a masked report across the whole file. Open and convert UTF-16, Windows-1252 and ISO-8859-1 text without silently replacing characters.
 - Export batches of QR, EAN-13 or Code 128 labels as a printable PDF. Preview the layout, choose A4, Letter or custom paper, skip used slots and review exclusions before saving.
 

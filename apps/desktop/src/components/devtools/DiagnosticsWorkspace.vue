@@ -386,6 +386,14 @@ async function scan(action: 'previous' | 'next' | 'find' | 'report' | 'first') {
     while (id === scanId) {
       const data = await readSection(f, at, current.encoding);
       if (id !== scanId) return;
+      if (data.total !== current.total) {
+        status.value = 'The file changed while reading. Reopen it to retry.';
+        return;
+      }
+      if (data.next <= at.offset && data.next < data.total) {
+        status.value = 'Could not advance in this file. Reopen it to retry.';
+        return;
+      }
       progress.value = data.next;
       if (action !== 'report') history.push(at);
       if (action === 'next' || action === 'previous' || action === 'first') {
