@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Keep new captures temporary when recovery is off and protect recordings active in another window.
+- Leave the destination untouched when a mirror has only hidden or system files to copy and would delete visible files.
 
 - Block mirror deletions from hidden-only sources and confirm large deletions separately.
 - Restrict local mail access and align sensitive-value masking across Developer Tools.

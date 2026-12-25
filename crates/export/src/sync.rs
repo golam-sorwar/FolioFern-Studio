@@ -343,13 +343,19 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
     };
 
     drop(actionable);
+    // A mirror refused for lack of a usable source must not copy metadata either.
+    let blocked_left = source_checks[0].is_none() && items.iter().any(|i| i.action == SyncActionKind::DeleteRight);
+    let blocked_right = source_checks[1].is_none() && items.iter().any(|i| i.action == SyncActionKind::DeleteLeft);
     for item in &mut items {
         let blocked = match item.action {
+            SyncActionKind::CopyLeftToRight if blocked_left => safety.left,
+            SyncActionKind::CopyRightToLeft if blocked_right => safety.right,
             SyncActionKind::DeleteLeft => safety.right,
             SyncActionKind::DeleteRight => safety.left,
             _ => None,
         };
         if let Some(why) = blocked {
+            item.bytes_to_transfer = 0;
             item.reason = format!("deletion blocked: {why}");
             if warnings.len() < 1000 {
                 warnings.push(format!("{}: {}", item.relative_path, item.reason));
@@ -2171,6 +2177,7 @@ mod tests {
             let plan = plan_sync(l.path(), r.path(), &opts).unwrap();
             assert_eq!(plan.delete_count, 0);
             assert_eq!(execute_sync(&plan, None, &|| false).unwrap().deleted_count, 0);
+            assert_eq!(fs::read_dir(r.path()).unwrap().count(), 200);
             for n in 0..200 {
                 assert_eq!(fs::read_to_string(r.path().join(n.to_string())).unwrap(), n.to_string());
             }
