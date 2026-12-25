@@ -108,7 +108,10 @@ export function explain(e: FfError): { title: string; next: string; stays?: bool
     case 'wrongPassword':
       return { title: 'That password didn’t work', next: 'Check it and try again. Passwords are case-sensitive.' };
     case 'permissionDenied':
-      return { title: 'The author restricted changes to this file', next: 'Open it with the permissions password.' };
+      return {
+        title: 'This file is marked as restricted',
+        next: 'Unlock it or save your changes as a new copy. If it requires a password to open, enter that password first.',
+      };
     case 'sizeUnreachable':
       return {
         title: `The smallest acceptable result is ${bytes(e.smallestBytes)}`,

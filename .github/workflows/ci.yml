@@ -2,11 +2,14 @@
 name: ci
 on:
   push:
-    branches: [main]
+    # Verify stabilisation pushes before a pull request is opened.
+    branches: [main, quality/level5-stabilisation]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 env:
   # New lints in a later compiler must not stop a build that worked yesterday.

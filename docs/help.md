@@ -50,6 +50,15 @@ Under **Background**, **Remove the background** finds the subject with a model o
 
 ![Image compression settings and preview](screenshots/compress.webp)
 
+## Capture and record
+
+Open **Capture and record** from the sidebar or search (for example *screenshot*, *snip*, *screen recorder*, *tutorial*, *scrolling screenshot*, *eyedropper* or *OCR*).
+
+- **Screenshot:** Choose **Area**, **Window** or **Display**, set an optional delay (3, 5 or 10 seconds), and pick PNG, JPEG or WebP. On macOS, QuireHut hides briefly and lets you select directly over other apps, with optional pointer and window shadow. **Guided scrolling capture** stitches frames you scroll yourself while skipping sticky headers and unchanged frames.
+- **Record video:** Pick a preset (**Everyday**, **Tutorial**, **Smooth demo**, **Vertical** or **Square**), turn on the microphone or computer sound where your system supports it, and optionally set a countdown or timed stop. While recording, use the persistent status bar, the floating always-on-top recording bar or the **Capture** menu to **Pause**, **Resume**, **Mute mic**, **Add bookmark** or **Stop**. Stop always keeps what was recorded.
+- **Inspect & annotate:** Open or paste any picture to **Copy image**, **Save**, **Annotate or redact** (irreversible redaction in Picture Studio), **Crop**, sample **Colour** values (HEX, RGB, HSL), **Measure** distances in pixels, cut or copy an **Area**, or **Read the text** with offline OCR.
+- **Recent captures & recovery:** Repeated screenshots and recordings stay independent in the **Recent captures** tray with their own status (**Unsaved**, **Saved**, **Recoverable** or **Incomplete**). Unsaved takes stay in local temporary storage until you save or discard them.
+
 ## Convert video or extract audio
 
 Open **All tools → Video Tools → Convert and compress video** or **All tools → Audio Tools → Convert and extract audio**. Choose a file, output format and any trim settings. Nothing else needs to be installed. To save the soundtrack, select a video in the audio tool.
@@ -167,7 +176,7 @@ Choose **PDF to Excel** and open the statement. All pages become one sheet calle
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
-Striped, wrapped and multi-page tables stay together. In Word, dark header shading is kept. In Excel, header text, merged cells and printed column widths are kept without cell shading or font colours. When text inside a table or around it is left out, the result names it so you can check the table with **Choose tables in a PDF**.
+Striped (banded) tables with wrapped multi-line rows and multi-page tables stay together. In Word, dark header shading is kept. In Excel, header text, merged cells and printed column widths are kept without cell shading or font colours. When text inside a table or around it (such as headings, notes or footers) is left out, the result names it with its page number in the warnings and on the **To check** sheet so you can review it with **Choose tables in a PDF**.
 
 If a row or column is divided in the wrong place, use **Choose tables in a PDF**. Switch between **Columns** and **Rows**, then drag a line, double-click it to remove it, or double-click a free place to add one. On the keyboard, the arrow keys move a line and Delete removes it. **Goes on with the table before it** joins or separates the parts on two pages.
 
@@ -251,7 +260,7 @@ When filling a form in the document, the panel lists required fields, values tha
 ## Passwords and signatures
 
 - **Protect PDF** encrypts the file. A forgotten password cannot be recovered.
-- Limits on printing or copying depend on the reader respecting them.
+- Limits on printing, copying or editing depend on the reader respecting them. Files that open without a password (or once opened with their open password) can still be edited, merged or unlocked in QuireHut even when the author flagged changes as restricted; saving or unlocking writes a copy with those restrictions removed.
 - A **visual mark** (drawn, typed or a picture) is only a picture of a signature or initials. **Sign with a certificate** proves who signed and that nothing changed. Editing afterwards breaks it, so sign last.
 - **Check document** reports whether a file changed after signing. It reads revocation evidence already in the file and never looks online; missing evidence stays unknown.
 - If another program changes the file while you edit it, a warning offers **Compare**, **Save a working copy** and **Open the file again**. The changed original is never overwritten silently.
@@ -307,7 +316,7 @@ To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-
 
 ## Developer Tools
 
-In **HAR Inspector**, move between pages to inspect requests. Revealing values affects the preview only. Copy and Save use the masked report across all pages, including webhook addresses, reset links and credentials under unexpected field names. From a terminal, `quirehut-cli har session.har` prints a masked JSON report. Check for private details in paths and custom fields before sharing.
+In **HAR Inspector**, move between pages to inspect requests. Revealing values affects the preview only. Copy and Save use the masked report across all pages, including webhook addresses, reset links and credentials under unexpected field names. From a terminal, `quirehut-cli har session.har` prints a masked JSON report. **Log Filter** and **.env** tools also mask recognised credentials and tokens by default in preview, copy and saved output. Check for private details in paths and custom fields before sharing.
 
 Small tools for text you would otherwise paste into a website. Everything stays on this computer, nothing is opened or sent, and secrets are hidden until you show them.
 
@@ -335,7 +344,7 @@ The inbox shows unread and starred messages, tags, attachments, repeated-message
 
 **Activity and storage** shows totals, today's count, active projects, accepted/rejected attempts, repeated messages, storage use and connection problems. Captured messages, attachments and settings stay in `email-sandbox.sqlite` under QuireHut's configuration folder and survive restarts.
 
-The local REST API is loopback-only by default. From a terminal, `quirehut-cli mail --api http://127.0.0.1:8025 list` lists messages; `wait`, `show`, `raw`, `attachments`, `attachment`, `codes`, `clear --yes`, `attempts`, `stats`, `simulations` and `disable-simulations` are also available. Nothing is sent to the internet, blacklists are not queried, and remote images and scripts stay blocked in previews.
+Both the SMTP listener and local REST API bind to loopback addresses only (`127.0.0.1`, `::1` or `localhost`). From a terminal, `quirehut-cli mail --api http://127.0.0.1:8025 list` lists messages; `wait`, `show`, `raw`, `attachments`, `attachment`, `codes`, `clear --yes`, `attempts`, `stats`, `simulations` and `disable-simulations` are also available. Nothing is sent to the internet, blacklists are not queried, and remote images and scripts stay blocked in previews.
 
 ## Capture
 
