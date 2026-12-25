@@ -8,6 +8,7 @@ Please report security problems privately through the repository's private vulne
 
 | Risk | Measure |
 | --- | --- |
+| Screen captures | New captures use the private working folder when recovery is off. Previously retained captures remain local until discarded. The macOS screenshot picker stages files inside the working folder. A second instance checks the recording owner’s workspace lock before allowing recovery or removal. |
 | Sharing a traffic recording | The HAR preview hides sensitive headers, query fields, webhook and reset links, credentials under unexpected names and bodies by default. Copy and Save mask them even after a reveal. Paths, unusual custom fields and ordinary data may still identify someone. |
 | Unrelated attachments | A Markdown bundle uses parsed references among permitted files. A plain mention of a filename grants no access. |
 | Replacing a copy | The desktop checks the reviewed destination before it starts a replacement and checks its contents again before committing. Retrying or restarting a transfer does not renew approval. A progress file cannot be a payload name. |

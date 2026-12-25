@@ -323,7 +323,7 @@ const parts = computed(() => {
                   <ToggleSwitch
                     v-model="unsavedKept"
                     label="Keep unfinished work if the app closes"
-                    hint="Recover edits, scanned pages and recording data after a crash. Protected documents are excluded. Turning this off removes recovery copies."
+                    hint="Recover edits, scans and captures after a crash. Protected documents are excluded. Turning this off clears edit and scan recovery copies. Existing captures stay in Recent captures until discarded."
                   />
                 </div>
               </div>

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep new captures temporary when recovery is off and protect recordings active in another window.
+
 - Block mirror deletions from hidden-only sources and confirm large deletions separately.
 - Restrict local mail access and align sensitive-value masking across Developer Tools.
 - Keep neighbouring tables separate, preserve editable rows in Word and flag ambiguous comparison dates.

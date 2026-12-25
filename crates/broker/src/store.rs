@@ -477,7 +477,7 @@ impl Broker {
         self.chosen.lock().unwrap_or_else(|e| e.into_inner())
     }
     /// Every private working folder of this run.
-    fn scratches(&self) -> Vec<PathBuf> {
+    pub(crate) fn scratches(&self) -> Vec<PathBuf> {
         let mut v = vec![self.scratch.clone()];
         v.extend(self.places().iter().map(|p| p.0.clone()));
         v

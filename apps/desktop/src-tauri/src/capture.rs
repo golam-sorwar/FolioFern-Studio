@@ -419,15 +419,10 @@ fn build_macos_screencapture_args(req: &NativeShotRequest, out_path: &std::path:
 
 #[cfg(target_os = "macos")]
 fn run_macos_screencapture(broker: &Broker, req: &NativeShotRequest) -> Result<serde_json::Value, FfError> {
-    let tmp = tempfile::Builder::new()
-        .prefix("quirehut-shot-")
-        .suffix(".png")
-        .tempfile()?;
-    let tmp_path = tmp.path().to_path_buf();
-    // Remove the empty placeholder so screencapture creates the file only when confirmed.
-    drop(tmp);
-    let _ = std::fs::remove_file(&tmp_path);
-
+    let staging = tempfile::Builder::new()
+        .prefix("shot-")
+        .tempdir_in(broker.capture_staging())?;
+    let tmp_path = staging.path().join("screen.png");
     let args = build_macos_screencapture_args(req, &tmp_path);
     let status = std::process::Command::new("/usr/sbin/screencapture")
         .args(&args)
@@ -435,16 +430,13 @@ fn run_macos_screencapture(broker: &Broker, req: &NativeShotRequest) -> Result<s
         .map_err(|_| FfError::invalid("screencapture unavailable"))?;
 
     if !tmp_path.is_file() || std::fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0) == 0 {
-        let _ = std::fs::remove_file(&tmp_path);
         if status.success() || status.code() == Some(1) {
             return Ok(serde_json::Value::Null);
         }
         return Err(FfError::invalid("screen capture failed"));
     }
 
-    let imported = broker.import_capture(&tmp_path, "png", req.label.clone());
-    let _ = std::fs::remove_file(&tmp_path);
-    imported
+    broker.import_capture(&tmp_path, "png", req.label.clone())
 }
 
 #[cfg(test)]

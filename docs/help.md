@@ -57,7 +57,7 @@ Open **Capture and record** from the sidebar or search (for example *screenshot*
 - **Screenshot:** Choose **Area**, **Window** or **Display**, set an optional delay (3, 5 or 10 seconds), and pick PNG, JPEG or WebP. On macOS, QuireHut hides briefly and lets you select directly over other apps, with optional pointer and window shadow. **Guided scrolling capture** stitches frames you scroll yourself while skipping sticky headers and unchanged frames.
 - **Record video:** Pick a preset (**Everyday**, **Tutorial**, **Smooth demo**, **Vertical** or **Square**), turn on the microphone or computer sound where your system supports it, and optionally set a countdown or timed stop. While recording, use the persistent status bar, the floating always-on-top recording bar or the **Capture** menu to **Pause**, **Resume**, **Mute mic**, **Add bookmark** or **Stop**. Stop always keeps what was recorded.
 - **Inspect & annotate:** Open or paste any picture to **Copy image**, **Save**, **Annotate or redact** (irreversible redaction in Picture Studio), **Crop**, sample **Colour** values (HEX, RGB, HSL), **Measure** distances in pixels, cut or copy an **Area**, or **Read the text** with offline OCR.
-- **Recent captures & recovery:** Repeated screenshots and recordings stay independent in the **Recent captures** tray with their own status (**Unsaved**, **Saved**, **Recoverable** or **Incomplete**). Unsaved takes stay in local temporary storage until you save or discard them.
+- **Recent captures & recovery:** Repeated screenshots and recordings stay independent in the **Recent captures** tray with their own status (**Unsaved**, **Saved**, **Recoverable** or **Incomplete**). When **Keep unfinished work** is on, reopen unsaved takes here after a restart. When it is off, new takes use the temporary working folder and cannot be recovered after closing. Changing the setting leaves earlier takes where they started. Use **Discard** to remove a local capture without deleting an exported file.
 
 ## Convert video or extract audio
 
@@ -373,7 +373,7 @@ Unsaved results are kept in a private folder and removed when you close the tab 
 
 ### Recovery and sync safety
 
-When **Keep unfinished work** is on, Home offers individual scanned pages and recording data from an interrupted session. No scan or recording runs again automatically. A recording cut off before its container was finished may be unplayable. Turning recovery off clears current and inactive recovery copies.
+When **Keep unfinished work** is on, Home offers individual scanned pages from an interrupted session. Open **Recent captures** for recordings. No scan or recording runs again automatically. A recording cut off before its container was finished may be unplayable. Turning recovery off clears edit and scan recovery copies.
 
 A source with only hidden files or system metadata cannot authorise deleting a mirror. Check the names and reasons in the sync preview. Deleting more than half of either folder needs separate confirmation. On the command line, review the preview before supplying `--max-deletes N` alongside both deletion confirmations.
 

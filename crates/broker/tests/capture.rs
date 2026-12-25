@@ -472,3 +472,59 @@ fn real_multi_segment_recording_assembles_all_segments_and_reports_lost_interval
     assert!(a.take(json!({"step":"recover","take":bad}), &[]).is_err());
     assert!(folder_of(&a, &bad).join("Screen recording.mp4").is_file());
 }
+
+#[test]
+fn opting_out_keeps_new_captures_in_the_working_folder_even_after_switching_back() {
+    let a = App::new();
+    let mut settings = a.call(json!({"do":"settings"}));
+    settings["keepUnsaved"] = false.into();
+    a.call(json!({"do":"setSettings","settings":settings}));
+    let take = a.start("webm");
+    assert!(!folder_of(&a, &take).exists());
+    let shot = a.dir.path().join("test.png");
+    RgbaImage::new(4, 3).save(&shot).unwrap();
+    let photo = a.b.import_capture(&shot, "png", None).unwrap();
+    let id = photo["take"].as_str().unwrap();
+    assert!(!folder_of(&a, id).exists());
+    settings["keepUnsaved"] = true.into();
+    a.call(json!({"do":"setSettings","settings":settings}));
+    a.piece(&take, 0, b"piece").unwrap();
+    assert_eq!(a.take(json!({"step":"status"}), &[]).unwrap()["takesCount"], 2);
+    assert_eq!(
+        a.take(json!({"step":"list"}), &[]).unwrap().as_array().unwrap().len(),
+        2
+    );
+    a.take(json!({"step":"drop","take":take,"release":true}), &[]).unwrap();
+    a.take(json!({"step":"drop","take":id}), &[]).unwrap();
+    assert!(shot.is_file());
+}
+
+#[test]
+fn another_window_cannot_release_an_active_recording() {
+    let a = App::new();
+    let take = a.start("webm");
+    let other = Broker::new(
+        a.shell.clone(),
+        Places {
+            worker: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/debug")
+                .join(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX)),
+            config: a.dir.path().join("config"),
+            cache: a.dir.path().join("cache"),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    assert!(other
+        .take(&json!({"step":"drop","take":take,"release":true}).to_string(), &[])
+        .is_err());
+    a.piece(&take, 0, b"still recording").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = folder_of(&a, &take);
+        for p in [folder.parent().unwrap(), &folder.join("take.json")] {
+            assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+}

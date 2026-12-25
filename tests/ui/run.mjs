@@ -691,7 +691,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** A screen picture and a recording, saved, then read back and marked. */
-  async capture({ page, answer, tool, view, out, shot }) {
+  async capture({ page, answer, tool, view, out, shot, crash }) {
     // A drawn screen stands in for the system's, so that its pixels are known. Everything after it is real.
     await page.evaluate(() => {
       // Two tones stand in for the computer's sound and the microphone.
@@ -892,6 +892,25 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.deepEqual(heard.size, [160, 60]);
     assert.ok(heard.middle[0] > 180 && heard.middle[1] < 80, JSON.stringify(heard));
     assert.ok(heard.computer > 0.1 && heard.microphone > 0.1 && heard.neither < 0.02, JSON.stringify(heard));
+
+    // Reopen a third, unsaved take after losing the working folder.
+    await view().getByRole('switch', { name: 'Record only an area' }).click();
+    await view().getByRole('button', { name: 'Start recording' }).click();
+    await state.getByText('Recording', { exact: true }).waitFor();
+    await page.waitForTimeout(1500);
+    await view().getByRole('button', { name: 'Stop' }).click();
+    await state.getByText('Recorded').waitFor();
+    await crash();
+    await tool('Capture and record', 'Capture & Record');
+    const tray = view().getByTestId('recent-tray');
+    if (!(await tray.isVisible())) await view().getByTestId('recent-toggle').click();
+    const unsaved = tray.locator('.tray-item:has(.pill.unsaved, .pill.recoverable)');
+    await unsaved.first().waitFor();
+    assert.equal(await unsaved.count(), 1, 'saved recordings stay saved');
+    await unsaved.getByRole('button', { name: 'Recover' }).click();
+    const recovered = view().locator('video[aria-label="The recording"]');
+    await recovered.waitFor();
+    await until(async () => recovered.evaluate((v) => v.videoWidth === 640 && v.videoHeight === 360), 'recovered video decodes');
   },
 
   async edit({ page, answer, shot, out }) {
@@ -3509,7 +3528,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   /** Sheets from a simulated scanner: single sheet, pile with backs, empty pages, stop, and a PDF. */
-  async device({ page, shot, tool, press, saveAs, view }) {
+  async device({ page, shot, tool, press, saveAs, view, crash }) {
     await tool('Scan from a device');
     if (!simulated) {
       await view()
@@ -3549,6 +3568,13 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await press('Create PDF');
     const f = await saveAs('Scan.pdf');
     assert.match(execFileSync('pdfinfo', [f]).toString(), new RegExp(`Pages:\\s+${n - 1}\\b`));
+    await crash();
+    const recover = page.getByRole('button', { name: /^Open Scanned page [0-9]+[.]png with its changes$/ });
+    await recover.first().waitFor();
+    assert.ok((await recover.count()) >= n, 'interrupted scans remain available without running the scanner');
+    await recover.first().click();
+    await view().locator('canvas').first().waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Stop scanning' }).count(), 0);
   },
 
   /** Profiles of scanning: a preview with marked parts, cleaning that can be taken back, an ID card, receipts, a book. */

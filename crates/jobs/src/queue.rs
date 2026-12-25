@@ -297,6 +297,10 @@ impl Queue {
         *self.0.scratch.lock().unwrap_or_else(|e| e.into_inner()) = dir;
     }
 
+    pub fn scratch(&self) -> PathBuf {
+        self.0.scratch()
+    }
+
     pub fn submit(&self, items: Vec<Item>) -> Result<String> {
         self.submit_as(id(), items)
     }

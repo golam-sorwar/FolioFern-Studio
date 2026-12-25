@@ -11,7 +11,6 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command as ProcessCommand,
-    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -33,12 +32,6 @@ enum Verdict {
     Unverified,
 }
 const MANIFEST_SCHEMA: u32 = 2;
-
-/// Unique identifier for the current process run, so active sessions stay distinct from abandoned takes.
-fn current_run_id() -> &'static str {
-    static RUN: OnceLock<String> = OnceLock::new();
-    RUN.get_or_init(ff_jobs::id)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -214,14 +207,7 @@ fn now_secs() -> u64 {
 }
 
 fn write_manifest(folder: &Path, manifest: &TakeManifest) -> Result<()> {
-    let tmp = folder.join("take.json.tmp");
-    let dst = folder.join("take.json");
-    let data = serde_json::to_vec(manifest).map_err(|_| FfError::invalid("manifest"))?;
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(&data)?;
-    f.sync_data()?;
-    fs::rename(&tmp, &dst)?;
-    Ok(())
+    crate::settings::write(&folder.join("take.json"), manifest)
 }
 
 fn read_manifest(folder: &Path) -> Option<TakeManifest> {
@@ -284,23 +270,74 @@ fn find_media_tool(worker: &Path, name: &str) -> Option<PathBuf> {
 }
 
 impl Broker {
+    /// Native capture needs a private staging directory covered by startup cleanup.
+    pub fn capture_staging(&self) -> PathBuf {
+        self.queue.scratch()
+    }
+
     fn capture_root(&self) -> PathBuf {
-        self.cache_dir().join("captures")
+        if self.keeps_unsaved() {
+            self.cache_dir().join("captures")
+        } else {
+            self.capture_staging().join("captures")
+        }
+    }
+
+    fn capture_roots(&self) -> impl Iterator<Item = PathBuf> {
+        std::iter::once(self.cache_dir().join("captures"))
+            .chain(self.scratches().into_iter().map(|p| p.join("captures")))
+    }
+
+    fn prepare_captures(&self) -> Result<PathBuf> {
+        let root = self.capture_root();
+        if let Err(e) = fs::create_dir(&root) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists || !fs::symlink_metadata(&root)?.is_dir() {
+                return Err(e.into());
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+            if fs::metadata(&root)?.permissions().mode() & 0o077 != 0 {
+                return Err(FfError::invalid("this drive cannot keep recordings private"));
+            }
+        }
+        Ok(root)
+    }
+
+    fn capture_run(&self) -> String {
+        self.scratch
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn active_capture(&self, m: &TakeManifest) -> bool {
+        m.status == "recording"
+            && (m.run_id == self.capture_run()
+                || (m.run_id.len() == 32
+                    && m.run_id.bytes().all(|b| b.is_ascii_hexdigit())
+                    && ff_jobs::notes::goes_on(&self.cache_dir().join("work").join(&m.run_id))))
     }
 
     fn take_folder(&self, take: &str) -> Result<PathBuf> {
         if take.len() != 32 || !take.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(missing("recording"));
         }
-        let persistent = self.capture_root().join(format!("take-{take}"));
-        if persistent.exists() {
-            return Ok(persistent);
+        for root in self.capture_roots().chain(std::iter::once(self.scratch.clone())) {
+            let folder = root.join(format!("take-{take}"));
+            if fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir())
+                && fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir())
+            {
+                if read_manifest(&folder).is_some_and(|m| m.run_id != self.capture_run() && self.active_capture(&m)) {
+                    return Err(FfError::invalid("this recording is active in another window"));
+                }
+                return Ok(folder);
+            }
         }
-        let legacy = self.scratch.join(format!("take-{take}"));
-        if legacy.exists() {
-            return Ok(legacy);
-        }
-        Ok(persistent)
+        Err(missing("recording"))
     }
 
     fn taken_file(&self, take: &str) -> Result<(PathBuf, Made, PathBuf)> {
@@ -366,7 +403,7 @@ impl Broker {
     }
 
     fn live_take(&self, folder: &Path) -> bool {
-        read_manifest(folder).is_some_and(|m| m.status == "recording" && m.run_id == current_run_id())
+        read_manifest(folder).is_some_and(|m| self.active_capture(&m))
     }
 
     /// Validates a single segment file: container magic, and a readable PNG header for pictures.
@@ -545,8 +582,7 @@ impl Broker {
         };
         self.whole(source, made)?;
         let take = ff_jobs::id();
-        let root = self.capture_root();
-        fs::create_dir_all(&root)?;
+        let root = self.prepare_captures()?;
         let folder = root.join(format!("take-{take}"));
         fs::create_dir(&folder)?;
         let dst = folder.join(made.name());
@@ -563,7 +599,7 @@ impl Broker {
             take: take.clone(),
             made,
             status: "unsaved".into(),
-            run_id: current_run_id().to_owned(),
+            run_id: self.capture_run(),
             created_at: now,
             bytes,
             segments: 1,
@@ -599,8 +635,7 @@ impl Broker {
         match step {
             Step::Start { made, label } => {
                 let take = ff_jobs::id();
-                let root = self.capture_root();
-                fs::create_dir_all(&root)?;
+                let root = self.prepare_captures()?;
                 let folder = root.join(format!("take-{take}"));
                 fs::create_dir(&folder)?;
                 fs::File::create_new(folder.join(made.name()))?;
@@ -611,7 +646,7 @@ impl Broker {
                     take: take.clone(),
                     made,
                     status: "recording".into(),
-                    run_id: current_run_id().to_owned(),
+                    run_id: self.capture_run(),
                     created_at: now,
                     bytes: 0,
                     segments: 1,
@@ -649,7 +684,7 @@ impl Broker {
                     take: take.clone(),
                     made,
                     status: "recording".into(),
-                    run_id: current_run_id().to_owned(),
+                    run_id: self.capture_run(),
                     created_at: now,
                     bytes: total_take_bytes(&folder, made, None),
                     segments: segment_paths(&folder, made, None).len() as u32,
@@ -845,14 +880,19 @@ impl Broker {
                 Ok(serde_json::json!({ "copied": true }))
             }
             Step::List {} => {
-                let root = self.capture_root();
                 let mut items = Vec::new();
-                if let Ok(entries) = fs::read_dir(&root) {
+                for root in self.capture_roots() {
+                    if !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
+                        continue;
+                    }
+                    let Ok(entries) = fs::read_dir(&root) else {
+                        continue;
+                    };
                     for entry in entries.flatten() {
-                        let folder = entry.path();
-                        if !folder.is_dir() {
+                        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
                             continue;
                         }
+                        let folder = entry.path();
                         let Some(name) = folder.file_name().and_then(|s| s.to_str()) else {
                             continue;
                         };
@@ -860,7 +900,7 @@ impl Broker {
                             continue;
                         };
                         if let Some(mut manifest) = read_manifest(&folder) {
-                            let is_active = manifest.status == "recording" && manifest.run_id == current_run_id();
+                            let is_active = self.active_capture(&manifest);
                             if !is_active {
                                 let found = segment_paths(&folder, manifest.made, Some(&manifest));
                                 let mut playable = 0usize;
@@ -948,12 +988,21 @@ impl Broker {
             }
             Step::Status {} => {
                 let root = self.capture_root();
-                let _ = fs::create_dir_all(&root);
+
                 let free = ff_export::disk::free(&root);
                 let mut total = 0usize;
                 let mut unsaved = 0usize;
-                if let Ok(entries) = fs::read_dir(&root) {
+                for root in self.capture_roots() {
+                    if !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
+                        continue;
+                    }
+                    let Ok(entries) = fs::read_dir(&root) else {
+                        continue;
+                    };
                     for entry in entries.flatten() {
+                        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                            continue;
+                        }
                         if let Some(m) = read_manifest(&entry.path()) {
                             total += 1;
                             if m.status != "saved" {
