@@ -158,7 +158,6 @@ header p {
   background: var(--panel);
   color: var(--muted);
   font-size: 13px;
-  font-weight: 550;
 }
 .filters button:hover {
   border-color: color-mix(in srgb, var(--action) 35%, var(--line));

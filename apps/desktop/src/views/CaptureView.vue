@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue';
 /**
  * Capture & Record workspace:
  * 1. Screenshot (Area, Window, Display, live desktop snip where supported, guided scrolling capture)
@@ -1196,14 +1197,15 @@ if (props.files?.[0]) void show(props.files[0]);
 
 <template>
   <ToolShell title="Capture & Record" summary="Take screenshots, record your screen, or inspect and annotate pictures">
-    <div class="top-bar">
+    <div class="top-bar fit-760">
       <SegmentedControl
         v-model="mode"
         label="Capture mode"
+        named
         :options="[
-          { value: 'screenshot', label: 'Screenshot' },
-          { value: 'record', label: 'Record video' },
-          { value: 'inspect', label: 'Inspect & annotate' },
+          { value: 'screenshot', label: 'Screenshot', icon: 'image' },
+          { value: 'record', label: 'Record video', icon: 'video' },
+          { value: 'inspect', label: 'Inspect & annotate', icon: 'highlight' },
         ]"
       />
       <div class="row">
@@ -1232,11 +1234,14 @@ if (props.files?.[0]) void show(props.files[0]);
         <button
           type="button"
           class="btn"
+          :aria-label="unsavedCount ? `Recent captures, ${unsavedCount} not saved` : 'Recent captures'"
+          title="Recent captures"
           data-testid="recent-toggle"
           :aria-expanded="recentOpen"
           @click="recentOpen = !recentOpen"
         >
-          Recent captures<span v-if="unsavedCount" class="badge num">{{ unsavedCount }}</span>
+          <AppIcon name="history" :size="18" /><span class="bar-word">Recent captures</span
+          ><span v-if="unsavedCount" class="badge num">{{ unsavedCount }}</span>
         </button>
       </div>
     </div>

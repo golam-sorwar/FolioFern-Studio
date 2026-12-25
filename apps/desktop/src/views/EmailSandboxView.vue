@@ -673,9 +673,16 @@ onUnmounted(() => clearTimeout(liveTimer));
       </div>
     </header>
 
-    <nav class="mail-nav row wrap" aria-label="Email Sandbox sections">
-      <button type="button" class="btn" :aria-pressed="section === 'inbox'" @click="changeSection('inbox')">
-        <AppIcon name="folder" :size="16" />Inbox
+    <nav class="mail-nav row wrap fit-760" aria-label="Email Sandbox sections">
+      <button
+        type="button"
+        class="btn"
+        :aria-pressed="section === 'inbox'"
+        :aria-label="stats?.unread ? `Inbox, ${stats.unread} unread` : 'Inbox'"
+        title="Inbox"
+        @click="changeSection('inbox')"
+      >
+        <AppIcon name="folder" :size="16" /><span class="bar-word">Inbox</span>
         <span v-if="stats?.unread" class="nav-count">{{ stats.unread }}</span>
       </button>
       <button
@@ -683,27 +690,33 @@ onUnmounted(() => clearTimeout(liveTimer));
         class="btn"
         :aria-pressed="section === 'setup'"
         data-testid="mail-tab-setup"
+        aria-label="Connection setup"
+        title="Connection setup"
         @click="changeSection('setup')"
       >
-        <AppIcon name="code" :size="16" />Connection setup
+        <AppIcon name="code" :size="16" /><span class="bar-word">Connection setup</span>
       </button>
       <button
         type="button"
         class="btn"
         :aria-pressed="section === 'simulate'"
         data-testid="mail-tab-simulate"
+        aria-label="Failure simulation"
+        title="Failure simulation"
         @click="changeSection('simulate')"
       >
-        <AppIcon name="warning" :size="16" />Failure simulation
+        <AppIcon name="warning" :size="16" /><span class="bar-word">Failure simulation</span>
       </button>
       <button
         type="button"
         class="btn"
         :aria-pressed="section === 'activity'"
         data-testid="mail-tab-activity"
+        aria-label="Activity and storage"
+        title="Activity and storage"
         @click="changeSection('activity')"
       >
-        <AppIcon name="history" :size="16" />Activity and storage
+        <AppIcon name="history" :size="16" /><span class="bar-word">Activity and storage</span>
       </button>
     </nav>
 
@@ -723,7 +736,7 @@ onUnmounted(() => clearTimeout(liveTimer));
     <!-- INBOX -->
     <section v-if="section === 'inbox'" class="inbox-section" aria-label="Captured email inbox">
       <div class="mail-toolbar stack">
-        <div class="row wrap mail-tools">
+        <div class="row wrap mail-tools fit-760">
           <label class="sr" for="mail-search">Search emails</label>
           <input
             id="mail-search"
@@ -739,30 +752,40 @@ onUnmounted(() => clearTimeout(liveTimer));
           <button
             type="button"
             class="btn"
+            aria-label="Unread"
+            title="Unread"
             :aria-pressed="query.unreadOnly"
             @click="((query.unreadOnly = !query.unreadOnly), loadInbox())"
           >
-            Unread
+            <AppIcon name="mail" :size="16" /><span class="bar-word">Unread</span>
           </button>
           <button
             type="button"
             class="btn"
+            aria-label="Starred"
+            title="Starred"
             :aria-pressed="query.starredOnly"
             @click="((query.starredOnly = !query.starredOnly), loadInbox())"
           >
-            Starred
+            <AppIcon name="star" :size="16" /><span class="bar-word">Starred</span>
           </button>
           <span class="tools-spacer" />
-          <button type="button" class="btn" @click="importMessages">Import</button>
-          <button type="button" class="btn" :disabled="!messages.length" @click="exportMbox">Export</button>
+          <button type="button" class="btn" aria-label="Import" title="Import" @click="importMessages">
+            <AppIcon name="open" :size="16" /><span class="bar-word">Import</span>
+          </button>
+          <button type="button" class="btn" aria-label="Export" title="Export" :disabled="!messages.length" @click="exportMbox">
+            <AppIcon name="save" :size="16" /><span class="bar-word">Export</span>
+          </button>
           <button
             type="button"
             class="btn danger"
             :disabled="!messages.length"
+            aria-label="Clear"
+            title="Clear"
             data-testid="mail-clear-inbox"
             @click="askClearInbox"
           >
-            <AppIcon name="trash" :size="15" />Clear
+            <AppIcon name="trash" :size="16" /><span class="bar-word">Clear</span>
           </button>
         </div>
         <div v-if="selectedIds.length" class="row wrap bulk-row" role="region" aria-label="Selected messages">

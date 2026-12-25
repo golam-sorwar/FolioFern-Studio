@@ -197,7 +197,6 @@ defineExpose({ root, fit, zoomTo, fitted, size });
   min-width: 52px;
   border-radius: 8px;
   font-size: 13px;
-  font-weight: 550;
 }
 .fit {
   min-width: 0;

@@ -776,7 +776,7 @@ defineExpose({
         role="tabpanel"
         aria-labelledby="devtool-title"
       >
-        <div class="tool-topbar">
+        <div class="tool-topbar fit-760">
           <div class="stack topbar-info">
             <div class="row wrap">
               <h2 id="devtool-title">{{ activeTool.title }}</h2>
@@ -811,10 +811,19 @@ defineExpose({
             <p class="hint">{{ activeTool.summary }}</p>
           </div>
           <div v-if="activeTool.id !== 'email'" class="row">
-            <button type="button" class="btn" data-testid="load-example-btn" @click="loadExampleForActiveTool">
-              Load example
+            <button
+              type="button"
+              class="btn"
+              aria-label="Load example"
+              title="Load example"
+              data-testid="load-example-btn"
+              @click="loadExampleForActiveTool"
+            >
+              <AppIcon name="doc" :size="16" /><span class="bar-word">Load example</span>
             </button>
-            <button type="button" class="btn quiet" @click="clearActiveTool">Clear</button>
+            <button type="button" class="btn quiet" aria-label="Clear" title="Clear" @click="clearActiveTool">
+              <AppIcon name="trash" :size="16" /><span class="bar-word">Clear</span>
+            </button>
           </div>
         </div>
 
@@ -1752,7 +1761,6 @@ defineExpose({
 }
 
 .tool-title {
-  font-weight: 600;
   font-size: 13px;
   line-height: 1.2;
 }
@@ -1838,7 +1846,6 @@ defineExpose({
   border: 1px solid transparent;
   color: var(--muted);
   font-size: 12.5px;
-  font-weight: 600;
   white-space: nowrap;
 }
 

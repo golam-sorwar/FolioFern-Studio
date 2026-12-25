@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue';
 /** Rename, compare, sync, archives and offline transfer. The page keeps grants, never places. */
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { Grant } from '@/bindings/Grant';
@@ -715,17 +716,21 @@ async function reviewOrCopy(apply: boolean) {
       <h1>Files</h1>
       <p class="muted">Preview first. Originals stay until you confirm, and a changed file is left alone.</p>
     </header>
-    <div class="seg tasks" role="tablist" aria-label="File tasks">
-      <button
-        v-for="item in LOCAL_OPS_TABS"
-        :key="item.id"
-        type="button"
-        role="tab"
-        :aria-selected="tab === item.id"
-        @click="tab = item.id"
-      >
-        {{ item.label }}
-      </button>
+    <div class="fit-760">
+      <div class="seg tasks" role="tablist" aria-label="File tasks">
+        <button
+          v-for="item in LOCAL_OPS_TABS"
+          :key="item.id"
+          type="button"
+          role="tab"
+          :aria-label="item.label"
+          :title="item.label"
+          :aria-selected="tab === item.id"
+          @click="tab = item.id"
+        >
+          <AppIcon :name="item.icon" :size="18" /><span class="bar-word">{{ item.label }}</span>
+        </button>
+      </div>
     </div>
 
     <template v-if="tab === 'rename'">
@@ -1018,9 +1023,14 @@ async function reviewOrCopy(apply: boolean) {
   gap: 14px;
 }
 .tasks {
-  align-self: start;
+  width: fit-content;
   max-width: 100%;
   flex-wrap: wrap;
+}
+.tasks button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 fieldset {
   border: 1px solid var(--line);

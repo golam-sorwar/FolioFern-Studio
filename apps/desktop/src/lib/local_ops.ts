@@ -4,6 +4,7 @@ import type { RenamePreviewItem } from '@/bindings/RenamePreviewItem';
 import type { RenameRule } from '@/bindings/RenameRule';
 import type { RenameUndoEntry } from '@/bindings/RenameUndoEntry';
 import type { RenameUndoManifest } from '@/bindings/RenameUndoManifest';
+import type { IconName } from './icons';
 
 export type { RenameCase, RenamePreviewItem, RenameRule, RenameUndoEntry, RenameUndoManifest };
 
@@ -12,6 +13,7 @@ export type LocalOpsTab = 'rename' | 'compare-folders' | 'sync' | 'archives' | '
 export interface LocalOpsTabMeta {
   id: LocalOpsTab;
   label: string;
+  icon: IconName;
   summary: string;
 }
 
@@ -19,26 +21,31 @@ export const LOCAL_OPS_TABS: readonly LocalOpsTabMeta[] = [
   {
     id: 'rename',
     label: 'Batch Rename',
+    icon: 'pen',
     summary: 'Preview every new name before touching files, and undo safely with identity checks.',
   },
   {
     id: 'compare-folders',
     label: 'Compare Folders',
+    icon: 'compare',
     summary: 'Compare two folders offline with content verification and duplicate checks.',
   },
   {
     id: 'sync',
     label: 'Sync Folders',
+    icon: 'convert',
     summary: 'Review every copy and conflict before syncing. Deletions stay off unless confirmed.',
   },
   {
     id: 'archives',
     label: 'Archives',
+    icon: 'layers',
     summary: 'Inspect, selectively extract, or create archives locally without keeping passwords.',
   },
   {
     id: 'transfer-manifest',
     label: 'Device Manifest',
+    icon: 'checklist',
     summary: 'Review offline transfer manifests, changed inputs, and destination conflicts before copying.',
   },
 ];

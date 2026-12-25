@@ -225,13 +225,14 @@ const label = (d: PageDifference) =>
       <button type="button" class="link" @click="close">Compare other files</button>
     </aside>
     <div class="middle">
-      <div class="bar" role="toolbar" aria-label="View">
+      <div class="bar fit-560" role="toolbar" aria-label="View">
         <SegmentedControl
           v-model="how"
           label="View"
+          named
           :options="[
-            { value: 'side', label: 'Side by side' },
-            { value: 'over', label: 'Overlay' },
+            { value: 'side', label: 'Side by side', icon: 'compare' },
+            { value: 'over', label: 'Overlay', icon: 'layers' },
           ]"
         />
         <SliderField v-if="how === 'over'" v-model="fade" class="fade" label="Later version" unit="%" />

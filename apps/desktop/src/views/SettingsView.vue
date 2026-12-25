@@ -565,7 +565,6 @@ const parts = computed(() => {
   padding: 0 12px;
   border-radius: 11px;
   color: var(--muted);
-  font-weight: 550;
   font-size: 13.5px;
   transition:
     background var(--fast),
@@ -791,7 +790,6 @@ const parts = computed(() => {
 }
 .key .link {
   font-size: 12px;
-  font-weight: 500;
 }
 .combo {
   min-width: 104px;

@@ -6,6 +6,11 @@
 - Everyday guides and technical pages are separate, each with its own menu. File limits and what QuireHut can't do yet are explained in plain words.
 - Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
 
+## Application · Unreleased
+
+- Bars of tools show an icon beside each name in a large window, and icons alone when the window is too narrow for every name. Hold the pointer over an icon to read its name.
+- The names of buttons and tabs use a lighter, calmer weight in every tool.
+
 ## 0.6.1 · Financial accuracy and post-release fixes
 
 - Keep ambiguous currency signs such as `$` in their own totals bucket instead of folding them into a default currency like `EUR`, enforce `requireMatchingCurrency` for inline currency tokens, and report mixed, ambiguous or unlabeled currencies in Data Studio and `quirehut-cli data`.

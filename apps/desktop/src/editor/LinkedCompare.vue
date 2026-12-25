@@ -58,10 +58,19 @@ onUnmounted(() => {
 </script>
 <template>
   <section ref="stage" class="linked" aria-label="Linked side-by-side compare">
-    <header class="bar" role="toolbar" aria-label="Linked compare controls">
+    <header class="bar fit-560" role="toolbar" aria-label="Linked compare controls">
       <strong>Side by side</strong>
-      <button type="button" class="btn small" :aria-pressed="linked" @click="linked = !linked">
-        {{ linked ? 'Linked scroll on' : 'Linked scroll off' }}
+      <button
+        type="button"
+        class="btn small"
+        :aria-pressed="linked"
+        :aria-label="linked ? 'Linked scroll on' : 'Linked scroll off'"
+        :title="linked ? 'Linked scroll on' : 'Linked scroll off'"
+        @click="linked = !linked"
+      >
+        <AppIcon :name="linked ? 'link' : 'link-off'" :size="16" /><span class="bar-word">{{
+          linked ? 'Linked scroll on' : 'Linked scroll off'
+        }}</span>
       </button>
       <span class="grow" />
       <button type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out" @click="changeZoom(-1)">
@@ -73,7 +82,9 @@ onUnmounted(() => {
       <button type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in" @click="changeZoom(1)">
         <AppIcon name="plus" :size="14" />
       </button>
-      <button type="button" class="btn small" @click="emit('close')">Close compare</button>
+      <button type="button" class="btn small" aria-label="Close compare" title="Close compare" @click="emit('close')">
+        <AppIcon name="close" :size="16" /><span class="bar-word">Close compare</span>
+      </button>
     </header>
     <div class="split">
       <div class="side">

@@ -1075,7 +1075,7 @@ function jumpTo(s: Span) {
 </script>
 <template>
   <div class="work" :class="{ side: side && !quiet, quiet }" :style="{ '--reading': reading }" @keydown.esc="esc">
-    <div v-if="!quiet" class="strip" role="toolbar" aria-label="Markdown tools">
+    <div v-if="!quiet" class="strip fit-1120" role="toolbar" aria-label="Markdown tools">
       <button
         type="button"
         class="icon-btn"
@@ -1245,8 +1245,15 @@ function jumpTo(s: Span) {
         </div>
       </div>
       <div class="save pop">
-        <button type="button" class="btn primary" :title="hint('save')" :disabled="d.saving.value" @click="save()">
-          <AppIcon name="save" :size="18" /><span>Save</span></button
+        <button
+          type="button"
+          class="btn primary"
+          aria-label="Save"
+          :title="hint('save')"
+          :disabled="d.saving.value"
+          @click="save()"
+        >
+          <AppIcon name="save" :size="18" /><span class="bar-word">Save</span></button
         ><button
           type="button"
           class="btn primary arrow"
