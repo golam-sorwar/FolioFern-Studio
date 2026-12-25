@@ -1,5 +1,9 @@
 # Changelog
 
+## Website · Unreleased
+
+- Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
+
 ## 0.6.1 · Financial accuracy and post-release fixes
 
 - Keep ambiguous currency signs such as `$` in their own totals bucket instead of folding them into a default currency like `EUR`, enforce `requireMatchingCurrency` for inline currency tokens, and report mixed, ambiguous or unlabeled currencies in Data Studio and `quirehut-cli data`.

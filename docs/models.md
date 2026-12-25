@@ -1,6 +1,6 @@
 # Local models for translation and pictures
 
-Three things need trained models: translating, enlarging or cleaning pictures, and removing backgrounds. The model for backgrounds comes with the application. The others are optional and added by you. The application never downloads anything.
+Three things need trained models: translating, enlarging or cleaning pictures, and removing backgrounds. The model for backgrounds comes with the application. The others are optional and added by you. QuireHut does not download these models for you.
 
 ## Getting them
 

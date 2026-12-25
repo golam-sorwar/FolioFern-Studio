@@ -2,6 +2,8 @@
 
 QuireHut processes documents on your device. It requires no account and includes no advertising or usage analytics. You decide which files to open, where to save results and whether to check for updates.
 
+File tools work offline after installation. QuireHut is free to use under the [Apache 2.0 licence](https://github.com/golam-sorwar/QuireHut/blob/main/LICENSE). You can [inspect the source](https://github.com/golam-sorwar/QuireHut) and read the [security policy](https://github.com/golam-sorwar/QuireHut/blob/main/SECURITY.md).
+
 ## Before opening sensitive material
 
 - Review **Settings → Privacy**. Turn off history if you do not want recently used files listed. Clear earlier entries separately.
@@ -21,9 +23,9 @@ Clearing history or deleting a file does not securely erase a disk or its backup
 
 ## Network access
 
-- Checking for updates or downloading a release contacts GitHub. GitHub receives normal request information such as your IP address. Automatic checks and background downloads are optional. Document contents are unnecessary for these requests.
-- The [Email Sandbox](help.md#email-sandbox) listens locally. Treat other programs on the same machine as trusted when using it.
-- This documentation site uses GitHub Pages. Search runs in your browser. The site includes no third-party analytics. GitHub serves the pages and receives normal web requests. [GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+- Checking for updates or downloading a release contacts GitHub. GitHub receives normal request information such as your IP address. Both **Check automatically** and **Download in the background** start off. Review them under **Settings → Updates**. Your documents are not sent with these requests. [How updates work](help.md#updates).
+- The [Email Sandbox](help.md#email-sandbox) listens only on this computer when you start it or enable automatic startup. It captures test messages without delivering them. Treat other programs on the same machine as trusted when using it.
+- This documentation site uses GitHub Pages. Search runs in your browser. The [download page](start.md) uses local browser information to highlight a likely operating system. You choose the installer. The site includes no third-party analytics. GitHub serves the pages and receives normal web requests. [GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Share a file safely
 

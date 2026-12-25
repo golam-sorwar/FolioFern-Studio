@@ -1,31 +1,25 @@
-# Install QuireHut
+# Download and install QuireHut {#install-quirehut}
 
-[Download the latest release](https://github.com/golam-sorwar/QuireHut/releases/latest). Open **Assets** and choose the file for your computer. The release title gives the version you will install. The guides follow the development branch and may describe newer features.
+[Latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) · [Previous releases](https://github.com/golam-sorwar/QuireHut/releases) · [Verify a download](#check-the-download) · [Installation help](troubleshooting.md#the-installer-shows-a-warning)
 
-| Computer | Choose | Install |
-| --- | --- | --- |
-| Windows 10 or 11, x64 | `QuireHut-windows-x64-setup.exe` | Run the installer |
-| Apple silicon Mac, macOS 12+ | `QuireHut-macos-apple-silicon.dmg` | Drag QuireHut to Applications |
-| Intel Mac, macOS 12+ | `QuireHut-macos-intel.dmg` | Drag QuireHut to Applications |
-| Ubuntu 24.04 or Debian 13 and later, x64 | `QuireHut-linux-x64.deb` | Open with the package installer |
-| Other recent Linux, x64 | `QuireHut-linux-x64.AppImage` | Allow execution in the file properties, then open it |
-
-On macOS, **Apple menu → About This Mac** lists an Apple chip or Intel processor. Files ending in `.sig` are signatures for the updater. Choose the installer above for a manual installation.
+<Downloads />
 
 ## Check the download
 
-Download `SHA256SUMS.txt` from the same release. Compare the full value on the line for your installer with the output of the appropriate command in your downloads folder. Substitute your exact filename.
-
-**macOS**
-
-```sh
-shasum -a 256 QuireHut-macos-apple-silicon.dmg
-```
+1. Download [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/latest/download/SHA256SUMS.txt) for the latest release. For an older installer, get the checksum file from [the same release](https://github.com/golam-sorwar/QuireHut/releases).
+2. Open a terminal in your downloads folder. Run the command for your system below, replacing the example filename with the exact name of your installer.
+3. Compare the full SHA-256 value with the line for that filename in the checksum file. Ignore differences in capitalisation.
 
 **Windows PowerShell**
 
 ```powershell
 Get-FileHash .\QuireHut-windows-x64-setup.exe -Algorithm SHA256
+```
+
+**macOS**
+
+```sh
+shasum -a 256 QuireHut-macos-apple-silicon.dmg
 ```
 
 **Linux**
@@ -38,14 +32,20 @@ A matching checksum checks consistency with the published file. It cannot establ
 
 ## Make a first copy
 
-1. Open a sample PDF and press **Ctrl+K** or **⌘K**.
-2. Find **Compress PDF**, choose a size and review the preview.
-3. Save to a new file. Reopen it and check small text and pictures before sharing.
+1. On Home, choose **Open files…** and select a sample PDF.
+2. In the editor, choose **Save a copy**. Pick a folder and enter a new filename.
+3. Reopen the copy from that folder. Compare it with the original before you share it.
+
+::: tip Where did my file go?
+Look in the folder you chose when saving. In tools that show a saved result, use **Show in folder** when available. In the PDF editor, **Undo** (**Ctrl+Z** or **⌘Z**) reverses the last edit in the open document. A copy already on disk stays as you saved it.
+:::
 
 ![The PDF editor showing a document and the selected paragraph](screenshots/edit-pdf.webp)
 
+To try another task, press **Ctrl+K** or **⌘K** and search for a tool such as **Compress PDF**. See the [step-by-step tool guides](tools.md).
+
 ## Update and restart
 
-Save unfinished work. In a packaged app, open **Settings → Updates** to check manually. Automatic checks and background downloads start off. Review the release notes before installing. For older builds, use the [latest installer](https://github.com/golam-sorwar/QuireHut/releases/latest).
+Save unfinished work. Open **Settings → Updates → Check for updates**. Automatic checks and background downloads start off. Review the release notes before choosing **Install and restart**. You can also [download a new installer](#install-quirehut).
 
-If two copies appear, [check which version you opened](troubleshooting.md). See the [update guide](help.md#updates) and [security model](security.md).
+If two copies appear, [check which version you opened](troubleshooting.md). See the [update guide](help.md#updates) and [security model](security.md). These guides follow development and may describe changes that are still awaiting release.

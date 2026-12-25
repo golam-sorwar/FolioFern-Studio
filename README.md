@@ -5,7 +5,7 @@
 # QuireHut
 
 **Edit PDFs, prepare images, write Markdown and compare spreadsheets on your computer.**<br>
-Free desktop software for Windows, macOS and Linux. No account or usage tracking.
+Free, open-source desktop software for Windows, macOS and Linux. Work offline without an account or usage tracking.
 
 [![Version](https://img.shields.io/github/v/release/golam-sorwar/QuireHut?color=0D5C36&label=version)](https://github.com/golam-sorwar/QuireHut/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/total?color=0D5C36&label=downloads)](https://github.com/golam-sorwar/QuireHut/releases)
@@ -13,7 +13,7 @@ Free desktop software for Windows, macOS and Linux. No account or usage tracking
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
-**[Download](#download)** · [Documentation](https://golam-sorwar.github.io/QuireHut/) · [Tools](#what-it-does) · [First steps](#first-steps) · [Command line](#command-line) · [Contribute](#contribute) · [Security](SECURITY.md)
+**[Download and install](https://golam-sorwar.github.io/QuireHut/start.html)** · [Direct links](#download) · [Website and guides](https://golam-sorwar.github.io/QuireHut/) · [Tools](#what-it-does) · [First steps](#first-steps) · [Command line](#command-line) · [Contribute](#contribute) · [Security](SECURITY.md)
 
 </div>
 
@@ -104,7 +104,7 @@ Explore the [illustrated guides](https://golam-sorwar.github.io/QuireHut/tools.h
 
 1. **Open** QuireHut and drop a file anywhere in the window, or choose **Open files**.
 2. **Pick a tool.** Type what you want in the search box, such as "smaller" or "merge".
-3. **Save a copy.** Your original stays as it was.
+3. **Save a copy.** Choose a new filename and reopen it to check the result. [Find your saved file](docs/help.md#save-and-find-a-copy).
 
 Three things to try:
 

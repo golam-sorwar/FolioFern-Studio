@@ -1,5 +1,9 @@
 # QuireHut supported formats
 
+[Pictures](#pictures) · [Documents](#documents) · [Markdown](#what-markdown-keeps) · [Video and sound](#video-and-sound) · [File size limits](limits.md)
+
+Check the input and output columns before choosing a [tool](tools.md). For a file that will not open, see [troubleshooting](troubleshooting.md#a-file-or-language-is-unavailable).
+
 ## Pictures
 
 | Format | Read | Write | Notes |
@@ -13,9 +17,10 @@
 | GIF | Yes | Yes | Animation is kept. Fewer colours, hard edges and rounded frame times are named before saving |
 | BMP, ICO | Yes | Yes | ICO is written in several sizes |
 | SVG | Yes | No | Drawn at the size you need. Scripts and linked files are ignored |
-| RAW, PSD | No | No | |
+| PSD | Composite image only | No | Requires a saved, flattened preview. Individual layers cannot be edited |
+| Camera RAW | No | No | Develop the photo in another program first |
 
-**What a picture keeps.** Before a result is saved, everything its format can't hold is named.
+**What a picture keeps.** Review the warnings before saving. For upload forms, check [image dimensions](tools.md#resize-an-image) as well as [file size](help.md#compress-a-picture).
 
 | | JPG | PNG | WebP | AVIF | TIFF | GIF, BMP, ICO |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -44,6 +49,8 @@
 | PDF | PDF/A-2b | The main rules are checked built in, and all of them by veraPDF when installed |
 | PDF forms | CSV, JSON, XFDF | And back, one finished form per row |
 
+To [make a scanned PDF searchable](tools.md#make-a-scan-searchable), select the languages in the document. See [recognition results by language](recognition.md).
+
 ### What Markdown keeps
 
 | | Editing the source | Preview | PDF, PNG and JPG pages | Word | Web page |
@@ -67,7 +74,7 @@ A web page holds no scripts and loads nothing. A PDF says what each part is, for
 
 For split positions, use spaces or semicolons between times. A comma between digits marks a decimal fraction. For example, `1,5 1:15,5` means 1.5 and 75.5 seconds. Seconds in a clock time and the middle minutes in an hour time must be below 60.
 
-The engine is part of the application. It reads most files of phones, cameras, old computers and the web, and writes these:
+The built-in [video and audio tools](tools.md#convert-video-or-extract-audio) offer the following outputs. Which files can be converted depends on the tracks inside them and the encoders available on your computer.
 
 | Format | Picture | Sound |
 | --- | --- | --- |
@@ -91,8 +98,6 @@ The engine is part of the application. It reads most files of phones, cameras, o
 - WAV, AIFF and FLAC keep 24 bits when the original has them.
 - Transparent video is written as VP9 in WebM or ProRes 4444 in MOV.
 - Subtitles are read from SRT, WebVTT, ASS and SSA files and saved as SRT or WebVTT. Drawn ones use the fonts of the application, not the styles of the file.
-
-Text recognition works in every language Tesseract has files for. How well each one was read is in [recognition](recognition.md).
 
 ## Video and audio
 

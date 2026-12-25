@@ -1,19 +1,38 @@
 ---
-layout: home
-title: Documentation
+layout: Welcome
+sidebar: false
+aside: false
+outline: false
+title: QuireHut – Free offline PDF editor and desktop file tools
+titleTemplate: false
 ---
 
-## What would you like to do?
+## Your files stay on your computer
 
-- [Edit a PDF](help.md#edit-a-pdf) Change a paragraph, adjust the layout and check the saved copy.
-- [Scan and recognise text](help.md#recognise-text-in-scans) Turn a photographed receipt into a searchable document.
-- [Prepare an image](help.md#meet-the-rules-of-an-upload-form) Meet an upload limit without guessing the dimensions or file size.
-- [Write in Markdown](help.md#markdown-studio) Preview tables and diagrams, then publish to PDF or Word.
-- [Compare spreadsheets](help.md#data-studio) Match rows by key and review changed or missing values.
-- [Capture and record](help.md#capture-and-record) Take a screenshot, record a walkthrough or annotate an image.
+QuireHut processes files locally. You can [edit a PDF](help.md#edit-a-pdf), [extract a table to Excel](tools.md#convert-a-pdf-table-to-excel) or [test email with a local SMTP sandbox](tools.md#test-emails-locally) without uploading your work. Update checks and background downloads are optional and off by default.
+
+[Privacy and local storage](privacy.md) · [Security and limitations](security.md) · [Download and install](start.md)
+
+## Frequently asked questions
+
+::: details Which installer should I choose?
+[Choose your desktop installer](start.md) for Windows x64, macOS or Linux x64. On a Mac, check **Apple menu → About This Mac** for an Apple chip or Intel processor. You can read these guides on a phone. To run QuireHut, use a computer.
+:::
+
+::: details Is QuireHut free for work as well as home?
+Yes. The [Apache 2.0 licence](https://github.com/golam-sorwar/QuireHut/blob/main/LICENSE) allows commercial use. There is no subscription, account or usage quota. Some operations have [file size limits](limits.md).
+:::
+
+::: details Will my original change?
+Save a copy and check it before you share it. Some tools offer to replace a file if you confirm. Read the warnings, especially when [converting formats](formats.md) or working with [signed PDFs](help.md#passwords-and-signatures).
+:::
+
+::: details What if an installer or tool does not work?
+Start with [troubleshooting](troubleshooting.md) and [known limitations](limitations.md). These guides follow development. Check the [latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) for changes available to download.
+:::
 
 ## Explore further
 
-[Installation](start.md) · [All tools](tools.md) · [Keyboard shortcuts](shortcuts.md) · [Command line](cli.md) · [Privacy](privacy.md) · [Contributing](developers.md)
+[User manual](help.md) · [Keyboard shortcuts](shortcuts.md) · [Capture and record](help.md#capture-and-record) · [Command line](cli.md) · [Email Sandbox](tools.md#test-emails-locally)
 
-These guides follow development on [main](https://github.com/golam-sorwar/QuireHut). Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your installed version.
+[Source code](https://github.com/golam-sorwar/QuireHut) · [Contribute](developers.md) · [Report a bug or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose) · [Report a security issue privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new)

@@ -1,4 +1,14 @@
-# Contribute to QuireHut
+# Developer tools and contributions {#contribute-to-quirehut}
+
+## Use Developer Tools
+
+[Preview test emails locally](tools.md#test-emails-locally) with **Developer Tools → Email Sandbox**. Keep the desktop app running while you test. The [command line](cli.md#inspect-local-test-email) reads the running sandbox. It cannot start a listener on its own.
+
+For JSON formatting, type generation and log inspection, see [Developer Tools in the manual](help.md#developer-tools).
+
+## Explore the source
+
+Browse the [repository](https://github.com/golam-sorwar/QuireHut), [licence](https://github.com/golam-sorwar/QuireHut/blob/main/LICENSE) and [security policy](https://github.com/golam-sorwar/QuireHut/blob/main/SECURITY.md). [Report a bug or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your version and a made-up example.
 
 QuireHut uses Rust for its engines, Tauri for desktop integration and Vue for the interface. Read the [architecture overview](architecture.md) to trace a file from the window to the worker.
 

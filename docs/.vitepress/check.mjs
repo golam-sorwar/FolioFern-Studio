@@ -21,3 +21,50 @@ for (const [file, html] of pages) {
   }
 }
 console.log('Verified', checked, 'internal links and assets on', pages.size, 'pages')
+
+// Compare crawlable HTML with the actual sitemap, independently of the generator.
+const sitemap = readFileSync(join(dist, 'sitemap.xml'), 'utf8')
+const urls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1])
+const titles = new Set()
+const descriptions = new Set()
+for (const [file, html] of pages) {
+  const head = html.split('</head>')[0]
+  if (file === '404.html') {
+    if (!head.includes('name="robots" content="noindex"')) throw new Error('Indexable error page')
+    continue
+  }
+  const url = new URL(file === 'index.html' ? '' : file, root).href
+  const title = head.match(/<title>(.+?)<\/title>/)?.[1]
+  const description = head.match(/<meta name="description" content="(.+?)">/)?.[1]
+  if (!title || !description || titles.has(title) || descriptions.has(description)) {
+    throw new Error('Missing or repeated title or description in ' + file)
+  }
+  titles.add(title)
+  descriptions.add(description)
+  if (!urls.includes(url) || head.includes('noindex') ||
+      !head.includes('rel="canonical" href="' + url + '"') ||
+      !head.includes('property="og:url" content="' + url + '"') ||
+      !head.includes('property="og:title" content="' + title + '"') ||
+      !head.includes('property="og:description" content="' + description + '"') ||
+      !head.includes('property="og:image" content="' + root + 'preview.jpg"') ||
+      !files.has('preview.jpg')) {
+    throw new Error('Invalid sitemap or sharing metadata for ' + file)
+  }
+  if (html.match(/<h1[ >]/g)?.length !== 1) throw new Error('Expected one main heading in ' + file)
+}
+if (urls.length !== titles.size) throw new Error('Unexpected or repeated sitemap URL')
+
+const app = JSON.parse(pages.get('index.html').match(/<script type="application\/ld\+json">(.+?)<\/script>/)?.[1])
+if (app['@type'] !== 'SoftwareApplication' || app.name !== 'QuireHut' ||
+    app.url !== root.href || app.downloadUrl !== root + 'start.html' || app.offers.price !== 0) {
+  throw new Error('Invalid application details on the home page')
+}
+
+for (const name of [
+  'QuireHut-windows-x64-setup.exe', 'QuireHut-macos-apple-silicon.dmg',
+  'QuireHut-macos-intel.dmg', 'QuireHut-linux-x64.deb', 'QuireHut-linux-x64.AppImage', 'SHA256SUMS.txt'
+]) {
+  const link = 'https://github.com/golam-sorwar/QuireHut/releases/latest/download/' + name
+  if (!pages.get('start.html').includes('href="' + link + '"')) throw new Error('Missing download for ' + name)
+}
+console.log('Verified', urls.length, 'sitemap entries, page metadata, application details and download links')

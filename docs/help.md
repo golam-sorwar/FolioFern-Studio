@@ -4,13 +4,13 @@ Document processing happens on this computer. See [Privacy and local storage](pr
 
 This guide follows the development branch. Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version. If you still have 0.4.0, [update](start.md) before you rely on redaction.
 
-**Jump to:** [Edit a PDF](#edit-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
+[Step-by-step guides](tools.md) · [Edit a PDF](#edit-a-pdf) · [Fill and sign](tools.md#fill-and-sign-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Email Sandbox](#email-sandbox) · [Problems](#when-something-is-missing)
 
 ## Start
 
-Choose **Open files** on Home, drop a file on the window, or press **Ctrl+O** (**⌘O** on a Mac). On **Home**, type in the search box to find a tool or say what to do, such as "smaller" or "PDF to Word". Your favourites and everyday tools such as **Edit PDF**, **Compress PDF**, **Split** and **Compare documents** are one click away. The same search opens anywhere with **Ctrl+K** (**⌘K** on a Mac).
+On **Home**, choose **Open files…**, drop a file on the window or press **Ctrl+O** (**⌘O** on Mac). Search for a task such as “smaller” or “PDF to Word”. Press **Ctrl+K** (**⌘K** on Mac) to find a tool from another tab.
 
-Search suggests the closest tools when it cannot match your words exactly. Check the tool, file, format and size before running. For a visible signature, search for “add my signature”. For a digital signature with a certificate, choose **Sign with a certificate**. You can fill existing fields in **Fill & Sign**.
+Check the suggested tool, file, format and size before running. If a word was missed or the results are unexpected, search by tool name or browse **All tools**. For a visible signature, search for “add my signature”. For a digital signature with a certificate, choose **Sign with a certificate**. You can fill existing fields in **Fill & Sign**.
 
 When you leave an open document for Home, check its name or choose **Choose another**. Finish pending edits before sending a PDF to another tool. If the source changes, open the tool again from the document. Save a copy of an edited picture before using it elsewhere. If another program replaces the saved file, open the new file yourself to review it. For a scan or several pictures saved as one PDF, choose **Compress PDF** in the result. Save any copies you want to keep.
 
@@ -20,11 +20,19 @@ The sidebar is **Home**, **All tools**, **Batch**, **History** and **Settings**.
 
 ![QuireHut home and tool shortcuts](screenshots/home-light.webp)
 
+### Save and find a copy
+
+- **PDF and picture editors** offer **Save a copy**. Pick a folder and a new filename. **Undo** changes the open work. It leaves copies already saved on disk alone.
+- **Conversion tools** show a result before you save it. Read warnings and choose **Save as…** for a single result or the button showing the number of files for several. Keep the tab open until saving finishes.
+- **After saving**, use the folder icon (**Show in folder**) beside a saved result when available. Otherwise, check the folder you chose or look in **History** if enabled.
+
+See [keyboard shortcuts](shortcuts.md) and [what stays on disk](privacy.md#what-can-remain-on-disk).
+
 ## Compress a PDF
 
 Choose **Compress PDF** and open a file. **What makes it large** lists pictures, scans, fonts and other parts with their size. A part used on several pages counts once. Each large part says whether it gets smaller, or which setting would change that.
 
-For a size limit, press one of the common sizes or type your own, and choose **At most** or **Under**. The clearest result that fits is kept. If none fits, **What you can do** offers the smallest size that was tested and other ways.
+For a size limit, choose **Custom target size**, pick a common size or type your own, then choose **At most** or **Under**. See [how to compress a PDF to 500 KB](tools.md#compress-a-pdf-to-500-kb). The clearest result that fits is kept. If none fits, **What you can do** offers the smallest size that was tested and other ways.
 
 **Rebuild as page images** turns every page into a picture. It lists what your document would lose and starts only after you agree. **Recognise text in the new pages** makes them searchable again.
 
@@ -38,7 +46,15 @@ Choosing **Lossless** for WebP clears any byte limit. A saved size with format s
 
 **Use these settings on many images** starts from the originals. Covered, blurred and pixelated areas are visible again in the batch. Cancel and save each picture separately if those areas must stay hidden.
 
-Choose **Compress image** and open a picture. Compare the preview with the original before saving a copy. For a strict limit, “under 200 KB” allows at most 199,999 bytes. If keeping the selected quality prevents a match, review the dimensions and quality before changing them.
+For offline image compression without cropping, start with a JPG, PNG or WebP picture.
+
+1. Open **Compress image**, add the picture and choose a **Format** the recipient accepts.
+2. Select **Size limit** and enter the **Largest file allowed**. For a limit below 200 KB, choose **Under** and enter 200 KB. This allows at most 199,999 bytes.
+3. Compare the preview with the original. Check the measured size and choose **Save a copy**.
+
+If the image loses too much detail, check whether you can [resize the picture](tools.md#resize-an-image) before compressing it.
+
+![A divider compares the original portrait and the smaller JPG in Compress image](screenshots/compress.webp)
 
 **Divider**, **Side by side** and **Difference** show both pictures at the same spot, at 100, 200 or 400 %. Difference is black where nothing changed; 8× and 32× make small changes visible. The line below says how many pixels differ and by how much, measured in the two files. In the picture editor, **Compare** does the same with your edited picture before and after it is packed into its format.
 
@@ -54,11 +70,9 @@ Under **Background**, **Remove the background** finds the subject with a model o
 
 **Copy picture** puts the pixels on the clipboard, **Copy file** the finished file. Copy the file again if you close QuireHut before pasting something you have not saved.
 
-![Image compression settings and preview](screenshots/compress.webp)
-
 ## Capture and record
 
-Open **Capture and record** from the sidebar or search (for example *screenshot*, *snip*, *screen recorder*, *tutorial*, *scrolling screenshot*, *eyedropper* or *OCR*). The window title is **Capture & Record**.
+Search for **Capture and record**. Try *screenshot*, *screen recorder*, *scrolling screenshot* or *eyedropper*. [Check recording support on your system](#capture) before you start.
 
 - **Screenshot:** Choose **Area**, **Window** or **Display**, set an optional delay (3, 5 or 10 seconds), and pick PNG, JPEG or WebP. On macOS, QuireHut hides briefly and lets you select directly over other apps, with optional pointer and window shadow. **Guided scrolling capture** stitches frames you scroll yourself while skipping sticky headers and unchanged frames.
 - **Record video:** Pick a preset (**Everyday**, **Tutorial**, **Smooth demo**, **Vertical** or **Square**), turn on the microphone or computer sound where your system supports it, and optionally set a countdown or timed stop. While recording, use the persistent status bar, the floating always-on-top recording bar or the **Capture** menu to **Pause**, **Resume**, **Mute mic**, **Add bookmark** or **Stop**. Choose Stop to keep the take, then check playback and save a copy.
@@ -144,6 +158,8 @@ Press **Ctrl+K** (**⌘K**) and type a request, such as "compress below 2 MB" or
 
 ## Edit a PDF
 
+Open the PDF and select a mode. For an application form, follow [Fill and sign a PDF](tools.md#fill-and-sign-a-pdf). To combine files, start with [Merge](tools.md#merge-pdfs).
+
 | Mode | Use it to |
 | --- | --- |
 | Read | Search, select and copy. **Two pages** and **Full screen** are at the bottom right |
@@ -178,7 +194,7 @@ Saving or printing adds what you have typed or drawn but not yet added. If areas
 
 ## Bank statements to Excel
 
-Choose **PDF to Excel** and open the statement. All pages become one sheet called Transactions, with one row for each entry. Wrapped descriptions are joined, and a date printed once a day is repeated on each entry.
+Choose **PDF to Excel**, open the statement and choose **Convert**. When the layout is recognised as a statement, look for a sheet called Transactions with one row per entry. Check wrapped descriptions and dates printed once for several transactions. For other tables, [select the rows and columns yourself](tools.md#convert-a-pdf-table-to-excel).
 
 Where the statement prints a running balance, the balances are worked out again from the amounts. The sheet **To check** says whether all of them agree and names those that don’t. Nothing is corrected silently. For a scan, recognise the text first.
 
@@ -250,6 +266,8 @@ Choose a **Preset**, such as a draft, a booklet or a poster, or save your own se
 
 ## Recognise text in scans
 
+[Make a scanned PDF searchable](tools.md#make-a-scan-searchable) with optical character recognition (OCR). A typed cover page can hide the need for OCR later in a document. Search for **Recognise text** even if it is missing from the suggestions.
+
 Recognition uses the scan’s recorded resolution when available. Large PDF pages may use a lower resolution. TSV and hOCR give word boxes in pixels. JSON uses points and aligns selection boxes with the line height.
 
 60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, choose **Add or remove a language**, then **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
@@ -268,7 +286,7 @@ When filling a form in the document, the panel lists required fields, values tha
 
 - **Protect PDF** encrypts the file. A forgotten password cannot be recovered.
 - Limits on printing, copying or editing depend on the reader respecting them. Files that open without a password (or once opened with their open password) can still be edited, merged or unlocked in QuireHut even when the author flagged changes as restricted; saving or unlocking writes a copy with those restrictions removed.
-- A **visual mark** (drawn, typed or a picture) is only a picture of a signature or initials. **Sign with a certificate** proves who signed and that nothing changed. Editing afterwards breaks it, so sign last.
+- A **visual mark** adds a picture of a signature or initials. **Sign with a certificate** allows others to check the signed document for changes. Their ability to verify who signed depends on the certificate and the trust information available. Sign last.
 - **Check document** reports whether a file changed after signing. It reads revocation evidence already in the file and never looks online; missing evidence stays unknown.
 - If another program changes the file while you edit it, a warning offers **Compare**, **Save a working copy** and **Open the file again**. The changed original is never overwritten silently.
 - In **Read**, the reading tools offer read aloud with voices installed on this computer, focus mode, temporary page turns, auto-scroll, a magnifier, copy area, private reading places and search across open PDFs.
@@ -290,11 +308,13 @@ Finds what differs between two tables, such as a bank export and your own list. 
 1. **Open** a left and a right table. HTML and Markdown use the first table. For nested JSON or XML, set **Records are under** after the file opens.
 2. **Match columns.** Mark at least one column as the key that says which rows belong together. Rows are compared exactly unless you open the rules for dates, amounts and phone numbers.
 3. **Review** the rows that changed, are missing or can't be matched for sure. Nothing is decided for you.
-4. **Save** the exceptions as CSV or an Excel workbook, or the rules, to compare the same way next time.
+4. Choose **Save results**. Use **Save CSV exceptions** for exceptions only or **Save Excel workbook** for the report. Choose **Save mapping profile** to reuse the column rules.
 
 A table you checked under **Choose tables in a PDF** can be opened here with its cells. The other tabs join, filter and clean a table. Your files are never changed.
 
-Dates follow the chosen date convention, so `01/02/2025` read as day/month or month/day is compared by calendar day, not by its letters. Amounts such as 1,234.50, 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 13,734 or 12,50, is left out of the totals and transforms and listed rather than guessed as 13.734. Review decisions are kept while the tab is open, so save an Excel or JSON report to keep them.
+Dates follow the chosen date convention, so `01/02/2025` read as day/month or month/day is compared by calendar day, not by its letters. Amounts such as 1,234.50, 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 13,734 or 12,50, is left out of the totals and transforms and listed rather than guessed as 13.734. Save an Excel or JSON report to keep your review decisions.
+
+**Check currency totals manually.** Version 0.6.0 can group a sign such as `$` under the default currency. Verify each currency against the source files, especially when amounts have missing or mixed currency codes.
 
 ## Updates
 
@@ -325,7 +345,7 @@ To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-
 
 In **HAR Inspector**, move between pages to inspect requests. Revealing values affects the preview only. Copy and Save use the masked report across all pages, including webhook addresses, reset links and credentials under unexpected field names. From a terminal, `quirehut-cli har session.har` prints a masked JSON report. **Log Filter** and **.env** tools also mask recognised credentials and tokens by default in preview, copy and saved output. Check for private details in paths and custom fields before sharing.
 
-Small tools for text you would otherwise paste into a website. Everything stays on this computer, nothing is opened or sent, and secrets are hidden until you show them.
+These tools process text locally. Masking can miss sensitive information. Review the result before you copy or share it.
 
 | Group | For example |
 | --- | --- |
@@ -339,7 +359,7 @@ Small tools for text you would otherwise paste into a website. Everything stays 
 
 ### Email Sandbox
 
-**Email Sandbox** is inside Developer Tools. Choose **Start sandbox** to listen on `127.0.0.1:1025` for SMTP and `127.0.0.1:8025` for the local REST API by default. It captures every message for any recipient and never forwards mail to real recipients. Start and stop it independently of other tools; it keeps capturing while you work elsewhere in QuireHut.
+Follow the [local SMTP testing guide](tools.md#test-emails-locally). Keep QuireHut open while testing. In **Developer Tools → Email Sandbox**, choose **Start sandbox** to listen on `127.0.0.1:1025` for SMTP and `127.0.0.1:8025` for the local REST API by default. It captures every message for any recipient and never forwards mail to real recipients. Start and stop it independently of other tools; it keeps capturing while you work elsewhere in QuireHut.
 
 The default project is ready with host `127.0.0.1` and port `1025`; generated username and password values are kept in the project and used in the setup examples. Create separate projects for separate applications. Each project has its own inbox, SMTP/API ports, optional authentication, identification colour, retention limits, routing tags, notifications and failure rules. Enable **Start automatically with QuireHut** when a project should start with the app. If a port is in use, the sandbox says so and suggests another port or stopping the other program.
 

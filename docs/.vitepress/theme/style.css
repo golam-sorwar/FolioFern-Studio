@@ -1,4 +1,5 @@
 :root {
+  --vp-code-lang-color: var(--vp-c-text-2);
   --vp-c-brand-1: #07653f;
   --vp-c-brand-2: #08734a;
   --vp-c-brand-3: #106442;
@@ -20,51 +21,161 @@
   --vp-c-brand-soft: #72dfac18;
   --vp-c-divider: #2e423e;
 }
+.DocSearch-Button-Key:last-child::after { content: "K" }
 .VPNavBarTitle .logo { height: 31px }
+.VPNavBarMenu .VPNavBarMenuLink:last-child {
+  align-self: center;
+  line-height: 36px;
+  padding-inline: 16px;
+  margin-left: 8px;
+  border-radius: 8px;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-weight: 650;
+}
+.VPNavBarMenu .VPNavBarMenuLink:last-child:hover { text-decoration: underline }
+.welcome {
+  max-width: 1264px;
+  margin: auto;
+  padding: 0 clamp(20px, 4vw, 48px) 48px;
+}
+.welcome svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  flex: none;
+}
 .intro {
   display: grid;
-  grid-template-columns: 0.9fr 1.25fr;
+  grid-template-columns: minmax(0, .89fr) minmax(0, 1.11fr);
   align-items: center;
-  max-width: 1220px;
-  margin: auto;
-  padding: clamp(44px,6.6vw,92px) 36px 36px;
-  gap: 5%;
+  padding: clamp(40px, 5vw, 70px) 0 42px;
+  gap: 4%;
 }
-.eyebrow { font-weight: 700; color: var(--vp-c-brand-1); text-transform: uppercase; letter-spacing: .13em; font-size: 12px }
-.intro h1 { font-weight: 730; letter-spacing: -.052em; line-height: 1.065; font-size: clamp(42px,4.55vw,64px); margin: 18px 0 }
+.eyebrow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 700;
+  color: var(--vp-c-brand-1);
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  font-size: 12px;
+}
+.eyebrow::before { content: ''; width: 26px; height: 2px; background: currentColor }
+.intro h1 {
+  font-weight: 730;
+  letter-spacing: -.04em;
+  line-height: 1.1;
+  font-size: clamp(36px, 4vw, 50px);
+  margin: 16px 0 20px;
+  text-wrap: balance;
+}
 .intro h1 span { color: var(--vp-c-brand-1) }
-.lead { color: var(--vp-c-text-2); font-size: 18px; line-height: 1.6; max-width: 43ch }
-.intro .actions { display: flex; gap: 12px; margin: 28px 0 15px; flex-wrap: wrap }
-.intro .actions a { padding: 11px 20px; font-size: 15px; font-weight: 650; border-radius: 9px; background: var(--vp-c-bg-soft); border: 1px solid var(--vp-c-divider) }
-.intro .actions a:first-child { background: var(--vp-c-brand-3); color: white; border-color: transparent }
-.intro .actions a span { padding-left: 8px }
-.intro .actions a:hover { text-decoration: underline }
-.platforms { font-size: 13px; color: var(--vp-c-text-2) }
-.tour { min-width: 0 }
-.tour a { display: block; border-radius: 12px; box-shadow: 0 14px 42px #1645381c; border: 1px solid var(--vp-c-divider); overflow: hidden }
-.tour img { width: 100%; aspect-ratio: 16/10; object-fit: contain; background: var(--vp-c-bg-soft) }
-.tour div { display: flex; justify-content: center; flex-wrap: wrap; margin-top: 20px; gap: 3px }
-.tour button { font-size: 13px; line-height: 22px; font-weight: 600; color: var(--vp-c-text-2); border-radius: 8px; padding: 8px 11px }
-.tour button[aria-pressed=true], .tour button:hover { color: var(--vp-c-brand-1); background: var(--vp-c-brand-soft) }
-.VPHome .vp-doc { max-width: 1220px; margin: auto; padding: 0 36px }
-.VPHome .vp-doc h2 { font-size: 24px; margin: 26px 0 20px }
-.VPHome .vp-doc ul { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px; padding: 0; list-style: none }
-.VPHome .vp-doc li { position: relative; margin: 0; padding: 20px 22px; border: 1px solid var(--vp-c-divider); border-radius: 12px; color: var(--vp-c-text-2); font-size: 15px; line-height: 1.65 }
-.VPHome .vp-doc li:hover { border-color: var(--vp-c-brand-1); background: var(--vp-c-bg-soft) }
-.VPHome .vp-doc li a { display: block; font-size: 17px; font-weight: 650; text-decoration: none; margin-bottom: 5px }
-.VPHome .vp-doc li a::after { content: ''; position: absolute; inset: 0 }
-.VPHome .vp-doc li a::before { content: '↗'; float: right }
-.vp-doc img { border-radius: 8px }
-:is(button,a):focus-visible { outline: 3px solid var(--vp-c-brand-2); outline-offset: 3px }
-@media (max-width: 960px) {
-  .intro { grid-template-columns: 1fr; gap: 32px; text-align: center; max-width: 720px }
-  .lead { margin: auto }
-  .intro .actions { justify-content: center }
-  .VPHome .vp-doc ul { grid-template-columns: repeat(2,minmax(0,1fr)) }
+.lead { color: var(--vp-c-text-2); font-size: 18px; line-height: 1.62; max-width: 44ch }
+.intro .actions { display: flex; gap: 10px; margin: 26px 0 12px; flex-wrap: wrap }
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 18px;
+  font-size: 15px;
+  font-weight: 650;
+  border-radius: 9px;
+  border: 1px solid var(--vp-c-divider);
 }
-@media (max-width: 620px) {
-  .intro, .VPHome .vp-doc { padding-inline: 20px }
-  .VPHome .vp-doc ul { grid-template-columns: 1fr }
-  .actions a { padding: 10px 13px }
-  .tour button { padding: 8px; font-size: 12px }
+.actions a:first-child { background: var(--vp-c-brand-3); color: white; border-color: transparent }
+.actions a:hover, .tour figcaption a:hover, .more:hover, .task-grid a:hover strong { text-decoration: underline; text-underline-offset: 4px }
+.platforms { font-size: 14px; color: var(--vp-c-text-2) }
+.tour { min-width: 0; margin: 0; text-align: center }
+.preview {
+  position: relative;
+  display: block;
+  border-radius: 12px;
+  box-shadow: 0 10px 32px #1645381c;
+  border: 1px solid var(--vp-c-divider);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.preview img { width: 100%; height: auto; background: var(--vp-c-bg-soft) }
+.preview svg {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 6px;
+  color: var(--vp-c-text-1);
+  background: var(--vp-c-bg);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 7px;
+}
+.tour figcaption { margin-top: 16px; font-size: 13px; font-weight: 600 }
+.tour [role=group] { display: flex; justify-content: center; flex-wrap: wrap; gap: 3px }
+.tour button { line-height: 22px; color: var(--vp-c-text-2); border-radius: 8px; padding: 7px 10px }
+.tour button[aria-pressed=true], .tour button:hover { color: var(--vp-c-brand-1); background: var(--vp-c-brand-soft) }
+.tour button[aria-pressed=true] { box-shadow: inset 0 -2px var(--vp-c-brand-1) }
+.tour figcaption a, .more { display: inline-block; padding: 6px; color: var(--vp-c-brand-1) }
+.tasks { border-top: 1px solid var(--vp-c-divider); padding-top: 30px }
+.welcome h2 { font-size: clamp(22px, 2.2vw, 27px); font-weight: 650; letter-spacing: -.03em; line-height: 1.3 }
+.task-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin: 22px 0 10px }
+.task-grid a {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  gap: 6px 15px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  padding: 22px;
+}
+.task-grid svg { color: var(--vp-c-brand-1) }
+.task-grid strong { font-size: 17px; font-weight: 650; letter-spacing: -.02em }
+.task-grid span { grid-column: 2; color: var(--vp-c-text-2); font-size: 15px; line-height: 1.55 }
+.task-grid a:hover { border-color: var(--vp-c-brand-1); background: var(--vp-c-bg-soft) }
+.more { font-size: 15px; font-weight: 600; padding-left: 0 }
+.welcome .vp-doc h2 { margin: 32px 0 14px; padding-top: 28px }
+.welcome .vp-doc p { max-width: 84ch }
+.welcome .vp-doc details { margin: 8px 0; border-radius: 10px; padding: 0 18px }
+.welcome .vp-doc summary { padding: 14px 0; margin: 0; font-size: 16px }
+.welcome .vp-doc details p { padding-bottom: 16px }
+.VPDocAsideOutline .outline-link { white-space: normal; line-height: 1.45; padding-block: 5px }
+.vp-doc { overflow-wrap: anywhere }
+.vp-doc img { border-radius: 8px; height: auto }
+.vp-doc :is(th,td) { overflow-wrap: normal; word-break: normal; line-height: 1.55 }
+.vp-doc td code { overflow-wrap: anywhere }
+.vp-doc a { text-underline-offset: 3px }
+.vp-doc div[class*='language-'] pre { tab-size: 2 }
+:where(.vp-doc, .welcome) :is(a,button,summary), .VPNav :is(a,button) { scroll-margin-block: 100px 24px }
+:is(button,a,summary,input,[tabindex]):focus-visible { outline: 3px solid var(--vp-c-brand-2); outline-offset: 2px }
+@media (min-width: 768px) and (max-width: 1120px) {
+  .VPNavBarMenu .VPNavBarMenuLink { padding-inline: 7px }
+  .tour button { padding-inline: 6px }
+  .actions a { padding-inline: 12px }
+}
+@media (min-width: 768px) and (max-width: 860px) {
+  .VPNavBar .VPNavBarSearch { padding-left: 12px }
+}
+@media (max-width: 959px) {
+  .intro { grid-template-columns: 1fr; gap: 32px; text-align: center; max-width: 680px; margin: auto }
+  .intro h1 { font-size: clamp(28px, 8vw, 48px) }
+  .lead { margin: auto }
+  .intro .actions, .eyebrow { justify-content: center }
+  .eyebrow::before { display: none }
+  .task-grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+@media (max-width: 640px) {
+  .intro { padding: 32px 0 24px; gap: 26px }
+  .lead { font-size: 16px }
+  .platforms { font-size: 13px }
+  .task-grid { grid-template-columns: 1fr; gap: 10px }
+  .task-grid a { padding: 17px }
+  .intro .actions { margin-top: 20px }
+  .actions a { padding: 10px 12px; font-size: 14px; gap: 6px }
+  .tour button { padding: 8px }
+}
+@media (max-width: 380px) {
+  .intro .actions a { width: 100%; justify-content: center }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important }
 }

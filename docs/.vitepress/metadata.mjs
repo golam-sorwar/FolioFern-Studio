@@ -1,0 +1,74 @@
+export const site = 'https://golam-sorwar.github.io/QuireHut/'
+export const repo = 'https://github.com/golam-sorwar/QuireHut'
+
+const descriptions = {
+  index: 'Edit PDFs, compress images, publish Markdown and compare spreadsheets offline. Download QuireHut free for Windows, macOS or Linux. No account needed.',
+  start: 'Download the latest QuireHut installer for Windows, Apple silicon or Intel Macs, Ubuntu, Debian or AppImage. Verify the checksum, install and update.',
+  tools: 'Compress a PDF to 500 KB, fill and sign forms, resize photos, make scans searchable and compare spreadsheets offline with step-by-step guides.',
+  help: 'Find QuireHut settings for editing PDFs, image compression, Markdown Studio, Data Studio, screen capture, video conversion and batch jobs.',
+  shortcuts: 'Use keyboard shortcuts to open files, find tools, edit documents and check for updates on Windows, Linux and macOS.',
+  troubleshooting: 'Resolve installer warnings, old app versions, Linux package problems, missing recording audio and unsupported files in QuireHut.',
+  cli: 'Run QuireHut from the command line to compress PDFs, resize images, export Markdown, recognise text and automate local file processing.',
+  formats: 'Check which document, image, video and audio formats QuireHut reads and writes, and what can change during conversion.',
+  diagrams: 'Write diagrams, charts and maps in Markdown, check supported syntax and preview what QuireHut can draw in a PDF.',
+  recognition: 'Review local text recognition language coverage, test methods and accuracy limits before creating searchable PDFs.',
+  models: 'Prepare and install optional local translation and image models for QuireHut, including offline setup and storage requirements.',
+  limits: 'Look up QuireHut file size, page and processing limits and learn which settings you can change.',
+  limitations: 'Check known gaps in PDF editing, format conversion, scanning, capture and platform support before starting a task.',
+  privacy: 'Learn what QuireHut saves on your computer, how to control history and recovery, and when optional update checks contact GitHub.',
+  security: 'Understand file handling, worker isolation, signed updates and platform differences. Find the private security reporting channel.',
+  developers: 'Start a local SMTP test with Email Sandbox, explore the open-source code, build QuireHut and contribute fixes or guides.',
+  architecture: 'Follow a file through the Vue interface, broker, local workers and export layer, and see the engines behind QuireHut.',
+  performance: 'Read measured startup times, memory use and processing results for QuireHut with the hardware and test conditions.',
+  benchmarks: 'Inspect local engine checks for PDF compression, editing and conversion with synthetic documents and independent readers.'
+}
+
+const titles = {
+  start: 'Download and install for Windows, Mac and Linux',
+  tools: 'Step-by-step guides for PDFs, images, data and media',
+  help: 'User manual',
+  developers: 'Developer tools and contributions',
+  limits: 'File and processing limits',
+  limitations: 'Known limitations',
+  formats: 'Supported file formats',
+  cli: 'Command line reference'
+}
+
+// Page data keeps the head in sync on both direct visits and client-side navigation.
+export function metadata(page) {
+  const name = page.relativePath.replace(/\.md$/, '')
+  const home = name === 'index'
+  const url = new URL(home ? '' : name + '.html', site).href
+  const title = titles[name] || page.title
+  const description = descriptions[name] || page.description
+  const preview = new URL('preview.jpg', site).href
+  const head = [
+    ...(page.frontmatter.head || []),
+    ['link', { rel: 'canonical', href: url }],
+    ['meta', { property: 'og:site_name', content: 'QuireHut' }],
+    ['meta', { property: 'og:type', content: home ? 'website' : 'article' }],
+    ['meta', { property: 'og:url', content: url }],
+    ['meta', { property: 'og:title', content: home ? title : title + ' | QuireHut' }],
+    ['meta', { property: 'og:description', content: description }],
+    ['meta', { property: 'og:image', content: preview }],
+    ['meta', { property: 'og:image:alt', content: 'QuireHut desktop file tools with the PDF editor open' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }]
+  ]
+  if (home) {
+    head.push(['script', { type: 'application/ld+json' }, JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'QuireHut',
+      url,
+      description,
+      image: preview,
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: ['Windows', 'macOS', 'Linux'],
+      isAccessibleForFree: true,
+      license: repo + '/blob/main/LICENSE',
+      downloadUrl: new URL('start.html', site).href,
+      offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
+    })])
+  }
+  return { title, description, frontmatter: { ...page.frontmatter, head } }
+}
