@@ -47,6 +47,7 @@ export function processDocument({ source, secondary, mode, options: o }: Request
         r.issues.push('CSV fields are read as strings.');
       } else if (o.from === 'jsonl') r.output = jsonLines(source, o);
       else r.nativeConversion = true;
+      if (bytes(r.output) > limit * 4) throw Error('Output exceeds 8 MiB. Choose a smaller selection.');
       return r;
     }
     const doc = parse(source);

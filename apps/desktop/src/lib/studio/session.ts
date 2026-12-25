@@ -22,6 +22,7 @@ export function session(code: boolean) {
     worker?.terminate();
     worker = undefined;
     clearTimeout(timer);
+    timer = undefined;
     busy.value = false;
   }
   function run(manual = false) {
@@ -42,18 +43,22 @@ export function session(code: boolean) {
       options: { ...options.value, schema: mode.value === 'Format' ? options.value.schema : '' },
     };
     const o = request.options;
+    const offload =
+      text.length + request.secondary.length + o.schema.length >= 4096 || request.mode === 'Convert' || request.mode === 'Table';
+    const isCurrent = () =>
+      id === revision &&
+      source.value === text &&
+      mode.value === request.mode &&
+      (request.mode !== 'Compare' || secondary.value === request.secondary);
     busy.value = true;
     function finish(r: Result) {
-      if (id !== revision) return;
-      if (bytes(r.output) > limit * 4) {
-        r.output = '';
-        r.error = 'The output exceeds 8 MiB.';
-      }
+      if (!isCurrent()) return;
+      if (bytes(r.output) > limit * 4) r = { ...empty(), error: 'The output exceeds 8 MiB.' };
       result.value = r;
       cancel();
     }
     async function receive(r: Result) {
-      if (id !== revision) return;
+      if (!isCurrent()) return;
       if (!r.nativeConversion) return finish(r);
       try {
         const conversion = await invokeDevTool<{ output: string; warnings: { detail: string }[] }>('devtools.convert', {
@@ -62,7 +67,7 @@ export function session(code: boolean) {
           to: o.to,
           root: o.root,
         });
-        if (id !== revision) return;
+        if (!isCurrent()) return;
         r.output =
           o.to === 'json'
             ? format(parse(conversion.output), { ...defaults, indent: o.indent, eol: o.eol, newline: o.newline })
@@ -74,31 +79,41 @@ export function session(code: boolean) {
             : 'Review numeric precision, dates, types and key order after conversion.',
         );
       } catch (e) {
+        if (!isCurrent()) return;
+        r.output = '';
         r.error = e instanceof Error ? e.message : explain(asError(e)).title;
       }
       finish(r);
     }
     function compute() {
-      if (
-        typeof Worker === 'undefined' ||
-        (text.length + request.secondary.length + o.schema.length < 4096 && !['Convert', 'Table'].includes(request.mode))
-      )
-        return void receive(processDocument(request));
+      if (!isCurrent()) return;
+      timer = undefined;
+      if (typeof Worker === 'undefined' || !offload) return void receive(processDocument(request));
       try {
-        worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-        worker.onmessage = (event: MessageEvent<Result>) => {
-          if (id !== revision) return;
-          worker?.terminate();
+        const current = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+        worker = current;
+        current.onmessage = (event: MessageEvent<Result>) => {
+          if (!isCurrent()) return;
+          current.onmessage = null;
+          current.onerror = null;
+          current.terminate();
+          if (worker === current) worker = undefined;
           void receive(event.data);
         };
-        worker.onerror = () => finish({ ...empty(), error: 'Processing stopped. Try a smaller document.' });
-        worker.postMessage(request);
+        current.onerror = () => {
+          if (!isCurrent()) return;
+          current.onmessage = null;
+          current.onerror = null;
+          current.terminate();
+          if (worker === current) worker = undefined;
+          finish({ ...empty(), error: 'Processing stopped. Try a smaller document.' });
+        };
+        current.postMessage(request);
       } catch {
         finish({ ...empty(), error: 'Could not start the local processor.' });
       }
     }
-    if (!manual && (text.length + request.secondary.length + o.schema.length >= 4096 || mode.value === 'Convert'))
-      timer = setTimeout(compute, 220);
+    if (!manual && offload) timer = setTimeout(compute, 220);
     else compute();
   }
   watch([source, secondary, mode, options, live], () => run(), { deep: true });

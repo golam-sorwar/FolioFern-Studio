@@ -16,7 +16,7 @@ Large batches wait their turn. **Settings → General → Speed** decides how ma
 
 ## JSON Studio
 
-Use a text file up to 2,097,152 bytes with at most 100,000 values. For a larger file, work on a smaller part. The table fits up to 250,000 cells. A saved result can be up to 8,388,608 bytes.
+Use a text file up to 2,097,152 bytes with at most 100,000 values. For a larger file, work on a smaller part. The table and a CSV file fit up to 250,000 cells. A saved result can be up to 8,388,608 bytes.
 
 [Open the JSON Studio guide](developer-tools.md#json-studio)
 
