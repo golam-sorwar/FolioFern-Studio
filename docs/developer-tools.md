@@ -55,7 +55,8 @@ Use the [JSON Studio shortcuts](shortcuts.md#developer-tools) to find and replac
 
 Choose **Transform → Base64**. Paste `Hello`, choose **Encode** and check for `SGVsbG8=`. Choose **Use as input** to decode the result, or **Undo** to return to the original. Base64 is reversible. Keep private details out of shared examples.
 
-- **Open** reads a [UTF-8 text file](limits.md#developer-tools). Turn off **Live** to edit without refreshing the result. Choose **Process** before copying or saving. **Options** includes padding, line wrapping and strict error handling for Base64. Choose the standard or URL-safe alphabet beside the direction.
+- **Open** reads a [text file](limits.md#developer-tools). Under **Options → Open as**, choose **Auto · Unicode** for UTF-8 or a file with a UTF-16 byte order mark. For unmarked UTF-16, choose LE or BE. For older files, try Windows-1252 or ISO-8859-1. Reopen after changing the setting. Turn off **Live** to edit without refreshing the result. Choose **Process** before copying or saving. **Options** includes padding, line wrapping and strict error handling for Base64. Choose the standard or URL-safe alphabet beside the direction.
+- **Convert a file’s encoding** — Open a file and check accented letters and punctuation. Under **Options → Save as**, choose the destination encoding. **Save input as…** saves the source text without applying the transformation. **Save…** on the output saves the processed result. For Unicode you can choose a byte order mark. It starts on for UTF-16. If a character cannot be represented, the save stops. Choose UTF-8 to keep it.
 - **URL** encodes a single value. Try `tea & cake` to get `tea%20%26%20cake`. Use **Form +** for form fields or **Query round-trip** for repeated keys, blank values and fragments.
 - **HTML entities** handles escaped characters as plain text. **Unicode** shows code points and hidden characters. Review changes before applying a different normalization form. **Case**, **Escape** and **Statistics** help with naming, string literals and counts.
 - **Lines** can trim spaces, remove empty lines, sort and remove duplicates. Paste `pear`, `apple` and `pear` on separate lines. Choose **Sort A→Z** and **Keep first** for two distinct lines.
@@ -80,8 +81,12 @@ Use the tabs above the input to move between these utilities and [Text & Encodin
 
 Choose **Log Filter** or **.env Compare**. The same row also opens [HAR Inspector and JWT Decoder](#har-jwt-inspector).
 
-- **Log Filter** — Paste a log or choose **Open**. Pick a level and enter a search term. **Options** lets you narrow the time range and include entries without a time. Browse matching events in groups of 200. **Fold repeats** groups similar messages. Use **Raw lines** for context or **Copy masked JSON** for the selected event. Ordinary **Copy** and **Save…** use the filtered report.
+- **Log Filter** — Paste a short excerpt or open large logs directly. Choose the file encoding beside **Open**. Auto reads UTF-8 and recognises UTF-16 with a byte order mark. Pick a level and enter a search term. **Options** lets you narrow the time range and include entries without a time. Browse matching events in groups of 200. **Fold repeats** groups similar messages. Use **Raw lines** for context or **Copy masked JSON** for the selected event. For pasted text, **Copy** and **Save…** use the filtered report.
+- **Read a large file** — The read-only input shows one section at a time. The position bar shows the first line and how far you have read. Use **Next section**, **Previous section** or **First**. **Find next match** searches later sections using the current filters. **Stop** keeps the displayed section. Reopen a file if it changes on disk. Use **Clear** to return to pasting.
+- **Choose the report scope** — **Copy section** and **Save section…** cover all matches in the current section, including other event pages. **Save all matches…** scans the whole file from the beginning and saves a masked UTF-8 report. If the [report limit](limits.md#developer-tools) is reached, narrow the filter or save sections separately.
 - **.env Compare** — Enter `PORT=3000` under **Baseline** and `PORT=4000` under **Compare with**. Choose **Changed** to see the difference. **Swap** reverses the comparison. Review duplicate keys and parsing warnings. The status filter changes the table. The masked report includes all compared keys. Use **Keys template** for names without values.
+
+![A UTF-16 log filtered to show an error and its stack frame near the end of the file](screenshots/developer-log-file.png)
 
 ![The settings comparison shows changed, added, removed and unchanged keys for two example environments](screenshots/developer-settings.png)
 
@@ -192,7 +197,7 @@ Review retention for age, message count, total bytes and attempt history. Check 
 
 ## QR & Barcodes {#qr-barcodes}
 
-Use **Create** for a QR code, an EAN-13 barcode or a Code 128 barcode. Choose **Check image** to read a saved picture, or **Batch** to check a list and estimate how many sheets you need.
+Use **Create** for a QR code, an EAN-13 barcode or a Code 128 barcode. Choose **Check image** to read a saved picture, or **Batch** to check a list and export printable PDF labels.
 
 ### Create and save a code
 
@@ -208,9 +213,9 @@ Use **Create** for a QR code, an EAN-13 barcode or a Code 128 barcode. Choose **
 
 Choose **Check image → Open image** and select the PNG you saved or another supported [PNG or JPEG](limits.md#developer-tools). QuireHut compares the decoded type and text with the current Create form when possible. Choose **Show decoded text** only when it is safe to display. Check the printed code at the intended size too.
 
-### Plan a batch
+### Print a batch of labels {#plan-a-batch}
 
-Choose **Batch**, pick a code type and paste a CSV list or a JSON array. For EAN-13, try the sample below.
+Choose **Batch**, pick a code type and choose **Open CSV or JSON…** or paste a list. Select the encoding beside Open for older files. Use one CSV line per record or a JSON array of records. For EAN-13, try the sample below.
 
 ```csv
 payload,label,copies
@@ -218,6 +223,12 @@ payload,label,copies
 5901234123457,Order B,1
 ```
 
-Use strings for codes that start with zero. Each row can request 1 to 100 copies. Review errors, then adjust columns, rows, margins and gaps to estimate the number of A4 sheets. Only the first 500 rows are checked. Batch currently plans the sheets. Save individual images from Create.
+1. Use strings for codes that start with zero. Each row needs a payload. A label prints below the code. Copies default to one. The example makes three labels.
+2. Choose **A4**, **US Letter** or **Custom**. Set columns, rows, margin and gap in millimetres. To reuse a partly filled sheet, set **First slot**. With two columns and **Across first**, slot 3 starts the second row. **Down first** fills each column before moving right.
+3. Review the numbered layout. Numbers refer to the source rows and do not print. Fix invalid entries or check **Export valid rows only** to accept the exclusion count. Split lists over 500 records first.
+4. Choose **Export PDF…**. **Cancel export** stops work before the new PDF is put in place. If a code or caption will not fit, try fewer columns or a shorter label. The whole export stops if a row cannot be printed safely.
+5. Print one page at actual size. Check the spacing on your paper and scan a sample. Codes and captions can contain private information.
+
+![Eight valid labels on two sheets with two exclusions confirmed and a numbered layout of the first page](screenshots/developer-labels.png)
 
 [All Developer Tools](#other-tools) · [Command line](cli.md) · [Technical limitations](limitations-reference.md)

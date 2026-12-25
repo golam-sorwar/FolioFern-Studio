@@ -2,6 +2,8 @@
 
 ## Website · Unreleased
 
+- Follow illustrated examples for large logs, text encodings and printable label sheets.
+
 - Find Developer Tools by task, with examples for cleaning text, inspecting requests, checking dates and reading saved codes.
 
 - The Developer Tools guide follows the app's eight sections. Each has a direct link and examples. The Email Sandbox guide covers setup, message previews, retries and missing mail.
@@ -12,9 +14,12 @@
 
 ## Application · Unreleased
 
+- Read large logs in sections, search ahead and save a masked report across the whole file. Open and convert UTF-16, Windows-1252 and ISO-8859-1 text without silently replacing characters.
+- Export batches of QR, EAN-13 or Code 128 labels as a printable PDF. Preview the layout, choose A4, Letter or custom paper, skip used slots and review exclusions before saving.
+
 - Switch between related text tools and diagnostic views while keeping separate drafts. Build text transformations, generate UUIDs, preview schedules and compare recorded requests.
 - Ordinary log and settings reports keep recognised secrets masked after a temporary reveal. Review unverified expiry times in seconds without losing your earlier input.
-- Preview HTML at two widths, check color contrast and gradients, read codes from PNG or JPEG pictures and estimate A4 sheet counts for a list of labels.
+- Preview HTML at two widths, check color contrast and gradients, read codes from PNG or JPEG pictures and check a list of labels.
 
 - Every Developer Tool, including Email Sandbox, can fill the window. Restore the workspace without losing your input or the email you were reading. The separate Hide panel button is gone.
 - **JSON Studio** joins Structured Data and Code from JSON. Inspect a tree, graph or table, review fixes, compare documents, convert formats and generate models without pasting the same data again.

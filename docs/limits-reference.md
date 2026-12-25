@@ -47,6 +47,10 @@ The [everyday page](limits.md) lists the limits people meet. This one names ever
 | --- | --- | --- | --- |
 | Code image input up to 8 MiB and 4 million pixels, each side 8 to 8,192 pixels | safety measure | `crates/worker/src/codes.rs` `const MAX_BYTES: u64 = 8 << 20` | Use a smaller PNG or JPEG |
 | Code image inspection lists up to 32 results | display | `crates/worker/src/codes.rs` `.take(32)` | Check a smaller region |
+| Log sections target 256 KiB or 2,000 lines. A complete event must fit in 1 MiB | safety measure | `crates/worker/src/text_files.rs` `const MAX_RECORD: usize = 1 << 20` | Split oversized events. Section boundaries keep recognised stack frames together |
+| Text input and decoded UTF-8 up to 2 MiB. Encoded output up to 8 MiB including the mark | safety measure | `crates/worker/src/text_files.rs` `data.len() > 8 << 20` | Use smaller source files or filter logs before export |
+| Printable batches up to 500 records, 1–100 copies each, 5,000 labels and 250 pages | safety measure | `crates/convert/src/devtools/labels.rs` `const MAX_LABELS: usize = 5000` | Split large batches. A single-line caption must fit at 6 pt or larger and contain at most 128 characters |
+| Sheet sides 50–500 mm, 1–50 rows or columns, margins and gaps 0–250 mm, cells at least 10 mm per side | safety measure | `crates/convert/src/devtools/labels.rs` `module < 0.2` | Enlarge cells to keep each module at least 0.2 mm. The payload must fit its code type and 4,096 bytes |
 | Code batch preview checks 500 records and accepts up to 2 million characters | safety measure | `apps/desktop/src/lib/devtools/codes.ts` `parseBatchInput` | Split the list and check the row count |
 | Regex pattern up to 512 characters, input up to 1 million characters, 200 matches, 2 seconds | safety measure | `apps/desktop/src/lib/regex.ts` `testRegexBounded` and `lookRegex` | Simplify the pattern or use a shorter excerpt |
 | JSON Studio reads 2 MiB of UTF-8 text per input and saves up to 8 MiB | safety measure | `crates/worker/src/tools.rs` `text.len() > 2 << 20` | Choose a smaller source or selection |

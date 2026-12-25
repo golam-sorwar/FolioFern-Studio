@@ -390,3 +390,45 @@ it('orders newly added gradient stops without reversing hard edges', () => {
   expect(buildMultiStopGradient('linear', 135, stops)).toBe('linear-gradient(135deg, #112233 0%, #112233 50%, #112233 100%)');
   expect(stops.map((s) => s.position)).toEqual([0, 100, 50]);
 });
+
+it('refuses invalid sheet settings before a save and counts used slots only once', () => {
+  const settings = {
+    pageWidthMm: 210,
+    pageHeightMm: 297,
+    columns: 2,
+    rows: 3,
+    marginMm: 10,
+    gapMm: 4,
+    totalLabels: 8,
+    startSlot: 6,
+  };
+  expect(calculateSheetCapacity(settings).pageCount).toBe(3);
+  for (const invalid of [
+    { columns: 0 },
+    { rows: 1.5 },
+    { marginMm: -1 },
+    { gapMm: NaN },
+    { pageWidthMm: 501 },
+    { totalLabels: 5001 },
+    { startSlot: 7 },
+    { columns: 1, rows: 1, totalLabels: 251, startSlot: 1 },
+  ]) {
+    expect(calculateSheetCapacity({ ...settings, ...invalid }).fits).toBe(false);
+  }
+});
+it('marks captions that cannot fit on a single line and long QR payloads for review', () => {
+  const b = parseBatchInput(
+    JSON.stringify([{ payload: 'ok', label: 'A\nB' }, { payload: '⭐'.repeat(1500) }, { payload: 'a', label: 'ok', copies: 2 }]),
+    'qr',
+  );
+  expect(b.ok && b.summary.invalidCount).toBe(2);
+  expect(b.ok && b.summary.totalLabels).toBe(2);
+});
+
+it('keeps printed source row numbers and refuses ambiguous columns or rounded numeric identifiers', () => {
+  const list = parseBatchInput('\npayload,label\n\n"0012","Product"', 'code128');
+  expect(list.ok && list.summary.rows[0]).toMatchObject({ row: 4, payload: '0012' });
+  expect(parseBatchInput('label,copies\nItem,2', 'qr').ok).toBe(false);
+  expect(parseBatchInput('payload,value\nABC,DEF', 'qr').ok).toBe(false);
+  expect(parseBatchInput('[{"payload":9007199254740993}]', 'qr').ok).toBe(false);
+});

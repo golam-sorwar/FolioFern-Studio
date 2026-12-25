@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Redesigned Text & Utilities workspace shell for Transform (complete Base64 workflow) and Lines. */
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { encodings, type Encoding, type ReadEncoding, type TextRead } from '@/lib/devtools/files';
 import AppIcon from '@/components/AppIcon.vue';
 import ModeBar from './ModeBar.vue';
 import {
@@ -95,6 +96,12 @@ const visible = useVisible();
 const status = ref('');
 const saving = ref(false);
 const settings = ref(false);
+const readEncoding = ref<ReadEncoding>('auto');
+const writeEncoding = ref<Encoding>('utf-8');
+const writeBom = ref(false);
+watch(writeEncoding, (value) => {
+  writeBom.value = value.startsWith('utf-16');
+});
 const search = ref(false);
 const findText = ref('');
 const goLine = ref(1);
@@ -603,12 +610,13 @@ async function loadFiles(files: OpenedFile[]) {
   const target = currentState.value;
   const original = target.text;
   try {
-    const data = await invokeDevTool<{ text: string }>('devtools.open', {}, [f.handle]);
+    const data = await invokeDevTool<TextRead>('devtools.open', { encoding: readEncoding.value }, [f.handle]);
     if (currentState.value !== target || target.text !== original) {
       status.value = 'The input changed. Open the file again.';
       return;
     }
-    if (replaceText(data.text, f)) status.value = `Opened ${f.name}.`;
+    if (replaceText(data.text, f))
+      status.value = `Opened ${f.name} · ${encodings[data.encoding] ?? 'UTF-8'}${data.bom ? ' with byte order mark' : ''}.`;
   } catch (e) {
     status.value = explain(asError(e)).title;
   }
@@ -616,7 +624,7 @@ async function loadFiles(files: OpenedFile[]) {
 
 async function openFile() {
   try {
-    await loadFiles(await call('pickFiles', { many: false, kinds: ['file'] }));
+    await loadFiles(await call('pickFiles', { many: false, kinds: ['file'], any: true }));
   } catch (e) {
     status.value = explain(asError(e)).title;
   }
@@ -659,22 +667,31 @@ function suggestedFileName(): string {
 }
 
 async function saveOutput() {
-  if (saving.value || !canUseOutput.value) return;
-  const content = result.value.output;
+  return saveText(false);
+}
+async function saveText(input: boolean) {
+  if (saving.value || (input ? !currentState.value.text : !canUseOutput.value)) return;
+  const content = input ? currentState.value.text : result.value.output;
+  const handle = currentState.value.file?.handle;
+  const encoding = writeEncoding.value;
+  const bom = writeBom.value;
   if (byteLengthUtf8(content) > SAVE_MAX_BYTES) {
     status.value = 'Output exceeds the 8 MiB save limit. Reduce the input or save a smaller excerpt.';
     return;
   }
   saving.value = true;
   try {
-    const grant = await call('pickSave', { name: suggestedFileName() });
+    const grant = await call('pickSave', {
+      name: input
+        ? (currentState.value.file?.name.replace(/\.[^.]+$/, '') || 'text') + '-' + encoding + '.txt'
+        : suggestedFileName(),
+    });
     if (!grant) {
       status.value = 'Save cancelled.';
       return;
     }
-    const handle = currentState.value.file?.handle;
-    await invokeDevTool('devtools.save', { tool: 'text', content }, handle ? [handle] : [], grant.grant);
-    status.value = 'Saved output locally.';
+    await invokeDevTool('devtools.save', { tool: 'text', content, encoding, bom }, handle ? [handle] : [], grant.grant);
+    status.value = input ? 'Saved input as ' + encodings[encoding] + '.' : 'Saved output locally. ' + encodings[encoding] + '.';
   } catch (e) {
     status.value = explain(asError(e)).title;
   } finally {
@@ -945,7 +962,7 @@ defineExpose({
               <option value="standard">Standard</option>
               <option value="url-safe">URL-safe</option>
             </select>
-            <span class="dt-encoding-chip" title="Input and output text encoding">UTF-8</span>
+            <span class="dt-encoding-chip" title="Base64 works on UTF-8 bytes. Choose file encodings in Options.">UTF-8</span>
           </template>
 
           <template v-else-if="transformKind === 'url'">
@@ -1067,6 +1084,27 @@ defineExpose({
       </div>
 
       <div v-if="settings" class="dt-bar dt-options" data-testid="options-panel">
+        <div class="dt-option-group">
+          <label class="dt-label"
+            >Open as
+            <select class="dt-select" aria-label="Open text encoding" v-model="readEncoding">
+              <option value="auto">Auto · Unicode</option>
+              <option v-for="(label, id) in encodings" :key="id" :value="id">{{ label }}</option>
+            </select>
+          </label>
+          <label class="dt-label"
+            >Save as
+            <select class="dt-select" aria-label="Save text encoding" v-model="writeEncoding">
+              <option v-for="(label, id) in encodings" :key="id" :value="id">{{ label }}</option>
+            </select>
+          </label>
+          <label v-if="writeEncoding.startsWith('utf-')" class="dt-label"
+            ><input type="checkbox" v-model="writeBom" />Byte order mark</label
+          >
+          <button type="button" class="dt-btn framed" :disabled="saving || !currentState.text" @click="saveText(true)">
+            Save input as…
+          </button>
+        </div>
         <div v-if="activeMode === 'transform' && transformKind === 'base64'" class="dt-option-group">
           <label class="dt-label">
             <input v-model="b64Padding" class="dt-check" type="checkbox" data-testid="b64-padding-check" />
@@ -1310,7 +1348,7 @@ defineExpose({
           </span>
           <b>{{ stale ? 'Preview paused' : !result.ok && result.error ? 'Check the input' : 'Ready for your text' }}</b>
           <template v-if="!currentState.text">
-            <span>Drop a UTF-8 file or paste text. Nothing leaves this computer.</span>
+            <span>Drop a text file or paste text. Choose file encodings in Options.</span>
             <span class="dt-starts">
               <button type="button" class="dt-btn accent" @click="openFile">
                 <AppIcon name="open" :size="15" />Choose a file…
@@ -1334,13 +1372,14 @@ defineExpose({
       <span v-else-if="stale" class="dt-chip warn">Preview paused</span>
       <span v-else-if="!result.ok && result.error" class="dt-chip invalid">1 error</span>
       <span v-else-if="currentState.text" class="dt-chip valid">✓ Valid</span>
-      <span v-else>UTF-8</span>
+      <span v-else>Open · {{ readEncoding === 'auto' ? 'Auto' : encodings[readEncoding] }}</span>
       <span v-if="result.warnings.length && !stale" class="dt-chip warn">
         {{ plural(result.warnings.length, 'warning') }}
       </span>
       <template v-if="currentState.text">
-        <span>In {{ bytes(result.inputBytes) }}</span>
-        <span v-if="!stale && result.ok">Out {{ bytes(result.outputBytes) }}</span>
+        <span title="Text size in UTF-8">In {{ bytes(result.inputBytes) }}</span>
+        <span v-if="!stale && result.ok" title="Text size in UTF-8">Out {{ bytes(result.outputBytes) }}</span
+        ><span>Save · {{ encodings[writeEncoding] }}</span>
       </template>
       <span class="dt-grow" />
       <span>Ln {{ currentState.line }} · Col {{ currentState.column }}</span>

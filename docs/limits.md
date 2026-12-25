@@ -22,10 +22,11 @@ Use a text file up to 2,097,152 bytes with at most 100,000 values. For a larger 
 
 ## Developer Tools
 
-- [Text and logs](developer-tools.md#text-encoding) open UTF-8 files up to 2,097,152 bytes. Save up to 8,388,608 bytes of text at once. For a larger log, open a smaller portion.
+- [Text & Encoding](developer-tools.md#text-encoding) opens up to 2,097,152 bytes, both before and after the text is read as UTF-8. Text saves and filtered reports are limited to 8,388,608 bytes.
+- [Log Filter](developer-tools.md#logs-env-compare) opens larger files in sections. An event with its stack must fit in 1,048,576 bytes. The event list shows 200 results at a time.
 - [Regex](developer-tools.md#dev-utilities) accepts a pattern up to 512 characters and searches the first million characters. It lists up to 200 matches. If it stops after two seconds, shorten the search.
 - [Check image](developer-tools.md#check-a-picture) accepts a PNG or JPEG up to 8,388,608 bytes and 4 million pixels. Each side must be between 8 and 8,192 pixels. Up to 32 results are shown. Crop around a code if the picture is too large.
-- [Batch](developer-tools.md#plan-a-batch) checks up to 500 records in at most 2 million characters. Split larger lists before calculating the sheet count.
+- [Batch](developer-tools.md#plan-a-batch) checks up to 500 records in at most 2 million characters. Split larger lists before export. A PDF holds up to 5,000 labels on up to 250 pages. Each record allows 1 to 100 copies and a single line of up to 128 characters for its caption. Each side of the paper can be 50 to 500 mm. Use up to 50 rows and 50 columns, with at least 10 mm on each side of a cell.
 
 ## Email Sandbox
 

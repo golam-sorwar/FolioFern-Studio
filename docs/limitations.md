@@ -68,9 +68,9 @@ Check suggested repairs before applying them. Changing formats can change the or
 
 ## Developer Tools
 
-[Code checking](developer-tools.md#check-a-picture) reads clear PNG or JPEG pictures. It can miss rotated, blurred or crowded codes. Try the printed result before using it. Batch estimates the number of sheets and does not print or save a sheet.
+[Code checking](developer-tools.md#check-a-picture) reads clear PNG or JPEG pictures. It can miss rotated, blurred or crowded codes. Try the printed result before using it. [Batch](developer-tools.md#plan-a-batch) saves a printable PDF. The layout shows positions. Check a printed page at actual size before using label stock.
 
-[Log Filter](developer-tools.md#logs-env-compare) reads a small text file at a time. Split larger logs first. Hidden values can still appear in unusual fields. [Review the result before sharing](privacy.md#what-can-remain-on-disk). An email preview can differ from a real inbox. [Email Sandbox](developer-tools.md#inspect-a-message) never delivers test messages, opens outside links or predicts which messages will reach a recipient.
+[Log Filter](developer-tools.md#logs-env-compare) reads large files in sections. Reopen the log if it changes. Narrow your filter if the saved report would exceed the [size limit](limits.md#developer-tools). Choose the file encoding yourself for older text without a marker. Hidden values can still appear in unusual fields. [Review the result before sharing](privacy.md#what-can-remain-on-disk). An email preview can differ from a real inbox. [Email Sandbox](developer-tools.md#inspect-a-message) never delivers test messages, opens outside links or predicts which messages will reach a recipient.
 
 ## Not fully tested
 

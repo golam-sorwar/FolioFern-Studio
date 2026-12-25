@@ -358,6 +358,127 @@ const flows = {
     assert.equal(await view().locator('#devtool-panel.expanded').count(), 0);
   },
 
+  async 'developer-files'({ page, answer, out, tool, view, press, shot }) {
+    await tool('Developer Tools');
+    const ws = view();
+    const status = ws.getByTestId('devtools-status');
+    await ws.getByTestId('tool-tab-codes').click();
+    await ws.getByTestId('mode-tab-batch').click();
+    const csv = join(out, 'items.csv');
+    const labels = Array.from({ length: 10 }, (_, n) =>
+      (n === 2 || n === 5 ? '4006381333932' : '4006381333931') + ',Item ' + (n + 1) + ',1');
+    writeFileSync(csv, ['payload,label,copies', ...labels].join('\n'));
+    const original = digest(csv);
+    await answer(csv);
+    await press('Open CSV or JSON…');
+    const skip = ws.getByLabel('Export valid rows only', { exact: false });
+    await skip.waitFor();
+    assert.equal(await ws.getByRole('button', { name: 'Export PDF…' }).isDisabled(), true);
+    await skip.check();
+    await ws.getByText('Page 1 of 2').waitFor();
+    await shot('labels');
+    const pdf = join(out, 'labels.pdf');
+    await answer(pdf);
+    await press('Export PDF…');
+    await status.filter({ hasText: 'Saved 8 labels on 2 PDF pages. Excluded rows: 2.' }).waitFor();
+    assert.equal(digest(csv), original);
+    const read = (n) => execFileSync('pdftotext', ['-f', n, '-l', n, pdf, '-']).toString().match(/Item \d+/g)?.sort();
+    assert.deepEqual(read('1'), ['Item 1','Item 2','Item 4','Item 5','Item 7','Item 8']);
+    assert.deepEqual(read('2'), ['Item 10','Item 9']);
+    const crop = join(out, 'label');
+    execFileSync('pdftoppm', ['-png','-r','150','-singlefile','-x','0','-y','0','-W','620','-H','590',pdf,crop]);
+    await ws.getByTestId('mode-tab-create').click();
+    await press('Load example');
+    await ws.getByTestId('mode-tab-check').click();
+    await answer(crop + '.png');
+    await press('Open image');
+    await ws.getByTestId('reading-status').filter({ hasText: 'Matches Create' }).waitFor();
+
+    await ws.getByTestId('mode-tab-batch').click();
+    await ws.getByLabel('Batch code type').selectOption('qr');
+    await ws.getByRole('combobox', {name:'Paper',exact:true}).selectOption('letter');
+    await ws.getByLabel('First slot').fill('6');
+    await ws.getByLabel('Batch records').fill(JSON.stringify([{payload:'https://example.test/',label:'Café',copies:2}]));
+    await ws.getByText('Page 1 of 2').waitFor();
+    const letter = join(out,'letter.pdf');
+    await answer(letter);
+    await press('Export PDF…');
+    await until(()=>existsSync(letter),'two pages on a partially used sheet');
+    assert.match(execFileSync('pdfinfo',[letter]).toString(),/Page size:\s+612 x 792 pts/);
+    assert.deepEqual(execFileSync('pdftotext',[letter,'-']).toString().trim().split(/\s+/),['Café','Café']);
+    // Cancel a substantial job after the worker starts. The old destination must remain intact.
+    const stopped = join(out,'cancelled.pdf');
+    writeFileSync(stopped,'keep this file');
+    const many = join(out,'many.json');
+    writeFileSync(many,JSON.stringify(Array.from({length:500},(_,i)=>({payload:'abc'.repeat(250)+i}))));
+    await answer(many);
+    await press('Open CSV or JSON…');
+    await status.filter({hasText:'Opened many.json'}).waitFor();
+    await answer(stopped);
+    await press('Export PDF…');
+    await press('Cancel export');
+    await status.filter({hasText:'Cancelled'}).waitFor();
+    assert.equal(readFileSync(stopped,'utf8'),'keep this file');
+    await press('Clear');
+    await ws.getByTestId('tool-tab-logs-env').click();
+    await ws.getByTestId('mode-tab-logs').click();
+    const log = join(out, 'large.log');
+    writeFileSync(log, Buffer.from('\ufeffERROR start token=PRIVATE_TEST\r\n' +
+      ('INFO ' + 'x'.repeat(100) + '\n').repeat(12000) + 'ERROR café 📚 at end\n  at test\n', 'utf16le'));
+    const before = digest(log);
+    await answer(log);
+    await press('Open');
+    const position = ws.getByTestId('log-position');
+    await position.filter({ hasText: 'UTF-16 LE' }).waitFor();
+    await ws.getByLabel('Level filter').selectOption('ERROR');
+    await press('Find next match');
+    await ws.getByText(/Lines 12002–12003/).waitFor();
+    await shot('log-file');
+    await press('Previous section');
+    await position.filter({ hasText: /Line (?!1 )\d+ / }).waitFor();
+    await press('First');
+    await position.filter({ hasText: 'Line 1 ·' }).waitFor();
+    const report = join(out, 'report.txt');
+    await answer(report);
+    await press('Save all matches…');
+    await status.filter({ hasText: 'Saved 2 masked events' }).waitFor();
+    const text = readFileSync(report,'utf8');
+    assert.match(text, /ERROR start/);
+    assert.match(text, /café 📚 at end\n  at test/);
+    assert.doesNotMatch(text, /PRIVATE_TEST|INFO/);
+    assert.equal(digest(log),before);
+    writeFileSync(log,'changed');
+    await press('Next section');
+    await status.filter({ hasText: 'file changed' }).waitFor();
+
+    await ws.getByTestId('tool-tab-text').click();
+    await ws.getByTestId('options-btn').click();
+    await ws.getByLabel('Open text encoding').selectOption('windows-1252');
+    const legacy = join(out,'legacy.txt');
+    writeFileSync(legacy,Buffer.from([0x80,13,10,0x63,0x61,0x66,0xe9]));
+    await answer(legacy);
+    await press('Open');
+    await status.filter({hasText:'Windows-1252'}).waitFor();
+    await ws.getByLabel('Save text encoding').selectOption('utf-16be');
+    const converted = join(out,'converted.txt');
+    await answer(converted);
+    await press('Save input as…');
+    await until(()=>existsSync(converted),'save big-endian text');
+    assert.deepEqual(readFileSync(converted),Buffer.from('\ufeff€\r\ncafé','utf16le').swap16());
+    await ws.getByLabel('Save text encoding').selectOption('iso-8859-1');
+    const untouched = join(out,'unchanged.txt');
+    writeFileSync(untouched,'preserved');
+    await answer(untouched);
+    await press('Save input as…');
+    await status.filter({hasText:'cannot be saved'}).waitFor();
+    assert.equal(readFileSync(untouched,'utf8'),'preserved');
+    await page.setViewportSize({width:1024,height:640});
+    await reachable(page,'file encoding options');
+    await ws.getByTestId('tool-tab-codes').click();
+    await ws.getByTestId('mode-tab-batch').click();
+    await reachable(page,'sheet controls');
+  },
+
   async 'reviewed-ledger'({ page, answer, tool, choose, press, view, home, out }) {
     const pdf = join(home, 'ledger.pdf'), xlsx = join(home, 'orders.xlsx');
     execFileSync('python3', ['-I', '-c', `
@@ -4590,7 +4711,7 @@ const expected = `
   images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
   objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
   languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
-  studio drawings papers device profiles jam clips access tool-bars small-window json-studio developer-tools text-base64 data-studio updates reviewed-ledger email-sandbox
+  studio drawings papers device profiles jam clips access tool-bars small-window json-studio developer-tools text-base64 developer-files data-studio updates reviewed-ledger email-sandbox
 `
   .trim()
   .split(/\s+/);

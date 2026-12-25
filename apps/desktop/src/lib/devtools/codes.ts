@@ -127,6 +127,10 @@ export function parseBatchInput(
       }
       const rawVal = item.payload ?? item.code ?? item.value ?? '';
       const lostZeroWarning = typeof rawVal === 'number';
+      if (lostZeroWarning && !Number.isSafeInteger(rawVal))
+        return { ok: false, error: 'Use a quoted string for the identifier on row ' + (i + 1) + ' to preserve every digit.' };
+      if (item.label != null && typeof item.label !== 'string')
+        return { ok: false, error: 'Use text for the label on row ' + (i + 1) + '.' };
       records.push({
         row: i + 1,
         payload: typeof rawVal === 'string' || typeof rawVal === 'number' ? String(rawVal) : '',
@@ -157,31 +161,34 @@ export function parseBatchInput(
     } while (offset < source.length);
     return fields;
   };
-  const lines = trimmed
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .filter((l) => l.trim().length > 0);
-  const parsedRows = lines.slice(0, maxRows + 1).map(splitRow);
+  // Keep the original line numbers, including blank lines, without indexing the rest of a long file.
+  const lines: { line: string; number: number }[] = [];
+  let number = 0;
+  for (const [line] of raw.matchAll(/[^\r\n]*(?:\r\n|[\r\n]|$)/g)) {
+    number++;
+    if (line.trim()) lines.push({ line: line.trim(), number });
+    if (lines.length > maxRows + 1) break;
+  }
+  const parsedRows = lines.slice(0, maxRows + 1).map(({ line }) => splitRow(line));
   if (parsedRows.some((row) => !row)) return { ok: false, error: 'Check the CSV quotes. Use one line per record.' };
   const firstCols = parsedRows[0]!.map((c) => c.trim().toLowerCase());
   const hasHeader = firstCols.some((c) => ['payload', 'code', 'value', 'label', 'filename', 'copies'].includes(c));
-  const payloadIdx = hasHeader
-    ? Math.max(
-        0,
-        firstCols.findIndex((c) => ['payload', 'code', 'value'].includes(c)),
-      )
-    : 0;
+  const contentColumns = firstCols.filter((c) => ['payload', 'code', 'value'].includes(c));
+  if (hasHeader && (contentColumns.length !== 1 || new Set(firstCols).size !== firstCols.length)) {
+    return { ok: false, error: 'Use one payload, code or value column and unique column names.' };
+  }
+  const payloadIdx = hasHeader ? firstCols.indexOf(contentColumns[0]!) : 0;
   const labelIdx = hasHeader ? firstCols.findIndex((c) => c === 'label') : 1;
   const fileIdx = hasHeader ? firstCols.findIndex((c) => c === 'filename') : 2;
   const copiesIdx = hasHeader ? firstCols.findIndex((c) => c === 'copies') : 3;
 
   const dataLines = hasHeader ? lines.slice(1) : lines;
   const truncated = dataLines.length > maxRows;
-  records = dataLines.slice(0, maxRows).map((_, i) => {
+  records = dataLines.slice(0, maxRows).map(({ number }, i) => {
     const cols = parsedRows[i + (hasHeader ? 1 : 0)]!;
     const rawCopies = copiesIdx >= 0 && cols[copiesIdx] ? Number(cols[copiesIdx]) : 1;
     return {
-      row: i + (hasHeader ? 2 : 1),
+      row: number,
       payload: cols[payloadIdx] ?? '',
       label: labelIdx >= 0 ? (cols[labelIdx] ?? '') : '',
       fileName: fileIdx >= 0 ? (cols[fileIdx] ?? '') : '',
@@ -212,6 +219,12 @@ function validateBatchRecords(
     } else if (!rec.payload.trim()) {
       valid = false;
       error = 'Empty payload.';
+    } else if (Array.from(rec.label).length > 128 || /[\x00-\x1f\x7f-\x9f]/.test(rec.label)) {
+      valid = false;
+      error = 'Use a single-line label up to 128 characters.';
+    } else if (symbology === 'qr' && new TextEncoder().encode(rec.payload).length > 4096) {
+      valid = false;
+      error = 'QR payload exceeds 4,096 bytes.';
     } else if (symbology === 'ean13') {
       const check = validateEan13(rec.payload);
       if (!check.valid) {
@@ -281,8 +294,17 @@ export function calculateSheetCapacity(params: {
   totalLabels: number;
   startSlot?: number;
 }): SheetLayoutResult {
-  const cols = Math.max(1, Math.floor(params.columns));
-  const rows = Math.max(1, Math.floor(params.rows));
+  const { columns: cols, rows, marginMm, gapMm, pageHeightMm, pageWidthMm, startSlot = 1, totalLabels } = params;
+  const invalid = (reason: string) => ({ perPage: 0, pageCount: 0, cellWidthMm: 0, cellHeightMm: 0, fits: false, reason });
+  if (![cols, rows].every((n) => Number.isInteger(n) && n >= 1 && n <= 50)) return invalid('Use 1 to 50 whole rows and columns.');
+  if (![pageHeightMm, pageWidthMm].every((n) => Number.isFinite(n) && n >= 50 && n <= 500))
+    return invalid('Use page dimensions from 50 to 500 mm.');
+  if (![marginMm, gapMm].every((n) => Number.isFinite(n) && n >= 0 && n <= 250))
+    return invalid('Use margins and gaps from 0 to 250 mm.');
+  if (!Number.isInteger(startSlot) || startSlot < 1 || startSlot > cols * rows)
+    return invalid('Choose a first position inside the sheet.');
+  if (!Number.isInteger(totalLabels) || totalLabels < 0 || totalLabels > 5000)
+    return invalid('Use at most 5,000 labels per PDF.');
   const perPage = cols * rows;
   const usableW = params.pageWidthMm - params.marginMm * 2 - params.gapMm * (cols - 1);
   const usableH = params.pageHeightMm - params.marginMm * 2 - params.gapMm * (rows - 1);
@@ -300,6 +322,7 @@ export function calculateSheetCapacity(params: {
   }
   const offset = Math.max(0, Math.min(perPage - 1, Math.floor((params.startSlot ?? 1) - 1)));
   const pageCount = params.totalLabels > 0 ? Math.ceil((params.totalLabels + offset) / perPage) : 0;
+  if (pageCount > 250) return invalid('Use at most 250 pages per PDF.');
   return {
     perPage,
     pageCount,

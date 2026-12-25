@@ -467,8 +467,13 @@ fn png(img: &RgbaImage) -> Result<Vec<u8>> {
     Ok(c.into_inner())
 }
 
-pub fn generate_code(symbology: Symbology, payload: &str, scale: u32) -> Result<GeneratedCode> {
-    let scale = scale.clamp(1, 32);
+pub(super) struct Modules {
+    pub grid: Vec<Vec<bool>>,
+    pub quiet: u32,
+    payload: String,
+}
+
+pub(super) fn modules(symbology: Symbology, payload: &str) -> Result<Modules> {
     let (grid, quiet, payload) = match symbology {
         Symbology::Qr => {
             let q = qrcode::QrCode::new(payload.as_bytes())
@@ -490,6 +495,12 @@ pub fn generate_code(symbology: Symbology, payload: &str, scale: u32) -> Result<
             (vec![ean13_modules(&full)?; 40], 11, full)
         }
     };
+    Ok(Modules { grid, quiet, payload })
+}
+
+pub fn generate_code(symbology: Symbology, payload: &str, scale: u32) -> Result<GeneratedCode> {
+    let scale = scale.clamp(1, 32);
+    let Modules { grid, quiet, payload } = modules(symbology, payload)?;
     let (img, svg) = render(&grid, scale, quiet);
     Ok(GeneratedCode {
         symbology,

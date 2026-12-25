@@ -160,6 +160,14 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             let table = data::import_clipboard_cells(text)?;
             serde_json::to_value(table).map_err(|_| FfError::invalid("data table"))
         }
+        "devtools.logPage" => {
+            let input = inputs.first().ok_or_else(|| FfError::invalid("Choose a log file."))?;
+            crate::text_files::page(&input.path, params)
+        }
+        "devtools.open" if params.get("encoding").is_some() => {
+            let input = inputs.first().ok_or_else(|| FfError::invalid("Choose a text file."))?;
+            crate::text_files::open(&input.path, params)
+        }
         "devtools.open" => {
             use std::io::Read;
             let file = inputs.first().ok_or_else(|| FfError::invalid("Choose a text file."))?;
@@ -205,6 +213,18 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             let input = inputs.first().ok_or_else(|| FfError::invalid("choose a code image"))?;
             crate::codes::inspect(&input.path)
         }
+        "devtools.sheet" => {
+            let dest = out.ok_or_else(|| FfError::invalid("Choose a PDF destination."))?;
+            let sheet: ff_convert::devtools::labels::Sheet = serde_json::from_value(params.clone())
+                .map_err(|_| FfError::invalid("Check the sheet options and rows."))?;
+            let (pdf, pages, labels) = sheet.render()?;
+            std::fs::write(dest, &pdf)?;
+            let saved = std::fs::read(dest)?;
+            if saved != pdf || ff_pdf::Doc::open(&saved, None)?.page_ids().len() != pages {
+                return Err(FfError::damaged("The saved sheet could not be verified."));
+            }
+            Ok(json!({"pages":pages,"labels":labels}))
+        }
         "devtools.code" => crate::codes::run(params, out),
         "devtools.save" => {
             let dest = out.ok_or_else(|| FfError::invalid("missing output staging path"))?;
@@ -214,6 +234,9 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
                 .ok_or_else(|| FfError::invalid("nothing to save"))?;
             if content.len() > 8 << 20 {
                 return Err(FfError::invalid("the text is too large to save"));
+            }
+            if params.get("encoding").is_some() {
+                return crate::text_files::save(dest, content, params);
             }
             std::fs::write(dest, content.as_bytes())?;
             Ok(json!({ "bytes": content.len() }))

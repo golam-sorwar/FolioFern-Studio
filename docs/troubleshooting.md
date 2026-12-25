@@ -43,6 +43,14 @@ If **Live** is off, choose **Process**. Fix the first reported error and try aga
 
 In [Text & Encoding](developer-tools.md#text-encoding), choose **Process** or turn **Live** back on after changing the input. If a date is far from what you expected, check the selected unit in [Unix Time](developer-tools.md#dev-utilities). An expiry opens in seconds. Choose **Restore previous input** to return to the earlier value.
 
+## Text looks wrong or a log stops loading
+
+Choose the original encoding before reopening. In [Text & Encoding](developer-tools.md#text-encoding), look under **Options**. For [Log Filter](developer-tools.md#logs-env-compare), use the list beside **Open**. If the file is still growing, reopen it or work on a copy. If the report is too large, narrow the date range. Use UTF-8 when an older encoding cannot save a character.
+
+## Label sheets do not line up
+
+Check paper size, margins, gaps and the first slot in [Batch](developer-tools.md#plan-a-batch). Print at actual size and turn off scaling. If export stops, review the indicated row, shorten the caption or use fewer columns. For more than 500 records, split the list.
+
 ## A code cannot be read
 
 In [Check image](developer-tools.md#check-a-picture), choose a PNG or JPEG. Try a clear, upright crop with a blank border. If a printed code fails, increase the size and test the final print again. See [picture limits](limits.md#developer-tools).

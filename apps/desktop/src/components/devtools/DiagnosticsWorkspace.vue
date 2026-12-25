@@ -1,6 +1,16 @@
 <script setup lang="ts">
 /** Redesigned Diagnostics workspace consolidating Log Filter, .env Compare, HAR Inspector and JWT Decoder. */
 import { computed, nextTick, onActivated, onDeactivated, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import type { OpenedFile } from '@/bindings/OpenedFile';
+import {
+  encodings,
+  firstPosition,
+  afterSection,
+  type LogPosition,
+  type LogSection,
+  type TextRead,
+  type ReadEncoding,
+} from '@/lib/devtools/files';
 import AppIcon from '@/components/AppIcon.vue';
 import ModeBar from './ModeBar.vue';
 import { DIAGNOSTICS_MODES, type DiagnosticsMode } from '@/lib/devtools/navigation';
@@ -42,6 +52,25 @@ const settings = ref(false);
 
 /* ─────────────────────────── Logs state ─────────────────────────── */
 const logText = ref('');
+const readEncoding = ref<ReadEncoding>('auto');
+const logFile = ref<OpenedFile>();
+const section = ref<LogSection>();
+const positions = ref<LogPosition[]>([]);
+const position = computed(() => positions.value.at(-1) ?? firstPosition());
+const scanning = ref(false);
+const progress = ref(0);
+let scanId = 0;
+function stopReading() {
+  scanId++;
+  if (scanning.value) status.value = 'Stopped. The current section is unchanged.';
+  scanning.value = false;
+}
+function resetFile() {
+  stopReading();
+  section.value = undefined;
+  positions.value = [];
+  logFile.value = undefined;
+}
 const logSeverity = ref<'ALL' | LogSeverity>('ALL');
 const logQuery = ref('');
 const logCase = ref(false);
@@ -63,17 +92,26 @@ const customSecretKeys = computed(() =>
     .filter(Boolean),
 );
 
-const parsedLogs = computed(() => parseLogEntries(logText.value, customSecretKeys.value));
-const filteredLogs = computed(() =>
-  filterLogEntries(parsedLogs.value, {
-    severity: logSeverity.value,
-    query: logQuery.value,
-    caseSensitive: logCase.value,
-    includeUntimed: includeUntimed.value,
-    fromMs: Date.parse(logAfter.value),
-    toMs: Date.parse(logBefore.value),
-  }),
-);
+const parsedLogs = computed(() => {
+  const events = parseLogEntries(logText.value, customSecretKeys.value);
+  for (const event of events) {
+    event.lineStart += position.value.firstLine - 1;
+    event.lineEnd += position.value.firstLine - 1;
+  }
+  return events;
+});
+const logFilters = computed(() => ({
+  severity: logSeverity.value,
+  query: logQuery.value,
+  caseSensitive: logCase.value,
+  includeUntimed: includeUntimed.value,
+  fromMs: Date.parse(logAfter.value),
+  toMs: Date.parse(logBefore.value),
+}));
+const filteredLogs = computed(() => filterLogEntries(parsedLogs.value, logFilters.value));
+watch([logFilters, customSecretKeys, readEncoding, () => props.activeMode], stopReading, { flush: 'sync' });
+onDeactivated(stopReading);
+onBeforeUnmount(stopReading);
 const foldedLogs = computed(() => foldRepeatedEvents(filteredLogs.value.matched));
 const logCount = computed(() => (logFold.value ? foldedLogs.value.length : filteredLogs.value.matched.length));
 watch([filteredLogs, logFold], () => {
@@ -313,15 +351,112 @@ async function saveOutput() {
 }
 
 const sourceHandles = new Set<string>();
+async function readSection(f: OpenedFile, pos: LogPosition, encoding: ReadEncoding) {
+  return invokeDevTool<LogSection>('devtools.logPage', { offset: pos.offset, encoding }, [f.handle]);
+}
+function showSection(f: OpenedFile, data: LogSection, history: LogPosition[]) {
+  sourceHandles.add(f.handle);
+  conceal();
+  logFile.value = f;
+  positions.value = history;
+  section.value = data;
+  logText.value = data.text;
+  status.value = 'Opened ' + f.name + ' · ' + encodings[data.encoding] + '.';
+}
+async function scan(action: 'previous' | 'next' | 'find' | 'report' | 'first') {
+  const f = logFile.value,
+    current = section.value;
+  if (!f || !current || scanning.value || saving.value) return;
+  const id = ++scanId;
+  const history = action === 'report' || action === 'first' ? [] : positions.value.slice();
+  if (action === 'previous') history.pop();
+  let at =
+    action === 'previous'
+      ? (history.pop() ?? firstPosition())
+      : history.length
+        ? afterSection(position.value, current)
+        : firstPosition();
+  const parts: string[] = [];
+  let size = 0,
+    count = 0;
+  scanning.value = true;
+  progress.value = at.offset;
+  status.value = '';
+  try {
+    while (id === scanId) {
+      const data = await readSection(f, at, current.encoding);
+      if (id !== scanId) return;
+      progress.value = data.next;
+      if (action !== 'report') history.push(at);
+      if (action === 'next' || action === 'previous' || action === 'first') {
+        showSection(f, data, history);
+        return;
+      }
+      const matched = filterLogEntries(parseLogEntries(data.text, customSecretKeys.value), logFilters.value).matched;
+      if (action === 'find' && matched.length) {
+        showSection(f, data, history);
+        return;
+      }
+      if (action === 'report' && matched.length) {
+        const part = matched
+          .flatMap((ev) => ev.rawLines.map((line) => maskWithCustomKeys(line, customSecretKeys.value, false)))
+          .join('\n');
+        size += new TextEncoder().encode(part).length + (parts.length ? 1 : 0);
+        if (size > 8 * 1024 * 1024) {
+          status.value = 'Report exceeds 8 MiB. Narrow the filter or save a section.';
+          return;
+        }
+        count += matched.length;
+        parts.push(part);
+      }
+      if (data.next >= data.total) break;
+      at = afterSection(at, data);
+    }
+    if (id !== scanId) return;
+    if (action === 'find') {
+      status.value = 'No matching events in later sections.';
+      return;
+    }
+    if (!parts.length) {
+      status.value = 'No matches in this file.';
+      return;
+    }
+    scanning.value = false;
+    saving.value = true;
+    const grant = await call('pickSave', { name: f.name.replace(/\.[^.]+$/, '') + '-filtered.txt' });
+    if (id !== scanId) return;
+    if (!grant) {
+      status.value = 'Save cancelled.';
+      return;
+    }
+    await invokeDevTool('devtools.save', { tool: 'logs', content: parts.join('\n') }, [f.handle], grant.grant);
+    if (id === scanId) status.value = 'Saved ' + count + ' masked events from the whole file.';
+  } catch (e) {
+    if (id === scanId) status.value = explain(asError(e)).title + ' Reopen the file to retry.';
+  } finally {
+    if (id === scanId) scanning.value = false;
+    if (action === 'report') saving.value = false;
+  }
+}
 async function openFileIntoCurrent() {
   const mode = props.activeMode;
   const source = mode === 'logs' ? logText : mode === 'env-compare' ? leftEnv : mode === 'har' ? harInput : jwtInput;
   const before = source.value;
+  stopReading();
+  const id = scanId;
   try {
-    const files = await call('pickFiles', { many: false, kinds: ['file'] });
+    const files = await call('pickFiles', { many: false, kinds: ['file'], any: true });
     const f = files[0];
-    if (!f) return;
-    const data = await invokeDevTool<{ text: string }>('devtools.open', {}, [f.handle]);
+    if (!f || id !== scanId) return;
+    if (mode === 'logs') {
+      scanning.value = true;
+      progress.value = 0;
+      const data = await readSection(f, firstPosition(), readEncoding.value);
+      if (id === scanId && mounted.value && source.value === before) showSection(f, data, [firstPosition()]);
+      return;
+    }
+    const data = await invokeDevTool<TextRead>('devtools.open', { encoding: readEncoding.value }, [f.handle]);
+    if (id !== scanId) return;
     if (!mounted.value || mode !== props.activeMode || source.value !== before) {
       status.value = 'The input changed. Open the file again.';
       return;
@@ -329,14 +464,17 @@ async function openFileIntoCurrent() {
     sourceHandles.add(f.handle);
     conceal();
     source.value = data.text;
-    status.value = `Opened ${f.name}.`;
+    status.value = `Opened ${f.name} · ${encodings[data.encoding]}.`;
   } catch (e) {
-    status.value = explain(asError(e)).title;
+    if (id === scanId) status.value = explain(asError(e)).title;
+  } finally {
+    if (id === scanId) scanning.value = false;
   }
 }
 
 function loadExample() {
   if (props.activeMode === 'logs') {
+    resetFile();
     logText.value =
       '2026-01-15T10:20:01Z INFO Server started on port 8080\n' +
       '2026-01-15T10:20:05Z WARN Cache miss for key user_42\n' +
@@ -418,9 +556,14 @@ function clear() {
   harRevealBodies.value = false;
   status.value = '';
   if (props.activeMode === 'logs') {
+    resetFile();
     logText.value = '';
     logQuery.value = '';
     logSeverity.value = 'ALL';
+    logCase.value = false;
+    logAfter.value = '';
+    logBefore.value = '';
+    includeUntimed.value = true;
   } else if (props.activeMode === 'env-compare') {
     leftEnv.value = '';
     rightEnv.value = '';
@@ -492,6 +635,15 @@ defineExpose({
         <h2 id="devtool-title">{{ headingTitle }}</h2>
         <p>{{ headingSubtitle }}</p>
       </div>
+      <select
+        class="dt-select file-encoding"
+        v-model="readEncoding"
+        aria-label="Open file encoding"
+        title="Encoding for the next file you open"
+      >
+        <option value="auto">Auto · Unicode</option>
+        <option v-for="(label, id) in encodings" :key="id" :value="id">{{ label }}</option>
+      </select>
       <button type="button" class="dt-btn" aria-label="Open" title="Open" @click="openFileIntoCurrent">
         <AppIcon name="open" :size="15" /><span class="bar-word">Open</span>
       </button>
@@ -639,6 +791,7 @@ defineExpose({
           </select>
         </template>
         <template v-if="activeMode === 'logs'">
+          <label class="dt-label"><input type="checkbox" v-model="logCase" />Match case</label>
           <label class="dt-label">From<input class="dt-input" type="datetime-local" v-model="logAfter" /></label>
           <label class="dt-label">Until<input class="dt-input" type="datetime-local" v-model="logBefore" /></label>
           <label class="dt-label"><input type="checkbox" v-model="includeUntimed" /> Include untimed events</label>
@@ -669,12 +822,38 @@ defineExpose({
     <div v-if="activeMode === 'logs'" class="dt-panes diag-grid">
       <div class="dt-pane">
         <div class="dt-bar dt-title"><AppIcon name="doc" :size="16" /><strong>Log input &amp; events</strong></div>
+        <div v-if="logFile && section" class="file-section">
+          <div class="dt-hint selectable" data-testid="log-position">
+            {{ logFile.name }} · {{ encodings[section.encoding] }} · Line {{ position.firstLine }} · {{ bytes(section.next) }} of
+            {{ bytes(section.total) }}
+          </div>
+          <progress aria-label="File position" :max="section.total || 1" :value="scanning ? progress : section.next" />
+          <div v-if="!scanning && (section.next < section.total || position.offset)" class="file-nav">
+            <button type="button" class="dt-btn framed" :disabled="!position.offset || saving" @click="scan('first')">
+              First
+            </button>
+            <button type="button" class="dt-btn framed" :disabled="!position.offset || saving" @click="scan('previous')">
+              Previous section
+            </button>
+            <button type="button" class="dt-btn framed" :disabled="section.next >= section.total || saving" @click="scan('next')">
+              Next section
+            </button>
+            <button type="button" class="dt-btn framed" :disabled="section.next >= section.total || saving" @click="scan('find')">
+              Find next match
+            </button>
+          </div>
+        </div>
+        <div v-if="scanning" class="dt-bar">
+          <span role="status">Reading {{ bytes(progress) }}…</span
+          ><button type="button" class="dt-btn framed" @click="stopReading">Stop</button>
+        </div>
         <div class="diag-split">
           <textarea
             id="u05-logs"
+            :readonly="!!logFile"
             v-model="logText"
             class="dt-textarea bordered mono selectable log-box"
-            placeholder="Paste log lines or Open a UTF-8 log file…"
+            placeholder="Paste lines or open a log. Clear a file to paste a new excerpt."
             aria-label="Log lines"
           />
           <div v-if="logCount > logPageSize" class="dt-bar">
@@ -711,13 +890,13 @@ defineExpose({
       <div class="dt-divider" aria-hidden="true" />
       <div class="dt-pane">
         <div class="dt-bar dt-title">
-          <AppIcon name="info" :size="16" /><strong>Selected event &amp; filtered output</strong>
+          <AppIcon name="info" :size="16" /><strong>Filtered events</strong>
           <span class="dt-grow" />
           <button type="button" class="dt-btn" :disabled="!selectedLogEvent" @click="copySelectedLogJson">
             Copy masked JSON
           </button>
           <button type="button" class="dt-btn accent" :disabled="!previewText" data-testid="copy-output-btn" @click="copyOutput">
-            Copy
+            {{ logFile ? 'Copy section' : 'Copy' }}
           </button>
           <button
             type="button"
@@ -726,7 +905,10 @@ defineExpose({
             data-testid="save-output-btn"
             @click="saveOutput"
           >
-            Save…
+            {{ logFile ? 'Save section…' : 'Save…' }}
+          </button>
+          <button v-if="logFile" type="button" class="dt-btn framed" :disabled="scanning || saving" @click="scan('report')">
+            Save all matches…
           </button>
         </div>
         <div v-if="selectedLogEvent && !logRawView" class="ev-detail">
@@ -1125,7 +1307,7 @@ defineExpose({
       <span v-else-if="activeMode === 'jwt'" class="dt-chip invalid">{{ UNVERIFIED_JWT_BADGE }}</span>
       <span v-else class="dt-chip valid">Local only</span>
       <span class="dt-grow" />
-      <span v-if="activeMode === 'logs'">{{ filteredLogs.matched.length }} events</span>
+      <span v-if="activeMode === 'logs'">{{ filteredLogs.matched.length }} events{{ logFile ? ' in section' : '' }}</span>
       <span v-else-if="activeMode === 'env-compare'">{{ envResult.rows.length }} keys</span>
       <span v-else-if="activeMode === 'har'">{{ harFiltered.length }} matching requests</span>
     </footer>
@@ -1134,6 +1316,24 @@ defineExpose({
 
 <style scoped src="./workspace.css"></style>
 <style scoped>
+.file-section {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.file-section progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--action);
+}
+.file-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.file-encoding {
+  width: 126px !important;
+}
 .wide-in {
   width: 200px !important;
 }

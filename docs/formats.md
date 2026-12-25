@@ -53,13 +53,13 @@ To [make a scanned PDF searchable](tools.md#make-a-scan-searchable), select the 
 
 ### JSON Studio
 
-Open text saved as UTF-8. [Convert between JSON and YAML, TOML, simple XML, CSV or JSON Lines](developer-tools.md#convert-formats-or-generate-code). A table can be saved as CSV. Check the preview and warnings before saving.
+JSON Studio opens UTF-8. [Text & Encoding](developer-tools.md#text-encoding), diagnostics and code batches also read UTF-16 LE and BE, Windows-1252 and ISO-8859-1. Text & Encoding can save in each of these formats. [Convert between JSON and YAML, TOML, simple XML, CSV or JSON Lines](developer-tools.md#convert-formats-or-generate-code). A table can be saved as CSV. Check the preview and warnings before saving.
 
 ### Test email and codes
 
 In [Email Sandbox](developer-tools.md#mail-projects), import individual messages as EML files or export the mailbox as an MBOX snapshot. Use **Dev tools → Download EML…** for just the opened message.
 
-[QR & Barcodes](developer-tools.md#qr-barcodes) saves QR codes, EAN-13 and Code 128 as SVG or PNG pictures. Choose **Save SVG…** or **Save PNG…** beside the preview. The separate **Save…** action saves text. **Check image** reads PNG and JPEG pictures. Paste CSV or a JSON array into **Batch** to check rows and plan an A4 layout.
+[QR & Barcodes](developer-tools.md#qr-barcodes) saves QR codes, EAN-13 and Code 128 as SVG or PNG pictures. Choose **Save SVG…** or **Save PNG…** beside the preview. The separate **Save…** action saves text. **Check image** reads PNG and JPEG pictures. Open or paste CSV or a JSON array in **Batch** to check rows and [export PDF labels](developer-tools.md#plan-a-batch) on A4, US Letter or custom paper.
 
 ### What Markdown keeps
 

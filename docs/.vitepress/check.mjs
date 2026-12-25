@@ -45,12 +45,12 @@ const index = MiniSearch.loadJSON((await import('./dist/' + chunk)).default, {
 })
 const tasks = {
   'json-studio': ['Structured Data', 'Code from JSON'],
-  'text-encoding': ['Base64', 'Pipeline'],
+  'text-encoding': ['Base64', 'Pipeline', 'Windows-1252', 'UTF-16', 'ISO-8859-1'],
   'dev-utilities': ['UUID', 'Cron'],
-  'logs-env-compare': ['.env', 'Log Filter'],
+  'logs-env-compare': ['.env', 'Log Filter', 'large logs'],
   'har-jwt-inspector': ['JWT Decoder', 'HAR'],
   'design-web-helpers': ['HTML Preview', 'CSS Units'],
-  'qr-barcodes': ['Check image', 'EAN-13', 'Code 128', 'QR code', 'Barcode']
+  'qr-barcodes': ['Check image', 'EAN-13', 'Code 128', 'QR code', 'Barcode', 'printable PDF labels']
 }
 for (const [i, title] of tools.entries()) {
   const [, id, label] = shortcuts[i]

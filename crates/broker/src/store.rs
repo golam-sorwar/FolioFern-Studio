@@ -102,6 +102,9 @@ pub struct Broker {
     checks: Viewer,
     /// Comparisons and data tools, which may take minutes, so that nothing else waits for them.
     compares: Viewer,
+    // A cancelled sheet must not interrupt a document preview or comparison.
+    sheets: Viewer,
+    sheet_job: Mutex<Option<(String, bool)>>,
     /// The file being checked, then those whose check was given up before it began.
     checking: Mutex<(String, HashSet<String>)>,
     /// Recognition takes long, so it never holds up the other two.
@@ -311,6 +314,8 @@ impl Broker {
             writer: viewer(&scratch),
             checks: viewer(&scratch),
             compares: viewer(&scratch),
+            sheets: viewer(&scratch),
+            sheet_job: Mutex::new(None),
             checking: Mutex::default(),
             reader: viewer(&scratch),
             scanning: Scanning::default(),
@@ -352,7 +357,7 @@ impl Broker {
                     // Keep the viewer warm between quick opens, but give its rendering
                     // caches back to the system once the last document has been closed.
                     b.viewer.tend(if empty { Duration::from_secs(10) } else { idle });
-                    for v in [&b.thumbs, &b.writer, &b.checks, &b.compares, &b.reader] {
+                    for v in [&b.thumbs, &b.writer, &b.checks, &b.compares, &b.sheets, &b.reader] {
                         v.tend(idle);
                     }
                 }
@@ -1813,6 +1818,17 @@ impl Broker {
                 params,
                 save_grant,
             } => {
+                if kind == "devtools.cancelSheet" {
+                    let mut job = self.sheet_job.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((id, cancelled)) = job.as_mut() {
+                        if Some(id.as_str()) == params["job"].as_str() {
+                            *cancelled = true;
+                            self.sheets.cancel();
+                            return Ok(Reply::Json(json!(true)));
+                        }
+                    }
+                    return Ok(Reply::Json(json!(false)));
+                }
                 let mut refs = Vec::with_capacity(handles.len());
                 for h in &handles {
                     refs.push(self.source(&JobInput {
@@ -1824,7 +1840,24 @@ impl Broker {
                 let guards: Vec<(PathBuf, Identity)> =
                     refs.iter().map(|f| (f.path.clone(), f.identity.clone())).collect();
                 let staged = save_grant.as_ref().map(|_| self.scratch.join(id()));
-                let worker = if reads_whole_files(&kind) {
+                let log_page = kind == "devtools.logPage";
+                if log_page {
+                    for (path, identity) in &guards {
+                        identity.check(path)?;
+                    }
+                }
+                let sheet = kind == "devtools.sheet";
+                let worker = if sheet {
+                    let grant = save_grant
+                        .as_ref()
+                        .ok_or_else(|| FfError::invalid("Choose a PDF destination."))?;
+                    let mut job = self.sheet_job.lock().unwrap_or_else(|e| e.into_inner());
+                    if job.is_some() {
+                        return Err(FfError::invalid("Wait for the current label PDF to finish."));
+                    }
+                    *job = Some((grant.clone(), false));
+                    &self.sheets
+                } else if reads_whole_files(&kind) {
                     &self.compares
                 } else {
                     &self.thumbs
@@ -1835,7 +1868,16 @@ impl Broker {
                     params,
                     out: staged.clone(),
                 };
-                let result = worker.ask(None, ask);
+                let mut result = worker.ask(None, ask);
+                if sheet {
+                    let job = self.sheet_job.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if matches!(job, Some((_, true))) {
+                        result = Err(FfError::Cancelled);
+                    }
+                }
+                if log_page && guards.iter().any(|(path, identity)| identity.check(path).is_err()) {
+                    result = Err(FfError::InputChanged);
+                }
                 for f in &refs {
                     if f.copy {
                         let _ = fs::remove_file(&f.path);
@@ -3080,6 +3122,7 @@ impl Broker {
                 self.writer.release();
                 self.checks.release();
                 self.compares.release();
+                self.sheets.release();
                 self.reader.release();
                 let drafts = self.queue.drafts();
                 let used: Vec<PathBuf> = {
@@ -3117,6 +3160,7 @@ impl Broker {
                 self.writer.release();
                 self.checks.release();
                 self.compares.release();
+                self.sheets.release();
                 self.reader.release();
                 done()
             }
@@ -3136,6 +3180,7 @@ impl Broker {
         self.recovery.end();
         self.checks.end();
         self.compares.end();
+        self.sheets.end();
         self.reader.end();
         for d in self.scratches() {
             let _ = fs::remove_dir_all(&d);

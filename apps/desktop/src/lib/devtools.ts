@@ -134,6 +134,9 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
       'entities',
       'unicode',
       'utf8',
+      'utf-16',
+      'windows-1252',
+      'iso-8859-1',
       'sort',
       'dedup',
       'escape',
@@ -167,7 +170,7 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U05',
     title: 'Logs & .env Compare',
     category: 'Diagnostics',
-    summary: 'Filter log lines by level or time and compare two .env files with likely secrets masked.',
+    summary: 'Filter large logs by level or time and compare two .env files with likely secrets masked.',
     keywords: ['log', 'logs', 'env', 'dotenv', 'compare', 'secrets', 'mask', 'u05'],
     privacyBadge: 'Likely secrets masked by default',
     example: {
@@ -278,7 +281,7 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U08',
     title: 'QR & Barcodes',
     category: 'Codes',
-    summary: 'Create QR codes, EAN-13 or Code 128 barcodes. Check an image or plan a batch of labels.',
+    summary: 'Create QR codes, EAN-13 or Code 128 barcodes. Check an image or export a batch of printable PDF labels.',
     keywords: [
       'qr',
       'barcode',

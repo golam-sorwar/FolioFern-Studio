@@ -16,6 +16,8 @@ File handles travel through the broker. The worker bounds UTF-8 reads and reject
 
 The desktop masks recognised values in ordinary log and environment reports even during a local reveal. The HAR export uses the full masked recording across filters and pages. Masking can miss private fields. JWT claims are unverified, and exporting them can expose personal information. A Wi-Fi code or its exported text can disclose the password.
 
+Log sections are read through broker handles. The broker checks source identity before and after each read. Changed files must be reopened. Text conversion rejects malformed input and unrepresentable characters. Label PDFs are staged and reopened before publication. Cancelling an active export discards its staging file.
+
 Code images are read in the isolated worker. The reader checks the file size, image type and dimensions before decoding. A decoded link stays inactive. HTML previews use a sandboxed frame with remote content blocked. Replacement previews run in the same time-limited worker as regular expression searches.
 
 ## Supported versions

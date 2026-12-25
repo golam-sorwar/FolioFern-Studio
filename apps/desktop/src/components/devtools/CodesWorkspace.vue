@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Redesigned QR & Barcodes workspace: Create, Check image, and Batch sheet planner. */
-import { computed, onDeactivated, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue';
+import { encodings, type ReadEncoding } from '@/lib/devtools/files';
 import AppIcon from '@/components/AppIcon.vue';
 import ModeBar from './ModeBar.vue';
 import type { ModeTabSpec } from '@/lib/devtools/navigation';
@@ -128,17 +129,129 @@ const sheetMargin = ref(10);
 const sheetGap = ref(4);
 
 const batchResult = computed(() => (batchRaw.value.trim() ? parseBatchInput(batchRaw.value, batchSymbology.value) : null));
-const sheetCapacity = computed(() =>
-  calculateSheetCapacity({
-    pageWidthMm: 210,
-    pageHeightMm: 297,
-    marginMm: sheetMargin.value,
-    gapMm: sheetGap.value,
-    columns: sheetCols.value,
-    rows: sheetRows.value,
-    totalLabels: batchResult.value && batchResult.value.ok ? batchResult.value.summary.totalLabels : 0,
-  }),
+const paper = ref('a4');
+const paperW = ref(210),
+  paperH = ref(297),
+  startSlot = ref(1);
+const downFirst = ref(false);
+const allowSkipped = ref(false);
+const sheetJob = ref('');
+const batchEncoding = ref<ReadEncoding>('auto');
+const batchHandles = new Set<string>();
+const page = ref(1);
+const layout = computed(() => ({
+  pageWidthMm: paper.value === 'a4' ? 210 : paper.value === 'letter' ? 215.9 : paperW.value,
+  pageHeightMm: paper.value === 'a4' ? 297 : paper.value === 'letter' ? 279.4 : paperH.value,
+  marginMm: sheetMargin.value,
+  gapMm: sheetGap.value,
+  columns: sheetCols.value,
+  rows: sheetRows.value,
+  startSlot: startSlot.value,
+  downFirst: downFirst.value,
+}));
+const summary = computed(() => (batchResult.value?.ok ? batchResult.value.summary : null));
+const sheetCapacity = computed(() => calculateSheetCapacity({ ...layout.value, totalLabels: summary.value?.totalLabels ?? 0 }));
+watch(
+  [batchResult, layout],
+  () => {
+    allowSkipped.value = false;
+    page.value = 1;
+  },
+  { flush: 'sync' },
 );
+const canExport = computed(
+  () =>
+    batchResult.value?.ok &&
+    !batchResult.value.truncated &&
+    sheetCapacity.value.fits &&
+    summary.value?.totalLabels &&
+    (!summary.value.invalidCount || allowSkipped.value),
+);
+const cells = computed(() => {
+  const s = sheetCapacity.value;
+  if (!s.fits || !summary.value) return [];
+  const items = summary.value.rows.filter((r) => r.valid).flatMap((r) => Array<number>(r.copies).fill(r.row));
+  return Array.from({ length: s.perPage }, (_, index) => {
+    const col = index % sheetCols.value,
+      row = Math.floor(index / sheetCols.value);
+    const order = downFirst.value ? col * sheetRows.value + row : index;
+    return items[(page.value - 1) * s.perPage + order - startSlot.value + 1];
+  });
+});
+async function openBatch() {
+  const before = batchRaw.value;
+  try {
+    const [f] = await call('pickFiles', { many: false, kinds: ['file'], any: true });
+    if (!f) return;
+    const data = await invokeDevTool<{ text: string }>('devtools.open', { encoding: batchEncoding.value }, [f.handle]);
+    if (section.value !== 'batch' || batchRaw.value !== before || saving.value) return;
+    batchHandles.add(f.handle);
+    batchRaw.value = data.text;
+    status.value = 'Opened ' + f.name + '.';
+  } catch (e) {
+    status.value = explain(asError(e)).title;
+  }
+}
+async function cancelSheet() {
+  const job = sheetJob.value;
+  if (!job) return;
+  try {
+    const stopped = await invokeDevTool<boolean>('devtools.cancelSheet', { job });
+    if (job === sheetJob.value) status.value = stopped ? 'Stopping PDF export…' : 'Finishing the current save…';
+  } catch (e) {
+    status.value = explain(asError(e)).title;
+  }
+}
+onBeforeUnmount(() => void cancelSheet());
+async function exportSheet() {
+  const batch = summary.value;
+  if (!batch || !canExport.value || saving.value) return;
+  const settings = layout.value;
+  const symbology = batchSymbology.value;
+  const records = batch.rows
+    .filter((r) => r.valid)
+    .map(({ row, payload, label, copies }) => ({
+      row,
+      payload: symbology === 'ean13' ? validateEan13(payload).digits : payload,
+      label,
+      copies,
+    }));
+  saving.value = true;
+  try {
+    const grant = await call('pickSave', { name: 'Untitled.pdf' });
+    if (!grant) {
+      status.value = 'Save cancelled.';
+      return;
+    }
+    if (section.value !== 'batch' || batch !== summary.value || settings !== layout.value || !canExport.value) {
+      status.value = 'The batch changed. Review it and export again.';
+      return;
+    }
+    sheetJob.value = grant.grant;
+    status.value = 'Preparing ' + batch.totalLabels + ' labels…';
+    const saved = await invokeDevTool<{ labels: number; pages: number }>(
+      'devtools.sheet',
+      { ...settings, symbology, records },
+      [...batchHandles],
+      grant.grant,
+    );
+    status.value =
+      'Saved ' +
+      saved.labels +
+      (saved.labels === 1 ? ' label' : ' labels') +
+      ' on ' +
+      saved.pages +
+      (saved.pages === 1 ? ' PDF page.' : ' PDF pages.') +
+      ' Excluded rows: ' +
+      batch.invalidCount +
+      '.';
+  } catch (e) {
+    status.value = explain(asError(e)).title;
+  } finally {
+    saving.value = false;
+    sheetJob.value = '';
+  }
+}
 
 type Reading = { symbology: string; payload: string };
 const readings = ref<Reading[]>([]);
@@ -197,6 +310,7 @@ const dirty = computed(() =>
 watch(dirty, (v) => emit('dirty', v), { immediate: true });
 
 function loadExample() {
+  if (saving.value) return;
   if (section.value === 'batch') {
     batchSymbology.value = 'ean13';
     batchRaw.value = 'payload,label,copies\n4006381333931,Item A,1\n4006381333932,Bad check digit,1\n5901234123457,Item B,2';
@@ -210,6 +324,7 @@ function loadExample() {
 }
 
 function clear() {
+  if (saving.value) return;
   status.value = '';
   if (section.value === 'check') return resetReading();
   if (section.value === 'batch') {
@@ -234,12 +349,15 @@ function resetAppearance() {
 }
 
 async function copyOutput() {
+  if (section.value !== 'create') return;
   if (!payloadText.value) return;
   const res = await copyToClipboard(payloadText.value, true);
   status.value = res.ok ? 'Copied payload to clipboard.' : (res.reason ?? 'Could not copy.');
 }
 
 async function saveOutput() {
+  if (section.value === 'batch') return exportSheet();
+  if (section.value !== 'create') return;
   if (!payloadText.value || saving.value) return;
   saving.value = true;
   try {
@@ -285,13 +403,14 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
       <span class="dt-emblem"><AppIcon name="grid" :size="20" /></span>
       <div class="dt-name">
         <h2 id="devtool-title">QR &amp; Barcodes</h2>
-        <p>Create codes, check print sizes and validate printable batches</p>
+        <p>Create codes, check images and print PDF label sheets</p>
       </div>
       <button
         type="button"
         class="dt-btn"
         v-if="section !== 'check'"
         aria-label="Load example"
+        :disabled="saving"
         title="Load example"
         data-testid="load-example-btn"
         @click="loadExample"
@@ -302,6 +421,7 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
         type="button"
         class="dt-btn"
         aria-label="Clear"
+        :disabled="saving"
         :title="section === 'create' ? 'Clear all Create fields' : 'Clear'"
         @click="clear"
       >
@@ -311,7 +431,7 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
     </div>
 
     <div class="dt-deck">
-      <ModeBar :modes="CODE_SECTIONS" :active="section" label="Code workspace" @select="section = $event" />
+      <ModeBar :modes="CODE_SECTIONS" :active="section" label="Code workspace" @select="!saving && (section = $event)" />
       <div v-if="section === 'create'" class="dt-bar dt-actions">
         <div class="dt-seg" role="group" aria-label="Code type">
           <button
@@ -337,6 +457,23 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
         </div>
         <span class="dt-grow" />
         <button type="button" class="dt-btn framed" @click="resetAppearance">Reset appearance</button>
+      </div>
+      <div v-else-if="section === 'batch'" class="dt-bar dt-actions">
+        <select
+          class="dt-select"
+          v-model="batchEncoding"
+          :disabled="saving"
+          aria-label="Batch file encoding"
+          title="Encoding for the next file you open"
+        >
+          <option value="auto">Auto · Unicode</option>
+          <option v-for="(label, id) in encodings" :key="id" :value="id">{{ label }}</option>
+        </select>
+        <button class="dt-btn framed" :disabled="saving" @click="openBatch">Open CSV or JSON…</button>
+        <span class="dt-hint">Print at actual size. Test one sheet before printing the batch.</span>
+        <span class="dt-grow" />
+        <button v-if="sheetJob" class="dt-btn framed" @click="cancelSheet">Cancel export</button>
+        <button v-else class="dt-btn accent" :disabled="saving || !canExport" @click="exportSheet">Export PDF…</button>
       </div>
       <div v-else class="dt-bar dt-actions">
         <span class="dt-chip warn" data-testid="codes-privacy-badge"
@@ -535,7 +672,7 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
     </div>
 
     <!-- Batch -->
-    <div v-else class="dt-panes">
+    <div v-else class="dt-panes" :inert="saving">
       <div class="dt-pane">
         <div class="dt-bar dt-title"><strong>Batch CSV or JSON</strong></div>
         <div class="code-form">
@@ -546,47 +683,109 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
           </select>
           <textarea
             v-model="batchRaw"
+            aria-label="Batch records"
             class="dt-textarea bordered mono selectable batch-box"
             placeholder="payload,label,copies&#10;4006381333931,Item A,1"
           />
-          <div class="design-row">
-            <label class="util-field"
-              ><span>Cols</span><input v-model.number="sheetCols" class="dt-input num-w" type="number" min="1"
-            /></label>
-            <label class="util-field"
-              ><span>Rows</span><input v-model.number="sheetRows" class="dt-input num-w" type="number" min="1"
-            /></label>
-            <label class="util-field"
-              ><span>Margin mm</span><input v-model.number="sheetMargin" class="dt-input num-w" type="number" min="0"
-            /></label>
-            <label class="util-field"
-              ><span>Gap mm</span><input v-model.number="sheetGap" class="dt-input num-w" type="number" min="0"
-            /></label>
+          <div class="print-box">
+            <div class="design-row">
+              <label class="util-field"
+                >Paper<select v-model="paper" class="dt-select">
+                  <option value="a4">A4</option>
+                  <option value="letter">US Letter</option>
+                  <option value="custom">Custom</option>
+                </select></label
+              >
+              <template v-if="paper === 'custom'">
+                <label class="util-field"
+                  >Width mm<input v-model.number="paperW" type="number" min="50" max="500" class="dt-input num-w"
+                /></label>
+                <label class="util-field"
+                  >Height mm<input v-model.number="paperH" type="number" min="50" max="500" class="dt-input num-w"
+                /></label>
+              </template>
+              <label class="util-field"
+                >Fill order<select class="dt-select" v-model="downFirst">
+                  <option :value="false">Across first</option>
+                  <option :value="true">Down first</option>
+                </select></label
+              >
+              <label class="util-field"
+                >First slot<input
+                  class="dt-input num-w"
+                  type="number"
+                  min="1"
+                  :max="sheetRows * sheetCols"
+                  v-model.number="startSlot"
+              /></label>
+            </div>
+            <div class="design-row">
+              <label class="util-field"
+                ><span>Cols</span><input v-model.number="sheetCols" class="dt-input num-w" type="number" min="1"
+              /></label>
+              <label class="util-field"
+                ><span>Rows</span><input v-model.number="sheetRows" class="dt-input num-w" type="number" min="1"
+              /></label>
+              <label class="util-field"
+                ><span>Margin mm</span><input v-model.number="sheetMargin" class="dt-input num-w" type="number" min="0"
+              /></label>
+              <label class="util-field"
+                ><span>Gap mm</span><input v-model.number="sheetGap" class="dt-input num-w" type="number" min="0"
+              /></label>
+            </div>
           </div>
         </div>
       </div>
       <div class="dt-divider" aria-hidden="true" />
       <div class="dt-pane">
-        <div class="dt-bar dt-title"><strong>Validation &amp; sheet capacity</strong></div>
+        <div class="dt-bar dt-title"><strong>Sheet layout &amp; validation</strong></div>
         <div v-if="batchResult && !batchResult.ok" class="dt-alert-bar danger" role="alert">{{ batchResult.error }}</div>
         <div v-else-if="batchResult && batchResult.ok" class="code-form">
           <p v-if="batchResult.truncated" class="dt-alert-bar warning" role="alert">
-            Only the first 500 rows are included. Split the remaining rows into another batch.
+            Only the first 500 rows are shown. Split the batch before exporting.
           </p>
           <p class="dt-hint">
             Valid: {{ batchResult.summary.validCount }} · Invalid: {{ batchResult.summary.invalidCount }} · Total labels:
-            {{ batchResult.summary.totalLabels }} · A4 sheet:
+            {{ batchResult.summary.totalLabels }} ·
             {{
               sheetCapacity.fits
-                ? `${sheetCapacity.pageCount} page(s), ${sheetCapacity.perPage}/page (${sheetCapacity.cellWidthMm}×${sheetCapacity.cellHeightMm} mm)`
+                ? `${sheetCapacity.perPage} per sheet · ${sheetCapacity.cellWidthMm} × ${sheetCapacity.cellHeightMm} mm`
                 : sheetCapacity.reason
             }}
           </p>
+          <label v-if="batchResult.summary.invalidCount" class="dt-label dt-alert-bar warning"
+            ><input v-model="allowSkipped" type="checkbox" /> Export valid rows only (exclude
+            {{ batchResult.summary.invalidCount }})</label
+          >
+          <div class="sheet-sample" v-if="sheetCapacity.fits && sheetCapacity.pageCount">
+            <div
+              class="sheet-map"
+              aria-hidden="true"
+              :style="{
+                aspectRatio: layout.pageWidthMm + '/' + layout.pageHeightMm,
+                gridTemplateColumns: 'repeat(' + sheetCols + ',1fr)',
+                gridTemplateRows: 'repeat(' + sheetRows + ',1fr)',
+                padding: (sheetMargin * 150) / layout.pageWidthMm + 'px',
+                gap: (sheetGap * 150) / layout.pageWidthMm + 'px',
+              }"
+            >
+              <span v-for="(n, i) in cells" :key="i" :class="{ filled: n }">{{ n }}</span>
+            </div>
+            <div>
+              <strong>Page {{ page }} of {{ sheetCapacity.pageCount }}</strong>
+              <p class="dt-hint">Numbers show source rows. Empty slots stay blank. Labels print below the codes.</p>
+              <div class="design-row" v-if="sheetCapacity.pageCount > 1">
+                <button class="dt-btn framed" :disabled="page === 1" @click="page--">Previous</button
+                ><button class="dt-btn framed" :disabled="page === sheetCapacity.pageCount" @click="page++">Next</button>
+              </div>
+            </div>
+          </div>
           <table class="diag-table">
             <thead>
               <tr>
                 <th>Row</th>
-                <th>Payload</th>
+                <th>Label</th>
+                <th>Copies</th>
                 <th>Status</th>
                 <th>Note</th>
               </tr>
@@ -594,21 +793,19 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
             <tbody>
               <tr v-for="r in batchResult.summary.rows" :key="r.row">
                 <td>{{ r.row }}</td>
-                <td class="mono">{{ r.payload }}</td>
+                <td>{{ r.label || '—' }}</td>
+                <td>{{ r.copies }}</td>
                 <td>
                   <span class="dt-chip" :class="r.valid ? 'valid' : 'invalid'">{{ r.valid ? 'Valid' : 'Invalid' }}</span>
                 </td>
-                <td>{{ r.error || r.warning || r.fileName }}</td>
+                <td>{{ r.error || (r.warning?.startsWith('JSON') ? r.warning : '—') }}</td>
               </tr>
             </tbody>
           </table>
         </div>
         <div v-else class="dt-blank">
           <b>Paste CSV or JSON records</b
-          ><span
-            >Plan up to 500 rows. Batch checks your data and estimates the number of A4 sheets. It does not create print
-            files.</span
-          >
+          ><span>Enter up to 500 rows with payload, label and copies. Choose Load example to try a two-column sheet.</span>
         </div>
       </div>
     </div>
@@ -657,6 +854,47 @@ defineExpose({ section, createType, loadExample, clear, copyOutput, saveOutput }
   border: 1px solid var(--line) !important;
   border-radius: 8px !important;
   background: var(--sunken) !important;
+}
+.sheet-sample {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+}
+.sheet-sample > div:last-child {
+  flex: 1;
+  min-width: 120px;
+}
+.sheet-map {
+  width: 150px;
+  max-width: 100%;
+  display: grid;
+  background: white;
+  box-shadow: var(--shadow-1);
+  box-sizing: border-box;
+}
+.sheet-map span {
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 10px;
+  color: #114832;
+  border: 1px dashed #cfd7d2;
+  border-radius: 2px;
+}
+.sheet-map span.filled {
+  background: #e2f5e9;
+  border: 1px solid #9cceb3;
+}
+.diag-table {
+  overflow-wrap: anywhere;
+  table-layout: fixed;
 }
 .batch-box {
   flex: 1;

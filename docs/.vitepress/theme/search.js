@@ -28,12 +28,12 @@ toolNames.set('structured data', '#json-studio')
 toolNames.set('qr code', '#qr-barcodes')
 toolNames.set('barcode', '#qr-barcodes')
 for (const [section, terms] of Object.entries({
-  'text-encoding': ['base64', 'unicode', 'url', 'html entities', 'pipeline'],
+  'text-encoding': ['base64', 'unicode', 'url', 'html entities', 'pipeline', 'windows-1252', 'utf-16', 'iso-8859-1'],
   'dev-utilities': ['regex', 'uuid', 'unix time', 'timestamp', 'cron'],
-  'logs-env-compare': ['log filter', '.env', 'compare settings'],
+  'logs-env-compare': ['log filter', '.env', 'compare settings', 'large logs'],
   'har-jwt-inspector': ['har', 'har inspector', 'jwt', 'jwt decoder'],
   'design-web-helpers': ['html preview', 'css units', 'gradient', 'wcag contrast'],
-  'qr-barcodes': ['ean-13', 'code 128', 'check image']
+  'qr-barcodes': ['ean-13', 'code 128', 'check image', 'printable pdf labels']
 })) {
   for (const term of terms) toolNames.set(term, '#' + section)
 }
