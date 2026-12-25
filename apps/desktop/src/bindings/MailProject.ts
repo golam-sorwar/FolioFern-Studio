@@ -2,4 +2,4 @@
 import type { MailRoutingRule } from "./MailRoutingRule";
 import type { MailSimulationRule } from "./MailSimulationRule";
 
-export type MailProject = { id: string, name: string, color: string, smtpHost: string, smtpPort: number, apiHost: string, apiPort: number, authRequired: boolean, smtpUser: string, smtpPassword: string, autoStart: boolean, retentionDays: number, maxMessages: number, notifications: boolean, routingRules: Array<MailRoutingRule>, simulations: Array<MailSimulationRule>, };
+export type MailProject = { id: string, name: string, color: string, smtpHost: string, smtpPort: number, apiHost: string, apiPort: number, apiEnabled: boolean, authRequired: boolean, smtpUser: string, smtpPassword: string, autoStart: boolean, retentionDays: number, maxMessages: number, maxBytes: number, maxAttempts: number, protectStarred: boolean, notifications: boolean, notificationDetails: boolean, routingRules: Array<MailRoutingRule>, simulations: Array<MailSimulationRule>, };

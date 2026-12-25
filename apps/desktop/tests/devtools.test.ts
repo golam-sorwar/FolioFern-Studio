@@ -361,9 +361,9 @@ describe('text for Wi-Fi and contact codes', () => {
 describe('what the tools say they do', () => {
   it('names only what has a control', () => {
     const said = DEV_TOOLS.map((t) => [t.title, t.summary, t.example.label, ...t.keywords].join(' ')).join(' ');
-    for (const absent of [/xml/i, /yaml/i, /toml/i, /v7/i, /timezone/i, /checksum/i, /sha-?256/i])
-      expect(said).not.toMatch(absent);
-    for (const absent of [/data uri/i, /line ending/i, /\bcase\b/i, /stack trace/i, /schema/i, /svg and inert/i])
+    for (const available of [/xml/i, /yaml/i, /toml/i, /schema/i]) expect(said).toMatch(available);
+    for (const absent of [/v7/i, /timezone/i, /checksum/i, /sha-?256/i]) expect(said).not.toMatch(absent);
+    for (const absent of [/data uri/i, /line ending/i, /\bcase\b/i, /stack trace/i, /svg and inert/i])
       expect(said).not.toMatch(absent);
   });
 });
@@ -1100,4 +1100,42 @@ it('reopens the requested utility after manually choosing a different one', asyn
   expect(w.get('[data-testid="tool-tab-codes"]').attributes('aria-selected')).toBe('true');
   expect(w.get('h1').text()).toBe('Developer Tools');
   w.unmount();
+});
+
+describe('workspace size', () => {
+  it('keeps the active tool visible without a hide panel action', () => {
+    const w = open('structured');
+    expect(w.find('.devtools-header button').exists()).toBe(false);
+    expect(w.get('#devtool-panel').isVisible()).toBe(true);
+    w.unmount();
+  });
+  for (const tool of DEV_TOOLS) {
+    it('expands and restores ' + tool.title + ' without replacing its controls', async () => {
+      const w = open(tool.id);
+      const panel = w.get('#devtool-panel');
+      const first = panel.find('input, textarea, select, button').element;
+      await panel.get('button[aria-label="Expand workspace"]').trigger('click');
+      expect(panel.classes()).toContain('expanded');
+      expect(w.get('.devtools-sidebar').attributes('inert')).toBeDefined();
+      await panel.get('button[aria-label="Restore workspace"]').trigger('click');
+      expect(panel.classes()).not.toContain('expanded');
+      await panel.get('button[aria-label="Expand workspace"]').trigger('click');
+      await panel.trigger('keydown', { key: 'Escape' });
+      expect(panel.classes()).not.toContain('expanded');
+      expect(panel.find('input, textarea, select, button').element).toBe(first);
+      w.unmount();
+    });
+  }
+  it('keeps the document and closes JSON options before restoring the workspace', async () => {
+    const w = open('structured');
+    await fill(w, 'u01-input', '{"kept":true}');
+    await w.get('button[aria-label="Expand workspace"]').trigger('click');
+    await press(w, 'Options');
+    await w.get('#u01-input').trigger('keydown', { key: 'Escape' });
+    expect(w.get('#devtool-panel').classes()).toContain('expanded');
+    await w.get('#u01-input').trigger('keydown', { key: 'Escape' });
+    expect(w.get('#devtool-panel').classes()).not.toContain('expanded');
+    expect(value(w, 'u01-input')).toBe('{"kept":true}');
+    w.unmount();
+  });
 });

@@ -4,7 +4,7 @@ const dialogs: HTMLElement[] = [];
 <script setup lang="ts">
 import { onMounted, onUnmounted, useId, useTemplateRef } from 'vue';
 import { modals } from '@/lib/shortcuts';
-defineProps<{ title: string }>();
+defineProps<{ title: string; /** As large as the window allows, for things to look at. */ wide?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const box = useTemplateRef<HTMLElement>('box'),
   id = useId();
@@ -58,7 +58,16 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="veil" @pointerdown.self.prevent="close" @keydown.esc.stop="close">
-    <div ref="box" class="dialog" tabindex="-1" role="dialog" aria-modal="true" :aria-labelledby="id" @keydown.tab.stop="tab">
+    <div
+      ref="box"
+      class="dialog"
+      :class="{ wide }"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="id"
+      @keydown.tab.stop="tab"
+    >
       <h2 :id="id">{{ title }}</h2>
       <slot />
     </div>

@@ -160,6 +160,42 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             let table = data::import_clipboard_cells(text)?;
             serde_json::to_value(table).map_err(|_| FfError::invalid("data table"))
         }
+        "devtools.open" => {
+            use std::io::Read;
+            let file = inputs.first().ok_or_else(|| FfError::invalid("Choose a text file."))?;
+            let mut text = String::new();
+            std::fs::File::open(&file.path)?
+                .take((2 << 20) + 1)
+                .read_to_string(&mut text)
+                .map_err(|_| FfError::invalid("Choose a UTF-8 text file up to 2 MiB."))?;
+            if text.len() > 2 << 20 || text.contains('\0') {
+                return Err(FfError::invalid("Choose a UTF-8 text file up to 2 MiB."));
+            }
+            Ok(json!({"text": text.strip_prefix('\u{feff}').unwrap_or(&text)}))
+        }
+        "devtools.convert" => {
+            use ff_convert::devtools::{
+                structured::{convert_structured, StructuredFormat},
+                studio,
+            };
+            let text = params["text"]
+                .as_str()
+                .filter(|s| s.len() <= 2 << 20)
+                .ok_or_else(|| FfError::invalid("Choose up to 2 MiB of text."))?;
+            let from = parse_param(params, "from")?;
+            let to = parse_param(params, "to")?;
+            let result = match (from, to) {
+                (StructuredFormat::Xml, StructuredFormat::Json) => {
+                    json!({"output":studio::xml_to_json(text)?,"warnings":[]})
+                }
+                (StructuredFormat::Json, StructuredFormat::Xml) => {
+                    json!({"output":studio::json_to_xml(text,params["root"].as_str().unwrap_or("root"))?,"warnings":[]})
+                }
+                _ => serde_json::to_value(convert_structured(text, from, to)?)
+                    .map_err(|_| FfError::invalid("Conversion failed."))?,
+            };
+            Ok(result)
+        }
         "devtools.har" => {
             let input = inputs.first().ok_or_else(|| FfError::invalid("choose a HAR file"))?;
             let report = ff_convert::devtools::http_jwt::inspect_har(&pipeline::read(input)?, &Default::default())?;
@@ -281,6 +317,55 @@ mod tests {
             path,
             name: name.into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn studio_reads_bounded_utf8_and_never_changes_the_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = "\u{feff}{\"id\":9007199254740993}";
+        let source = file(dir.path(), "sample.json", original);
+        let opened = run("devtools.open", std::slice::from_ref(&source), &Value::Null, None).unwrap();
+        assert_eq!(opened["text"], &original[3..]);
+        let result = run(
+            "devtools.convert",
+            &[],
+            &json!({"from":"json","to":"xml","root":"invoice","text":opened["text"]}),
+            None,
+        )
+        .unwrap();
+        assert!(result["output"].as_str().unwrap().contains("9007199254740993"));
+        assert_eq!(std::fs::read_to_string(&source.path).unwrap(), original);
+        for bad in ["a\0b".into(), "x".repeat((2 << 20) + 1)] {
+            let input = file(dir.path(), "bad.json", &bad);
+            assert!(run("devtools.open", &[input], &Value::Null, None).is_err());
+        }
+        let invalid = file(dir.path(), "broken.txt", "x");
+        std::fs::write(&invalid.path, [0xff, 0xff]).unwrap();
+        assert!(run("devtools.open", &[invalid], &Value::Null, None).is_err());
+    }
+
+    #[test]
+    fn studio_converts_simple_records_in_both_directions() {
+        for kind in ["yaml", "toml", "xml"] {
+            let output = run(
+                "devtools.convert",
+                &[],
+                &json!({"from":"json","to":kind,"text":r#"{"id":42}"#}),
+                None,
+            )
+            .unwrap();
+            let back = run(
+                "devtools.convert",
+                &[],
+                &json!({"from":kind,"to":"json","text":output["output"]}),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(back["output"].as_str().unwrap()).unwrap(),
+                json!({"id":42})
+            );
         }
     }
 

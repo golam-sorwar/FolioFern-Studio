@@ -42,6 +42,8 @@ export const sections = [
     pages: technical,
     items: [
       ['code', 'Overview', 'Developer tools and contributions', '/developers'],
+      ['layers', 'Developer Tools', 'Browse all the desktop utilities', '/developer-tools'],
+      ['code', 'JSON Studio', 'Validate, compare and generate code', '/developer-tools#json-studio'],
       ['mail', 'Email Sandbox', 'Catch test mail on your machine', '/developer-tools#test-emails-locally'],
       ['terminal', 'Command line', 'Script files with quirehut-cli', '/cli'],
       ['layers', 'Architecture', 'Follow a file through the app', '/architecture'],
@@ -67,3 +69,15 @@ export const sections = [
 ]
 
 export const href = link => link.replace(/^(\/[^#]*)/, '$1.html')
+
+// The tool picker and exact-name searches use the same destinations.
+export const developerTools = [
+  ['code', 'JSON Studio', 'Explore, compare and generate code', '#json-studio'],
+  ['text', 'Text & Encoding', 'Convert text and clean up lists', '#text-encoding'],
+  ['terminal', 'Dev Utilities', 'Regex, UUIDs, Unix time and cron', '#dev-utilities'],
+  ['search', 'Logs & .env Compare', 'Filter logs and compare settings', '#logs-env-compare'],
+  ['shield', 'HAR & JWT Inspector', 'Read requests and token claims', '#har-jwt-inspector'],
+  ['pen', 'Design & Web Helpers', 'Preview HTML and check CSS', '#design-web-helpers'],
+  ['mail', 'Email Sandbox', 'Capture mail and test retries', '#email-sandbox'],
+  ['scan', 'QR & Barcodes', 'Create codes for screens or print', '#qr-barcodes']
+]

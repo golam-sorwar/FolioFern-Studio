@@ -76,7 +76,24 @@ fn bool_param(q: &HashMap<String, String>, key: &str) -> bool {
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v == "yes")
 }
 
+fn parse_header_filter(q: &HashMap<String, String>) -> (String, String) {
+    if let Some(name) = q.get("headerName").filter(|v| !v.trim().is_empty()) {
+        return (
+            name.trim().to_string(),
+            q.get("headerValue").cloned().unwrap_or_default(),
+        );
+    }
+    if let Some(pair) = q.get("header").filter(|v| !v.trim().is_empty()) {
+        if let Some((k, v)) = pair.split_once(':') {
+            return (k.trim().to_string(), v.trim().to_string());
+        }
+        return (pair.trim().to_string(), String::new());
+    }
+    (String::new(), String::new())
+}
+
 fn query_to_inbox(q: &HashMap<String, String>) -> MailInboxQuery {
+    let (header_name, header_value) = parse_header_filter(q);
     MailInboxQuery {
         folder: q.get("folder").cloned().unwrap_or_default(),
         search: q.get("search").or_else(|| q.get("q")).cloned().unwrap_or_default(),
@@ -87,8 +104,75 @@ fn query_to_inbox(q: &HashMap<String, String>) -> MailInboxQuery {
         duplicates_only: bool_param(q, "duplicates") || bool_param(q, "duplicatesOnly"),
         from: q.get("from").cloned().unwrap_or_default(),
         subject: q.get("subject").cloned().unwrap_or_default(),
+        after_id: q
+            .get("afterId")
+            .or_else(|| q.get("after_id"))
+            .and_then(|v| v.parse().ok()),
+        envelope_to: q
+            .get("envelopeTo")
+            .or_else(|| q.get("envelope_to"))
+            .cloned()
+            .unwrap_or_default(),
+        header_name,
+        header_value,
         limit: q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(200),
         offset: q.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0),
+    }
+}
+
+pub fn test_connection(project: &MailProject, port_override: Option<u16>) -> Result<MailTestResult> {
+    let port = port_override.unwrap_or(project.api_port);
+    let url = format_api_url(&project.api_host, port);
+    let addr = match crate::service::loopback_addr(&project.api_host, port) {
+        Ok(a) => a,
+        Err(e) => {
+            return Ok(MailTestResult {
+                ok: false,
+                message: format!("Invalid local API address {url}: {e}"),
+                steps: vec!["Loopback check failed".into()],
+            })
+        }
+    };
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+        Ok(s) => s,
+        Err(e) => {
+            return Ok(MailTestResult {
+                ok: false,
+                message: format!("Could not connect to {url}/api/health: {e}"),
+                steps: vec!["Connection refused or timed out".into()],
+            })
+        }
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
+    let host_hdr = format_host_port(&project.api_host, port);
+    let req = format!("GET /api/health HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n");
+    if let Err(e) = stream.write_all(req.as_bytes()).and_then(|_| stream.flush()) {
+        return Ok(MailTestResult {
+            ok: false,
+            message: format!("Failed sending health check to {url}: {e}"),
+            steps: vec!["Write failed".into()],
+        });
+    }
+    let mut resp = String::new();
+    let _ = stream.take(16 << 10).read_to_string(&mut resp);
+    let status = resp
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(0);
+    if status == 200 && resp.contains("\"ok\":true") {
+        Ok(MailTestResult {
+            ok: true,
+            message: format!("Local API responded OK at {url}/api/health."),
+            steps: vec![format!("GET {url}/api/health -> HTTP 200")],
+        })
+    } else {
+        Ok(MailTestResult {
+            ok: false,
+            message: format!("Unexpected response from {url}/api/health (HTTP {status})."),
+            steps: vec![format!("GET {url}/api/health -> HTTP {status}")],
+        })
     }
 }
 
@@ -276,6 +360,10 @@ fn serve_request(
             200,
             &json!({"ok": true, "project": project.id, "name": project.name}),
         ),
+        ("GET", ["api", "checkpoint"]) => match service.checkpoint(&project.id) {
+            Ok(cp) => json_reply(&mut writer, 200, &serde_json::to_value(cp).unwrap_or(json!({}))),
+            Err(e) => error_reply(&mut writer, 500, &e),
+        },
         ("GET", ["api", "messages"]) => {
             let q = query_to_inbox(&query);
             match service.inbox(&project.id, q) {
@@ -295,10 +383,30 @@ fn serve_request(
             let from = query.get("from").cloned().unwrap_or_default();
             let to = query.get("to").cloned().unwrap_or_default();
             let contains = query.get("contains").cloned().unwrap_or_default();
+            let after_id = query
+                .get("afterId")
+                .or_else(|| query.get("after_id"))
+                .and_then(|v| v.parse::<i64>().ok());
+            let envelope_to = query
+                .get("envelopeTo")
+                .or_else(|| query.get("envelope_to"))
+                .cloned()
+                .unwrap_or_default();
+            let (header_name, header_value) = parse_header_filter(&query);
             loop {
                 let found = {
                     let store = service.store();
-                    store.find_matching(&project.id, &contains, &subject, &from, &to)
+                    store.find_matching_filtered(
+                        &project.id,
+                        &contains,
+                        &subject,
+                        &from,
+                        &to,
+                        after_id,
+                        &envelope_to,
+                        &header_name,
+                        &header_value,
+                    )
                 };
                 match found {
                     Ok(Some(msg)) => match service.message(&project.id, msg.id, false) {
@@ -405,6 +513,21 @@ fn serve_request(
         },
         ("POST", ["api", "messages", "clear"]) => match service.clear_messages(&project.id) {
             Ok(n) => json_reply(&mut writer, 200, &json!({"cleared": n})),
+            Err(e) => error_reply(&mut writer, 500, &e),
+        },
+        ("POST", ["api", "attempts", "clear"]) => match service.clear_attempts(&project.id) {
+            Ok(n) => json_reply(&mut writer, 200, &json!({"cleared": n})),
+            Err(e) => error_reply(&mut writer, 500, &e),
+        },
+        ("GET", ["api", "simulations", "stats"]) => match service.workspace() {
+            Ok(ws) => match ws.projects.into_iter().find(|v| v.project.id == project.id) {
+                Some(view) => json_reply(
+                    &mut writer,
+                    200,
+                    &serde_json::to_value(&view.stats.simulation_stats).unwrap_or(json!([])),
+                ),
+                None => json_reply(&mut writer, 404, &json!({"error": "project not found"})),
+            },
             Err(e) => error_reply(&mut writer, 500, &e),
         },
         ("GET", ["api", "attempts"]) => {

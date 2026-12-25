@@ -698,7 +698,7 @@ fn find_forbidden_xml_declaration(input: &str) -> Option<(usize, &'static str)> 
     None
 }
 
-fn parse_xml_safe(input: &str) -> std::result::Result<roxmltree::Document<'_>, PositionError> {
+pub(super) fn parse_xml_safe(input: &str) -> std::result::Result<roxmltree::Document<'_>, PositionError> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(PositionError {
             line: 1,
@@ -964,7 +964,7 @@ fn qualified_tag_name(node: &roxmltree::Node<'_, '_>) -> String {
     tag.name().to_string()
 }
 
-fn push_xml_escaped_text(out: &mut String, s: &str) {
+pub(super) fn push_xml_escaped_text(out: &mut String, s: &str) {
     for ch in s.chars() {
         match ch {
             '&' => out.push_str("&amp;"),

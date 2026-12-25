@@ -42,9 +42,65 @@ enum MailCmd {
         /// Only messages with this tag
         #[arg(long)]
         tag: Option<String>,
+        /// Only messages with an ID strictly greater than this boundary
+        #[arg(long)]
+        after_id: Option<i64>,
+        /// Exact SMTP envelope recipient address
+        #[arg(long)]
+        envelope_to: Option<String>,
+        /// Exact correlation header filter in Name:Value format
+        #[arg(long)]
+        header: Option<String>,
         /// Most messages to return
         #[arg(long)]
         limit: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Return the current monotonic message checkpoint for race-free waiting
+    Checkpoint {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a foreground local-only Email Sandbox server reusing the desktop engine
+    Serve {
+        /// Project ID to serve
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Use a temporary isolated mailbox deleted when this process exits
+        #[arg(long)]
+        temp: bool,
+        /// Override the configuration folder holding email-sandbox.sqlite
+        #[arg(long)]
+        config_dir: Option<PathBuf>,
+        /// Loopback host for SMTP capture
+        #[arg(long)]
+        smtp_host: Option<String>,
+        /// SMTP port (0 chooses an available ephemeral port)
+        #[arg(long)]
+        smtp_port: Option<u16>,
+        /// Loopback host for the local REST API
+        #[arg(long)]
+        api_host: Option<String>,
+        /// Local API port (0 chooses an available ephemeral port)
+        #[arg(long)]
+        api_port: Option<u16>,
+        /// Run SMTP capture with the local REST API disabled
+        #[arg(long)]
+        no_api: bool,
+        /// Require SMTP authentication with this username
+        #[arg(long)]
+        auth_user: Option<String>,
+        /// Read the SMTP password from this environment variable
+        #[arg(long)]
+        auth_password_env: Option<String>,
+        /// Write readiness JSON to this file once listeners are bound
+        #[arg(long)]
+        ready_file: Option<PathBuf>,
+        /// Maximum time in milliseconds to initialize and bind local listeners (1-300000)
+        #[arg(long, default_value_t = DEFAULT_STARTUP_TIMEOUT_MS)]
+        startup_timeout_ms: u64,
+        /// Print readiness as one JSON line
         #[arg(long)]
         json: bool,
     },
@@ -71,6 +127,9 @@ enum MailCmd {
         /// Save to this file instead of standard output
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Replace an existing destination file instead of refusing
+        #[arg(long)]
+        replace: bool,
     },
     /// Wait for a message that matches
     Wait {
@@ -82,6 +141,15 @@ enum MailCmd {
         from: Option<String>,
         #[arg(long)]
         contains: Option<String>,
+        /// Only match messages with an ID strictly greater than this checkpoint
+        #[arg(long)]
+        after_id: Option<i64>,
+        /// Exact SMTP envelope recipient address
+        #[arg(long)]
+        envelope_to: Option<String>,
+        /// Exact correlation header filter in Name:Value format
+        #[arg(long)]
+        header: Option<String>,
         /// How long to wait, in milliseconds
         #[arg(long)]
         timeout_ms: Option<u64>,
@@ -99,6 +167,12 @@ enum MailCmd {
     /// Delete all messages
     Clear {
         /// Confirm that every message should be deleted
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Delete all recorded delivery attempts
+    ClearAttempts {
+        /// Confirm that every attempt should be deleted
         #[arg(long)]
         yes: bool,
     },
@@ -125,9 +199,11 @@ enum MailCmd {
     DisableSimulations,
 }
 
+#[derive(Debug)]
 enum Fail {
     Usage(FfError),
     Remote(String),
+    Timeout,
 }
 
 impl From<FfError> for Fail {
@@ -152,6 +228,7 @@ pub fn run(args: MailArgs) -> Result<bool> {
             eprintln!("Error: {message}");
             Ok(false)
         }
+        Err(Fail::Timeout) => Ok(false),
     }
 }
 
@@ -495,6 +572,69 @@ fn query(path: &str, params: &[(&str, String)]) -> String {
     out
 }
 
+fn write_attachment_safe(file: &std::path::Path, bytes: &[u8], replace: bool) -> MailResult<()> {
+    let parent = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let file_name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Fail::Usage(FfError::invalid("choose a valid output file name")))?;
+    if !replace {
+        if let Ok(meta) = std::fs::symlink_metadata(file) {
+            let kind = if meta.file_type().is_symlink() {
+                "a symlink"
+            } else {
+                "an existing file"
+            };
+            return Err(Fail::Usage(FfError::invalid(format!(
+                "refusing to overwrite {kind} at {} (pass --replace to overwrite)",
+                file.display()
+            ))));
+        }
+        let staged = parent.join(format!(".qh-attach-{}.tmp", ff_jobs::id()));
+        let write_res = (|| -> std::io::Result<()> {
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::hard_link(&staged, file)
+        })();
+        let _ = std::fs::remove_file(&staged);
+        match write_res {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(Fail::Usage(FfError::invalid(format!(
+                "refusing to overwrite existing file at {} (pass --replace to overwrite)",
+                file.display()
+            )))),
+            Err(e) => Err(Fail::Usage(FfError::from(e))),
+        }
+    } else {
+        if let Ok(meta) = std::fs::symlink_metadata(file) {
+            if meta.file_type().is_symlink() {
+                return Err(Fail::Usage(FfError::invalid(format!(
+                    "refusing to replace a symlink at {}",
+                    file.display()
+                ))));
+            }
+        }
+        let staged = parent.join(format!(".qh-attach-{}.tmp", ff_jobs::id()));
+        let write_res = (|| -> std::io::Result<()> {
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&staged, file)
+        })();
+        if write_res.is_err() {
+            let _ = std::fs::remove_file(&staged);
+        }
+        let _ = file_name;
+        write_res.map_err(|e| Fail::Usage(FfError::from(e)))
+    }
+}
+
 fn check_id(id: &str) -> MailResult<()> {
     if id.trim().is_empty() {
         return Err(Fail::Usage(FfError::invalid("a message id is required")));
@@ -822,15 +962,429 @@ fn print_wait_result(value: &Value, as_json: bool) {
     }
 }
 
+fn push_header_param(params: &mut Vec<(&'static str, String)>, header: Option<String>) {
+    if let Some(h) = header {
+        if let Some((k, v)) = h.split_once(':') {
+            params.push(("headerName", k.trim().to_string()));
+            params.push(("headerValue", v.trim().to_string()));
+        } else {
+            params.push(("headerName", h.trim().to_string()));
+        }
+    }
+}
+
+fn default_mail_dir() -> MailResult<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let config = if cfg!(windows) {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
+    }
+    .ok_or_else(|| {
+        Fail::Usage(FfError::invalid(
+            "could not locate the configuration folder; pass --config-dir or --temp",
+        ))
+    })?;
+    Ok(config.join("studio.foliofern.desktop").join("mail"))
+}
+
+const DEFAULT_STARTUP_TIMEOUT_MS: u64 = 10_000;
+const MAX_STARTUP_TIMEOUT_MS: u64 = 300_000;
+
+static SERVE_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn handle_serve_signal(_sig: libc::c_int) {
+    SERVE_STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn handle_windows_ctrl(ctrl_type: u32) -> i32 {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_SHUTDOWN_EVENT};
+    if matches!(
+        ctrl_type,
+        CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_SHUTDOWN_EVENT
+    ) {
+        SERVE_STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+        1
+    } else {
+        0
+    }
+}
+
+fn install_stop_handlers() {
+    SERVE_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGINT, handle_serve_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, handle_serve_signal as *const () as libc::sighandler_t);
+    }
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(handle_windows_ctrl), 1);
+    }
+}
+
+struct ServeStartOptions {
+    project_id: String,
+    temp: bool,
+    config_dir: Option<PathBuf>,
+    smtp_host: Option<String>,
+    smtp_port: Option<u16>,
+    api_host: Option<String>,
+    api_port: Option<u16>,
+    no_api: bool,
+    auth_user: Option<String>,
+    auth_password_env: Option<String>,
+    ready_file: Option<PathBuf>,
+    startup_timeout_ms: u64,
+    as_json: bool,
+}
+
+struct StartedServe {
+    service: std::sync::Arc<ff_mail::MailService>,
+    project_id: String,
+    status: ff_mail::MailServiceStatus,
+    effective_api_enabled: bool,
+    _temp_dir: Option<tempfile::TempDir>,
+}
+
+fn serve_json_error(as_json: bool, timeout: bool, detail: &str) {
+    if as_json {
+        let mut obj = serde_json::json!({
+            "ready": false,
+            "error": detail,
+        });
+        if timeout {
+            obj["timeout"] = serde_json::json!(true);
+        }
+        println!("{obj}");
+        let _ = std::io::stdout().flush();
+    }
+}
+
+fn validate_startup_timeout(ms: u64) -> MailResult<Duration> {
+    if ms == 0 || ms > MAX_STARTUP_TIMEOUT_MS {
+        return Err(Fail::Usage(FfError::invalid(format!(
+            "--startup-timeout-ms must be between 1 and {MAX_STARTUP_TIMEOUT_MS}"
+        ))));
+    }
+    Ok(Duration::from_millis(ms))
+}
+
+fn initialize_serve(
+    opts: &ServeStartOptions,
+    before_bind: Option<Box<dyn FnOnce() + Send>>,
+) -> MailResult<StartedServe> {
+    use std::sync::Arc;
+    if let Some(h) = &opts.smtp_host {
+        if !ff_mail::is_loopback_host(h) {
+            return Err(Fail::Usage(FfError::invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            )));
+        }
+    }
+    if let Some(h) = &opts.api_host {
+        if !ff_mail::is_loopback_host(h) {
+            return Err(Fail::Usage(FfError::invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            )));
+        }
+    }
+    let temp_dir = if opts.temp {
+        Some(tempfile::Builder::new().prefix("quirehut-mail-").tempdir()?)
+    } else {
+        None
+    };
+    let dir = match (&temp_dir, &opts.config_dir) {
+        (Some(t), _) => t.path().to_path_buf(),
+        (None, Some(d)) => d.clone(),
+        (None, None) => default_mail_dir()?,
+    };
+    let service = ff_mail::MailService::new(&dir, Arc::new(|_| {}))?;
+    let mut project = match service.project(&opts.project_id) {
+        Ok(p) => p,
+        Err(_) if opts.temp || opts.project_id == "default" => {
+            let placeholder_smtp = match opts.smtp_port {
+                Some(0) | None => 1025,
+                Some(p) => p,
+            };
+            let placeholder_api = match opts.api_port {
+                Some(0) | None => {
+                    if placeholder_smtp == 8025 {
+                        8026
+                    } else {
+                        8025
+                    }
+                }
+                Some(p) if p == placeholder_smtp => {
+                    if p == u16::MAX {
+                        p - 1
+                    } else {
+                        p + 1
+                    }
+                }
+                Some(p) => p,
+            };
+            let p = ff_mail::MailProject::default_project(
+                &opts.project_id,
+                &opts.project_id,
+                placeholder_smtp,
+                placeholder_api,
+            );
+            service.ensure_project(&p)?
+        }
+        Err(e) => return Err(Fail::Usage(e)),
+    };
+    if let Some(h) = &opts.smtp_host {
+        project.smtp_host = h.clone();
+    }
+    if let Some(h) = &opts.api_host {
+        project.api_host = h.clone();
+    }
+    let effective_smtp_port = opts.smtp_port.unwrap_or(project.smtp_port);
+    let effective_api_enabled = if opts.no_api { false } else { project.api_enabled };
+    let effective_api_port = opts.api_port.unwrap_or(project.api_port);
+    if opts.auth_user.is_some() || opts.auth_password_env.is_some() {
+        let user = opts.auth_user.clone().unwrap_or_else(|| project.smtp_user.clone());
+        let env_name = opts.auth_password_env.as_deref().ok_or_else(|| {
+            Fail::Usage(FfError::invalid(
+                "pass --auth-password-env <VAR> when setting --auth-user (passwords are never passed on the command line)",
+            ))
+        })?;
+        let pass = std::env::var(env_name)
+            .map_err(|_| Fail::Usage(FfError::invalid(format!("environment variable {env_name} is not set"))))?;
+        if user.trim().is_empty()
+            || pass.is_empty()
+            || user.chars().any(char::is_control)
+            || pass.chars().any(char::is_control)
+        {
+            return Err(Fail::Usage(FfError::invalid(
+                "invalid SMTP credentials supplied for headless serve",
+            )));
+        }
+        project.auth_required = true;
+        project.smtp_user = user;
+        project.smtp_password = pass;
+    }
+    if let Some(hook) = before_bind {
+        hook();
+    }
+    if SERVE_STOP.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(Fail::Timeout);
+    }
+    project.api_enabled = effective_api_enabled;
+    // Keep all CLI overrides process-only; never persist transient flags or secrets to SQLite.
+    let status = service.start_headless_with_overrides(
+        project.clone(),
+        effective_smtp_port,
+        effective_api_enabled,
+        effective_api_port,
+    )?;
+    if !status.smtp_running || (effective_api_enabled && !status.api_running) {
+        service.stop_all();
+        let detail = status
+            .smtp_error
+            .or(status.api_error)
+            .unwrap_or_else(|| "could not start local listeners".into());
+        return Err(Fail::Remote(detail));
+    }
+    Ok(StartedServe {
+        service,
+        project_id: project.id,
+        status,
+        effective_api_enabled,
+        _temp_dir: temp_dir,
+    })
+}
+
+fn start_serve_with_deadline(
+    opts: ServeStartOptions,
+    before_bind: Option<Box<dyn FnOnce() + Send>>,
+) -> MailResult<StartedServe> {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    };
+    let timeout = validate_startup_timeout(opts.startup_timeout_ms)?;
+    let deadline = std::time::Instant::now() + timeout;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = cancelled.clone();
+    let (tx, rx) = mpsc::channel();
+    let temp = opts.temp;
+    let worker_opts = ServeStartOptions {
+        project_id: opts.project_id,
+        temp,
+        config_dir: opts.config_dir,
+        smtp_host: opts.smtp_host,
+        smtp_port: opts.smtp_port,
+        api_host: opts.api_host,
+        api_port: opts.api_port,
+        no_api: opts.no_api,
+        auth_user: opts.auth_user,
+        auth_password_env: opts.auth_password_env,
+        ready_file: None,
+        startup_timeout_ms: opts.startup_timeout_ms,
+        as_json: false,
+    };
+    std::thread::spawn(move || {
+        let result = initialize_serve(&worker_opts, before_bind);
+        if worker_cancelled.load(Ordering::SeqCst) {
+            if let Ok(started) = result {
+                started.service.stop_all();
+                drop(started);
+            }
+            return;
+        }
+        if let Err(err) = tx.send(result) {
+            if let Ok(started) = err.0 {
+                started.service.stop_all();
+                drop(started);
+            }
+        }
+    });
+    loop {
+        if SERVE_STOP.load(Ordering::SeqCst) {
+            cancelled.store(true, Ordering::SeqCst);
+            return Err(Fail::Timeout);
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            cancelled.store(true, Ordering::SeqCst);
+            SERVE_STOP.store(true, Ordering::SeqCst);
+            return Err(Fail::Timeout);
+        }
+        let wait = (deadline - now).min(Duration::from_millis(50));
+        match rx.recv_timeout(wait) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Fail::Remote("startup worker exited unexpectedly".into()));
+            }
+        }
+    }
+}
+
+fn run_serve(opts: ServeStartOptions) -> MailResult<()> {
+    use std::sync::atomic::Ordering;
+    let as_json = opts.as_json;
+    let temp = opts.temp;
+    let ready_file = opts.ready_file.clone();
+    install_stop_handlers();
+    let startup_timeout_ms = opts.startup_timeout_ms;
+    let started = match start_serve_with_deadline(opts, None) {
+        Ok(s) => s,
+        Err(err) => {
+            let (is_timeout, detail) = match &err {
+                Fail::Timeout => (
+                    true,
+                    format!("timed out starting Email Sandbox after {startup_timeout_ms} ms"),
+                ),
+                Fail::Remote(msg) => (false, msg.clone()),
+                Fail::Usage(e) => (false, e.to_string()),
+            };
+            if is_timeout && !as_json {
+                eprintln!("Error: {detail}");
+            }
+            serve_json_error(as_json, is_timeout, &detail);
+            return Err(err);
+        }
+    };
+    let status = &started.status;
+    let ready = serde_json::json!({
+        "ready": true,
+        "pid": std::process::id(),
+        "project": started.project_id,
+        "temp": temp,
+        "smtpRunning": status.smtp_running,
+        "smtpAddress": status.smtp_address,
+        "smtpPort": status.smtp_port_bound,
+        "apiEnabled": started.effective_api_enabled,
+        "apiRunning": status.api_running,
+        "apiAddress": if status.api_running { status.api_address.clone() } else { String::new() },
+        "apiPort": status.api_port_bound,
+    });
+    if let Some(path) = ready_file {
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, ready.to_string().as_bytes())?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    if as_json {
+        println!("{ready}");
+    } else {
+        println!("QuireHut Email Sandbox running (project: {})", started.project_id);
+        println!("SMTP: {}", status.smtp_address);
+        if status.api_running {
+            println!("API:  {}", status.api_address);
+        } else {
+            println!("API:  disabled");
+        }
+        println!("Press Ctrl+C to stop. Capture stops when this process exits.");
+    }
+    let _ = std::io::stdout().flush();
+    while !SERVE_STOP.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    started.service.stop_all();
+    drop(started);
+    Ok(())
+}
+
 fn run_inner(args: MailArgs) -> MailResult<()> {
+    if let MailCmd::Serve {
+        project,
+        temp,
+        config_dir,
+        smtp_host,
+        smtp_port,
+        api_host,
+        api_port,
+        no_api,
+        auth_user,
+        auth_password_env,
+        ready_file,
+        startup_timeout_ms,
+        json,
+    } = args.action
+    {
+        return run_serve(ServeStartOptions {
+            project_id: project,
+            temp,
+            config_dir,
+            smtp_host,
+            smtp_port,
+            api_host,
+            api_port,
+            no_api,
+            auth_user,
+            auth_password_env,
+            ready_file,
+            startup_timeout_ms,
+            as_json: json,
+        });
+    }
     let client = Client::new(&args.api)?;
     match args.action {
+        MailCmd::Serve { .. } => unreachable!(),
+        MailCmd::Checkpoint { json } => {
+            let value = client.get_json("/api/checkpoint")?;
+            if json {
+                println!("{value}");
+            } else {
+                println!("{}", first_text(&value, &["nextAfterId", "lastId"]));
+            }
+        }
         MailCmd::List {
             search,
             unread,
             starred,
             attachments,
             tag,
+            after_id,
+            envelope_to,
+            header,
             limit,
             json,
         } => {
@@ -850,6 +1404,13 @@ fn run_inner(args: MailArgs) -> MailResult<()> {
             if let Some(t) = tag {
                 params.push(("tag", t));
             }
+            if let Some(after) = after_id {
+                params.push(("afterId", after.to_string()));
+            }
+            if let Some(env_to) = envelope_to {
+                params.push(("envelopeTo", env_to));
+            }
+            push_header_param(&mut params, header);
             if let Some(n) = limit {
                 params.push(("limit", n.to_string()));
             }
@@ -887,13 +1448,18 @@ fn run_inner(args: MailArgs) -> MailResult<()> {
             let value = client.get_json(&path)?;
             println!("{value}");
         }
-        MailCmd::Attachment { id, index, out } => {
+        MailCmd::Attachment {
+            id,
+            index,
+            out,
+            replace,
+        } => {
             check_id(&id)?;
             let path = format!("/api/messages/{}/attachments/{}", encoded(&id), index);
             let response = client.request("GET", &path, None, DEFAULT_TIMEOUT)?;
             let response = ensure_success(response)?;
             if let Some(file) = out {
-                std::fs::write(&file, &response.body)?;
+                write_attachment_safe(&file, &response.body, replace)?;
                 println!("Saved {} bytes to {}", response.body.len(), file.display());
             } else {
                 let mut stdout = std::io::stdout().lock();
@@ -906,6 +1472,9 @@ fn run_inner(args: MailArgs) -> MailResult<()> {
             to,
             from,
             contains,
+            after_id,
+            envelope_to,
+            header,
             timeout_ms,
             json,
         } => {
@@ -922,6 +1491,13 @@ fn run_inner(args: MailArgs) -> MailResult<()> {
             if let Some(c) = contains {
                 params.push(("contains", c));
             }
+            if let Some(after) = after_id {
+                params.push(("afterId", after.to_string()));
+            }
+            if let Some(env_to) = envelope_to {
+                params.push(("envelopeTo", env_to));
+            }
+            push_header_param(&mut params, header);
             if let Some(ms) = timeout_ms {
                 params.push(("timeoutMs", ms.to_string()));
             }
@@ -930,8 +1506,19 @@ fn run_inner(args: MailArgs) -> MailResult<()> {
                 Duration::from_millis(timeout_ms.unwrap_or(30_000).saturating_add(60_000).min(3_600_000));
             let response = client.request("GET", &path, None, read_timeout)?;
             if response.status == 404 && String::from_utf8_lossy(&response.body).contains("timed out") {
-                println!("No matching message before the timeout");
-                return Ok(());
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "matched": false,
+                            "timeout": true,
+                            "error": "timed out waiting for a matching email",
+                        })
+                    );
+                } else {
+                    println!("No matching message before the timeout");
+                }
+                return Err(Fail::Timeout);
             }
             let value = json_response(response)?;
             print_wait_result(&value, json);
@@ -956,6 +1543,14 @@ fn run_inner(args: MailArgs) -> MailResult<()> {
             let response = client.request("POST", "/api/messages/clear", Some(b"{}"), DEFAULT_TIMEOUT)?;
             let value = json_response(response)?;
             print_ack(&value, "Cleared all messages");
+        }
+        MailCmd::ClearAttempts { yes } => {
+            if !yes {
+                return Err(Fail::Usage(FfError::invalid("deleting all attempts needs --yes")));
+            }
+            let response = client.request("POST", "/api/attempts/clear", Some(b"{}"), DEFAULT_TIMEOUT)?;
+            let value = json_response(response)?;
+            print_ack(&value, "Cleared all attempts");
         }
         MailCmd::Attempts { limit, json } => {
             let params: Vec<(&str, String)> = match limit {
@@ -985,4 +1580,73 @@ fn run_inner(args: MailArgs) -> MailResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{mpsc, Mutex};
+
+    static SERVE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn startup_timeout_validation_enforces_documented_bounds() {
+        assert!(validate_startup_timeout(0).is_err());
+        assert!(validate_startup_timeout(MAX_STARTUP_TIMEOUT_MS + 1).is_err());
+        assert_eq!(validate_startup_timeout(1).unwrap(), Duration::from_millis(1));
+        assert_eq!(
+            validate_startup_timeout(MAX_STARTUP_TIMEOUT_MS).unwrap(),
+            Duration::from_millis(MAX_STARTUP_TIMEOUT_MS)
+        );
+    }
+
+    #[test]
+    fn startup_deadline_cancels_delayed_start_without_binding_listeners() {
+        let _guard = SERVE_TEST_LOCK.lock().unwrap();
+        SERVE_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let opts = ServeStartOptions {
+            project_id: "default".into(),
+            temp: true,
+            config_dir: None,
+            smtp_host: Some("127.0.0.1".into()),
+            smtp_port: Some(0),
+            api_host: Some("127.0.0.1".into()),
+            api_port: Some(0),
+            no_api: true,
+            auth_user: None,
+            auth_password_env: None,
+            ready_file: None,
+            startup_timeout_ms: 80,
+            as_json: true,
+        };
+        let res = start_serve_with_deadline(
+            opts,
+            Some(Box::new(move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(2));
+            })),
+        );
+        assert!(entered_rx.recv_timeout(Duration::from_secs(2)).is_ok());
+        assert!(matches!(res, Err(Fail::Timeout)));
+        let _ = release_tx.send(());
+        SERVE_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[test]
+    fn cli_client_rejects_non_loopback_and_wildcard_urls() {
+        for bad in [
+            "http://0.0.0.0:8025",
+            "http://[::]:8025",
+            "http://example.com:8025",
+            "https://127.0.0.1:8025",
+            "http://192.168.1.10:8025",
+        ] {
+            assert!(Client::new(bad).is_err(), "expected rejection for {bad}");
+        }
+        assert!(Client::new("http://127.0.0.1:8025").is_ok());
+        assert!(Client::new("http://[::1]:8025").is_ok());
+        assert!(Client::new("http://localhost:8025").is_ok());
+    }
 }

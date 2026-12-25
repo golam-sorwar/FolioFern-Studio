@@ -2,3 +2,5 @@ dist
 src/bindings
 src-tauri
 pnpm-lock.yaml
+src/lib/mail-support.json
+src/lib/spam/rules.json

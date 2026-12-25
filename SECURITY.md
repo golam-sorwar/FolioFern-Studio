@@ -8,6 +8,10 @@ Include the affected version, operating system, expected behaviour, observed imp
 
 If you accidentally exposed a credential, revoke or rotate it immediately. Never include the credential in your report.
 
+## JSON Studio
+
+File handles travel through the broker. The worker bounds UTF-8 reads and rejects XML document types and external entities. The editor treats text as data. Schema references are refused and generated code and SQL are never run. Copy and save are explicit and can include secrets. CSV export prefixes potential spreadsheet formulas with an apostrophe. Review exported data before opening it elsewhere.
+
 ## Supported versions
 
 Security fixes target the [latest stable release](https://github.com/golam-sorwar/QuireHut/releases/latest). Older versions have no guaranteed backports. Reports affecting the development branch are welcome. If you use 0.4.0, update before relying on redaction.

@@ -6,6 +6,10 @@ use ff_core::{
     *,
 };
 use ff_mail::{MailInboxQuery, MailProject};
+
+fn default_true() -> bool {
+    true
+}
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -488,7 +492,22 @@ pub enum Command {
     MailStopProject {
         project: String,
     },
+    MailStartSmtp {
+        project: String,
+    },
+    MailStopSmtp {
+        project: String,
+    },
+    MailStartApi {
+        project: String,
+    },
+    MailStopApi {
+        project: String,
+    },
     MailTestConnection {
+        project: String,
+    },
+    MailTestApi {
         project: String,
     },
     MailSendSample {
@@ -506,6 +525,37 @@ pub enum Command {
         id: i64,
         #[serde(default)]
         mark_read: bool,
+    },
+    MailInlineImages {
+        project: String,
+        id: i64,
+    },
+    MailAttachmentPreview {
+        project: String,
+        id: i64,
+        index: u32,
+    },
+    MailAttachmentPdfPage {
+        project: String,
+        id: i64,
+        index: u32,
+        page: u32,
+        #[serde(default)]
+        max: u32,
+    },
+    MailCheckpoint {
+        project: String,
+    },
+    MailRetentionPreview {
+        project: String,
+        retention_days: u32,
+        max_messages: u32,
+        #[serde(default)]
+        max_bytes: u64,
+        #[serde(default)]
+        max_attempts: u32,
+        #[serde(default = "default_true")]
+        protect_starred: bool,
     },
     MailSetFlags {
         project: String,
@@ -526,6 +576,9 @@ pub enum Command {
         ids: Vec<i64>,
     },
     MailClearInbox {
+        project: String,
+    },
+    MailClearAttempts {
         project: String,
     },
     MailAttempts {

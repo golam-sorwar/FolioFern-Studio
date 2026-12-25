@@ -1,7 +1,7 @@
 /** Offline developer tools catalogue, pure local helpers, privacy maskers, and sandboxed worker dispatch. */
 import { call } from '@/lib/bridge';
 import { copyText } from '@/lib/clipboard';
-import { compactJson, readJson, writeJson, type JsonNode } from '@/lib/exact_json';
+import { readJson, writeJson } from '@/lib/exact_json';
 
 export { lookRegex, testRegexBounded, type RegexMatchItem, type RegexResult } from '@/lib/regex';
 
@@ -82,35 +82,43 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
   {
     id: 'structured',
     code: 'U01',
-    title: 'Structured Data',
+    title: 'JSON Studio',
     category: 'Data',
-    summary: 'Format, minify, check and compare JSON on this computer.',
-    keywords: ['json', 'format', 'minify', 'validate', 'compare', 'diff', 'u01'],
+    summary: 'Inspect, format, compare and convert structured data or generate code from JSON.',
+    keywords: [
+      'json',
+      'format',
+      'minify',
+      'validate',
+      'compare',
+      'diff',
+      'u01',
+      'u02',
+      'tree',
+      'graph',
+      'table',
+      'yaml',
+      'xml',
+      'csv',
+      'toml',
+      'typescript',
+      'dart',
+      'php',
+      'sql',
+      'insert',
+      'model',
+      'codegen',
+      'formatter',
+      'validator',
+      'schema',
+      'repair',
+      'to',
+    ],
     example: {
       label: 'Sample JSON record',
       mode: 'format',
       input: '{"service":"quirehut","version":2,"offline":true,"actions":["format","minify","compare"]}',
       secondaryInput: '{"service":"quirehut","version":3,"offline":true,"actions":["format","compare"]}',
-    },
-  },
-  {
-    id: 'codegen',
-    code: 'U02',
-    title: 'Code from JSON',
-    category: 'Code',
-    summary: 'Generate TypeScript interfaces, Dart models, PHP classes, or SQL INSERT statements from records.',
-    keywords: ['typescript', 'dart', 'php', 'sql', 'insert', 'model', 'codegen', 'u02'],
-    example: {
-      label: 'Sample invoice rows',
-      mode: 'typescript',
-      input: JSON.stringify(
-        [
-          { id: 101, customer: 'Northwind', amount: 249.5, paid: true },
-          { id: 102, customer: 'Contoso', amount: 89.0, paid: false },
-        ],
-        null,
-        2,
-      ),
     },
   },
   {
@@ -2112,226 +2120,7 @@ export function formatJsonLocal(
 
 /* ─────────────────────────── U02: code from records ─────────────────────────── */
 
-/** Rows times fields. Above this the text would be too large to show. */
-const MOST_CELLS = 1_000_000;
-
-type Kind = 'int' | 'float' | 'bool' | 'string' | 'array' | 'object';
-
-interface RecordField {
-  name: string;
-  /** Some records do not have it. */
-  missing: boolean;
-  /** Some records hold null. */
-  empty: boolean;
-  kinds: Set<Kind>;
-  /** A whole number that does not fit in 64 bits. */
-  long: boolean;
-}
-
-function fieldsOf(records: Map<string, JsonNode>[], names: Set<string>): RecordField[] {
-  return [...names].map((name) => {
-    const field: RecordField = { name, missing: false, empty: false, kinds: new Set(), long: false };
-    for (const record of records) {
-      const value = record.get(name);
-      if (!value) field.missing = true;
-      else if (value.kind === 'null') field.empty = true;
-      else if (value.kind === 'boolean') field.kinds.add('bool');
-      else if (value.kind !== 'number') field.kinds.add(value.kind);
-      else if (/^-?\d+$/.test(value.text)) {
-        field.kinds.add('int');
-        const whole = BigInt(value.text);
-        field.long ||= whole !== BigInt.asIntN(64, whole);
-      } else field.kinds.add('float');
-    }
-    return field;
-  });
-}
-
-/** A name that may be used as it is, once, in the generated language. */
-function identifier(name: string, unwanted: RegExp, reserved: ReadonlySet<string>, used: Set<string>): string {
-  let plain = name.replace(unwanted, '_').replace(/^_+/, '') || 'field';
-  if (/^\d/.test(plain)) plain = `field${plain}`;
-  if (reserved.has(plain)) plain = `${plain}_`;
-  let free = plain;
-  for (let n = 2; used.has(free); n += 1) free = `${plain}${n}`;
-  used.add(free);
-  return free;
-}
-
-const DART_RESERVED = new Set(
-  (
-    'assert async await break case catch class const continue default do else enum extends false final finally for if in ' +
-    'is new null rethrow return super switch this throw true try var void when while with yield ' +
-    'int double num bool String List Map Object BigInt dynamic hashCode runtimeType toString noSuchMethod'
-  ).split(' '),
-);
-const TYPE_WORDS = new Set(
-  (
-    'abstract arguments as async await boolean break case catch class const continue debugger declare default delete do else enum ' +
-    'eval export extends false finally for from function if implements import in instanceof interface let module namespace new null ' +
-    'number object package private protected public return static string super switch symbol this throw true try typeof var void ' +
-    'while with yield any bigint never undefined unknown'
-  ).split(' '),
-);
-const PHP_TYPES = new Set(
-  (
-    'and array callable clone die echo elseif empty enddeclare endfor endforeach endif endswitch endwhile exit final float foreach ' +
-    'global goto include include_once insteadof int isset iterable list match mixed or parent print readonly require require_once ' +
-    'self trait unset use xor bool resource numeric __halt_compiler fn yield'
-  ).split(' '),
-);
-const DART_TYPES = new Set(
-  (
-    'abstract as base covariant deferred export extension external factory Function get hide implements import interface late ' +
-    'library mixin Never Null on operator part required sealed set show static typedef _'
-  ).split(' '),
-);
-const PHP_RESERVED = new Set(['this', 'GLOBALS']);
-
-const typeScript = (field: RecordField): string => {
-  const names: Record<Kind, string> = {
-    int: 'number',
-    float: 'number',
-    bool: 'boolean',
-    string: 'string',
-    array: 'unknown[]',
-    object: 'object',
-  };
-  const types = new Set([...field.kinds].map((k) => names[k]));
-  if (field.empty) types.add('null');
-  return [...types].join(' | ');
-};
-
-function dartLine(field: RecordField, name: string): string {
-  const kinds = new Set(field.kinds);
-  let type = 'Object';
-  if (kinds.has('float') && [...kinds].every((k) => k === 'int' || k === 'float')) type = kinds.has('int') ? 'num' : 'double';
-  else if (kinds.size === 1) {
-    const [only] = kinds;
-    type = {
-      int: field.long ? 'BigInt' : 'int',
-      float: 'double',
-      bool: 'bool',
-      string: 'String',
-      array: 'List<dynamic>',
-      object: 'Map<String, dynamic>',
-    }[only!];
-  }
-  const optional = field.missing || field.empty || !kinds.size;
-  return `  final ${type}${optional ? '?' : ''} ${name};`;
-}
-
-function phpType(field: RecordField): string {
-  const kinds = new Set(field.kinds);
-  if (kinds.has('float')) kinds.delete('int');
-  const names: Record<Kind, string> = {
-    int: 'int',
-    float: 'float',
-    bool: 'bool',
-    string: 'string',
-    array: 'array',
-    object: 'array',
-  };
-  const types = [...new Set([...kinds].map((k) => names[k]))];
-  if (!types.length) return 'mixed';
-  if (!field.missing && !field.empty) return types.join('|');
-  return types.length === 1 ? `?${types[0]}` : `${types.join('|')}|null`;
-}
-
-const sqlName = (name: string) => `"${name.replace(/"/g, '""')}"`;
-const sqlText = (text: string) => `'${text.replace(/'/g, "''")}'`;
-
-function sqlValue(value: JsonNode | undefined): string {
-  if (!value || value.kind === 'null') return 'NULL';
-  if (value.kind === 'number') return value.text;
-  if (value.kind === 'boolean') return value.value ? 'TRUE' : 'FALSE';
-  return sqlText(value.kind === 'string' ? value.value : compactJson(value));
-}
-
-export function generateCodeFromJson(
-  input: string,
-  target: 'typescript' | 'dart' | 'php' | 'sql',
-  typeName = 'RecordItem',
-): { ok: boolean; output: string; error: string | null } {
-  const refuse = (error: string) => ({ ok: false, output: '', error });
-  const read = readJson(input);
-  if (!read.ok) return refuse(read.error);
-  const rows = read.root.kind === 'array' ? read.root.items : [read.root];
-  if (!rows.length) return refuse('Provide a JSON object or an array of objects.');
-  const records: Map<string, JsonNode>[] = [];
-  for (const [i, row] of rows.entries()) {
-    if (row.kind !== 'object') {
-      return refuse(
-        read.root.kind === 'array'
-          ? `Item ${i + 1} is not an object, so nothing was generated.`
-          : 'Provide a JSON object or an array of objects.',
-      );
-    }
-    const record = new Map<string, JsonNode>();
-    for (const [name, value] of row.entries) {
-      if (record.has(name)) return refuse(`“${name}” is written more than once in one object. Remove the repeat first.`);
-      record.set(name, value);
-    }
-    records.push(record);
-  }
-  const names = new Set(records.flatMap((record) => [...record.keys()]));
-  if (!names.size) return refuse('The records have no fields.');
-  if (records.length * names.size > MOST_CELLS) return refuse('There are too many records and fields to show at once.');
-  const fields = fieldsOf(records, names);
-  const cleaned = typeName.replace(/[^A-Za-z0-9_]/g, '') || 'RecordItem';
-  const reserved =
-    target === 'dart'
-      ? DART_RESERVED.has(cleaned) || DART_TYPES.has(cleaned)
-      : target === 'php'
-        ? TYPE_WORDS.has(cleaned.toLowerCase()) || PHP_TYPES.has(cleaned.toLowerCase())
-        : TYPE_WORDS.has(cleaned);
-  const safeName = /^\d/.test(cleaned) ? `T${cleaned}` : reserved ? `${cleaned}Item` : cleaned;
-  const done = (output: string) => ({ ok: true, output, error: null });
-
-  if (target === 'typescript') {
-    const lines = fields.map((f) => {
-      const name = /^[A-Za-z_$][\w$]*$/.test(f.name) ? f.name : JSON.stringify(f.name);
-      return `  ${name}${f.missing ? '?' : ''}: ${typeScript(f)};`;
-    });
-    return done(`export interface ${safeName} {\n${lines.join('\n')}\n}`);
-  }
-  // Where a name had to change, the one in the data is noted above it.
-  const note = (name: string, used: string) =>
-    name === used ? '' : `  // JSON key: ${JSON.stringify(name).replace(/\?>/g, '? >')}\n`;
-  if (target === 'dart') {
-    const used = new Set<string>([safeName]);
-    const named = fields.map((f) => ({ f, name: identifier(f.name, /[^A-Za-z0-9_$]/g, DART_RESERVED, used) }));
-    const lines = named.map(({ f, name }) => note(f.name, name) + dartLine(f, name));
-    const ctor = named.map(({ f, name }) => `    ${f.missing || f.empty || !f.kinds.size ? '' : 'required '}this.${name},`);
-    return done(`class ${safeName} {\n${lines.join('\n')}\n\n  const ${safeName}({\n${ctor.join('\n')}\n  });\n}`);
-  }
-  if (target === 'php') {
-    const used = new Set<string>();
-    const props = fields.map((f) => {
-      const name = identifier(f.name, /[^A-Za-z0-9_\u0080-\uffff]/g, PHP_RESERVED, used);
-      return `${note(f.name, name)}    public ${phpType(f)} $${name},`;
-    });
-    return done(`final class ${safeName}\n{\n  public function __construct(\n${props.join('\n')}\n  ) {}\n}`);
-  }
-
-  // SQL INSERT, with the quoting of the SQL standard.
-  if (fields.some((f) => !f.name || f.name.includes('\0'))) return refuse('A field name can’t be used as an SQL column.');
-  if (typeName.includes('\0')) return refuse('An SQL table name cannot contain a null character.');
-  // Keep the existing lowercase convention for ordinary names. Preserve quoted identifiers verbatim.
-  const table = sqlName(/^[A-Za-z_][A-Za-z0-9_]*$/.test(typeName) ? typeName.toLowerCase() : typeName || 'recorditem');
-  const columns = fields.map((f) => sqlName(f.name)).join(', ');
-  const statements: string[] = [];
-  for (const record of records) {
-    const values = fields.map((f) => sqlValue(record.get(f.name)));
-    if (values.some((v) => v.includes('\0'))) return refuse('A value holds a null character, which SQL text can’t carry.');
-    statements.push(`INSERT INTO ${table} (${columns}) VALUES (${values.join(', ')});`);
-  }
-  // MySQL reads a backslash inside quotes as the start of an escape unless it is told not to.
-  if (statements.some((line) => line.includes('\\'))) {
-    statements.unshift('-- Holds backslashes. In MySQL, turn on NO_BACKSLASH_ESCAPES and ANSI_QUOTES first.');
-  }
-  return done(statements.join('\n'));
-}
+export { generateCodeFromJson } from './studio/generate';
 
 export function transformTextLocal(
   input: string,

@@ -419,7 +419,7 @@ html:has(.q-search[open]) { overflow: hidden }
 .q-flow li:last-child::after { animation-delay: 1.2s }
 @keyframes q-send { 0% { translate: 0; opacity: 0 } 15%, 80% { opacity: 1 } 100% { translate: 35px; opacity: 0 } }
 .q-scene-email .q-window { max-width: max(660px, min(900px, 64vw)); margin: auto }
-.q-scene-email .q-window img { aspect-ratio: 16 / 9.4; object-fit: cover; object-position: top }
+.q-scene-email .q-window img { height: auto }
 .q-safe { display: flex; align-items: center; justify-content: center; gap: 9px; width: fit-content; margin: 26px auto 0; padding: 8px 18px; border-radius: 999px; font-size: 14px; background: var(--vp-c-bg); box-shadow: 0 0 0 1px var(--vp-c-divider) }
 .q-safe svg { flex: none; color: var(--q-amber-deep) }
 .q-footer a:focus-visible, .q-head a:focus-visible { outline-color: var(--q-mint) !important }
@@ -540,7 +540,7 @@ html:has(.q-search[open]) { overflow: hidden }
 /* The roof and the tail of the logo, resting in the corner */
 .q-head::before, .q-head::after { content: ''; position: absolute; z-index: 0; right: -34px; width: 190px; height: 150px }
 .q-head::before { top: -46px; background: var(--q-mint); clip-path: polygon(0 0, 46% 0, 100% 52%, 100% 100%, 62% 100%, 62% 66%) }
-.q-head::after { bottom: -62px; background: var(--q-amber); clip-path: polygon(34% 0, 62% 0, 100% 62%, 100% 100%, 82% 100%) }
+.q-head::after { bottom: -62px; right: -98px; background: var(--q-amber); clip-path: polygon(34% 0, 62% 0, 100% 62%, 100% 100%, 82% 100%) }
 .q-head > * { position: relative; z-index: 1 }
 .vp-doc .q-head h1 { margin: 10px 0 0; color: #fff; font-size: clamp(28px, 4vw, 42px); font-weight: 700; line-height: 1.12; letter-spacing: -.035em; text-wrap: balance }
 .vp-doc .q-head p { margin: 14px 0 0; max-width: 62ch; font-size: 15.5px; line-height: 1.7 }
@@ -564,6 +564,8 @@ html:has(.q-search[open]) { overflow: hidden }
 .q-cards .q-chip { grid-row: span 2; align-self: center }
 .q-cards strong { font-size: 15px; font-weight: 700; line-height: 1.4 }
 .q-cards small { font-size: 13px; line-height: 1.45; color: var(--vp-c-text-2) }
+.vp-doc #other-tools { scroll-margin-block-start: 120px }
+.vp-doc .q-cards a:hover { background: var(--vp-c-bg-soft); border-color: var(--vp-c-brand-1) }
 
 .q-guide .vp-doc h2 { margin-top: 52px; border-top: 0; padding-top: 0; font-size: 27px; font-weight: 750; letter-spacing: -.03em }
 .q-guide .vp-doc h3 { margin-top: 36px; font-weight: 700 }
@@ -635,6 +637,7 @@ html:has(.q-search[open]) { overflow: hidden }
   .q-footer-brand { grid-column: 1 / -1 }
 }
 @media (max-width: 640px) {
+  .q-head::after { right: -110px }
   .q-promises, .q-bento, .vp-doc ul.q-cards { grid-template-columns: minmax(0, 1fr) }
   .q-bento a.wide { grid-column: auto }
   .q-jobs { grid-template-columns: minmax(0, 1fr) }

@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitepress'
 import { technical } from './audience.mjs'
-import { metadata, repo, site } from './metadata.mjs'
+import { guides, metadata, repo, site } from './metadata.mjs'
 import { searchAccessibility, searchBox } from './search.mjs'
 
 const group = (text, pages) => ({
@@ -19,7 +19,7 @@ const everydayPages = [
 ]
 const technicalPages = [
   group('Developers and IT', [
-    ['Overview', 'developers'], ['Developer Tools and email', 'developer-tools'], ['Command line', 'cli'],
+    ['Overview', 'developers'], ['Developer Tools', 'developer-tools'], ['Command line', 'cli'],
     ['Security model', 'security']
   ]),
   group('Technical reference', [
@@ -61,7 +61,7 @@ export default defineConfig({
       // Give the main sections a heading banner without changing how the guides read on GitHub.
       md.core.ruler.push('page-head', state => {
         const name = state.env.relativePath?.replace(/\.md$/, '')
-        const banner = ['help', 'tools', 'developers', 'privacy', 'start'].includes(name)
+        const banner = guides.includes(name)
         if (!banner && !technical.includes(name)) return
         const start = state.tokens.findIndex(token => token.type === 'heading_open' && token.tag === 'h1')
         if (start < 0) return

@@ -1,13 +1,15 @@
 <script setup lang="ts">
-/** Hideable offline Developer Tools workspace (U01–U08) with explicit local copy/save and strict privacy defaults. */
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+/** Developer tools share the workspace and keep copying and saving explicit. */
+import { nextTick, computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import WorkspaceSize from '@/components/WorkspaceSize.vue';
 import { asError, call } from '@/lib/bridge';
 import EmailSandboxView from '@/views/EmailSandboxView.vue';
 import type { IconName } from '@/lib/icons';
 import { unsaved } from '@/lib/store';
+import { useVisible } from '@/lib/shortcuts';
 import { explain } from '@/lib/format';
-import { compareJsonSemantic } from '@/lib/exact_json';
+import JsonStudio from '@/components/studio/JsonStudio.vue';
 import { REGEX_TEXT_LIMIT } from '@/lib/regex';
 import {
   UNVERIFIED_JWT_BADGE,
@@ -22,7 +24,6 @@ import {
   devToolById,
   formatEnvDiffPreview,
   formatJsonLocal,
-  generateCodeFromJson,
   generateUuidV4,
   htmlCheckReport,
   htmlFacts,
@@ -50,42 +51,38 @@ const props = withDefaults(
   defineProps<{
     id?: string;
     initialTool?: DevToolId;
+    studioMode?: string;
     routeSerial?: number;
-    hidden?: boolean;
   }>(),
   {
     id: 'devtools',
     initialTool: 'structured',
-    hidden: false,
   },
 );
 
-const emit = defineEmits<{
-  'update:hidden': [hidden: boolean];
-}>();
-
-const isHidden = ref<boolean>(props.hidden);
+const expanded = ref(false);
+const visible = useVisible();
+const panel = ref<HTMLElement>();
+function restore(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || !expanded.value) return;
+  event.preventDefault();
+  expanded.value = false;
+  void nextTick(() => panel.value?.querySelector<HTMLButtonElement>('.workspace-size')?.focus());
+}
 const searchQuery = ref('');
-const activeToolId = ref<DevToolId>(props.initialTool);
+const activeToolId = ref<DevToolId>(props.initialTool === 'codegen' ? 'structured' : props.initialTool);
+const jsonStudio = ref<InstanceType<typeof JsonStudio>>();
+const jsonActive = computed(() => activeToolId.value === 'structured');
+const jsonDirty = ref(false);
 const statusMessage = ref('');
 const saving = ref(false);
 
-watch(
-  () => props.hidden,
-  (next) => {
-    isHidden.value = next;
-  },
-);
 watch([() => props.initialTool, () => props.routeSerial], ([next]) => {
   selectTool(next);
+  if (next === 'codegen' || next === 'structured')
+    void nextTick(() => jsonStudio.value?.route(props.studioMode === 'compare' ? 'compare' : next));
   if (!filteredTools.value.some((tool) => tool.id === next)) searchQuery.value = '';
-  if (isHidden.value) toggleHidden();
 });
-
-function toggleHidden() {
-  isHidden.value = !isHidden.value;
-  emit('update:hidden', isHidden.value);
-}
 
 const filteredTools = computed(() => searchDevTools(searchQuery.value));
 const tabStop = computed(
@@ -93,19 +90,23 @@ const tabStop = computed(
 );
 const activeTool = computed(() => devToolById(activeToolId.value));
 const toolIcons: Record<DevToolId, IconName> = {
-  structured: 'code',
+  structured: 'braces',
   codegen: 'code',
   text: 'text',
   utilities: 'sliders',
   'logs-env': 'doc',
   'http-jwt': 'shield',
   design: 'contrast',
-  email: 'folder',
+  email: 'mail',
   codes: 'grid',
 };
 
 function selectTool(id: DevToolId) {
-  activeToolId.value = id;
+  expanded.value = false;
+  activeToolId.value = id === 'codegen' ? 'structured' : id;
+  if (id === 'structured' && /code from json|typescript|codegen/i.test(searchQuery.value))
+    void nextTick(() => jsonStudio.value?.route('codegen'));
+  if (id === 'structured' && /diff|compare/i.test(searchQuery.value)) void nextTick(() => jsonStudio.value?.route('compare'));
   statusMessage.value = '';
 }
 
@@ -126,59 +127,6 @@ function onSidebarKeydown(event: KeyboardEvent, index: number) {
     el?.focus();
   }
 }
-
-/* ─────────────────────────── U01: Structured Data ─────────────────────────── */
-const u01Mode = ref<'format' | 'minify' | 'compare'>('format');
-const u01Input = ref('');
-const u01Secondary = ref('');
-
-/** Names written twice are kept, but whatever reads the JSON next may keep only one. */
-function repeatNote(...lists: string[][]): string {
-  const names = [...new Set(lists.flat())].map((n) => `“${n}”`);
-  if (!names.length) return '';
-  return `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} written more than once in one object. Nothing was removed.`;
-}
-
-const u01Preview = computed(() => {
-  if (!u01Input.value.trim()) return { text: '', error: '', note: '' };
-  if (u01Mode.value !== 'compare') {
-    const res = formatJsonLocal(u01Input.value, u01Mode.value === 'format' ? 2 : 0);
-    return { text: res.output, error: res.error ?? '', note: repeatNote(res.repeated) };
-  }
-  const compared = compareJsonSemantic(u01Input.value, u01Secondary.value || '{}');
-  if (!compared.ok) {
-    const label = compared.side === 'left' ? 'Left input' : 'Right input';
-    return { text: '', error: `${label}: ${compared.error}`, note: '' };
-  }
-  const note = repeatNote(compared.leftRepeated, compared.rightRepeated);
-  if (compared.equal) {
-    return { text: 'No differences.', error: '', note };
-  }
-  const diff: string[] = [];
-  for (const item of compared.diffs) {
-    const path = item.path || '/';
-    if (item.kind === 'added') {
-      diff.push(`+ ${path}: ${item.right}`);
-    } else if (item.kind === 'removed') {
-      diff.push(`- ${path}: ${item.left}`);
-    } else {
-      diff.push(`- ${path}: ${item.left}`);
-      diff.push(`+ ${path}: ${item.right}`);
-    }
-  }
-  return { text: diff.join('\n'), error: '', note };
-});
-
-/* ─────────────────────────── U02: Code from JSON ─────────────────────────── */
-const u02Target = ref<'typescript' | 'dart' | 'php' | 'sql'>('typescript');
-const u02TypeName = ref('InvoiceRecord');
-const u02Input = ref('');
-
-const u02Preview = computed(() => {
-  if (!u02Input.value.trim()) return { text: '', error: '' };
-  const res = generateCodeFromJson(u02Input.value, u02Target.value, u02TypeName.value);
-  return { text: res.output, error: res.error ?? '' };
-});
 
 /* ─────────────────────────── U03: Text & Encoding ─────────────────────────── */
 const u03Mode = ref<'base64-encode' | 'base64-decode' | 'url-encode' | 'url-decode' | 'html-escape' | 'unicode' | 'sort-dedup'>(
@@ -486,9 +434,11 @@ const u08Code = computed(() => {
 });
 // Typed or pasted text is lost with the tab, so closing and restarting ask first. An empty page does not.
 const holdsText = () =>
-  [u01Input, u01Secondary, u02Input, u03Input, u04Input, u04Pattern, u05LeftEnv, u05RightEnv, u05LogText]
+  jsonDirty.value ||
+  [u03Input, u04Input, u04Pattern, u05LeftEnv, u05RightEnv, u05LogText]
     .concat([u06JwtInput, u06HarInput, u07MarkupInput, u08EanInput, u08BarText, u08UrlPlain])
-    .some((field) => !!field.value) || [u08Wifi.ssid, u08Wifi.password, ...Object.values(u08VCard)].some((value) => !!value);
+    .some((field) => !!field.value) ||
+  [u08Wifi.ssid, u08Wifi.password, ...Object.values(u08VCard)].some((value) => !!value);
 unsaved.set(props.id, holdsText);
 onBeforeUnmount(() => unsaved.delete(props.id));
 const u08Svg = ref('');
@@ -519,9 +469,8 @@ watch(
 const currentPreviewText = computed(() => {
   switch (activeToolId.value) {
     case 'structured':
-      return u01Preview.value.text;
     case 'codegen':
-      return u02Preview.value.text;
+      return '';
     case 'text':
       return u03Preview.value.text;
     case 'utilities':
@@ -543,15 +492,6 @@ function loadExampleForActiveTool() {
   const ex = activeTool.value.example;
   statusMessage.value = `Loaded example: ${ex.label}.`;
   switch (activeToolId.value) {
-    case 'structured':
-      u01Mode.value = 'format';
-      u01Input.value = ex.input;
-      u01Secondary.value = ex.secondaryInput ?? '';
-      break;
-    case 'codegen':
-      u02Target.value = 'typescript';
-      u02Input.value = ex.input;
-      break;
     case 'text':
       u03Mode.value = 'base64-encode';
       u03Input.value = ex.input;
@@ -591,14 +531,6 @@ function loadExampleForActiveTool() {
 function clearActiveTool() {
   statusMessage.value = '';
   switch (activeToolId.value) {
-    case 'structured':
-      u01Input.value = '';
-      u01Secondary.value = '';
-      break;
-    case 'codegen':
-      u02Input.value = '';
-      u02TypeName.value = 'InvoiceRecord';
-      break;
     case 'text':
       u03Input.value = '';
       break;
@@ -693,7 +625,6 @@ async function handleSaveCode(format: 'svg' | 'png') {
 
 defineExpose({
   activeToolId,
-  isHidden,
   u05RevealSecrets,
   u06RevealHarSecrets,
   u06RevealHarBodies,
@@ -704,28 +635,16 @@ defineExpose({
 
 <template>
   <section class="devtools-shell" aria-label="Developer Tools Workspace">
-    <header class="devtools-header">
+    <header :inert="expanded" class="devtools-header">
       <div class="row wrap">
         <h1>Developer Tools</h1>
         <span class="chip">Offline</span>
         <span class="muted header-note">Local only — clipboard never read or written automatically</span>
       </div>
-      <div class="row">
-        <button
-          type="button"
-          class="btn quiet"
-          :aria-expanded="!isHidden"
-          aria-controls="devtools-workspace-body"
-          data-testid="toggle-devtools-btn"
-          @click="toggleHidden"
-        >
-          {{ isHidden ? 'Show Developer Tools' : 'Hide panel' }}
-        </button>
-      </div>
     </header>
 
-    <div v-if="!isHidden" id="devtools-workspace-body" class="devtools-body">
-      <aside class="devtools-sidebar scroll" aria-label="Developer tool picker">
+    <div class="devtools-body">
+      <aside :inert="expanded" class="devtools-sidebar scroll" aria-label="Developer tool picker">
         <div class="sidebar-search">
           <label class="sr" for="devtools-search">Search developer tools</label>
           <input
@@ -765,18 +684,20 @@ defineExpose({
         </nav>
 
         <p v-if="filteredTools.length === 0" class="muted empty-search" role="status">
-          No matching tool. Clear the filter to show all 9 tools.
+          No matching tool. Clear the filter to show all tools.
         </p>
       </aside>
 
       <div
         id="devtool-panel"
+        ref="panel"
+        @keydown.esc="restore"
         class="devtools-main"
-        :class="{ 'mail-main': activeTool.id === 'email' }"
+        :class="{ 'mail-main': activeTool.id === 'email', expanded: expanded && visible }"
         role="tabpanel"
         aria-labelledby="devtool-title"
       >
-        <div class="tool-topbar fit-760">
+        <div v-if="!jsonActive" class="tool-topbar fit-760">
           <div class="stack topbar-info">
             <div class="row wrap">
               <h2 id="devtool-title">{{ activeTool.title }}</h2>
@@ -810,49 +731,29 @@ defineExpose({
             </div>
             <p class="hint">{{ activeTool.summary }}</p>
           </div>
-          <div v-if="activeTool.id !== 'email'" class="row">
-            <button
-              type="button"
-              class="btn"
-              aria-label="Load example"
-              title="Load example"
-              data-testid="load-example-btn"
-              @click="loadExampleForActiveTool"
-            >
-              <AppIcon name="doc" :size="16" /><span class="bar-word">Load example</span>
-            </button>
-            <button type="button" class="btn quiet" aria-label="Clear" title="Clear" @click="clearActiveTool">
-              <AppIcon name="trash" :size="16" /><span class="bar-word">Clear</span>
-            </button>
+          <div class="row">
+            <template v-if="activeTool.id !== 'email'">
+              <button
+                type="button"
+                class="btn"
+                aria-label="Load example"
+                title="Load example"
+                data-testid="load-example-btn"
+                @click="loadExampleForActiveTool"
+              >
+                <AppIcon name="doc" :size="16" /><span class="bar-word">Load example</span>
+              </button>
+              <button type="button" class="btn quiet" aria-label="Clear" title="Clear" @click="clearActiveTool">
+                <AppIcon name="trash" :size="16" /><span class="bar-word">Clear</span>
+              </button>
+            </template>
+            <WorkspaceSize v-model="expanded" />
           </div>
         </div>
 
         <EmailSandboxView v-if="activeTool.id === 'email'" />
-        <template v-else>
-          <div v-if="activeToolId === 'structured'" class="option-bar" role="group" aria-label="JSON mode">
-            <button type="button" class="option-tab" :aria-pressed="u01Mode === 'format'" @click="u01Mode = 'format'">
-              Format
-            </button>
-            <button type="button" class="option-tab" :aria-pressed="u01Mode === 'minify'" @click="u01Mode = 'minify'">
-              Minify
-            </button>
-            <button type="button" class="option-tab" :aria-pressed="u01Mode === 'compare'" @click="u01Mode = 'compare'">
-              Compare
-            </button>
-          </div>
-          <div v-else-if="activeToolId === 'codegen'" class="option-bar" role="group" aria-label="Generated language">
-            <button type="button" class="option-tab" :aria-pressed="u02Target === 'typescript'" @click="u02Target = 'typescript'">
-              TypeScript
-            </button>
-            <button type="button" class="option-tab" :aria-pressed="u02Target === 'dart'" @click="u02Target = 'dart'">
-              Dart
-            </button>
-            <button type="button" class="option-tab" :aria-pressed="u02Target === 'php'" @click="u02Target = 'php'">PHP</button>
-            <button type="button" class="option-tab" :aria-pressed="u02Target === 'sql'" @click="u02Target = 'sql'">
-              SQL INSERT
-            </button>
-          </div>
-          <div v-else-if="activeToolId === 'utilities'" class="option-bar" role="group" aria-label="Utility">
+        <template v-else-if="!jsonActive">
+          <div v-if="activeToolId === 'utilities'" class="option-bar" role="group" aria-label="Utility">
             <button type="button" class="option-tab" :aria-pressed="u04Mode === 'regex'" @click="u04Mode = 'regex'">Regex</button>
             <button type="button" class="option-tab" :aria-pressed="u04Mode === 'uuid'" @click="u04Mode = 'uuid'">UUID v4</button>
             <button type="button" class="option-tab" :aria-pressed="u04Mode === 'timestamp'" @click="u04Mode = 'timestamp'">
@@ -940,67 +841,8 @@ defineExpose({
             </button>
           </div>
 
-          <!-- ─────────────── U01: Structured Data ─────────────── -->
-          <div v-if="activeToolId === 'structured'" class="workspace-grid">
-            <div class="pane">
-              <label class="label" for="u01-input">Input JSON</label>
-              <textarea
-                id="u01-input"
-                v-model="u01Input"
-                class="input code-area selectable"
-                rows="8"
-                placeholder='{"key":"value"}'
-              />
-              <template v-if="u01Mode === 'compare'">
-                <label class="label" for="u01-secondary">Compare against JSON</label>
-                <textarea
-                  id="u01-secondary"
-                  v-model="u01Secondary"
-                  class="input code-area selectable"
-                  rows="6"
-                  placeholder='{"key":"next"}'
-                />
-              </template>
-            </div>
-            <div class="pane">
-              <span class="label">Preview</span>
-              <p v-if="u01Preview.error" class="bad" role="alert">{{ u01Preview.error }}</p>
-              <p v-if="u01Preview.note" class="hint" role="status">{{ u01Preview.note }}</p>
-              <p v-if="u01Mode === 'compare'" class="hint">Compared as written: 1.0 and 1 count as different.</p>
-              <pre class="preview-box selectable" data-testid="preview-output">{{
-                u01Preview.text || 'Enter JSON or load an example.'
-              }}</pre>
-            </div>
-          </div>
-
-          <!-- ─────────────── U02: Schema & Codegen ─────────────── -->
-          <div v-else-if="activeToolId === 'codegen'" class="workspace-grid">
-            <div class="pane">
-              <div class="field">
-                <label class="label" for="u02-name">Type or table name</label>
-                <input id="u02-name" v-model="u02TypeName" class="input" type="text" />
-              </div>
-              <label class="label" for="u02-input">Sample JSON object or array</label>
-              <textarea
-                id="u02-input"
-                v-model="u02Input"
-                class="input code-area selectable"
-                rows="8"
-                placeholder='[{"id":1,"name":"Alpha"}]'
-              />
-            </div>
-            <div class="pane">
-              <span class="label">Generated {{ u02Target.toUpperCase() }} preview</span>
-              <p v-if="u02Preview.error" class="bad" role="alert">{{ u02Preview.error }}</p>
-              <p v-if="u02Target === 'sql'" class="hint">Quoted as standard SQL, as PostgreSQL and SQLite read it.</p>
-              <pre class="preview-box selectable" data-testid="preview-output">{{
-                u02Preview.text || 'Provide a JSON sample to generate code.'
-              }}</pre>
-            </div>
-          </div>
-
           <!-- ─────────────── U03: Text & Encoding ─────────────── -->
-          <div v-else-if="activeToolId === 'text'" class="workspace-grid">
+          <div v-if="activeToolId === 'text'" class="workspace-grid">
             <div class="pane">
               <div class="field">
                 <label class="label" for="u03-mode">Transform</label>
@@ -1621,6 +1463,14 @@ defineExpose({
             </div>
           </footer>
         </template>
+        <KeepAlive
+          ><JsonStudio
+            v-if="jsonActive"
+            ref="jsonStudio"
+            :initial="props.studioMode === 'compare' ? 'compare' : props.initialTool"
+            @dirty="jsonDirty = $event"
+            ><template #size><WorkspaceSize v-model="expanded" /></template></JsonStudio
+        ></KeepAlive>
       </div>
     </div>
   </section>
@@ -1644,14 +1494,21 @@ defineExpose({
   color: var(--ink);
 }
 
+.devtools-main.expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: var(--canvas);
+  padding: 16px;
+}
 .mail-main > .tool-topbar {
   flex: none;
 }
 
+/* The list and the open email scroll by themselves, so the bars above them stay in sight. */
 .mail-main > .email-sandbox {
-  flex: 1 0 auto;
-  height: auto;
-  min-height: 320px;
+  flex: 1 0 440px;
+  height: 0;
 }
 
 .devtools-header {

@@ -7,6 +7,7 @@ const kickers = {
   help: ['book', 'Manual'],
   tools: ['layers', 'Guides'],
   developers: ['code', 'For developers'],
+  'developer-tools': ['code', 'Desktop guide'],
   privacy: ['lock', 'Trust'],
   start: ['download', 'Get the app']
 }

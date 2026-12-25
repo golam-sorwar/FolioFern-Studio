@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { everyday, technical } from './audience.mjs'
+import { plain, preferTool } from './theme/search.js'
 
 const dist = '.vitepress/dist'
 const files = new Set(readdirSync(dist, { recursive: true }).map(name => name.replaceAll('\\', '/')))
@@ -22,6 +23,31 @@ for (const [file, html] of pages) {
   }
 }
 console.log('Verified', checked, 'internal links and assets on', pages.size, 'pages')
+
+// Keep the guide, its shortcuts and older bookmarks aligned with the desktop picker.
+const catalogue = readFileSync('../apps/desktop/src/lib/devtools.ts', 'utf8').match(/export const DEV_TOOLS\b.*?\n\];/s)?.[0] ?? ''
+const tools = [...catalogue.matchAll(/^\s+title: ['"]([^'"]+)['"]/gm)].map(([, title]) => title)
+const guide = pages.get('developer-tools.html')
+const cards = guide.match(/<ul [^>]*id="other-tools"[^>]*>(.*?)<\/ul>/s)?.[1] ?? ''
+const shortcuts = [...cards.matchAll(/<a href="#([^"]+)"[^>]*>.*?<strong>([^<]+)<\/strong>/gs)]
+const headings = [...guide.matchAll(/<h2 id="([^"]+)"[^>]*>(.*?)<\/h2>/gs)]
+if (!tools.length || shortcuts.length !== tools.length || headings.length !== tools.length) {
+  throw new Error('Expected one shortcut and heading per Developer Tool')
+}
+for (const [i, title] of tools.entries()) {
+  const [, id, label] = shortcuts[i]
+  if (title !== plain(label) || id !== headings[i][1] || title !== plain(headings[i][2])) {
+    throw new Error('Check the shortcut and heading for ' + title)
+  }
+  const target = { id: '/developer-tools.html#' + id }
+  for (const query of id === 'json-studio' ? [title, 'Structured Data', 'Code from JSON'] : [title]) {
+    if (preferTool([{ id: '/limits.html#' + id }, target], query)[0] !== target) throw new Error('Check search for ' + query)
+  }
+}
+for (const id of ['developer-tools-and-email-sandbox', 'email-sandbox', 'test-emails-locally']) {
+  if (!guide.includes('id="' + id + '"')) throw new Error('Missing Developer Tools bookmark #' + id)
+}
+console.log('Verified guides and shortcuts for', tools.length, 'Developer Tools')
 
 // Compare crawlable HTML with the actual sitemap, independently of the generator.
 const sitemap = readFileSync(join(dist, 'sitemap.xml'), 'utf8')

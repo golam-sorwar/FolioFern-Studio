@@ -1,11 +1,10 @@
 // What the search window shows, without markup.
-import { sections } from './nav.js'
+import { developerTools, sections } from './nav.js'
 
 const more = {
   start: ['download', 'Download and install'],
   'download-safety': ['shield', 'Download safety'],
   tools: ['pen', 'Tool guides'],
-  'developer-tools': ['code', 'Developer Tools and email'],
   recognition: ['scan', 'Text recognition tests'],
   models: ['layers', 'Optional models'],
   'limitations-reference': ['help', 'Gaps and platforms'],
@@ -20,6 +19,22 @@ export const plain = text => (text ?? '')
   .replace(/<[^>]*>/g, '')
   .replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, ten, hex, name) => ten || hex ? String.fromCodePoint(ten ? +ten : parseInt(hex, 16)) : written[name] ?? all)
   .replace(/[\u200b\s]+/g, ' ').trim()
+
+// A named tool should open its instructions before secondary mentions in formats and limits.
+const toolNames = new Map(developerTools.map(([, title, , hash]) => [title.toLowerCase(), hash]))
+toolNames.set('developer tools', '#developer-tools-and-email-sandbox')
+toolNames.set('code from json', '#json-studio')
+toolNames.set('structured data', '#json-studio')
+toolNames.set('qr code', '#qr-barcodes')
+toolNames.set('barcode', '#qr-barcodes')
+
+export function preferTool(hits, query) {
+  const hash = toolNames.get(query.toLowerCase())
+  if (!hash) return hits
+  const id = '/developer-tools.html' + hash
+  const target = hits.find(hit => hit.id === id)
+  return target ? [target, ...hits.filter(hit => hit !== target)] : hits
+}
 
 /** The best results, collected under the page they are on. The page with the best result is first. */
 export function groups(hits, technical, most = 16, each = 5) {

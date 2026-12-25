@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,6 +93,102 @@ async function reachable(page, what) {
 }
 
 const flows = {
+  async 'json-studio'({ page, answer, out, tool, view, press, shot }) {
+    await tool('Developer Tools');
+    const studio = view().getByRole('region', { name: 'JSON Studio' });
+    const input = studio.getByLabel('Input JSON', { exact: true });
+    const result = studio.getByLabel('Result', { exact: true });
+    const original = '{"orders":[{"id":9007199254740993,"name":"Atlas"},{"id":1.0,"name":"Luna"}]}';
+    const file = join(out, 'orders.json');
+    writeFileSync(file, original);
+    await answer(file);
+    await press('Open');
+    await studio.getByText('✓ Valid JSON').waitFor();
+    assert.equal(await input.inputValue(), original);
+    await press('Minify');
+    assert.equal(await result.inputValue(), original);
+    await press('Beautify');
+    await press('Expand workspace');
+    await page.waitForFunction(() => document.getElementById('devtool-panel')?.clientWidth === innerWidth);
+    const navigation = page.locator('.app > .side, .app > .skip, .app > .main > .tabs');
+    assert.equal(await navigation.count(), 3);
+    for (const control of await navigation.all()) assert.ok(await control.isHidden(), 'Expanded workspace hides background navigation from the keyboard');
+    await shot('studio-expanded');
+    await input.press('Escape');
+    for (const control of await navigation.all()) assert.ok(await control.isVisible(), 'Restore brings navigation back');
+    assert.equal(await input.inputValue(), original);
+    await shot('studio-format');
+    await press('Tree');
+    await studio.getByRole('button', { name: /orders.*array/ }).click();
+    await press('Generate from selection');
+    assert.match(await result.inputValue(), /id: number/);
+    await press('Dart');
+    assert.match(await result.inputValue(), /class InvoiceRecord/);
+    await press('Format');
+    await press('Compare');
+    await studio.getByLabel('Compare against JSON').fill(original.replace('1.0', '1'));
+    await studio.getByText('No differences.').waitFor();
+    await studio.getByLabel('Comparison', { exact: true }).selectOption({ label: 'As written' });
+    await studio.getByRole('button', { name: 'Next difference' }).waitFor();
+    await press('Format');
+    await input.fill("{name:'Atlas',}");
+    await press('Review fixes');
+    await press('Apply fixes');
+    assert.deepEqual(JSON.parse(await input.inputValue()), { name: 'Atlas' });
+    await press('Undo');
+    assert.equal(await input.inputValue(), "{name:'Atlas',}");
+    await input.fill(original);
+    await press('Convert');
+    await studio.getByLabel('Other format').selectOption('xml');
+    await result.waitFor();
+    assert.match(await result.inputValue(), /<id type="number">9007199254740993/);
+    await press('Use as input');
+    await page.waitForFunction(() => document.querySelector('#studio-result')?.value.includes('"orders"'));
+    assert.match(await result.inputValue(), /9007199254740993/);
+    await press('Format');
+    await press('Load example');
+    await press('Table');
+    await studio.getByRole('cell', { name: 'Atlas' }).waitFor();
+    await studio.getByLabel('Filter rows').fill('Luna');
+    const dest = join(out, 'records.csv');
+    await answer(dest);
+    await press('Save…');
+    await studio.getByText('Saved output locally.').waitFor();
+    assert.match(readFileSync(dest, 'utf8'), /Luna/);
+    assert.doesNotMatch(readFileSync(dest, 'utf8'), /Atlas/);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    await press('Graph');
+    await press('Fit');
+    await shot('studio-graph');
+    await studio.getByLabel('Search keys and values').fill('Atlas');
+    await studio.getByRole('button', { name: /name.*Atlas/ }).click();
+    await press('Tree');
+    await press('Edit');
+    await studio.getByLabel('JSON value', { exact: true }).fill('"Argo"');
+    await press('Apply edit');
+    assert.equal(JSON.parse(await input.inputValue())[0].name, 'Argo');
+    await press('Undo');
+    assert.equal(JSON.parse(await input.inputValue())[0].name, 'Atlas');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await press('Format');
+    await reachable(page, 'JSON Studio fits the minimum window');
+    await shot('studio-small');
+    await press('Options');
+    await studio.getByLabel('Short arrays inline').check();
+    await reachable(page, 'Formatting controls fit the minimum window');
+    await press('Done');
+    await input.press('ControlOrMeta+f');
+    await studio.getByLabel('Find text').fill('Atlas');
+    await studio.getByLabel('Replace with').fill('Argo');
+    await press('Replace all');
+    assert.equal(JSON.parse(await input.inputValue())[0].name, 'Argo');
+    await studio.getByLabel('Find text').press('Escape');
+    await input.fill(JSON.stringify(Array.from({ length: 600 }, (_, i) => ({ id: i }))));
+    await studio.getByText('✓ Valid JSON').waitFor();
+    assert.equal(JSON.parse(await result.inputValue()).length, 600);
+    await input.fill('{"last":true}');
+    assert.deepEqual(JSON.parse(await result.inputValue()), { last: true });
+  },
   async 'developer-tools'({ page, answer, out, tool, view, press }) {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await tool('Developer Tools');
@@ -4001,10 +4098,32 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await tool('Data Studio');
     await check('data', 1);
     await tool('Developer Tools');
+    await check('json-studio', 1);
+    await view().getByTestId('tool-tab-utilities').click();
     await check('developer', 1);
     await view().getByRole('tab', { name: /Email Sandbox/ }).click();
     await view().getByRole('searchbox', { name: 'Search emails' }).waitFor();
-    await check('email', 2);
+    // This screen shows icons alone at every size, so each needs a name and a hint.
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(150);
+      for (const bar of ['.mail-nav', '.mail-tools']) {
+        const { edge, tools } = await view().locator(bar).evaluate((host) => ({
+          edge: host.getBoundingClientRect().right,
+          tools: [...host.querySelectorAll('button')].map((e) => {
+            const at = e.getBoundingClientRect();
+            return { name: e.getAttribute('aria-label') ?? '', hint: e.title, icon: !!e.querySelector('svg'), right: at.right, middle: Math.round((at.top + at.bottom) / 12) };
+          }),
+        }));
+        assert.ok(tools.length >= 4, `email: ${bar} is missing tools at ${width}px`);
+        assert.equal(new Set(tools.map((t) => t.middle)).size, 1, `email: ${bar} takes a second row at ${width}px`);
+        for (const t of tools) {
+          assert.ok(t.name && t.hint && t.icon, `email: a tool has no name, hint or icon: ${JSON.stringify(t)}`);
+          assert.ok(t.right <= edge + 1, `email: ${t.name} is cut off at ${width}px`);
+        }
+      }
+      await shot(`bar-email-${width}`);
+    }
     await tool('Files');
     await check('files', 1);
     await tool('Capture and record', 'Capture & Record');
@@ -4060,6 +4179,197 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     ];
     assert.ok(last.x >= row.x && last.x + last.width <= row.x + row.width + 1, 'the open tab is out of sight');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'main');
+  },
+
+  async 'email-sandbox'({ page, shot, tool, view, log }) {
+    const basePort = 30000 + (Number(process.env.FF_PORT) || 4820) % 10000;
+    const smtpPort = basePort + 100;
+    const apiPort = basePort + 101;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await tool('Developer Tools');
+    await view().getByRole('tab', { name: /Email Sandbox/ }).click();
+    // The state is read from the service first.
+    await view().getByTestId('mail-status').filter({ hasText: 'Stopped' }).waitFor();
+    assert.match(await view().getByTestId('mail-smtp-status').innerText(), /SMTP: Stopped/);
+    assert.match(await view().getByTestId('mail-api-status').innerText(), /API: Stopped/);
+
+    // Configure isolated loopback ports and verify draft protection.
+    await view().getByTestId('mail-tab-setup').click();
+    const portInput = view().getByLabel('SMTP port');
+    await portInput.fill(String(smtpPort));
+    await view().getByTestId('mail-unsaved-badge').waitFor();
+    const draftExample = await view().getByTestId('mail-example-code').innerText();
+    assert.ok(!draftExample.includes(String(smtpPort)), 'unsaved draft must not leak into setup examples');
+    assert.ok(!draftExample.includes('/api/messages/clear') && !draftExample.includes('clear --yes'));
+    const apiInput = view().getByLabel('Local API port');
+    await view().locator('.advanced-settings summary').first().click();
+    await apiInput.fill(String(apiPort));
+    await view().getByTestId('mail-save-project').click();
+    await view().getByTestId('mail-unsaved-badge').waitFor({ state: 'detached' });
+    await shot('email-sandbox-setup');
+
+    // Start capture and send two synthetic sample emails.
+    await view().getByTestId('mail-start-stop').click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mail-smtp-status"]')?.textContent?.includes('Running'),
+    );
+    await view().getByTestId('mail-send-sample').click();
+    await view().getByText(/Sample captured/).waitFor();
+    await view().getByTestId('mail-send-sample').click();
+    await view().getByRole('button', { name: /Inbox/ }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.mail-row').length >= 2);
+
+    // Multi-select and compare two messages.
+    await view().getByTestId('mail-select').click();
+    const boxes = view().locator('.mail-row input[type="checkbox"]');
+    await boxes.nth(0).check();
+    await boxes.nth(1).check();
+    await view().getByRole('button', { name: 'Compare two messages' }).click();
+    await view().getByRole('region', { name: 'Message comparison' }).waitFor();
+    await view().getByRole('button', { name: 'Close' }).click();
+
+    // Open a message and inspect every tab.
+    await view().locator('.mail-row-main').first().click();
+    const frame = view().getByTestId('mail-preview-frame');
+    await frame.waitFor();
+    // The page reads where the links are. The email itself can still run nothing.
+    assert.equal(await frame.getAttribute('sandbox'), 'allow-same-origin');
+    await view().getByTestId('mail-show-images').check();
+    await view().getByTestId('mail-compare-widths').check();
+    await shot('email-sandbox-wide');
+    const panel = view().locator('#devtool-panel');
+    const previous = await panel.boundingBox();
+    await view().getByRole('button', { name: 'Expand workspace' }).click();
+    assert.ok((await panel.boundingBox()).width > previous.width);
+    assert.ok(await view().getByTestId('mail-compare-widths').isChecked());
+    assert.equal(await frame.count(), 2);
+    assert.ok(await frame.first().isVisible() && await frame.last().isVisible());
+    await shot('email-sandbox-expanded');
+    await view().getByRole('button', { name: 'Restore workspace' }).click();
+    assert.equal((await panel.boundingBox()).width, previous.width);
+    assert.ok(await view().getByTestId('mail-compare-widths').isChecked());
+    assert.equal(await frame.count(), 2);
+    assert.ok(await frame.first().isVisible() && await frame.last().isVisible());
+    for (const tab of ['text', 'html', 'headers', 'raw', 'checks', 'spam', 'tools', 'preview']) {
+      await view().getByTestId(`mail-detail-tab-${tab}`).click();
+    }
+
+    await view().getByTestId('mail-compare-widths').uncheck();
+
+    // Links open only when they are chosen, attached files fit the viewer, and spam is scored here.
+    const made = readFileSync(join(root, 'crates/pdf/tests/made/writer.pdf')).toString('base64');
+    const lines = [
+      'EHLO shop.test',
+      'MAIL FROM:<orders@example.com>',
+      'RCPT TO:<sam@example.org>',
+      'DATA',
+      [
+        'From: Harbour Shop <orders@example.com>',
+        'To: sam@example.org',
+        'Subject: Confirm your address',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary=part',
+        '',
+        '--part',
+        'Content-Type: text/html; charset=utf-8',
+        '',
+        '<html><body><p><a href="http://localhost:3000/verify?a=1&amp;b=2">Confirm</a></p>',
+        '<p><a href="https://example.net/login">https://example.org/login</a> <a href="file:///etc/hosts">File</a></p>',
+        '<script>parent.hacked = true</script></body></html>',
+        '--part',
+        'Content-Type: application/pdf; name="writer.pdf"',
+        'Content-Disposition: attachment; filename="writer.pdf"',
+        'Content-Transfer-Encoding: base64',
+        '',
+        made.replace(/.{76}/g, '$&\r\n'),
+        '--part--',
+        '.',
+      ].join('\r\n'),
+      'QUIT',
+    ];
+    await new Promise((done, fail) => {
+      const socket = connect(smtpPort, '127.0.0.1');
+      socket.on('data', (d) => /^\d{3} /m.test(d.toString()) && lines.length && socket.write(`${lines.shift()}\r\n`));
+      socket.on('close', done);
+      socket.on('error', fail);
+    });
+    await view().locator('.mail-row-main', { hasText: 'Confirm your address' }).first().click();
+    const opened = async () => (await log()).filter((l) => l.startsWith('link ') || l.startsWith('lookup ') || l.startsWith('visit '));
+    // Links stay strictly copy-only and never open a browser or trigger DNS/network calls.
+    await view().getByRole('button', { name: 'Copy link: Confirm', exact: true }).click();
+    await page.getByText(/Copied/i).first().waitFor();
+    await view().getByRole('button', { name: 'Copy link: https://example.org/login' }).click();
+    await page.getByText('This link goes somewhere else').waitFor();
+    await page.getByRole('button', { name: 'Copy target' }).click();
+    assert.deepEqual(await opened(), [], 'email links and checks must never open externally or look up domains');
+    assert.equal(await view().getByTestId('mail-link').count(), 2, 'a file address is no link');
+    assert.equal(await page.evaluate(() => window.hacked), undefined, 'the email ran something');
+    await shot('email-sandbox-links');
+    const cutOff = await view()
+      .locator('.detail-tabs')
+      .evaluate((e) => [...e.children].filter((t) => t.getBoundingClientRect().right > e.getBoundingClientRect().right + 1).length);
+    assert.equal(cutOff, 0, 'every tab of an email is in view');
+
+    await view().getByTestId('mail-files').getByRole('button', { name: /Preview/ }).click();
+    const stage = page.getByTestId('mail-attachment-stage');
+    await stage.locator('img').waitFor();
+    for (const [width, height] of [
+      [1024, 640],
+      [1280, 800],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await until(
+        () => stage.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight && e.clientWidth > innerWidth * 0.8),
+        `the page fits at ${width}`,
+      );
+    }
+    await shot('email-sandbox-file');
+    await page.keyboard.press('Escape');
+
+    // HTML checks (MailSupport) renders offline compatibility estimates and jumps to source lines.
+    await view().getByTestId('mail-detail-tab-checks').click();
+    await view().getByText('Mail app support').waitFor();
+    const supportLine = view().locator('[data-testid="mail-support-issue"] button.link').first();
+    if (await supportLine.count()) {
+      await supportLine.click();
+      await view().getByTestId('mail-source').waitFor();
+    }
+
+    await view().getByTestId('mail-detail-tab-spam').click();
+    await view().getByTestId('mail-spam-score').waitFor();
+    await view().getByTestId('mail-spam-rules').getByText('MISSING_DATE').waitFor();
+    await view().getByText('Add a correct Date header.').waitFor();
+    assert.equal(await view().getByTestId('mail-check-blacklists').count(), 0, 'online blacklist button must not exist');
+    assert.equal(await view().getByTestId('mail-blacklists').count(), 0, 'online blacklist section must not exist');
+    assert.deepEqual(await opened(), [], 'spam checks must remain 100% offline');
+    await shot('email-sandbox-spam');
+
+    // Narrow layout shows Back button and avoids horizontal overflow.
+    await page.setViewportSize({ width: 640, height: 700 });
+    await view().getByRole('button', { name: 'Back to inbox' }).click();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);
+    assert.equal(overflow, false, 'narrow viewport must not overflow horizontally');
+    await shot('email-sandbox-narrow');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Simulation warning banner and recovery.
+    await view().getByTestId('mail-tab-simulate').click();
+    await view().getByRole('button', { name: 'Preset: 451 retry once' }).click();
+    await view().getByRole('button', { name: 'Save rules' }).click();
+    await view().getByTestId('mail-sim-warning').waitFor();
+    await shot('email-sandbox-simulate');
+    await view().getByTestId('mail-disable-simulations').click();
+    await view().getByTestId('mail-sim-warning').waitFor({ state: 'detached' });
+
+    // Activity & storage view.
+    await view().getByTestId('mail-tab-activity').click();
+    await view().getByText('Recent activity (redacted)').waitFor();
+
+    // Stop sandbox cleanly.
+    await view().getByTestId('mail-start-stop').click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mail-smtp-status"]')?.textContent?.includes('Stopped'),
+    );
   },
 };
 
@@ -4151,7 +4461,7 @@ const expected = `
   images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
   objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
   languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
-  studio drawings papers device profiles jam clips access tool-bars small-window developer-tools data-studio updates reviewed-ledger
+  studio drawings papers device profiles jam clips access tool-bars small-window json-studio developer-tools data-studio updates reviewed-ledger email-sandbox
 `
   .trim()
   .split(/\s+/);

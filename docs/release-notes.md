@@ -39,6 +39,8 @@ Continue only if the checksum matches, you trust the source and your device poli
 
 ## New in 0.6.1
 
+- [JSON Studio](https://quirehut.golamsorwar.com/developer-tools.html#json-studio) brings formatting, comparison, conversion and code generation into one workspace. Expand any Developer Tool and press Escape to return.
+- [Email Sandbox](https://quirehut.golamsorwar.com/developer-tools.html#test-emails-locally) lets you compare preview widths, inspect attachments, check HTML and review local spam rules. Use the command line to start a temporary mailbox for automated tests.
 - Keeps ambiguous currency signs such as `$` separate from a default currency like `EUR` in Data Studio totals, checks inline currencies when matching currency is required, and flags mixed or unlabeled currencies.
 - Tightens macOS permissions so only the desktop app asks for microphone access when recording, and masks custom IP headers in `quirehut-cli har`.
 - Reports actual ICO dimensions after conversion, avoids panicking when `quirehut-cli languages` output is piped to a shorter viewer, and cleans up CLI help text and Mac installer error messages.
@@ -58,7 +60,7 @@ Your settings, history and recipes are kept. Check for an update in **Settings â
 - **Markdown:** write, check and publish documents with diagrams and formulas
 - **Video and sound:** convert, trim, crop, compress, or save the sound of a video
 - **Tables, folders and capture:** compare data and folders, and take pictures or recordings of the screen
-- **Developer Tools and Email Sandbox:** inspect JSON/HAR/logs and preview test emails locally without delivering them
+- [Developer Tools](https://quirehut.golamsorwar.com/developer-tools.html) includes JSON Studio, text and web utilities, log and traffic inspection, local email testing and barcode creation.
 - **Many files at once:** batches, recipes and a command line
 
 ## Good to know

@@ -128,6 +128,21 @@ const DIRECT: { phrase: string; tool: string; values: RouteValues }[] = [
   { phrase: 'sync folders', tool: 'files', values: { section: 'sync' } },
   { phrase: 'batch rename', tool: 'files', values: { section: 'rename' } },
   { phrase: 'offline transfer', tool: 'files', values: { section: 'transfer-manifest' } },
+  ...['structured data', 'json studio', 'json validator'].map((phrase) => ({
+    phrase,
+    tool: 'developer-tools' as const,
+    values: { utility: 'structured' },
+  })),
+  ...['json diff', 'compare json'].map((phrase) => ({
+    phrase,
+    tool: 'developer-tools',
+    values: { utility: 'structured', studio: 'compare' },
+  })),
+  ...['code from json', 'json to typescript'].map((phrase) => ({
+    phrase,
+    tool: 'developer-tools' as const,
+    values: { utility: 'codegen' },
+  })),
   { phrase: 'format json', tool: 'developer-tools', values: { utility: 'structured' } },
   { phrase: 'json formatter', tool: 'developer-tools', values: { utility: 'structured' } },
   { phrase: 'qr code', tool: 'developer-tools', values: { utility: 'codes' } },

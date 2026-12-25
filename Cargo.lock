@@ -1858,11 +1858,14 @@ dependencies = [
  "ff-core",
  "ff-export",
  "ff-jobs",
+ "ff-mail",
  "image",
+ "libc",
  "rpassword",
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

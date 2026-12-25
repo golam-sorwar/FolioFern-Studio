@@ -509,7 +509,8 @@ fn another_window_cannot_release_an_active_recording() {
             worker: Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../target/debug")
                 .join(format!("quirehut-worker{}", std::env::consts::EXE_SUFFIX)),
-            config: a.dir.path().join("config"),
+            // Share the active recording in the cache while keeping each mailbox private.
+            config: a.dir.path().join("other-config"),
             cache: a.dir.path().join("cache"),
             version: "test".into(),
         },

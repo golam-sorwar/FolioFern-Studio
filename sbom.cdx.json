@@ -275,6 +275,16 @@
    "purl": "pkg:cargo/anymap3@1.1.0"
   },
   {
+   "type": "file",
+   "name": "Apache SpamAssassin rules",
+   "version": "1942625",
+   "licenses": [
+    {
+     "expression": "Apache-2.0"
+    }
+   ]
+  },
+  {
    "type": "library",
    "name": "arboard",
    "version": "3.7.0",
@@ -812,6 +822,16 @@
     }
    ],
    "purl": "pkg:cargo/camino@1.2.6"
+  },
+  {
+   "type": "file",
+   "name": "Can I email",
+   "version": "2026-09-16",
+   "licenses": [
+    {
+     "expression": "MIT"
+    }
+   ]
   },
   {
    "type": "library",
