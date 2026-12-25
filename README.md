@@ -9,7 +9,7 @@ Free, open-source desktop software for Windows, macOS and Linux. Work offline wi
 
 [![Version](https://img.shields.io/github/v/release/golam-sorwar/QuireHut?color=0D5C36&label=version)](https://github.com/golam-sorwar/QuireHut/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/total?color=0D5C36&label=downloads)](https://github.com/golam-sorwar/QuireHut/releases)
-[![Tests](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml/badge.svg)](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml)
+[![Tests](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
