@@ -1,6 +1,8 @@
 # Signing the installers
 
-Operating system publisher checks are separate from Tauri updater signatures. If you see a warning, [verify the download](start.md#check-the-download) before proceeding.
+This page is for maintainers preparing releases. If you are downloading QuireHut and see a warning from your computer, read the [download safety guide](download-safety.md) instead.
+
+Operating system publisher checks are separate from Tauri updater signatures.
 
 ## Trial builds and releases
 
@@ -19,6 +21,8 @@ The workflow saves the pinned engines separately before compiling the app. A tri
 Updater verification is free and independent of operating system certificates. The release workflow reads the existing Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Only the public key belongs in `tauri.conf.json`.
 
 Before drafting a release, add a `## New in X.Y.Z` section to `docs/release-notes.md` matching the desktop package version. The workflow signs and verifies both Mac archives, the Windows setup executable, AppImage and Debian package. `scripts/updates.mjs` builds `latest.json` from these assets and their signatures. Check the draft contains the manifest and all five matching packages before publishing the corresponding `vX.Y.Z` tag.
+
+After publishing a release, refresh `docs/.vitepress/release-assets.json` with `node scripts/release-meta.mjs --dir <folder> --version X.Y.Z --published YYYY-MM-DD` (or `--gh-json <file>`) so download sizes and dates on the website match the published files without runtime API calls. Update the version and approximate sizes in the README download table at the same time.
 
 ## macOS
 

@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs'
+
 export const site = 'https://golam-sorwar.github.io/QuireHut/'
 export const repo = 'https://github.com/golam-sorwar/QuireHut'
+const releaseAssets = JSON.parse(readFileSync(new URL('./release-assets.json', import.meta.url), 'utf8'))
 
 const descriptions = {
   index: 'Edit PDFs, compress images, publish Markdown and compare spreadsheets offline. Download QuireHut free for Windows, macOS or Linux. No account needed.',
   start: 'Download the latest QuireHut installer for Windows, Apple silicon or Intel Macs, Ubuntu, Debian or AppImage. Verify the checksum, install and update.',
+  'download-safety': 'Understand Windows SmartScreen and macOS Gatekeeper warnings, check the official source and SHA256 checksum, and know when to stop.',
   tools: 'Compress a PDF to 500 KB, fill and sign forms, resize photos, make scans searchable and compare spreadsheets offline with step-by-step guides.',
   help: 'Find QuireHut settings for editing PDFs, image compression, Markdown Studio, Data Studio, screen capture, video conversion and batch jobs.',
   shortcuts: 'Use keyboard shortcuts to open files, find tools, edit documents and check for updates on Windows, Linux and macOS.',
@@ -28,6 +32,7 @@ const descriptions = {
 
 const titles = {
   start: 'Download and install for Windows, Mac and Linux',
+  'download-safety': 'Download safety and installer warnings',
   tools: 'Step-by-step guides for PDFs, images, data and media',
   help: 'User manual',
   developers: 'Developer tools and contributions',
@@ -66,7 +71,8 @@ export function metadata(page) {
       description,
       image: preview,
       applicationCategory: 'UtilitiesApplication',
-      operatingSystem: ['Windows', 'macOS', 'Linux'],
+      operatingSystem: 'Windows, macOS, Linux',
+      softwareVersion: releaseAssets.version,
       isAccessibleForFree: true,
       license: repo + '/blob/main/LICENSE',
       downloadUrl: new URL('start.html', site).href,

@@ -32,6 +32,9 @@ const repo = 'https://github.com/golam-sorwar/QuireHut'
         <a :href="repo + '/blob/main/LICENSE'">Apache 2.0 licence</a>
         <a :href="repo">Source on GitHub</a>
         <a :href="repo + '/releases/latest'">Latest release</a>
+        <a :href="withBase('/download-safety.html')">Download safety</a>
+        <a :href="repo + '/issues/new/choose'">Report a problem / Feedback</a>
+        <a :href="repo + '/security/advisories/new'">Security</a>
       </p>
     </div>
   </footer>

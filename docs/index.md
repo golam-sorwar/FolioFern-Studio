@@ -22,5 +22,5 @@ Save a copy and check it before you share it. Some tools offer to replace a file
 :::
 
 ::: details What if an installer or tool does not work?
-Start with [troubleshooting](troubleshooting.md) and [known limitations](limitations.md). These guides follow development. Check the [latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) for changes available to download.
+Start with [download safety](download-safety.md) for first-start publisher warnings, [troubleshooting](troubleshooting.md) and [known limitations](limitations.md). To share feedback or report a problem, [open an issue](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with made-up files only. Check the [latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) for changes available to download.
 :::

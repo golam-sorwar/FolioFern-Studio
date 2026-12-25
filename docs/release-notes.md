@@ -1,34 +1,41 @@
-Free PDF, picture and video tools that work entirely on your computer. No account, no uploads, no tracking.
-
-The desktop application and its command-line tools use the QuireHut name.
+Free PDF, picture and video tools that work on your computer. Your files stay local, no account or usage tracking is required, optional update checks start off, and the local Email Sandbox never delivers mail.
 
 ## Download
 
-| Your computer | Download | Then |
-| --- | --- | --- |
-| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-windows-x64-setup.exe) | Open the file |
-| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
-| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
-| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
+Sizes below are approximate (based on 0.6.0). Verify the actual file size and checksum on the release page before installing.
+
+| Your computer | Download | Approx. size | Then |
+| --- | --- | --- | --- |
+| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-windows-x64-setup.exe) | ~431 MB | Open the file |
+| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-macos-apple-silicon.dmg) | ~154 MB | Drag the application to *Applications* |
+| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-macos-intel.dmg) | ~162 MB | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64.deb) | ~168 MB | `sudo apt install ./QuireHut-linux-x64.deb` |
+| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64.AppImage) | ~236 MB | `chmod +x` the file and open it |
+| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup (.tar.gz)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/QuireHut-linux-x64-setup.tar.gz) | ~235 MB | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon.
 
+## Supporting files
+
+Everyday users only need one installer above plus [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/SHA256SUMS.txt) to verify it. The release also includes:
+
+- **Update packages and signatures** (`QuireHut-macos-apple-silicon.app.tar.gz`, `QuireHut-macos-intel.app.tar.gz`, `latest.json` and the five `.sig` files) used by **Settings → Updates**.
+- **Source archive** (`QuireHut-media-source.tar`) containing the corresponding source for bundled media engines.
+
 ## The first start
 
-The installers are not signed, so your computer asks you to confirm once.
+Windows and macOS may display an unknown publisher warning. Keep your system's protections turned on and check the file's SHA-256 checksum against [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/SHA256SUMS.txt) from the same release before opening it.
+
+- **Windows (PowerShell):** `Get-FileHash .\QuireHut-windows-x64-setup.exe -Algorithm SHA256`
+- **macOS (Terminal):** `shasum -a 256 QuireHut-macos-apple-silicon.dmg` (or `QuireHut-macos-intel.dmg`)
+- **Linux (Terminal):** `sha256sum QuireHut-linux-x64.deb` (or the `.AppImage` / `.tar.gz` you downloaded)
+
+Continue only if the checksum matches, you trust the source and your device policy allows it. Stop if your system detects malware or a damaged file.
 
 - **Windows:** at *Windows protected your PC*, choose **More info**, then **Run anyway**.
-- **Mac, the easy way:** open *Terminal* and paste this line instead of downloading. It installs or updates QuireHut and opens it, and macOS has nothing to ask. [Read the script](https://github.com/golam-sorwar/QuireHut/blob/main/packaging/install-mac.sh) first if you like.
+- **Mac (disk image):** drag **QuireHut** into *Applications* and open it once. At *"QuireHut" Not Opened*, choose **Done** (not *Move to Trash*). Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 
-  ```sh
-  curl -fsSL https://raw.githubusercontent.com/golam-sorwar/QuireHut/main/packaging/install-mac.sh | bash
-  ```
-
-- **Mac, with the disk image:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
-
-Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.1/SHA256SUMS.txt).
+**When to stop:** do not open the file if its SHA-256 does not match `SHA256SUMS.txt`, if you downloaded it from an unfamiliar source, or if your system reports a different warning such as malware. See the [download safety guide](https://github.com/golam-sorwar/QuireHut/blob/main/docs/download-safety.md) and the [install guide](https://github.com/golam-sorwar/QuireHut#install).
 
 ## New in 0.6.1
 
@@ -43,13 +50,15 @@ Your settings, history and recipes are kept. Check for an update in **Settings �
 
 ## What it does
 
-- **Edit PDFs:** rewrite paragraphs in their own fonts, and move, resize, restyle or delete text, pictures and shapes
-- **Work with PDFs:** comment, fill forms, redact, merge, split, compress, protect, sign and compare
-- **Markdown:** write, check and publish documents with diagrams and formulas
-- **Pictures:** resize, compress to an exact size, crop, adjust, remove backgrounds and convert
+- **Edit PDFs:** rewrite paragraphs in their own fonts when available (or a similar font with a warning), and move, resize, restyle or delete text, pictures and shapes
+- **Work with PDFs:** compress toward a target size, comment, fill forms, redact, merge, split, protect, sign, compare and extract tables to Excel
+- **Scans and OCR:** straighten phone photos, clean scans and recognise text in 60 languages offline
+- **Pictures:** resize, compress toward a target size, crop, adjust, remove backgrounds and convert
 - **Documents:** Office, web and Markdown files to PDF, and PDF to Office formats
+- **Markdown:** write, check and publish documents with diagrams and formulas
 - **Video and sound:** convert, trim, crop, compress, or save the sound of a video
 - **Tables, folders and capture:** compare data and folders, and take pictures or recordings of the screen
+- **Developer Tools and Email Sandbox:** inspect JSON/HAR/logs and preview test emails locally without delivering them
 - **Many files at once:** batches, recipes and a command line
 
 ## Good to know

@@ -4,20 +4,55 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Never attach a real or private document.** Make a small example that shows the same problem, or describe the file.
-        For a security problem, follow SECURITY.md instead of opening an issue.
-  - type: textarea
-    id: steps
-    attributes: { label: Steps, description: What you did, what you expected, and what happened }
-    validations: { required: true }
+        **Please do not share private files.** Never attach personal or confidential documents, passwords, credentials, or sensitive screenshots. Use a small made-up example that shows the same problem, or describe the file instead.
+
+        For a security issue, please use a [private security advisory](https://github.com/golam-sorwar/QuireHut/security/advisories/new) instead of a public issue.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Choose the closest match or select Other if you are unsure.
+      options:
+        - PDF editing, compress, merge, OCR, or tables
+        - Images
+        - Markdown
+        - Spreadsheets / Data Studio
+        - Video or audio
+        - Capture
+        - Files or batch
+        - Developer Tools / Email Sandbox
+        - Installer, first start, or update
+        - Documentation or website
+        - Other
+    validations:
+      required: true
   - type: input
     id: version
-    attributes: { label: Version and system, placeholder: 0.5.0 on Windows 11 }
-    validations: { required: true }
+    attributes:
+      label: Version and operating system
+      description: You can find the version in Settings → About.
+      placeholder: "QuireHut version from Settings → About, plus OS (for example: Windows 11, macOS 15 Apple chip, Ubuntu 24.04)"
+    validations:
+      required: true
+  - type: input
+    id: task
+    attributes:
+      label: What were you trying to do?
+      description: One short sentence is enough.
+      placeholder: "For example: Compress a 10-page PDF before sending it"
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: What you expected, and what actually happened
+      description: Include any message shown on screen and the shortest steps to see it again.
+    validations:
+      required: true
   - type: checkboxes
     id: private
     attributes:
       label: Example files
       options:
-        - label: Anything I attached is synthetic and contains no personal data.
+        - label: Anything I attached is made up (synthetic) and contains no private or personal data.
           required: true

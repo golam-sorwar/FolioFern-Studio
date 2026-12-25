@@ -9,7 +9,7 @@ const group = (text, pages) => ({
 })
 
 const everydayPages = [
-  group('Get started', [['Download and install', 'start'], ['Tool guides', 'tools'], ['User manual', 'help']]),
+  group('Get started', [['Download and install', 'start'], ['Download safety', 'download-safety'], ['Tool guides', 'tools'], ['User manual', 'help']]),
   group('Quick answers', [
     ['Shortcuts', 'shortcuts'], ['Troubleshooting', 'troubleshooting'], ['Supported formats', 'formats'],
     ['File limits', 'limits'], ['What it can’t do yet', 'limitations']
