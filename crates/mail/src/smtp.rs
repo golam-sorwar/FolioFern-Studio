@@ -51,7 +51,7 @@ fn write_line(stream: &mut TcpStream, line: &str) -> std::io::Result<()> {
     stream.flush()
 }
 
-fn read_line_bounded(reader: &mut BufReader<TcpStream>, max: usize) -> std::io::Result<Option<Vec<u8>>> {
+fn read_line_bounded(reader: &mut impl BufRead, max: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut buf = Vec::new();
     loop {
         let (count, cut) = {
@@ -90,12 +90,6 @@ fn read_command(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Str
         buf.pop();
     }
     Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
-}
-
-fn code_text(reply: &str) -> (u16, String) {
-    let mut parts = reply.splitn(2, ' ');
-    let code = parts.next().and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0);
-    (code, parts.next().unwrap_or("").trim().to_string())
 }
 
 fn strip_angle(v: &str) -> String {
@@ -675,34 +669,36 @@ fn handle_auth(
 }
 
 fn connect_to(project: &MailProject) -> std::io::Result<TcpStream> {
-    let host = if project.smtp_host == "0.0.0.0" || project.smtp_host == "::" {
-        "127.0.0.1".to_string()
-    } else {
-        project.smtp_host.clone()
-    };
-    let addr = format!("{host}:{}", project.smtp_port);
-    match addr.parse() {
-        Ok(sa) => TcpStream::connect_timeout(&sa, Duration::from_secs(3)),
-        Err(_) => TcpStream::connect((host.as_str(), project.smtp_port)),
-    }
+    let addr = crate::service::loopback_addr(&project.smtp_host, project.smtp_port)?;
+    TcpStream::connect_timeout(&addr, Duration::from_secs(3))
 }
 
-fn read_reply(reader: &mut BufReader<TcpStream>) -> std::io::Result<(u16, String)> {
-    let mut last = (0u16, String::new());
+fn read_reply(reader: &mut impl BufRead) -> std::io::Result<(u16, String)> {
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid SMTP reply");
+    let mut previous = None;
     for _ in 0..100 {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        let bytes = read_line_bounded(reader, MAX_LINE_BYTES)?.ok_or_else(invalid)?;
+        let line = std::str::from_utf8(&bytes)
+            .map_err(|_| invalid())?
+            .strip_suffix('\n')
+            .ok_or_else(invalid)?;
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let digits = line
+            .get(..3)
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(invalid)?;
+        let code = digits.parse::<u16>().map_err(|_| invalid())?;
+        if previous.is_some_and(|prior| prior != code) {
+            return Err(invalid());
         }
-        let line = line.trim_end_matches(['\r', '\n']);
-        let (code, text) = code_text(line);
-        last = (code, text);
-        if line.len() < 4 || &line[3..4] != "-" {
-            break;
+        match line.as_bytes().get(3) {
+            Some(b'-') => previous = Some(code),
+            Some(b' ') => return Ok((code, line[4..].trim().to_owned())),
+            None => return Ok((code, String::new())),
+            _ => return Err(invalid()),
         }
     }
-    Ok(last)
+    Err(invalid())
 }
 
 pub fn test_connection(project: &MailProject) -> Result<MailTestResult> {
@@ -797,7 +793,13 @@ pub fn send_sample(project: &MailProject, to: &str) -> Result<MailSendResult> {
         Ok(())
     };
     send(&mut writer, "EHLO QuireHutSample")?;
-    let _ = read_reply(&mut reader);
+    let (code, text) = read_reply(&mut reader)?;
+    if code != 250 {
+        return Ok(MailSendResult {
+            accepted: false,
+            message: format!("EHLO failed: {code} {text}"),
+        });
+    }
     if project.auth_required {
         let payload = STANDARD.encode(format!("\0{}\0{}", project.smtp_user, project.smtp_password));
         send(&mut writer, &format!("AUTH PLAIN {payload}"))?;
@@ -885,4 +887,34 @@ Content-Transfer-Encoding: 8bit\r\n\
 <!doctype html><html lang=\"en\"><body><h1>QuireHut sample email</h1><p>Hello from the local Email Sandbox.</p><p>Your verification code is <strong>482913</strong>.</p></body></html>\r\n\
 --quirehut-sample--\r\n"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_require_complete_lines_and_consistent_status_codes() {
+        let mut data = "250-test\r\n250 Ready ✓\r\n".as_bytes();
+        assert_eq!(read_reply(&mut data).unwrap(), (250, "Ready ✓".to_owned()));
+        for value in [
+            "220✓\r\n".to_string(),
+            "220-hello\r\n".to_string(),
+            "250-test\r\n220 Ready\r\n".to_string(),
+            "250 OK".to_string(),
+            "250-more\r\n".repeat(100),
+            format!("250 {}\r\n", "x".repeat(MAX_LINE_BYTES)),
+        ] {
+            assert!(read_reply(&mut value.as_bytes()).is_err());
+        }
+    }
+    #[test]
+    fn local_connections_use_the_same_literal_address_as_the_listener() {
+        use crate::service::loopback_addr;
+        assert_eq!(loopback_addr("LOCALHOST", 2525).unwrap().to_string(), "127.0.0.1:2525");
+        assert_eq!(loopback_addr("[::1]", 2525).unwrap().to_string(), "[::1]:2525");
+        for bad in ["0.0.0.0", "::", "example.test", "192.0.2.1"] {
+            assert!(loopback_addr(bad, 2525).is_err());
+        }
+    }
 }

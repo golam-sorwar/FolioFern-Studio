@@ -6,7 +6,6 @@ use crate::{
     Pdfium,
 };
 use ff_core::{CleanPart, FfError, HiddenItem, Result};
-use image::GenericImageView;
 use lopdf::{content::Operation, Dictionary, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet};
 
@@ -320,15 +319,17 @@ struct Page {
     covered_text: usize,
 }
 
-fn near_white(hex: &str) -> bool {
-    let Some(rgb) = hex.strip_prefix('#') else {
-        return false;
+fn close_colours(a: &str, b: &str) -> bool {
+    let rgb = |hex: &str| {
+        hex.strip_prefix('#')
+            .filter(|v| v.len() == 6)
+            .and_then(|v| u32::from_str_radix(v, 16).ok())
     };
-    if rgb.len() != 6 {
-        return false;
-    }
-    let channel = |i: usize| u8::from_str_radix(&rgb[i..i + 2], 16).ok();
-    matches!((channel(0), channel(2), channel(4)), (Some(r), Some(g), Some(b)) if r >= 245 && g >= 245 && b >= 245)
+    rgb(a).zip(rgb(b)).is_some_and(|(x, y)| {
+        [0u32, 8, 16]
+            .into_iter()
+            .all(|shift| ((x >> shift) & 255u32).abs_diff((y >> shift) & 255u32) <= 32)
+    })
 }
 
 fn shown_size(s: &walk::Show) -> f64 {
@@ -398,98 +399,76 @@ fn over_picture(c: &walk::Contents, b: [f64; 4]) -> bool {
     })
 }
 
-/// Checks whether the region of `p` covered by `overlap` is uniformly near-white.
-/// Returns `false` conservatively when the picture cannot be decoded or contains darker pixels.
-fn picture_is_light_under(doc: &Doc, p: &walk::Picture, overlap: [f64; 4]) -> bool {
-    if p.width == 0 || p.height == 0 || u64::from(p.width) * u64::from(p.height) > 16_000_000 {
-        return false;
-    }
-    let full = p.matrix.bounds([0.0, 0.0, 1.0, 1.0]);
-    let fw = full[2] - full[0];
-    let fh = full[3] - full[1];
-    if fw <= 1e-6 || fh <= 1e-6 {
-        return false;
-    }
-    let Some(id) = p.id else {
-        return false;
+/// Compare two renders of one private page, with and without the candidate runs.
+/// This accounts for nested resources, masks, outlines, gradients and image opacity.
+fn contrast(doc: &Doc, index: usize, candidates: &[(&walk::Show, Option<HiddenKind>)]) -> Result<Vec<Option<u8>>> {
+    let mut copy = doc.single(index)?;
+    let page = copy.page(0)?;
+    let geo = copy.geo(page)?;
+    let pdfium = Pdfium::get()?;
+    let before = pdfium.open(copy.save_quickly()?, None)?;
+    let (width, height) = before.size(0)?;
+    let scale = (1800.0 / width.max(height)).min(3.);
+    let (w, h) = (
+        (width * scale).round().max(1.) as u32,
+        (height * scale).round().max(1.) as u32,
+    );
+    let original = before.tile(0, scale, 0, 0, w, h, false)?;
+    let mut rewrite = Rewrite {
+        layers: None,
+        gone: HashSet::new(),
+        steps: HashMap::new(),
     };
-    let Ok(Object::Stream(stream)) = doc.d.get_object(id) else {
-        return false;
-    };
-    let Ok(Some(img)) = images::pixels(doc, stream) else {
-        return false;
-    };
-    let (iw, ih) = img.dimensions();
-    if iw == 0 || ih == 0 {
-        return false;
+    for &(show, _) in candidates {
+        rewrite.gone.insert(show.path.clone());
+        let size = show.size * show.stretch;
+        if size.abs() > 1e-9 {
+            rewrite.steps.insert(show.path.clone(), show.advance * 1000. / size);
+        }
     }
-    let u0 = ((overlap[0] - full[0]) / fw).clamp(0.0, 1.0);
-    let u1 = ((overlap[2] - full[0]) / fw).clamp(0.0, 1.0);
-    let v0 = (1.0 - (overlap[3] - full[1]) / fh).clamp(0.0, 1.0);
-    let v1 = (1.0 - (overlap[1] - full[1]) / fh).clamp(0.0, 1.0);
-    let x0 = ((u0 * f64::from(iw - 1)).floor() as u32).min(iw - 1);
-    let x1 = ((u1 * f64::from(iw - 1)).ceil() as u32).min(iw - 1);
-    let y0 = ((v0 * f64::from(ih - 1)).floor() as u32).min(ih - 1);
-    let y1 = ((v1 * f64::from(ih - 1)).ceil() as u32).min(ih - 1);
-    let steps_x = (x1.saturating_sub(x0) + 1).min(8);
-    let steps_y = (y1.saturating_sub(y0) + 1).min(8);
-    let mut min_lum = 255.0_f64;
-    let mut sum_lum = 0.0_f64;
-    let mut count = 0u32;
-    for sy in 0..steps_y {
-        let y = if steps_y <= 1 {
-            y0
-        } else {
-            y0 + (y1 - y0) * sy / (steps_y - 1)
-        };
-        for sx in 0..steps_x {
-            let x = if steps_x <= 1 {
-                x0
-            } else {
-                x0 + (x1 - x0) * sx / (steps_x - 1)
+    let data = copy.page_content(page)?;
+    let resources = copy.resources(page);
+    let result = rewrite.stream(&mut copy, &data, &resources, &mut vec![], false)?;
+    if !result.changed {
+        return Err(FfError::verify("the text could not be isolated"));
+    }
+    copy.set_page_content(page, encode(result.ops)?)?;
+    copy.dict_mut(page)?.set("Resources", result.res);
+    let without = pdfium
+        .open(copy.save_quickly()?, None)?
+        .tile(0, scale, 0, 0, w, h, false)?;
+    let (pw, ph) = geo.size();
+    let mut remaining = 32_000_000u64;
+    Ok(candidates
+        .iter()
+        .map(|(show, _)| {
+            let [x, y, right, bottom] = geo.to_display().bounds(text_box(show));
+            let bounds = |start: f64, end: f64, full: f64, n: u32| {
+                let k = f64::from(n) / full;
+                ((start * k).floor() as u32, (end * k).ceil().min(f64::from(n)) as u32)
             };
-            let px = img.get_pixel(x, y);
-            let a = f64::from(px[3]) / 255.0;
-            let r = f64::from(px[0]) * a + 255.0 * (1.0 - a);
-            let g = f64::from(px[1]) * a + 255.0 * (1.0 - a);
-            let b = f64::from(px[2]) * a + 255.0 * (1.0 - a);
-            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            min_lum = min_lum.min(lum);
-            sum_lum += lum;
-            count += 1;
-        }
-    }
-    count > 0 && min_lum >= 235.0 && (sum_lum / f64::from(count)) >= 242.0
-}
-
-fn on_dark_background(doc: &Doc, c: &walk::Contents, s: &walk::Show, b: [f64; 4]) -> bool {
-    let below = c.shapes.iter().any(|shape| {
-        shape.path < s.path
-            && shape.filled
-            && !shape.shade
-            && box_area(shape.bounds) > 4.0
-            && !near_white(&shape.at.fill)
-            && glyph_hit(s, &shape.bounds)
-    });
-    if below {
-        return true;
-    }
-    c.pictures.iter().any(|p| {
-        p.path < s.path && p.width >= 32 && p.height >= 32 && {
-            let pb = p.bounds();
-            let overlap = [b[0].max(pb[0]), b[1].max(pb[1]), b[2].min(pb[2]), b[3].min(pb[3])];
-            box_area(overlap) > 0.5 * box_area(b) && glyph_hit(s, &pb) && !picture_is_light_under(doc, p, overlap)
-        }
-    })
-}
-
-fn same_colour_below(c: &walk::Contents, s: &walk::Show) -> bool {
-    if s.at.fill.is_empty() {
-        return false;
-    }
-    c.shapes.iter().any(|shape| {
-        shape.path < s.path && shape.filled && !shape.shade && shape.at.fill == s.at.fill && glyph_hit(s, &shape.bounds)
-    })
+            let (x0, x1) = bounds(x, right, pw, w);
+            let (y0, y1) = bounds(y, bottom, ph, h);
+            if x1 <= x0 || y1 <= y0 {
+                return None;
+            }
+            remaining = remaining.checked_sub(u64::from(x1 - x0) * u64::from(y1 - y0))?;
+            let mut delta = 0;
+            for j in y0..y1 {
+                for i in x0..x1 {
+                    let a = original.get_pixel(i, j);
+                    let b = without.get_pixel(i, j);
+                    for c in 0..3 {
+                        delta = delta.max(a[c].abs_diff(b[c]));
+                    }
+                    if delta > 32 {
+                        return Some(delta);
+                    }
+                }
+            }
+            Some(delta)
+        })
+        .collect())
 }
 
 fn clipped_away(s: &walk::Show, crop: [f64; 4], clip: Option<[f64; 4]>) -> bool {
@@ -519,7 +498,7 @@ pub(crate) struct TextIssue {
     pub suspicious: bool,
 }
 
-fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
+fn look(doc: &Doc, index: usize, page: ObjectId) -> Result<Page> {
     let c = walk::walk(doc, page)?;
     let crop = doc.geo(page)?.crop;
     let res = doc.resources(page);
@@ -538,6 +517,7 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
                 .then(|| doc.rect_of(d, "Rect"))?
         })
         .collect();
+    let mut candidates = Vec::new();
     for s in &c.shows {
         if s.glyphs.iter().all(|g| g.text.trim().is_empty()) {
             continue;
@@ -561,38 +541,15 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
             });
             continue;
         }
-        if alpha_hidden(doc, &res, s) {
+        let tiny = shown_size(s);
+        if tiny <= 0.25 || clipped_away(s, crop, s.at.clip) {
             out.unseen.push(HiddenShow {
                 path: s.path.clone(),
-                kind: HiddenKind::Transparent,
-            });
-            continue;
-        }
-        if shown_size(s) <= 1.5 {
-            out.unseen.push(HiddenShow {
-                path: s.path.clone(),
-                kind: HiddenKind::Tiny,
-            });
-            continue;
-        }
-        if near_white(&s.at.fill) && !on_dark_background(doc, &c, s, b) {
-            out.unseen.push(HiddenShow {
-                path: s.path.clone(),
-                kind: HiddenKind::White,
-            });
-            continue;
-        }
-        if clipped_away(s, crop, s.at.clip) {
-            out.unseen.push(HiddenShow {
-                path: s.path.clone(),
-                kind: HiddenKind::Clipped,
-            });
-            continue;
-        }
-        if same_colour_below(&c, s) {
-            out.unseen.push(HiddenShow {
-                path: s.path.clone(),
-                kind: HiddenKind::Invisible,
+                kind: if tiny <= 0.25 {
+                    HiddenKind::Tiny
+                } else {
+                    HiddenKind::Clipped
+                },
             });
             continue;
         }
@@ -601,14 +558,61 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
             out.covered_text += 1;
             continue;
         }
-        if c.pictures.iter().any(|p| {
-            p.path > s.path && p.width >= 32 && p.height >= 32 && box_area(p.bounds()) > 100.0 && {
-                let pb = p.bounds();
-                meet(pb, b) && hit(&pb)
-            }
+        let possible_cover = res.has(b"Shading")
+            || c.pictures.iter().any(|p| p.path > s.path && meet(p.bounds(), b))
+            || c.shapes.iter().any(|shape| {
+                if shape.path <= s.path {
+                    return false;
+                }
+                let [x, y, right, top] = shape.bounds;
+                let pad = if shape.stroked { shape.width.abs() / 2. } else { 0. };
+                (shape.shade || pad >= 2.) && meet([x - pad, y - pad, right + pad, top + pad], b)
+            });
+        let kind = if tiny <= 1.5 {
+            Some(HiddenKind::Tiny)
+        } else if close_colours(&s.at.fill, "#ffffff") {
+            Some(HiddenKind::White)
+        } else if alpha_hidden(doc, &res, s) || !s.at.look.states.is_empty() || s.path.len() > 1 {
+            Some(HiddenKind::Transparent)
+        } else if c.shapes.iter().any(|shape| {
+            shape.path < s.path
+                && shape.filled
+                && meet(b, shape.bounds)
+                && close_colours(&s.at.fill, &shape.at.fill)
+                && hit(&shape.bounds)
         }) {
-            out.covered.push(words(s));
-            out.covered_text += 1;
+            Some(HiddenKind::Invisible)
+        } else {
+            None
+        };
+        if possible_cover || kind.is_some() {
+            candidates.push((s, kind));
+        }
+    }
+    if !candidates.is_empty() {
+        let changes = contrast(doc, index, &candidates).unwrap_or_else(|_| vec![None; candidates.len()]);
+        for ((show, kind), change) in candidates.into_iter().zip(changes) {
+            match (kind, change) {
+                (_, Some(delta)) if delta > 32 => {
+                    if kind == Some(HiddenKind::Tiny) {
+                        out.covered.push("tiny visible text".into());
+                        out.covered_text += 1;
+                    }
+                }
+                (Some(kind), Some(0..=3)) => out.unseen.push(HiddenShow {
+                    path: show.path.clone(),
+                    kind,
+                }),
+                _ => {
+                    // A small but real change can be deliberately pale lettering. Leave it for review.
+                    out.covered.push(match change {
+                        None => "text whose visibility could not be checked".into(),
+                        Some(0) => words(show),
+                        Some(_) => "very faint or partly covered text".into(),
+                    });
+                    out.covered_text += 1;
+                }
+            }
         }
     }
     for p in &c.pictures {
@@ -646,7 +650,7 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
 pub(crate) fn text_issues(doc: &Doc) -> Vec<TextIssue> {
     let mut out = Vec::new();
     for (page, id) in doc.page_ids().into_iter().enumerate() {
-        let Ok(p) = look(doc, id) else {
+        let Ok(p) = look(doc, page, id) else {
             continue;
         };
         for h in p.unseen {
@@ -910,7 +914,7 @@ fn trim(doc: &Doc, ops: &[Operation], res: &mut Dictionary, what: &[(&str, &str,
 }
 
 /// Removes page content that nobody sees, then compares every page with how it looked before.
-fn content(doc: &mut Doc, parts: &[CleanPart]) -> Result<()> {
+fn content(doc: &mut Doc, parts: &[CleanPart], note: &mut dyn FnMut(bool, &'static str)) -> Result<()> {
     let l = layers(doc);
     let has_layers = doc.catalog()?.has(b"OCProperties");
     let by_layer = parts.contains(&CleanPart::HiddenLayers) && has_layers;
@@ -933,8 +937,10 @@ fn content(doc: &mut Doc, parts: &[CleanPart]) -> Result<()> {
     }
     let before = Pdfium::get()?.open(doc.copy().save_quickly()?, None)?;
     let mut any = false;
-    for page in doc.page_ids() {
-        let p = look(doc, page)?;
+    for (index, page) in doc.page_ids().into_iter().enumerate() {
+        let p = look(doc, index, page)?;
+        let removes_text = text && !p.unseen.is_empty();
+        let removes_outside = outside && !p.outside.is_empty();
         let mut w = Rewrite {
             layers: by_layer.then_some(&l),
             gone: HashSet::new(),
@@ -958,6 +964,8 @@ fn content(doc: &mut Doc, parts: &[CleanPart]) -> Result<()> {
         let (data, res) = (doc.page_content(page)?, doc.resources(page));
         let r = w.stream(doc, &data, &res, &mut vec![], false)?;
         if r.changed {
+            note(removes_text, "hidden text");
+            note(removes_outside, "content outside the page");
             any = true;
             doc.set_page_content(page, encode(r.ops)?)?;
             doc.dict_mut(page)?.set("Resources", r.res);
@@ -977,6 +985,7 @@ fn content(doc: &mut Doc, parts: &[CleanPart]) -> Result<()> {
         }
     }
     if by_layer {
+        note(!l.hidden.is_empty(), "hidden layers");
         let root = doc.root_id()?;
         doc.dict_mut(root)?.remove(b"OCProperties");
         for o in doc.d.objects.values_mut() {
@@ -1109,7 +1118,7 @@ pub fn clean(doc: &mut Doc, parts: &[CleanPart]) -> Result<()> {
         crate::annot::flatten(doc, false, true)?;
         note(true, "form fields");
     }
-    content(doc, parts)?;
+    content(doc, parts, &mut note)?;
     let root = doc.root_id()?;
     let xfa = doc.sub(doc.catalog()?, "AcroForm").is_some_and(|f| f.has(b"XFA"));
     let c = doc.dict_mut(root)?;
@@ -1421,7 +1430,7 @@ pub fn find(source: &[u8], password: Option<&str>) -> Result<Vec<HiddenItem>> {
         if doc.dict(page)?.has(b"Thumb") {
             thumbs.add("", Some(i));
         }
-        match look(&doc, page) {
+        match look(&doc, i, page) {
             Ok(p) => {
                 p.unseen.iter().for_each(|h| unseen.add(h.kind.label(), Some(i)));
                 p.outside.iter().for_each(|_| outside.add("", Some(i)));

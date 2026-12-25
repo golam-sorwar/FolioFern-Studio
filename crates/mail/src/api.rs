@@ -15,14 +15,20 @@ pub fn serve(listener: TcpListener, service: Arc<MailService>, project: MailProj
     if listener.set_nonblocking(true).is_err() {
         return;
     }
+    let connections = Arc::new(());
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((stream, peer)) => {
+                if !peer.ip().is_loopback() || Arc::strong_count(&connections) > 128 {
+                    continue;
+                }
+                let slot = connections.clone();
                 let svc = service.clone();
                 let proj = project.clone();
                 let flag = stop.clone();
                 std::thread::spawn(move || {
                     let _ = serve_request(stream, svc, proj, flag);
+                    drop(slot);
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -92,6 +98,7 @@ fn reason(code: u16) -> &'static str {
         201 => "Created",
         204 => "No Content",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",
@@ -102,7 +109,7 @@ fn reason(code: u16) -> &'static str {
 
 fn respond(stream: &mut TcpStream, code: u16, kind: &str, body: &[u8], extra: &str) {
     let head = format!(
-        "HTTP/1.1 {code} {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
+        "HTTP/1.1 {code} {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; sandbox\r\n{extra}\r\n",
         reason(code),
         body.len()
     );
@@ -178,21 +185,66 @@ fn serve_request(
     let target = parts.next().unwrap_or("/").to_string();
     let (path, query_text) = target.split_once('?').unwrap_or((&target, ""));
     let query = parse_query(query_text);
-    let mut length = 0usize;
-    let mut browser_origin = false;
-    while let Some(line) = read_http_line(&mut reader, 16 << 10)? {
-        let line = line.trim_end_matches(['\r', '\n']);
-        if line.is_empty() {
-            break;
+    // Local programs do not send browser metadata. A browser navigation can
+    // omit Origin, so check the authority independently before reading any body.
+    let port = writer.local_addr()?.port();
+    let mut length = None;
+    let mut host = false;
+    let mut bytes = 0;
+    let allowed = loop {
+        let Some(line) = read_http_line(&mut reader, 16 << 10)? else {
+            break false;
+        };
+        bytes += line.len();
+        if bytes > 64 << 10 {
+            break false;
         }
-        if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
-                length = v.trim().parse().unwrap_or(0);
-            } else if k.eq_ignore_ascii_case("origin") {
-                browser_origin = true;
+        if line == "\r\n" || line == "\n" {
+            break host;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            break false;
+        };
+        if name.trim() != name || name.is_empty() {
+            break false;
+        }
+        let value = value.trim();
+        match name.to_ascii_lowercase().as_str() {
+            "host" => {
+                if host {
+                    break false;
+                }
+                let authority = value.to_ascii_lowercase();
+                let local = authority.strip_suffix(&format!(":{port}")).unwrap_or(&authority);
+                if !matches!(local, "localhost" | "127.0.0.1" | "[::1]")
+                    && !local.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+                {
+                    break false;
+                }
+                host = true;
             }
+            "origin" | "transfer-encoding" | "sec-fetch-site" | "sec-fetch-mode" => break false,
+            "content-length" => {
+                if length.is_some() {
+                    break false;
+                }
+                let Ok(n) = value.parse::<usize>() else {
+                    break false;
+                };
+                length = Some(n);
+            }
+            _ => {}
         }
+    };
+    if !allowed {
+        json_reply(
+            &mut writer,
+            403,
+            &json!({"error":"Use the loopback address and a local test client."}),
+        );
+        return Ok(());
     }
+    let length = length.unwrap_or_default();
     if length > 32 << 20 {
         json_reply(&mut writer, 400, &json!({"error": "request body too large"}));
         return Ok(());
@@ -200,14 +252,6 @@ fn serve_request(
     let mut body = vec![0u8; length];
     if length > 0 {
         reader.read_exact(&mut body)?;
-    }
-    if browser_origin {
-        json_reply(
-            &mut writer,
-            403,
-            &json!({"error": "Browser cross-origin requests are not allowed. Use the QuireHut CLI or a local test client."}),
-        );
-        return Ok(());
     }
     if method == "OPTIONS" {
         json_reply(
@@ -372,7 +416,11 @@ fn serve_request(
         }
         ("GET", ["api", "stats"]) => match service.workspace() {
             Ok(ws) => match ws.projects.into_iter().find(|v| v.project.id == project.id) {
-                Some(view) => json_reply(&mut writer, 200, &serde_json::to_value(view).unwrap_or(json!({}))),
+                Some(mut view) => {
+                    // Statistics never need the credentials from connection setup.
+                    view.project.smtp_password.clear();
+                    json_reply(&mut writer, 200, &serde_json::to_value(view).unwrap_or(json!({})));
+                }
                 None => json_reply(&mut writer, 404, &json!({"error": "project not found"})),
             },
             Err(e) => error_reply(&mut writer, 500, &e),

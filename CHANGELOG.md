@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Block mirror deletions from hidden-only sources and confirm large deletions separately.
+- Restrict local mail access and align sensitive-value masking across Developer Tools.
+- Keep neighbouring tables separate, preserve editable rows in Word and flag ambiguous comparison dates.
+- Recover raw scans and recording data after interrupted sessions when recovery is enabled.
+- Keep a screen recording when the finished file cannot be saved, and follow free disk space instead of a fixed 4 GB limit.
+
 - Add a local Email Sandbox in Developer Tools: loopback SMTP capture, SQLite inbox, projects, failure simulations, email validation, responsive previews, setup examples, REST API and `quirehut-cli mail`.
 - Edit, merge and remove the password from PDFs with author restrictions without the permissions password.
 - Preview sanitized HTML in Developer Tools with device widths, source, text, line-numbered local checks, email headers and tech info.

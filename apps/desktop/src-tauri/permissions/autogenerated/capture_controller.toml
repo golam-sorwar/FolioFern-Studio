@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-capture-controller"
+description = "Enables the capture_controller command without any pre-configured scope."
+commands.allow = ["capture_controller"]
+
+[[permission]]
+identifier = "deny-capture-controller"
+description = "Denies the capture_controller command without any pre-configured scope."
+commands.deny = ["capture_controller"]

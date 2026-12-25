@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The desktop window. Everything it can do goes through the broker's typed commands.
+mod capture;
 mod preview;
 mod shell;
 mod tray;
@@ -162,6 +163,7 @@ fn main() {
             hand_over(app, arguments(args.into_iter(), folder.into()));
         }))
         .manage(updates::Updates::default())
+        .manage(capture::CaptureSession::default())
         .menu(updates::menu)
         .on_menu_event(updates::menu_event)
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -227,7 +229,15 @@ fn main() {
             updates::check_update,
             updates::download_update,
             updates::cancel_update,
-            updates::install_update
+            updates::install_update,
+            capture::capture_capabilities,
+            capture::capture_monitors,
+            capture::capture_state,
+            capture::capture_sync_state,
+            capture::capture_control,
+            capture::capture_controller,
+            capture::capture_window_visibility,
+            capture::capture_native_shot
         ])
         .build(tauri::generate_context!())
         .expect("the application could not start");

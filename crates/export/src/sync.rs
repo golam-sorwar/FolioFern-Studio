@@ -145,6 +145,10 @@ pub struct SyncPlan {
     pub conflict_count: usize,
     pub keep_both_count: usize,
     pub delete_count: usize,
+    #[serde(default)]
+    pub large_delete: bool,
+    #[serde(default)]
+    source_checks: [Option<(String, Identity)>; 2],
     pub pending_delete_count: usize,
     pub skipped_count: usize,
     /// True whenever deletions were requested without explicit confirmation.
@@ -252,21 +256,6 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
     let mut items = Vec::new();
     let mut warnings = compare.warnings;
     let keys = SyncPathKeys::from_entries(&compare.entries);
-    let safety = DeleteSafety {
-        left: blocked_source(
-            &compare.inaccessible,
-            &compare.skipped_symlinks,
-            Side::Left,
-            compare.summary.left_files,
-        ),
-        right: blocked_source(
-            &compare.inaccessible,
-            &compare.skipped_symlinks,
-            Side::Right,
-            compare.summary.right_files,
-        ),
-    };
-
     let mut total_bytes_to_copy = 0u64;
     let mut copy_count = 0usize;
     let mut conflict_count = 0usize;
@@ -279,11 +268,94 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
         if entry.status == FolderDiffStatus::Identical {
             continue;
         }
-        let Some(item) = build_plan_item(&left_canon, &right_canon, entry, options, &keys, &safety, &mut warnings)
-        else {
+        let Some(item) = build_plan_item(&left_canon, &right_canon, entry, options, &keys, &mut warnings) else {
             continue;
         };
 
+        items.push(item);
+    }
+    // A name collision or skipped conflict cannot vouch for a missing volume.
+    let actionable: std::collections::HashSet<_> = items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.action,
+                SyncActionKind::CopyLeftToRight | SyncActionKind::CopyRightToLeft | SyncActionKind::KeepBoth
+            )
+        })
+        .map(|i| i.relative_path.as_str())
+        .collect();
+    // Metadata and hidden trees survive even when a volume has disappeared.
+    let source_checks = [Side::Left, Side::Right].map(|side| {
+        let deleting = if side == Side::Left {
+            SyncActionKind::DeleteRight
+        } else {
+            SyncActionKind::DeleteLeft
+        };
+        if !items.iter().any(|i| i.action == deleting) {
+            return None;
+        }
+        let root = if side == Side::Left { &left_canon } else { &right_canon };
+        compare.entries.iter().find_map(|e| {
+            let present = if side == Side::Left { e.left_size } else { e.right_size };
+            present?;
+            if e.status != FolderDiffStatus::Identical && !actionable.contains(e.relative_path.as_str()) {
+                return None;
+            }
+            let rel = &e.relative_path;
+            if rel.split('/').any(|part| {
+                part.starts_with('.')
+                    || part.eq_ignore_ascii_case("thumbs.db")
+                    || part.eq_ignore_ascii_case("desktop.ini")
+                    || part.eq_ignore_ascii_case("$RECYCLE.BIN")
+                    || part.eq_ignore_ascii_case("System Volume Information")
+            }) {
+                return None;
+            }
+            let path = root.join(rel);
+            let meta = fs::symlink_metadata(&path).ok()?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & 6 != 0 {
+                    return None;
+                }
+            }
+            if !meta.is_file() || open_regular_nofollow(&path).is_err() {
+                return None;
+            }
+            Some((rel.clone(), Identity::of(&path).ok()?))
+        })
+    });
+    let safety = DeleteSafety {
+        left: blocked_source(
+            &compare.inaccessible,
+            &compare.skipped_symlinks,
+            Side::Left,
+            source_checks[0].is_some(),
+        ),
+        right: blocked_source(
+            &compare.inaccessible,
+            &compare.skipped_symlinks,
+            Side::Right,
+            source_checks[1].is_some(),
+        ),
+    };
+
+    drop(actionable);
+    for item in &mut items {
+        let blocked = match item.action {
+            SyncActionKind::DeleteLeft => safety.right,
+            SyncActionKind::DeleteRight => safety.left,
+            _ => None,
+        };
+        if let Some(why) = blocked {
+            item.reason = format!("deletion blocked: {why}");
+            if warnings.len() < 1000 {
+                warnings.push(format!("{}: {}", item.relative_path, item.reason));
+            }
+            item.action = SyncActionKind::Skip;
+        }
         total_bytes_to_copy = total_bytes_to_copy.saturating_add(item.bytes_to_transfer);
         if item.requires_delete_confirmation {
             pending_delete_count += 1;
@@ -295,13 +367,28 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
             SyncActionKind::Conflict => conflict_count += 1,
             SyncActionKind::Skip => skipped_count += 1,
         }
-        items.push(item);
     }
 
+    let mut large_delete = false;
+    for (action, total, side) in [
+        (SyncActionKind::DeleteLeft, compare.summary.left_files, "left"),
+        (SyncActionKind::DeleteRight, compare.summary.right_files, "right"),
+    ] {
+        let count = items.iter().filter(|item| item.action == action).count();
+        if count > total / 2 {
+            large_delete = true;
+            warnings.insert(
+                0,
+                format!(
+                    "This would delete {count} of {total} files on the {side}. Check the source before proceeding."
+                ),
+            );
+        }
+    }
     let delete_confirmation_required = pending_delete_count > 0;
     roots.0.check()?;
     roots.1.check()?;
-    let plan_id = compute_plan_id(&roots, options.direction, &items)?;
+    let plan_id = compute_plan_id(&roots, options.direction, &items, &source_checks)?;
 
     Ok(SyncPlan {
         plan_id,
@@ -315,6 +402,8 @@ pub fn plan_sync(left_root: &Path, right_root: &Path, options: &SyncOptions) -> 
         conflict_count,
         keep_both_count,
         delete_count,
+        large_delete,
+        source_checks,
         pending_delete_count,
         skipped_count,
         delete_confirmation_required,
@@ -337,7 +426,7 @@ pub fn execute_sync(
     }
 
     let roots = (Root::new(&plan.left_root)?, Root::new(&plan.right_root)?);
-    if compute_plan_id(&roots, plan.direction, &plan.items)? != plan.plan_id {
+    if compute_plan_id(&roots, plan.direction, &plan.items, &plan.source_checks)? != plan.plan_id {
         return Err(FfError::InputChanged);
     }
     let mut checkpoint = match checkpoint_path {
@@ -526,12 +615,12 @@ fn blocked_source(
     inaccessible: &[InaccessiblePath],
     skipped: &[crate::folder_diff::SkippedSymlink],
     side: Side,
-    files: usize,
+    has_source: bool,
 ) -> Option<&'static str> {
     if inaccessible.iter().any(|p| p.side == side) {
         Some("the source folder could not be read completely")
-    } else if files == 0 {
-        Some("the source folder is empty")
+    } else if !has_source {
+        Some("the source folder has no visible, readable files after exclusions")
     } else if skipped.iter().any(|p| p.side == side) {
         Some("the source folder holds links that were not followed")
     } else {
@@ -545,7 +634,6 @@ fn build_plan_item(
     entry: &FolderDiffEntry,
     options: &SyncOptions,
     keys: &SyncPathKeys,
-    safety: &DeleteSafety,
     warnings: &mut Vec<String>,
 ) -> Option<SyncPlanItem> {
     let has_left = entry.left_size.is_some();
@@ -817,29 +905,6 @@ fn build_plan_item(
             bytes: 0,
             requires_delete_confirmation: false,
         };
-    }
-
-    if matches!(
-        decision.action,
-        SyncActionKind::DeleteLeft | SyncActionKind::DeleteRight
-    ) {
-        let blocked = match decision.action {
-            SyncActionKind::DeleteLeft => safety.right,
-            SyncActionKind::DeleteRight => safety.left,
-            _ => None,
-        };
-        if let Some(why) = blocked {
-            let reason = format!("deletion blocked: {why}");
-            if warnings.len() < 1000 {
-                warnings.push(format!("{}: {reason}", entry.relative_path));
-            }
-            decision = PlanDecision {
-                action: SyncActionKind::Skip,
-                reason,
-                bytes: 0,
-                requires_delete_confirmation: false,
-            };
-        }
     }
 
     let conflict_copy_path = if decision.action == SyncActionKind::KeepBoth {
@@ -1244,6 +1309,9 @@ fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool)
                     detail: Some("deletion blocked: explicit confirmation is required".into()),
                 });
             }
+            let (source, identity) = plan.source_checks[1].as_ref().ok_or(FfError::InputChanged)?;
+            identity.check(&plan.right_root.join(source))?;
+            let _guard = open_regular_nofollow(&plan.right_root.join(source)).map_err(|_| FfError::InputChanged)?;
             safe_delete(&plan.left_root, &rel, item.left_identity.as_ref())?;
             Ok(SyncItemResult {
                 relative_path: item.relative_path.clone(),
@@ -1267,6 +1335,9 @@ fn execute_item(plan: &SyncPlan, item: &SyncPlanItem, cancel: &dyn Fn() -> bool)
                     detail: Some("deletion blocked: explicit confirmation is required".into()),
                 });
             }
+            let (source, identity) = plan.source_checks[0].as_ref().ok_or(FfError::InputChanged)?;
+            identity.check(&plan.left_root.join(source))?;
+            let _guard = open_regular_nofollow(&plan.left_root.join(source)).map_err(|_| FfError::InputChanged)?;
             safe_delete(&plan.right_root, &rel, item.right_identity.as_ref())?;
             Ok(SyncItemResult {
                 relative_path: item.relative_path.clone(),
@@ -1616,9 +1687,17 @@ fn validate_relative_path(rel: &str) -> Result<PathBuf> {
 }
 
 /// Bind a preview to the selected folders and observed files, including their identities.
-fn compute_plan_id(roots: &(Root, Root), direction: SyncDirection, items: &[SyncPlanItem]) -> Result<String> {
+fn compute_plan_id(
+    roots: &(Root, Root),
+    direction: SyncDirection,
+    items: &[SyncPlanItem],
+    sources: &[Option<(String, Identity)>; 2],
+) -> Result<String> {
     let mut hasher = Sha256::new();
     serde_json::to_writer(&mut hasher, &(roots, direction, items)).map_err(|_| FfError::invalid("sync plan"))?;
+    if sources.iter().any(Option::is_some) {
+        serde_json::to_writer(&mut hasher, sources).map_err(|_| FfError::invalid("sync plan"))?;
+    }
     Ok(hex_digest(&hasher.finalize().into()))
 }
 
@@ -1895,7 +1974,8 @@ mod tests {
         assert!(right.path().join("extra.txt").exists());
         // Even a recalculated preview identifier cannot bypass the confirmation guard.
         let roots = (Root::new(left.path()).unwrap(), Root::new(right.path()).unwrap());
-        tampered.plan_id = compute_plan_id(&roots, tampered.direction, &tampered.items).unwrap();
+        tampered.plan_id =
+            compute_plan_id(&roots, tampered.direction, &tampered.items, &tampered.source_checks).unwrap();
         let tampered_exec = execute_sync(&tampered, None, &|| false).unwrap();
         assert_eq!(tampered_exec.deleted_count, 0);
         assert!(right.path().join("extra.txt").exists());
@@ -2072,6 +2152,42 @@ mod tests {
         let report = execute_sync(&plan, None, &|| false).unwrap();
         assert_eq!(report.conflict_count, 1);
         assert_eq!(fs::read(&r).unwrap(), b"newer right work");
+    }
+
+    #[test]
+    fn metadata_cannot_authorise_deleting_a_mirror() {
+        let l = tempfile::tempdir().unwrap();
+        let r = tempfile::tempdir().unwrap();
+        for n in 0..200 {
+            fs::write(r.path().join(n.to_string()), n.to_string()).unwrap();
+        }
+        let opts = SyncOptions {
+            allow_deletes: true,
+            confirm_deletes: true,
+            ..Default::default()
+        };
+        for name in [".DS_Store", "Thumbs.db", "desktop.ini", ".hidden"] {
+            fs::write(l.path().join(name), b"metadata").unwrap();
+            let plan = plan_sync(l.path(), r.path(), &opts).unwrap();
+            assert_eq!(plan.delete_count, 0);
+            assert_eq!(execute_sync(&plan, None, &|| false).unwrap().deleted_count, 0);
+            for n in 0..200 {
+                assert_eq!(fs::read_to_string(r.path().join(n.to_string())).unwrap(), n.to_string());
+            }
+        }
+        fs::write(l.path().join("ignored.tmp"), b"ignored").unwrap();
+        let excludes = SyncOptions {
+            exclude: vec!["*.tmp".into()],
+            ..opts.clone()
+        };
+        assert_eq!(plan_sync(l.path(), r.path(), &excludes).unwrap().delete_count, 0);
+        fs::remove_file(l.path().join("ignored.tmp")).unwrap();
+        fs::write(l.path().join("0"), b"0").unwrap();
+        let plan = plan_sync(l.path(), r.path(), &opts).unwrap();
+        assert!(plan.large_delete);
+        assert_eq!(plan.delete_count, 199);
+        fs::remove_file(l.path().join("0")).unwrap();
+        assert_eq!(execute_sync(&plan, None, &|| false).unwrap().deleted_count, 0);
     }
 
     #[test]

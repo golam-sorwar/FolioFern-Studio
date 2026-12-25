@@ -290,6 +290,28 @@ fn rate_for(quality: u8, area: f64, fps: f64, hevc: bool, source: f64) -> u32 {
     wanted.min(useful).max(100.) as u32
 }
 
+/// VideoToolbox's quality scale can spend more bits after downscaling. Reserve
+/// room for sound and the container, and keep preset rates below the input rate.
+fn apple_rate(s: &Settings, area: f64, fps: f64, hevc: bool, source: f64, sound: f64) -> Option<u32> {
+    if s.explicit_quality || source <= 0. {
+        return None;
+    }
+    let (factor, share) = match s.preset.as_str() {
+        "high" => (1.7, 0.90),
+        "balanced" => (1.55, 0.72),
+        "small" | "maximum" | "messaging" | "email" | "web" => (1., 0.45),
+        _ => return None,
+    };
+    let available = source - sound;
+    // At very low rates the hardware's bitrate floor can itself exceed the
+    // source. Keep constant quality on static slides and tiny thumbnails.
+    if available < 100. {
+        return None;
+    }
+    let estimated = rate_for(s.quality.unwrap_or(23), area, fps, hevc, 0.);
+    Some((estimated as f64 * factor).min(available * share).max(1.) as u32)
+}
+
 fn shape(s: &Settings) -> Option<(f64, f64)> {
     match s.crop.as_str() {
         "portrait" => Some((9., 16.)),
@@ -866,7 +888,19 @@ impl Plan<'_> {
             }
             // Only the video chip of Apple silicon can be told a quality.
             e if e.ends_with("_videotoolbox") && cfg!(target_arch = "aarch64") => {
-                cmd.arg("-q:v").arg((100 - crf).to_string());
+                let (w, h) = frame(s, self.source.width as f64, self.source.height as f64);
+                if let Some(rate) = apple_rate(
+                    s,
+                    w * h,
+                    s.fps.unwrap_or(self.source.fps),
+                    e.starts_with("hevc"),
+                    self.source.kbps(),
+                    self.audio_rate as f64 * self.sounds as f64,
+                ) {
+                    cmd.arg("-b:v").arg(format!("{rate}k"));
+                } else {
+                    cmd.arg("-q:v").arg((100 - crf).to_string());
+                }
             }
             e if steady(e) => {
                 let (w, h) = frame(s, self.source.width as f64, self.source.height as f64);
@@ -954,6 +988,8 @@ impl Plan<'_> {
                 cmd.arg("-metadata").arg(format!("{key}={value}"));
             }
         }
+        // Adding a new track does not change any already present.
+        let keep_text = s.captions == "add" && !s.retimed();
         if s.copies() {
             if self.captions.is_empty() {
                 map_copies(&mut cmd, self.target, self.choices);
@@ -962,7 +998,7 @@ impl Plan<'_> {
                 for c in self
                     .choices
                     .iter()
-                    .filter(|c| c.deal != Deal::Lose && c.track.kind != Kind::Text)
+                    .filter(|c| c.deal != Deal::Lose && (keep_text || c.track.kind != Kind::Text))
                 {
                     cmd.arg("-map").arg(format!("0:{}", c.track.index));
                     track_options(&mut cmd, self.target, n, c);
@@ -1052,7 +1088,7 @@ impl Plan<'_> {
             .iter()
             .filter(|c| c.track.kind == Kind::Text && c.deal != Deal::Lose)
         {
-            if self.captions.is_empty() {
+            if self.captions.is_empty() || keep_text {
                 cmd.arg("-map").arg(format!("0:{}", c.track.index));
                 let codec = if c.deal == Deal::Copy { "copy" } else { &c.to };
                 cmd.arg(format!("-c:s:{n}")).arg(codec);
@@ -1313,6 +1349,16 @@ fn check(source: &Source, s: &Settings, target: &Container, list: &[Choice]) -> 
     if s.picture && !film && !matches!(target.mux, "mp3" | "ipod" | "flac") {
         return Err(FfError::invalid("a cover can be stored in MP3, M4A and FLAC"));
     }
+    if s.caption_shift != 0.
+        && s.captions.is_empty()
+        && !list
+            .iter()
+            .any(|c| c.track.kind == Kind::Text && c.deal != Deal::Lose && streams::worded(&c.track.codec))
+    {
+        return Err(FfError::invalid(
+            "choose a video and output format with a text subtitle track to move",
+        ));
+    }
     if s.captions == "add" && !matches!(target.mux, "mp4" | "mov" | "matroska" | "webm") {
         return Err(FfError::invalid("choose MP4, MOV, MKV or WebM to add subtitles"));
     }
@@ -1334,6 +1380,7 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
         part,
     } = order;
     let film = !target.video.is_empty();
+    streams::prefer_copy(source, &mut s, target);
     let list = streams::choices(source, &s, target);
     check(source, &s, target, &list)?;
     let speed = s.speed.unwrap_or(1.);
@@ -1668,7 +1715,7 @@ impl Plan<'_> {
             .iter()
             .filter(|c| c.track.kind == Kind::Text && c.deal != Deal::Lose)
             .collect();
-        if !old.is_empty() && (s.retimed() || shifted || !self.captions.is_empty()) {
+        if !old.is_empty() && (s.retimed() || shifted) {
             let mut again = vec![];
             for c in old {
                 if !streams::worded(&c.track.codec) {
@@ -1686,6 +1733,9 @@ impl Plan<'_> {
                 let file = out.join(format!("moved-{}.srt", c.track.nth));
                 fs::write(&file, captions::write(&cues))?;
                 again.push((add(self, &[], file, Some("srt")), c.track.language.clone()));
+            }
+            if shifted && again.is_empty() {
+                return Err(FfError::invalid("no subtitle falls into this video at these times"));
             }
             again.append(&mut self.captions);
             self.captions = again;
@@ -2063,6 +2113,11 @@ mod tests {
         // Never far above the original, and never nothing.
         assert_eq!(rate_for(0, full, 30., false, 1000.), 1500);
         assert_eq!(rate_for(51, 64., 1., false, 0.), 100);
+        let rate = |raw| apple_rate(&parse(&raw).unwrap(), full, 30., false, 4000., 128.);
+        let presets = ["high", "balanced", "small"].map(|p| rate(json!({"preset":p})).unwrap());
+        assert!(presets[0] < 3872 && presets[0] > presets[1] && presets[1] > presets[2]);
+        assert_eq!(rate(json!({"preset":"small","quality":28})), None);
+        assert_eq!(rate(json!({"preset":"custom","quality":12})), None);
         let s = parse(&json!({"rotation":"right","crop":"square","height":540})).unwrap();
         assert_eq!(frame(&s, 1920., 1080.), (540., 540.));
         assert_eq!([0, 23, 51].map(to_63), [4, 32, 63]);

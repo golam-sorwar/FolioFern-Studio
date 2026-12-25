@@ -323,6 +323,18 @@ enum Cmd {
         /// Amount column name (when no --profile is given)
         #[arg(long)]
         amount: Option<String>,
+        /// Date column names, including any date keys (without --profile)
+        #[arg(long, value_delimiter = ',', conflicts_with = "profile")]
+        date: Vec<String>,
+        /// Date order in the left table. ISO dates always keep their meaning
+        #[arg(long, value_parser = ["dmy", "mdy", "ymd", "auto"], ignore_case = true)]
+        left_dates: Option<String>,
+        /// Date order in the right table. ISO dates always keep their meaning
+        #[arg(long, value_parser = ["dmy", "mdy", "ymd", "auto"], ignore_case = true)]
+        right_dates: Option<String>,
+        /// Column holding currency codes (without --profile)
+        #[arg(long, conflicts_with = "profile")]
+        currency_column: Option<String>,
         /// Explicit inclusive decimal amount tolerance (e.g. 0.01)
         #[arg(long)]
         tolerance: Option<String>,
@@ -412,6 +424,9 @@ enum Cmd {
         allow_deletes: bool,
         #[arg(long)]
         confirm_deletes: bool,
+        /// Maximum number of deletions approved for this sync
+        #[arg(long)]
+        max_deletes: Option<usize>,
         #[arg(long)]
         json: bool,
     },
@@ -794,6 +809,10 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             profile,
             key,
             amount,
+            date,
+            left_dates,
+            right_dates,
+            currency_column,
             tolerance,
             currency,
             xlsx,
@@ -808,6 +827,10 @@ fn run(mut cmd: Cmd) -> Result<bool> {
                 profile,
                 keys: key,
                 amount,
+                date,
+                left_dates,
+                right_dates,
+                currency_column,
                 tolerance,
                 currency,
                 xlsx_out: xlsx,
@@ -863,8 +886,19 @@ fn run(mut cmd: Cmd) -> Result<bool> {
             apply,
             allow_deletes,
             confirm_deletes,
+            max_deletes,
             json,
-        } => return local::sync_folders(left, right, &direction, apply, allow_deletes, confirm_deletes, json),
+        } => {
+            return local::sync_folders(
+                left,
+                right,
+                &direction,
+                apply,
+                allow_deletes,
+                (confirm_deletes, max_deletes),
+                json,
+            )
+        }
         Cmd::Archive { action } => match action {
             ArchiveCmd::List {
                 archive,
@@ -2167,6 +2201,10 @@ struct ReconcileArgs {
     profile: Option<PathBuf>,
     keys: Vec<String>,
     amount: Option<String>,
+    date: Vec<String>,
+    left_dates: Option<String>,
+    right_dates: Option<String>,
+    currency_column: Option<String>,
     tolerance: Option<String>,
     currency: Option<String>,
     xlsx_out: Option<PathBuf>,
@@ -2182,6 +2220,10 @@ fn data_reconcile(args: ReconcileArgs) -> Result<bool> {
         profile,
         keys,
         amount,
+        date,
+        left_dates,
+        right_dates,
+        currency_column,
         tolerance,
         currency,
         xlsx_out,
@@ -2211,26 +2253,24 @@ fn data_reconcile(args: ReconcileArgs) -> Result<bool> {
         if keys.is_empty() {
             return Err(FfError::invalid("provide --profile or at least one --key column"));
         }
-        let mut mappings: Vec<ColumnMapping> = keys
-            .iter()
-            .map(|k| ColumnMapping {
-                left: k.clone(),
-                right: k.clone(),
-                is_key: true,
-                is_amount: false,
-                is_date: false,
-                is_currency: false,
-                is_phone: false,
-            })
-            .collect();
-        if let Some(amt) = &amount {
+        let mut mappings: Vec<ColumnMapping> = Vec::new();
+        for name in keys.iter().chain(&date).chain(&amount).chain(&currency_column) {
+            if mappings.iter().any(|m| m.left == *name) {
+                continue;
+            }
+            let is_date = date.contains(name);
+            let is_amount = amount.as_ref() == Some(name);
+            let is_currency = currency_column.as_ref() == Some(name);
+            if [is_date, is_amount, is_currency].into_iter().filter(|v| *v).count() > 1 {
+                return Err(FfError::invalid("use separate date, amount and currency columns"));
+            }
             mappings.push(ColumnMapping {
-                left: amt.clone(),
-                right: amt.clone(),
-                is_key: false,
-                is_amount: true,
-                is_date: false,
-                is_currency: false,
+                left: name.clone(),
+                right: name.clone(),
+                is_key: keys.contains(name),
+                is_amount,
+                is_date,
+                is_currency,
                 is_phone: false,
             });
         }
@@ -2246,13 +2286,22 @@ fn data_reconcile(args: ReconcileArgs) -> Result<bool> {
     if let Some(cur) = currency {
         options.default_currency = Some(cur);
     }
+    if (left_dates.is_some() || right_dates.is_some()) && !options.mappings.iter().any(|m| m.is_date) {
+        return Err(FfError::invalid(
+            "name the date column with --date or mark it as a date in the profile",
+        ));
+    }
     let Answer::Tool(report_val) = v
         .ask(
             None,
             Ask::RunTool {
                 kind: "data.reconcile".into(),
                 inputs: vec![left_in, right_in],
-                params: json!({ "options": options }),
+                params: json!({
+                    "options": options,
+                    "leftOptions": {"dateConvention": left_dates},
+                    "rightOptions": {"dateConvention": right_dates},
+                }),
                 out: None,
             },
         )?
@@ -2273,6 +2322,16 @@ fn data_reconcile(args: ReconcileArgs) -> Result<bool> {
                 },
             )?;
             stage_publish(&tmp, &path, conflict)?;
+        }
+    }
+    for warning in report_val["warnings"].as_array().into_iter().flatten() {
+        if let Some(detail) = warning["detail"].as_str() {
+            // Column names and cell values can contain control characters.
+            let line: String = detail.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+            eprintln!("Warning: {line}");
+            if warning["code"] == "unreadable_dates" {
+                eprintln!("Set --left-dates and --right-dates to dmy, mdy or ymd.");
+            }
         }
     }
     let summary = &report_val["summary"];

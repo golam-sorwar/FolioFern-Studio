@@ -287,3 +287,130 @@ fn white_text_over_light_picture_is_detected_while_white_text_over_dark_picture_
         "white text over dark picture should not be flagged as hidden: {found_dark:?}"
     );
 }
+
+#[test]
+fn faint_print_and_words_under_a_thick_stroke_are_reported_without_erasing_visible_ink() {
+    for content in [
+        ".93 g BT /F0 18 Tf 50 300 Td (MARKER) Tj ET",
+        ".23 g 40 280 150 50 re f .25 g BT /F0 18 Tf 50 300 Td (MARKER) Tj ET",
+        "BT /F0 18 Tf 50 300 Td (MARKER) Tj ET 0 G 32 w 40 305 m 170 305 l S",
+    ] {
+        let bytes = with_content(content, Dictionary::new());
+        let found = clean::find(&bytes, None).unwrap();
+        assert!(
+            found.iter().any(|i| i.part == CleanPart::Covered),
+            "{content}: {found:?}"
+        );
+        let mut d = Doc::open(&bytes, None).unwrap();
+        clean::clean(&mut d, &[CleanPart::HiddenText]).unwrap();
+        let after = d.save().unwrap();
+        assert!(text(&after).contains("MARKER"));
+        assert!(clean::find(&after, None)
+            .unwrap()
+            .iter()
+            .any(|i| i.part == CleanPart::Covered));
+    }
+}
+
+#[test]
+fn visible_white_titles_survive_cleaning_without_a_hidden_text_alarm() {
+    for content in [
+        "0 G 32 w 40 305 m 170 305 l S 1 g BT /F0 18 Tf 50 300 Td (TITLE) Tj ET",
+        "1 g 0 G BT 2 Tr /F0 18 Tf 50 300 Td (TITLE) Tj ET",
+    ] {
+        let bytes = with_content(content, Dictionary::new());
+        let found = clean::find(&bytes, None).unwrap();
+        assert!(
+            !found
+                .iter()
+                .any(|i| matches!(i.part, CleanPart::HiddenText | CleanPart::Covered)),
+            "{content}: {found:?}"
+        );
+        let mut d = Doc::open(&bytes, None).unwrap();
+        clean::clean(&mut d, &[CleanPart::HiddenText]).unwrap();
+        assert!(d
+            .warnings
+            .iter()
+            .any(|w| w.code == "sanitised" && w.detail.contains("nothing in the chosen parts")));
+        let after = d.save().unwrap();
+        assert!(text(&after).contains("TITLE"));
+        let render = |b| Pdfium::get().unwrap().open(b, None).unwrap().render(0, 144.).unwrap();
+        assert!(render(bytes) == render(after));
+    }
+}
+
+#[test]
+fn an_extgstate_local_to_a_form_is_checked_and_the_removed_text_is_named() {
+    let mut d = Doc::open(&with_content("/Fx Do", Dictionary::new()), None).unwrap();
+    let page = d.page(0).unwrap();
+    let resources = dict([
+        ("Font", Object::Dictionary(dict([("F0", font())]))),
+        (
+            "ExtGState",
+            Object::Dictionary(dict([("Transparent", Object::Dictionary(dict([("ca", 0.into())])))])),
+        ),
+    ]);
+    let form = d.add_stream(
+        dict([
+            ("Type", name("XObject")),
+            ("Subtype", name("Form")),
+            ("BBox", Object::Array(vec![0.into(), 0.into(), 400.into(), 600.into()])),
+            ("Resources", Object::Dictionary(resources)),
+        ]),
+        b"/Transparent gs BT /F0 18 Tf 50 300 Td (MARKER) Tj ET".to_vec(),
+    );
+    let mut res = d.resources(page);
+    res.set("XObject", Object::Dictionary(dict([("Fx", form.into())])));
+    d.dict_mut(page).unwrap().set("Resources", res);
+    let bytes = d.save().unwrap();
+    assert!(text(&bytes).contains("MARKER"));
+    assert!(clean::find(&bytes, None)
+        .unwrap()
+        .iter()
+        .any(|i| i.part == CleanPart::HiddenText));
+    clean::clean(&mut d, &[CleanPart::HiddenText]).unwrap();
+    assert!(d
+        .warnings
+        .iter()
+        .any(|w| w.code == "sanitised" && w.detail.contains("hidden text")));
+    assert!(!text(&d.save().unwrap()).contains("MARKER"));
+}
+
+#[test]
+fn a_gradient_can_cover_text_or_support_a_visible_white_title() {
+    for (content, covered) in [
+        ("BT /F0 18 Tf 50 300 Td (MARKER) Tj ET /Sh sh", true),
+        ("/Sh sh 1 g BT /F0 18 Tf 50 300 Td (MARKER) Tj ET", false),
+    ] {
+        let mut d = Doc::open(&with_content(content, Dictionary::new()), None).unwrap();
+        let page = d.page(0).unwrap();
+        let function = dict([
+            ("FunctionType", 2.into()),
+            ("Domain", Object::Array(vec![0.into(), 1.into()])),
+            ("C0", Object::Array(vec![0.into(), 0.into(), 0.into()])),
+            ("C1", Object::Array(vec![0.into(), 0.into(), 1.into()])),
+            ("N", 1.into()),
+        ]);
+        let shading = dict([
+            ("ShadingType", 2.into()),
+            ("ColorSpace", name("DeviceRGB")),
+            ("Coords", Object::Array(vec![0.into(), 0.into(), 400.into(), 0.into()])),
+            ("Function", Object::Dictionary(function)),
+            ("Extend", Object::Array(vec![true.into(), true.into()])),
+        ]);
+        let mut res = d.resources(page);
+        res.set(
+            "Shading",
+            Object::Dictionary(dict([("Sh", Object::Dictionary(shading))])),
+        );
+        d.dict_mut(page).unwrap().set("Resources", res);
+        let before = d.save().unwrap();
+        let found = clean::find(&before, None).unwrap();
+        assert_eq!(found.iter().any(|i| i.part == CleanPart::Covered), covered);
+        assert!(!found.iter().any(|i| i.part == CleanPart::HiddenText));
+        clean::clean(&mut d, &[CleanPart::HiddenText]).unwrap();
+        let after = d.save().unwrap();
+        let render = |b| Pdfium::get().unwrap().open(b, None).unwrap().render(0, 144.).unwrap();
+        assert!(render(before) == render(after));
+    }
+}

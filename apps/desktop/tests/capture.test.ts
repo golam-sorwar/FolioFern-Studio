@@ -1,13 +1,22 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  clearCaptureOwners,
   colourAt,
+  describeCapabilities,
+  dispatchCaptureAction,
+  estimatedMbPerMinute,
   mediaProblem,
+  negotiateRecording,
   createRecorder,
   PATIENCE,
+  wholeMilliseconds,
   distance,
   duration,
+  presetById,
+  RECORDING_PRESETS,
   recordingFormat,
+  registerCaptureOwner,
   support,
   takePicture,
   textOf,
@@ -17,8 +26,10 @@ import {
   type Screen,
   type Sink,
 } from '@/lib/capture';
+import { createStitchStream, stitchFrames, stitchFramesSplit, type Frame } from '@/lib/stitch';
 import { AppError } from '@/lib/bridge';
 import { notices, settings, tabs, unsaved } from '@/lib/store';
+import { findTools } from '@/lib/tools';
 import CaptureView from '@/views/CaptureView.vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { OcrPage } from '@/bindings/OcrPage';
@@ -401,7 +412,7 @@ describe('recording', () => {
     const t = await running();
     t.made().give(1);
     await t.r.cancel();
-    expect(t.sink.drop).toHaveBeenCalledWith('take1');
+    expect(t.sink.drop).toHaveBeenCalledWith('take1', true);
     expect(t.sink.keep).not.toHaveBeenCalled();
     expect(t.r.state.phase).toBe('idle');
     expect(t.shared.live).toBe(false);
@@ -699,7 +710,15 @@ describe('the page', () => {
   const page = (host: Host, sink: Sink = store(), files?: OpenedFile[]) =>
     mount(CaptureView, { props: { id: 'c', host, sink, files }, global: { stubs } });
   const at = (w: ReturnType<typeof page>, id: string) => w.find(`[data-testid="${id}"]`);
+  const go = async (w: ReturnType<typeof page>, label: 'Screenshot' | 'Record video' | 'Inspect & annotate') => {
+    await w
+      .findAll('[role="radiogroup"][aria-label="Capture mode"] button')
+      .find((b) => b.text() === label)!
+      .trigger('click');
+    await settle();
+  };
   async function opened(w: ReturnType<typeof page>) {
+    await go(w, 'Inspect & annotate');
     await at(w, 'open-picture').trigger('click');
     await settle();
     at(w, 'picture-frame').element.querySelector('canvas')!.getBoundingClientRect = () =>
@@ -711,6 +730,7 @@ describe('the page', () => {
     await settle();
     expect(at(w, 'capture-unavailable').text()).toMatch(/can’t capture the screen/);
     expect(at(w, 'take-picture').attributes('disabled')).toBeDefined();
+    await go(w, 'Record video');
     expect(at(w, 'record-start').attributes('disabled')).toBeDefined();
     expect(at(w, 'recording-state').text()).toBe('Nothing is being recorded.');
     expect(at(w, 'recording-timer').exists()).toBe(false);
@@ -728,15 +748,16 @@ describe('the page', () => {
 
   it('keeps what it cannot do in view, unavailable and with the reason', async () => {
     const w = page({ ...world().host, chromium: false });
-    for (const name of ['Record computer sound', 'Record only an area', 'Leave out the pointer', 'Shortcut from other programs'])
-      expect(toggle(w, name).attributes('disabled'), name).toBeDefined();
-    expect(button(w, 'Scrolling picture').attributes('disabled')).toBeDefined();
-    const text = w.text();
+    await go(w, 'Record video');
+    const disclosure = at(w, 'record-capabilities');
+    expect(disclosure.exists()).toBe(true);
+    const text = disclosure.text();
     expect(text).toContain('can’t record the computer’s sound');
     expect(text).toContain('window is hidden');
-    expect(text).toContain('can’t scroll another program');
-    expect(text).toContain('a whole screen or a single window');
-    expect(toggle(page(world().host), 'Record computer sound').attributes('disabled')).toBeUndefined();
+    expect(text).toContain('Global shortcut from other apps');
+    const full = page(world().host);
+    await go(full, 'Record video');
+    expect(toggle(full, 'Record computer sound').attributes('disabled')).toBeUndefined();
   });
 
   it('shows after the choice whether computer sound is being recorded', async () => {
@@ -746,6 +767,7 @@ describe('the page', () => {
     ] as const) {
       Recorder.made = [];
       const w = page(world(sound).host);
+      await go(w, 'Record video');
       expect(w.text()).not.toContain('Computer sound:');
       await toggle(w, 'Record computer sound').trigger('click');
       await at(w, 'record-start').trigger('click');
@@ -761,10 +783,11 @@ describe('the page', () => {
   it('records the area that was drawn over the shared screen', async () => {
     const t = world(),
       w = page(t.host);
+    await go(w, 'Record video');
     await toggle(w, 'Record only an area').trigger('click');
     await at(w, 'record-start').trigger('click');
     await settle();
-    expect(at(w, 'recording-state').text()).toBe('Choose the area to record.');
+    expect(at(w, 'recording-state').text()).toContain('Choose the area to record.');
     expect(button(w, 'Record this area').attributes('disabled')).toBeDefined();
     await button(w, 'Use the middle').trigger('click');
     await button(w, 'Record this area').trigger('click');
@@ -774,7 +797,7 @@ describe('the page', () => {
 
   async function drawn(w: ReturnType<typeof page>) {
     await opened(w);
-    await button(w, 'Area').trigger('click');
+    await w.find('[role="radiogroup"][aria-label="What a click on the picture does"] button:nth-child(3)').trigger('click');
     const region = w.find('.region').element as HTMLElement;
     region.getBoundingClientRect = () => ({ left: 10, top: 20, width: 40, height: 20 }) as DOMRect;
     // Ten screen pixels for each pixel of the picture.
@@ -832,6 +855,7 @@ describe('the page', () => {
 
   it('offers a GIF of a recording through the video converter', async () => {
     const w = page(world().host);
+    await go(w, 'Record video');
     await at(w, 'record-start').trigger('click');
     await settle();
     Recorder.made[0]!.give(1);
@@ -846,6 +870,7 @@ describe('the page', () => {
     const sink = store(),
       host = world().host,
       w = page(host, sink);
+    await go(w, 'Record video');
     let resolve!: (f: OpenedFile) => void;
     sink.save.mockImplementationOnce(() => new Promise<OpenedFile>((ok) => (resolve = ok)));
     for (let i = 0; i < 2; i++) {
@@ -866,7 +891,6 @@ describe('the page', () => {
     await settle();
     expect(w.find('video').attributes('src')).toBe('/ffmedia/take2');
     expect(unsaved.get('c')!()).toBe(true);
-    expect(at(w, 'record-start').attributes('disabled')).toBeDefined();
     w.unmount();
   });
   it('gives Mac permission steps without treating cancellation as a denial', () => {
@@ -880,9 +904,10 @@ describe('the page', () => {
     const world_ = world(),
       sink = store();
     const w = page(world_.host, sink);
+    await go(w, 'Record video');
     await at(w, 'record-start').trigger('click');
     await settle();
-    expect(at(w, 'recording-state').text()).toBe('Starting…');
+    expect(at(w, 'recording-state').text()).toContain('Starting…');
     Recorder.made[0]!.give(1);
     await settle();
     expect(at(w, 'recording-state').text()).toMatch(/^Recording/);
@@ -906,6 +931,7 @@ describe('the page', () => {
 
   it('says so when the window can’t play what it recorded, and still offers to save it', async () => {
     const w = page(world().host);
+    await go(w, 'Record video');
     await at(w, 'record-start').trigger('click');
     await settle();
     Recorder.made[0]!.give(1);
@@ -928,13 +954,13 @@ describe('the page', () => {
   it('removes the working copy of a saved recording when the next one starts', async () => {
     const sink = store(),
       w = page(world().host, sink);
+    await go(w, 'Record video');
     await at(w, 'record-start').trigger('click');
     await settle();
     Recorder.made[0]!.give(1);
     await settle();
     await at(w, 'record-stop').trigger('click');
     await settle();
-    expect(at(w, 'record-start').attributes('disabled')).toBeDefined();
     await at(w, 'save-recording').trigger('click');
     await settle();
     await at(w, 'record-start').trigger('click');
@@ -946,6 +972,7 @@ describe('the page', () => {
     const { host } = world(),
       sink = store();
     const w = page(host, sink);
+    await go(w, 'Record video');
     await at(w, 'record-start').trigger('click');
     await settle();
     Recorder.made[0]!.give(1);
@@ -959,7 +986,7 @@ describe('the page', () => {
     await at(w, 'record-cancel').trigger('click');
     await button(w, 'Discard it').trigger('click');
     await settle();
-    expect(sink.drop).toHaveBeenCalledWith('take1');
+    expect(sink.drop).toHaveBeenCalledWith('take1', true);
     w.unmount();
   });
 
@@ -967,6 +994,7 @@ describe('the page', () => {
     const { host } = world(),
       sink = store();
     const w = page(host, sink);
+    await go(w, 'Record video');
     await at(w, 'record-start').trigger('click');
     await settle();
     Recorder.made[0]!.give(1);
@@ -994,6 +1022,7 @@ describe('the page', () => {
     const save = at(w, 'save-picture');
     await Promise.all([save.trigger('click'), save.trigger('click')]);
     await at(w, 'discard-picture').trigger('click');
+    await go(w, 'Screenshot');
     host.devices = world().devices;
     await at(w, 'take-picture').trigger('click');
     await settle();
@@ -1002,7 +1031,6 @@ describe('the page', () => {
     await settle();
     expect(unsaved.get('c')!()).toBe(true);
     expect(sink.save).toHaveBeenCalledTimes(1);
-    expect(at(w, 'take-picture').attributes('disabled')).toBeDefined();
     w.unmount();
   });
   it('keeps a picture of the screen until it is saved or discarded', async () => {
@@ -1064,5 +1092,288 @@ describe('the page', () => {
     await settle();
     expect(w.text()).toContain('notes.pdf is not a picture.');
     expect(bridge.draw).not.toHaveBeenCalled();
+  });
+
+  it('keeps earlier screenshots in the recent captures tray when capturing repeatedly', async () => {
+    const sink = { ...store(), copy: vi.fn(async () => ({ copied: true })) };
+    const host = world().host;
+    const w = page(host, sink);
+    for (let i = 0; i < 3; i++) {
+      host.devices = world().devices;
+      await go(w, 'Screenshot');
+      await at(w, 'take-picture').trigger('click');
+      await settle();
+    }
+    await at(w, 'copy-picture').trigger('click');
+    await settle();
+    expect(sink.copy).toHaveBeenCalledWith('take3', false);
+
+    await at(w, 'recent-toggle').trigger('click');
+    await settle();
+    expect(at(w, 'take-take1').exists()).toBe(true);
+    expect(at(w, 'take-take2').exists()).toBe(true);
+    expect(at(w, 'take-take3').exists()).toBe(true);
+
+    // Save the first take directly from the tray while the others stay intact.
+    await at(w, 'take-take1')
+      .findAll('button')
+      .find((b) => b.text() === 'Save…')!
+      .trigger('click');
+    await settle();
+    expect(sink.saved).toEqual(['take1']);
+    expect(at(w, 'take-take1').text()).toContain('saved');
+    expect(at(w, 'take-take3').text()).toContain('unsaved');
+    w.unmount();
+  });
+});
+
+describe('guided scrolling screenshot stitcher', () => {
+  function makePage(width: number, totalRows: number, headerRows: number): Uint8ClampedArray {
+    const data = new Uint8ClampedArray(width * totalRows * 4);
+    for (let y = 0; y < totalRows; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (y < headerRows) {
+          data[i] = 13;
+          data[i + 1] = 92;
+          data[i + 2] = 54;
+          data[i + 3] = 255;
+        } else {
+          // Unique per-row colour ramp with periodic horizontal stripe
+          data[i] = (y * 7) % 255;
+          data[i + 1] = (y * 13 + (x % 17)) % 255;
+          data[i + 2] = (y * 3 + 40) % 255;
+          data[i + 3] = 255;
+        }
+      }
+    }
+    return data;
+  }
+
+  function viewport(page: Uint8ClampedArray, width: number, headerRows: number, scrollY: number, viewH: number): Frame {
+    const out = new Uint8ClampedArray(width * viewH * 4);
+    // Sticky header stays pinned at top
+    out.set(page.subarray(0, headerRows * width * 4), 0);
+    const bodyStart = (headerRows + scrollY) * width * 4;
+    const bodyRows = viewH - headerRows;
+    out.set(page.subarray(bodyStart, bodyStart + bodyRows * width * 4), headerRows * width * 4);
+    return { width, height: viewH, data: out };
+  }
+
+  it('stitches scrolled frames while skipping a sticky header and duplicate frames', () => {
+    const w = 64;
+    const full = makePage(w, 180, 12);
+    const f1 = viewport(full, w, 12, 0, 80);
+    const f1dup = viewport(full, w, 12, 0, 80);
+    const f2 = viewport(full, w, 12, 40, 80);
+    const f3 = viewport(full, w, 12, 80, 80);
+    const result = stitchFrames([f1, f1dup, f2, f3]);
+    expect(result.width).toBe(w);
+    expect(result.skippedDuplicates).toBe(1);
+    expect(result.seams).toHaveLength(2);
+    expect(result.seams[0]!.stickyHeader).toBe(12);
+    expect(result.height).toBe(160);
+    expect(result.truncated).toBe(false);
+  });
+
+  it('bounds stitched height and flags truncation when a page exceeds the cap', () => {
+    const w = 32;
+    const full = makePage(w, 200, 0);
+    const f1 = viewport(full, w, 0, 0, 80);
+    const f2 = viewport(full, w, 0, 50, 80);
+    const result = stitchFrames([f1, f2], 100);
+    expect(result.height).toBe(100);
+    expect(result.truncated).toBe(true);
+  });
+});
+
+describe('presets and capability disclosure', () => {
+  it('estimates storage and lists plain-language reasons for missing capabilities', () => {
+    expect(RECORDING_PRESETS.map((p) => p.id)).toEqual(['everyday', 'tutorial', 'smooth', 'vertical', 'square']);
+    expect(estimatedMbPerMinute(4_000_000, 1)).toBeGreaterThan(20);
+    const notes = describeCapabilities({ ...world().host, chromium: false }, null);
+    expect(notes.some((n) => n.id === 'computer-sound' && n.status === 'unsupported')).toBe(true);
+    expect(notes.some((n) => n.id === 'area-record' && n.alternative)).toBe(true);
+  });
+
+  it('rolls over to a new playable segment when the segment threshold is reached', async () => {
+    const w = world();
+    const segmentsWritten = new Map<number, number[]>();
+    let segCount = 1;
+    const sink: Sink = {
+      ...store(1000),
+      piece: vi.fn(async (_take: string, at: number, bytes: Uint8Array, segment = 0) => {
+        const list = segmentsWritten.get(segment) ?? [];
+        expect(at).toBe(list.length);
+        list.push(...bytes);
+        segmentsWritten.set(segment, list);
+      }),
+      segment: vi.fn(async () => ({ segment: segCount, segments: ++segCount, bytes: 0 })),
+    };
+    const r = createRecorder(w.host, sink);
+    void r.start({ microphone: false, segmentLimitBytes: 3 });
+    await settle();
+    Recorder.made[0]!.give(1, 2, 3);
+    await settle();
+    expect(sink.segment).toHaveBeenCalledWith('take1');
+    expect(r.state.segments).toBe(2);
+    expect(Recorder.made).toHaveLength(2);
+    Recorder.made[1]!.give(4, 5);
+    await settle();
+    await r.stop();
+    expect(segmentsWritten.get(0)).toEqual([1, 2, 3]);
+    expect(segmentsWritten.get(1)).toEqual([4, 5]);
+    expect(r.state.bytes).toBe(5);
+    expect(r.state.phase).toBe('done');
+  });
+
+  it('applies preset dimensions, fps and framing to the encoded track and records actual output metadata', async () => {
+    const w = world();
+    w.screen.size = () => [1920, 1920];
+    const framed = { track: new Track('video') as unknown as MediaStreamTrack, close: vi.fn() };
+    w.screen.frame = vi.fn(() => framed);
+    const sink = store();
+    const r = createRecorder(w.host, sink);
+    void r.start({ microphone: false, preset: presetById('vertical'), fit: 'fill' });
+    await settle();
+    expect(w.screen.frame).toHaveBeenCalledWith(expect.objectContaining({ width: 1080, height: 1920, fps: 30, fit: 'fill' }));
+    expect(r.state.actual).toMatchObject({ width: 1080, height: 1920, fps: 30 });
+    expect(Recorder.made[0]!.stream.getVideoTracks()).toEqual([framed.track]);
+    Recorder.made[0]!.give(1);
+    await r.stop();
+    expect(framed.close).toHaveBeenCalled();
+  });
+
+  it('does not enlarge a smaller picture to the preset size', async () => {
+    const small = negotiateRecording(400, 200, presetById('everyday'), 'fit');
+    expect(small).toMatchObject({ width: 400, height: 200, fps: 30, composite: false, limited: true });
+    expect(wholeMilliseconds(12.6)).toBe(13);
+    expect(wholeMilliseconds(-4)).toBe(0);
+    expect(wholeMilliseconds(Number.NaN)).toBe(0);
+    const w = world();
+    const framed = { track: new Track('video') as unknown as MediaStreamTrack, close: vi.fn() };
+    w.screen.frame = vi.fn(() => framed);
+    const r = createRecorder(w.host, store());
+    void r.start({ microphone: false, preset: presetById('everyday'), fit: 'fit' });
+    await settle();
+    expect(w.screen.frame).not.toHaveBeenCalled();
+    expect(r.state.actual).toMatchObject({ width: 400, height: 200, fps: 30 });
+    expect(r.state.requested).toMatchObject({ width: 1920, height: 1080 });
+    expect(r.state.note).toMatch(/not enlarged/);
+  });
+
+  it('keeps a failed publish on disk and retries it without deleting the take', async () => {
+    const sink = store();
+    sink.keep.mockRejectedValueOnce(new Error('disk full'));
+    const r = createRecorder(world().host, sink);
+    void r.start({ microphone: false });
+    await settle();
+    Recorder.made[0]!.give(1, 2, 3);
+    await settle();
+    await r.stop();
+    expect(r.state.phase).toBe('recoverable');
+    expect(sink.drop).not.toHaveBeenCalled();
+    expect(sink.held.get('take1')).toEqual([1, 2, 3]);
+    await r.retry();
+    expect(r.state.phase).toBe('done');
+    expect(r.state.result?.take).toBe('take1');
+    expect(sink.drop).not.toHaveBeenCalled();
+    expect(sink.keep).toHaveBeenCalledTimes(2);
+  });
+
+  it('splits tall scrolling captures into ordered parts without dropping or duplicating rows', () => {
+    const w = 32;
+    const totalRows = 160;
+    const data = new Uint8ClampedArray(w * totalRows * 4);
+    for (let y = 0; y < totalRows; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        data[i] = y;
+        data[i + 1] = (y * 3) % 255;
+        data[i + 2] = 90;
+        data[i + 3] = 255;
+      }
+    }
+    const slice = (from: number, h: number): Frame => ({
+      width: w,
+      height: h,
+      data: data.subarray(from * w * 4, (from + h) * w * 4),
+    });
+    const parts = stitchFramesSplit([slice(0, 80), slice(40, 80), slice(80, 80)], 100);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.height).toBe(100);
+    expect(parts[1]!.height).toBe(60);
+    // First row of part 2 must be exact row 100 from source (no gap, no duplicate).
+    expect(parts[1]!.data[0]).toBe(100);
+    // Last row of part 2 must be exact row 159.
+    expect(parts[1]!.data[59 * w * 4]).toBe(159);
+  });
+
+  it('routes queued and live capture actions through one authoritative session owner', async () => {
+    clearCaptureOwners();
+    const first: string[] = [];
+    const second: string[] = [];
+    let live = false;
+    expect(dispatchCaptureAction('take-screenshot')).toBe(false);
+    const unsub = registerCaptureOwner('tab-1', (a) => first.push(a), {
+      session: () => 'session-a',
+      live: () => live,
+      visible: () => true,
+    });
+    registerCaptureOwner('tab-2', (a) => second.push(a), {
+      session: () => 'session-b',
+      live: () => false,
+      visible: () => false,
+    });
+    await settle();
+    expect(first).toEqual(['take-screenshot']);
+    expect(second).toEqual([]);
+    expect(dispatchCaptureAction('toggle-pause')).toBe(false);
+    live = true;
+    expect(dispatchCaptureAction('toggle-pause')).toBe(true);
+    expect(dispatchCaptureAction('stop', 'session-a')).toBe(true);
+    expect(dispatchCaptureAction('stop', 'missing')).toBe(false);
+    expect(first).toEqual(['take-screenshot', 'toggle-pause', 'stop']);
+    expect(second).toEqual([]);
+    unsub();
+    expect(dispatchCaptureAction('toggle-pause')).toBe(false);
+    expect(findTools('Capture & Record')[0]?.id).toBe('capture');
+    expect(findTools('Capture and record')[0]?.id).toBe('capture');
+  });
+
+  it('streams a tall page without keeping every frame', () => {
+    const w = 32;
+    const totalRows = 100;
+    const page = new Uint8ClampedArray(w * totalRows * 4);
+    for (let y = 0; y < totalRows; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        page[i] = (y * 7) % 255;
+        page[i + 1] = (y * 13 + (x % 17)) % 255;
+        page[i + 2] = (y * 3 + 40) % 255;
+        page[i + 3] = 255;
+      }
+    }
+    const slice = (from: number, h: number): Frame => ({
+      width: w,
+      height: h,
+      data: page.subarray(from * w * 4, (from + h) * w * 4),
+    });
+    const stream = createStitchStream(50);
+    stream.add(slice(0, 40));
+    stream.add(slice(20, 40));
+    stream.add(slice(40, 40));
+    expect(stream.retainedFrames()).toBeLessThanOrEqual(2);
+    expect(stream.undo()).toBe(true);
+    expect(stream.count()).toBe(2);
+    stream.add(slice(40, 40));
+    expect(stream.retainedFrames()).toBeLessThanOrEqual(2);
+    const parts = [];
+    for (let part = stream.takeNext(); part; part = stream.takeNext()) parts.push(part);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((part) => part.height <= 50)).toBe(true);
+    expect(parts[0]!.data[0]).toBe(0);
+    stream.release();
+    expect(stream.retainedFrames()).toBe(0);
   });
 });

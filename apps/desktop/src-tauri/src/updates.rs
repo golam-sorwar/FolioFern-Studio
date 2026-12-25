@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::utils::{config::BundleType, platform::bundle_type};
 use tauri::{
-    menu::{Menu, MenuItem, HELP_SUBMENU_ID},
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID},
     AppHandle, Emitter, Manager, State,
 };
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
@@ -419,9 +419,51 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             )?)?;
         }
     }
+    let capture_menu = Submenu::with_items(
+        app,
+        "Capture",
+        true,
+        &[
+            &MenuItem::with_id(app, "capture:take-screenshot", "Take Screenshot", true, None::<&str>)?,
+            &MenuItem::with_id(app, "capture:capture-area", "Capture Area…", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "capture:start-recording", "Start Recording", true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                "capture:toggle-pause",
+                "Pause / Resume Recording",
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(app, "capture:stop", "Stop Recording", true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "capture:show-main", "Show Capture Window", true, None::<&str>)?,
+        ],
+    )?;
+    menu.append(&capture_menu)?;
     Ok(menu)
 }
 pub fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
+    if let Some(action) = event.id.as_ref().strip_prefix("capture:") {
+        if action == "show-main" {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        } else {
+            let phase = app
+                .try_state::<crate::capture::CaptureSession>()
+                .map(|s| s.0.lock().unwrap_or_else(|e| e.into_inner()).phase.clone())
+                .unwrap_or_default();
+            if let Some(resolved) = crate::capture::resolve_toggle_action(&phase, action) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.emit("capture-action", resolved.to_owned());
+                }
+            }
+        }
+        return;
+    }
     if matches!(event.id.as_ref(), "updates" | "check-updates")
         && !app.state::<Updates>().installing.load(Ordering::Acquire)
     {

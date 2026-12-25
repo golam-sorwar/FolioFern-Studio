@@ -536,7 +536,7 @@ function decodeHtmlEntitiesLoose(text: string): string {
 function isBlockedAttrUrl(rawValue: string): boolean {
   const decoded = decodeHtmlEntitiesLoose(rawValue);
   const compact = decoded.replace(/[\u0000-\u0020\u007f]+/g, '');
-  if (/^(?:https?:|\/\/|ftp:|javascript:|vbscript:)/i.test(compact)) return true;
+  if (/^(?:https?:|[\\/]{2}|wss?:|file:|ftp:|javascript:|vbscript:)/i.test(compact)) return true;
   if (/^data:/i.test(compact) && !/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);/i.test(compact)) return true;
   return false;
 }
@@ -583,7 +583,9 @@ export function sanitizeInertMarkup(raw: string): InertSanitizeResult {
       /([\s/]+)(src|href|xlink:href|action|formaction|poster|srcset|background|dynsrc|lowsrc|ping)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
       (match, _sep: string, attr: string, d: string | undefined, s: string | undefined, u: string | undefined) => {
         const value = (d ?? s ?? u ?? '').trim();
-        if (isBlockedAttrUrl(value)) {
+        const urls =
+          attr.toLowerCase() === 'srcset' ? value.split(',') : attr.toLowerCase() === 'ping' ? value.split(/\s+/) : [value];
+        if (urls.some(isBlockedAttrUrl)) {
           blockedRemoteRefs += 1;
           return ` data-blocked-${attr.toLowerCase()}="blocked"`;
         }
@@ -945,6 +947,19 @@ function keyWords(name: string): string[] {
 }
 
 const SECRET_KEY_WORDS = new Set([
+  'pw',
+  'pgpass',
+  'passphrase',
+  'pat',
+  'seed',
+  'mnemonic',
+  'license',
+  'basic',
+  'totp',
+  'mfa',
+  'tan',
+  'ticket',
+  'rlkey',
   'pass',
   'passwd',
   'password',
@@ -1046,7 +1061,8 @@ const SECRET_KEY_PARTS = [
 function keySensitive(name: string): boolean {
   const lower = name.trim().toLowerCase();
   if (!lower || ['author', 'authors', 'authority'].includes(lower)) return false;
-  if (keyWords(lower).some((w) => SECRET_KEY_WORDS.has(w))) return true;
+  if (/^(?:country[_-]?code|api[_-]?(?:url|version)|x-api-(?:url|version)|session[_-]?lifetime)$/i.test(lower)) return false;
+  if (keyWords(name).some((w) => SECRET_KEY_WORDS.has(w))) return true;
   if (lower.startsWith('author')) return false;
   const compact = lower.replace(/[^a-z0-9]/g, '');
   return SECRET_KEY_PARTS.some((p) => compact.includes(p));
@@ -1062,7 +1078,7 @@ const KNOWN_TOKEN_RE =
 const PEM_BLOCK_RE = /-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----/;
 const AUTH_SCHEME_RE = /^(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)\s+\S/i;
 const PROSE_SECRET_RE =
-  /\b((?:(?:api|access|private|secret|master|signing|encryption|client|auth|session|refresh|reset|verification|recovery|bearer)\s+)?(?:password|passwd|passcode|secret|token|apikey|key|credential|cookie|session|otp|pin|jwt))\b(\s+(?:is|was)\s+|\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>()"']+)/gi;
+  /\b((?:(?:api|access|private|secret|master|signing|encryption|client|auth|session|refresh|reset|verification|recovery|bearer)\s+)?(?:password|passwd|passcode|passphrase|secret|token|apikey|key|credential|cookie|session|otp|totp|mfa|ticket|pin|jwt))\b(\s+(?:is|was)\s+|\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>()"']+)/gi;
 
 const BENIGN_PROSE_STATUS_WORDS = new Set([
   'required',
@@ -1148,7 +1164,8 @@ function looksLikeJwt(value: string): boolean {
 
 function hasKnownPrefix(value: string): boolean {
   const trimmed = value.trim().replace(/^["'<(,]+|["'>),]+$/g, '');
-  if (KNOWN_TOKEN_RE.test(trimmed) || trimmed.includes('-----BEGIN ')) return true;
+  if ((trimmed.startsWith('EAA') && trimmed.length >= 7) || KNOWN_TOKEN_RE.test(trimmed) || trimmed.includes('-----BEGIN '))
+    return true;
   if ((trimmed.startsWith('AKIA') || trimmed.startsWith('ASIA')) && trimmed.length >= 16) return true;
   if (trimmed.startsWith('AIza') && trimmed.length >= 20) return true;
   return (trimmed.startsWith('ya29.') || trimmed.startsWith('SG.')) && trimmed.length >= 12;
@@ -1216,6 +1233,17 @@ function pathSegmentSensitive(part: string): boolean {
     'confirmation',
     'activate',
     'activation',
+    'login',
+    'signin',
+    'sso',
+    'join',
+    'share',
+    'invitations',
+    'unsubscribe',
+    'ticket',
+    'mfa',
+    'totp',
+    'passphrase',
     'invite',
     'invitation',
     'recovery',
@@ -1236,7 +1264,7 @@ function pathSegmentSensitive(part: string): boolean {
     'salt',
   ]);
   if (exact.has(norm)) return true;
-  if (norm.startsWith('author')) return false;
+  if (norm === 'preset' || norm === 'presets' || norm.startsWith('author')) return false;
   const parts = [
     'token',
     'secret',
@@ -1287,6 +1315,7 @@ function segmentLooksLikeSecret(part: string): boolean {
 
 function nameLooksLikeSecret(name: string): boolean {
   const trimmed = name.trim();
+  if (/^(?:Content-Security-Policy|Access-Control-Allow-Origin)$/i.test(trimmed)) return false;
   if (!trimmed) return false;
   if (textHasSecret(trimmed) || valueHasCredentialShape(trimmed)) return true;
   return trimmed
@@ -1301,13 +1330,40 @@ function hostIsWebhook(host: string): boolean {
     .replace(/^\[|\]$/g, '')
     .toLowerCase();
   const bare = h.split(':')[0] ?? h;
-  return bare.startsWith('hooks.') || bare.includes('webhook') || bare === 'maker.ifttt.com';
+  return (
+    bare.startsWith('hooks.') ||
+    bare.includes('webhook') ||
+    bare === 'maker.ifttt.com' ||
+    (bare.startsWith('hook.') && bare.endsWith('.make.com'))
+  );
+}
+
+function plainQueryValue(key: string, value: string): boolean {
+  if (key === 'state') return /^(?:open|closed|pending)$/i.test(value);
+  if (key === 'time') return /^\d{2}:\d{2}(?::\d{2})?$/.test(value);
+  if (!['q', 'search'].includes(key) || !value.includes('%20')) return false;
+  const words = value.split('%20');
+  return words.every((word) => /^[A-Za-z0-9]+$/.test(word) && !keySensitive(word) && !segmentLooksLikeSecret(word));
 }
 
 function queryValueSecret(value: string): boolean {
   if (!value) return false;
   if (/[%=;@?#:\s]/.test(value)) return true;
   return valueHasCredentialShape(value);
+}
+
+function privateSegment(segments: string[], i: number): boolean {
+  const part = segments[i]!;
+  if (segmentLooksLikeSecret(part) || /^bot(?=.{6,}).*\d/i.test(part)) return true;
+  if (
+    i === 1 &&
+    segments[0] === 'docs' &&
+    ['keys', 'webhooks'].includes(part) &&
+    ['intro', 'overview'].includes(segments[2] ?? '')
+  )
+    return false;
+  if (part === 'sessions' && /^\d{4}$/.test(segments[i + 1] ?? '') && segments[i + 2] === 'list') return false;
+  return pathSegmentSensitive(part) && (i + 1 < segments.length || /[:=]/.test(part));
 }
 
 function urlHasSecret(raw: string): boolean {
@@ -1358,11 +1414,7 @@ function urlHasSecret(raw: string): boolean {
   const checkPathSegments = (rawPath: string): boolean => {
     const segments = rawPath.split('/').filter(Boolean);
     for (let i = 0; i < segments.length; i += 1) {
-      const seg = segments[i]!;
-      if (segmentLooksLikeSecret(seg)) return true;
-      if (pathSegmentSensitive(seg) && (i + 1 < segments.length || /[:=]/.test(seg))) return true;
-      const low = seg.toLowerCase();
-      if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return true;
+      if (privateSegment(segments, i)) return true;
     }
     return false;
   };
@@ -1374,7 +1426,7 @@ function urlHasSecret(raw: string): boolean {
         const key = pair.slice(0, eq);
         const val = pair.slice(eq + 1);
         if (nameLooksLikeSecret(key)) return true;
-        if (isMaskedValue(val)) continue;
+        if (isMaskedValue(val) || plainQueryValue(key, val)) continue;
         if (keySensitive(key) || !/^[a-z0-9._-]+$/i.test(key) || queryValueSecret(val)) return true;
       } else if (!isMaskedValue(pair) && (keySensitive(pair) || nameLooksLikeSecret(pair) || !/^[a-z0-9._-]+$/i.test(pair))) {
         return true;
@@ -1437,22 +1489,34 @@ export function maskEnvValue(key: string, value: string, revealSecrets = false):
 }
 
 export function parseEnvText(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.trim();
     if (!line || line.startsWith('#')) continue;
-    const cleaned = line.startsWith('export ') ? line.slice(7).trim() : line;
+    const cleaned = line.replace(/^export\s+/, '');
     const eq = cleaned.indexOf('=');
     if (eq <= 0) continue;
     const key = cleaned.slice(0, eq).trim();
-    let value = cleaned.slice(eq + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
-      value = value.slice(1, -1);
-    }
+    let value = cleaned.slice(eq + 1).trimStart();
+    const quote = value[0];
+    if (quote === '"' || quote === "'") {
+      // A line inside a quoted certificate might itself look like KEY=VALUE.
+      const pieces: string[] = [];
+      let part = value.slice(1);
+      while (true) {
+        let j = 0;
+        for (; j < part.length && part[j] !== quote; j++) {
+          if (quote === '"' && part[j] === '\\') j++;
+        }
+        pieces.push(part.slice(0, j));
+        if (j < part.length || i + 1 === lines.length) break;
+        part = lines[++i]!;
+      }
+      value = pieces.join('\n');
+      if (quote === '"')
+        value = value.replace(/\\([nrt"\\])/g, (_, c: string) => (c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : c));
+    } else value = value.replace(/\s+#.*$/, '').trimEnd();
     if (key) out[key] = value;
   }
   return out;
@@ -1517,9 +1581,30 @@ export function formatEnvDiffPreview(rows: EnvDiffRow[]): string {
 const HEADER_NAME = /^:?[!#$%&'*+.^_`|~0-9a-z-]+$/i;
 const URL_HEADER_RE = /^(?:location|content-location|referer|referrer|origin|:path)$|(?:url|uri)$/i;
 
+function publicHeader(name: string, value: string): boolean {
+  if (/[\r\n]/.test(value)) return false;
+  if (name.toLowerCase() === 'accept') {
+    return value
+      .split(',')
+      .every(
+        (item) =>
+          /^(?:[a-z*]+)\/[a-z0-9*.+-]+(?:;\s*q=[01](?:\.\d{1,3})?)?$/i.test(item.trim()) &&
+          !hasKnownPrefix(item) &&
+          !segmentLooksLikeSecret(item.split('/')[1]!.split(';')[0]!),
+      );
+  }
+  if (name.toLowerCase() !== 'content-security-policy') return false;
+  return value
+    .split(/[\s;]+/)
+    .every(
+      (item) =>
+        /^(?:[a-z-]+-src|'self'|'none'|https?:\/\/[a-z0-9.-]+|)$/i.test(item) && !hasKnownPrefix(item) && !urlHasSecret(item),
+    );
+}
+
 export function isSecretHeaderName(name: string): boolean {
   const trimmed = name.trim();
-  return keySensitive(trimmed) || /^(?:link|refresh)$/i.test(trimmed);
+  return keySensitive(trimmed) || /^(?:link|refresh|content-security-policy(?:-report-only)?)$/i.test(trimmed);
 }
 
 export function isSecretQueryParam(name: string): boolean {
@@ -1540,15 +1625,26 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
     if (hostIsWebhook(parsed.hostname)) return hidden;
     // A token can be the next path segment instead of a query parameter.
     const path = base.replace(/^(?:[a-z]+:)?\/\/[^/]*/i, '');
-    const pathSegments = path.split('/').filter(Boolean);
-    for (let i = 0; i < pathSegments.length; i += 1) {
-      const seg = pathSegments[i]!;
-      if (segmentLooksLikeSecret(seg)) return hidden;
-      if (pathSegmentSensitive(seg) && (i + 1 < pathSegments.length || /[:=]/.test(seg))) return hidden;
-      const low = seg.toLowerCase();
-      if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return hidden;
-    }
+    const segments = path.split('/').filter(Boolean);
+    let publicBase = base;
     let maskedCount = fragment.length;
+    const at = segments.findIndex((_, i) => privateSegment(segments, i));
+    if (at >= 0) {
+      // Keep the host and route. A webhook or reset may contain several secret pieces.
+      const marker = segments[at]!;
+      const count =
+        at +
+        Number(
+          /^(?:reset(?:-password)?|login|signin|sso|verify|invite|invitations|unsubscribe|join|share|webhooks?|sessions?|auth|password|token)$/i.test(
+            marker,
+          ),
+        );
+      publicBase =
+        base.slice(0, base.length - path.length) +
+        (path.startsWith('/') ? '/' : '') +
+        [...segments.slice(0, count), 'MASKED'].join('/');
+      maskedCount++;
+    }
     const clean = query
       ?.split('&')
       .map((pair) => {
@@ -1561,6 +1657,7 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
           return 'MASKED';
         }
         const value = pair.slice(eq + 1);
+        if (plainQueryValue(key, value)) return pair;
         if (isSecretQueryParam(key) || /[%=;@:]/.test(value) || (!isMaskedValue(value) && valueHasCredentialShape(value))) {
           maskedCount++;
           return key + '=MASKED';
@@ -1568,7 +1665,7 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
         return pair;
       })
       .join('&');
-    return { url: base + (clean === undefined ? '' : '?' + clean) + (fragment.length ? '#MASKED' : ''), maskedCount };
+    return { url: publicBase + (clean === undefined ? '' : '?' + clean) + (fragment.length ? '#MASKED' : ''), maskedCount };
   } catch {
     return hidden;
   }
@@ -1606,6 +1703,7 @@ function redactFormBody(body: string): string | null {
       const eq = pair.indexOf('=');
       const key = pair.slice(0, eq);
       const value = pair.slice(eq + 1);
+      if (plainQueryValue(key, value)) return pair;
       if (keySensitive(key) || /[%=;@?#:\s]/.test(value) || (!isMaskedValue(value) && valueHasCredentialShape(value))) {
         return key + '=' + MASKED_SECRET;
       }
@@ -1775,6 +1873,7 @@ export function inspectHar(
           maskedHeaderCount++;
           return { name: MASKED_SECRET, value: MASKED_SECRET, masked: true };
         }
+        if (publicHeader(name, value)) return { name, value, masked: false };
         const authScheme = /^\s*(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)(?:\s|$)/i.test(value);
         const link =
           URL_HEADER_RE.test(name.trim()) || /[?#@%]|:\/\//.test(value) || value.startsWith('/') || value.startsWith('//');

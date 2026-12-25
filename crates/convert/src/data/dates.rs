@@ -58,8 +58,8 @@ pub(crate) fn parse_date(raw: &str, convention: &str) -> Option<(i64, u32, u32)>
         let day = parse_digits(p3)?.try_into().ok()?;
         (year, month, day)
     } else if p3.len() == 4 {
-        let a = parse_digits(p1)? as u32;
-        let b = parse_digits(p2)? as u32;
+        let a = u32::try_from(parse_digits(p1)?).ok()?;
+        let b = u32::try_from(parse_digits(p2)?).ok()?;
         let year = parse_digits(p3)? as i64;
         let conv = convention.trim();
         if conv.eq_ignore_ascii_case("dmy") {
@@ -84,6 +84,14 @@ pub(crate) fn parse_date(raw: &str, convention: &str) -> Option<(i64, u32, u32)>
     };
 
     is_valid_calendar_date(year, month, day).then_some((year, month, day))
+}
+
+/// Text labels such as "pending" keep text equality. A calendar-like value needs an actual day.
+pub(crate) fn unresolved_date(raw: &str, convention: &str) -> bool {
+    let candidate = raw.trim().split([' ', 'T']).next().unwrap_or("");
+    candidate.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && candidate.matches(['-', '/', '.']).count() >= 2
+        && parse_date(raw, convention).is_none()
 }
 
 pub(crate) fn parse_date_to_iso(raw: &str, convention: &str) -> Option<String> {
@@ -122,6 +130,7 @@ mod tests {
         assert_eq!(parse_date_to_iso("14/03/2025", "ymd"), None);
         assert_eq!(parse_date_to_iso("2025-02-01", "dmy").as_deref(), Some("2025-02-01"));
         assert_eq!(parse_date_to_iso("31/02/2025", "dmy"), None);
+        assert_eq!(parse_date_to_iso("4294967297/02/2025", "dmy"), None);
         assert_eq!(parse_date_to_iso("29/02/2024", "dmy").as_deref(), Some("2024-02-29"));
         assert_eq!(parse_date_to_iso("29/02/2025", "dmy"), None);
     }

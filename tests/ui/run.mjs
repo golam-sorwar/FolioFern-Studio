@@ -763,8 +763,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
         return { size: [image.width, image.height], red, corner: [...all.slice(0, 3)] };
       }, readFileSync(file).toString('base64'));
 
-    await tool('Capture and record');
-    const takeScreen = view().getByRole('button', { name: 'Take a screen picture' });
+    await tool('Capture and record', 'Capture & Record');
+    const takeScreen = view().getByTestId('take-picture');
     await takeScreen.focus();
     await page.keyboard.press('Enter');
     await view().getByRole('alert').filter({ hasText: 'Nothing was shared' }).waitFor();
@@ -810,8 +810,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await until(() => existsSync(join(out, 'covered.png')), 'the covered picture', 300);
     assert.deepEqual(await pixels(join(out, 'covered.png')), { size: [640, 360], red: 0, corner: [13, 92, 54] });
 
-    await tool('Capture and record');
-    await view().getByRole('radio', { name: 'Screen' }).click();
+    await tool('Capture and record', 'Capture & Record');
+    await view().getByRole('radio', { name: 'Record video' }).click();
     const state = view().getByTestId('recording-state');
     await view().getByRole('button', { name: 'Start recording' }).click();
     await state.getByRole('status').filter({ hasText: /^Recording$/ }).waitFor();

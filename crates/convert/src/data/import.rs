@@ -463,15 +463,58 @@ fn normalize_zip_target(target: &str) -> Option<String> {
     }
 }
 
-fn parse_date_styles(styles: &str) -> Result<Vec<bool>> {
+#[derive(Clone, Copy, Default)]
+enum CellStyle {
+    #[default]
+    Number,
+    Date,
+    Money(&'static str),
+    UnclearCurrency,
+}
+
+fn currency_style(code: &str) -> CellStyle {
+    let mut currency = None;
+    for section in code.split(';').take(3) {
+        let mut chars = section.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '[' && chars.peek() == Some(&'$') {
+                // In [$€-407] the first dollar introduces a format. [$-409] is only a locale.
+                chars.next();
+                continue;
+            }
+            if matches!(c, '_' | '*') {
+                chars.next();
+                continue;
+            }
+            if let Some((_, name)) = super::reconcile::CURRENCY_SIGNS.iter().find(|(sign, _)| *sign == c) {
+                if currency.is_some_and(|prev| prev != *name) {
+                    return CellStyle::UnclearCurrency;
+                }
+                currency = Some(*name);
+            }
+        }
+        for word in section.split(|c: char| !c.is_ascii_alphabetic()) {
+            if let Some(code) = super::reconcile::iso_code(word) {
+                if currency.is_some_and(|prev| prev != code) {
+                    return CellStyle::UnclearCurrency;
+                }
+                currency = Some(code);
+            }
+        }
+    }
+    currency.map_or(CellStyle::Number, CellStyle::Money)
+}
+
+fn parse_styles(styles: &str) -> Result<Vec<CellStyle>> {
     let doc = Document::parse(styles).map_err(|_| bad_xlsx())?;
-    let custom: HashMap<&str, bool> = xml_kids(doc.root(), "numFmt")
+    let custom: HashMap<&str, CellStyle> = xml_kids(doc.root(), "numFmt")
         .filter_map(|n| {
             let mut plain = String::new();
             let mut quoted = false;
             let mut bracket = false;
             let mut skip = false;
-            for c in xml_attr(n, "formatCode")?.chars() {
+            let code = xml_attr(n, "formatCode")?;
+            for c in code.chars() {
                 match c {
                     _ if skip => skip = false,
                     '\\' | '_' | '*' => skip = true,
@@ -484,16 +527,21 @@ fn parse_date_styles(styles: &str) -> Result<Vec<bool>> {
             }
             let first = plain.split(';').next().unwrap_or("");
             let is_date = first.contains(['y', 'd', 'h', 's']) || first.contains("mm");
-            Some((xml_attr(n, "numFmtId")?, is_date))
+            let style = match currency_style(code) {
+                CellStyle::Number if is_date => CellStyle::Date,
+                style => style,
+            };
+            Some((xml_attr(n, "numFmtId")?, style))
         })
         .collect();
     Ok(xml_kids(doc.root(), "cellXfs")
         .flat_map(|x| x.children().filter(|c| c.tag_name().name() == "xf"))
         .map(|xf| {
             let id = xml_attr(xf, "numFmtId").unwrap_or("0");
-            custom.get(id).copied().unwrap_or_else(|| {
-                id.parse::<u32>()
-                    .is_ok_and(|n| matches!(n, 14..=22 | 27..=36 | 45..=47 | 50..=58))
+            custom.get(id).copied().unwrap_or_else(|| match id.parse::<u32>() {
+                Ok(14..=22 | 27..=36 | 45..=47 | 50..=58) => CellStyle::Date,
+                Ok(5..=8 | 42 | 44) => CellStyle::UnclearCurrency,
+                _ => CellStyle::Number,
             })
         })
         .collect())
@@ -531,7 +579,10 @@ fn excel_serial_to_date(v: f64, from_1904: bool) -> Option<String> {
     if days == 0 && !from_1904 {
         return Some(fmt_time());
     }
-    // Excel's 1900 calendar erroneously counts 29 February 1900.
+    // Excel's fictitious leap day must not compare equal to 28 February.
+    if !from_1904 && days == 60 {
+        return None;
+    }
     let base = if from_1904 {
         -24_107
     } else if days < 60 {
@@ -632,7 +683,13 @@ fn import_xlsx(bytes: &[u8], file_name: &str, options: &DataImportOptions) -> Re
         Some("1900") => false,
         _ => workbook_1904,
     };
-    let date_convention = if from_1904 { "1904" } else { "1900" }.to_owned();
+    // Workbook epoch controls serial numbers only. Text dates still use the chosen order.
+    let date_convention = match options.date_convention.as_deref() {
+        Some(order @ ("dmy" | "mdy" | "ymd" | "auto" | "iso")) => order,
+        _ if from_1904 => "1904",
+        _ => "1900",
+    }
+    .to_owned();
 
     let rels_xml = read_zip_part(&mut z, "xl/_rels/workbook.xml.rels")?.ok_or_else(bad_xlsx)?;
     let rels_doc = Document::parse(&rels_xml).map_err(|_| bad_xlsx())?;
@@ -686,8 +743,8 @@ fn import_xlsx(bytes: &[u8], file_name: &str, options: &DataImportOptions) -> Re
         _ => Vec::new(),
     };
 
-    let date_styles = match read_zip_part(&mut z, "xl/styles.xml")? {
-        Some(xml) => parse_date_styles(&xml)?,
+    let styles = match read_zip_part(&mut z, "xl/styles.xml")? {
+        Some(xml) => parse_styles(&xml)?,
         None => Vec::new(),
     };
 
@@ -702,7 +759,7 @@ fn import_xlsx(bytes: &[u8], file_name: &str, options: &DataImportOptions) -> Re
         }
         let xml = read_zip_part(&mut z, sheet_path)?.ok_or_else(bad_xlsx)?;
         let doc = Document::parse(&xml).map_err(|_| bad_xlsx())?;
-        let ws = parse_worksheet(&doc, &shared_strings, &date_styles, from_1904)?;
+        let ws = parse_worksheet(&doc, &shared_strings, &styles, from_1904)?;
         if !ws.rows.is_empty() || options.sheet.is_some() || chosen_name.is_none() {
             chosen_name = Some(sheet_name.clone());
             chosen_rows = ws.rows;
@@ -724,9 +781,19 @@ fn import_xlsx(bytes: &[u8], file_name: &str, options: &DataImportOptions) -> Re
         ));
     }
     if formula_count > 0 {
+        let missing: usize = chosen_rows
+            .iter()
+            .map(|row| {
+                row.formulas
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, formula)| formula.is_some() && row.cells.get(*index).is_none_or(String::is_empty))
+                    .count()
+            })
+            .sum();
         warnings.push(Warning::new(
             "formulas_not_evaluated",
-            format!("{formula_count} formula cell(s) were not evaluated; cached values were kept."),
+            format!("{formula_count} formula cell(s) were not evaluated. {missing} have no stored result."),
         ));
     }
     if error_cell_count > 0 {
@@ -755,7 +822,7 @@ fn import_xlsx(bytes: &[u8], file_name: &str, options: &DataImportOptions) -> Re
 fn parse_worksheet(
     doc: &Document<'_>,
     shared_strings: &[String],
-    date_styles: &[bool],
+    styles: &[CellStyle],
     from_1904: bool,
 ) -> Result<WorksheetData> {
     let mut rows = Vec::new();
@@ -769,7 +836,7 @@ fn parse_worksheet(
         let source_row = xml_attr(r_node, "r")
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&n| n >= 1)
-            .unwrap_or(last_row_num + 1);
+            .unwrap_or(last_row_num.saturating_add(1));
         last_row_num = source_row;
 
         let mut cells: Vec<String> = Vec::new();
@@ -811,7 +878,12 @@ fn parse_worksheet(
                 .and_then(|v| v.text())
                 .unwrap_or("");
 
+            let missing_result = formulas.get(col).is_some_and(Option::is_some) && raw_v.trim().is_empty();
+            if missing_result {
+                doubtful.push(col);
+            }
             let cell_val = match xml_attr(c_node, "t").unwrap_or("n") {
+                _ if missing_result => String::new(),
                 "s" => {
                     let idx: usize = raw_v.trim().parse().map_err(|_| bad_xlsx())?;
                     shared_strings.get(idx).ok_or_else(bad_xlsx)?.clone()
@@ -833,16 +905,33 @@ fn parse_worksheet(
                 }
                 _ => {
                     let style_idx = xml_attr(c_node, "s").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
-                    let is_date = date_styles.get(style_idx).copied().unwrap_or(false);
-                    if is_date && !raw_v.trim().is_empty() {
-                        raw_v
-                            .trim()
+                    let style = styles.get(style_idx).copied().unwrap_or_default();
+                    let value = format_xlsx_numeric(raw_v);
+                    if value.is_empty() {
+                        value
+                    } else if matches!(style, CellStyle::Date) {
+                        match value
                             .parse::<f64>()
                             .ok()
                             .and_then(|n| excel_serial_to_date(n, from_1904))
-                            .unwrap_or_else(|| format_xlsx_numeric(raw_v))
+                        {
+                            Some(date) => date,
+                            None => {
+                                doubtful.push(col);
+                                value
+                            }
+                        }
                     } else {
-                        format_xlsx_numeric(raw_v)
+                        if value.parse::<f64>().is_ok_and(|n| n.abs() >= 1e15)
+                            || matches!(style, CellStyle::UnclearCurrency)
+                        {
+                            doubtful.push(col);
+                        }
+                        if let CellStyle::Money(currency) = style {
+                            format!("{currency} {value}")
+                        } else {
+                            value
+                        }
                     }
                 }
             };
@@ -1429,6 +1518,64 @@ mod tests {
     }
 
     #[test]
+    fn spreadsheet_results_need_evidence_before_a_match() {
+        let styles = parse_styles(
+            r#"<styleSheet><numFmts>
+            <numFmt numFmtId="167" formatCode="[$€-407]0.00"/>
+            <numFmt numFmtId="168" formatCode="&quot;$&quot;0.00"/>
+            </numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="167"/><xf numFmtId="168"/></cellXfs></styleSheet>"#,
+        )
+        .unwrap();
+        let sheet = |style, formula: &str| {
+            let xml = format!(
+                r#"<worksheet><sheetData>
+                <row><c t="inlineStr"><is><t>id</t></is></c><c t="inlineStr"><is><t>amount</t></is></c></row>
+                <row><c><v>1</v></c><c s="{style}"><v>100</v></c></row>
+                <row><c><v>2</v></c><c><f>{formula}</f><v/></c></row>
+                <row><c><v>1234567890123450</v></c><c><v>42</v></c></row>
+                <row><c><v>4</v></c><c><f>2+3</f><v>5</v></c></row>
+            </sheetData></worksheet>"#
+            );
+            let doc = Document::parse(&xml).unwrap();
+            let rows = parse_worksheet(&doc, &[], &styles, false).unwrap().rows;
+            build_table(
+                TableMeta {
+                    source_name: "amounts.xlsx",
+                    source_kind: DataSourceKind::Xlsx,
+                    sheet_name: None,
+                    available_sheets: vec![],
+                    delimiter: None,
+                    encoding: "utf-8".into(),
+                    date_convention: "1900".into(),
+                },
+                rows,
+                &opts_with_header(),
+                vec![],
+            )
+            .unwrap()
+        };
+        let options = serde_json::from_value(serde_json::json!({"mappings":[
+            {"left":"id","right":"id","isKey":true},
+            {"left":"amount","right":"amount","isAmount":true}
+        ]}))
+        .unwrap();
+        let report = crate::data::reconcile(&sheet(1, "2+3"), &sheet(2, "9*9"), &options).unwrap();
+        assert_eq!(report.summary.matched, 1);
+        assert_eq!(report.summary.changed, 1);
+        assert_eq!(report.summary.invalid_left_rows, 2);
+        assert_eq!(report.summary.invalid_right_rows, 2);
+        assert!(report.entries.iter().any(|e| e.reason.contains("no stored result")));
+        assert!(report
+            .entries
+            .iter()
+            .any(|e| e.reason.contains("15 significant digits")));
+        assert_eq!(
+            report.entries[0].diffs[0].reason,
+            "$ does not say which currency, so it is not taken as EUR"
+        );
+    }
+
+    #[test]
     fn xlsx_decodes_1900_and_1904_date_systems_accurately() {
         let ns = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"";
         let make_book = |workbook_pr: &str, rows_xml: &str| -> Vec<u8> {
@@ -1504,6 +1651,17 @@ mod tests {
             let book_1904 = make_book(pr, rows_1904);
             let t1904 = import_bytes(&book_1904, "dates1904.xlsx", &opts_with_header()).unwrap();
             assert_eq!(t1904.date_convention, "1904");
+            let explicit = import_bytes(
+                &book_1904,
+                "dates1904.xlsx",
+                &DataImportOptions {
+                    date_convention: Some("dmy".into()),
+                    ..opts_with_header()
+                },
+            )
+            .unwrap();
+            assert_eq!(explicit.date_convention, "dmy");
+            assert_eq!(explicit.rows, t1904.rows);
             assert_eq!(t1904.columns[1].inferred, DataCellType::Date);
             let days_1904: Vec<&str> = t1904.rows.iter().map(|r| r.cells[1].as_str()).collect();
             assert_eq!(

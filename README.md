@@ -25,7 +25,7 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 
 - **Private.** Your files never leave your computer. Every tool works without a connection, and the application collects nothing.
 - **Careful.** Your original is never changed unless you choose *Replace*. When something can't be done without a loss, QuireHut says so before or after saving.
-- **Complete.** More than 70 tools for PDFs, pictures, scans, Markdown, video and sound in one window, for one file or a whole folder.
+- **Complete.** Edit PDFs, write Markdown, compare tables, process media and test code in one window.
 - **Free.** No paid version, no page limits, and nothing added to your files.
 
 <a id="install"></a>
@@ -107,40 +107,51 @@ Word, Excel and PowerPoint files, video and sound, 60 languages for reading scan
 
 ## What it does
 
-| | |
-| --- | --- |
-| **Edit PDFs** | Rewrite paragraphs in their own font, also onto the next page, and move, resize, restyle or delete text, pictures and shapes. Find and replace, page numbers, watermarks and bookmarks |
-| **Review and sign** | Comment, highlight, compare two versions, build and fill forms, sign with a certificate |
-| **Protect** | Redact so that the content is really gone, set passwords, remove hidden details before sharing |
-| **Organise** | Merge, split, extract, rotate, crop and reorder pages. Booklets, posters and several pages on a sheet |
-| **Scan and read** | Scan on Linux, with profiles for ID cards, receipts and books. Clean pages, and turn them into text you can search, copy and edit, in 60 languages |
-| **Convert** | Bank statements and other tables to Excel. PDF to Word, PowerPoint, CSV, Markdown, web page and PDF/A. Office files, web pages, Markdown and pictures to PDF |
-| **Markdown** | [Markdown Studio](docs/help.md#markdown-studio): write with a live preview, tables, formulas, [diagrams, charts and maps](docs/diagrams.md). Save as PDF, Word, web page or pictures, with templates, a cover and numbered contents |
-| **Pictures** | Resize to exact sizes, compress below an exact number of bytes, crop, adjust, enlarge, remove backgrounds. JPG, PNG, WebP, AVIF, TIFF, SVG and more |
-| **Prepare for upload** | Meet the size, format and dimensions a website asks for, checked on the saved file |
-| **Print** | Booklets, posters, several pages on a sheet, and both sides on a one-sided printer |
-| **Video and sound** | Convert, trim, crop, compress, divide, join and repair. Subtitles, watermarks, stills, and the sound of a video |
-| **Many files** | Batches, saved recipes, folders that are watched, copies that are read back and compared, and a [command line](#command-line) |
+Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as “Compare documents”, “Data Studio” or “Developer Tools”. Select a screenshot to see it full size.
 
-[Every format](docs/formats.md) · [What it can't do yet](docs/limitations.md)
-
-| | |
+| [Markdown Studio](docs/help.md#markdown-studio) | [Developer Tools](docs/help.md#developer-tools) |
 | --- | --- |
-| ![The home page with a search box and everyday tools](docs/screenshots/home-light.webp) | ![The home page in dark colours](docs/screenshots/home-dark.webp) |
-| ![Markdown Studio with the source, a table and a diagram beside their preview](docs/screenshots/markdown.webp) | ![All tools, sorted by kind](docs/screenshots/all-tools.webp) |
-| ![Making a picture smaller, compared with the original](docs/screenshots/compress.webp) | ![Resizing a picture, in dark colours](docs/screenshots/resize-dark.webp) |
+| [![Markdown source for a garden plan beside a live preview of its table and flowchart](docs/screenshots/markdown.webp)](docs/screenshots/markdown.webp) | [![A sample JSON record beside the TypeScript interface generated from it](docs/screenshots/developer-tools.webp)](docs/screenshots/developer-tools.webp) |
+| Write with a live preview of tables, formulas and [diagrams](docs/diagrams.md). Publish to PDF, Word, HTML or images with a cover and table of contents. | Format JSON, generate code, test regular expressions, inspect logs and create QR codes. Preview test emails in the local [Email Sandbox](docs/help.md#email-sandbox) without delivering them. |
+
+| [Data Studio](docs/help.md#data-studio) | [PDF tables to Excel](docs/help.md#bank-statements-to-excel) |
+| --- | --- |
+| [![Orders and payments matched by order number, with changed amounts and missing rows counted separately](docs/screenshots/data-studio.webp)](docs/screenshots/data-studio.webp) | [![A statement with detected column boundaries, extracted cells and a total that needs checking](docs/screenshots/tables.webp)](docs/screenshots/tables.webp) |
+| Compare orders with payments or reconcile two spreadsheets. Clean columns, review missing and changed rows, then export the differences to Excel or CSV. | Select a table, adjust its columns and check the extracted values against the original. Join tables across pages and send the reviewed cells to Data Studio. |
+
+| [Edit and compare PDFs](docs/help.md#edit-a-pdf) | [Forms and signatures](docs/help.md#fill-many-forms-from-a-spreadsheet) |
+| --- | --- |
+| [![Two versions of a survey side by side with a changed number highlighted on page two](docs/screenshots/compare.webp)](docs/screenshots/compare.webp) | [![Spreadsheet columns matched to PDF form fields before creating four personalised copies](docs/screenshots/forms.webp)](docs/screenshots/forms.webp) |
+| Rewrite paragraphs, move pictures, annotate and reorder pages. Compare revisions side by side and save a report of what changed. | Build a fillable form or complete one copy per spreadsheet row. Add a drawn signature or [sign with a certificate](docs/help.md#passwords-and-signatures). |
+
+| [Scan and recognise text](docs/help.md#recognise-text-in-scans) | [Pictures and upload limits](docs/help.md#compress-a-picture) |
+| --- | --- |
+| [![Four adjustable corners outline a photographed receipt before straightening](docs/screenshots/scan.webp)](docs/screenshots/scan.webp) | [![A draggable divider compares an original portrait with its compressed preview](docs/screenshots/compress.webp)](docs/screenshots/compress.webp) |
+| Straighten a phone photo, clean up a scan or [scan from a device](docs/help.md#scan-from-a-device). Recognise text in 60 languages to make pages searchable. | Crop, resize, remove backgrounds and compare compression settings. Check the saved file against a website’s [size and format requirements](docs/help.md#meet-the-rules-of-an-upload-form). |
+
+| [Capture and record](docs/help.md#capture) | [Video and audio](docs/help.md#convert-video-or-extract-audio) |
+| --- | --- |
+| [![A screenshot of the tool catalogue open in the colour picker with hex, RGB and HSL values](docs/screenshots/capture.webp)](docs/screenshots/capture.webp) | [![Original and compressed video previews above a timeline with adjustable start and end points](docs/screenshots/video.webp)](docs/screenshots/video.webp) |
+| Take a screenshot or record a window with narration. Mark up a picture, sample colours, measure distances or copy text. [Capture options vary by system](docs/limitations.md). | Preview a short sample before converting a full video. Trim, crop, join or repair clips, add subtitles, extract audio or make a GIF. |
+
+| [Files](docs/help.md#files) | [Batch processing](docs/help.md#many-files) |
+| --- | --- |
+| [![Six PDF filenames before and after adding a shared prefix, ready for review](docs/screenshots/files.webp)](docs/screenshots/files.webp) | [![Five completed image conversions with individual file sizes and total space saved](docs/screenshots/batch.webp)](docs/screenshots/batch.webp) |
+| Preview a rename, compare and sync folders, open ZIP and TAR archives or [verify a copy](docs/help.md#copy-a-card-stick-or-folder-safely) against checksums. | Apply the same steps to a folder, save a recipe and watch for new files. Run repeat jobs from the [command line](#command-line). |
+
+### More PDF tools
+
+- **Organise and protect.** Merge, split, extract or rotate pages. Redact sensitive details, remove hidden information and set passwords before sharing.
+- **Convert.** Turn Office files, web pages and pictures into PDFs. Export PDF content to Word, PowerPoint, Markdown or HTML, or create a PDF/A copy for archiving.
+- **[Print](docs/help.md#print).** Lay out booklets, posters or several pages per sheet. Print on both sides with a one-sided printer.
+
+[Supported formats](docs/formats.md) · [Platform support and limitations](docs/limitations.md)
 
 ### New in 0.5.0
 
-| | |
-| --- | --- |
-| **A calmer window** | Home, All tools, Batch, History and Settings in the sidebar, with your own pinned tools below. An open file stays in its tab from one tool to the next |
-| **[Data Studio](docs/help.md#data-studio)** | Compare two tables from Excel, CSV, JSON, XML, web pages or Markdown, and save the rows that differ |
-| **[Files](docs/help.md#files)** | Rename many files, compare and sync two folders, and pack or open ZIP and TAR, each with a preview first |
-| **[Developer Tools](docs/help.md#developer-tools)** | JSON, regular expressions, Base64, tokens, logs, colours, HTML preview, local Email Sandbox with SMTP capture and REST API, QR codes and barcodes, without a website |
-| **Reading** | Read aloud with the voices of your computer, focus mode, a magnifier, and search in every open PDF |
-| **Scanning and printing** | Choose the output apart from the profile, scan one page again, print several files in order with a proof copy |
-| **[Updates](docs/help.md#updates)** | Look for a new version when you ask. Checking by itself is off until you turn it on |
+This release adds [Data Studio](docs/help.md#data-studio), [Files](docs/help.md#files) and [Developer Tools](docs/help.md#developer-tools). Pin favourite tools in the sidebar, search across open PDFs, listen to text read aloud and check for updates from [Settings → Updates](docs/help.md#updates).
+
+[Full release notes](CHANGELOG.md#050--data-files-and-capture)
 
 ## First steps
 
@@ -251,4 +262,4 @@ This is an early version, tested most on Linux. On Windows and Mac, automatic ch
 
 ## Licence
 
-© 2026 Golam Sorwar. Licensed under [Apache-2.0](LICENSE): use, change and share it freely, also at work, as long as the licence and [NOTICE](NOTICE) stay with it. The components it is built on are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+© 2026 QuireHut. Licensed under [Apache-2.0](LICENSE): use, change and share it freely, also at work, as long as the licence and [NOTICE](NOTICE) stay with it. The components it is built on are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

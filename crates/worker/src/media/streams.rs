@@ -96,6 +96,14 @@ pub fn worded(codec: &str) -> bool {
     matches!(codec, "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")
 }
 
+/// Plan and export must agree when a subtitle change needs no picture encoder.
+/// Keep the requested encoder as a fallback for an incompatible container.
+pub fn prefer_copy(source: &Source, s: &mut Settings, target: &Container) {
+    if s.captions_only && !target.video.is_empty() && holds(target.mux, Kind::Video, source.codec()) {
+        s.codec = "copy".into();
+    }
+}
+
 pub fn choices(source: &Source, s: &Settings, target: &Container) -> Vec<Choice> {
     let video = !target.video.is_empty();
     let copies = s.copies();
@@ -124,7 +132,12 @@ pub fn choices(source: &Source, s: &Settings, target: &Container) -> Vec<Choice>
                     "mp4" | "mov" if worded(&t.codec) => (Deal::Convert, "mov_text", ""),
                     "webm" if worded(&t.codec) => (Deal::Convert, "webvtt", ""),
                     // Pictures of words can't be moved in time without drawing them again.
-                    "matroska" if worded(&t.codec) && (s.retimed() || t.codec == "mov_text") => {
+                    "matroska"
+                        if worded(&t.codec)
+                            && (s.retimed()
+                                || (s.caption_shift != 0. && s.captions.is_empty())
+                                || t.codec == "mov_text") =>
+                    {
                         (Deal::Convert, "subrip", "")
                     }
                     "matroska" if s.retimed() => (Deal::Lose, "", "picture-text"),

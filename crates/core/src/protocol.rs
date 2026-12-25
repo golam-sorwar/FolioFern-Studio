@@ -354,6 +354,7 @@ pub enum Answer {
 }
 
 const LIMIT: u32 = 1 << 30;
+pub const JSON_LIMIT: u32 = 64 << 20;
 
 pub fn send(w: &mut impl Write, json: &impl Serialize, data: &[u8]) -> std::io::Result<()> {
     let j = serde_json::to_vec(json)?;
@@ -370,7 +371,7 @@ pub fn receive<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> std::io::Re
         u32::from_le_bytes([n[0], n[1], n[2], n[3]]),
         u32::from_le_bytes([n[4], n[5], n[6], n[7]]),
     );
-    if j > 64 << 20 || d > LIMIT {
+    if j > JSON_LIMIT || d > LIMIT {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     // Grow with the data that actually arrives rather than trusting the announced length.

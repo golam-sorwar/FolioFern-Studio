@@ -118,8 +118,37 @@ pub struct Store {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
-        fs::create_dir_all(dir)?;
         let path = dir.join("email-sandbox.sqlite");
+        #[cfg(not(unix))]
+        fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+            if !fs::symlink_metadata(dir)?.is_dir() {
+                return Err(FfError::invalid("Choose a private mail folder."));
+            }
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            for suffix in ["", "-shm", "-wal", "-journal"] {
+                let file = dir.join(format!("email-sandbox.sqlite{suffix}"));
+                match fs::symlink_metadata(&file) {
+                    Ok(m) if m.is_file() && m.nlink() == 1 => {
+                        fs::set_permissions(file, fs::Permissions::from_mode(0o600))?
+                    }
+                    Ok(_) => return Err(FfError::invalid("Mail storage must use private regular files.")),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        if suffix.is_empty() {
+                            fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .mode(0o600)
+                                .open(file)?;
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
         let conn = Connection::open(&path).map_err(db_err)?;
         conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
         conn.execute_batch(

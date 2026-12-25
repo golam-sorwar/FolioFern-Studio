@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-capture-monitors"
+description = "Enables the capture_monitors command without any pre-configured scope."
+commands.allow = ["capture_monitors"]
+
+[[permission]]
+identifier = "deny-capture-monitors"
+description = "Denies the capture_monitors command without any pre-configured scope."
+commands.deny = ["capture_monitors"]

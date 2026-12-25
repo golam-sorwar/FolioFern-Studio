@@ -43,6 +43,7 @@ fn plan(source: &Source, format: &str, settings: &Value) -> Result<Value> {
             s = copy;
         }
     }
+    streams::prefer_copy(source, &mut s, &target);
     let list = streams::choices(source, &s, &target);
     let kept = cut::Kept::new(&s, source.duration);
     let seconds = kept.as_ref().map_or(0., |k| k.seconds()) / s.speed.unwrap_or(1.);

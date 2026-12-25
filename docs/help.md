@@ -52,7 +52,7 @@ Under **Background**, **Remove the background** finds the subject with a model o
 
 ## Capture and record
 
-Open **Capture and record** from the sidebar or search (for example *screenshot*, *snip*, *screen recorder*, *tutorial*, *scrolling screenshot*, *eyedropper* or *OCR*).
+Open **Capture and record** from the sidebar or search (for example *screenshot*, *snip*, *screen recorder*, *tutorial*, *scrolling screenshot*, *eyedropper* or *OCR*). The window title is **Capture & Record**.
 
 - **Screenshot:** Choose **Area**, **Window** or **Display**, set an optional delay (3, 5 or 10 seconds), and pick PNG, JPEG or WebP. On macOS, QuireHut hides briefly and lets you select directly over other apps, with optional pointer and window shadow. **Guided scrolling capture** stitches frames you scroll yourself while skipping sticky headers and unchanged frames.
 - **Record video:** Pick a preset (**Everyday**, **Tutorial**, **Smooth demo**, **Vertical** or **Square**), turn on the microphone or computer sound where your system supports it, and optionally set a countdown or timed stop. While recording, use the persistent status bar, the floating always-on-top recording bar or the **Capture** menu to **Pause**, **Resume**, **Mute mic**, **Add bookmark** or **Stop**. Stop always keeps what was recorded.
@@ -351,7 +351,7 @@ Both the SMTP listener and local REST API bind to loopback addresses only (`127.
 Wait for the recording to finish saving before closing the tab. Cancelling discards that take. A new recording starts from the beginning.
 
 - **Screen picture.** Press **Take a screen picture** and choose what to share when the system asks. **Save picture…** keeps it.
-- **Recording.** Turn on **Record the microphone** for your voice, then **Start recording**. You can pause, stop or cancel, and one recording holds up to 4 GB. Save it before closing the application.
+- **Recording.** Turn on **Record the microphone** for your voice, then **Start recording**. You can pause, stop or cancel. A recording is stored in segments and can use the free space on the disk, leaving a reserve. If the finished file cannot be saved, those segments stay so you can try again or discard that take. Save it before closing the application.
 - **Picture.** **Open a picture…**, then **Annotate or redact** (use **Solid** to remove what is underneath), **Read the text**, pick a colour or measure. Choose **Area** to drag a rectangle, then save or annotate only that part.
 - **On Mac**, if a request is refused, check **System Settings → Privacy & Security**. Look under **Microphone** or **Screen & System Audio Recording**. If you cancelled the request yourself, you can simply try again.
 - **On Windows**, **Record only an area** lets you draw the area after choosing the screen or window, and **Record computer sound** adds what the computer plays. The page says whether that sound is really being recorded. These two are not available on macOS or Linux.
@@ -369,3 +369,12 @@ Wait for the recording to finish saving before closing the tab. Cancelling disca
 ## Your data
 
 Unsaved results are kept in a private folder and removed when you close the tab or the application. **Settings** can clear them now. If QuireHut closes unexpectedly, review decisions you had not saved in Data Studio are offered on Home; opening them compares the same data again and applies them. Saving an Excel or JSON report, closing the tab or turning off **Keep unfinished work** removes them. **History** lists the files you opened and saved. You can open them again, remove one, clear the list, or turn it off under **Settings**, **Privacy**. Clearing does not securely erase a disk or backups.
+
+
+### Recovery and sync safety
+
+When **Keep unfinished work** is on, Home offers individual scanned pages and recording data from an interrupted session. No scan or recording runs again automatically. A recording cut off before its container was finished may be unplayable. Turning recovery off clears current and inactive recovery copies.
+
+A source with only hidden files or system metadata cannot authorise deleting a mirror. Check the names and reasons in the sync preview. Deleting more than half of either folder needs separate confirmation. On the command line, review the preview before supplying `--max-deletes N` alongside both deletion confirmations.
+
+For ambiguous reconciliation dates, choose the date order for each table. With `--date`, use `--left-dates` and `--right-dates` to specify `dmy`, `mdy` or `ymd`. Check unresolved dates before accepting the result.

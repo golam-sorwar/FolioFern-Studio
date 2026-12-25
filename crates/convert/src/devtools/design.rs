@@ -352,6 +352,8 @@ fn is_url_attribute(name_lower: &str) -> bool {
             | "formaction"
             | "poster"
             | "background"
+            | "dynsrc"
+            | "lowsrc"
             | "data"
             | "cite"
             | "codebase"
@@ -979,6 +981,15 @@ pub fn sanitize_inert_html(html: &str) -> (String, Vec<String>) {
                 continue;
             }
 
+            if attr_lower == "ping"
+                && raw_val
+                    .as_deref()
+                    .is_some_and(|v| v.split_whitespace().any(|url| unsafe_url_reason(url, false).is_some()))
+            {
+                stripped.push("stripped remote reference in ping".to_owned());
+                continue;
+            }
+
             if attr_lower == "srcset" {
                 if let Some(val) = raw_val {
                     if let Some(reason) = unsafe_srcset_reason(&val) {
@@ -1137,6 +1148,14 @@ fn parse_html_attributes(input: &str) -> Vec<(String, Option<String>)> {
             } else {
                 let val_start = i;
                 while i < len && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    // Handle a slash used as the separator before a handler, without splitting URL paths.
+                    if bytes[i] == b'/' && input[i + 1..].get(..2).is_some_and(|s| s.eq_ignore_ascii_case("on")) {
+                        let after = &input[i + 1..];
+                        let end = after.bytes().take_while(u8::is_ascii_alphabetic).count();
+                        if end > 2 && after[end..].trim_start().starts_with('=') {
+                            break;
+                        }
+                    }
                     i += 1;
                 }
                 attrs.push((name.to_owned(), Some(input[val_start..i].to_owned())));
@@ -1168,7 +1187,7 @@ fn decode_basic_html_entities(s: &str) -> String {
     let bytes = s.as_bytes();
     while i < bytes.len() {
         if bytes[i] == b'&' {
-            if let Some(rel_semi) = s[i + 1..].find(';').filter(|&r| r <= 12) {
+            if let Some(rel_semi) = bytes[i + 1..].iter().take(13).position(|&b| b == b';') {
                 let entity = &s[i + 1..i + 1 + rel_semi];
                 if let Some(ch) = decode_entity(entity) {
                     out.push(ch);
@@ -1401,6 +1420,27 @@ mod tests {
         assert!((convert_css_unit(1.0, "in", "mm", &ctx).unwrap() - 25.4).abs() < 1e-9);
         assert!((convert_css_unit(2.54, "cm", "px", &ctx).unwrap() - 96.0).abs() < 1e-9);
         assert!(convert_css_unit(10.0, "bogus", "px", &ctx).is_err());
+    }
+
+    #[test]
+    fn slash_handlers_encoded_schemes_and_later_url_candidates_are_removed() {
+        for tag in [
+            "<img/src=x/onerror=alert(1)>",
+            "<svg/onload=alert(1)>",
+            "<a href='&#106;avascript:alert(1)'>text</a>",
+            "<body background='https://remote.invalid/tracker'>",
+            "<img srcset='local.png 1x, https://remote.invalid/tracker 2x'>",
+            "<a ping='/here https://remote.invalid/beacon'>label</a>",
+            "<img src='file:///MARKER'>",
+            "<a href='wss://remote.invalid/connect'>socket</a>",
+        ] {
+            let (clean, removed) = sanitize_inert_html(&format!("{tag}<a href='#here'>stay</a>"));
+            assert!(!removed.is_empty(), "{tag}");
+            for marker in ["remote.invalid", "alert", "MARKER", "onerror", "onload"] {
+                assert!(!clean.contains(marker), "{clean}");
+            }
+            assert!(clean.contains("<a href=\"#here\">stay</a>"), "{clean}");
+        }
     }
 
     #[test]

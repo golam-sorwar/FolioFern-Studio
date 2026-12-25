@@ -429,7 +429,29 @@ impl Grid {
                 .iter()
                 .filter(|c| c.row == r && !c.spans.is_empty())
                 .collect();
-            if row.is_empty() {
+            if row.is_empty() || row.iter().any(|c| c.down > 1) {
+                continue;
+            }
+            // With centred cells the first line of a long description sits above
+            // its reference and amount. Compare the original spacing on both sides
+            // before attaching it to the preceding item.
+            let leading = r < step.len()
+                && step[r] + 1.5 < step[r - 1]
+                && step[r] < (tops[r].1 - tops[r].0) * 0.85
+                && row
+                    .iter()
+                    .all(|c| c.col > 0 && c.text().chars().any(char::is_alphabetic))
+                && self
+                    .cells
+                    .iter()
+                    .any(|c| c.row == r + 1 && c.col == 0 && !c.spans.is_empty())
+                && row.iter().all(|c| {
+                    self.cells
+                        .iter()
+                        .any(|a| a.row == r + 1 && a.col == c.col && a.across == c.across && a.down == 1)
+                });
+            if leading {
+                self.fold_line(r, r + 1);
                 continue;
             }
             let above_cells: Vec<&GridCell> = self
@@ -461,20 +483,45 @@ impl Grid {
             if figure || !(close && first || wrapped_under) {
                 continue;
             }
-            let moved: Vec<GridCell> = self.cells.iter().filter(|c| c.row == r).cloned().collect();
-            self.cells.retain(|c| c.row != r);
-            for m in moved.into_iter().filter(|m| !m.spans.is_empty()) {
-                if let Some(a) = self.cells.iter_mut().find(|a| a.row == r - 1 && a.col == m.col) {
-                    if let Some(l) = a.spans.last_mut() {
-                        l.text.push(' ');
-                    }
-                    a.spans.extend(m.spans);
-                    a.area = a.area.zip(m.area).map(|(a, b)| union(&a, &b));
+            self.fold_line(r, r - 1);
+        }
+    }
+
+    fn fold_line(&mut self, row: usize, into: usize) {
+        let moved: Vec<GridCell> = self
+            .cells
+            .iter()
+            .filter(|c| c.row == row && !c.spans.is_empty())
+            .cloned()
+            .collect();
+        self.cells.retain(|c| c.row != row);
+        for mut m in moved {
+            if let Some(a) = self.cells.iter_mut().find(|a| a.row == into && a.col == m.col) {
+                if row < into {
+                    std::mem::swap(&mut a.spans, &mut m.spans);
+                }
+                if let Some(l) = a.spans.last_mut().filter(|_| !m.spans.is_empty()) {
+                    l.text.push(' ');
+                }
+                a.spans.extend(m.spans);
+                if let Some(area) = m.area {
+                    a.area = Some(a.area.map_or(area, |b| union(&b, &area)));
+                }
+                if a.doubt.is_empty() {
+                    a.doubt = m.doubt;
                 }
             }
-            self.cells.iter_mut().filter(|c| c.row > r).for_each(|c| c.row -= 1);
-            self.ys.remove(r);
         }
+        // A vertical merge crossing the removed line shrinks as well. Otherwise
+        // Word treats the first cell of the next item as an empty continuation.
+        for c in &mut self.cells {
+            if c.row > row {
+                c.row -= 1;
+            } else if c.row + c.down > row {
+                c.down -= 1;
+            }
+        }
+        self.ys.remove(row.max(into));
     }
 }
 
@@ -511,7 +558,13 @@ fn row_height(g: &Grid) -> f32 {
 fn merge_striped(grids: Vec<Grid>, flat: &[&Seg], painted: &[Area]) -> Vec<Grid> {
     let mut out: Vec<Grid> = vec![];
     for g in grids {
-        if let Some(a) = out.last_mut() {
+        // Interleaved bands on the other side of a gutter belong to a different
+        // table. Stop at the first overlapping grid so we never jump over one.
+        if let Some(a) = out
+            .iter_mut()
+            .rev()
+            .find(|a| a.area.x < g.area.right() && g.area.x < a.area.right())
+        {
             if can_merge(a, &g, flat, painted) {
                 join_grid(a, g, flat);
                 continue;
@@ -542,13 +595,31 @@ fn can_merge(a: &Grid, b: &Grid, flat: &[&Seg], painted: &[Area]) -> bool {
     if gap < -1.5 {
         return false;
     }
-    let gap_words = flat.iter().any(|s| {
-        let (_, y) = centre(&s.area);
-        y > bottom - 0.5 && y < top + 0.5
-    });
+    if gap <= 6.0 {
+        return true;
+    }
     let height = row_height(a).max(row_height(b));
-    let limit = if gap_words { (height * 1.9).max(12.0) } else { 6.0 };
-    gap <= limit
+    if gap > (height * 3.0).max(12.0) {
+        return false;
+    }
+    let mut reference = None;
+    let mut occupied = false;
+    for s in flat {
+        let (x, y) = centre(&s.area);
+        if y <= bottom || y >= top || x < a.area.x || x > a.area.right() {
+            continue;
+        }
+        occupied = true;
+        // A tall unpainted stripe may contain several lines of description,
+        // but two distinct references cannot safely share one row.
+        if x < a.xs[1] {
+            if reference.is_some_and(|at: f32| (at - y).abs() > s.area.h * 0.6) {
+                return false;
+            }
+            reference = Some(y);
+        }
+    }
+    occupied && (gap <= (height * 1.9).max(12.0) || reference.is_some())
 }
 fn grid_area(g: &Grid) -> Area {
     Area {
@@ -590,14 +661,13 @@ fn join_grid(a: &mut Grid, b: Grid, flat: &[&Seg]) {
             .iter()
             .filter(|s| {
                 let (x, y) = centre(&s.area);
-                inside(&a.area, x, y)
+                y >= bottom && y < top && inside(&a.area, x, y)
             })
             .map(|s| (*s).clone())
             .collect();
         a.fill(&words);
     } else {
-        let shift_y = bottom - top;
-        a.ys.extend(b.ys.iter().skip(1).map(|y| *y + shift_y));
+        a.ys.extend(b.ys.iter().skip(1).copied());
         a.cells.extend(b.cells.into_iter().map(|mut c| {
             c.row += rows;
             c
@@ -1407,8 +1477,8 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
             continue;
         }
         let mut left: Vec<String> = vec![];
-        for (k, block) in page.blocks.iter().enumerate() {
-            if running.skip.contains(&(p, k)) || matches!(block, Block::Table { .. } | Block::Picture { .. }) {
+        for block in &page.blocks {
+            if matches!(block, Block::Table { .. } | Block::Picture { .. }) {
                 continue;
             }
             let (bx, by) = centre(&block.area());
@@ -1423,14 +1493,9 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
                 continue;
             }
             let shown = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let seen = out.iter().any(|(parts, grid, _, _)| {
-                parts.iter().any(|part| part.page == p) && {
-                    let all: String = grid.cells.iter().map(GridCell::text).collect::<Vec<_>>().join(" ");
-                    let words: Vec<&str> = all.split_whitespace().collect();
-                    shown.split_whitespace().all(|w| words.contains(&w))
-                }
-            });
-            if !seen && !left.contains(&shown) {
+            // Matching words inside a cell do not account for a second
+            // occurrence outside the table (for instance a repeated total).
+            if !left.contains(&shown) {
                 left.push(shown);
             }
         }

@@ -75,7 +75,10 @@ const meant: [RegExp, string[]][] = [
   [to(`${picture}|jpe?gs?|pngs?|heics?|scan|scans`), ['images-to-pdf']],
   [/^(?:convert |change )?(?:pdf )?(?:to|into) word$/, ['pdf-to-word']],
   [new RegExp(`^(?:print|read aloud|read out loud|read out)${what}$`), ['view-pdf']],
-  [/^(?:screen ?shot|screen capture|snip|record screen|screen record(?:ing|er)?)$/, ['capture']],
+  [
+    /^(?:screen ?shot|screen capture|snip|capture area|scrolling screen ?shot|record (?:screen|browser|video|tutorial)|screen record(?:ing|er)?|tutorial)$/,
+    ['capture'],
+  ],
   [new RegExp(`^(?:ocr|make (?:pdf |scan )?searchable)${what}$`), ['ocr']],
   [/^(?:black ?out|censor|hide)(?: (?:text|words?|names?|numbers?))?$/, ['redact']],
   [/^(?:un)?zip(?: (?:file|files))?$/, ['files']],

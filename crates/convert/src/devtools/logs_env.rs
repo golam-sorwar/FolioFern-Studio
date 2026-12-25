@@ -723,7 +723,8 @@ pub fn parse_env(text: &str) -> Vec<EnvEntry> {
     };
     let mut entries = Vec::new();
 
-    for (idx, raw_line) in capped.lines().enumerate() {
+    let mut lines = capped.lines().enumerate();
+    while let Some((idx, raw_line)) = lines.next() {
         let line_number = idx + 1;
         let line = if idx == 0 {
             raw_line.trim_start_matches('\u{FEFF}').trim()
@@ -741,7 +742,32 @@ pub fn parse_env(text: &str) -> Vec<EnvEntry> {
         if key.is_empty() {
             continue;
         }
-        let value = parse_env_value(raw_val);
+        let mut raw = raw_val.trim_start().to_owned();
+        if let Some(quote @ ('"' | '\'')) = raw.chars().next() {
+            // A line inside a quoted certificate might itself look like KEY=VALUE.
+            let closed = |line: &str| {
+                let mut chars = line.chars();
+                while let Some(c) = chars.next() {
+                    if c == quote {
+                        return true;
+                    }
+                    if quote == '"' && c == '\\' {
+                        chars.next();
+                    }
+                }
+                false
+            };
+            if !closed(&raw[1..]) {
+                for (_, continuation) in lines.by_ref() {
+                    raw.push('\n');
+                    raw.push_str(continuation);
+                    if closed(continuation) {
+                        break;
+                    }
+                }
+            }
+        }
+        let value = parse_env_value(&raw);
         let is_secret = is_secret_key(key) || is_secret_value(&value);
         entries.push(EnvEntry {
             key: key.to_owned(),
@@ -962,6 +988,34 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn shared_env_cases_keep_public_settings_and_do_not_list_quoted_lines_as_keys() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/devtools-masking.json")).unwrap();
+        let keys = cases["secretEnv"].as_array().unwrap();
+        let plain = cases["plainEnv"].as_object().unwrap();
+        let mut raw = String::from("PRIVATE_KEY=\"begin\nMARKER=secret\nend\"\n");
+        for key in keys {
+            raw.push_str(&format!("{}=MARKER\n", key.as_str().unwrap()));
+        }
+        for (k, v) in plain {
+            raw.push_str(&format!("{}={}\n", k, v.as_str().unwrap()));
+        }
+        let hidden = compare_env(&raw, "", false);
+        assert_eq!(hidden.items.len(), keys.len() + plain.len() + 1);
+        assert!(!export_env_diff_json(&hidden).contains("MARKER"));
+        for (key, value) in plain {
+            let item = hidden.items.iter().find(|row| &row.key == key).unwrap();
+            assert!(!item.is_secret, "{key}");
+            assert_eq!(item.left_display.as_deref(), value.as_str());
+        }
+        let shown = compare_env(&raw, "", true);
+        assert!(shown
+            .items
+            .iter()
+            .any(|i| i.left_display.as_deref() == Some("begin\nMARKER=secret\nend")));
+    }
 
     #[test]
     fn streams_large_mixed_log_with_stack_traces_and_pagination() {

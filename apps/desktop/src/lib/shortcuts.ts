@@ -46,6 +46,11 @@ export const commands = {
   'md-back': ['Markdown: back', 'Alt+ArrowLeft'],
   'md-forward': ['Markdown: forward', 'Alt+ArrowRight'],
   'md-quiet': ['Markdown: only the text', 'F11'],
+  'capture-shot': ['Capture: take screenshot', 'Mod+Alt+S'],
+  'capture-area': ['Capture: capture area', 'Mod+Alt+A'],
+  'capture-record': ['Capture: start or stop recording', 'Mod+Alt+R'],
+  'capture-pause': ['Capture: pause or resume recording', 'Mod+Alt+P'],
+  'capture-mute': ['Capture: mute or unmute microphone', 'Mod+Alt+M'],
 } as const;
 export type CommandName = keyof typeof commands;
 const aliases: Partial<Record<CommandName, string[]>> = {

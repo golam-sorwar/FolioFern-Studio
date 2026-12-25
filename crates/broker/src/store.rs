@@ -284,9 +284,13 @@ impl Broker {
                 });
             }),
         )?;
+        let recovery = Recovery::new(&places.cache, &run);
+        if !settings.keep_unsaved {
+            recovery.clear_inactive(&work)?;
+        }
         let b = Arc::new(Self {
             history,
-            recovery: Recovery::new(&places.cache, &run),
+            recovery,
             viewer: viewer(&scratch),
             thumbs: viewer(&scratch),
             papers: Papers::default(),
@@ -431,6 +435,12 @@ impl Broker {
     }
     pub(crate) fn config(&self) -> &Path {
         &self.places.config
+    }
+    pub(crate) fn worker_path(&self) -> &Path {
+        &self.places.worker
+    }
+    pub(crate) fn cache_dir(&self) -> &Path {
+        &self.places.cache
     }
     pub fn busy(&self) -> usize {
         self.queue.active() + self.transfers.active()
@@ -873,6 +883,28 @@ impl Broker {
         Ok(())
     }
     fn recover(&self, id: &str) -> Result<Reply> {
+        if let Some(path) = self.recovery.media(id) {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.split_once('-'))
+                .ok_or_else(|| missing("media"))?
+                .1;
+            let dir = self.scratch.join(ff_jobs::id());
+            fs::create_dir(&dir)?;
+            let target = dir.join(name);
+            fs::hard_link(&path, &target)?;
+            let file = self
+                .add(vec![target.clone()])
+                .pop()
+                .filter(|f| !f.handle.is_empty())
+                .ok_or_else(|| missing("media"))?;
+            if self.keeps_unsaved() {
+                self.recovery.keep_media(&ff_jobs::id(), &target)?;
+            }
+            self.recovery.forget(id)?;
+            return to_json(json!({"media":file}));
+        }
         let mut k = self.recovery.get(id)?;
         let mut file = self.add(vec![k.path.clone()]).pop().ok_or_else(|| missing("file"))?;
         if let Some(e) = file.error {
@@ -1118,6 +1150,9 @@ impl Broker {
                 let n = self.scanned.fetch_add(1, Relaxed) + 1;
                 let to = keep.join(format!("Scanned page {n:03}.png"));
                 fs::rename(&p.file, &to)?;
+                if self.keeps_unsaved() {
+                    self.recovery.keep_media(&id(), &to)?;
+                }
                 let file = self
                     .add(vec![to])
                     .pop()
@@ -2739,7 +2774,7 @@ impl Broker {
                 write(&self.config().join("settings.json"), &settings)?;
                 self.queue.set_limit(settings.resource);
                 if !settings.keep_unsaved {
-                    self.recovery.end();
+                    self.recovery.clear_inactive(&self.places.cache.join("work"))?;
                     self.batches.end_all();
                 }
                 self.transfers

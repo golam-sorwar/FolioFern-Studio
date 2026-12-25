@@ -1562,3 +1562,100 @@ fn archive_create_with_skip_reports_honestly_and_keeps_existing_archive() {
     assert!(text.contains("skipped existing archive"), "unexpected output: {text}");
     assert!(!text.contains("packed 1"), "unexpected output: {text}");
 }
+
+#[test]
+fn sync_needs_a_real_source_and_a_reviewed_mass_deletion_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["left", "right"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
+    for i in 0..200 {
+        std::fs::write(root.join(format!("right/{i}")), i.to_string()).unwrap();
+    }
+    let args = [
+        "sync",
+        "left",
+        "right",
+        "--allow-deletes",
+        "--confirm-deletes",
+        "--apply",
+        "--json",
+    ];
+    std::fs::write(root.join("left/.DS_Store"), b"finder").unwrap();
+    let result = run(root, &args);
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(json(&result)["deletionBlocked"], true);
+    for i in 0..200 {
+        assert_eq!(
+            std::fs::read_to_string(root.join(format!("right/{i}"))).unwrap(),
+            i.to_string()
+        );
+    }
+    std::fs::write(root.join("left/0"), b"0").unwrap();
+    let result = run(root, &args);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(json(&result)["warnings"].to_string().contains("199 of 200"));
+    let mut approve = args.to_vec();
+    approve.extend(["--max-deletes", "199"]);
+    let result = run(root, &approve);
+    assert!(result.status.success());
+    assert_eq!(json(&result)["deleted"], 199);
+}
+
+#[test]
+fn mail_cli_rejects_nonlocal_hosts_and_only_clears_after_confirmation() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+    let d = tempfile::tempdir().unwrap();
+    for host in [
+        "http://foreign.invalid",
+        "http://192.0.2.1:8025",
+        "http://localhost:80/\r\nX-Test:1",
+    ] {
+        let r = run(d.path(), &["mail", "--api", host, "list"]);
+        assert!(!r.status.success());
+        assert!(
+            String::from_utf8_lossy(&r.stderr).contains("loopback")
+                || String::from_utf8_lossy(&r.stderr).contains("Invalid local")
+        );
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let api = format!("http://localhost:{}", addr.port());
+    assert!(!run(d.path(), &["mail", "--api", &api, "clear"]).status.success());
+    let server = std::thread::spawn(move || {
+        for expected in ["GET /api/messages HTTP/1.1", "POST /api/messages/clear HTTP/1.1"] {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), expected);
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            if expected.starts_with("POST") {
+                std::io::Read::read_exact(&mut reader, &mut [0u8; 2]).unwrap();
+            }
+            let body = r#"{"total":1,"messages":[{"subject":"sample"}]}"#;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let r = run(d.path(), &["mail", "--api", &api, "list", "--json"]);
+    assert_eq!(json(&r)["messages"][0]["subject"], "sample");
+    assert!(run(d.path(), &["mail", "--api", &api, "clear", "--yes"])
+        .status
+        .success());
+    server.join().unwrap();
+}

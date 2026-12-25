@@ -18,7 +18,10 @@ export const parts: Record<CleanPart, { name: string; about: string }> = {
   'outside-page': { name: 'Content outside the page', about: 'Cropped away, but still in the file' },
   signatures: { name: 'Certificate signatures', about: 'A changed copy can’t keep them' },
   'earlier-versions': { name: 'Earlier versions', about: 'Saved states that can be brought back' },
-  covered: { name: 'Covered content', about: 'Text or pictures under a box. Anyone can take the box away' },
+  covered: {
+    name: 'Covered content',
+    about: 'Check faint or tiny text and anything hidden by another object. Use Redact to remove it.',
+  },
 };
 /** Every new copy loses these, whatever is chosen. */
 export const always: CleanPart[] = ['signatures', 'earlier-versions'];

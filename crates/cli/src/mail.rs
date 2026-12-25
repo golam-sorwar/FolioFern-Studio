@@ -204,6 +204,25 @@ impl Client {
         } else {
             format!("{authority}:80")
         };
+        if prefix.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(Fail::Usage(FfError::invalid("Invalid local API path")));
+        }
+        let socket_authority = if let Some((_, port)) = socket_authority
+            .rsplit_once(':')
+            .filter(|(h, _)| h.eq_ignore_ascii_case("localhost"))
+        {
+            format!("127.0.0.1:{port}")
+        } else {
+            socket_authority
+        };
+        if !socket_authority
+            .parse::<SocketAddr>()
+            .is_ok_and(|addr| addr.ip().is_loopback())
+        {
+            return Err(Fail::Usage(FfError::invalid(
+                "The mail API must use a loopback address",
+            )));
+        }
         Ok(Self {
             base: format!("http://{rest}"),
             authority: authority.to_string(),

@@ -67,8 +67,11 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
                 let right_opts: DataImportOptions = parse_opt(params, "rightOptions")?;
                 data::import_bytes(&pipeline::read(right_in)?, &right_in.name, &right_opts)?
             };
-            let report = data::reconcile(&left_table, &right_table, &options)?;
+            let limit = protocol::JSON_LIMIT as usize - br#"{"tool":}"#.len();
+            let report = data::reconcile::compare_for_worker(&left_table, &right_table, &options, limit)?;
             let groups = data::pair_repeated_keys(&left_table, &right_table, &report)?;
+            drop((left_table, right_table));
+            let adds_pairs = !groups.is_empty();
             let mut value = serde_json::to_value(report).map_err(|_| FfError::invalid("reconcile report"))?;
             // The page splits a group by these when a person accepts it, so the rules stay here.
             for (entry, pairs) in groups {
@@ -76,6 +79,9 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
                     .into_iter()
                     .map(|p| json!({ "left": p.left, "right": p.right, "diffs": p.diffs }))
                     .collect();
+            }
+            if adds_pairs {
+                data::reconcile::check_message(&value, limit)?;
             }
             Ok(value)
         }

@@ -342,10 +342,11 @@ export const tools: Tool[] = [
     id: 'capture',
     view: 'page',
     name: 'Capture and record',
-    summary: 'Take a screen picture or recording, cut out or cover areas, read text and measure',
+    summary: 'Take screenshots, record your screen, cut out or redact areas, read text and measure',
     icon: 'crop',
     group: 'Images',
-    aliases: 'screenshot snip screen record annotate blur redact colour picker ruler scroll ocr',
+    aliases:
+      'capture and record screenshot snip screen record annotate blur redact colour picker ruler scroll ocr screen recorder record browser tutorial capture area scrolling screenshot eyedropper capture & record',
     kinds: ['image'],
   },
   {

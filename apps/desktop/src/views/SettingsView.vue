@@ -323,7 +323,7 @@ const parts = computed(() => {
                   <ToggleSwitch
                     v-model="unsavedKept"
                     label="Keep unfinished work if the app closes"
-                    hint="If the app closes unexpectedly, unfinished edits are here next time. Protected files are left out."
+                    hint="Recover edits, scanned pages and recording data after a crash. Protected documents are excluded. Turning this off removes recovery copies."
                   />
                 </div>
               </div>
@@ -470,7 +470,7 @@ const parts = computed(() => {
                 </ul>
               </div>
               <div class="group block legal">
-                <p>© 2026 Golam Sorwar. Licensed under the Apache License 2.0.</p>
+                <p>© 2026 QuireHut. Licensed under the Apache License 2.0.</p>
                 <p class="hint">Credit for other people’s work is in the notices that come with the app.</p>
               </div>
             </template>

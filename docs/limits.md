@@ -37,7 +37,8 @@ There are no quotas. Nothing is counted, sold or unlocked, and every copy can do
 | Tasks at the same time: 1, 2 or up to 6 | concurrency | `crates/jobs/src/profile.rs` `(c.cores / 2).clamp(2, 6)` | Settings, then Speed. Any number of files can wait |
 | A request of an open document: 30 minutes | safety measure | `crates/jobs/src/viewer.rs` `const LONG: u64 = 30 * 60_000` | Ends a stuck reader. Tasks in the queue have no time limit |
 | Drawing a page: 2 minutes | safety measure | `crates/jobs/src/viewer.rs` `const HANG: u64 = 120_000` | The same |
-| A message between processes: 64 MB of text, 1 GB of pixels | safety measure | `crates/core/src/protocol.rs` `j > 64 << 20 \|\| d > LIMIT` | A broken worker can't fill the memory |
+| Structured comparison reports fit the same 64 MiB message budget | safety measure | `crates/core/src/protocol.rs` `pub const JSON_LIMIT: u32 = 64 << 20;` | Report an oversized reply before sending it |
+| A message between processes: 64 MiB of text, 1 GiB of pixels | safety measure | `crates/core/src/protocol.rs` `j > JSON_LIMIT \|\| d > LIMIT` | A broken worker can't fill the memory |
 | Files in one safe copy: 1,000,000 | safety measure | `crates/export/src/transfer.rs` `const MOST: usize = 1_000_000` | The list is held in memory. Copy part of the folder |
 | Folders inside each other in a safe copy: 100 | safety measure | `crates/export/src/transfer.rs` `const DEPTH: usize = 100` | Deeper ones are named and left out. Copy the inner folder on its own |
 | Entries named as left out: 1,000 | safety measure | `crates/export/src/transfer.rs` `const NAMED: usize = 1000` | The others are counted |

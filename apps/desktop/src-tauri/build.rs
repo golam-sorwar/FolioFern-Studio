@@ -14,6 +14,14 @@ fn main() {
             "download_update",
             "cancel_update",
             "install_update",
+            "capture_capabilities",
+            "capture_monitors",
+            "capture_state",
+            "capture_sync_state",
+            "capture_control",
+            "capture_controller",
+            "capture_window_visibility",
+            "capture_native_shot",
         ])),
     )
     .expect("application manifest");

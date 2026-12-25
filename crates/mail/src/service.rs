@@ -5,12 +5,11 @@ use crate::*;
 use ff_core::{FfError, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr, TcpListener, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct MailEvent {
@@ -55,7 +54,7 @@ fn ensure_credentials(project: &mut MailProject) -> bool {
     changed
 }
 
-fn bind_loopback(host: &str, port: u16) -> std::io::Result<TcpListener> {
+pub(crate) fn loopback_addr(host: &str, port: u16) -> std::io::Result<SocketAddr> {
     if !is_loopback_host(host) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -68,19 +67,9 @@ fn bind_loopback(host: &str, port: u16) -> std::io::Result<TcpListener> {
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(trimmed);
     if bare.eq_ignore_ascii_case("localhost") {
-        let mut last_err = None;
-        if let Ok(addrs) = ("localhost", port).to_socket_addrs() {
-            for addr in addrs.filter(|a| a.ip().is_loopback()) {
-                match TcpListener::bind(addr) {
-                    Ok(listener) => return Ok(listener),
-                    Err(e) => last_err = Some(e),
-                }
-            }
-        }
-        return match last_err {
-            Some(e) => Err(e),
-            None => TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))),
-        };
+        // Match the local API client. Trying another address on a port conflict
+        // could send credentials to a different application. IPv6 uses ::1.
+        return Ok(SocketAddr::from(([127, 0, 0, 1], port)));
     }
     let ip: IpAddr = bare.parse().map_err(|_| {
         std::io::Error::new(
@@ -94,7 +83,11 @@ fn bind_loopback(host: &str, port: u16) -> std::io::Result<TcpListener> {
             "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
         ));
     }
-    TcpListener::bind((ip, port))
+    Ok(SocketAddr::new(ip, port))
+}
+
+fn bind_loopback(host: &str, port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind(loopback_addr(host, port)?)
 }
 
 fn friendly_bind_error(host: &str, port: u16, e: &std::io::Error, what: &str) -> (String, Vec<String>) {
@@ -394,17 +387,7 @@ impl MailService {
         let runtime = self.runtimes.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         if let Some(runtime) = runtime {
             runtime.stop.store(true, Ordering::Relaxed);
-            let host = if project.smtp_host == "0.0.0.0" || project.smtp_host == "::" {
-                "127.0.0.1".to_string()
-            } else {
-                project.smtp_host.clone()
-            };
-            let _ = std::net::TcpStream::connect_timeout(
-                &format!("{host}:{}", project.smtp_port)
-                    .parse()
-                    .unwrap_or_else(|_| std::net::SocketAddr::from(([127, 0, 0, 1], project.smtp_port))),
-                Duration::from_millis(60),
-            );
+            // Both listeners poll the stop flag with nonblocking accept.
             let _ = runtime.smtp.join();
             let _ = runtime.api.join();
         }

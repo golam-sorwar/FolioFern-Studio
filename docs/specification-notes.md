@@ -18,7 +18,7 @@ The owner's implementation brief 1.0 is the master specification. This page keep
 - Save through a private file that is read back, then moved into place.
 - Keep the source stem in names: `photo-600x600.jpg`, `invoice (2).pdf`. New documents are `Untitled.pdf`.
 - Say what a conversion could not keep. Mark partial support as partial.
-- Show "© 2026 Golam Sorwar" only in About, credits, legal and source notices.
+- Show the personal credit “© Golam Sorwar” linking to https://golamsorwar.com/ only in the sidebar footer. Preserve required legal notices. Never put personal or application branding in user output.
 
 ## Needs the owner's approval
 

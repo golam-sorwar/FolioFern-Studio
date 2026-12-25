@@ -78,7 +78,7 @@ pub fn sync_folders(
     direction: &str,
     apply: bool,
     allow_deletes: bool,
-    confirm_deletes: bool,
+    (confirm_deletes, max_deletes): (bool, Option<usize>),
     as_json: bool,
 ) -> Result<bool> {
     let direction = match direction {
@@ -101,7 +101,20 @@ pub fn sync_folders(
             ..SyncOptions::default()
         },
     )?;
-    let deletion_blocked = plan.warnings.iter().any(|w| w.contains("deletion blocked"));
+    let deletion_blocked = plan.items.iter().any(|i| i.reason.starts_with("deletion blocked"));
+    let over_limit = max_deletes.map_or(plan.large_delete, |max| plan.delete_count > max);
+    if apply && over_limit {
+        let note = format!(
+            "Review the source and use --max-deletes {} to approve this many deletions.",
+            plan.delete_count
+        );
+        print_json(
+            as_json,
+            &json!({"deletionBlocked":true,"warnings":plan.warnings,"message":note,"deleted":0}),
+            &format!("{} {note}", plan.warnings.join(" ")),
+        );
+        return Ok(false);
+    }
     if !apply {
         let value = json!({
             "version": 1,
@@ -138,12 +151,29 @@ pub fn sync_folders(
         "conflicts": report.conflict_count,
         "skipped": report.skipped_count,
         "deletionBlocked": deletion_blocked,
+        "deleted": report.deleted_count,
+        "warnings": plan.warnings,
+        "omitted": plan.items.iter().filter(|i| matches!(i.action, ff_export::sync::SyncActionKind::Skip | ff_export::sync::SyncActionKind::Conflict)).collect::<Vec<_>>(),
     });
     print_json(
         as_json,
         &value,
         &format!("copied {}, failed {}", report.copied_count, report.failed_count),
     );
+    if !as_json {
+        println!(
+            "deleted {}, skipped {}, conflicts {}",
+            report.deleted_count, report.skipped_count, report.conflict_count
+        );
+        for w in &plan.warnings {
+            println!("warning: {w}");
+        }
+        for item in &report.items {
+            if let Some(detail) = &item.detail {
+                println!("{}: {detail}", item.relative_path);
+            }
+        }
+    }
     Ok(ok)
 }
 

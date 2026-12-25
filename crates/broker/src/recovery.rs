@@ -160,6 +160,13 @@ fn line(v: &impl Serialize) -> Result<Vec<u8>> {
 pub(crate) fn plain(n: &str) -> bool {
     !n.is_empty() && n.len() <= 64 && n.bytes().all(|c| c.is_ascii_alphanumeric())
 }
+fn media_name(name: &str) -> bool {
+    matches!(name, "Screen recording.mp4" | "Screen recording.webm")
+        || name
+            .strip_prefix("Scanned page ")
+            .and_then(|n| n.strip_suffix(".png"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
 impl Recovery {
     /// `run` names this run; it is also the name of its working folder in `work`.
     pub fn new(cache: &Path, run: &str) -> Self {
@@ -188,6 +195,52 @@ impl Recovery {
                 fs::set_permissions(d, fs::Permissions::from_mode(0o700))?;
             }
         }
+        Ok(())
+    }
+
+    // Raw pages and recordings have no original outside the working folder.
+    // The second name survives removal of the dead process's workspace without
+    // duplicating a potentially large stream. Only broker-generated names are used.
+    pub(crate) fn keep_media(&self, key: &str, path: &Path) -> Result<()> {
+        self.ready()?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| FfError::invalid("recovery name"))?;
+        if !plain(key) || !media_name(name) {
+            return Err(FfError::invalid("recovery name"));
+        }
+        let dest = self.own().join(format!("{key}-{name}"));
+        fs::hard_link(path, dest)?;
+        Ok(())
+    }
+
+    pub(crate) fn media(&self, id: &str) -> Option<PathBuf> {
+        let (dir, key) = self.split(id).ok()?;
+        if !fs::symlink_metadata(&dir).ok()?.is_dir() {
+            return None;
+        }
+        let prefix = format!("{key}-");
+        fs::read_dir(dir).ok()?.flatten().find_map(|f| {
+            let name = f.file_name().into_string().ok()?;
+            (media_name(name.strip_prefix(&prefix)?) && f.file_type().ok()?.is_file() && f.metadata().ok()?.len() > 0)
+                .then(|| f.path())
+        })
+    }
+
+    pub(crate) fn clear_inactive(&self, work: &Path) -> Result<()> {
+        self.end();
+        if !self.root.try_exists()? {
+            return Ok(());
+        }
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if plain(&name) && entry.file_type()?.is_dir() && !ff_jobs::notes::goes_on(&work.join(&name)) {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        let _ = fs::remove_dir(&self.root);
         Ok(())
     }
 
@@ -427,6 +480,23 @@ impl Recovery {
             }
             for f in fs::read_dir(run.path()).into_iter().flatten().flatten() {
                 let file = f.file_name().to_string_lossy().into_owned();
+                if let Some((key, title)) = file.split_once('-').filter(|(k, n)| plain(k) && media_name(n)) {
+                    if let Ok(meta) = fs::symlink_metadata(f.path()) {
+                        if meta.is_file() && meta.len() > 0 {
+                            out.push(Unsaved {
+                                id: format!("{name}/{key}"),
+                                name: title.to_owned(),
+                                changes: 0,
+                                when: meta
+                                    .modified()
+                                    .ok()
+                                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                    .map_or(0, |t| t.as_millis() as u64),
+                            });
+                        }
+                    }
+                    continue;
+                }
                 if let Some(s) = file.strip_suffix("-log").filter(|s| plain(s)) {
                     out.extend(Self::draft_shown(&f.path(), format!("{name}/{s}")));
                     continue;
@@ -610,4 +680,33 @@ mod tests {
         r.keep("s1", &i, "x".into(), &[turn()], &work).unwrap();
         assert!(!r.root.join("run1").exists());
     }
+}
+
+#[test]
+fn raw_media_survives_workspace_cleanup_until_discard_or_opt_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let before = Recovery::new(dir.path(), "before");
+    for (id, name) in [("scan", "Scanned page 001.png"), ("take", "Screen recording.webm")] {
+        let file = work.join(name);
+        fs::write(&file, b"first").unwrap();
+        before.keep_media(id, &file).unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .write_all(b"last")
+            .unwrap();
+        fs::remove_file(file).unwrap();
+    }
+    let next = Recovery::new(dir.path(), "next");
+    assert_eq!(next.list(&work).len(), 2);
+    for id in ["before/scan", "before/take"] {
+        assert_eq!(fs::read(next.media(id).unwrap()).unwrap(), b"firstlast");
+    }
+    next.forget("before/take").unwrap();
+    assert_eq!(next.list(&work).len(), 1);
+    next.clear_inactive(&work).unwrap();
+    assert!(!next.root().exists());
 }

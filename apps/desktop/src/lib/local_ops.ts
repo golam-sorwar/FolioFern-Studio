@@ -493,6 +493,7 @@ export interface SyncPlan {
   conflictCount: number;
   keepBothCount: number;
   deleteCount: number;
+  largeDelete: boolean;
   pendingDeleteCount: number;
   skippedCount: number;
   deleteConfirmationRequired: boolean;
@@ -599,6 +600,7 @@ export function normalizeSyncPlan(raw: unknown): SyncPlan {
     conflictCount: Number(data.conflictCount ?? 0),
     keepBothCount: Number(data.keepBothCount ?? 0),
     deleteCount: Number(data.deleteCount ?? 0),
+    largeDelete: Boolean(data.largeDelete),
     pendingDeleteCount: Number(data.pendingDeleteCount ?? 0),
     skippedCount: Number(data.skippedCount ?? 0),
     deleteConfirmationRequired: Boolean(data.deleteConfirmationRequired),

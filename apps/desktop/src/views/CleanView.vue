@@ -63,7 +63,7 @@ const verdict = computed(() =>
     ? { tone: 'wait' as const, title: 'Looking at the copy again…', text: '' }
     : left.value.length
       ? { tone: 'warn' as const, title: 'Cleaned, with something left', text: 'See below what is still inside.' }
-      : { tone: 'good' as const, title: 'Nothing hidden was found', text: 'The finished copy was checked again.' },
+      : { tone: 'good' as const, title: 'Nothing hidden was found by this check', text: 'The finished copy was checked again.' },
 );
 function clean() {
   const f = file.value;
@@ -75,9 +75,11 @@ function clean() {
     <FileList v-model="files" :kinds="['pdf']" />
     <p v-if="busy" class="muted" role="status">Looking inside…</p>
     <section v-else-if="found" class="found scroll" aria-label="Found in this file">
-      <h2>{{ found.length ? `${plural(found.length, 'kind')} of hidden content found` : 'Nothing hidden was found' }}</h2>
+      <h2>
+        {{ found.length ? `${plural(found.length, 'kind')} of hidden content found` : 'Nothing hidden was found by this check' }}
+      </h2>
       <p v-if="!found.length" class="muted">
-        This file can be shared as it is. A new copy still leaves out earlier versions and unused data.
+        Review visible content before sharing. A new copy leaves out earlier versions and unused data.
       </p>
       <ul>
         <li v-for="i in found" :key="i.part">

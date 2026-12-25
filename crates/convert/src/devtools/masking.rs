@@ -8,7 +8,7 @@ pub(crate) const REDACTED_VALUE: &str = "[REDACTED]";
 
 static PROSE_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\b((?:(?:api|access|private|secret|master|signing|encryption|client|auth|session|refresh|reset|verification|recovery|bearer)\s+)?(?:password|passwd|passcode|secret|token|apikey|key|credential|cookie|session|otp|pin|jwt))\b(\s+(?:is|was)\s+|\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>()"']+)"#,
+        r#"(?i)\b((?:(?:api|access|private|secret|master|signing|encryption|client|auth|session|refresh|reset|verification|recovery|bearer)\s+)?(?:password|passwd|passcode|passphrase|secret|token|apikey|key|credential|cookie|session|otp|totp|mfa|ticket|pin|jwt))\b(\s+(?:is|was)\s+|\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>()"']+)"#,
     )
     .expect("valid prose secret pattern")
 });
@@ -133,8 +133,40 @@ pub(crate) fn key_sensitive(name: &str) -> bool {
     if matches!(lower.as_str(), "author" | "authors" | "authority") {
         return false;
     }
-    let words = split_words(&lower);
+    if matches!(
+        lower.as_str(),
+        "country_code"
+            | "country-code"
+            | "countrycode"
+            | "api_url"
+            | "api-url"
+            | "apiurl"
+            | "api-version"
+            | "api_version"
+            | "apiversion"
+            | "x-api-version"
+            | "x-api-url"
+            | "session_lifetime"
+            | "session-lifetime"
+            | "sessionlifetime"
+    ) {
+        return false;
+    }
+    let words = split_words(name);
     const EXACT: &[&str] = &[
+        "pw",
+        "pgpass",
+        "passphrase",
+        "pat",
+        "seed",
+        "mnemonic",
+        "license",
+        "basic",
+        "totp",
+        "mfa",
+        "tan",
+        "ticket",
+        "rlkey",
         "pass",
         "passwd",
         "password",
@@ -295,6 +327,17 @@ pub(crate) fn path_segment_sensitive(part: &str) -> bool {
         "confirmation",
         "activate",
         "activation",
+        "login",
+        "signin",
+        "sso",
+        "join",
+        "share",
+        "invitations",
+        "unsubscribe",
+        "ticket",
+        "mfa",
+        "totp",
+        "passphrase",
         "invite",
         "invitation",
         "recovery",
@@ -317,7 +360,7 @@ pub(crate) fn path_segment_sensitive(part: &str) -> bool {
     if EXACT.contains(&norm.as_str()) {
         return true;
     }
-    if norm.starts_with("author") {
+    if matches!(norm.as_str(), "preset" | "presets") || norm.starts_with("author") {
         return false;
     }
     const PARTS: &[&str] = &[
@@ -392,6 +435,10 @@ pub(crate) fn segment_looks_like_secret(part: &str) -> bool {
 /// Whether a field, header or key name itself carries a credential-like value.
 pub(crate) fn name_looks_like_secret(name: &str) -> bool {
     let name = name.trim();
+    if name.eq_ignore_ascii_case("Content-Security-Policy") || name.eq_ignore_ascii_case("Access-Control-Allow-Origin")
+    {
+        return false;
+    }
     if name.is_empty() {
         return false;
     }
@@ -406,7 +453,10 @@ pub(crate) fn name_looks_like_secret(name: &str) -> bool {
 pub(crate) fn host_is_webhook(host: &str) -> bool {
     let host = host.trim_matches(['[', ']', '.']).to_ascii_lowercase();
     let host = host.split(':').next().unwrap_or(&host);
-    host.starts_with("hooks.") || host.contains("webhook") || host == "maker.ifttt.com"
+    host.starts_with("hooks.")
+        || host.contains("webhook")
+        || host == "maker.ifttt.com"
+        || (host.starts_with("hook.") && host.ends_with(".make.com"))
 }
 
 fn looks_like_jwt(value: &str) -> bool {
@@ -424,7 +474,7 @@ fn looks_like_jwt(value: &str) -> bool {
         })
 }
 
-fn has_known_prefix(value: &str) -> bool {
+pub(crate) fn has_known_prefix(value: &str) -> bool {
     let trimmed = value.trim_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '_' | '-' | '.' | '/' | '+'));
     const PREFIXES: &[&str] = &[
         "sk_live_",
@@ -452,7 +502,7 @@ fn has_known_prefix(value: &str) -> bool {
     ];
     if PREFIXES
         .iter()
-        .any(|p| trimmed.starts_with(p) && trimmed.len() >= p.len() + 4)
+        .any(|p| trimmed.split_once(*p).is_some_and(|(_, tail)| tail.len() >= 4))
     {
         return true;
     }
@@ -512,6 +562,51 @@ fn value_looks_opaque(value: &str) -> bool {
     }
     let hexish = value.bytes().all(|b| b.is_ascii_hexdigit()) && value.len() >= 32;
     hexish || (classes >= 3 && entropy >= 3.8) || entropy >= 4.5
+}
+
+pub(crate) fn plain_query_value(key: &str, value: &str) -> bool {
+    match key {
+        "state" => matches!(value.to_ascii_lowercase().as_str(), "open" | "closed" | "pending"),
+        "time" => {
+            matches!(value.len(), 5 | 8)
+                && value
+                    .split(':')
+                    .all(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_digit()))
+        }
+        "q" | "search" if value.contains("%20") => value.split("%20").all(|word| {
+            !word.is_empty()
+                && word.bytes().all(|b| b.is_ascii_alphanumeric())
+                && !key_sensitive(word)
+                && !segment_looks_like_secret(word)
+        }),
+        _ => false,
+    }
+}
+
+pub(crate) fn private_segment(segments: &[&str], i: usize) -> bool {
+    let part = segments[i];
+    let lower = part.to_ascii_lowercase();
+    if segment_looks_like_secret(part)
+        || (lower.starts_with("bot") && lower.len() > 8 && lower.bytes().any(|b| b.is_ascii_digit()))
+    {
+        return true;
+    }
+    if i == 1
+        && segments[0] == "docs"
+        && matches!(part, "keys" | "webhooks")
+        && matches!(segments.get(2), Some(&"intro" | &"overview"))
+    {
+        return false;
+    }
+    if part == "sessions"
+        && segments
+            .get(i + 1)
+            .is_some_and(|year| year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()))
+        && segments.get(i + 2) == Some(&"list")
+    {
+        return false;
+    }
+    path_segment_sensitive(part) && (i + 1 < segments.len() || part.contains([':', '=']))
 }
 
 fn query_value_secret(value: &str) -> bool {
@@ -583,19 +678,7 @@ pub(crate) fn url_has_secret(raw: &str) -> bool {
     }
     let check_segments = |p: &str| -> bool {
         let segments: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
-        for (i, part) in segments.iter().enumerate() {
-            if segment_looks_like_secret(part) {
-                return true;
-            }
-            if path_segment_sensitive(part) && (i + 1 < segments.len() || part.contains([':', '='])) {
-                return true;
-            }
-            let lower = part.to_ascii_lowercase();
-            if lower.starts_with("bot") && lower.len() > 8 && lower.bytes().any(|b| b.is_ascii_digit()) {
-                return true;
-            }
-        }
-        false
+        (0..segments.len()).any(|i| private_segment(&segments, i))
     };
     if check_segments(path) || (path.contains('%') && check_segments(&percent_decode_lossy(path))) {
         return true;
@@ -606,7 +689,7 @@ pub(crate) fn url_has_secret(raw: &str) -> bool {
                 if name_looks_like_secret(key) {
                     return true;
                 }
-                if val == REDACTED_VALUE {
+                if val == REDACTED_VALUE || plain_query_value(key, val) {
                     continue;
                 }
                 if key_sensitive(key) || !key.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)) {

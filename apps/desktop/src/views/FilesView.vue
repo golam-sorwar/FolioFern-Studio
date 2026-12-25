@@ -108,9 +108,16 @@ const syncPolicy = ref<'preview' | 'keepBoth' | 'preferLeft' | 'preferRight' | '
 const allowDeletes = ref(false);
 const confirmDeletes = ref(false);
 const syncPlan = ref<ReturnType<typeof normalizeSyncPlan> | null>(null);
+const reviewedLargeDelete = ref(false);
+watch(syncPlan, () => (reviewedLargeDelete.value = false), { flush: 'sync' });
 const canSync = computed(() => {
   const plan = syncPlan.value;
-  return !!plan && canExecuteSync(plan, confirmDeletes.value) && plan.copyCount + plan.keepBothCount + plan.deleteCount > 0;
+  return (
+    !!plan &&
+    (!plan.largeDelete || reviewedLargeDelete.value) &&
+    canExecuteSync(plan, confirmDeletes.value) &&
+    plan.copyCount + plan.keepBothCount + plan.deleteCount > 0
+  );
 });
 /** Everything a preview of a sync was made from. A plan only holds while this stays the same. */
 const syncInputs = computed(() =>
@@ -355,6 +362,7 @@ async function applySync() {
   try {
     const raw = (await call('applySync', { planId: syncPlan.value.planId })) as {
       copiedCount?: number;
+      skippedCount?: number;
       keptBothCount?: number;
       deletedCount?: number;
       conflictCount?: number;
@@ -363,8 +371,8 @@ async function applySync() {
     const failed = raw.failedCount ?? 0,
       left = raw.conflictCount ?? 0;
     notify(
-      failed || left ? 'Folders need attention' : 'Folders updated',
-      `${raw.copiedCount ?? 0} copied, ${raw.keptBothCount ?? 0} kept both, ${raw.deletedCount ?? 0} deleted, ${left} in conflict, ${failed} failed.`,
+      failed || left || raw.skippedCount ? 'Folders need attention' : 'Folders updated',
+      `${raw.copiedCount ?? 0} copied, ${raw.keptBothCount ?? 0} kept both, ${raw.deletedCount ?? 0} deleted, ${raw.skippedCount ?? 0} skipped, ${left} in conflict, ${failed} failed.`,
       failed || left ? 'error' : 'info',
     );
     syncPlan.value = null;
@@ -774,10 +782,19 @@ async function reviewOrCopy(apply: boolean) {
           >, {{ syncPlan.pendingDeleteCount }} deletions not confirmed</template
         >.
       </p>
+      <p v-if="syncPlan?.warnings.length" role="status">
+        {{ syncPlan.warnings[0] }} <span v-if="syncPlan.warnings.length > 1">({{ syncPlan.warnings.length }} warnings)</span>
+      </p>
+      <label v-if="syncPlan?.largeDelete"
+        ><input v-model="reviewedLargeDelete" type="checkbox" /> I checked the source and approve deleting
+        {{ syncPlan.deleteCount }} files, more than half of a folder.</label
+      >
       <ul v-if="syncPlan" class="names">
         <li v-for="item in syncShown" :key="item.relativePath">
           <span>{{ item.relativePath }}</span>
-          <span class="muted">{{ item.requiresDeleteConfirmation ? 'deletion not confirmed' : item.action }}</span>
+          <span class="muted"
+            >{{ item.requiresDeleteConfirmation ? 'deletion not confirmed' : item.action }} — {{ item.reason }}</span
+          >
         </li>
       </ul>
       <div v-if="syncPlan && syncPlan.items.length > syncShown.length" class="row">

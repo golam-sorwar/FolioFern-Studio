@@ -2,5 +2,5 @@
   "identifier": "main",
   "description": "The window may send application commands and hear application events. It has no file, shell, dialog or network access.",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "allow-call", "allow-pixels", "allow-take", "allow-ready", "allow-leave", "allow-stay", "allow-hide", "allow-print", "allow-check-update", "allow-download-update", "allow-cancel-update", "allow-install-update"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "allow-call", "allow-pixels", "allow-take", "allow-ready", "allow-leave", "allow-stay", "allow-hide", "allow-print", "allow-check-update", "allow-download-update", "allow-cancel-update", "allow-install-update", "allow-capture-capabilities", "allow-capture-monitors", "allow-capture-state", "allow-capture-sync-state", "allow-capture-control", "allow-capture-controller", "allow-capture-window-visibility", "allow-capture-native-shot"]
 }

@@ -569,3 +569,20 @@ it('treats undoing the only saved decision as an unsaved review change', async (
     unsaved.delete(id);
   }
 });
+
+it('keeps the chosen date order on the original pasted rows when reapplying a transform', async () => {
+  application({ 'data.transform': (run) => ({ ...run.params.table, sourceName: 'preview' }) });
+  const w = studio({ id: 'day-order' });
+  await click(w, 'Transform (0)');
+  await click(w, 'Add step');
+  await click(w, 'Apply preview');
+  await w.get('select[aria-label="Date convention"]').setValue('dmy');
+  await click(w, 'Apply preview');
+  const sent = runs.findLast((r) => r.kind === 'data.transform')!.params.table;
+  expect(sent.sourceName).toBe('left.csv');
+  expect(sent.dateConvention).toBe('dmy');
+  await click(w, '2. Match columns');
+  await click(w, 'Compare tables');
+  expect(runs.findLast((r) => r.kind === 'data.reconcile')!.params.leftTable.dateConvention).toBe('dmy');
+  w.unmount();
+});

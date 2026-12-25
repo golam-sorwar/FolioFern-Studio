@@ -1,0 +1,12 @@
+{
+  "identifier": "capture-controller",
+  "description": "The floating recording controller can only listen for session state, drag itself, and send minimal capture control actions.",
+  "windows": ["capture-controller"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-capture-state",
+    "allow-capture-control"
+  ]
+}

@@ -989,3 +989,203 @@ assert any('Side label' in t and 'Quarterly report' in t and 'Footer page 1' in 
         &[("a.xlsx", &x)],
     );
 }
+
+fn one_page(content: &str) -> Vec<layout::PageLayout> {
+    let mut pdf = Raw::new();
+    let stream = pdf.stream(content);
+    layout::pages(&pdf.build(&[stream])).unwrap()
+}
+
+#[test]
+fn striped_tables_beside_each_other_keep_every_reference_once() {
+    let mut content = String::new();
+    for (x, prefix) in [(30, "A"), (310, "B")] {
+        for i in 0..=18 {
+            let y = 780 - i * 20;
+            let fields = if i == 0 {
+                ["Ref".into(), "Item".into(), "Cost".into()]
+            } else {
+                [format!("{prefix}{i:03}"), "Wheels".into(), (100 + i).to_string()]
+            };
+            for (col, value) in fields.iter().enumerate() {
+                let left = x + 80 * col;
+                if i % 2 == 0 {
+                    content += &format!("0.86 0.9 0.96 rg {left} {} 80 20 re f\n", y - 5);
+                }
+                content += &text("F", 10., (left + 4) as f32, y as f32, value, "0 0 0");
+            }
+        }
+    }
+    let pages = one_page(&content);
+    let tables = tables::collect(&pages, &Default::default());
+    assert_eq!(tables.len(), 2);
+    let plain = text::plain(&pages);
+    for prefix in ["A", "B"] {
+        for i in 1..=18 {
+            assert_eq!(plain.matches(&format!("{prefix}{i:03}")).count(), 1);
+        }
+    }
+    let word = word::flowing(&pages, &mut |_| panic!("no picture")).unwrap();
+    let sheet = ooxml::xlsx(&tables, true).unwrap();
+    python(
+        r#"
+import sys
+from docx import Document
+from openpyxl import load_workbook
+books = load_workbook(sys.argv[1]+'/a.xlsx').worksheets
+tables = Document(sys.argv[1]+'/a.docx').tables
+assert len(books) == len(tables) == 2
+for prefix, book, table in zip('AB', books, tables):
+    rows = [('Ref', 'Item', 'Cost')] + [(f'{prefix}{i:03}', 'Wheels', 100+i) for i in range(1,19)]
+    assert list(book.values) == rows
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [list(map(str, row)) for row in rows]
+"#,
+        &[("a.docx", &word.bytes), ("a.xlsx", &sheet)],
+    );
+}
+
+#[test]
+fn centred_wrapped_descriptions_stay_with_their_own_reference_and_price() {
+    for striped in [false, true] {
+        let mut content = String::new();
+        let mut y = 780;
+        let xs = [40, 110, 310, 380, 460, 550];
+        let mut expected = vec![];
+        for i in 0..=14 {
+            let long = i % 3 == 1;
+            let h = if long { 44 } else { 20 };
+            let mut fields = if i == 0 {
+                ["Ref", "Description", "Cost", "Stock", "Price"].map(str::to_string)
+            } else {
+                [
+                    format!("R{i:03}"),
+                    format!("Door hinge type {i}"),
+                    (100 + i).to_string(),
+                    "ST".into(),
+                    (200 + i).to_string(),
+                ]
+            };
+            for (col, value) in fields.iter().enumerate() {
+                if striped && i % 2 == 0 {
+                    content += &format!(
+                        "0.86 0.9 0.96 rg {} {} {} {h} re f\n",
+                        xs[col],
+                        y - h,
+                        xs[col + 1] - xs[col]
+                    );
+                }
+                let x = (xs[col] + 4) as f32;
+                if col == 1 && long {
+                    for (n, line) in [value.as_str(), "Supplied with fixings", "and a spare"]
+                        .iter()
+                        .enumerate()
+                    {
+                        content += &text("F", 10., x, (y - 13) as f32 - 12. * n as f32, line, "0 0 0");
+                    }
+                } else {
+                    content += &text("F", 10., x, (y - h / 2 - 3) as f32, value, "0 0 0");
+                }
+            }
+            if long {
+                fields[1] += " Supplied with fixings and a spare";
+            }
+            expected.push(fields.to_vec());
+            y -= h;
+        }
+        let pages = one_page(&content);
+        let table = one_table(&pages, &Default::default());
+        assert_eq!(tables::rows(&table), expected, "striped: {striped}");
+        assert!(table.notes.is_empty(), "{:?}", table.notes);
+    }
+}
+
+#[test]
+fn folding_a_split_line_shrinks_vertical_merges_and_keeps_the_following_row() {
+    let mut c = String::from("0.86 0.9 0.96 rg 50 684 440 96 re f\n");
+    for x in [50, 140, 390, 490] {
+        c += &format!("0 G 1 w {x} 684 m {x} 780 l S\n");
+    }
+    for y in [780, 760, 724, 704, 684] {
+        c += &format!("0 G 1 w 50 {y} m 490 {y} l S\n");
+    }
+    c += "0 G 1 w 140 744 m 390 744 l S\n";
+    for (y, fields) in [
+        (767., ["Ref", "Description", "Cost"]),
+        (751., ["R016", "Last part", "100"]),
+        (737., ["", "continued", ""]),
+        (710., ["R017", "Next", "101"]),
+        (690., ["R018", "Another", "102"]),
+        (670., ["R019", "Last", "103"]),
+    ] {
+        for (x, v) in [54., 144., 394.].into_iter().zip(fields) {
+            if !v.is_empty() {
+                c += &text("F", 10., x, y, v, "0 0 0");
+            }
+        }
+    }
+    // Both words occur in the table as well. This separate note still needs reporting.
+    c += &text("F", 10., 54., 594., "Next Last", "0 0 0");
+    let pages = one_page(&c);
+    let made = word::flowing(&pages, &mut |_| panic!("no picture")).unwrap();
+    let table = one_table(&pages, &Default::default());
+    let x = ooxml::xlsx(&[table], true).unwrap();
+    python(
+        r#"
+import sys
+from docx import Document
+from openpyxl import load_workbook
+doc = Document(sys.argv[1]+'/a.docx')
+book = load_workbook(sys.argv[1]+'/a.xlsx')
+rows = [('Ref','Description','Cost'),('R016','Last part continued',100),('R017','Next',101),
+        ('R018','Another',102),('R019','Last',103)]
+assert [[c.text for c in r.cells] for r in doc.tables[0].rows] == [list(map(str, r)) for r in rows]
+assert list(book.active.values) == rows
+assert any('Next Last' in str(v) and 'page 1' in str(v) for row in book['To check'].values for v in row)
+"#,
+        &[("a.docx", &made.bytes), ("a.xlsx", &x)],
+    );
+}
+
+#[test]
+fn a_painted_row_after_a_page_break_is_editable_in_word() {
+    let mut pdf = Raw::new();
+    let mut streams = vec![];
+    for (first, last) in [(0, 16), (17, 25)] {
+        let mut content = String::new();
+        if first > 0 {
+            content += &text("F", 10., 144., 805., "continuation of row", "0 0 0");
+            for y in [775, 783, 791] {
+                content += &format!("0.86 0.9 0.96 rg 50 {y} 440 8 re f\n");
+            }
+        }
+        for i in first..=last {
+            let fields = if i == 0 {
+                ["Ref", "Item", "Cost"].map(str::to_string)
+            } else {
+                [format!("R{i:03}"), "Wheels".into(), (100 + i).to_string()]
+            };
+            for (x, v) in [54., 144., 394.].into_iter().zip(fields) {
+                content += &text("F", 10., x, 784. - (i - first) as f32 * 24., &v, "0 0 0");
+            }
+        }
+        streams.push(pdf.stream(&content));
+    }
+    let bytes = pdf.build(&streams);
+    let mut book = scene::Book::open(&bytes).unwrap();
+    // Word includes drawings. Reading text alone would miss this failure.
+    let pages: Vec<_> = (0..2)
+        .map(|p| layout::arrange(book.scene(p, scene::Want::ALL).unwrap()))
+        .collect();
+    let made = word::flowing(&pages, &mut |_| panic!("no picture")).unwrap();
+    python(
+        r#"
+import sys
+from docx import Document
+doc = Document(sys.argv[1]+'/a.docx')
+rows = [[cell.text for cell in row.cells] for t in doc.tables for row in t.rows]
+assert [r for r in rows if r[0].startswith('R0')] == [[f'R{i:03}','Wheels',str(100+i)] for i in range(1,26)], rows
+assert sum('continuation of row' in r[1] for r in rows)==1, rows
+"#,
+        &[("a.docx", &made.bytes)],
+    );
+}

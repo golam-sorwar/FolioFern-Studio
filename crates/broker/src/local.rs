@@ -94,6 +94,7 @@ impl Broker {
         if let Some(obj) = shown.as_object_mut() {
             obj.remove("leftRoot");
             obj.remove("rightRoot");
+            obj.remove("sourceChecks");
         }
         Ok(Reply::Json(shown))
     }

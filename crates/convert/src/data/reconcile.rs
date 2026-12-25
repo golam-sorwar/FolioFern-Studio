@@ -1,5 +1,5 @@
 //! Exact fixed-point reconciliation engine and manual resolution workflow for Data Studio.
-use super::dates::{parse_date, parse_date_days, parse_date_to_iso};
+use super::dates::{parse_date, parse_date_days, parse_date_to_iso, unresolved_date};
 use ff_core::{
     ColumnMapping, CurrencyTotal, DataRow, DataTable, FfError, FieldDiff, MatchStatus, ReconcileEntry,
     ReconcileOptions, ReconcileReport, ReconcileSummary, Result, RowLocation, Warning,
@@ -119,7 +119,7 @@ struct Amount {
 }
 
 /// Signs, each with its code where it means only one currency.
-const CURRENCY_SIGNS: [(char, &str); 9] = [
+pub(super) const CURRENCY_SIGNS: [(char, &str); 9] = [
     ('$', "$"),
     ('€', "EUR"),
     ('£', "£"),
@@ -139,7 +139,7 @@ const ISO_CODES: &str = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN
     PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY \
     TTD TWD TZS UAH UGX USD UYU UZS VED VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG";
 
-fn iso_code(text: &str) -> Option<&'static str> {
+pub(super) fn iso_code(text: &str) -> Option<&'static str> {
     if text.len() != 3 || !text.bytes().all(|b| b.is_ascii_uppercase()) {
         return None;
     }
@@ -245,11 +245,17 @@ fn amount(text: &str) -> Option<Decimal> {
 /// Says how amounts were read, and which were not read at all.
 fn amount_notes(left: &DataTable, right: &DataTable, columns: (usize, usize)) -> Vec<Warning> {
     let (mut unread, mut places, mut example) = (0usize, Vec::new(), None);
+    let mut notes = Vec::new();
     for (side, table, column) in [("left", left, columns.0), ("right", right, columns.1)] {
+        let (mut dotted, mut three_places) = (false, true);
         for row in &table.rows {
             let written = row.cells.get(column).map_or("", |c| c.trim());
             if written.is_empty() {
                 continue;
+            }
+            if let Some((_, places)) = written.split_once('.') {
+                dotted = true;
+                three_places &= !written.contains(',') && places.bytes().take_while(u8::is_ascii_digit).count() == 3;
             }
             match read_amount(written) {
                 Some(read) if read.interpreted && example.is_none() => example = Some(written),
@@ -262,8 +268,10 @@ fn amount_notes(left: &DataTable, right: &DataTable, columns: (usize, usize)) ->
                 }
             }
         }
+        if dotted && three_places {
+            notes.push(Warning::new("possible_thousands_separator",format!("All dotted amounts in the {side} table have three decimal places. Check the totals. A dot was read as a decimal mark, not a thousands separator.")));
+        }
     }
-    let mut notes = Vec::new();
     if let Some(example) = example {
         notes.push(Warning::new(
             "assumed_number_format",
@@ -312,15 +320,15 @@ fn date_notes(left: &DataTable, right: &DataTable, columns: &[(&ColumnMapping, u
     if unread == 0 {
         return Vec::new();
     }
-    let (what, verb) = if unread == 1 {
-        ("date value is", "was")
+    let what = if unread == 1 {
+        "date value is"
     } else {
-        ("date values are", "were")
+        "date values are"
     };
     vec![Warning::new(
         "unreadable_dates",
         format!(
-            "{unread} {what} ambiguous or not valid under the chosen date convention and {verb} compared as written ({}). Choose day-first or month-first so a date such as 03/04/2026 means one day.",
+            "{unread} {what} ambiguous or not valid under the chosen date convention ({}). Choose day-first or month-first for each table. Unread dates need review. Text labels are compared as written.",
             places.join(", ")
         ),
     )]
@@ -337,6 +345,46 @@ fn short_date_text(text: &str) -> String {
 
 /// Reconciles two imported tables according to explicit column mappings and normalization rules.
 pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions) -> Result<ReconcileReport> {
+    compare_tables(left, right, options, None)
+}
+
+fn large_report() -> FfError {
+    FfError::invalid("the comparison exceeds the 64 MiB message limit. Remove unneeded columns or split the tables")
+}
+
+/// Check the actual encoded size without allocating a second copy of the message.
+pub fn check_message(report: &impl serde::Serialize, limit: usize) -> Result<()> {
+    struct Budget(usize);
+    impl std::io::Write for Budget {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.checked_sub(bytes.len()).ok_or(std::io::ErrorKind::InvalidData)?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Budget(limit), report).map_err(|_| large_report())
+}
+
+/// The worker sends each comparison in one message. In-process exports have no such restriction.
+pub fn compare_for_worker(
+    left: &DataTable,
+    right: &DataTable,
+    options: &ReconcileOptions,
+    limit: usize,
+) -> Result<ReconcileReport> {
+    let report = compare_tables(left, right, options, Some(limit))?;
+    check_message(&report, limit)?;
+    Ok(report)
+}
+
+fn compare_tables(
+    left: &DataTable,
+    right: &DataTable,
+    options: &ReconcileOptions,
+    limit: Option<usize>,
+) -> Result<ReconcileReport> {
     if options.mappings.is_empty() {
         return Err(FfError::invalid("at least one column mapping is required"));
     }
@@ -359,11 +407,51 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
     let mut group_order: Vec<usize> = Vec::new();
     let mut group_rows: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
     let mut warnings: Vec<Warning> = Vec::new();
+    for (side, table, left_side) in [("left", left, true), ("right", right, false)] {
+        let mut used = vec![false; table.headers.len()];
+        for &(_, li, ri) in &mapped_cols {
+            used[if left_side { li } else { ri }] = true;
+        }
+        let omitted: Vec<_> = table
+            .headers
+            .iter()
+            .zip(used)
+            .filter_map(|(name, used)| (!used).then_some(name.as_str()))
+            .collect();
+        if !omitted.is_empty() {
+            warnings.push(Warning::new(
+                "uncompared_columns",
+                format!("Not compared in the {side} table: {}.", omitted.join(", ")),
+            ));
+        }
+    }
+    let invalid = |row: &DataRow, table: &DataTable, left_side: bool| -> Option<String> {
+        for &(m, li, ri) in &mapped_cols {
+            let idx = if left_side { li } else { ri };
+            let text = row.cells.get(idx).map_or("", String::as_str);
+            if m.is_key && m.is_date && unresolved_date(text, &table.date_convention) {
+                return Some("Date key needs review. Choose the date order or correct the date.".into());
+            }
+            if row.doubtful.contains(&idx) && table.source_kind == ff_core::DataSourceKind::Xlsx {
+                let reason = if row.formulas.get(idx).is_some_and(Option::is_some) && text.is_empty() {
+                    "Formula has no stored result"
+                } else if text.trim_start_matches(['-', '+']).len() > 15
+                    && text.trim_start_matches(['-', '+']).bytes().all(|b| b.is_ascii_digit())
+                {
+                    "Excel keeps 15 significant digits. Check this number against the original"
+                } else {
+                    "Spreadsheet cell needs review"
+                };
+                return Some(format!("{}: {reason}", table.headers[idx]));
+            }
+        }
+        None
+    };
 
     // Classify left rows: blank keys become Invalid immediately and are never paired.
     for (row_index, row) in left.rows.iter().enumerate() {
         let (norm_keys, missing) = extract_keys(row, &key_mappings, true, options, &left.date_convention);
-        if missing {
+        if let Some(reason) = invalid(row, left, true).or_else(|| missing.then(|| "Missing key value".into())) {
             let vals = row_to_map(&left.headers, row);
             let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.left.as_str()), options);
             let left_amount = amount_col
@@ -379,7 +467,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                 left_values: vec![vals],
                 right_values: Vec::new(),
                 diffs: Vec::new(),
-                reason: "Missing key value".into(),
+                reason,
                 currency,
                 left_amount,
                 right_amount: None,
@@ -394,7 +482,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
     // Classify right rows: blank keys become Invalid immediately and are never paired.
     for (row_index, row) in right.rows.iter().enumerate() {
         let (norm_keys, missing) = extract_keys(row, &key_mappings, false, options, &right.date_convention);
-        if missing {
+        if let Some(reason) = invalid(row, right, false).or_else(|| missing.then(|| "Missing key value".into())) {
             let vals = row_to_map(&right.headers, row);
             let currency = extract_row_currency(&vals, currency_col.map(|(m, _, _)| m.right.as_str()), options);
             let right_amount = amount_col
@@ -410,7 +498,7 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
                 left_values: Vec::new(),
                 right_values: vec![vals],
                 diffs: Vec::new(),
-                reason: "Missing key value".into(),
+                reason,
                 currency,
                 left_amount: None,
                 right_amount,
@@ -422,6 +510,24 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
         group_rows[id].1.push(row_index);
     }
     drop(groups);
+
+    // Even before calculating differences, every key group needs an entry and every
+    // input row needs a location and a complete map. Count only unavoidable bytes.
+    if let Some(limit) = limit {
+        let mut bytes = (group_rows.len() + entries.len()).saturating_mul(200);
+        for table in [left, right] {
+            let headings: usize = table.headers.iter().map(|h| h.len() + 6).sum();
+            for row in &table.rows {
+                bytes = bytes.saturating_add(55 + headings);
+                for cell in row.cells.iter().take(table.headers.len()) {
+                    bytes = bytes.saturating_add(cell.len());
+                }
+                if bytes > limit {
+                    return Err(large_report());
+                }
+            }
+        }
+    }
 
     // Reconcile grouped non-blank keys: duplicate keys are ALWAYS grouped into Ambiguous before value comparison.
     let mut keyed_entries: Vec<ReconcileEntry> = Vec::with_capacity(group_order.len());
@@ -611,13 +717,25 @@ pub fn reconcile(left: &DataTable, right: &DataTable, options: &ReconcileOptions
             "Duplicate keys were grouped as ambiguous and require manual review.",
         ));
     }
-    if keyed_entries.iter().any(|e| e.status == MatchStatus::Invalid) {
+    if keyed_entries
+        .iter()
+        .any(|e| e.status == MatchStatus::Invalid && e.reason == "Missing key value")
+    {
         warnings.push(Warning::new(
             "missing_keys",
             "Rows with blank key values were marked invalid and not paired.",
         ));
     }
 
+    if let Some(e) = keyed_entries
+        .iter()
+        .find(|e| e.status == MatchStatus::Invalid && e.reason != "Missing key value")
+    {
+        warnings.push(Warning::new(
+            "unverified_cells",
+            format!("Some rows could not be paired. {}", e.reason),
+        ));
+    }
     if mapped_cols.iter().any(|(m, _, _)| m.is_date) {
         warnings.extend(date_notes(left, right, &mapped_cols));
     }
@@ -762,8 +880,14 @@ pub fn pair_repeated_keys(
             if partner[i].is_some() {
                 continue;
             }
+            if budget == 0 {
+                break;
+            }
             for (j, other) in theirs.iter().enumerate() {
-                if !free[j] || budget == 0 {
+                if budget == 0 {
+                    break;
+                }
+                if !free[j] {
                     continue;
                 }
                 budget -= 1;
@@ -1222,13 +1346,19 @@ fn compare_pair_rows(left_row: &DataRow, right_row: &DataRow, ctx: &CompareCtx<'
                     });
                 }
                 (None, None) => {
-                    if !text_eq(l_raw, r_raw, options) {
+                    let unresolved =
+                        unresolved_date(l_raw, ctx.left_date_conv) || unresolved_date(r_raw, ctx.right_date_conv);
+                    if unresolved || !text_eq(l_raw, r_raw, options) {
                         diffs.push(FieldDiff {
                             left_column: m.left.clone(),
                             right_column: m.right.clone(),
                             left_value: l_raw.to_owned(),
                             right_value: r_raw.to_owned(),
-                            reason: "Date differs".into(),
+                            reason: if unresolved {
+                                "Date order or value needs review".into()
+                            } else {
+                                "Date differs".into()
+                            },
                             delta: None,
                         });
                     }
@@ -1615,6 +1745,16 @@ mod tests {
     }
 
     #[test]
+    fn dotted_thousands_are_not_silently_reported_as_decimals() {
+        let csv = "id,amount\na,1.234\nb,2.500\n";
+        let report = compare(csv, csv);
+        assert!(warned(&report, "possible_thousands_separator")
+            .unwrap()
+            .contains("left"));
+        assert_eq!(report.summary.currency_totals[0].left_total, "3.734");
+    }
+
+    #[test]
     fn an_amount_that_could_mean_two_numbers_is_left_out_and_named() {
         let report = compare(
             "id,amount\na,\"2,300\"\nb,\"12,50\"\nc,\"2.300,00\"\nd,5\n",
@@ -1890,11 +2030,20 @@ mod tests {
 
     #[test]
     fn ambiguous_or_strict_invalid_dates_are_reported_and_not_guessed() {
-        // Identical ambiguous slash dates under auto are compared as written, with a report.
+        // Identical ambiguous text does not establish that the two calendar days agree.
         let auto_left = with_date_convention(import_csv("id,day\n1,03/04/2026\n", "left.csv"), "auto");
         let auto_right = with_date_convention(import_csv("id,day\n1,03/04/2026\n", "right.csv"), "auto");
         let auto_same = reconcile(&auto_left, &auto_right, &date_options(false)).unwrap();
-        assert_eq!(auto_same.entries[0].status, MatchStatus::Matched);
+        assert_eq!(auto_same.entries[0].status, MatchStatus::Changed);
+        assert_eq!(auto_same.entries[0].diffs[0].reason, "Date order or value needs review");
+        let labels = import_csv("id,day\n1,pending\n", "labels.csv");
+        assert_eq!(
+            reconcile(&labels, &labels, &date_options(false))
+                .unwrap()
+                .summary
+                .matched,
+            1
+        );
         let auto_note = warned(&auto_same, "unreadable_dates").expect("ambiguous auto dates are reported");
         assert!(auto_note.contains("03/04/2026"), "{auto_note}");
         assert!(auto_note.contains("left row 2"), "{auto_note}");
@@ -1927,7 +2076,14 @@ mod tests {
         let key_left = with_date_convention(import_csv("day\n03/04/2026\n", "left.csv"), "auto");
         let key_right = with_date_convention(import_csv("day\n03/04/2026\n", "right.csv"), "auto");
         let key_report = reconcile(&key_left, &key_right, &date_options(true)).unwrap();
-        assert_eq!(key_report.summary.matched, 1);
+        assert_eq!(key_report.summary.matched, 0);
+        assert_eq!(
+            (
+                key_report.summary.invalid_left_rows,
+                key_report.summary.invalid_right_rows
+            ),
+            (1, 1)
+        );
         assert!(warned(&key_report, "unreadable_dates").is_some());
     }
 
@@ -2202,6 +2358,20 @@ mod tests {
             assert!(json.contains(&format!("\"difference\": \"{}\"", money(right_cents - left_cents))));
             assert!(json.contains("\"warnings\": []"));
         }
+    }
+
+    #[test]
+    fn oversized_reports_fail_before_sending_and_small_reports_retain_all_values() {
+        let l = generated_comparison_table(1000, false);
+        let r = generated_comparison_table(1000, true);
+        let opts = base_options();
+        let report = reconcile(&l, &r, &opts).unwrap();
+        let bytes = serde_json::to_vec(&report).unwrap().len();
+        for limit in [100, bytes - 1] {
+            let err = compare_for_worker(&l, &r, &opts, limit).unwrap_err();
+            assert!(format!("{err:?}").contains("64 MiB"));
+        }
+        assert_eq!(compare_for_worker(&l, &r, &opts, bytes).unwrap(), report);
     }
 
     #[test]

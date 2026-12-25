@@ -375,6 +375,7 @@ impl Book {
             groups.push(all);
         }
         let grid = crate::tables::ruled(&s.level, &s.upright, segs);
+        let unlined = std::cell::OnceCell::new();
         for (a, n, odd, pen) in groups {
             let words: f32 = segs.iter().map(|t| shared(&t.area, &a)).sum();
             let table = grid.iter().any(|t| shared(&t.area, &a) > 0.5 * a.w * a.h);
@@ -382,6 +383,37 @@ impl Book {
             if small || n < 3 && !odd || words > a.w * a.h * 0.22 || table {
                 s.skipped += (odd || a.w > 20.0 && a.h > 20.0 && !table) as usize;
                 continue;
+            }
+            // Several adjoining fills can make a single striped row look like a
+            // drawing. Check its text against neighbouring rows before rasterising.
+            if !pen && words > 0.0 && a.w > a.h * 2.0 {
+                let tables = unlined.get_or_init(|| {
+                    crate::layout::arrange(Scene {
+                        width: s.width,
+                        height: s.height,
+                        segs: segs.to_vec(),
+                        level: s.level.clone(),
+                        upright: s.upright.clone(),
+                        fills: s.fills.clone(),
+                        ..Default::default()
+                    })
+                    .blocks
+                    .into_iter()
+                    .filter_map(|b| match b {
+                        crate::layout::Block::Table { grid, .. } if grid.cols() > 1 && grid.rows() > 1 => Some(grid),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                });
+                if tables.iter().any(|g| {
+                    let mut columns = g.cells.iter().filter_map(|c| {
+                        let (x, y) = centre(&c.area?);
+                        inside(&a, x, y).then_some(c.col)
+                    });
+                    columns.next().is_some_and(|first| columns.any(|col| col != first))
+                }) {
+                    continue;
+                }
             }
             let mut a = a;
             // Labels at the edge belong to it, as does a picture it is drawn on.

@@ -455,7 +455,8 @@ export async function recover(u: Unsaved): Promise<void> {
     await whileOpening(`recover:${u.id}`, u.name, async () => {
       const r = await call('recover', { id: u.id });
       leftovers.value = leftovers.value.filter((x) => x.id !== u.id);
-      if ('markdown' in r) openMarkdown(r.markdown);
+      if ('media' in r) await openFiles([r.media]);
+      else if ('markdown' in r) openMarkdown(r.markdown);
       else if ('review' in r) openReview(r.review);
       else adopt(r.file, r.session);
     });
@@ -690,6 +691,7 @@ export async function saveSettings(patch: Partial<Settings>): Promise<void> {
   Object.assign(settings, patch);
   try {
     await call('setSettings', { settings: { ...settings } });
+    if (patch.keepUnsaved === false) leftovers.value = [];
   } catch (e) {
     Object.assign(settings, old);
     report(e);

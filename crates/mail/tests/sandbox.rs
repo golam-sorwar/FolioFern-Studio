@@ -576,6 +576,10 @@ fn deleting_from_one_project_never_touches_another_projects_message_or_attachmen
 #[test]
 fn rest_api_lists_searches_waits_downloads_and_manages_simulations() {
     let (_dir, service, project, _) = start_service();
+    let (status, stats) = http(project.api_port, "GET", "/api/stats");
+    assert_eq!(status, 200);
+    assert!(!project.smtp_password.is_empty());
+    assert!(!stats.contains(&project.smtp_password));
     let raw = multipart_raw("API Verify 112233");
     smtp_send(&project, "noreply@seda.test", &["api@example.test"], &raw, false);
     let mut web = TcpStream::connect(("127.0.0.1", project.api_port)).unwrap();
@@ -587,6 +591,29 @@ fn rest_api_lists_searches_waits_downloads_and_manages_simulations() {
     let mut web_reply = String::new();
     let _ = BufReader::new(web).read_to_string(&mut web_reply);
     assert!(web_reply.starts_with("HTTP/1.1 403"), "{web_reply}");
+    for headers in [
+        "Host: foreign.example",
+        "Host: localhost:1",
+        "Host: localhost\r\nHost: foreign.example",
+        "Host: localhost\r\nOrigin: null",
+        "Host: localhost\r\nSec-Fetch-Site: cross-site",
+        "X-Test: missing-host",
+    ] {
+        for request in [
+            "GET /api/messages",
+            "POST /api/messages/clear",
+            "DELETE /api/messages/1",
+        ] {
+            let mut socket = TcpStream::connect(("127.0.0.1", project.api_port)).unwrap();
+            write!(socket, "{request} HTTP/1.1\r\n{headers}\r\n\r\n").unwrap();
+            let mut reply = String::new();
+            socket.read_to_string(&mut reply).unwrap();
+            assert!(
+                reply.starts_with("HTTP/1.1 403") && !reply.contains("112233"),
+                "{headers}"
+            );
+        }
+    }
     let (status, body) = http(project.api_port, "GET", "/api/messages?search=Verify");
     assert_eq!(status, 200, "{body}");
     let page: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -624,4 +651,19 @@ fn rest_api_lists_searches_waits_downloads_and_manages_simulations() {
     let (status, _) = http(project.api_port, "DELETE", &format!("/api/messages/{id}"));
     assert_eq!(status, 200);
     service.stop_all();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_mailbox_and_its_journals_are_private_even_after_upgrade() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("email-sandbox.sqlite");
+    std::fs::write(&db, b"").unwrap();
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _svc = MailService::new(dir.path(), Arc::new(|_| {})).unwrap();
+    assert_eq!(dir.path().metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    for f in std::fs::read_dir(dir.path()).unwrap() {
+        assert_eq!(f.unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
 }

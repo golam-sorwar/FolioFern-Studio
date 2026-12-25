@@ -78,7 +78,8 @@ interface Results {
   open: Session;
   close: null;
   unsaved: Unsaved[];
-  recover: { file: OpenedFile; session: Session } | { markdown: MarkdownOpened } | { review: RecoveredReview };
+  recover:
+    { media: OpenedFile } | { file: OpenedFile; session: Session } | { markdown: MarkdownOpened } | { review: RecoveredReview };
   forgetUnsaved: null;
   keepReview: boolean;
   edit: Session;
@@ -381,4 +382,137 @@ export async function updateEvents(open: (check: boolean) => void, progress: (by
     on<[number, number | null]>('update-progress', (e) => progress(...e.payload)),
   ]);
   return () => stop.forEach((f) => f());
+}
+
+/* ── Native capture & floating controller bridge ── */
+
+export interface NativeCaptureCapabilities {
+  os: string;
+  nativeScreenshot: boolean;
+  nativeAreaScreenshot: boolean;
+  nativeWindowScreenshot: boolean;
+  nativeDisplayScreenshot: boolean;
+  nativePointerOption: boolean;
+  nativeShadowOption: boolean;
+  floatingController: boolean;
+  controllerExclusionGuaranteed: boolean;
+  clipboardImage: boolean;
+  clipboardFile: boolean;
+  nativeScreenRecorder: boolean;
+  systemAudioNative: boolean;
+}
+
+export interface NativeMonitor {
+  index: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  primary: boolean;
+}
+
+export interface CaptureSessionSnapshot {
+  sessionId?: string;
+  phase: string;
+  elapsedMs: number;
+  bytes: number;
+  micOn: boolean;
+  micMuted: boolean;
+  computerAudio: string;
+  cameraOn: boolean;
+  drawMode: boolean;
+  sourceLabel: string;
+  controllerOpen: boolean;
+  excludedFromCapture: boolean;
+  protectionApplied?: boolean;
+}
+
+export interface NativeShotAsk {
+  mode: 'area' | 'window' | 'display';
+  display?: number;
+  rect?: { x: number; y: number; w: number; h: number };
+  includePointer?: boolean;
+  includeShadow?: boolean;
+  hideWindow?: boolean;
+  delaySeconds?: number;
+  label?: string;
+}
+
+export interface NativeShotResult {
+  take: string;
+  file: OpenedFile;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+export async function nativeCaptureCapabilities(): Promise<NativeCaptureCapabilities | null> {
+  if (!native) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<NativeCaptureCapabilities>('capture_capabilities').catch(() => null);
+}
+
+export async function nativeCaptureMonitors(): Promise<NativeMonitor[]> {
+  if (!native) return [];
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<NativeMonitor[]>('capture_monitors').catch(() => []);
+}
+
+export async function nativeCaptureShot(request: NativeShotAsk): Promise<NativeShotResult | null> {
+  if (!native) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  try {
+    return await invoke<NativeShotResult | null>('capture_native_shot', { request });
+  } catch (e) {
+    throw new AppError(asError(e));
+  }
+}
+
+export async function nativeCaptureSync(state: CaptureSessionSnapshot): Promise<boolean> {
+  if (!native) return true;
+  const { invoke } = await import('@tauri-apps/api/core');
+  try {
+    await invoke('capture_sync_state', { state });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeCaptureState(): Promise<CaptureSessionSnapshot | null> {
+  if (!native) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<CaptureSessionSnapshot>('capture_state').catch(() => null);
+}
+
+export async function nativeCaptureControl(action: string, sessionId?: string): Promise<void> {
+  if (!native) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('capture_control', { action, ...(sessionId ? { sessionId } : {}) }).catch(() => undefined);
+}
+
+export async function nativeCaptureController(open: boolean): Promise<boolean> {
+  if (!native) return false;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<boolean>('capture_controller', { open }).catch(() => false);
+}
+
+export async function nativeCaptureVisibility(visible: boolean): Promise<boolean> {
+  if (!native) return false;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<boolean>('capture_window_visibility', { visible }).catch(() => false);
+}
+
+export async function onCaptureAction(handler: (action: string) => void): Promise<() => void> {
+  if (!native) return () => undefined;
+  const { listen: on } = await import('@tauri-apps/api/event');
+  return on<string>('capture-action', (e) => handler(e.payload));
+}
+
+export async function onCaptureState(handler: (state: CaptureSessionSnapshot) => void): Promise<() => void> {
+  if (!native) return () => undefined;
+  const { listen: on } = await import('@tauri-apps/api/event');
+  return on<CaptureSessionSnapshot>('capture-state', (e) => handler(e.payload));
 }

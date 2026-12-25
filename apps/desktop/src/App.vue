@@ -10,7 +10,8 @@ import ModalDialog from '@/components/ModalDialog.vue';
 import PasswordDialog from '@/components/PasswordDialog.vue';
 import type { IconName } from '@/lib/icons';
 import { updates, openUpdates } from '@/lib/updates';
-import { windowDo } from '@/lib/bridge';
+import { native, onCaptureAction, windowDo } from '@/lib/bridge';
+import { dispatchCaptureAction } from '@/lib/capture';
 import { carried, editors, send } from '@/lib/carry';
 import { hint, useShortcuts } from '@/lib/shortcuts';
 import {
@@ -127,6 +128,26 @@ async function saveAndClose(id: string) {
   closing.value = null;
   if (await savers.get(id)?.()) closeTab(id);
 }
+function runCaptureAction(action: string) {
+  if (!dispatchCaptureAction(action)) {
+    const mode =
+      action === 'start-recording' || action === 'pause' || action === 'resume' || action === 'toggle-pause'
+        ? 'record'
+        : 'screenshot';
+    openTool('capture', [], { mode });
+  }
+}
+let stopCaptureEvents: (() => void) | undefined;
+onMounted(() => {
+  if (native) {
+    void onCaptureAction(runCaptureAction).then((stop) => {
+      stopCaptureEvents = stop;
+    });
+  }
+});
+onUnmounted(() => {
+  stopCaptureEvents?.();
+});
 useShortcuts({
   open: () => void pickAndOpen(),
   palette: () => {
@@ -135,6 +156,11 @@ useShortcuts({
   close: () => closeTab(activeId.value),
   settings: () => show('settings'),
   jobs: () => showRunning(),
+  'capture-shot': () => runCaptureAction('take-screenshot'),
+  'capture-area': () => runCaptureAction('capture-area'),
+  'capture-record': () => runCaptureAction('start-recording'),
+  'capture-pause': () => runCaptureAction('toggle-pause'),
+  'capture-mute': () => runCaptureAction('toggle-mic'),
 });
 function openBatch() {
   if (activeId.value !== 'batch') batchPane.value = busy.value ? 'running' : 'setup';

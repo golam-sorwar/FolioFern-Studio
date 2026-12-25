@@ -93,6 +93,12 @@ pub struct Settings {
     /// The request only changes sound and can copy the picture stream as it is.
     #[serde(skip)]
     pub audio_only: bool,
+    /// Only text tracks change. Preserve compatible video and audio packets.
+    #[serde(skip)]
+    pub captions_only: bool,
+    /// A recipe's explicit quality takes precedence over preset rate estimates.
+    #[serde(skip)]
+    pub explicit_quality: bool,
 }
 
 impl Settings {
@@ -242,7 +248,11 @@ pub fn parse(settings: &Value) -> Result<Settings> {
     {
         return Err(FfError::invalid("each part needs a start before its end"));
     }
-    s.audio_only = !changes_picture(&raw) && changes_sound(&raw, &s);
+    s.explicit_quality = s.quality.is_some();
+    if !changes_picture(&raw) {
+        s.audio_only = changes_sound(&raw, &s);
+        s.captions_only = !s.audio_only && (s.captions == "add" || s.caption_shift != 0.);
+    }
     if !matches!(
         s.codec.as_str(),
         "" | "auto" | "copy" | "h264" | "hevc" | "av1" | "vp8" | "vp9"

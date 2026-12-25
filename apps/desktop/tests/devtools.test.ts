@@ -1,3 +1,4 @@
+import masking from '../../../tests/fixtures/devtools-masking.json';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
@@ -1024,4 +1025,54 @@ it('compares JSON structurally in DevToolsView and reports line and column on in
   await fill(w, 'u01-input', '{\n  "a": @\n}');
   const alert = w.get('[role="alert"]').text();
   expect(alert).toContain('Line 2, column 8');
+});
+
+it('matches the shared HAR cases in requests and responses without hiding support data', () => {
+  const headers = [...masking.secretHeaders, ...masking.plainHeaders].map(([name, value]) => ({ name, value }));
+  const entries = [...masking.secretUrls, ...masking.plainUrls].map((url, i) => ({
+    request: { method: 'GET', url, headers: i === 0 ? headers : [] },
+    response: { status: 200, headers: i === 0 ? headers : [] },
+  }));
+  const raw = JSON.stringify({ log: { version: '1.2', entries } });
+  const report = inspectHar(raw);
+  expect(report.ok).toBe(true);
+  expect(report.entries).toHaveLength(entries.length);
+  expect(JSON.stringify(report)).not.toMatch(/MARKER|abcdefghi/);
+  expect(report.entries[0]!.url).toMatch(/^https:\/\/example\.test\/login\//);
+  expect(report.entries.slice(masking.secretUrls.length).map((e) => e.url)).toEqual(masking.plainUrls);
+  for (const side of [report.entries[0]!.requestHeaders, report.entries[0]!.responseHeaders]) {
+    expect(side).toHaveLength(headers.length);
+    expect(side.slice(masking.secretHeaders.length).map((h) => [h.name, h.value])).toEqual(masking.plainHeaders);
+  }
+  expect(JSON.stringify(inspectHar(raw, { revealSecrets: true }))).toContain('MARKER');
+});
+
+it('matches the shared env cases and keeps every quoted private line under its original key', () => {
+  const raw = [
+    'PRIVATE_KEY="begin\nMARKER=secret\nend"',
+    ...masking.secretEnv.map((key) => key + '=MARKER'),
+    ...Object.entries(masking.plainEnv).map(([k, v]) => k + '=' + v),
+  ].join('\n');
+  const hidden = compareEnvTexts(raw, '');
+  expect(hidden).toHaveLength(masking.secretEnv.length + Object.keys(masking.plainEnv).length + 1);
+  expect(JSON.stringify(hidden)).not.toContain('MARKER');
+  for (const [key, value] of Object.entries(masking.plainEnv))
+    expect(hidden.find((row) => row.key === key)?.leftDisplay).toBe(value);
+  expect(compareEnvTexts(raw, '', { revealSecrets: true }).find((row) => row.key === 'PRIVATE_KEY')?.leftDisplay).toBe(
+    'begin\nMARKER=secret\nend',
+  );
+});
+
+it('checks every remote candidate in URL lists and keeps local content', () => {
+  for (const tag of [
+    '<img srcset="local.png 1x, https://remote.invalid/tracker 2x">',
+    '<a ping="/here https://remote.invalid/beacon">label</a>',
+    '<img src="file:///MARKER">',
+    '<a href="wss://remote.invalid/connect">socket</a>',
+  ]) {
+    const safe = sanitizeInertMarkup(tag + '<a href="#here">stay</a>');
+    expect(safe.blockedRemoteRefs, tag).toBeGreaterThan(0);
+    expect(safe.html).not.toMatch(/remote\.invalid|MARKER/);
+    expect(safe.html).toContain('<a href="#here">stay</a>');
+  }
 });

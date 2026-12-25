@@ -921,6 +921,21 @@ fn subtitles_are_taken_out_moved_added_and_burned_in() {
 
     // Copying video with original preset or copy codec keeps the added subtitle and never drops it.
     let plain_hash = picture_hash(&plain);
+    assert_eq!(picture_hash(&added.file), plain_hash);
+    assert!(b.go(&[&plain], "mp4", json!({"captionShift":0.5})).is_err());
+    let shifted = b.one(&[&added.file], "mp4", json!({"captionShift":0.5,"preset":"high"}));
+    assert_eq!(picture_hash(&shifted.file), plain_hash);
+    let extracted = text(&b.one(&[&shifted.file], "srt", json!({"task":"captions"})));
+    assert!(extracted.contains("00:00:01,500 --> 00:00:02,500"), "{extracted}");
+    let resized = b.one(&[&plain, &words], "mp4", json!({"captions":"add","height":180}));
+    assert_eq!(resized.facts.height, Some(180));
+    assert_ne!(picture_hash(&resized.file), plain_hash);
+    let kept = b.one(&[&source, &words], "mkv", json!({"captions":"add","preset":"high"}));
+    let tracks = show(&kept.file);
+    let text_tracks = of_kind(&tracks, "subtitle");
+    assert_eq!(text_tracks.len(), 2);
+    assert_eq!(text_tracks[0]["codec_name"], "ass");
+    assert_eq!(text_tracks[1]["codec_name"], "subrip");
     for settings in [
         json!({"captions": "add", "preset": "original"}),
         json!({"captions": "add", "codec": "copy"}),
@@ -1413,6 +1428,13 @@ fn audio_only_copy_strips_metadata_and_tags_hevc_as_hvc1() {
         .status();
     if made_hevc.is_ok_and(|s| s.success()) {
         let hevc_hash = picture_hash(&hevc);
+        let words = b.path("hevc.srt");
+        fs::write(&words, WORDS).unwrap();
+        let added = b.one(&[&hevc, &words], "mp4", json!({"captions":"add","preset":"high"}));
+        assert_eq!(picture_hash(&added.file), hevc_hash);
+        assert_eq!(of_kind(&show(&added.file), "subtitle").len(), 1);
+        let shifted = b.one(&[&added.file], "mp4", json!({"captionShift":-0.25,"preset":"balanced"}));
+        assert_eq!(picture_hash(&shifted.file), hevc_hash);
         let out = b.one(
             &[&hevc, &music],
             "mp4",
@@ -1428,5 +1450,22 @@ fn audio_only_copy_strips_metadata_and_tags_hevc_as_hvc1() {
         assert_eq!(of_kind(&info, "video")[0]["codec_name"], "hevc");
         assert_eq!(of_kind(&info, "video")[0]["codec_tag_string"], "hvc1");
         assert!(!info["format"]["tags"].to_string().contains("PrivateClip"));
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn apple_presets_reduce_a_moving_picture_in_order() {
+    let Some(b) = bench() else { return };
+    let source = b.make(
+        "moving.mp4",
+        "-f | lavfi | -i | testsrc2=s=1280x720:r=25:d=4 | -c:v | libx264 | -crf | 18",
+    );
+    let mut previous = source.metadata().unwrap().len();
+    for preset in ["high", "balanced", "small"] {
+        let made = b.one(&[&source], "mp4", json!({"codec":"h264","preset":preset}));
+        let bytes = made.file.metadata().unwrap().len();
+        assert!(bytes < previous, "{preset}: {bytes} compared with {previous}");
+        previous = bytes;
     }
 }

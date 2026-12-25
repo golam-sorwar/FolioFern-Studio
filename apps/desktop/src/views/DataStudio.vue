@@ -484,6 +484,7 @@ function setTable(side: Side, table: DataTable, file: OpenedFile | null) {
   applied.value = { ...applied.value, [side]: fresh.steps };
   saved.value = { ...saved.value, [side]: fresh.steps };
   if (side === 'left') joinedWith.value = null;
+  if (!file) Object.assign(side === 'left' ? leftOptions : rightOptions, defaultImportOptions());
   opened[side] = table;
   decisionStack.value = null;
   changedFiles.value = changedFiles.value.filter((s) => s !== side);
@@ -604,7 +605,9 @@ function changeImport(choice: ImportChoice, event: Event) {
         const updated = { ...table, dateConvention: convention };
         if (side === 'left') leftTable.value = updated;
         else rightTable.value = updated;
-        if (opened[side] === table) opened[side] = updated;
+        // Preview and recovery start from the original rows, even after a transform.
+        const original = opened[side];
+        opened[side] = original && original !== table ? { ...original, dateConvention: convention } : updated;
       }
     }
     return;
@@ -1329,6 +1332,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
                 :value="activeImportOptions.dateConvention ?? activeTable.dateConvention"
                 @change="changeImport('dateConvention', $event)"
               >
+                <option value="auto">Auto (unambiguous only)</option>
                 <option value="ymd">YYYY-MM-DD</option>
                 <option value="dmy">DD/MM/YYYY</option>
                 <option value="mdy">MM/DD/YYYY</option>
@@ -1846,6 +1850,9 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 
       <footer class="footer-bar">
         <button type="button" class="btn" @click="goStep('open')">Back</button>
+        <span v-if="reconcileOptions.mappings.some((m) => m.isDate)" class="hint"
+          >For dates like 03/04/2026, choose the order for each table in Open.</span
+        >
         <button type="button" class="btn primary" :disabled="mappingErrors.length > 0 || !!busy" @click="mayDiscard(runCompare)">
           Compare tables
         </button>
