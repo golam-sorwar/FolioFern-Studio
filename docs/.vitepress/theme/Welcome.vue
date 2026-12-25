@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { withBase } from 'vitepress'
 import HeroScene from './HeroScene.vue'
+import HomeDevelopers from './HomeDevelopers.vue'
 import Icon from './Icon.vue'
 import pdf from '../../screenshots/show-pdf.webp'
 import data from '../../screenshots/show-data.webp'
@@ -81,6 +82,25 @@ const tasks = [
   ['Make a scan searchable', 'Find names and numbers in scanned letters or receipts.', 'make-a-scan-searchable', 'scan', scan, 'Corner handles around a photographed page', 2560, 1600],
   ['Record your screen', 'Show a colleague how something is done.', 'capture-and-media', 'media'],
   ['PDF table to Excel', 'Pull a table out and check uncertain cells.', 'convert-a-pdf-table-to-excel', 'table']
+]
+
+const journey = [
+  ['pdf', 'Open', 'report.pdf'],
+  ['pen', 'Edit', 'on this computer'],
+  ['disk', 'Save a copy', 'report-edited.pdf']
+]
+const contacts = [
+  ['Uploading your files', 'Never'],
+  ['Account', 'Not needed'],
+  ['Checking for updates', 'Off until you turn it on'],
+  ['Background downloads', 'Off until you turn them on']
+]
+const help = [
+  ['book', 'User manual', 'Every tool, step by step', '/help.html'],
+  ['keys', 'Keyboard shortcuts', 'Work faster without the mouse', '/shortcuts.html'],
+  ['record', 'Capture and record', 'Screenshots and screen videos', '/help.html#capture-and-record'],
+  ['help', 'Troubleshooting', 'When something doesn’t work', '/troubleshooting.html'],
+  ['chat', 'Report or suggest', 'Tell us about a problem or an idea', 'https://github.com/golam-sorwar/QuireHut/issues/new/choose']
 ]
 </script>
 
@@ -215,31 +235,41 @@ const tasks = [
       <a class="q-more" :href="withBase('/tools.html')">All step-by-step guides <span aria-hidden="true">→</span></a>
     </section>
 
-    <section class="q-dev" aria-labelledby="for-developers">
-      <div class="q-wrap">
+    <section class="q-wrap q-private-wrap" aria-labelledby="your-files-stay-on-your-computer">
+      <div class="q-private">
         <div>
-          <h2 id="for-developers">For developers and IT</h2>
-          <p>Automate batches from the command line, run your tests against the Email Sandbox, and read the Rust engines behind every result.</p>
-          <ul>
-            <li><a :href="withBase('/cli.html')">Command line reference</a></li>
-            <li><a :href="withBase('/developer-tools.html#test-emails-locally')">Email Sandbox</a></li>
-            <li><a :href="withBase('/architecture.html')">Architecture</a></li>
-          </ul>
+          <h2 id="your-files-stay-on-your-computer">Your files stay on your computer</h2>
+          <p>Edit a PDF, resize a photo or turn a table into Excel without uploading your work.</p>
+          <div class="q-actions">
+            <a class="q-button" :href="withBase('/start.html')"><Icon name="download" />Download and install</a>
+            <a class="q-button q-button-plain" :href="withBase('/privacy.html')">Privacy and local storage</a>
+          </div>
+          <a class="q-honest" :href="withBase('/limitations.html')">What it can’t do yet <span aria-hidden="true">→</span></a>
         </div>
-        <pre tabindex="0" aria-label="Command line examples"><code><span># shrink a scan for an upload limit</span>
-quirehut-cli compress --max 200KB scan.pdf -o out
-
-<span># square photo, 600 × 600</span>
-quirehut-cli resize --width 600 --height 600 --mode cover photo.jpg -o out
-
-<span># searchable text from a scanned page</span>
-quirehut-cli recognise scan.pdf -o out
-
-<span># captured test messages</span>
-quirehut-cli mail list</code></pre>
+        <div class="q-home">
+          <p class="q-home-name"><Icon name="lock" :size="18" />Your computer</p>
+          <ol>
+            <li v-for="[icon, name, file] in journey" :key="name"><span class="q-mark"><Icon :name="icon" /></span><strong>{{ name }}</strong><span>{{ file }}</span></li>
+          </ol>
+          <dl>
+            <div v-for="[name, value] in contacts" :key="name"><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+          </dl>
+        </div>
       </div>
     </section>
 
-    <Content class="vp-doc q-wrap q-faq" />
+    <section class="q-wrap q-answers">
+      <Content class="vp-doc q-faq" />
+      <aside aria-labelledby="more-help">
+        <h2 id="more-help">More help</h2>
+        <ul>
+          <li v-for="[icon, name, text, href] in help" :key="name">
+            <a :href="href.startsWith('/') ? withBase(href) : href"><Icon :name="icon" /><span><strong>{{ name }}</strong><small>{{ text }}</small></span></a>
+          </li>
+        </ul>
+      </aside>
+    </section>
+
+    <HomeDevelopers />
   </main>
 </template>

@@ -24,7 +24,11 @@ const paths = {
   arrow: 'M5 12h14m-5-5 5 5-5 5',
   chevron: 'M6 9l6 6 6-6',
   pause: 'M9 6v12m6-12v12',
-  play: 'M8 5l11 7-11 7z'
+  play: 'M8 5l11 7-11 7z',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  pen: 'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',
+  record: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+  chat: 'M4 4h16v12h-8l-5 4v-4H4z'
 }
 defineProps({ name: { type: String, required: true }, size: { type: Number, default: 20 } })
 </script>

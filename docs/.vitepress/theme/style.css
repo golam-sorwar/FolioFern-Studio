@@ -366,21 +366,86 @@
 .q-more { display: inline-block; padding: 6px 0; font-weight: 650; color: var(--vp-c-brand-1) }
 .q-more:hover { text-decoration: underline; text-underline-offset: 4px }
 
-.q-dev { margin-top: clamp(56px, 8vw, 100px); padding: clamp(48px, 6vw, 80px) 0; background: linear-gradient(115deg, #dff6e8, #eff8f3 55%, #fdf1da) }
-.dark .q-dev { background: var(--vp-c-bg-soft) }
-.q-dev > div { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 40px; align-items: center }
-.q-dev p { margin: 16px 0; line-height: 1.7; color: var(--vp-c-text-2) }
-.q-dev li a { display: inline-block; padding: 5px 0; font-weight: 650; color: var(--vp-c-brand-1) }
-.q-dev li a::after { content: ' →' }
-.q-dev pre { overflow-x: auto; padding: 24px; border-radius: 18px; background: var(--q-navy); box-shadow: 0 30px 60px -30px #1b263bb3; font: 12.5px/1.8 var(--q-mono); color: #e6ecf7 }
-.q-dev pre span { color: var(--q-mint) }
+/* Home: what stays on the computer */
+.q-private-wrap { margin-top: clamp(56px, 8vw, 100px) }
+.q-private { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(28px, 5vw, 64px); align-items: center; padding: clamp(26px, 5vw, 64px); border-radius: 32px; color: #dcf3e6; background: var(--q-forest) }
+.q-private::before { content: ''; position: absolute; right: -90px; top: -110px; width: 460px; height: 340px; background: var(--q-mint); opacity: .22; clip-path: polygon(0 0, 46% 0, 100% 52%, 100% 100%, 62% 100%, 62% 66%) }
+.q-private > * { position: relative }
+.q-private h2 { color: #fff; text-wrap: balance }
+.q-private > div > p { margin: 18px 0 28px; font-size: 17.5px; line-height: 1.6 }
+.q-private .q-actions { justify-content: flex-start; margin: 0 }
+.q-private .q-button { color: var(--q-ink); background: var(--q-mint) }
+.q-private .q-button:hover { background: #7be5a9 }
+.q-private .q-button-plain { color: #fff; background: transparent; box-shadow: inset 0 0 0 1.5px #ffffff73 }
+.q-private .q-button-plain:hover { background: #ffffff1f }
+.q-honest { display: inline-block; margin-top: 20px; padding: 6px 0; font-weight: 600; color: #fff }
+.q-honest:hover { text-decoration: underline; text-underline-offset: 4px }
+.q-home { padding: clamp(18px, 2.4vw, 28px); border-radius: 24px; color: var(--vp-c-text-1); background: var(--vp-c-bg); box-shadow: 0 0 0 9px #ffffff24, 0 40px 70px -40px #000a }
+.q-private .q-home-name { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; font-size: 15px; font-weight: 650; color: var(--vp-c-brand-1) }
+.q-home ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
+.q-home li { display: grid; gap: 3px; align-content: start; padding: 16px; border-radius: 16px; background: var(--vp-c-bg-soft); font-size: 13.5px; color: var(--vp-c-text-2); overflow-wrap: anywhere }
+.q-home li .q-mark { margin-bottom: 10px }
+.q-home li strong { font-size: 16px; font-weight: 650; color: var(--vp-c-text-1); overflow-wrap: normal }
+.q-home dl { margin: 14px 0 0 }
+.q-home dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 12px 4px; font-size: 15px }
+.q-home dl div + div { border-top: 1px solid var(--vp-c-divider) }
+.q-home dt { color: var(--vp-c-text-2) }
+.q-home dd { margin: 0; font-weight: 600 }
 
-/* Home: questions and further reading from index.md */
-.q-faq { max-width: 900px; padding-block: clamp(48px, 6vw, 80px) }
+/* Home: questions from index.md, with help beside them */
+.q-answers { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: clamp(28px, 5vw, 64px); align-items: start; padding-block: clamp(56px, 8vw, 100px) }
+.q-answers aside { position: sticky; top: calc(var(--vp-nav-height) + 24px); padding: 26px 16px 16px; border-radius: 24px; background: var(--vp-c-bg-soft) }
+.q-answers aside h2 { padding: 0 12px 10px; font-size: 21px }
+.q-answers aside a { display: flex; align-items: center; gap: 14px; padding: 11px 12px; border-radius: 14px; color: var(--vp-c-brand-1); transition: background .2s }
+.q-answers aside a:hover { background: var(--vp-c-bg) }
+.q-answers aside span { display: grid }
+.q-answers aside strong { font-size: 15.5px; font-weight: 600; color: var(--vp-c-text-1) }
+.q-answers aside small { font-size: 13.5px; color: var(--vp-c-text-2) }
+
+/* Home: developers */
+.q-dev { padding: clamp(56px, 8vw, 100px) 0; background: linear-gradient(115deg, #dff6e8, #eff8f3 55%, #fdf1da) }
+.dark .q-dev { background: var(--vp-c-bg-soft) }
+.q-dev header { max-width: 680px; margin-bottom: 36px }
+.q-dev header p { margin-top: 16px; font-size: 17.5px; line-height: 1.6; color: var(--vp-c-text-2) }
+.q-lab { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 10px; padding: 10px; border-radius: 28px; background: var(--vp-c-bg); box-shadow: var(--q-shadow), 0 0 0 1px var(--vp-c-divider) }
+.q-jobs { display: grid; gap: 4px; align-content: start }
+.q-jobs button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px; border-radius: 18px; text-align: left; transition: background .2s }
+.q-jobs button:hover { background: var(--vp-c-bg-soft) }
+.q-jobs button[aria-selected=true] { background: #dff6e8 }
+.dark .q-jobs button[aria-selected=true] { background: #4ed98a24 }
+.q-jobs button > span:last-child { display: grid; gap: 2px }
+.q-jobs strong { font-size: 16px; font-weight: 600 }
+.q-jobs small { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--vp-c-text-2) }
+.q-console { display: flex; flex-direction: column; min-width: 0; min-height: 300px; border-radius: 20px; color: #e6ecf7; background: var(--q-navy) }
+.q-console [role=tabpanel] { flex: 1; padding: clamp(20px, 3vw, 34px); border-radius: 20px }
+.q-console pre { margin: 0; font: 14px/1.7 var(--q-mono); white-space: pre-wrap; overflow-wrap: anywhere }
+.q-console code { font: inherit }
+.q-command { color: #fff; padding-left: 20px; text-indent: -20px }
+.q-command::before { content: '$ '; color: var(--q-amber) }
+.q-console .q-reply { margin: 10px 0 24px; padding-left: 20px; color: #9fe8bf }
+.q-console footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px clamp(20px, 3vw, 34px); border-top: 1px solid #ffffff1f; font-size: 13.5px; color: #b9c4da }
+.q-console footer button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 12px; font-weight: 600; color: #fff }
+.q-console footer button:hover { background: #ffffff1a }
+.q-console :focus-visible { outline-color: var(--q-mint) }
+.q-dev-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 22px }
+.q-dev-links a { display: grid; gap: 4px; height: 100%; align-content: start; padding: 20px; border-radius: 20px; background: #ffffffb3; transition: background .2s, box-shadow .2s }
+.q-dev-links a:hover { background: #fff; box-shadow: var(--q-shadow) }
+.dark .q-dev-links a { background: #ffffff0d }
+.dark .q-dev-links a:hover { background: #ffffff1a }
+.q-dev-links .q-icon { margin-bottom: 8px; color: var(--vp-c-brand-1) }
+.q-dev-links strong { font-size: 16.5px; font-weight: 650 }
+.q-dev-links span { font-size: 14.5px; line-height: 1.5; color: var(--vp-c-text-2) }
+.q-dev-more { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 22px }
+.q-dev-more a { padding: 8px 0; font-weight: 600; color: var(--vp-c-brand-1) }
+.q-dev-more a:hover { text-decoration: underline; text-underline-offset: 4px }
+
 .welcome .vp-doc h2 { margin: 48px 0 18px; padding: 0; border: 0; font-size: clamp(24px, 2.6vw, 30px) }
 .welcome .vp-doc h2:first-of-type { margin-top: 0 }
 .welcome .vp-doc details { margin: 10px 0; padding: 0 22px; border-radius: 14px; border: 1px solid var(--vp-c-divider); background: var(--vp-c-bg) }
-.welcome .vp-doc summary { padding: 17px 0; margin: 0; font-size: 16px }
+.welcome .vp-doc summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 0; margin: 0; font-size: 16.5px; font-weight: 600; list-style: none }
+.welcome .vp-doc summary::-webkit-details-marker { display: none }
+.welcome .vp-doc summary::after { content: ''; flex: none; width: 14px; height: 14px; background: linear-gradient(currentColor, currentColor) center / 14px 2px no-repeat, linear-gradient(currentColor, currentColor) center / 2px 14px no-repeat; color: var(--vp-c-brand-1); transition: transform .2s }
+.welcome .vp-doc details[open] summary::after { transform: rotate(45deg) }
 .welcome .vp-doc details p { padding-bottom: 16px }
 
 /* Guide pages */
@@ -483,13 +548,23 @@
   .q-score ul { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   .q-scene-video ul { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; margin-top: 26px }
   .q-bento { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .q-dev > div { grid-template-columns: minmax(0, 1fr) }
+  .q-private, .q-answers, .q-lab { grid-template-columns: minmax(0, 1fr) }
+  .q-answers aside { position: static }
+  .q-dev-links { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .q-jobs { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .q-footer-links { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   .q-footer-brand { grid-column: 1 / -1 }
 }
 @media (max-width: 640px) {
   .q-promises, .q-bento, .vp-doc ul.q-cards { grid-template-columns: minmax(0, 1fr) }
   .q-bento a.wide { grid-column: auto }
+  .q-jobs { grid-template-columns: minmax(0, 1fr) }
+  .q-dev-links a { padding: 16px }
+  .q-home ol { grid-template-columns: minmax(0, 1fr) }
+  .q-home li { grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; padding: 12px }
+  .q-home li .q-mark { grid-row: 1 / 3; margin: 0 }
+  .q-private { border-radius: 24px }
+  .q-lab { border-radius: 24px }
   .q-footer-links { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .q-actions .q-button { width: 100% }
   .q-hero { padding: 138px 0 72px }
