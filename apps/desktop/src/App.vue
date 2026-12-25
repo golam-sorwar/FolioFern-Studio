@@ -412,6 +412,12 @@ function openBatch() {
 .app.collapsed {
   grid-template-columns: 60px minmax(0, 1fr);
 }
+/* Keep covered controls out of the tab order without moving the workspace. */
+.app:has(.devtools-main.expanded) > .skip,
+.app:has(.devtools-main.expanded) > .side,
+.app:has(.devtools-main.expanded) > .main > .tabs {
+  visibility: hidden;
+}
 .skip {
   position: absolute;
   left: 8px;

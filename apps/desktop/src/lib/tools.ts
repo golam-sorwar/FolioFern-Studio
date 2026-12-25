@@ -368,7 +368,7 @@ export const tools: Tool[] = [
     icon: 'code',
     group: 'Automate',
     aliases:
-      'json base64 uuid cron jwt har regex qr barcode developer email sandbox smtp mail testing email testing local mail mail catcher email preview',
+      'json studio formatter validator structured data code from typescript json diff xml yaml toml json base64 uuid cron jwt har regex qr barcode developer email sandbox smtp mail testing email testing local mail mail catcher email preview',
     kinds: ['file'],
   },
   {

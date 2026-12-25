@@ -92,6 +92,102 @@ async function reachable(page, what) {
 }
 
 const flows = {
+  async 'json-studio'({ page, answer, out, tool, view, press, shot }) {
+    await tool('Developer Tools');
+    const studio = view().getByRole('region', { name: 'JSON Studio' });
+    const input = studio.getByLabel('Input JSON', { exact: true });
+    const result = studio.getByLabel('Result', { exact: true });
+    const original = '{"orders":[{"id":9007199254740993,"name":"Atlas"},{"id":1.0,"name":"Luna"}]}';
+    const file = join(out, 'orders.json');
+    writeFileSync(file, original);
+    await answer(file);
+    await press('Open');
+    await studio.getByText('✓ Valid JSON').waitFor();
+    assert.equal(await input.inputValue(), original);
+    await press('Minify');
+    assert.equal(await result.inputValue(), original);
+    await press('Beautify');
+    await press('Expand workspace');
+    await page.waitForFunction(() => document.getElementById('devtool-panel')?.clientWidth === innerWidth);
+    const navigation = page.locator('.app > .side, .app > .skip, .app > .main > .tabs');
+    assert.equal(await navigation.count(), 3);
+    for (const control of await navigation.all()) assert.ok(await control.isHidden(), 'Expanded workspace hides background navigation from the keyboard');
+    await shot('studio-expanded');
+    await input.press('Escape');
+    for (const control of await navigation.all()) assert.ok(await control.isVisible(), 'Restore brings navigation back');
+    assert.equal(await input.inputValue(), original);
+    await shot('studio-format');
+    await press('Tree');
+    await studio.getByRole('button', { name: /orders.*array/ }).click();
+    await press('Generate from selection');
+    assert.match(await result.inputValue(), /id: number/);
+    await press('Dart');
+    assert.match(await result.inputValue(), /class InvoiceRecord/);
+    await press('Format');
+    await press('Compare');
+    await studio.getByLabel('Compare against JSON').fill(original.replace('1.0', '1'));
+    await studio.getByText('No differences.').waitFor();
+    await studio.getByLabel('Comparison', { exact: true }).selectOption({ label: 'As written' });
+    await studio.getByRole('button', { name: 'Next difference' }).waitFor();
+    await press('Format');
+    await input.fill("{name:'Atlas',}");
+    await press('Review fixes');
+    await press('Apply fixes');
+    assert.deepEqual(JSON.parse(await input.inputValue()), { name: 'Atlas' });
+    await press('Undo');
+    assert.equal(await input.inputValue(), "{name:'Atlas',}");
+    await input.fill(original);
+    await press('Convert');
+    await studio.getByLabel('Other format').selectOption('xml');
+    await result.waitFor();
+    assert.match(await result.inputValue(), /<id type="number">9007199254740993/);
+    await press('Use as input');
+    await page.waitForFunction(() => document.querySelector('#studio-result')?.value.includes('"orders"'));
+    assert.match(await result.inputValue(), /9007199254740993/);
+    await press('Format');
+    await press('Load example');
+    await press('Table');
+    await studio.getByRole('cell', { name: 'Atlas' }).waitFor();
+    await studio.getByLabel('Filter rows').fill('Luna');
+    const dest = join(out, 'records.csv');
+    await answer(dest);
+    await press('Save…');
+    await studio.getByText('Saved output locally.').waitFor();
+    assert.match(readFileSync(dest, 'utf8'), /Luna/);
+    assert.doesNotMatch(readFileSync(dest, 'utf8'), /Atlas/);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    await press('Graph');
+    await press('Fit');
+    await shot('studio-graph');
+    await studio.getByLabel('Search keys and values').fill('Atlas');
+    await studio.getByRole('button', { name: /name.*Atlas/ }).click();
+    await press('Tree');
+    await press('Edit');
+    await studio.getByLabel('JSON value', { exact: true }).fill('"Argo"');
+    await press('Apply edit');
+    assert.equal(JSON.parse(await input.inputValue())[0].name, 'Argo');
+    await press('Undo');
+    assert.equal(JSON.parse(await input.inputValue())[0].name, 'Atlas');
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await press('Format');
+    await reachable(page, 'JSON Studio fits the minimum window');
+    await shot('studio-small');
+    await press('Options');
+    await studio.getByLabel('Short arrays inline').check();
+    await reachable(page, 'Formatting controls fit the minimum window');
+    await press('Done');
+    await input.press('ControlOrMeta+f');
+    await studio.getByLabel('Find text').fill('Atlas');
+    await studio.getByLabel('Replace with').fill('Argo');
+    await press('Replace all');
+    assert.equal(JSON.parse(await input.inputValue())[0].name, 'Argo');
+    await studio.getByLabel('Find text').press('Escape');
+    await input.fill(JSON.stringify(Array.from({ length: 600 }, (_, i) => ({ id: i }))));
+    await studio.getByText('✓ Valid JSON').waitFor();
+    assert.equal(JSON.parse(await result.inputValue()).length, 600);
+    await input.fill('{"last":true}');
+    assert.deepEqual(JSON.parse(await result.inputValue()), { last: true });
+  },
   async 'developer-tools'({ page, answer, out, tool, view, press }) {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await tool('Developer Tools');
@@ -4001,6 +4097,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await tool('Data Studio');
     await check('data', 1);
     await tool('Developer Tools');
+    await check('json-studio', 1);
+    await view().getByTestId('tool-tab-utilities').click();
     await check('developer', 1);
     await view().getByRole('tab', { name: /Email Sandbox/ }).click();
     await view().getByRole('searchbox', { name: 'Search emails' }).waitFor();
@@ -4151,7 +4249,7 @@ const expected = `
   images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
   objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
   languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
-  studio drawings papers device profiles jam clips access tool-bars small-window developer-tools data-studio updates reviewed-ledger
+  studio drawings papers device profiles jam clips access tool-bars small-window json-studio developer-tools data-studio updates reviewed-ledger
 `
   .trim()
   .split(/\s+/);
