@@ -45,9 +45,6 @@ Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Appl
 
 [Installation and checksums](https://golam-sorwar.github.io/QuireHut/start.html) · [Troubleshooting](https://golam-sorwar.github.io/QuireHut/troubleshooting.html) · [Release history](https://github.com/golam-sorwar/QuireHut/releases)
 
-> [!IMPORTANT]
-> **Still on 0.4.0? Update.** It has three faults that are fixed since: areas marked for redaction could stay readable, added text could be left out of a saved file, and page numbers printed as 000001.
-
 <a id="opening-it-on-a-mac"></a>
 
 ### The first start

@@ -2,7 +2,7 @@
 
 Document processing happens on this computer. See [Privacy and local storage](privacy.md) for optional connections. Results are new files unless you choose Replace.
 
-This guide follows the development branch. Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version. If you still have 0.4.0, [update](start.md) before you rely on redaction.
+This guide follows the development branch. Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version.
 
 [Step-by-step guides](tools.md) · [Edit a PDF](#edit-a-pdf) · [Fill and sign](tools.md#fill-and-sign-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
 
@@ -171,7 +171,7 @@ Open the PDF and select a mode. For an application form, follow [Fill and sign a
 
 Text that can't be changed safely says why.
 
-Saving or printing adds what you have typed or drawn but not yet added. If areas are still marked for redaction, QuireHut asks first whether to remove their content. Version 0.4.0 did neither.
+Saving or printing adds what you have typed or drawn but not yet added. If areas are still marked for redaction, QuireHut asks first whether to remove their content.
 
 **Covering is not removing.** A black box or a highlight leaves the text in the file. Only Redact removes it. Redacted documents become pictures, so they can't be searched afterwards.
 
