@@ -1,6 +1,6 @@
 # QuireHut limits
 
-This page describes version 0.5.0.
+This page describes version 0.6.0.
 
 ## Not built
 
@@ -13,6 +13,12 @@ This page describes version 0.5.0.
 | Signing with a system keychain (S02) | macOS and Windows only | A .p12 or .pfx file works |
 | 7z archives | No 7z engine is bundled | Extract it with another program |
 | Nearby transfer between a phone and this computer | Needs a network, which stays off until you allow it | Copy with the offline file list |
+
+## Search and file recovery
+
+Search suggestions can miss an unfamiliar expression. Review the settings before running a suggested tool. A PDF with no listed fonts may be a scan. Check whether you can already select the text before recognising it again.
+
+A crash during folder sync can leave a hidden partial file beside the destination. A fresh session cannot reliably identify it. Keep your backup and compare the folders again before deciding what to remove.
 
 ## Media and background jobs
 
@@ -50,7 +56,7 @@ On Linux and macOS the folders a copy stands in are also written to the drive be
 | Printing | Letters stay letters on Linux and macOS. Windows, and the system dialog, print pages as pictures. Trays, paper and state are what the system says about a printer. Margins are only known where its description may be read, and nothing is known on Windows. Printing to the very edge needs a printer that names such paper |
 | Office to PDF, built in | Lines can break in other places than in Office. Charts are drawn from the numbers stored in the file, but the automatic scale of an axis can differ, and 3D charts are drawn flat. Surface charts and the newest kinds, such as waterfalls, become an empty frame, equations plain text, and tracked changes are shown as accepted. Embedded objects, Windows drawings (EMF, WMF), shadows and some fills are left out. RTF and OpenDocument lose drawings, and RTF shows a table inside a table as text. Every result names what it lost |
 | Web pages to PDF | Free positions, background pictures and drawings are left out. Boxes beside each other are kept in simple cases |
-| Markdown Studio | Documents up to 32 MB. The preview can't be written in. Drawings are made for an A4 page and stay light in the dark look. Beyond 3,000 lines the text field holds only the lines around the visible ones, so the spelling check and screen readers know those only. Very long tables are drawn in stretches with columns of equal width. Undo is given up beyond 24 MB of changes. Files are checked for outside changes every two seconds while they are open. Opening .md files with QuireHut by default is not set up by the installer; they can be opened from the application, dropped on it, or handed to it. A document can't be renamed or attached files copied from inside the application, except for pictures |
+| Markdown Studio | Documents up to 32 MB. The preview can't be written in. Drawings are made for an A4 page and stay light in the dark look. Beyond 3,000 lines or 200,000 UTF-16 code units, the text field holds only the lines around the visible ones, so the spelling check and screen readers know those only. Very long tables are drawn in stretches with columns of equal width. Undo is given up beyond 24 MB of changes. Files are checked for outside changes every two seconds while they are open. Opening .md files with QuireHut by default is not set up by the installer; they can be opened from the application, dropped on it, or handed to it. A document can't be renamed or attached files copied from inside the application, except for pictures |
 | Markdown to PDF | Diagrams, charts and maps are drawn from a part of each grammar; [the list](diagrams.md) says which. One with a mistake or a kind that isn't supported, such as D2 or full Vega, is shown as its source and named. No map of the world comes with the app. The reading structure for screen readers comes from the document, but was not tried with a screen reader. A picture without a description has none there either, and the language is only known when the front matter names it with `lang:`. Lists nested deeper than 20 levels go on at the last one. A selection saved as a picture counts its notes, figures and tables from 1, and one longer than a page gives several pictures. A note that only another note mentions follows it, and in a Word document its number stands in the text. A table that stays too wide in the smallest allowed letters is divided. Formulas cover letters, fractions, roots, limits, brackets, accents, matrices, cases and aligned lines, but no macros, colours or script letters; one that isn't understood is shown as its source with its line. Sources come from BibTeX and CSL JSON files in two styles, author and year or numbers; style files (.csl) aren't read. Containers with `:::`, notes written inline as `^[…]` and names of emoji such as `:smile:` stay as written. Links to other files on the computer become plain text. Emoji are drawn in one colour, and one made of several signs, such as a family or a flag, can fall into its parts; Word documents and web pages leave them to the program that opens them |
 | Markdown to other formats | A Word document lays its lines out itself, so pages can end elsewhere. Page numbers in its contents appear when the word processor renews the fields, for example with F9. Formulas in it are pictures, and your style file isn't used. Results were opened in LibreOffice, not in Microsoft Word. A web page has no pages, margins, headers or footers. A bundle takes only files you allowed; others are named. Style files may set fonts, colours, distances and borders; everything else, and every address, is left out and named |
 | PDF to Office | Spacing differs in the version for writing on. The version that looks the same keeps every line where it was, so its text doesn't reflow. Results were opened in LibreOffice, not in Microsoft Office |

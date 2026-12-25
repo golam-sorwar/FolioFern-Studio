@@ -13,7 +13,7 @@ Free and open source. No account, no uploads, no watermarks, no tracking.
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
-**[Download](#download)** · [What it does](#what-it-does) · [New in 0.5.0](#new-in-050) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
+**[Download](#download)** · [What it does](#what-it-does) · [New in 0.6.0](#new-in-060) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
 
 </div>
 
@@ -34,15 +34,15 @@ Most PDF websites ask you to send them your file. QuireHut does the work on your
 
 The links below install the [latest published release](https://github.com/golam-sorwar/QuireHut/releases/latest). Check the version on that page before downloading. The source on `main` may be newer. On macOS, select QuireHut in Applications and press ⌘I to check the installed version.
 
-This is version 0.5.0. [What is new in it](CHANGELOG.md#050--data-files-and-capture)
+This is version 0.6.0. [What is new in it](CHANGELOG.md#060--finding-tools-and-protecting-work)
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows** 10 or 11, 64-bit | [**Installer** (.exe, 425 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) | Open the file and follow the steps |
-| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg, 147 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg, 155 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb, 159 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
-| **Other recent Linux**, 64-bit | [**AppImage** (229 MB)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows** 10 or 11, 64-bit | [**Installer** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) | Open the file and follow the steps |
+| **Mac with Apple silicon** (M1 or later), macOS 12+ | [**Disk image** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel**, macOS 12+ | [**Disk image** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Package** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
+| **Other recent Linux**, 64-bit | [**AppImage**](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon. On Linux there is also a [graphical setup](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64-setup.tar.gz): extract it and run `python3 QuireHut-Setup/install.py`.
 
@@ -147,16 +147,16 @@ Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as
 
 [Supported formats](docs/formats.md) · [Platform support and limitations](docs/limitations.md)
 
-### New in 0.5.0
+### New in 0.6.0
 
-This release adds [Data Studio](docs/help.md#data-studio), [Files](docs/help.md#files) and [Developer Tools](docs/help.md#developer-tools). Pin favourite tools in the sidebar, search across open PDFs, listen to text read aloud and check for updates from [Settings → Updates](docs/help.md#updates).
+Open files directly from Home or describe a task in your own words. See relevant actions as you read a PDF. Compress a scan or a PDF made from pictures without opening it again. Review skipped files, folder changes and table warnings before relying on a result. [Email Sandbox](docs/help.md#developer-tools) in Developer Tools lets you inspect test mail locally.
 
-[Full release notes](CHANGELOG.md#050--data-files-and-capture)
+[Full release notes](CHANGELOG.md#060--finding-tools-and-protecting-work)
 
 ## First steps
 
 1. **Open** QuireHut and drop a file anywhere in the window, or choose **Open files**.
-2. **Pick a tool.** Type what you want under *Find a tool*, such as "smaller" or "merge".
+2. **Pick a tool.** Type what you want in the search box, such as "smaller" or "merge".
 3. **Save a copy.** Your original stays as it was.
 
 Three things to try:

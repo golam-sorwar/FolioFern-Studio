@@ -1,11 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 · Finding tools and protecting work
+
+- Find tools by task, file type and approximate spelling. Open files from Home and see relevant actions while reading a PDF.
+- Keep form filling, visible signatures and certificate signing distinct. Check pending edits before passing a document to another tool.
+- Keep Markdown Undo predictable when the preview falls behind in everyday documents.
+- Follow keyboard focus from file selection through saving. Confirm before discarding recovered work.
+- Check that a saved result still matches the file you made before passing it to another tool.
+- Keep image previews in step with edits and show what happens to transparency. Carry the saved edits into the next tool.
+- Compress a PDF directly after scanning or combining pictures. Show files left out, failed or skipped alongside the results.
+- In Data Studio, keep table review warnings and prevent stale exports. Show archive selection scope and keep sync results available for review.
+- Complete copies before deleting mirror files. Keep conflict copies and protect unrelated files during cleanup.
 
 - Keep a recording’s marks and size when another recording is opened.
 - Keep new captures temporary when recovery is off and protect recordings active in another window.
-- Leave the destination untouched when a mirror has only hidden or system files to copy and would delete visible files.
-
 - Block mirror deletions from hidden-only sources and confirm large deletions separately.
 - Restrict local mail access and align sensitive-value masking across Developer Tools.
 - Keep neighbouring tables separate, preserve editable rows in Word and flag ambiguous comparison dates.

@@ -2,13 +2,19 @@
 
 Everything happens on this computer. Results are new files unless you choose Replace.
 
-This page describes version 0.5.0. If you still have 0.4.0, [update](../README.md#download) before you rely on redaction.
+This page describes version 0.6.0. If you still have 0.4.0, [update](../README.md#download) before you rely on redaction.
 
 **Jump to:** [Edit a PDF](#edit-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
 
 ## Start
 
-Drop a file on the window, or press **Ctrl+O** (**⌘O** on a Mac). On **Home**, type in the search box to find a tool or say what to do, such as "smaller" or "PDF to Word". Your favourites and everyday tools such as **Edit PDF**, **Compress PDF**, **Split** and **Compare documents** are one click away. The same search opens anywhere with **Ctrl+K** (**⌘K** on a Mac).
+Choose **Open files** on Home, drop a file on the window, or press **Ctrl+O** (**⌘O** on a Mac). On **Home**, type in the search box to find a tool or say what to do, such as "smaller" or "PDF to Word". Your favourites and everyday tools such as **Edit PDF**, **Compress PDF**, **Split** and **Compare documents** are one click away. The same search opens anywhere with **Ctrl+K** (**⌘K** on a Mac).
+
+Search suggests the closest tools when it cannot match your words exactly. Check the tool, file, format and size before running. For a visible signature, search for “add my signature”. For a digital signature with a certificate, choose **Sign with a certificate**. You can fill existing fields in **Fill & Sign**.
+
+When you leave an open document for Home, check its name or choose **Choose another**. Finish pending edits before sending a PDF to another tool. If the source changes, open the tool again from the document. Save a copy of an edited picture before using it elsewhere. If another program replaces the saved file, open the new file yourself to review it. For a scan or several pictures saved as one PDF, choose **Compress PDF** in the result. Save any copies you want to keep.
+
+Check the list of files left out before you start. A result can have both saved files and unfinished work. Resolve the file problems before retrying. On Home, choose **Keep** to cancel discarding changes or forgetting an interrupted job.
 
 The sidebar is **Home**, **All tools**, **Batch**, **History** and **Settings**. Shortcuts you pin sit under those. Unpinning only removes the shortcut. **All tools** still lists every operation. An open PDF or picture stays in its tab when the next action fits it.
 
@@ -187,6 +193,7 @@ Under **Other formats**, choose **Markdown with its files** and check the ZIP en
 Choose **Markdown Studio** on **Home** or under **All tools**, then a new document, a template or **Open…**. Four buttons switch between reading, the source, both side by side, and the printed pages. The place you were at stays.
 
 - **Write:** colours, lists that go on with Enter, Tab to indent, and `/` in an empty line for tables, code, boxes and more. `Ctrl K` finds every command. Shortcuts can be changed in Settings.
+- **Undo typing** one word at a time. In a very large document, Undo can take back several words together while the preview catches up. Use **Redo** to bring them back.
 - **Tables:** with the cursor in a table, the table button sorts, adds, moves and aligns rows and columns, and copies them for a spreadsheet. Tab goes to the next cell. Cells copied from a spreadsheet are shown as a table before they are put in, and every value stays as it was. **Repair…** shows each mistake beside its repair and changes only what you confirm.
 - **Pictures:** they are shown after you allow their folder. **Relink…** finds a missing one again. A screenshot you paste is saved in a folder `assets` beside the document, after a question.
 - **Drawings:** `/drawing` offers [diagrams, charts and maps](diagrams.md) to start from. A mistake is named above the last good drawing, and a click on it goes to its line. Point at a drawing to copy its source or save it as SVG, PNG or PDF. A CSV or map file is read after you allow its folder. When a drawing still has a mistake, you are asked before the PDF is saved.
@@ -374,6 +381,8 @@ Unsaved results are kept in a private folder and removed when you close the tab 
 ### Recovery and sync safety
 
 When **Keep unfinished work** is on, Home offers individual scanned pages from an interrupted session. Open **Recent captures** for recordings. No scan or recording runs again automatically. A recording cut off before its container was finished may be unplayable. Turning recovery off clears edit and scan recovery copies.
+
+A mirror checks that it can read the source and makes copies before deleting files. Review any skipped files or conflicts. If the folders changed, compare them again. For archives, clearing the selection means **Extract all**.
 
 A source with only hidden files or system metadata cannot authorise deleting a mirror. Check the names and reasons in the sync preview. Deleting more than half of either folder needs separate confirmation. On the command line, review the preview before supplying `--max-deletes N` alongside both deletion confirmations.
 

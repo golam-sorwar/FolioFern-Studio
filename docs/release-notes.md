@@ -6,12 +6,12 @@ The desktop application and its command-line tools use the QuireHut name.
 
 | Your computer | Download | Then |
 | --- | --- | --- |
-| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.5.0/QuireHut-windows-x64-setup.exe) | Open the file |
-| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.5.0/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
-| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.5.0/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
-| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.5.0/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
-| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.5.0/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
-| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.5.0/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
+| **Windows 10 or 11** | [**Download for Windows** (.exe)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-windows-x64-setup.exe) | Open the file |
+| **Mac with Apple silicon** (M1 or later) | [**Download for Apple silicon** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-macos-apple-silicon.dmg) | Drag the application to *Applications* |
+| **Mac with Intel** | [**Download for Intel Mac** (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-macos-intel.dmg) | Drag the application to *Applications* |
+| **Ubuntu 24.04, Debian 13** or later | [**Download for Ubuntu and Debian** (.deb)](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-linux-x64.deb) | `sudo apt install ./QuireHut-linux-x64.deb` |
+| Linux x64 with GTK 3 and Python 3 (PyGObject) | [Graphical setup](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-linux-x64-setup.tar.gz) | Extract the archive, then run `python3 QuireHut-Setup/install.py` |
+| **Other recent Linux** | [**Download the AppImage**](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/QuireHut-linux-x64.AppImage) | `chmod +x` the file and open it |
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon.
 
@@ -28,21 +28,18 @@ The installers are not signed, so your computer asks you to confirm once.
 
 - **Mac, with the disk image:** at *"QuireHut" Not Opened*, choose **Done**, not *Move to Trash*. Then open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 
-Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.5.0/SHA256SUMS.txt).
+Something else? See the [install guide](https://github.com/golam-sorwar/QuireHut#install). To check a download, compare its SHA-256 with [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/download/v0.6.0/SHA256SUMS.txt).
 
-## New in 0.5.0
+## New in 0.6.0
 
-- **Data Studio:** compare two tables from CSV, Excel, JSON, XML and more, and save the rows that differ
-- **Files:** compare two folders, sync them after a preview, and pack archives
-- **Capture and record:** a picture or recording of a screen or window. Cover or cut out parts of a picture
-- **Developer Tools:** JSON, QR codes, barcodes and other small tools that stay on your computer
-- **Reading, scanning and printing:** read aloud, focus mode, more scan results and a print queue
-- **A shorter sidebar** and a search that understands everyday words
-- **Updates:** look for a new version when you ask. Checking by itself is off until you turn it on
-- **Fixed:** saving no longer leaves out text you typed but did not place, marked redactions are not left readable without asking, and page numbers read 1, 2, 3
-- **The command line is now `quirehut-cli`.** Change the name in your own scripts
+- Open a file from Home and describe what you want to do. Search suggests nearby matches if you misspell a tool name.
+- Find form fields, visible signatures and certificate signing in the PDF editor. Review pending changes before switching tools.
+- Compress a PDF straight from the results of a scan or a set of pictures. Check which files still need attention after a batch.
+- See how picture edits affect transparency and compare the latest result before saving.
+- Review table warnings, folder conflicts and proposed deletions. Interrupted work and incomplete copies are easier to spot.
+- Try local test mail in **Developer Tools → Email Sandbox**. Inspect a message and its source without sending mail outside your computer.
 
-Your settings, history and recipes are kept. Version 0.4.0 does not look for updates, so install this one over it by hand.
+Your settings, history and recipes are kept. Check for an update in **Settings → Updates** or install over your existing version. Keep a separate backup before mirroring folders and check sensitive files before sharing.
 
 [Every change](https://github.com/golam-sorwar/QuireHut/blob/main/CHANGELOG.md)
 
