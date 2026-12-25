@@ -2,9 +2,9 @@
 import { computed } from 'vue'
 import { useData, withBase } from 'vitepress'
 import Icon from './Icon.vue'
-import { href } from './nav.js'
+import { developerTools, href } from './nav.js'
 
-// Shortcuts under the heading of the four main sections. Every claim here is made again in the page itself.
+// Shortcuts under each heading lead to the corresponding instructions.
 const pages = {
   help: [
     ['pdf', 'Edit a PDF', 'Change text, pages and pictures', '/help#edit-a-pdf'],
@@ -21,9 +21,10 @@ const pages = {
   developers: [
     ['mail', 'Email Sandbox', 'Capture test mail locally', '/developer-tools#test-emails-locally'],
     ['terminal', 'Command line', 'Automate with quirehut-cli', '/cli'],
-    ['layers', 'Architecture', 'Rust, Tauri and Vue', '/architecture'],
+    ['layers', 'Developer Tools', 'Find a tool by task', '/developer-tools'],
     ['code', 'Contribute', 'Build it and send a fix', '/developers#choose-a-first-contribution']
   ],
+  'developer-tools': developerTools,
   privacy: [
     ['lock', 'No account', 'Nothing to sign up for', '/privacy#before-opening-sensitive-material'],
     ['disk', 'On your disk', 'Know what is kept, and clear it', '/privacy#what-can-remain-on-disk'],
@@ -32,13 +33,14 @@ const pages = {
   ]
 }
 const { page } = useData()
-const cards = computed(() => pages[page.value.relativePath.replace(/\.md$/, '')])
+const name = computed(() => page.value.relativePath.replace(/\.md$/, ''))
+const cards = computed(() => pages[name.value])
 </script>
 
 <template>
-  <ul v-if="cards" class="q-cards">
+  <ul v-if="cards" :id="name === 'developer-tools' ? 'other-tools' : undefined" class="q-cards">
     <li v-for="[icon, title, detail, link] in cards" :key="link">
-      <a :href="withBase(href(link))">
+      <a :href="link.startsWith('#') ? link : withBase(href(link))">
         <span class="q-chip"><Icon :name="icon" /></span>
         <strong>{{ title }}</strong>
         <small>{{ detail }}</small>

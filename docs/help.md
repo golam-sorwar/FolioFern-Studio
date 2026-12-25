@@ -333,7 +333,11 @@ To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-
 
 ## Developer Tools
 
-QuireHut also has tools for people who build software or look after computers, such as an email sandbox for testing. You don't need them for documents, pictures or video. They have [their own guide](developer-tools.md).
+In any Developer Tool, including **Email Sandbox**, choose **Expand workspace** at the top right for more room. Choose **Restore workspace** or press Escape to return.
+
+Open [JSON Studio](developer-tools.md#json-studio) to work on one set of data. Choose **Load example** to try it. Switch between views without losing the input. **Review fixes** shows proposed changes before you accept them. **Save…** writes the result to a file you choose.
+
+To [preview a test email](developer-tools.md#test-emails-locally), open **Email Sandbox**. To [make a QR code](developer-tools.md#qr-barcodes), choose **QR & Barcodes**. [Browse all Developer Tools](developer-tools.md).
 
 ## Capture
 

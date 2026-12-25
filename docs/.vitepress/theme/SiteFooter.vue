@@ -43,7 +43,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
         </div>
         <div v-for="section in sections" :key="section.id">
           <strong>{{ section.text }}</strong>
-          <a v-for="[, title, , link] in section.items.slice(0, 4)" :key="link" :href="withBase(href(link))">{{ title }}</a>
+          <a v-for="[, title, , link] in section.items.slice(0, section.id === 'developers' ? 6 : 4)" :key="link" :href="withBase(href(link))">{{ title }}</a>
         </div>
       </div>
       <div class="q-footer-support">

@@ -67,7 +67,7 @@ async function copy(job) {
     <div class="q-wrap">
       <header>
         <h2 id="for-developers">For developers and IT</h2>
-        <p>The same engines, without the window. Automate batches from the command line, run your tests against the Email Sandbox, and read the code behind every result.</p>
+        <p>Explore JSON, compare settings and preview HTML in Developer Tools. Capture test mail in Email Sandbox or automate batches from the command line.</p>
       </header>
       <div class="q-lab">
         <div ref="list" class="q-jobs" role="tablist" aria-label="Command line examples" aria-orientation="vertical" @keydown="move">
@@ -95,6 +95,7 @@ async function copy(job) {
         </li>
       </ul>
       <p class="q-dev-more">
+        <a :href="withBase('/developer-tools.html')">Browse Developer Tools</a>
         <a :href="withBase('/developers.html')">Overview for developers</a>
         <a href="https://github.com/golam-sorwar/QuireHut">Source code</a>
         <a href="https://github.com/golam-sorwar/QuireHut/security/advisories/new">Report a security issue privately</a>

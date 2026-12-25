@@ -23,6 +23,8 @@ quirehut-cli folders --help         # compare two folders
 quirehut-cli rename --help          # rename many files, with a preview
 ```
 
+For a visual review of the recording, use [HAR Inspector](developer-tools.md#har-jwt-inspector). The desktop preview lets you page through the requests before exporting the masked report.
+
 ## Export Markdown
 
 ```sh
@@ -46,14 +48,30 @@ When comparing spreadsheets with `--date`, use `--left-dates` and `--right-dates
 
 ## Inspect local test email
 
-[Start Email Sandbox](developer-tools.md#test-emails-locally) in QuireHut and keep it open. With the default local API port, run the following to list captured test messages.
+[Start Email Sandbox](developer-tools.md#test-emails-locally) in QuireHut and keep it open, or run it in the foreground without the desktop window:
 
 ```sh
-quirehut-cli mail list
+quirehut-cli mail serve --temp --smtp-port 0 --api-port 0 --json
+```
+
+Use `--temp` for an isolated mailbox that is removed when the process stops. For a persistent mailbox, QuireHut holds a lock so the desktop app and terminal never write to the same database at once. Capture stops when the server exits. Pass `--auth-password-env VAR` instead of putting passwords on the command line. Pass `--startup-timeout-ms <1-300000>` (default `10000`) to bound initialization and binding; on timeout it exits with code `1` (and prints `{"ready":false,"timeout":true,"error":"..."}` with `--json`).
+
+Port `0` asks the system for an available port. Wait for `"ready": true` and point your test app at the reported `smtpAddress`. In a second terminal, set `MAIL_API` to the reported `apiAddress`. The example below uses the desktop default.
+
+Take a checkpoint before triggering your app. Have your app send a test message with the same recipient and header as the wait command. Give each concurrent test its own header value.
+
+```sh
+MAIL_API=http://127.0.0.1:8025
+AFTER_ID=$(quirehut-cli mail --api "$MAIL_API" checkpoint)
+# Trigger your app's test email here.
+quirehut-cli mail --api "$MAIL_API" wait --after-id "$AFTER_ID" --envelope-to user@example.test --header "X-Test-Run:run-1" --timeout-ms 10000 --json
+quirehut-cli mail --api "$MAIL_API" list
 quirehut-cli mail --help
 ```
 
-For a different port, use the command shown in **Connection setup**. The mailbox can contain private text. Use made-up data.
+Other subcommands include `show`, `raw`, `attachments`, `attachment` (pass `--replace` to overwrite an existing file; otherwise it refuses without changing it), `codes`, `delete`, `clear --yes`, `clear-attempts --yes`, `attempts`, `stats`, `simulations` and `disable-simulations`. When `wait` times out, it exits with code `1` (and prints `{"matched":false,"timeout":true,"error":"..."}` when `--json` is set). Use bracketed IPv6 URLs such as `http://[::1]:8025`. The mailbox can contain private text. Use made-up data.
+
+[Troubleshoot missing messages](developer-tools.md#mail-troubleshooting) · [Test an app's retry behaviour](developer-tools.md#test-retries)
 
 ## Find the command
 

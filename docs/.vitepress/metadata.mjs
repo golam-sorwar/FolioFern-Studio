@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 
 export const site = 'https://quirehut.golamsorwar.com/'
 export const repo = 'https://github.com/golam-sorwar/QuireHut'
+export const guides = ['help', 'tools', 'developers', 'developer-tools', 'privacy', 'start']
 const releaseAssets = JSON.parse(readFileSync(new URL('./release-assets.json', import.meta.url), 'utf8'))
 
 const descriptions = {
@@ -19,7 +20,7 @@ const descriptions = {
   models: 'Prepare and install optional local translation and image models for QuireHut, including offline setup and storage requirements.',
   limits: 'See how large your files, PDFs, pictures and spreadsheets can be in QuireHut, and what to do when you need more.',
   'limits-reference': 'Find each QuireHut limit with its kind, its source file and the constant that sets it.',
-  'developer-tools': 'Catch test emails on your own computer, simulate failures and use the JSON, log, token and barcode tools in QuireHut.',
+  'developer-tools': 'Use JSON Studio, encode text, test regular expressions, compare logs and settings, inspect HAR and JWT, preview HTML, capture test mail and make barcodes.',
   limitations: 'Check what QuireHut can’t do yet with PDFs, pictures, scans, video and spreadsheets, and what to do instead.',
   'limitations-reference': 'Read the technical gaps in QuireHut by area and platform, including video encoders and what was not verified.',
   privacy: 'Learn what QuireHut saves on your computer, how to control history and recovery, and when optional update checks contact GitHub.',
@@ -79,6 +80,6 @@ export function metadata(page) {
       offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
     })])
   }
-  const pageClass = ['help', 'tools', 'developers', 'privacy', 'start'].includes(name) ? 'q-guide' : page.frontmatter.pageClass
+  const pageClass = guides.includes(name) ? 'q-guide' : page.frontmatter.pageClass
   return { title, description, frontmatter: { ...page.frontmatter, head, pageClass } }
 }

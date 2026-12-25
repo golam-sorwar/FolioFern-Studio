@@ -6,7 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { technical } from '../audience.mjs'
 import Icon from './Icon.vue'
 import { href } from './nav.js'
-import { excerpt, groups, pieces } from './search.js'
+import { excerpt, groups, pieces, preferTool } from './search.js'
 
 const emit = defineEmits(['close'])
 const { theme } = useData()
@@ -46,7 +46,7 @@ function look() {
   // Every word should be there. Only when that finds nothing, any of them will do.
   let hits = index.value.search(wanted.value, { combineWith: 'AND' })
   if (!hits.length) hits = index.value.search(wanted.value)
-  found.value = groups(hits, technical)
+  found.value = groups(preferTool(hits, wanted.value), technical)
   answered.value = wanted.value
   chosen.value = 0
   nextTick(() => list.value?.scrollTo({ top: 0 }))

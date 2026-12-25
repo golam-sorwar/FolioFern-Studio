@@ -8,7 +8,7 @@ import pdf from '../../screenshots/show-pdf.webp'
 import data from '../../screenshots/show-data.webp'
 import video from '../../screenshots/show-video.webp'
 import timeline from '../../screenshots/show-timeline.webp'
-import mail from '../../screenshots/show-mail.webp'
+import mail from '../../screenshots/email-sandbox.png'
 import scan from '../../screenshots/scan.webp'
 import before from '../../screenshots/images-before.jpg'
 import after from '../../screenshots/images-after.jpg'
@@ -197,11 +197,11 @@ const help = [
           <div id="scene-email" class="q-scene q-scene-email" :class="{ on: current === 'email' }" role="tabpanel" aria-labelledby="tab-email">
             <ol class="q-flow">
               <li><Icon name="code" :size="22" /><strong>Your app sends mail</strong><span>A sign-up, invoice or password reset</span></li>
-              <li class="q-catch"><Icon name="shield" :size="22" /><strong>QuireHut catches it</strong><span>On <code>127.0.0.1:1025</code>, this computer only</span></li>
-              <li><Icon name="mail" :size="22" /><strong>You check it here</strong><span>Design, links, codes and headers</span></li>
+              <li class="q-catch"><Icon name="shield" :size="22" /><strong>QuireHut catches it</strong><span>On this computer at the port you choose</span></li>
+              <li><Icon name="mail" :size="22" /><strong>You check it here</strong><span>Compare widths, inspect links and copy codes</span></li>
             </ol>
             <a class="q-window" :href="mail" target="_blank" rel="noopener" aria-label="Open the Email Sandbox screen at full size in a new tab">
-              <img :src="mail" alt="Email Sandbox inbox with four captured test messages and one opened beside the list" width="1990" height="1545" loading="lazy">
+              <img :src="mail" alt="The same captured sample email at desktop and mobile widths in Email Sandbox" width="2560" height="1600" loading="lazy">
             </a>
             <p class="q-safe"><Icon name="lock" :size="16" />Nothing is ever delivered to a real person, whatever address your app uses.</p>
           </div>

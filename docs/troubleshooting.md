@@ -31,6 +31,18 @@ Check [capture permissions and platform support](help.md#capture). Microphone an
 
 Check [formats](formats.md), [optional models](models.md) and [known limitations](limitations.md). If the problem happens every time, [report it](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your version, operating system and a small made-up example.
 
+## I cannot find a Developer Tool
+
+Open **All tools → Developer Tools**. If the list is missing, choose **Restore workspace** at the top right. Clear **Search tools** to see every tool. **Structured Data** and **Code from JSON** now share [JSON Studio](developer-tools.md#json-studio). Choose **Format** to check data or **Generate Code** to create a model. Older versions can show separate tools.
+
+## JSON Studio shows no result
+
+If **Live** is off, choose **Process**. Fix the first reported error and try again. For a large input, check the [file limits](limits.md#json-studio). For an empty comparison, check that you have entered both versions.
+
+## A test email is missing
+
+In **Email Sandbox**, check the project, clear the inbox filters and choose **Start** if capture is stopped. Open **Connection setup → Send sample email**. If the sample arrives but your app's message does not, check the saved settings and any active failure rules. [Follow the email checks](developer-tools.md#mail-troubleshooting).
+
 ## Report a problem or ask a question
 
 - **[GitHub Issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose):** repeatable problems and feature ideas.

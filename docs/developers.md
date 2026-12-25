@@ -2,9 +2,9 @@
 
 ## Use Developer Tools
 
-[Preview test emails locally](developer-tools.md#test-emails-locally) with **Developer Tools → Email Sandbox**. Keep the desktop app running while you test. The [command line](cli.md#inspect-local-test-email) reads the running sandbox. It cannot start a listener on its own.
+Open [Developer Tools](developer-tools.md) to find the same eight sections as in the desktop app. Start with [JSON Studio](developer-tools.md#json-studio) to explore data and generate models, [compare settings and logs](developer-tools.md#logs-env-compare) or [inspect browser traffic](developer-tools.md#har-jwt-inspector).
 
-For JSON formatting, type generation and log inspection, see the [other Developer Tools](developer-tools.md#other-tools).
+To [test emails locally](developer-tools.md#test-emails-locally), start **Email Sandbox** and keep QuireHut running. The [command line](cli.md#inspect-local-test-email) can connect to that sandbox or start a separate temporary one without the desktop app.
 
 ## Explore the source
 

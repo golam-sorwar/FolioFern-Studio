@@ -62,6 +62,14 @@ Make a short test recording before an important one.
 - After a restart, an unfinished file starts again from its beginning.
 - Folder rules only run while QuireHut is open.
 
+## JSON Studio
+
+Check suggested repairs before applying them. Changing formats can change the order of fields, number precision and how dates or empty cells are read. Only simple XML is supported. A sample cannot tell you every field a record might have. Check the result before using it.
+
+## Developer Tools
+
+Hidden values can still appear in unusual fields. [Review the result before sharing](privacy.md#what-can-remain-on-disk). An email preview can differ from a real inbox. [Email Sandbox](developer-tools.md#inspect-a-message) never delivers test messages, opens outside links or predicts which messages will reach a recipient.
+
 ## Not fully tested
 
 - The installers for Windows and Mac passed automatic checks, but nobody has used the application there by hand yet.

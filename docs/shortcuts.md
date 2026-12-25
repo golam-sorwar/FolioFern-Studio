@@ -25,6 +25,20 @@ Search for an action such as **Compress PDF**, **Capture and record** or **Compa
 
 Undo affects the open document. To check a file on disk, [find the saved copy](help.md#save-and-find-a-copy) and reopen it.
 
+## Developer Tools
+
+When the [tool list](developer-tools.md) has focus, use the arrow keys to switch tools or Home and End to jump to the first and last. Press Escape to close an open search or options panel, then Escape again to restore an expanded workspace.
+
+In [JSON Studio](developer-tools.md#json-studio), use these keys while working in the editor.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Find and replace | ⌘F | Ctrl+F |
+| Go to a line | ⌘G | Ctrl+G |
+| Beautify the input | ⌘⇧F | Ctrl+Shift+F |
+| Process now | ⌘Enter | Ctrl+Enter |
+| Save the result | ⌘S | Ctrl+S |
+
 ## Change a shortcut
 
 Open **Settings → Shortcuts**. Select a shortcut and press the new keys. Press **Escape** to leave it unchanged.

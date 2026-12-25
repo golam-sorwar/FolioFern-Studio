@@ -8,6 +8,10 @@ qpdf accepted both files. Poppler at 288 DPI showed no changed samples in the si
 
 A second run added a QR code from Developer Tools, the synthetic logo, an editable Reference field with value 0048213 and an Order details bookmark using PyMuPDF. The 1,506,061-byte input became 490,529 bytes under the same cap in 1.21 s. The maximum process RSS was 365,330,432 bytes. The field value, link, bookmark, original hash and extracted text matched. qpdf accepted both copies. At 288 DPI the QR, logo, field, tiny text and receipt regions matched pixel for pixel. The photo and thumbnail mean absolute differences were 0.8931 and 0.2552. macOS Vision decoded `order-48213` from both QR crops. These separately timed runs used different inputs under different loads.
 
+## JSON Studio formatting on macOS
+
+Node 24.24.0 on macOS ran the default formatter on compact arrays of generated records with an integer id, a name consisting of Sample, a space and the id, and an enabled flag alternating from true. IDs began at zero. After one warm-up, five runs gave a median of 0.42 ms for 100 records (4,431 bytes) and 28.58 ms for 10,000 records (482,781 bytes). The timed function parsed, indexed and formatted the source. Parsing each result independently and compacting it returned the input. These figures exclude file access, worker startup, transfer, debounce and rendering.
+
 ## Earlier Linux run
 
 These measurements come from a single Linux development run. They cover individual engines. They do not measure packaged application performance.

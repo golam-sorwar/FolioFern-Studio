@@ -2,6 +2,7 @@
 
 ## Website · Unreleased
 
+- The Developer Tools guide follows the app's eight sections. Each has a direct link and examples. The Email Sandbox guide covers setup, message previews, retries and missing mail.
 - A light new look in the logo's colours, with a calm moving background you can pause. The home page shows PDF editing, a picture comparison to drag, a payment check, video cutting and the Email Sandbox at work on sample files.
 - The end of the home page shows what stays on your computer, answers common questions beside the help pages, and lets developers try four commands with their real replies.
 - Everyday guides and technical pages are separate, each with its own menu. File limits and what QuireHut can't do yet are explained in plain words.
@@ -9,9 +10,17 @@
 
 ## Application · Unreleased
 
+- Every Developer Tool, including Email Sandbox, can fill the window. Restore the workspace without losing your input or the email you were reading. The separate Hide panel button is gone.
+- **JSON Studio** joins Structured Data and Code from JSON. Inspect a tree, graph or table, review fixes, compare documents, convert formats and generate models without pasting the same data again.
+
 - Bars of tools show an icon beside each name in a large window, and icons alone when the window is too narrow for every name. Hold the pointer over an icon to read its name.
 - The names of buttons and tabs use a lighter, calmer weight in every tool.
 - A pin icon on each card in All tools adds the tool to the sidebar or takes it out.
+- The Email Sandbox has a clearer list and reader. Each scrolls by itself, the email fits its pane, and attached files are listed below it. Star and delete are in the opened email. **Select emails** shows boxes for comparing or changing several. The extra filters and conversation grouping are no longer on this screen.
+- Links and buttons in a captured email are copy-only and never open externally. A link that shows another address than it points to warns before copying.
+- Attached files open in a large viewer that fits the whole picture or PDF page to the window.
+- **Spam analysis** scores email using bundled Apache SpamAssassin rules and suggests improvements. It runs locally without online blacklist checks.
+- **HTML checks** shows which parts of an email common mail apps don't support, and on which lines. **Headers** shows the SMTP transaction and marks Bcc recipients.
 
 ## 0.6.1 · Financial accuracy and post-release fixes
 

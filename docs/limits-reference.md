@@ -27,10 +27,29 @@ The [everyday page](limits.md) lists the limits people meet. This one names ever
 | Six favourites | Any number |
 | 1,000% in a batch | 2,000%, as elsewhere |
 
+## Email Sandbox
+
+| Limit | Kind | Where | Why, and what to do |
+| --- | --- | --- | --- |
+| SMTP message up to 50 MiB | safety measure | `crates/mail/src/smtp.rs` `MAX_MESSAGE_BYTES: usize = 50 << 20` | Allow for encoded attachments and headers |
+| Embedded image up to 2 MiB | safety measure | `crates/mail/src/store.rs` `MAX_INLINE_IMAGE_BYTES: usize = 2 << 20` | Use a smaller image |
+| Embedded images up to 10 MiB combined | safety measure | `crates/mail/src/store.rs` `MAX_TOTAL_INLINE_BYTES: usize = 10 << 20` | Reduce image sizes |
+| Up to 50 embedded images | safety measure | `crates/mail/src/store.rs` `MAX_INLINE_IMAGES: usize = 50` | Use fewer images |
+| Image attachment preview up to 8 MiB | display | `crates/mail/src/store.rs` `MAX_IMAGE_PREVIEW_BYTES: usize = 8 << 20` | Save larger files separately |
+| Image preview up to 10,000 pixels per side | display | `crates/mail/src/store.rs` `MAX_IMAGE_DIM: u32 = 10_000` | Reduce the dimensions |
+| Image preview up to 40 megapixels | display | `crates/mail/src/store.rs` `MAX_IMAGE_PIXELS: u64 = 40_000_000` | Reduce the pixel count |
+| PDF attachment preview up to 20 MiB | display | `crates/mail/src/store.rs` `MAX_PDF_PREVIEW_BYTES: usize = 20 << 20` | Save larger files separately |
+| Text attachment preview up to 512 KiB | display | `crates/mail/src/store.rs` `MAX_TEXT_PREVIEW_BYTES: usize = 512 << 10` | Save to read the rest |
+
 ## Files and jobs
 
 | Limit | Kind | Where | Why, and what to do |
 | --- | --- | --- | --- |
+| JSON Studio reads 2 MiB of UTF-8 text per input and saves up to 8 MiB | safety measure | `crates/worker/src/tools.rs` `text.len() > 2 << 20` | Choose a smaller source or selection |
+| JSON Studio indexes 100,000 values, with at most 256 container levels | safety measure | `apps/desktop/src/lib/studio/document.ts` and `apps/desktop/src/lib/exact_json.ts` | Select a smaller document. XML is limited to 128 levels |
+| Table and CSV accept 250,000 cells. Table shows up to 1,024 columns | safety measure | `apps/desktop/src/lib/studio/transform.ts` | Choose fewer columns or records |
+| Repair reviews 131,072 text units. Schema input accepts 65,536 text units and 64 nested levels | safety measure | `apps/desktop/src/lib/studio/document.ts` and `schema.ts` | Use a smaller selection. Units are UTF-16 code units |
+| Tree pages contain 180 nodes. Graph pages contain 60 plus ancestors, up to 320 in total | display | `apps/desktop/src/components/studio/Explorer.vue` | Narrow the search or open another page |
 | One input file: 2 GB | safety measure | `crates/worker/src/pipeline.rs` `const FILE_LIMIT: u64 = 2 << 30` | A PDF or picture is held in memory while it changes. Split the file first |
 | Memory of one task on Linux: 6 GB of addresses | safety measure | `crates/worker/src/sandbox.rs` `const ADDRESS_SPACE: u64 = 6 << 30` | A damaged file ends its own task, not the application |
 | Memory of one task on Windows: 4 GB | safety measure | `crates/jobs/src/process.rs` `const MEMORY: usize = 4 << 30` | The same |

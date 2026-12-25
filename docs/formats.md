@@ -51,6 +51,16 @@ Check the input and output columns before choosing a [tool](tools.md). For a fil
 
 To [make a scanned PDF searchable](tools.md#make-a-scan-searchable), select the languages in the document. Most common languages are included.
 
+### JSON Studio
+
+Open text saved as UTF-8. [Convert between JSON and YAML, TOML, simple XML, CSV or JSON Lines](developer-tools.md#convert-formats-or-generate-code). A table can be saved as CSV. Check the preview and warnings before saving.
+
+### Test email and codes
+
+In [Email Sandbox](developer-tools.md#mail-projects), import individual messages as EML files or export the mailbox as an MBOX snapshot. Use **Dev tools → Download EML…** for just the opened message.
+
+[QR & Barcodes](developer-tools.md#qr-barcodes) saves QR codes, EAN-13 and Code 128 as SVG or PNG pictures. Choose **Save SVG…** or **Save PNG…** beside the preview. The bottom **Save…** button saves text.
+
 ### What Markdown keeps
 
 | | Editing the source | Preview | PDF, PNG and JPG pages | Word | Web page |

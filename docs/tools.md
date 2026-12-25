@@ -140,4 +140,4 @@ A video from a newer phone may only allow taking out the sound or copying it wit
 
 ![The original filenames and proposed names before a batch rename](screenshots/files.webp)
 
-Building software or managing computers? See [Developer Tools and Email Sandbox](developer-tools.md).
+Building software or managing computers? [Browse Developer Tools](developer-tools.md), [explore JSON](developer-tools.md#json-studio) or [test email locally](developer-tools.md#test-emails-locally).
