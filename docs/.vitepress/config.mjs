@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitepress'
 import { technical } from './audience.mjs'
 import { metadata, repo, site } from './metadata.mjs'
-import { searchAccessibility } from './search.mjs'
+import { searchAccessibility, searchBox } from './search.mjs'
 
 const group = (text, pages) => ({
   text,
@@ -36,7 +36,7 @@ export default defineConfig({
   base: '/QuireHut/',
   router: { prefetchLinks: false },
   lang: 'en',
-  vite: { plugins: [searchAccessibility] },
+  vite: { plugins: [searchAccessibility], resolve: { alias: [searchBox] } },
   sitemap: { hostname: site },
   transformPageData: metadata,
   transformHead: ({ page }) => page === '404.md'
@@ -102,6 +102,8 @@ export default defineConfig({
       provider: 'local',
       options: {
         miniSearch: {
+          // The text is kept to show the words around a result.
+          options: { storeFields: ['title', 'titles', 'text'] },
           searchOptions: {
             fuzzy: 0.2,
             prefix: true,
