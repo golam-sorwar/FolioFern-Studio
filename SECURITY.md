@@ -8,9 +8,11 @@ Please report security problems privately through the repository's private vulne
 
 | Risk | Measure |
 | --- | --- |
+| Folder mirroring | The preview checks source readability. Copies run before deletions. A file returning on the source side blocks removal of its counterpart. Cleanup on same-plan resume checks a private receipt, file identity and matching bytes before removing a partial copy. |
 | Screen captures | New captures use the private working folder when recovery is off. Previously retained captures remain local until discarded. The macOS screenshot picker stages files inside the working folder. A second instance checks the recording owner’s workspace lock before allowing recovery or removal. |
 | Sharing a traffic recording | The HAR preview hides sensitive headers, query fields, webhook and reset links, credentials under unexpected names and bodies by default. Copy and Save mask them even after a reveal. Paths, unusual custom fields and ordinary data may still identify someone. |
 | Unrelated attachments | A Markdown bundle uses parsed references among permitted files. A plain mention of a filename grants no access. |
+| Reusing a saved result | The queue records the file identity at save time. The broker checks that identity before opening the result as an input. An existing file skipped during saving cannot become an input through that result. |
 | Replacing a copy | The desktop checks the reviewed destination before it starts a replacement and checks its contents again before committing. Retrying or restarting a transfer does not renew approval. A progress file cannot be a payload name. |
 | Interrupted writes | The command line uses private staging receipts for cleanup. A path in the progress list alone cannot authorise deletion. AppImage updates check the signed bytes, executable and filesystem extent, then read back the staged file before renaming it on the same volume. |
 | Interrupted Mac terminal upgrade | The installer stages and verifies the bundle on the destination volume. It checks the previous directory identity before swapping the two bundles atomically. First installation refuses an occupied destination. |

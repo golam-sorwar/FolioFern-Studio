@@ -2650,7 +2650,6 @@ impl Broker {
                     .output(&handle)
                     .filter(|o| o.path.is_file())
                     .ok_or_else(|| missing("result"))?;
-                self.stage_seen(&handle, &o.path);
                 if keep == Some(true) && !o.saved {
                     // Saving or forgetting the job removes its draft while a tab may still show it.
                     let own = self.scratch.join(id());
@@ -2659,8 +2658,10 @@ impl Broker {
                     }
                     o.path = own;
                 }
+                let identity = o.input_identity()?;
+                self.stage_seen(&handle, &o.path);
                 let f = FileRef {
-                    identity: Identity::of(&o.path)?,
+                    identity,
                     path: o.path,
                     name: o.name,
                     password: Secret::default(),

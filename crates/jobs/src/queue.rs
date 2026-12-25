@@ -49,10 +49,24 @@ pub struct Output {
     pub path: PathBuf,
     pub name: String,
     pub saved: bool,
+    /// A skipped destination was never published by this job and has no saved identity.
+    saved_identity: Option<Identity>,
     /// Never takes the place of an existing file: it removed content, protection or a signature.
     pub apart: bool,
     pub guards: Vec<(PathBuf, Identity)>,
     pub facts: OutputFacts,
+}
+
+impl Output {
+    /// Carry the identity from publication into the next job, even if the name changes hands.
+    pub fn input_identity(&self) -> Result<Identity> {
+        if !self.saved {
+            return Identity::of(&self.path);
+        }
+        let expected = self.saved_identity.as_ref().ok_or(FfError::InputChanged)?;
+        expected.check(&self.path)?;
+        Ok(expected.clone())
+    }
 }
 
 struct Slot {
@@ -574,6 +588,7 @@ impl Queue {
             .collect()
     }
     pub fn mark_saved(&self, handle: &str, path: PathBuf) -> Option<OutputFile> {
+        let identity = Identity::of(&path).ok();
         self.0.tell(std::slice::from_ref(&path));
         let mut s = self.0.lock();
         let o = s.outputs.get_mut(handle)?;
@@ -582,6 +597,7 @@ impl Queue {
         }
         o.name = path.file_name()?.to_string_lossy().into_owned();
         (o.path, o.saved) = (path, true);
+        o.saved_identity = identity;
         let f = OutputFile {
             handle: handle.into(),
             name: o.name.clone(),
@@ -951,12 +967,14 @@ impl Inner {
                 }
                 Target::File(_) => return Err(FfError::invalid("this produces several files; choose a folder")),
             };
+            let mut saved_identity = None;
             if done {
                 name = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or(name);
                 if !facts.warnings.iter().any(|w| w.code == "skipped-existing") {
+                    saved_identity = Identity::of(&path).ok();
                     saved.push(path.clone());
                 }
             }
@@ -967,6 +985,7 @@ impl Inner {
                     path,
                     name: name.clone(),
                     saved: done,
+                    saved_identity,
                     apart,
                     guards: item.guards.clone(),
                     facts: facts.clone(),
@@ -1022,6 +1041,62 @@ mod tests {
             target: Target::Draft,
             private: vec![],
             number: None,
+        }
+    }
+
+    fn finished_image(q: &Queue, dir: &Path, target: Target) -> String {
+        let item = Item { target, ..input() };
+        let made = Produced {
+            file: dir.join("worker"),
+            part: String::new(),
+            ext: "png".into(),
+            page: None,
+            facts: OutputFacts::default(),
+        };
+        std::fs::write(&made.file, b"masked").unwrap();
+        let mut result = q.0.finish("job", 0, &item, vec![made], dir).unwrap();
+        result.pop().unwrap().handle
+    }
+
+    #[test]
+    fn a_skipped_destination_is_never_an_input_from_the_job() {
+        let q = queue();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("test.png"), b"public").unwrap();
+        let handle = finished_image(&q, dir.path(), Target::Folder(dir.path().into(), Conflict::Skip));
+        assert!(matches!(
+            q.output(&handle).unwrap().input_identity(),
+            Err(FfError::InputChanged)
+        ));
+    }
+
+    #[test]
+    fn a_replaced_saved_result_cannot_be_used_as_input() {
+        for draft in [true, false] {
+            let q = queue();
+            let dir = tempfile::tempdir().unwrap();
+            let target = if draft {
+                Target::Draft
+            } else {
+                Target::Folder(dir.path().into(), Conflict::Number)
+            };
+            let handle = &finished_image(&q, dir.path(), target);
+            if draft {
+                let output = q.output(handle).unwrap();
+                output.input_identity().unwrap().check(&output.path).unwrap();
+                let path = dir.path().join("saved.png");
+                std::fs::copy(&output.path, &path).unwrap();
+                q.mark_saved(handle, path).unwrap();
+            }
+            let saved = q.output(handle).unwrap();
+            assert!(saved.saved);
+            saved.input_identity().unwrap().check(&saved.path).unwrap();
+            std::fs::rename(&saved.path, dir.path().join("old.png")).unwrap();
+            std::fs::write(&saved.path, b"public").unwrap();
+            assert!(matches!(
+                q.output(handle).unwrap().input_identity(),
+                Err(FfError::InputChanged)
+            ));
         }
     }
 
