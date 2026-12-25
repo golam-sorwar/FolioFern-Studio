@@ -231,6 +231,24 @@ fn drawing_files(doc: &Document) -> Vec<String> {
     names
 }
 
+/// Where a file goes in a bundle. Folders below the document tell files of one name apart. A way that leads out of
+/// its folder would tell a stranger about the computer it comes from, so that only the name of the file is left.
+fn place_of(name: &str, taken: &Files) -> String {
+    let mut parts: Vec<&str> = name.split(['/', '\\']).collect();
+    if parts.contains(&"..") {
+        parts.drain(..parts.len() - 1);
+    }
+    let own = parts.join("_");
+    let (stem, ext) = own.rfind('.').map_or((own.as_str(), ""), |i| own.split_at(i));
+    let mut to = format!("assets/{own}");
+    let mut n = 2;
+    while taken.iter().any(|f| f.0.to_lowercase() == to.to_lowercase()) {
+        to = format!("assets/{stem}-{n}{ext}");
+        n += 1;
+    }
+    to
+}
+
 /// The document with the files it uses in a folder beside it. Without any its bytes stay as they are.
 pub fn to_bundle(doc: &Document, name: &str, beside: &Beside) -> Result<(Files, Vec<Warning>)> {
     let mut files: Files = vec![(format!("{name}.md"), vec![])];
@@ -283,7 +301,7 @@ pub fn to_bundle(doc: &Document, name: &str, beside: &Beside) -> Result<(Files, 
             continue;
         };
         let to = places.entry(i).or_insert_with(|| {
-            let to = format!("assets/{}", beside.files[i].0.replace(['/', '\\'], "_"));
+            let to = place_of(&beside.files[i].0, &files);
             files.push((to.clone(), beside.files[i].1.clone()));
             to
         });

@@ -117,8 +117,9 @@ pub(crate) fn chosen(files: &[(String, Vec<u8>)], name: &str) -> Option<usize> {
     let tail = |n: &str| n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned();
     files.iter().position(|f| f.0 == name).or_else(|| {
         let mut same = files.iter().enumerate().filter(|(_, f)| tail(&f.0) == tail(name));
-        // Two files of the same name could be mixed up.
-        same.next().map(|(i, _)| i).filter(|_| same.next().is_none())
+        let (i, first) = same.next()?;
+        // Two different files of the same name could be mixed up. One that was chosen twice can't.
+        same.all(|(_, f)| f.1 == first.1).then_some(i)
     })
 }
 /// The bytes of a chosen file. Addresses are never followed.

@@ -619,6 +619,74 @@ fn files_of_the_same_name_are_told_apart_by_their_folders() {
         "{text}"
     );
 }
+/// A way out of the document's folder can hold every folder up to the top of a computer.
+#[test]
+fn a_bundle_keeps_only_the_names_of_files_from_folders_outside() {
+    let src = "![a](pictures/mark.png) ![b](../../home/ada/mark.png) ![c](../../home/ada/plan.png)\n";
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let mut b = markup::Beside::default();
+    b.files.extend([
+        ("../../home/ada/mark.png".into(), vec![1]),
+        ("pictures/mark.png".into(), vec![2]),
+        ("../../home/ada/plan.png".into(), vec![3]),
+        ("mark.png".into(), vec![4]),
+    ]);
+    let (files, told) = web::to_bundle(&d, "a", &b).unwrap();
+    assert!(told.is_empty(), "{told:?}");
+    let all: Vec<(&str, u8)> = files[1..].iter().map(|f| (f.0.as_str(), f.1[0])).collect();
+    assert_eq!(
+        all,
+        [
+            ("assets/pictures_mark.png", 2),
+            ("assets/mark.png", 1),
+            ("assets/plan.png", 3)
+        ]
+    );
+    let text = String::from_utf8(files[0].1.clone()).unwrap();
+    assert_eq!(
+        text,
+        "![a](assets/pictures_mark.png) ![b](assets/mark.png) ![c](assets/plan.png)\n"
+    );
+
+    // Two of one name from outside are counted.
+    let src = "![a](../x/mark.png) ![b](../y/mark.png)\n";
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let mut b = markup::Beside::default();
+    b.files
+        .extend([("../x/mark.png".into(), vec![1]), ("../y/mark.png".into(), vec![2])]);
+    let (files, _) = web::to_bundle(&d, "a", &b).unwrap();
+    let text = String::from_utf8(files[0].1.clone()).unwrap();
+    assert_eq!(text, "![a](assets/mark.png) ![b](assets/mark-2.png)\n");
+    assert_eq!(
+        files[1..],
+        [
+            ("assets/mark.png".into(), vec![1]),
+            ("assets/mark-2.png".into(), vec![2])
+        ]
+    );
+}
+#[test]
+fn a_file_that_is_linked_and_drawn_is_one_file() {
+    let src = "[Figures](sales.csv)\n\n```vega-lite\n{\"data\":{\"url\":\"sales.csv\"},\"mark\":\"bar\",\"encoding\":{\"x\":{\"field\":\"month\",\"type\":\"nominal\"},\"y\":{\"field\":\"sum\",\"type\":\"quantitative\"}}}\n```\n";
+    let d = markup::read_markdown(src.as_bytes(), &MarkdownOptions::default()).unwrap();
+    let sales = |sum: u8| format!("month,sum\nMay,{sum}\nJune,5\n").into_bytes();
+    let files = |second: u8| markup::Beside {
+        files: vec![
+            ("../a/sales.csv".into(), sales(3)),
+            ("../b/sales.csv".into(), sales(second)),
+        ],
+        ..Default::default()
+    };
+    // The same file gathered twice is no doubt. Two different ones are, and the chart says so.
+    assert!(web::drawings(&d, 11.0, [480.0, 700.0], &files(3)).is_ok());
+    assert!(web::drawings(&d, 11.0, [480.0, 700.0], &files(4)).is_err());
+    let (made, told) = web::to_bundle(&d, "a", &files(3)).unwrap();
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(
+        made,
+        [("a.md".into(), src.as_bytes().to_vec()), ("sales.csv".into(), sales(3))]
+    );
+}
 #[test]
 fn a_chosen_file_that_is_no_picture_is_named() {
     let files = vec![
