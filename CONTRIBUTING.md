@@ -62,7 +62,7 @@ The Office test uses Python isolated mode. Install packages in an activated virt
 ## Publish a version
 
 1. Update the version in `apps/desktop/package.json` and `Cargo.toml`, `CHANGELOG.md` and `docs/release-notes.md`, including the version in its download links.
-2. Run the **release** workflow by hand on GitHub. It builds, installs and tries every installer without publishing.
+2. Run **Actions → ci → Run workflow** on the exact `main` commit you plan to publish. Run the **release** workflow by hand on GitHub. It builds, installs and tries every installer without publishing.
 3. Run it again with **draft** turned on. It puts the installers and their checksums in a draft release. The owner checks the draft and publishes it, which also creates the version tag. With **publish** turned on, the workflow does this last step itself, but only when all tests passed on the same commit and the draft holds the files of that run.
 
 The installers are signed once the owner adds certificates. See [signing](docs/signing.md).

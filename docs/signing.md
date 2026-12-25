@@ -8,7 +8,7 @@ In **Actions → release → Run workflow**, leave all options off for a trial o
 
 For automatic publication, choose **main** and check **Publish a new version**. This creates a draft first. Selecting only **Create a draft** deliberately leaves it private. The run summary shows which mode you chose.
 
-Use a new version with matching release notes and push CI enabled on that exact commit. The workflow rejects an already published version before building. If CI is still running after the draft is ready, publication waits up to 30 minutes. If the wait expires, re-run the failed publish job once CI passes. The draft stays private until all checks pass.
+Use a new version with matching release notes. Before choosing **Publish**, open **Actions → ci → Run workflow**, select `main` and start the full suite. Publication requires a successful manual run on the exact release commit, including every platform job. If `main` changes, run the suite again for the new commit. The workflow rejects an already published version before building. If CI is still running after the draft is ready, publication waits up to 30 minutes. If the wait expires, re-run the failed publish job once CI passes. The draft stays private until all checks pass.
 
 The Mac release jobs use installed tools when available and build missing NASM or pkgconf from checksum-verified sources in the runner’s temporary directory. They require no Homebrew installation.
 
