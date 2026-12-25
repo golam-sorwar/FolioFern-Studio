@@ -3,6 +3,13 @@ contact_links:
   - name: Report a security vulnerability privately
     url: https://github.com/golam-sorwar/QuireHut/security/advisories/new
     about: Use a private report for suspected vulnerabilities or data exposure.
-  - name: Read the documentation
-    url: https://golam-sorwar.github.io/QuireHut/
-    about: Find installation instructions, tool guides and troubleshooting.
+  - name: Download safety and installer help
+    url: https://golam-sorwar.github.io/QuireHut/download-safety.html
+    about: Check downloads and handle unsigned-installer warnings on Windows or macOS.
+  - name: Documentation and troubleshooting
+    url: https://golam-sorwar.github.io/QuireHut/troubleshooting.html
+    about: Find answers to common problems, tool guides, and known limits.
+  # Once GitHub Discussions is enabled for this repository, add a link here:
+  # - name: Ask a question in Discussions
+  #   url: https://github.com/golam-sorwar/QuireHut/discussions
+  #   about: Questions, tips, and general feedback that are not bug reports.

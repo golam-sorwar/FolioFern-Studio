@@ -2,6 +2,10 @@ name: Idea
 description: Suggest something new or better
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing an idea. Please describe the goal you have in mind, and avoid attaching any private documents or sensitive screenshots.
   - type: textarea
     id: need
     attributes:
@@ -13,3 +17,12 @@ body:
     id: now
     attributes:
       label: How do you do it today?
+  - type: dropdown
+    id: blocker
+    attributes:
+      label: Does this stop you from using QuireHut regularly?
+      description: Optional. This helps separate everyday blockers from nice-to-have ideas.
+      options:
+        - Yes, I can't use it without this
+        - It would help, not a blocker
+        - Just a small idea

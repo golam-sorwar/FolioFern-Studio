@@ -17,6 +17,7 @@ Check this page before an important task. Keep your original and look over the s
 ## PDFs
 
 - **Editing text.** Tables are edited one cell at a time. Text that runs from top to bottom can't be edited. If a font is missing, QuireHut suggests a similar one and lets you decide.
+- **Target file size.** QuireHut shrinks PDFs and pictures toward the size you enter, not as a guarantee for every file. If a PDF can't reach a tiny limit while keeping selectable text, it shows the smallest tested result and optional page-image rebuild.
 - **Scanned text.** Rebuilt text uses a similar font, not the exact letters of the scan. Text over a photograph can't be rebuilt.
 - **Redaction.** Redacted pages become pictures, so nothing stays hidden underneath. You can make the words searchable again.
 - **Forms.** Some older forms made with special software (XFA forms) can't be filled.

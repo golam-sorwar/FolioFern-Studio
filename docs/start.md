@@ -1,8 +1,16 @@
 # Download and install QuireHut {#install-quirehut}
 
-[Latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) · [Previous releases](https://github.com/golam-sorwar/QuireHut/releases) · [Verify a download](#check-the-download) · [Installation help](troubleshooting.md#the-installer-shows-a-warning)
+[Latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) · [Download safety](download-safety.md) · [Previous releases](https://github.com/golam-sorwar/QuireHut/releases) · [Verify a download](#check-the-download) · [Installation help](troubleshooting.md#the-installer-shows-a-warning)
 
 <Downloads />
+
+## First-start warnings
+
+Windows and macOS may warn about an unknown publisher. Before you continue, [check the download](#check-the-download) and read the [download safety guide](download-safety.md). Keep your device protections on. Never override a malware or damaged-file alert.
+
+- **Linux:** Use the `.deb` package on Ubuntu 24.04 or Debian 13 and later (64-bit). On other recent 64-bit Linux distributions, use the AppImage or the optional graphical setup archive above.
+
+Stop immediately if a checksum does not match, the file came from an unfamiliar site, unexpected prompts appear, or your work or school device policy forbids unsigned software. If installation is blocked or confusing, [report the problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose) using made-up example files only — never private documents.
 
 ## Check the download
 
@@ -51,3 +59,22 @@ To try another task, press **Ctrl+K** or **⌘K** and search for a tool such as 
 Save unfinished work. Open **Settings → Updates → Check for updates**. Automatic checks and background downloads start off. Review the release notes before choosing **Install and restart**. You can also [download a new installer](#install-quirehut).
 
 If two copies appear, [check which version you opened](troubleshooting.md). See the [update guide](help.md#updates). These guides follow development and may describe changes that are still awaiting release.
+
+## Send feedback (no GitHub account needed)
+
+You can email [info@golamsorwar.com](mailto:info@golamsorwar.com) with feedback or questions without creating a GitHub account. Use the copy button in the footer below if you prefer to paste the address into your mail app.
+
+- **Email (`info@golamsorwar.com`):** feedback, installation help or general questions without a GitHub account.
+- **[GitHub Issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose):** repeatable bugs and feature ideas.
+- **[GitHub Discussions](https://github.com/golam-sorwar/QuireHut/discussions):** public questions, answers and tips.
+- **[Private security advisory](https://github.com/golam-sorwar/QuireHut/security/advisories/new):** suspected security problems, reported privately rather than by public issue or email.
+
+If it helps, you can answer any of these five optional questions:
+
+1. What were you trying to do?
+2. Which operating system and QuireHut version did you use?
+3. What happened?
+4. What did you expect?
+5. What would make the experience easier?
+
+Please never send confidential documents, passwords, credentials or sensitive personal information. If a file helps explain a problem, create a small made-up example instead.

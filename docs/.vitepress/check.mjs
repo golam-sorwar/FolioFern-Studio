@@ -55,20 +55,72 @@ for (const [file, html] of pages) {
 }
 if (urls.length !== titles.size) throw new Error('Unexpected or repeated sitemap URL')
 
+const releaseAssets = JSON.parse(readFileSync('.vitepress/release-assets.json', 'utf8'))
+const expectedAssets = [
+  'QuireHut-windows-x64-setup.exe',
+  'QuireHut-macos-apple-silicon.dmg',
+  'QuireHut-macos-intel.dmg',
+  'QuireHut-linux-x64.deb',
+  'QuireHut-linux-x64.AppImage',
+  'QuireHut-linux-x64-setup.tar.gz'
+]
+if (!/^v\d+\.\d+\.\d+$/.test(releaseAssets.tag) || releaseAssets.tag !== 'v' + releaseAssets.version ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(releaseAssets.publishedAt)) {
+  throw new Error('Invalid version or date in release-assets.json')
+}
+for (const name of expectedAssets) {
+  const asset = releaseAssets.assets?.[name]
+  if (!asset || asset.filename !== name || !Number.isSafeInteger(asset.bytes) || asset.bytes <= 0) {
+    throw new Error('Invalid release asset entry for ' + name)
+  }
+  const expectedSize = Math.max(1, Math.round(asset.bytes / 1_000_000)) + ' MB'
+  if (asset.size !== expectedSize) {
+    throw new Error('Expected ' + name + ' size ' + expectedSize + ', got ' + asset.size)
+  }
+}
+
 const app = JSON.parse(pages.get('index.html').match(/<script type="application\/ld\+json">(.+?)<\/script>/)?.[1])
 if (app['@type'] !== 'SoftwareApplication' || app.name !== 'QuireHut' ||
-    app.url !== root.href || app.downloadUrl !== root + 'start.html' || app.offers.price !== 0) {
+    app.url !== root.href || app.downloadUrl !== root + 'start.html' || app.offers.price !== 0 ||
+    app.operatingSystem !== 'Windows, macOS, Linux' || app.softwareVersion !== releaseAssets.version) {
   throw new Error('Invalid application details on the home page')
 }
 
-for (const name of [
-  'QuireHut-windows-x64-setup.exe', 'QuireHut-macos-apple-silicon.dmg',
-  'QuireHut-macos-intel.dmg', 'QuireHut-linux-x64.deb', 'QuireHut-linux-x64.AppImage', 'SHA256SUMS.txt'
-]) {
+const startHtml = pages.get('start.html')
+for (const name of [...expectedAssets, 'SHA256SUMS.txt']) {
   const link = 'https://github.com/golam-sorwar/QuireHut/releases/latest/download/' + name
-  if (!pages.get('start.html').includes('href="' + link + '"')) throw new Error('Missing download for ' + name)
+  if (!startHtml.includes('href="' + link + '"')) throw new Error('Missing download for ' + name)
 }
-console.log('Verified', urls.length, 'sitemap entries, page metadata, application details and download links')
+for (const name of expectedAssets) {
+  const size = releaseAssets.assets[name].size
+  if (!startHtml.includes(size)) throw new Error('Missing MB size "' + size + '" for ' + name + ' on start.html')
+}
+if (!startHtml.includes('download-safety.html')) throw new Error('Missing download-safety.html link on start.html')
+
+const safetyHtml = pages.get('download-safety.html')
+if (!safetyHtml) throw new Error('Missing download-safety.html')
+for (const secret of [
+  'APPLE_CERTIFICATE', 'TAURI_SIGNING_PRIVATE_KEY', 'APPLE_PASSWORD',
+  'APPLE_ID', 'APPLE_TEAM_ID', 'APPLE_CERTIFICATE_PASSWORD'
+]) {
+  if (safetyHtml.includes(secret)) throw new Error('Secret name leaked on download-safety.html: ' + secret)
+}
+const publicEmail = 'info@golamsorwar.com'
+const publicMailto = 'mailto:' + publicEmail
+for (const name of ['start.html', 'download-safety.html', 'troubleshooting.html', 'index.html']) {
+  const html = pages.get(name)
+  if (!html || !html.includes(publicEmail) || !html.includes('href="' + publicMailto + '"')) {
+    throw new Error('Missing public support email link on ' + name)
+  }
+}
+for (const [file, html] of pages) {
+  for (const [found] of html.matchAll(/mailto:[^"'\s<>)]+/gi)) {
+    if (found.toLowerCase() !== publicMailto) {
+      throw new Error('Unexpected mailto link in ' + file + ': ' + found)
+    }
+  }
+}
+console.log('Verified', urls.length, 'sitemap entries, page metadata, application details, release assets, download links, safety page and support email links')
 
 // People who only want to work with a file should never meet the inside of the application.
 const inside = /\b(crates|apps)\/|\bcargo\b|quirehut-cli|\bSMTP\b|\bAPI\b|\bloopback\b|\b[MG]iB\b|127\.0\.0\.1|\bworker\b|\bnode scripts\b|\bcodecs?\b|\bSQLite\b/
