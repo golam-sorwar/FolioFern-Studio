@@ -94,6 +94,58 @@ fn yes() -> bool {
     true
 }
 
+/// Reads every decoded choice. Both platforms use this so a request is checked the same way,
+/// including where the system screenshot tool is absent.
+fn shot_summary(request: &NativeShotRequest) -> Result<String, FfError> {
+    let mode = match request.mode.as_str() {
+        "area" | "window" | "display" => request.mode.as_str(),
+        _ => return Err(FfError::invalid("choose area, window or display")),
+    };
+    if request.delay_seconds > 10 {
+        return Err(FfError::invalid("the delay can be at most 10 seconds"));
+    }
+    let area = match &request.rect {
+        Some(rect) if rect.w == 0 || rect.h == 0 => return Err(FfError::invalid("the selected area is empty")),
+        Some(rect) => format!(" {},{} {}×{}", rect.x, rect.y, rect.w, rect.h),
+        None => String::new(),
+    };
+    if mode == "display" && request.display.is_some_and(|index| index > 32) {
+        return Err(FfError::invalid("that display is not available"));
+    }
+    let display = request
+        .display
+        .map(|index| format!(" display {index}"))
+        .unwrap_or_default();
+    let pointer = if request.include_pointer {
+        "pointer on"
+    } else {
+        "pointer off"
+    };
+    let shadow = if request.include_shadow {
+        "shadow on"
+    } else {
+        "shadow off"
+    };
+    let window = if request.hide_window {
+        "hide this window"
+    } else {
+        "keep this window"
+    };
+    let name = request.label.as_deref().unwrap_or("screenshot");
+    if name.chars().count() > 120 {
+        return Err(FfError::invalid("the name is too long"));
+    }
+    Ok(format!(
+        "{name}: {mode}{area}{display}, {pointer}, {shadow}, {window}, delay {}s",
+        request.delay_seconds
+    ))
+}
+
+#[cfg(any(test, not(target_os = "macos")))]
+fn unsupported_native_shot(summary: &str) -> FfError {
+    FfError::invalid(format!("native screenshot is not available on this system ({summary})"))
+}
+
 pub fn allowed_control_action(action: &str) -> bool {
     matches!(
         action,
@@ -335,44 +387,48 @@ pub fn capture_window_visibility(
     Ok(false)
 }
 
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub async fn capture_native_shot(
+    _app: AppHandle,
+    _broker: State<'_, Arc<Broker>>,
+    request: NativeShotRequest,
+) -> Result<serde_json::Value, FfError> {
+    let summary = shot_summary(&request)?;
+    Err(unsupported_native_shot(&summary))
+}
+
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn capture_native_shot(
     app: AppHandle,
     broker: State<'_, Arc<Broker>>,
     request: NativeShotRequest,
 ) -> Result<serde_json::Value, FfError> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, broker, request);
-        return Err(FfError::invalid("native screenshot unsupported on this platform"));
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let was_visible = app
-            .get_webview_window("main")
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(true);
-        if request.hide_window {
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.hide();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+    shot_summary(&request)?;
+    let was_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true);
+    if request.hide_window {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.hide();
         }
-        let b = broker.inner().clone();
-        let req = request.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || run_macos_screencapture(&b, &req))
-            .await
-            .map_err(|_| FfError::WorkerCrashed)?;
-        if request.hide_window && was_visible {
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.show();
-                let _ = main.unminimize();
-                let _ = main.set_focus();
-            }
-        }
-        result
+        tokio::time::sleep(std::time::Duration::from_millis(220)).await;
     }
+    let b = broker.inner().clone();
+    let req = request.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || run_macos_screencapture(&b, &req))
+        .await
+        .map_err(|_| FfError::WorkerCrashed)?;
+    if request.hide_window && was_visible {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.show();
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
+    }
+    result
 }
 
 #[cfg(target_os = "macos")]
@@ -468,6 +524,43 @@ mod tests {
         assert_eq!(resolve_toggle_action("paused", "pause"), None);
         assert_eq!(resolve_toggle_action("recording", "resume"), None);
         assert!(!detect_capabilities().controller_exclusion_guaranteed);
+    }
+
+    #[test]
+    fn a_native_shot_request_names_every_choice_and_rejects_an_empty_area() {
+        let request = NativeShotRequest {
+            mode: "area".into(),
+            display: Some(2),
+            rect: Some(ShotRect {
+                x: -100,
+                y: 20,
+                w: 400,
+                h: 300,
+            }),
+            include_pointer: true,
+            include_shadow: false,
+            hide_window: true,
+            delay_seconds: 3,
+            label: Some("Desk".into()),
+        };
+        let summary = shot_summary(&request).unwrap();
+        assert!(summary.contains("Desk"));
+        assert!(summary.contains("area -100,20 400×300"));
+        assert!(summary.contains("display 2"));
+        assert!(summary.contains("pointer on"));
+        assert!(summary.contains("shadow off"));
+        assert!(summary.contains("hide this window"));
+        assert!(summary.contains("delay 3s"));
+        assert!(unsupported_native_shot(&summary)
+            .to_string()
+            .contains("not available on this system"));
+
+        let mut empty = request.clone();
+        empty.rect = Some(ShotRect { x: 1, y: 2, w: 0, h: 8 });
+        assert!(shot_summary(&empty).is_err());
+        let mut odd = request.clone();
+        odd.mode = "whole".into();
+        assert!(shot_summary(&odd).is_err());
     }
 
     #[test]
