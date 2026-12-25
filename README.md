@@ -11,22 +11,37 @@ Free and open source for Windows, macOS and Linux. Works offline, without an acc
 [![Tests](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 
-**[Website](https://golam-sorwar.github.io/QuireHut/)** · [Download](#download) · [User manual](docs/help.md) · [For developers](#for-developers)
+**[Website](https://golam-sorwar.github.io/QuireHut/)** · [What it does](#what-it-does) · [Download](#download) · [First steps](#first-steps) · [For developers and IT](#for-developers-and-it)
 
 </div>
 
 ![A report open in the PDF editor: a paragraph being rewritten above a table, with the page list on the left and text settings on the right](docs/screenshots/show-pdf.webp)
 
+QuireHut brings the file jobs of a working day into one desktop app: correct a contract, shrink a scan for an upload form, match payments to orders, or cut a video. Your files are processed on your own computer.
+
+- **Private.** No upload, no account and no usage tracking.
+- **Careful.** Results are saved as a new copy unless you choose to replace a file.
+- **Honest.** If something could not be kept or done, QuireHut tells you.
+
 ## What it does
 
-- **PDFs:** edit text, reorder pages, fill and sign forms, redact, compare and compress.
-- **Pictures and scans:** resize, crop, convert and make scanned text searchable.
-- **Spreadsheets:** compare two tables, or take a table out of a PDF into Excel.
-- **Video and sound:** convert, cut and join files, or record your screen.
-- **Markdown:** write with a live preview and save as PDF, Word or HTML.
-- **Many files at once:** repeat the same steps on a whole folder.
+| You want to | QuireHut can |
+| --- | --- |
+| **Work with PDFs** | Rewrite text, reorder pages, comment, fill and sign forms, redact, compare and compress |
+| **Prepare pictures** | Resize, crop, convert, remove a background and meet an upload limit |
+| **Use paper documents** | Straighten a photo of a page and make scanned text searchable |
+| **Check spreadsheets** | Compare two tables, find missing or changed rows, take tables out of a PDF into Excel |
+| **Edit video and sound** | Convert, cut, join, add subtitles and record your screen |
+| **Write documents** | Use Markdown with a live preview and save as PDF, Word or HTML |
+| **Handle many files** | Repeat the same steps on a folder, rename, sync and verify copies |
 
-Your files are processed on your computer. [See each tool at work](https://golam-sorwar.github.io/QuireHut/tools.html).
+| Compare spreadsheets | Straighten a photographed page |
+| --- | --- |
+| ![Orders compared with payments: totals for matched, changed and missing rows above each changed amount](docs/screenshots/data-studio.webp) | ![Four adjustable corners outline a photographed receipt before straightening](docs/screenshots/scan.webp) |
+| **Cut and convert video** | **Write with a live preview** |
+| ![A video preview above a timeline with adjustable start and end points, beside format and size settings](docs/screenshots/video.webp) | ![Markdown source for a garden plan beside a live preview of its table and flowchart](docs/screenshots/markdown.webp) |
+
+The pictures show the version in development. [Step-by-step guides](https://golam-sorwar.github.io/QuireHut/tools.html) · [Supported formats](docs/formats.md) · [What it can't do yet](docs/limitations.md)
 
 <a id="install"></a>
 
@@ -50,13 +65,49 @@ If your system shows a warning, follow the [installation guide](docs/start.md). 
 2. **Search** for what you want to do, such as "compress" or "merge".
 3. **Save a copy** and check the result.
 
-Need help? Read the [user manual](docs/help.md), [troubleshooting](docs/troubleshooting.md) or [what QuireHut can't do yet](docs/limitations.md).
+More help: [user manual](docs/help.md) · [keyboard shortcuts](docs/shortcuts.md) · [troubleshooting](docs/troubleshooting.md) · [privacy and local storage](docs/privacy.md)
 
-## For developers
+## For developers and IT
 
-QuireHut also has a [command line](docs/cli.md) and [developer tools](docs/developer-tools.md), including a local email sandbox.
+### Command line
 
-To build it yourself, install the [prerequisites](CONTRIBUTING.md#set-up) first. On Windows, use `scripts\dev.cmd` for the last step.
+The same engines run without the window, for scripts and scheduled jobs.
+
+```console
+$ quirehut-cli compress --max 200KB scan.pdf -o out
+scan.pdf -> scan-compressed.pdf (172557 bytes)
+  note: picture-quality pictures were saved at up to 96 DPI with quality 85
+
+$ quirehut-cli recognise letters.pdf -o out
+letters.pdf -> letters-searchable.pdf (183451 bytes)
+  note: recognised 64 words on 2 pages, 1 uncertain
+```
+
+[Command line reference](docs/cli.md)
+
+### Developer tools
+
+Format JSON, generate types, test regular expressions and inspect logs. The local **Email Sandbox** catches the mail your app sends, so you can test it without reaching a real inbox. [Developer tools guide](docs/developer-tools.md)
+
+### How it is built
+
+```mermaid
+flowchart LR
+  Page["Page<br>Vue, no file access"] --> Broker["Broker<br>files, sessions, settings"]
+  Broker --> Queue["Queue<br>runs and limits jobs"]
+  CLI["Command line"] --> Queue
+  Queue --> Workers["Workers<br>open and process files"]
+```
+
+- **Rust and Tauri**, with a Vue interface. PDFium draws PDFs, Tesseract reads scans and FFmpeg handles video.
+- **Files are opened in separate worker processes**, so a damaged file does not take the app down.
+- **PDF edits are checked.** The page is read again, and an edit that touched anything else is refused.
+
+[Architecture](docs/architecture.md) · [Security model](docs/security.md) · [Performance](docs/performance.md) · [Limits in full](docs/limits-reference.md)
+
+### Build from source
+
+Install the [prerequisites](CONTRIBUTING.md#set-up), then:
 
 ```sh
 git clone https://github.com/golam-sorwar/QuireHut.git
@@ -66,7 +117,11 @@ pnpm --dir apps/desktop install --frozen-lockfile
 scripts/dev.sh
 ```
 
-[Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [Report a problem or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose)
+On Windows, use `scripts\dev.cmd` for the last step.
+
+## Contribute
+
+[Report a problem or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose), or read [how to contribute](CONTRIBUTING.md). Please [report security issues privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new). [Changes in each version](CHANGELOG.md)
 
 ## Licence
 
