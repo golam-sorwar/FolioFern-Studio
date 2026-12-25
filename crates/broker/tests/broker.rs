@@ -533,11 +533,11 @@ fn merge_protect_unlock_split() {
             let p = e.path();
             if p.is_dir() {
                 todo.push(p)
-            } else if p.file_name().is_some_and(|name| name == "lock") {
-                // Windows denies reads of the exclusive lock. It must contain no bytes.
+            } else if ["lock", "email-sandbox.lock"].iter().any(|name| p.ends_with(name)) {
+                // Windows denies reads of the exclusive locks. They must contain no bytes.
                 assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
             } else {
-                let b = std::fs::read(&p).unwrap();
+                let b = std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
                 assert!(!b.windows(7).any(|w| w == b"open me"));
             }
         }
