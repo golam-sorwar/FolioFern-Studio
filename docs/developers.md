@@ -48,4 +48,10 @@ Follow the printed local URL including `/QuireHut/`. Run `npm run dev` for live 
 
 Add a regression test for changes in behaviour. Use `scripts/test.sh` or `scripts\test.cmd` for the application suite. Include the steps you tried, expected and actual results, operating system and anything unverified in your pull request. Open it from your fork against **main**. Only the maintainer can push directly.
 
+### GitHub checks
+
+Every pull request needs **CI result**. Website changes under `docs/`, the Pages and website workflows, and edits limited to the README or changelog run the website build and link checks without starting desktop runners. Application changes run preflight checks followed by the Linux, Windows and macOS jobs. A pull request that changes the site and the application runs both.
+
+Merging does not repeat the desktop suite. Pages builds and deploys site changes from `main`. For a direct push or release candidate, use **Actions → ci → Run workflow** on `main` to run both suites. Automated publication requires that full run on the exact release commit.
+
 [Contribution rules](https://github.com/golam-sorwar/QuireHut/blob/main/CONTRIBUTING.md) · [Code of conduct](https://github.com/golam-sorwar/QuireHut/blob/main/CODE_OF_CONDUCT.md) · [Engineering constraints](https://github.com/golam-sorwar/QuireHut/blob/main/docs/specification-notes.md) · [Release process](https://github.com/golam-sorwar/QuireHut/blob/main/docs/signing.md)
