@@ -306,7 +306,7 @@ A table you checked under **Choose tables in a PDF** can be opened here with its
 
 Dates follow the chosen date convention, so `01/02/2025` read as day/month or month/day is compared by calendar day, not by its letters. Amounts such as 1,234.50, 2,300.00, $250, USD 250 and (40.00) are read with a dot as the decimal mark. One that could mean two numbers, such as 13,734 or 12,50, is left out of the totals and transforms and listed rather than guessed as 13.734. Save an Excel or JSON report to keep your review decisions.
 
-**Check currency totals manually.** Version 0.6.0 can group a sign such as `$` under the default currency. Verify each currency against the source files, especially when amounts have missing or mixed currency codes.
+**Check currency totals manually.** Earlier versions such as 0.6.0 could group a sign such as `$` under the default currency. Verify each currency against the source files, especially when amounts have missing or mixed currency codes.
 
 ## Updates
 
