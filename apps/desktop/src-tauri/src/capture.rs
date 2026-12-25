@@ -482,7 +482,10 @@ mod tests {
     fn fractional_elapsed_ms_is_rejected_and_a_whole_number_is_kept() {
         assert!(serde_json::from_str::<CaptureSessionState>(r#"{"elapsedMs": 1.5}"#).is_err());
         assert!(serde_json::from_str::<CaptureSessionState>(r#"{"elapsedMs": -1}"#).is_err());
-        let kept: CaptureSessionState = serde_json::from_str(r#"{"elapsedMs": 1500, "phase": "recording"}"#).unwrap();
+        let kept: CaptureSessionState = serde_json::from_str(
+            r#"{"sessionId":"s","phase":"recording","elapsedMs":1500,"bytes":12,"micOn":true,"micMuted":false,"computerAudio":"off","cameraOn":false,"drawMode":false,"sourceLabel":"Window","controllerOpen":true,"excludedFromCapture":false}"#,
+        )
+        .unwrap();
         assert_eq!(kept.elapsed_ms, 1500);
         assert_eq!(kept.phase, "recording");
     }
