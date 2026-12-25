@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue';
+import type { IconName } from '@/lib/icons';
 /** Offline table preparation, column mapping, comparison review, and export. */
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
@@ -64,11 +66,11 @@ const props = defineProps<{
   initialReport?: ReconcileReport | null;
 }>();
 
-const STEPS: Array<{ id: StepId; label: string }> = [
-  { id: 'open', label: '1. Open' },
-  { id: 'match', label: '2. Match columns' },
-  { id: 'review', label: '3. Review' },
-  { id: 'save', label: '4. Save' },
+const STEPS: Array<{ id: StepId; label: string; icon: IconName }> = [
+  { id: 'open', label: '1. Open', icon: 'open' },
+  { id: 'match', label: '2. Match columns', icon: 'link' },
+  { id: 'review', label: '3. Review', icon: 'checklist' },
+  { id: 'save', label: '4. Save', icon: 'save' },
 ];
 
 const ROW_HEIGHT = 32;
@@ -1135,7 +1137,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 
 <template>
   <section class="studio" aria-label="Data Studio">
-    <header class="topbar">
+    <header class="topbar fit-760">
       <div class="row title-row">
         <h1>Data Studio</h1>
         <span v-if="busy" class="pill busy-pill" role="status" aria-live="polite">{{ busy }}</span>
@@ -1154,11 +1156,13 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
           class="step-btn"
           :aria-selected="step === item.id"
           :aria-current="step === item.id ? 'step' : undefined"
+          :aria-label="item.label"
+          :title="item.label"
           :disabled="!canOpen(item.id)"
           @click="goStep(item.id)"
           @keydown="onStepKeydown($event, index)"
         >
-          {{ item.label }}
+          <AppIcon :name="item.icon" :size="18" /><span class="bar-word">{{ item.label }}</span>
         </button>
       </nav>
       <p v-if="sensitive && settings.keepUnsaved" class="hint" role="status">
@@ -1916,7 +1920,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
       </ul>
 
       <div class="workspace-card">
-        <div class="toolbar wrap">
+        <div class="toolbar wrap fit-1280">
           <div class="pill-group" role="group" aria-label="Filter by status">
             <button
               v-for="key in ['all', 'matched', 'changed', 'left-only', 'right-only', 'ambiguous', 'invalid'] as const"
@@ -1949,17 +1953,21 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
               type="button"
               class="btn"
               :disabled="!decisionStack || !canUndoDecision(decisionStack)"
+              aria-label="Undo"
+              title="Undo"
               @click="undoLastDecision"
             >
-              Undo
+              <AppIcon name="undo" :size="18" /><span class="bar-word">Undo</span>
             </button>
             <button
               type="button"
               class="btn"
               :disabled="!decisionStack || !canRedoDecision(decisionStack)"
+              aria-label="Redo"
+              title="Redo"
               @click="redoLastDecision"
             >
-              Redo
+              <AppIcon name="redo" :size="18" /><span class="bar-word">Redo</span>
             </button>
           </div>
         </div>
@@ -2137,10 +2145,12 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 }
 
 .step-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   min-height: 30px;
   padding: 0 12px;
   border-radius: 7px;
-  font-weight: 550;
   color: var(--muted);
   white-space: nowrap;
 }

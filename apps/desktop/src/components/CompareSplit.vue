@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { IconName } from '@/lib/icons';
 /** Original and result at the same spot: behind a divider, side by side, or as their difference. */
 import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch, watchEffect } from 'vue';
 import type { PictureDifference } from '@/bindings/PictureDifference';
@@ -19,10 +20,10 @@ export interface Side {
 }
 const props = defineProps<{ before: Side; after: Side | null }>();
 type View = 'split' | 'beside' | 'difference';
-const views: { value: View; label: string }[] = [
-  { value: 'split', label: 'Divider' },
-  { value: 'beside', label: 'Side by side' },
-  { value: 'difference', label: 'Difference' },
+const views: { value: View; label: string; icon: IconName }[] = [
+  { value: 'split', label: 'Divider', icon: 'contrast' },
+  { value: 'beside', label: 'Side by side', icon: 'compare' },
+  { value: 'difference', label: 'Difference', icon: 'layers' },
 ];
 const view = ref<View>('split'),
   boost = ref<'1' | '8' | '32'>('8');
@@ -122,8 +123,8 @@ defineExpose({ stage });
 </script>
 <template>
   <div class="compare">
-    <div class="bar" role="toolbar" aria-label="Comparison">
-      <SegmentedControl v-model="view" label="Comparison" :options="views" />
+    <div class="bar fit-560" role="toolbar" aria-label="Comparison">
+      <SegmentedControl v-model="view" label="Comparison" named :options="views" />
       <SegmentedControl
         v-if="view === 'difference'"
         v-model="boost"

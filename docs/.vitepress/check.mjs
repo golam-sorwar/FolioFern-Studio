@@ -1,6 +1,7 @@
 // Check the rendered URLs, including anchors and the /QuireHut/ project prefix.
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { everyday, technical } from './audience.mjs'
 
 const dist = '.vitepress/dist'
 const files = new Set(readdirSync(dist, { recursive: true }).map(name => name.replaceAll('\\', '/')))
@@ -68,3 +69,20 @@ for (const name of [
   if (!pages.get('start.html').includes('href="' + link + '"')) throw new Error('Missing download for ' + name)
 }
 console.log('Verified', urls.length, 'sitemap entries, page metadata, application details and download links')
+
+// People who only want to work with a file should never meet the inside of the application.
+const inside = /\b(crates|apps)\/|\bcargo\b|quirehut-cli|\bSMTP\b|\bAPI\b|\bloopback\b|\b[MG]iB\b|127\.0\.0\.1|\bworker\b|\bnode scripts\b|\bcodecs?\b|\bSQLite\b/
+for (const name of everyday) {
+  readFileSync(name + '.md', 'utf8').split('\n').forEach((line, i) => {
+    // The address of a link is not prose.
+    const found = line.replace(/\]\([^)]*\)/g, ']').match(inside)
+    if (found) {
+      throw new Error(name + '.md:' + (i + 1) + ' says “' + found[0] + '”. Move technical details to a technical page (see audience.mjs)')
+    }
+  })
+}
+for (const file of pages.keys()) {
+  const name = file.replace('.html', '')
+  if (name !== '404' && everyday.includes(name) === technical.includes(name)) throw new Error('Choose the readers of ' + file + ' in audience.mjs')
+}
+console.log('Verified plain words on', everyday.length, 'everyday pages, apart from', technical.length, 'technical pages')

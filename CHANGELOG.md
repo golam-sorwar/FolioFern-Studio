@@ -2,7 +2,15 @@
 
 ## Website · Unreleased
 
+- A light new look in the logo's colours, with a calm moving background you can pause. The home page shows PDF editing, a picture comparison to drag, a payment check, video cutting and the Email Sandbox at work on sample files.
+- The end of the home page shows what stays on your computer, answers common questions beside the help pages, and lets developers try four commands with their real replies.
+- Everyday guides and technical pages are separate, each with its own menu. File limits and what QuireHut can't do yet are explained in plain words.
 - Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
+
+## Application · Unreleased
+
+- Bars of tools show an icon beside each name in a large window, and icons alone when the window is too narrow for every name. Hold the pointer over an icon to read its name.
+- The names of buttons and tabs use a lighter, calmer weight in every tool.
 
 ## 0.6.1 · Financial accuracy and post-release fixes
 

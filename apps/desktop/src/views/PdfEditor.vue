@@ -57,7 +57,7 @@ const modes: { id: Mode; label: string; icon: IconName }[] = [
   { id: 'pages', label: 'Pages', icon: 'grid' },
 ];
 const editModes: { id: 'edit' | 'add'; label: string; icon: IconName }[] = [
-  { id: 'edit', label: 'Edit text', icon: 'pen' },
+  { id: 'edit', label: 'Edit text', icon: 'edit-text' },
   { id: 'add', label: 'Add', icon: 'text' },
 ];
 const moreTools = (
@@ -683,7 +683,7 @@ useShortcuts({
 <template>
   <div class="editor" :class="{ norail: !railOpen || ed.mode.value === 'pages', quiet }" @keydown="keys">
     <h1 class="sr">PDF editor · {{ props.tab.title }}</h1>
-    <div class="strip" role="toolbar" aria-label="PDF tools">
+    <div class="strip fit-1280" role="toolbar" aria-label="PDF tools">
       <button
         type="button"
         class="icon-btn"
@@ -709,11 +709,11 @@ useShortcuts({
           :title="m.label"
           @click="chooseMode(m.id)"
         >
-          <AppIcon :name="m.icon" :size="18" /><span>{{ m.label }}</span>
+          <AppIcon :name="m.icon" :size="18" /><span class="bar-word">{{ m.label }}</span>
         </button>
       </div>
       <button type="button" class="btn protect" aria-label="Protect" title="Protect" @click="useMore('protect')">
-        <AppIcon name="lock" :size="18" /><span>Protect</span>
+        <AppIcon name="lock" :size="18" /><span class="bar-word">Protect</span>
       </button>
       <div v-if="ed.mode.value === 'edit' || ed.mode.value === 'add'" class="seg" role="group" aria-label="Editing">
         <button
@@ -725,7 +725,7 @@ useShortcuts({
           :title="m.label"
           @click="chooseMode(m.id)"
         >
-          <AppIcon :name="m.icon" :size="18" /><span>{{ m.label }}</span>
+          <AppIcon :name="m.icon" :size="18" /><span class="bar-word">{{ m.label }}</span>
         </button>
       </div>
       <div class="more" @focusout="leaveMenu">
@@ -734,11 +734,13 @@ useShortcuts({
           class="btn"
           ref="moreButton"
           aria-label="More"
+          title="More"
           aria-haspopup="menu"
           :aria-expanded="more"
           @click="toggleMenu('more')"
         >
-          <span>More</span><AppIcon name="chevron-down" :size="16" />
+          <AppIcon class="dots" name="more" :size="18" /><span class="bar-word">More</span
+          ><AppIcon class="bar-word" name="chevron-down" :size="16" />
         </button>
         <div
           v-if="more"
@@ -808,7 +810,7 @@ useShortcuts({
       </button>
       <div class="save" @focusout="leaveMenu">
         <button type="button" class="btn primary" aria-label="Save a copy" :title="hint('save')" @click="save">
-          <AppIcon name="save" :size="18" /><span>Save a copy</span></button
+          <AppIcon name="save" :size="18" /><span class="bar-word">Save a copy</span></button
         ><button
           type="button"
           class="btn primary arrow"
@@ -855,9 +857,11 @@ useShortcuts({
           :aria-controls="prefix + 'panel-pages'"
           :tabindex="side === 'pages' ? 0 : -1"
           :aria-selected="side === 'pages'"
+          aria-label="Pages"
+          title="Pages"
           @click="side = 'pages'"
         >
-          Pages</button
+          <AppIcon name="grid" :size="18" /><span class="rail-word">Pages</span></button
         ><button
           type="button"
           role="tab"
@@ -865,9 +869,11 @@ useShortcuts({
           :aria-controls="prefix + 'panel-outline'"
           :tabindex="side === 'outline' ? 0 : -1"
           :aria-selected="side === 'outline'"
+          aria-label="Bookmarks"
+          title="Bookmarks"
           @click="side = 'outline'"
         >
-          Bookmarks
+          <AppIcon name="bookmark" :size="18" /><span class="rail-word">Bookmarks</span>
         </button>
       </div>
       <div
@@ -1203,7 +1209,26 @@ useShortcuts({
   display: flex;
   align-items: center;
   gap: 7px;
+  padding: 0 8px;
+}
+.strip .btn:not(.arrow) {
   padding: 0 9px;
+}
+.strip .dots {
+  stroke-width: 2.6;
+}
+@container fit-1280 (min-width: 1280px) {
+  .strip .dots {
+    display: none;
+  }
+  .strip .seg button {
+    gap: 5px;
+    padding: 0 6px;
+  }
+  .strip .btn:not(.arrow) {
+    gap: 5px;
+    padding: 0 10px;
+  }
 }
 .strip .seg button[aria-pressed='true'] {
   background: var(--raised);
@@ -1284,6 +1309,10 @@ useShortcuts({
 .rail .seg button {
   padding: 0 4px;
   font-size: 13px;
+}
+.rail .seg svg {
+  display: none;
+  margin: 0 auto;
 }
 .thumbs {
   flex: 1;
@@ -1535,15 +1564,6 @@ useShortcuts({
 .strip .seg {
   flex-wrap: wrap;
 }
-@media (max-width: 1440px) {
-  .strip .seg button {
-    padding: 0 7px;
-  }
-  .strip .seg button svg,
-  .strip .protect span {
-    display: none;
-  }
-}
 @media (max-width: 1100px) {
   .editor {
     grid-template-columns: 148px minmax(0, 1fr) 264px;
@@ -1551,38 +1571,14 @@ useShortcuts({
   .norail {
     grid-template-columns: minmax(0, 1fr) 264px;
   }
+  .rail .seg svg {
+    display: block;
+  }
+  .rail-word {
+    display: none;
+  }
   .quiet {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-@media (max-width: 1220px) {
-  .strip .seg button {
-    padding: 0 5px;
-    font-size: 13px;
-  }
-  .save .btn span {
-    display: none;
-  }
-  .strip {
-    gap: 2px;
-    padding: 0 6px;
-  }
-  .strip .btn:not(.primary) {
-    padding: 0 9px;
-  }
-  .save {
-    margin-left: 2px;
-  }
-}
-@media (max-width: 970px) {
-  .strip .icon-btn {
-    width: 28px;
-  }
-  .strip .btn:not(.arrow) {
-    padding: 0 6px;
-  }
-  .strip .more .btn svg {
-    display: none;
   }
 }
 @media (max-width: 760px) {

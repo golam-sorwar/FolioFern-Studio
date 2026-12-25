@@ -1497,7 +1497,6 @@ dd {
   border-radius: var(--r);
   border: 1px solid var(--line);
   font-size: 12.5px;
-  font-weight: 550;
 }
 .tiles svg {
   color: var(--action);

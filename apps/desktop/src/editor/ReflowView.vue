@@ -180,9 +180,15 @@ onUnmounted(() => {
 </script>
 <template>
   <section class="reflow" :class="`theme-${contrast}`" aria-label="Reflowed reading" @keydown.esc.stop="leave">
-    <header class="bar" role="toolbar" aria-label="Reflow settings">
-      <button type="button" class="btn" @click="leave">
-        <AppIcon name="left" :size="15" />Return to page {{ label(current.page) }}
+    <header class="bar fit-900" role="toolbar" aria-label="Reflow settings">
+      <button
+        type="button"
+        class="btn"
+        :aria-label="`Return to page ${label(current.page)}`"
+        :title="`Return to page ${label(current.page)}`"
+        @click="leave"
+      >
+        <AppIcon name="left" :size="15" /><span class="bar-word">Return to page {{ label(current.page) }}</span>
       </button>
       <label class="setting">
         <span>Type size</span>

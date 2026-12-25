@@ -9,7 +9,7 @@ QuireHut is a desktop application for PDFs and pictures. Three promises decide e
 1. Read [docs/architecture.md](docs/architecture.md) and [docs/specification-notes.md](docs/specification-notes.md). The second lists what must never happen.
 2. Run `node scripts/setup.mjs` once. It fetches the pinned engines and turns on the checks before a commit and a push.
 3. Look for existing code that does the job. Most helpers already exist in `crates/core`, `crates/pdf` or `apps/desktop/src/lib`.
-4. Check [docs/limitations.md](docs/limitations.md) before calling something a bug or a missing feature.
+4. Check [docs/limitations-reference.md](docs/limitations-reference.md) before calling something a bug or a missing feature.
 
 5. Look at `git status -sb`, the latest commit and running builds. Keep changes that are not yours. Never reset, clean, push, publish or tag without being asked.
 
@@ -126,11 +126,14 @@ Use a branch and a pull request unless the owner asked for a direct push. Fill i
 | When you change | Update |
 | --- | --- |
 | Something people see or use | `CHANGELOG.md`, `docs/help.md`, and the README if it is a main feature |
-| What is supported, or a gap | `docs/limitations.md`, `docs/formats.md` |
+| What is supported, or a gap | `docs/limitations-reference.md` in full, and `docs/limitations.md` and `docs/formats.md` in plain words |
+| A limit | `docs/limits-reference.md` with its source, and `docs/limits.md` in plain words |
 | Structure or an engine | `docs/architecture.md` and the table above |
 | Protection, permissions or parsing | `SECURITY.md` |
 | Speed or memory | `docs/performance.md` and `docs/benchmarks.md`, with numbers you measured |
 | Working notes, progress and release evidence | `.private/`, which Git ignores. Never `docs` or a commit. A gap that people notice also goes in `docs/limitations.md` |
+
+Keep two kinds of readers apart. Everyday pages explain what a person sees and does, without code, file paths or developer terms. Technical details go to the technical pages. `docs/.vitepress/audience.mjs` lists both, and the site build checks the words.
 
 Write short sentences in plain English. Mark partial things as partial. Never write a number, a test result or a supported system that you have not seen.
 

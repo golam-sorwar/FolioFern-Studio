@@ -3941,6 +3941,80 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
       'The search box can’t be reached with Tab',
     );
   },
+  /** Every bar of tools: icons alone in a small window, each name beside its icon in a large one, and never cut off. */
+  async 'tool-bars'({ page, answer, shot, tool, view, studio, choose, press }) {
+    const sizes = [[900, 600], [1024, 640], [1280, 800], [1512, 900], [1720, 1000]];
+    const check = async (what, bars, row = true) => {
+      const named = [];
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(150);
+        const found = await view().evaluate((host) => {
+          const shown = (e) => e.getClientRects().length > 0;
+          return [...host.querySelectorAll('[class*="fit-"]')].filter((bar) => shown(bar) && bar.querySelector('.bar-word')).map((bar) => {
+            const edge = bar.getBoundingClientRect();
+            return {
+              rows: new Set([...bar.querySelectorAll('button')].filter(shown).filter((e) => !e.closest('.menu')).map((e) => Math.round((e.getBoundingClientRect().top + e.getBoundingClientRect().bottom) / 12))).size,
+              cut: [...bar.querySelectorAll('button')].filter(shown).filter((e) => e.getBoundingClientRect().right > edge.right + 1).length,
+              tools: [...bar.querySelectorAll('button:has(.bar-word)')].filter(shown).map((e) => ({
+                name: e.getAttribute('aria-label') ?? '',
+                hint: e.title,
+                icon: [...e.querySelectorAll('svg')].some(shown),
+                word: [...e.querySelectorAll('span.bar-word')].some(shown),
+                weight: getComputedStyle(e).fontWeight,
+              })),
+            };
+          });
+        });
+        assert.equal(found.length, bars, `${what} at ${width}px`);
+        for (const { cut, rows, tools } of found) {
+          assert.equal(cut, 0, `${what}: tools are cut off at ${width}px`);
+          if (row) assert.equal(rows, 1, `${what}: the tools take a second row at ${width}px`);
+          for (const t of tools) {
+            assert.ok(t.name && t.hint, `${what}: a tool has no name or hint: ${JSON.stringify(t)}`);
+            // The menu for more tools is the only one whose icon stands in for its name.
+            assert.ok(t.icon, `${what}: ${t.name} has no icon at ${width}px`);
+            assert.equal(t.weight, '400', `${what}: ${t.name} is bold`);
+            assert.equal(t.word, tools[0].word, `${what}: only some names are shown at ${width}px`);
+          }
+        }
+        named.push(found.map((f) => f.tools[0].word));
+        await shot(`bar-${what}-${width}`);
+      }
+      assert.ok(named.at(-1).every(Boolean), `${what}: names are missing in a large window`);
+      return named;
+    };
+    await answer('survey.pdf');
+    await page.keyboard.press('ControlOrMeta+o');
+    await page.getByRole('toolbar', { name: 'PDF tools' }).getByRole('tab', { name: 'Edit', exact: true }).click();
+    const pdf = await check('pdf', 1);
+    assert.deepEqual(pdf.flat(), [false, false, false, true, true]);
+    await answer('hills.jpg');
+    await page.keyboard.press('ControlOrMeta+o');
+    await page.getByRole('toolbar', { name: 'Image tools' }).waitFor();
+    assert.equal((await check('image', 1))[0][0], false);
+    await tool('Compare documents');
+    await choose('survey.pdf', 'survey-revised.pdf');
+    await press('Compare');
+    await view().getByRole('radio', { name: 'Side by side' }).waitFor();
+    await check('compare', 1);
+    await tool('Data Studio');
+    await check('data', 1);
+    await tool('Developer Tools');
+    await check('developer', 1);
+    await view().getByRole('tab', { name: /Email Sandbox/ }).click();
+    await view().getByRole('searchbox', { name: 'Search emails' }).waitFor();
+    await check('email', 2);
+    await tool('Files');
+    await check('files', 1);
+    await tool('Capture and record', 'Capture & Record');
+    await check('capture', 1);
+    await studio();
+    await press('New document');
+    await page.getByRole('toolbar', { name: 'Markdown tools' }).waitFor();
+    await check('markdown', 1);
+  },
+
   async 'small-window'({ page, answer, shot, tool, view }) {
     await page.setViewportSize({ width: 900, height: 600 });
     // Reading that takes a moment is shown, by name.
@@ -4077,7 +4151,7 @@ const expected = `
   images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
   objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
   languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
-  studio drawings papers device profiles jam clips access small-window developer-tools data-studio updates reviewed-ledger
+  studio drawings papers device profiles jam clips access tool-bars small-window developer-tools data-studio updates reviewed-ledger
 `
   .trim()
   .split(/\s+/);

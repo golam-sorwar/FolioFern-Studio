@@ -2,15 +2,15 @@
 
 ## The application still shows an old version
 
-Compare the version with the [latest published release](https://github.com/golam-sorwar/QuireHut/releases/latest). A changelog entry on the development branch can appear before installers are published. Quit all running copies. On macOS, eject the disk image, select QuireHut in Applications and press **⌘I**. Launch that copy directly and check that your Dock shortcut opens the same one.
+Compare the version with the [latest published release](https://github.com/golam-sorwar/QuireHut/releases/latest). A new feature can be described here before its installer is published. Quit all running copies. On macOS, eject the disk image, select QuireHut in Applications and press **⌘I**. Launch that copy directly and check that your Dock shortcut opens the same one.
 
 ## The installer shows a warning
 
-Windows and macOS can warn about an unknown publisher. Check that the filename matches [your computer](start.md), confirm that it came from the official release and [compare the checksum](start.md#check-the-download). An updater signature is separate from an operating system's publisher certificate. Follow your organisation's device policy. If you cannot establish the source, stop. Keep system protections enabled.
+Windows and macOS can warn about an unknown publisher. Check that the filename matches [your computer](start.md), confirm that it came from the official release and [compare the checksum](start.md#check-the-download). Follow your organisation's device policy. If you cannot establish the source, stop. Keep system protections enabled.
 
 ## Linux cannot open the package
 
-Check the [Linux downloads](start.md). The Debian package requires Ubuntu 24.04 or Debian 13 or later. For other recent x64 distributions, try the AppImage. If an AppImage cannot use FUSE, try the extraction mode from the directory containing the verified file.
+Check the [Linux downloads](start.md). The Debian package requires Ubuntu 24.04 or Debian 13 or later. For other recent x64 distributions, try the AppImage. If the AppImage does not start, open a terminal in its folder and run these commands.
 
 ```sh
 chmod +x QuireHut-linux-x64.AppImage
@@ -27,4 +27,4 @@ Check [capture permissions and platform support](help.md#capture). Microphone an
 
 ## A file or language is unavailable
 
-Check [formats](formats.md), [optional models](models.md) and [known limitations](limitations.md). For a reproducible problem, [submit an issue](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your version, operating system and a small made-up example. [Report vulnerabilities privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new).
+Check [formats](formats.md), [optional models](models.md) and [known limitations](limitations.md). If the problem happens every time, [report it](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your version, operating system and a small made-up example. [Report a security problem privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new).

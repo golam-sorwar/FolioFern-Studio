@@ -477,7 +477,6 @@ function openBatch() {
   padding: 0 10px;
   border-radius: var(--r);
   color: var(--muted);
-  font-weight: 550;
   white-space: nowrap;
   transition:
     background var(--fast),
@@ -592,7 +591,6 @@ main:focus-visible,
   height: 100%;
   padding: 0 6px 0 11px;
   font-size: 13px;
-  font-weight: 550;
 }
 .tab > button:first-child svg {
   flex: none;

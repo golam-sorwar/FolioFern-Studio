@@ -280,7 +280,6 @@ img {
   border-radius: var(--r);
   border: 1px solid var(--line);
   background: var(--raised);
-  font-weight: 550;
   white-space: nowrap;
   box-shadow: var(--shadow-1);
   transition:
@@ -356,7 +355,6 @@ img {
 }
 .link {
   color: var(--action);
-  font-weight: 550;
   text-decoration: underline;
   text-decoration-color: transparent;
   text-underline-offset: 3px;
@@ -486,7 +484,6 @@ input::-webkit-inner-spin-button {
   padding: 0 10px;
   border-radius: 7px;
   color: var(--muted);
-  font-weight: 550;
   white-space: nowrap;
   transition:
     background var(--fast),
@@ -505,6 +502,51 @@ input::-webkit-inner-spin-button {
 [data-theme='contrast'] .seg > button[aria-selected='true'] {
   background: #000;
   color: #fff;
+}
+
+/*
+ * Bars of tools. A control shows its icon and its name, and its icon alone when the bar is too narrow for every name.
+ * The number is the width at which all names of that bar fit. A control keeps its label and its hint.
+ */
+.fit-560 {
+  container: fit-560 / inline-size;
+}
+.fit-760 {
+  container: fit-760 / inline-size;
+}
+.fit-900 {
+  container: fit-900 / inline-size;
+}
+.fit-1120 {
+  container: fit-1120 / inline-size;
+}
+.fit-1280 {
+  container: fit-1280 / inline-size;
+}
+@container fit-560 not (min-width: 560px) {
+  .bar-word {
+    display: none;
+  }
+}
+@container fit-760 not (min-width: 760px) {
+  .bar-word {
+    display: none;
+  }
+}
+@container fit-900 not (min-width: 900px) {
+  .bar-word {
+    display: none;
+  }
+}
+@container fit-1120 not (min-width: 1120px) {
+  .bar-word {
+    display: none;
+  }
+}
+@container fit-1280 not (min-width: 1280px) {
+  .bar-word {
+    display: none;
+  }
 }
 
 .badge {

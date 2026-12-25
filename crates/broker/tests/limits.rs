@@ -1,5 +1,5 @@
 //! There are no quotas. Limits that remain protect the computer or belong to a file format, and
-//! docs/limits.md lists them. These tests keep both statements true.
+//! docs/limits-reference.md lists them. These tests keep both statements true.
 use ff_broker::*;
 use ff_core::*;
 use serde_json::{json, Value};
@@ -121,7 +121,7 @@ fn documents_may_have_more_pages_columns_and_sheets_than_before() {
 #[test]
 fn the_list_of_limits_matches_the_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let doc = std::fs::read_to_string(root.join("docs/limits.md")).unwrap();
+    let doc = std::fs::read_to_string(root.join("docs/limits-reference.md")).unwrap();
     let mut rows = 0;
     let doc = doc.replace("\\|", "|");
     for l in doc.lines().filter(|l| l.starts_with("| ") && l.contains("`crates/")) {
@@ -130,7 +130,7 @@ fn the_list_of_limits_matches_the_code() {
         let source = std::fs::read_to_string(root.join(file)).unwrap_or_else(|_| panic!("{file} is gone"));
         assert!(
             source.contains(text),
-            "{file} no longer contains “{text}”; update docs/limits.md"
+            "{file} no longer contains “{text}”; update docs/limits-reference.md"
         );
         assert!(
             [

@@ -189,7 +189,6 @@ onBeforeUnmount(() => {
   background: var(--raised);
   color: var(--ink);
   font-size: 12px;
-  font-weight: 500;
   cursor: pointer;
 }
 .ctrl:hover {

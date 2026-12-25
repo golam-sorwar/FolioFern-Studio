@@ -863,7 +863,7 @@ useShortcuts({
 <template>
   <div class="studio">
     <h1 class="sr">Image studio · {{ tab.title }}</h1>
-    <div class="strip" role="toolbar" aria-label="Image tools">
+    <div class="strip fit-1120" role="toolbar" aria-label="Image tools">
       <div class="seg" role="tablist" aria-label="Tools">
         <button
           v-for="p in panels"
@@ -875,7 +875,7 @@ useShortcuts({
           :aria-selected="panel === p.id"
           @click="panel = p.id"
         >
-          <AppIcon :name="p.icon" :size="18" /><span>{{ p.label }}</span>
+          <AppIcon :name="p.icon" :size="18" /><span class="bar-word">{{ p.label }}</span>
         </button>
       </div>
       <span class="grow" />
@@ -902,7 +902,9 @@ useShortcuts({
       <button type="button" class="icon-btn" :disabled="!future.length" :title="hint('redo')" aria-label="Redo" @click="redo">
         <AppIcon name="redo" />
       </button>
-      <button type="button" class="btn quiet" :disabled="!tab.session.dirty" @click="reset">Reset</button>
+      <button type="button" class="btn quiet" aria-label="Reset" title="Reset" :disabled="!tab.session.dirty" @click="reset">
+        <AppIcon name="history" :size="18" /><span class="bar-word">Reset</span>
+      </button>
     </div>
     <StudioCompare
       v-if="comparing"
@@ -1887,7 +1889,6 @@ footer {
   padding: 0 12px;
   border-radius: 9px;
   border: 1px solid var(--line);
-  font-weight: 550;
   font-size: 13px;
   max-width: 100%;
 }
@@ -1968,9 +1969,6 @@ footer {
 @media (max-width: 1100px) {
   .studio {
     grid-template-columns: minmax(0, 1fr) 284px;
-  }
-  .strip .seg button span {
-    display: none;
   }
 }
 /* A very short window, such as at 200% zoom: the panel scrolls as one, or the choices are squeezed away. */

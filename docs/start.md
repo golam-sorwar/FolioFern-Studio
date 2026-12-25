@@ -6,9 +6,11 @@
 
 ## Check the download
 
+This check is optional. It confirms that the file arrived exactly as published. It uses a terminal, so ask your IT support if that is new to you.
+
 1. Download [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/latest/download/SHA256SUMS.txt) for the latest release. For an older installer, get the checksum file from [the same release](https://github.com/golam-sorwar/QuireHut/releases).
 2. Open a terminal in your downloads folder. Run the command for your system below, replacing the example filename with the exact name of your installer.
-3. Compare the full SHA-256 value with the line for that filename in the checksum file. Ignore differences in capitalisation.
+3. Compare the full result with the line for that filename in the checksum file. Ignore differences in capitalisation.
 
 **Windows PowerShell**
 
@@ -48,4 +50,4 @@ To try another task, press **Ctrl+K** or **⌘K** and search for a tool such as 
 
 Save unfinished work. Open **Settings → Updates → Check for updates**. Automatic checks and background downloads start off. Review the release notes before choosing **Install and restart**. You can also [download a new installer](#install-quirehut).
 
-If two copies appear, [check which version you opened](troubleshooting.md). See the [update guide](help.md#updates) and [security model](security.md). These guides follow development and may describe changes that are still awaiting release.
+If two copies appear, [check which version you opened](troubleshooting.md). See the [update guide](help.md#updates). These guides follow development and may describe changes that are still awaiting release.

@@ -13,8 +13,11 @@ const descriptions = {
   diagrams: 'Write diagrams, charts and maps in Markdown, check supported syntax and preview what QuireHut can draw in a PDF.',
   recognition: 'Review local text recognition language coverage, test methods and accuracy limits before creating searchable PDFs.',
   models: 'Prepare and install optional local translation and image models for QuireHut, including offline setup and storage requirements.',
-  limits: 'Look up QuireHut file size, page and processing limits and learn which settings you can change.',
-  limitations: 'Check known gaps in PDF editing, format conversion, scanning, capture and platform support before starting a task.',
+  limits: 'See how large your files, PDFs, pictures and spreadsheets can be in QuireHut, and what to do when you need more.',
+  'limits-reference': 'Find each QuireHut limit with its kind, its source file and the constant that sets it.',
+  'developer-tools': 'Catch test emails on your own computer, simulate failures and use the JSON, log, token and barcode tools in QuireHut.',
+  limitations: 'Check what QuireHut can’t do yet with PDFs, pictures, scans, video and spreadsheets, and what to do instead.',
+  'limitations-reference': 'Read the technical gaps in QuireHut by area and platform, including video encoders and what was not verified.',
   privacy: 'Learn what QuireHut saves on your computer, how to control history and recovery, and when optional update checks contact GitHub.',
   security: 'Understand file handling, worker isolation, signed updates and platform differences. Find the private security reporting channel.',
   developers: 'Start a local SMTP test with Email Sandbox, explore the open-source code, build QuireHut and contribute fixes or guides.',
@@ -28,8 +31,8 @@ const titles = {
   tools: 'Step-by-step guides for PDFs, images, data and media',
   help: 'User manual',
   developers: 'Developer tools and contributions',
-  limits: 'File and processing limits',
-  limitations: 'Known limitations',
+  limits: 'File limits',
+  limitations: 'What QuireHut can’t do yet',
   formats: 'Supported file formats',
   cli: 'Command line reference'
 }
@@ -70,5 +73,6 @@ export function metadata(page) {
       offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
     })])
   }
-  return { title, description, frontmatter: { ...page.frontmatter, head } }
+  const pageClass = ['help', 'tools', 'developers', 'privacy', 'start'].includes(name) ? 'q-guide' : page.frontmatter.pageClass
+  return { title, description, frontmatter: { ...page.frontmatter, head, pageClass } }
 }
