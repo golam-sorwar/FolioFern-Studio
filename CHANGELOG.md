@@ -2,7 +2,7 @@
 
 ## Website · Unreleased
 
-- A new look in the logo's colours. The home page shows PDF editing, picture sizes, a spreadsheet comparison, video cutting and the Email Sandbox at work on sample files. Menus open each section's pages, and the manual, tool guides, developer and privacy pages have clearer headings.
+- A light new look in the logo's colours, with a calm moving background you can pause. The home page shows PDF editing, a picture comparison to drag, a payment check, video cutting and the Email Sandbox at work on sample files.
 - Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
 
 ## 0.6.1 · Financial accuracy and post-release fixes

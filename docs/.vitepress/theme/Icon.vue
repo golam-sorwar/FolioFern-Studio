@@ -22,7 +22,9 @@ const paths = {
   share: 'M12 16V3m-5 5 5-5 5 5M5 13v8h14v-8',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   arrow: 'M5 12h14m-5-5 5 5-5 5',
-  chevron: 'M6 9l6 6 6-6'
+  chevron: 'M6 9l6 6 6-6',
+  pause: 'M9 6v12m6-12v12',
+  play: 'M8 5l11 7-11 7z'
 }
 defineProps({ name: { type: String, required: true }, size: { type: Number, default: 20 } })
 </script>

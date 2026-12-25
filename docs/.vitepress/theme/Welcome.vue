@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { withBase } from 'vitepress'
+import HeroScene from './HeroScene.vue'
 import Icon from './Icon.vue'
 import pdf from '../../screenshots/show-pdf.webp'
 import data from '../../screenshots/show-data.webp'
@@ -17,15 +18,16 @@ import portrait from '../../screenshots/images-portrait.jpg'
 // The screens are the application itself, working on made-up files. Sizes and differences are what it
 // reported for those files, so change the words only together with the pictures.
 const tools = [
-  ['pdf', 'PDF editor', 'pdf', 'edit-a-pdf', 'PDF'],
-  ['images', 'Images', 'image', 'compress-a-picture', 'Images'],
-  ['data', 'Data Studio', 'table', 'data-studio', 'Data'],
-  ['video', 'Video', 'media', 'convert-video-or-extract-audio', 'Video'],
-  ['email', 'Email Sandbox', 'mail', 'email-sandbox', 'Email']
+  ['pdf', 'PDF editor', 'pdf', '/help.html#edit-a-pdf', 'PDF'],
+  ['images', 'Images', 'image', '/help.html#compress-a-picture', 'Images'],
+  ['data', 'Data Studio', 'table', '/help.html#data-studio', 'Data'],
+  ['video', 'Video', 'media', '/help.html#convert-video-or-extract-audio', 'Video'],
+  ['email', 'Email Sandbox', 'mail', '/help.html#email-sandbox', 'Email']
 ]
 const current = ref('pdf')
 const controls = ref()
 const split = ref(50)
+const paused = ref(false)
 function select(event) {
   const index = tools.findIndex(([id]) => id === current.value)
   const next = {
@@ -77,19 +79,20 @@ const tasks = [
   ['Convert Markdown to PDF', 'Reports with tables and diagrams.', 'convert-markdown-to-pdf', 'text'],
   ['Compare spreadsheets', 'Match orders to payments and review missing or changed rows.', 'compare-spreadsheets-offline', 'table', data, 'Data Studio showing totals and changed rows', 2466, 1290],
   ['Make a scan searchable', 'Find names and numbers in scanned letters or receipts.', 'make-a-scan-searchable', 'scan', scan, 'Corner handles around a photographed page', 2560, 1600],
-  ['Test emails locally', 'Catch your app’s mail before a customer does.', 'test-emails-locally', 'mail'],
+  ['Record your screen', 'Show a colleague how something is done.', 'capture-and-media', 'media'],
   ['PDF table to Excel', 'Pull a table out and check uncertain cells.', 'convert-a-pdf-table-to-excel', 'table']
 ]
 </script>
 
 <template>
   <main class="welcome">
-    <section class="q-hero" aria-labelledby="welcome">
+    <section class="q-hero" :class="{ 'q-paused': paused }" aria-labelledby="welcome">
+      <HeroScene />
       <div class="q-wrap">
         <h1 id="welcome">A private workshop<br>for <em>every file</em></h1>
         <p class="q-lead">Edit PDFs, prepare images, reconcile spreadsheets, cut video and test email in one desktop app. QuireHut works offline, without an account.</p>
         <div class="q-actions">
-          <a class="q-button q-button-mint" :href="withBase('/start.html')"><Icon name="download" :size="18" />Download QuireHut</a>
+          <a class="q-button q-button-main" :href="withBase('/start.html')"><Icon name="download" :size="18" />Download QuireHut</a>
           <a class="q-button q-button-ghost" :href="withBase('/tools.html')">Explore tools<Icon name="arrow" :size="18" /></a>
         </div>
         <p class="q-platforms">Free and open source for Windows, macOS and Linux</p>
@@ -184,14 +187,15 @@ const tasks = [
           </div>
         </div>
         <p class="q-guide-link">
-          <a v-for="[id, name, , anchor] in tools" v-show="current === id" :key="id" :href="withBase('/help.html#' + anchor)">Read the {{ name }} guide<Icon name="arrow" :size="16" /></a>
+          <a v-for="[id, name, , anchor] in tools" v-show="current === id" :key="id" :href="withBase(anchor)">Read the {{ name }} guide<Icon name="arrow" :size="16" /></a>
         </p>
       </div>
+      <button type="button" class="q-motion" @click="paused = !paused"><Icon :name="paused ? 'play' : 'pause'" :size="16" />{{ paused ? 'Play motion' : 'Pause motion' }}</button>
     </section>
 
     <ul class="q-promises q-wrap" aria-label="What you can count on">
       <li v-for="[icon, title, detail] in promises" :key="title">
-        <Icon :name="icon" :size="24" />
+        <span class="q-mark"><Icon :name="icon" :size="22" /></span>
         <strong>{{ title }}</strong>
         <p>{{ detail }}</p>
       </li>
@@ -202,7 +206,7 @@ const tasks = [
       <p class="q-sub">Plain step-by-step guides. No technical knowledge needed.</p>
       <div class="q-bento">
         <a v-for="[title, detail, id, icon, shot, alt, width, height] in tasks" :key="id" :class="{ wide: shot }" :href="withBase('/tools.html#' + id)">
-          <Icon :name="icon" :size="24" />
+          <span class="q-mark"><Icon :name="icon" :size="22" /></span>
           <strong>{{ title }}</strong>
           <span>{{ detail }}</span>
           <img v-if="shot" :src="shot" :alt="alt" :width="width" :height="height" loading="lazy" decoding="async">
