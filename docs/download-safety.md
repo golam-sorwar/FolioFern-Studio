@@ -59,5 +59,5 @@ Download the Debian package for Ubuntu 24.04 or Debian 13 and later, or the AppI
 ## Get help or report trouble
 
 - Never turn off system protections globally and never blindly run unknown terminal scripts from comments or third-party pages.
-- If installation is blocked or confusing, [report an installation problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your operating system version and a short description. Share only made-up example files, never private documents.
-- For security concerns, [report privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new).
+- If installation is blocked or confusing, [report an installation problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your operating system version and a short description. If you do not have a GitHub account, email [info@golamsorwar.com](mailto:info@golamsorwar.com). Share only made-up example files, never private documents, passwords or credentials.
+- For security concerns, [report privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new) instead of using a public issue or general email.

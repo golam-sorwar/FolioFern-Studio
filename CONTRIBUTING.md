@@ -12,7 +12,7 @@ QuireHut is maintained by one person on a best-effort schedule. There is no guar
 
 When reporting a problem, share only synthetic examples and never attach private or confidential documents, passwords, credentials, or sensitive screenshots.
 
-Use [GitHub Issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose) for public feedback and [private vulnerability reports](https://github.com/golam-sorwar/QuireHut/security/advisories/new) for security problems.
+Use [GitHub Discussions](https://github.com/golam-sorwar/QuireHut/discussions) for public questions and tips, [GitHub Issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose) for bug reports and feature ideas, and [info@golamsorwar.com](mailto:info@golamsorwar.com) if you do not have a GitHub account. Keep security reports strictly separate via [private vulnerability reports](https://github.com/golam-sorwar/QuireHut/security/advisories/new).
 
 ## Documentation only
 

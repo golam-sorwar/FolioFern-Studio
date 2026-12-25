@@ -29,4 +29,13 @@ Check [capture permissions and platform support](help.md#capture). Microphone an
 
 ## A file or language is unavailable
 
-Check [formats](formats.md), [optional models](models.md) and [known limitations](limitations.md). If the problem happens every time, [report it](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your version, operating system and a small made-up example. [Report a security problem privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new).
+Check [formats](formats.md), [optional models](models.md) and [known limitations](limitations.md). If the problem happens every time, [report it](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your version, operating system and a small made-up example.
+
+## Report a problem or ask a question
+
+- **[GitHub Issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose):** repeatable problems and feature ideas.
+- **[GitHub Discussions](https://github.com/golam-sorwar/QuireHut/discussions):** public questions, answers and tips.
+- **Email:** [info@golamsorwar.com](mailto:info@golamsorwar.com) if you do not have a GitHub account.
+- **[Private security advisory](https://github.com/golam-sorwar/QuireHut/security/advisories/new):** report suspected security problems privately.
+
+Never share confidential files, passwords, credentials or sensitive personal information. Use small made-up examples if you need to show what happened.

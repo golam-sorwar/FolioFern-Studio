@@ -1,10 +1,30 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
+import Icon from './Icon.vue'
 import release from '../release-assets.json'
 
 const downloadBase = 'https://github.com/golam-sorwar/QuireHut/releases/latest/download/'
 const feedbackUrl = 'https://github.com/golam-sorwar/QuireHut/issues/new/choose'
+const discussionsUrl = 'https://github.com/golam-sorwar/QuireHut/discussions'
+const supportEmail = 'info@golamsorwar.com'
+const copyStatus = ref('')
+let copyTimer
+
+async function copyEmail() {
+  clearTimeout(copyTimer)
+  try {
+    await navigator.clipboard.writeText(supportEmail)
+    copyStatus.value = 'Copied'
+  } catch {
+    copyStatus.value = 'Select the email to copy it'
+  }
+  copyTimer = setTimeout(() => {
+    copyStatus.value = ''
+  }, 2500)
+}
+
+onBeforeUnmount(() => clearTimeout(copyTimer))
 
 const sizeOf = file => release.assets[file]?.size || ''
 const sizeRange = computed(() => {
@@ -137,10 +157,18 @@ onMounted(() => {
       <p v-if="os.name === 'macOS'">Open the disk image and drag QuireHut to <strong>Applications</strong>. Launch it from there.</p>
     </section>
 
-    <p class="testing-note">
-      <strong>Testing status:</strong> Linux has had the most hands-on testing so far. Windows and Mac installers passed automated checks. Feedback from those platforms is welcome.
-      If something feels wrong or gets blocked, <a :href="feedbackUrl">report a problem or share feedback</a> (use made-up example files, never private documents).
-    </p>
+    <div class="testing-note">
+      <p>
+        <strong>Testing status:</strong> Linux has had the most hands-on testing so far. Windows and Mac installers passed automated checks. Feedback from those platforms is welcome.
+        If something feels wrong or gets blocked, <a :href="feedbackUrl">open an issue</a>, join <a :href="discussionsUrl">GitHub Discussions</a>, or email
+        <a class="email-link" :href="`mailto:${supportEmail}`">{{ supportEmail }}</a>
+        <button type="button" class="copy-email" :aria-label="`Copy ${supportEmail}`" @click="copyEmail">
+          <Icon name="copy" :size="13" />
+          <span aria-live="polite">{{ copyStatus || 'Copy' }}</span>
+        </button>
+        (no GitHub account needed; use made-up example files only, never private documents).
+      </p>
+    </div>
   </div>
 </template>
 
@@ -212,6 +240,7 @@ onMounted(() => {
   line-height: 1.35;
   text-align: center;
   text-decoration: none;
+  transition: none;
 }
 .options a:hover { color: #fff; background: #0a4c2d; text-decoration: underline }
 .dark .options a:hover { color: #0e1626; background: var(--vp-c-brand-2) }
@@ -267,6 +296,27 @@ onMounted(() => {
   font-size: 13.5px;
   line-height: 1.55;
 }
+.testing-note p { margin: 0 }
 .testing-note strong { color: var(--vp-c-text-1) }
 .testing-note a { color: var(--vp-c-brand-1); font-weight: 600; text-decoration: underline; text-underline-offset: 2px }
+.email-link { user-select: all }
+.copy-email {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  margin: 0 4px 0 6px;
+  padding: 0 9px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.copy-email:hover { border-color: var(--vp-c-brand-1); background: var(--vp-c-brand-soft) }
+.copy-email:focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: 2px }
 </style>

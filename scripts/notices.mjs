@@ -74,12 +74,32 @@ function crates() {
 
 /** The page contains only Vue and the Tauri bridge. */
 function modules() {
+  const desktop = join(root, 'apps/desktop');
+  const manifestPath = join(desktop, 'package.json');
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (error) {
+    throw new Error(`Could not read apps/desktop/package.json: ${error.message}`);
+  }
+  const deps =
+    manifest && typeof manifest.dependencies === 'object' && manifest.dependencies !== null && !Array.isArray(manifest.dependencies)
+      ? Object.keys(manifest.dependencies)
+      : [];
+  if (!deps.length) {
+    throw new Error('apps/desktop/package.json lists no runtime dependencies.');
+  }
+  if (!existsSync(join(desktop, 'node_modules'))) {
+    throw new Error('apps/desktop/node_modules is missing. Run pnpm install in apps/desktop first.');
+  }
   const out = new Map();
   const visit = (name, from) => {
     let dir = from;
     while (!existsSync(join(dir, 'node_modules', name, 'package.json'))) {
       const up = dirname(dir);
-      if (up === dir) return;
+      if (up === dir) {
+        throw new Error(`Could not find npm package "${name}" from ${from}. Run pnpm install in apps/desktop first.`);
+      }
       dir = up;
     }
     const at = realpathSync(join(dir, 'node_modules', name)),
@@ -96,8 +116,10 @@ function modules() {
     });
     for (const d of Object.keys(p.dependencies ?? {})) visit(d, at);
   };
-  visit('vue', join(root, 'apps/desktop'));
-  visit('@tauri-apps/api', join(root, 'apps/desktop'));
+  for (const name of deps) visit(name, desktop);
+  if (!out.size) {
+    throw new Error('No runtime npm packages were read from apps/desktop/node_modules.');
+  }
   return [...out.values()];
 }
 

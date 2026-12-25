@@ -9,3 +9,6 @@ contact_links:
   - name: Documentation and troubleshooting
     url: https://golam-sorwar.github.io/QuireHut/troubleshooting.html
     about: Find answers to common problems, tool guides, and known limits.
+  - name: Ask a question in Discussions
+    url: https://github.com/golam-sorwar/QuireHut/discussions
+    about: Questions, tips, and general feedback that are not bug reports.

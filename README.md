@@ -124,7 +124,12 @@ On Windows, use `scripts\dev.cmd` for the last step.
 
 ## Contribute
 
-[Report a problem or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose), or read [how to contribute](CONTRIBUTING.md). Please [report security issues privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new). [Changes in each version](CHANGELOG.md)
+- **Questions and tips:** [GitHub Discussions](https://github.com/golam-sorwar/QuireHut/discussions)
+- **Bugs and ideas:** [GitHub Issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose)
+- **No GitHub account:** [info@golamsorwar.com](mailto:info@golamsorwar.com)
+- **Security issues (private):** [Security advisories](https://github.com/golam-sorwar/QuireHut/security/advisories/new)
+
+Please do not send confidential documents or credentials. [How to contribute](CONTRIBUTING.md) · [Changes in each version](CHANGELOG.md)
 
 ## Licence
 

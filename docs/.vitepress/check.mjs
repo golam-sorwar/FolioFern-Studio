@@ -105,7 +105,22 @@ for (const secret of [
 ]) {
   if (safetyHtml.includes(secret)) throw new Error('Secret name leaked on download-safety.html: ' + secret)
 }
-console.log('Verified', urls.length, 'sitemap entries, page metadata, application details, release assets, download links and safety page')
+const publicEmail = 'info@golamsorwar.com'
+const publicMailto = 'mailto:' + publicEmail
+for (const name of ['start.html', 'download-safety.html', 'troubleshooting.html', 'index.html']) {
+  const html = pages.get(name)
+  if (!html || !html.includes(publicEmail) || !html.includes('href="' + publicMailto + '"')) {
+    throw new Error('Missing public support email link on ' + name)
+  }
+}
+for (const [file, html] of pages) {
+  for (const [found] of html.matchAll(/mailto:[^"'\s<>)]+/gi)) {
+    if (found.toLowerCase() !== publicMailto) {
+      throw new Error('Unexpected mailto link in ' + file + ': ' + found)
+    }
+  }
+}
+console.log('Verified', urls.length, 'sitemap entries, page metadata, application details, release assets, download links, safety page and support email links')
 
 // People who only want to work with a file should never meet the inside of the application.
 const inside = /\b(crates|apps)\/|\bcargo\b|quirehut-cli|\bSMTP\b|\bAPI\b|\bloopback\b|\b[MG]iB\b|127\.0\.0\.1|\bworker\b|\bnode scripts\b|\bcodecs?\b|\bSQLite\b/

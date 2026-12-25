@@ -49,9 +49,16 @@ function normalizeVersion(raw) {
   return version
 }
 
-function validateDate(raw) {
-  const date = String(raw || '').trim().slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) fail(`Expected date YYYY-MM-DD, got "${raw}"`)
+function validateDate(raw, { allowTimestamp = false } = {}) {
+  const input = String(raw || '').trim()
+  const match = allowTimestamp
+    ? input.match(/^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/)
+    : input.match(/^(\d{4}-\d{2}-\d{2})$/)
+  if (!match) fail(`Expected date YYYY-MM-DD, got "${raw}"`)
+  if (input.includes('T') && !Number.isFinite(Date.parse(input))) {
+    fail(`Invalid release timestamp "${raw}"`)
+  }
+  const date = match[1]
   const parsed = new Date(`${date}T00:00:00Z`)
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
     fail(`Invalid calendar date "${raw}"`)
@@ -106,7 +113,9 @@ function fromGhJson(source, rawVersion, rawPublished) {
     fail(`Invalid JSON in ${source}: ${err.message}`)
   }
   const version = normalizeVersion(rawVersion || data.tag_name)
-  const publishedAt = validateDate(rawPublished || data.published_at || data.created_at)
+  const publishedAt = rawPublished
+    ? validateDate(rawPublished)
+    : validateDate(data.published_at || data.created_at, { allowTimestamp: true })
   if (!Array.isArray(data.assets)) fail('GitHub release JSON must contain an assets array')
   const sizeByName = {}
   for (const item of data.assets) {
