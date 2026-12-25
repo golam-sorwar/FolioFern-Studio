@@ -119,3 +119,47 @@ it('returns to main on the last close and leaves explicit destination focus alon
     w.unmount();
   }
 });
+
+it('keeps all default keyboard shortcuts unique so no command shadows another', async () => {
+  const { commands } = await import('@/lib/shortcuts');
+  const seen = new Map<string, string>();
+  for (const [name, [, binding]] of Object.entries(commands)) {
+    expect(seen.get(binding), `Duplicate shortcut ${binding} for ${name} and ${seen.get(binding)}`).toBeUndefined();
+    seen.set(binding, name);
+  }
+});
+
+it('reads Alt shortcuts by the letter on the key where the system types another character', async () => {
+  const { pressed } = await import('@/lib/shortcuts');
+  const alt = (key: string, code: string) => pressed(new KeyboardEvent('keydown', { key, code, altKey: true, shiftKey: true }));
+  expect(alt('◊', 'KeyV')).toBe('Alt+Shift+V');
+  expect(alt('V', 'KeyV')).toBe('Alt+Shift+V');
+  // The letter that a layout types wins over the place of its key.
+  expect(alt('A', 'KeyQ')).toBe('Alt+Shift+A');
+  expect(alt('ArrowLeft', 'ArrowLeft')).toBe('Alt+Shift+ArrowLeft');
+});
+
+it('gives a key to what was opened last when two commands share it', async () => {
+  const { defineComponent, h } = await import('vue');
+  const { settings } = await import('@/lib/store');
+  const { useShortcuts } = await import('@/lib/shortcuts');
+  const seen: string[] = [];
+  const before = settings.shortcuts['md-view'];
+  settings.shortcuts['md-view'] = 'Mod+J';
+  const answering = (handlers: Parameters<typeof useShortcuts>[0]) =>
+    mount(defineComponent(() => (useShortcuts(handlers), () => h('div'))));
+  const frame = answering({ jobs: () => seen.push('window') });
+  const work = answering({ 'md-view': () => seen.push('document') });
+  const press = () => {
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }])
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ...mod }));
+  };
+  press();
+  expect(seen).toEqual(['document']);
+  work.unmount();
+  press();
+  expect(seen).toEqual(['document', 'window']);
+  frame.unmount();
+  if (before === undefined) delete settings.shortcuts['md-view'];
+  else settings.shortcuts['md-view'] = before;
+});

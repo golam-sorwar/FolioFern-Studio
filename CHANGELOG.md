@@ -20,6 +20,7 @@
 - The Email Sandbox answers a sender whose message has a line that is too long, reads Windows-1252 characters such as € and curly quotes, and writes dates that other mail programs can read when you export a mailbox.
 - Large logs keep stack traces with blank lines together, and reading stops with a message if the file changes.
 - Markdown saved with its files no longer names folders of your computer, and a file that is both linked and drawn in a chart is found.
+- **Markdown: next view** has a shortcut of its own, Alt+Shift+V (⌥⇧V on a Mac). Shortcuts with Option now work on a Mac when the key would type a symbol.
 
 - Read large logs in sections, search ahead and save a masked report across the whole file. Open and convert UTF-16, Windows-1252 and ISO-8859-1 text without silently replacing characters.
 - Export batches of QR, EAN-13 or Code 128 labels as a printable PDF. Preview the layout, choose A4, Letter or custom paper, skip used slots and review exclusions before saving.
