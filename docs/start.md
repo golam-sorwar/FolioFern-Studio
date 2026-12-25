@@ -1,8 +1,16 @@
 # Download and install QuireHut {#install-quirehut}
 
-[Latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) · [Previous releases](https://github.com/golam-sorwar/QuireHut/releases) · [Verify a download](#check-the-download) · [Installation help](troubleshooting.md#the-installer-shows-a-warning)
+[Latest release notes](https://github.com/golam-sorwar/QuireHut/releases/latest) · [Download safety](download-safety.md) · [Previous releases](https://github.com/golam-sorwar/QuireHut/releases) · [Verify a download](#check-the-download) · [Installation help](troubleshooting.md#the-installer-shows-a-warning)
 
 <Downloads />
+
+## First-start warnings
+
+Windows and macOS may warn about an unknown publisher. Before you continue, [check the download](#check-the-download) and read the [download safety guide](download-safety.md). Keep your device protections on. Never override a malware or damaged-file alert.
+
+- **Linux:** Use the `.deb` package on Ubuntu 24.04 or Debian 13 and later (64-bit). On other recent 64-bit Linux distributions, use the AppImage or the optional graphical setup archive above.
+
+Stop immediately if a checksum does not match, the file came from an unfamiliar site, unexpected prompts appear, or your work or school device policy forbids unsigned software. If installation is blocked or confusing, [report the problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose) using made-up example files only — never private documents.
 
 ## Check the download
 

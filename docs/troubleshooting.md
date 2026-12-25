@@ -6,11 +6,13 @@ Compare the version with the [latest published release](https://github.com/golam
 
 ## The installer shows a warning
 
-Windows and macOS can warn about an unknown publisher. Check that the filename matches [your computer](start.md), confirm that it came from the official release and [compare the checksum](start.md#check-the-download). Follow your organisation's device policy. If you cannot establish the source, stop. Keep system protections enabled.
+If Windows or macOS cannot verify the publisher, check the [official installer](start.md), [compare its checksum](start.md#check-the-download) and follow the [download safety guide](download-safety.md). Keep device protections enabled and follow your organisation’s policies.
+
+Stop if the file came from an unfamiliar site, the checksum differs, or your system reports damage or malware. If installation still fails, [report the problem](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your operating system version and a made-up example.
 
 ## Linux cannot open the package
 
-Check the [Linux downloads](start.md). The Debian package requires Ubuntu 24.04 or Debian 13 or later. For other recent x64 distributions, try the AppImage. If the AppImage does not start, open a terminal in its folder and run these commands.
+Check the [Linux downloads](start.md). The Debian package (`.deb`) is for Ubuntu 24.04 or Debian 13 and later (64-bit). For other recent 64-bit distributions, use the AppImage or the optional graphical setup archive (`QuireHut-linux-x64-setup.tar.gz`). If the AppImage does not start, open a terminal in its folder and run these commands.
 
 ```sh
 chmod +x QuireHut-linux-x64.AppImage

@@ -6,6 +6,14 @@ Use a fork and a focused branch. Open a pull request against `main` with a descr
 
 Use synthetic fixtures. For security concerns, follow the [private reporting process](SECURITY.md).
 
+## Feedback and response expectations
+
+QuireHut is maintained by one person on a best-effort schedule. There is no guaranteed reply time, though reports about data loss, broken saves, or security issues are looked at first.
+
+When reporting a problem, share only synthetic examples and never attach private or confidential documents, passwords, credentials, or sensitive screenshots.
+
+Use [GitHub Issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose) for public feedback and [private vulnerability reports](https://github.com/golam-sorwar/QuireHut/security/advisories/new) for security problems.
+
 ## Documentation only
 
 Edit the relevant Markdown page under `docs`. The [documentation guide](docs/developers.md#preview-the-documentation) covers the isolated site build and preview. No desktop build is needed for writing guides. Pull requests build the site for validation. Only the main branch deploys it to GitHub Pages.

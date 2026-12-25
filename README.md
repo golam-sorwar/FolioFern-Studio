@@ -19,7 +19,7 @@ Free and open source for Windows, macOS and Linux. Works offline, without an acc
 
 QuireHut brings the file jobs of a working day into one desktop app: correct a contract, shrink a scan for an upload form, match payments to orders, or cut a video. Your files are processed on your own computer.
 
-- **Private.** No upload, no account and no usage tracking.
+- **Private.** No upload, no account and no usage tracking. Automatic update checks are off by default.
 - **Careful.** Results are saved as a new copy unless you choose to replace a file.
 - **Honest.** If something could not be kept or done, QuireHut tells you.
 
@@ -27,7 +27,7 @@ QuireHut brings the file jobs of a working day into one desktop app: correct a c
 
 | You want to | QuireHut can |
 | --- | --- |
-| **Work with PDFs** | Rewrite text, reorder pages, comment, fill and sign forms, redact, compare and compress |
+| **Work with PDFs** | Rewrite text using available fonts, reorder pages, comment, fill and sign forms, redact, compare and compress toward a target size |
 | **Prepare pictures** | Resize, crop, convert, remove a background and meet an upload limit |
 | **Use paper documents** | Straighten a photo of a page and make scanned text searchable |
 | **Check spreadsheets** | Compare two tables, find missing or changed rows, take tables out of a PDF into Excel |
@@ -47,17 +47,20 @@ The pictures show the version in development. [Step-by-step guides](https://gola
 
 ## Download
 
-| Your computer | Download |
-| --- | --- |
-| **Windows** 10 or 11, 64-bit | [Installer (.exe)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) |
-| **Mac with Apple silicon**, macOS 12+ | [Disk image (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) |
-| **Mac with Intel**, macOS 12+ | [Disk image (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-intel.dmg) |
-| **Ubuntu 24.04, Debian 13** or later | [Package (.deb)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.deb) |
-| **Other recent Linux**, 64-bit | [AppImage](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.AppImage) |
+Links download the [latest release](https://github.com/golam-sorwar/QuireHut/releases/latest). Sizes are approximate and may change between releases.
+
+| Your computer | Download | Size (v0.6.0) |
+| --- | --- | ---: |
+| **Windows** 10 or 11, 64-bit | [Installer (.exe)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-windows-x64-setup.exe) | 431 MB |
+| **Mac with Apple silicon**, macOS 12+ | [Disk image (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-apple-silicon.dmg) | 154 MB |
+| **Mac with Intel**, macOS 12+ | [Disk image (.dmg)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-macos-intel.dmg) | 162 MB |
+| **Ubuntu 24.04, Debian 13** or later | [Package (.deb)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.deb) | 168 MB |
+| **Other recent Linux**, 64-bit | [AppImage](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64.AppImage) | 236 MB |
+| **Linux graphical setup** (GTK 3, Python 3) | [Archive (.tar.gz)](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64-setup.tar.gz) | 235 MB |
 
 <a id="opening-it-on-a-mac"></a>
 
-If your system shows a warning, follow the [installation guide](docs/start.md). It also explains how to check your download.
+Windows and macOS may show a publisher warning. [Check your download](docs/download-safety.md) against the [release checksums](https://github.com/golam-sorwar/QuireHut/releases/latest/download/SHA256SUMS.txt) before opening it. See the [installation guide](docs/start.md) for setup steps.
 
 ## First steps
 
