@@ -27,6 +27,43 @@ pub fn run(params: &Value, out: Option<&Path>) -> Result<Value> {
     Ok(json!({ "svg": code.svg }))
 }
 
+/// Constrain both the compressed source and the grayscale grid used by the reader.
+pub fn inspect(path: &Path) -> Result<Value> {
+    use image::{ImageFormat, ImageReader};
+    use std::io::{Cursor, Read};
+
+    const MAX_BYTES: u64 = 8 << 20;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(FfError::invalid("choose a code image up to 8 MiB"));
+    }
+    let kind = match image::guess_format(&bytes) {
+        Ok(f @ (ImageFormat::Png | ImageFormat::Jpeg)) => f,
+        _ => return Err(FfError::invalid("choose a PNG or JPEG picture")),
+    };
+    let reader = || ImageReader::with_format(Cursor::new(&bytes), kind);
+    let invalid = |_| FfError::invalid("could not read this code image");
+    let (w, h) = reader().into_dimensions().map_err(invalid)?;
+    if w < 8 || h < 8 || w.max(h) > 8192 || u64::from(w) * u64::from(h) > 4_000_000 {
+        return Err(FfError::invalid(
+            "choose a picture up to 4 megapixels with each side between 8 and 8192 pixels",
+        ));
+    }
+    let mut source = reader();
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(64 << 20);
+    source.limits(limits);
+    let image = source.decode().map_err(invalid)?;
+    let found = ff_convert::devtools::codes::decode_image(&image)?;
+    let codes: Vec<_> = found
+        .iter()
+        .take(32)
+        .map(|d| json!({"symbology":d.symbology,"payload":d.payload}))
+        .collect();
+    Ok(json!({"codes": codes, "truncated":found.len()>32}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +90,23 @@ mod tests {
             assert_eq!(std::fs::read_to_string(svg).unwrap(), shown["svg"].as_str().unwrap());
             assert_eq!(run(&ask("png"), None).unwrap(), shown);
         }
+    }
+
+    #[test]
+    fn checks_a_saved_code_without_changing_the_image_and_rejects_bad_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("sample.png");
+        let text = "offline sample";
+        run(&json!({"format":"png","symbology":"qr","payload":text}), Some(&image)).unwrap();
+        let original = std::fs::read(&image).unwrap();
+        let report = inspect(&image).unwrap();
+        assert_eq!(report["codes"][0]["payload"], text);
+        assert_eq!(report["codes"][0]["symbology"], "qr");
+        assert_eq!(std::fs::read(&image).unwrap(), original);
+        std::fs::write(&image, b"not a PNG").unwrap();
+        assert!(inspect(&image).is_err());
+        std::fs::File::create(&image).unwrap().set_len((8 << 20) + 1).unwrap();
+        assert!(inspect(&image).is_err());
     }
 
     #[test]

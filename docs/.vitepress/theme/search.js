@@ -27,6 +27,16 @@ toolNames.set('code from json', '#json-studio')
 toolNames.set('structured data', '#json-studio')
 toolNames.set('qr code', '#qr-barcodes')
 toolNames.set('barcode', '#qr-barcodes')
+for (const [section, terms] of Object.entries({
+  'text-encoding': ['base64', 'unicode', 'url', 'html entities', 'pipeline'],
+  'dev-utilities': ['regex', 'uuid', 'unix time', 'timestamp', 'cron'],
+  'logs-env-compare': ['log filter', '.env', 'compare settings'],
+  'har-jwt-inspector': ['har', 'har inspector', 'jwt', 'jwt decoder'],
+  'design-web-helpers': ['html preview', 'css units', 'gradient', 'wcag contrast'],
+  'qr-barcodes': ['ean-13', 'code 128', 'check image']
+})) {
+  for (const term of terms) toolNames.set(term, '#' + section)
+}
 
 export function preferTool(hits, query) {
   const hash = toolNames.get(query.toLowerCase())

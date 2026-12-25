@@ -193,7 +193,7 @@ const flows = {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await tool('Developer Tools');
     await view().getByTestId('tool-tab-http-jwt').click();
-    await press('HAR Inspector');
+    await view().getByRole('tab', { name: 'HAR Inspector', exact: true }).click();
     const entries = Array.from({ length: 501 }, (_, i) => ({
       request: { method: 'GET', url: '/items/' + i + '?token=PRIVATE_QUERY' },
       response: { status: 200 },
@@ -224,7 +224,7 @@ const flows = {
     await view().getByTestId('har-reveal-bodies').check();
     await view().getByTestId('preview-output').filter({ hasText: 'PRIVATE_BODY' }).waitFor();
     await view().getByTestId('copy-output-btn').click();
-    await view().getByTestId('devtools-status').filter({ hasText: 'Copied output' }).waitFor();
+    await view().getByTestId('devtools-status').filter({ hasText: 'Copied masked report' }).waitFor();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     assert.doesNotMatch(copied, /PRIVATE_/);
     assert.deepEqual(JSON.parse(copied), seen);
@@ -237,7 +237,7 @@ const flows = {
     assert.equal(await input.inputValue(), '');
     assert.equal(await view().getByTestId('copy-output-btn').isDisabled(), true);
     await view().getByTestId('tool-tab-design').click();
-    await press('HTML Preview');
+    await view().getByRole('tab', { name: 'HTML Preview', exact: true }).click();
     await view()
       .getByLabel('HTML snippet', { exact: true })
       .fill('<h3 style="color:rgb(200, 0, 0)">Rendered card</h3><script>alert(1)</script>');
@@ -246,6 +246,116 @@ const flows = {
     await heading.waitFor();
     assert.equal(await heading.evaluate((el) => getComputedStyle(el).color), 'rgb(200, 0, 0)');
     assert.equal(await inner.locator('script').count(), 0);
+    await view().getByLabel('Compare', { exact: true }).check();
+    const frames = view().getByTestId('html-preview-stage').locator('iframe');
+    await frames.nth(1).waitFor();
+    assert.deepEqual(await frames.evaluateAll((items) => items.map((frame) => frame.clientWidth)), [1024, 375]);
+    await view().getByTestId('tool-tab-codes').click();
+    await press('Load example');
+    await view().getByTestId('code-image').waitFor();
+    await view().getByText(/468 px total/).waitFor();
+    await press('Link or text');
+    await view().locator('#u08-url').fill('Offline example');
+    await view().getByTestId('code-image').waitFor();
+    const png = join(out, 'example.png');
+    await answer(png);
+    await view().getByTestId('save-png-btn').click();
+    await until(() => existsSync(png), 'save code');
+    const before = digest(png);
+    await view().getByTestId('mode-tab-check').click();
+    await answer(png);
+    await press('Open image');
+    await view().getByTestId('reading-status').filter({ hasText: 'Matches Create' }).waitFor();
+    assert.equal(digest(png), before);
+  },
+
+  async 'text-base64'({ page, answer, out, tool, view, press, shot }) {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await tool('Developer Tools');
+    await view().getByTestId('tool-tab-text').click();
+    const ws = view().getByRole('region', { name: 'Text & Encoding' });
+    await ws.waitFor();
+
+    const original = 'QuireHut — offline tools & café 100% local';
+    const src = join(out, 'message.txt');
+    writeFileSync(src, original);
+    const before = digest(src);
+    await answer(src);
+    await ws.getByRole('button', { name: 'Open', exact: true }).click();
+    const input = ws.getByLabel('Input text', { exact: true });
+    await until(async () => (await input.inputValue()) === original, 'open the UTF-8 sample');
+    assert.equal(await input.inputValue(), original);
+
+    const expected = Buffer.from(original, 'utf8').toString('base64');
+    const result = ws.getByTestId('preview-output');
+    assert.equal(await result.innerText(), expected);
+    await shot('base64-regular');
+
+    // Save encoded result and verify bytes independently while original stays untouched.
+    const dest = join(out, 'message-base64.txt');
+    await answer(dest);
+    await ws.getByTestId('save-output-btn').click();
+    await ws.getByTestId('devtools-status').filter({ hasText: 'Saved output locally.' }).waitFor();
+    assert.equal(readFileSync(dest, 'utf8'), expected);
+    assert.equal(digest(src), before);
+
+    // Explicit copy writes the displayed output.
+    await ws.getByTestId('copy-output-btn').click();
+    await ws.getByTestId('devtools-status').filter({ hasText: 'Copied output' }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+
+    // Use as input flips Encode -> Decode and round-trips exactly.
+    await ws.getByTestId('use-as-input-btn').click();
+    assert.equal(await ws.getByTestId('b64-decode-btn').getAttribute('aria-pressed'), 'true');
+    assert.equal(await result.innerText(), original);
+
+    // Undo restores the original input and direction.
+    await ws.getByTestId('undo-btn').click();
+    assert.equal(await input.inputValue(), original);
+    assert.equal(await ws.getByTestId('b64-encode-btn').getAttribute('aria-pressed'), 'true');
+
+    // Pause Live preview, edit, verify actions disable, then Process updates them.
+    await ws.getByTestId('live-toggle').uncheck();
+    await input.fill('Pause test');
+    await ws.getByTestId('devtools-status').filter({ hasText: 'Preview paused' }).waitFor();
+    assert.equal(await ws.getByTestId('copy-output-btn').isDisabled(), true);
+    assert.equal(await ws.getByTestId('save-output-btn').isDisabled(), true);
+    await ws.getByTestId('process-btn').click();
+    assert.equal(await result.innerText(), Buffer.from('Pause test', 'utf8').toString('base64'));
+    await ws.getByTestId('live-toggle').check();
+
+    // Strict invalid UTF-8 decoding reports error without silent replacement characters.
+    await ws.getByTestId('b64-decode-btn').click();
+    await input.fill('////');
+    await ws.getByTestId('transform-error').filter({ hasText: /not valid UTF-8/i }).waitFor();
+    assert.equal(await ws.getByTestId('copy-output-btn').isDisabled(), true);
+
+    // Restore original encode state and check separate drafts across merged modes.
+    await ws.getByTestId('b64-encode-btn').click();
+    await input.fill(original);
+    await ws.getByTestId('mode-tab-lines').click();
+    assert.equal(await input.inputValue(), '');
+    await input.fill(' pear \napple\npear');
+    await ws.getByTestId('mode-tab-regex').click();
+    assert.equal(await view().getByTestId('tool-tab-utilities').getAttribute('aria-selected'), 'true');
+    await view().getByTestId('mode-tab-transform').click();
+    assert.equal(await view().getByTestId('tool-tab-text').getAttribute('aria-selected'), 'true');
+    assert.equal(await input.inputValue(), original);
+
+    // Minimum desktop window + expanded workspace + Escape order.
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await reachable(page, 'Text & Encoding fits the minimum window');
+    await shot('base64-small');
+    await press('Expand workspace');
+    await page.waitForFunction(() => document.getElementById('devtool-panel')?.clientWidth === innerWidth);
+    await ws.getByTestId('options-btn').click();
+    await ws.getByTestId('options-panel').waitFor();
+    await shot('base64-expanded');
+    await input.press('Escape');
+    await ws.getByTestId('options-panel').waitFor({ state: 'detached' });
+    assert.equal(await view().locator('#devtool-panel.expanded').count(), 1);
+    await input.press('Escape');
+    assert.equal(await view().locator('#devtool-panel.expanded').count(), 0);
   },
 
   async 'reviewed-ledger'({ page, answer, tool, choose, press, view, home, out }) {
@@ -4461,7 +4571,7 @@ const expected = `
   images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
   objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
   languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
-  studio drawings papers device profiles jam clips access tool-bars small-window json-studio developer-tools data-studio updates reviewed-ledger email-sandbox
+  studio drawings papers device profiles jam clips access tool-bars small-window json-studio developer-tools text-base64 data-studio updates reviewed-ledger email-sandbox
 `
   .trim()
   .split(/\s+/);

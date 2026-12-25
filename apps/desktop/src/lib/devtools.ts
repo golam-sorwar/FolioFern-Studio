@@ -126,8 +126,22 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U03',
     title: 'Text & Encoding',
     category: 'Text',
-    summary: 'Base64, URL and HTML entity text, Unicode code points, and sorting lines without repeats.',
-    keywords: ['base64', 'url', 'html', 'entities', 'unicode', 'utf8', 'sort', 'dedup', 'escape', 'u03'],
+    summary: 'Transform Base64, URLs, HTML entities and Unicode, sort lines or build a pipeline.',
+    keywords: [
+      'base64',
+      'url',
+      'html',
+      'entities',
+      'unicode',
+      'utf8',
+      'sort',
+      'dedup',
+      'escape',
+      'case',
+      'statistics',
+      'query',
+      'u03',
+    ],
     example: {
       label: 'Sample multilingual text',
       mode: 'base64-encode',
@@ -139,8 +153,8 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U04',
     title: 'Dev Utilities',
     category: 'Utilities',
-    summary: 'Regular expression tester, UUID v4 generator, Unix times, and a check of cron fields.',
-    keywords: ['regex', 'uuid', 'unix', 'timestamp', 'cron', 'u04'],
+    summary: 'Test regular expressions, generate UUID v4 or v7, convert Unix times and preview cron schedules.',
+    keywords: ['regex', 'uuid', 'unix', 'timestamp', 'time zone', 'timezone', 'cron', 'u04'],
     example: {
       label: 'Sample regex & text',
       mode: 'regex',
@@ -153,7 +167,7 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U05',
     title: 'Logs & .env Compare',
     category: 'Diagnostics',
-    summary: 'Filter log lines by level, and compare .env files with likely secrets masked by default.',
+    summary: 'Filter log lines by level or time and compare two .env files with likely secrets masked.',
     keywords: ['log', 'logs', 'env', 'dotenv', 'compare', 'secrets', 'mask', 'u05'],
     privacyBadge: 'Likely secrets masked by default',
     example: {
@@ -171,7 +185,21 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     category: 'Network',
     summary:
       'Inspect local HAR captures with sensitive fields masked by default and decode JWT claims locally without signature verification. Check paths and custom fields before sharing.',
-    keywords: ['har', 'http', 'jwt', 'token', 'claims', 'headers', 'cookies', 'bearer', 'unverified', 'u06'],
+    keywords: [
+      'har',
+      'http',
+      'jwt',
+      'decoder',
+      'compare',
+      'timing',
+      'token',
+      'claims',
+      'headers',
+      'cookies',
+      'bearer',
+      'unverified',
+      'u06',
+    ],
     privacyBadge: UNVERIFIED_JWT_BADGE,
     example: {
       label: 'Sample JWT & HAR',
@@ -250,9 +278,29 @@ export const DEV_TOOLS: readonly DevToolSpec[] = [
     code: 'U08',
     title: 'QR & Barcodes',
     category: 'Codes',
-    summary: 'Make QR codes for links, Wi-Fi and contacts, and EAN-13 or Code 128 barcodes, to save as SVG or PNG.',
-    keywords: ['qr', 'barcode', 'ean', 'ean-13', 'code128', 'code 128', 'wifi', 'vcard', 'url', 'check digit', 'u08'],
-    privacyBadge: 'Preview only — links & Wi-Fi never opened automatically',
+    summary: 'Create QR codes, EAN-13 or Code 128 barcodes. Check an image or plan a batch of labels.',
+    keywords: [
+      'qr',
+      'barcode',
+      'ean',
+      'ean-13',
+      'code128',
+      'code 128',
+      'wifi',
+      'vcard',
+      'url',
+      'check digit',
+      'contacts',
+      'links',
+      'wi-fi',
+      'calendar',
+      'sms',
+      'svg',
+      'png',
+      'jpeg',
+      'u08',
+    ],
+    privacyBadge: 'Local only — links and Wi-Fi codes stay inactive',
     example: {
       label: 'Sample EAN-13',
       mode: 'ean13',
@@ -1789,7 +1837,8 @@ export interface HarEntryView {
   method: string;
   url: string;
   status: number;
-  timeMs: number;
+  timeMs: number | null;
+  timings?: Record<string, number>;
   requestHeaders: HarHeaderView[];
   responseHeaders: HarHeaderView[];
   requestBody: string | null;
@@ -1815,6 +1864,7 @@ interface RawHarHeader {
 
 interface RawHarEntry {
   time?: unknown;
+  timings?: Record<string, unknown>;
   request?: {
     method?: unknown;
     url?: unknown;
@@ -1930,7 +1980,13 @@ export function inspectHar(
       method,
       url,
       status: typeof entry.response?.status === 'number' ? entry.response.status : 0,
-      timeMs: typeof entry.time === 'number' ? Math.round(entry.time) : 0,
+      timeMs: typeof entry.time === 'number' && Number.isFinite(entry.time) && entry.time >= 0 ? Math.round(entry.time) : null,
+      timings: Object.fromEntries(
+        ['blocked', 'dns', 'connect', 'ssl', 'send', 'wait', 'receive'].flatMap((key) => {
+          const ms = entry.timings?.[key];
+          return typeof ms === 'number' && ms >= 0 && Number.isFinite(ms) ? [[key, ms]] : [];
+        }),
+      ),
       requestHeaders: mapHeaders(entry?.request?.headers),
       responseHeaders: mapHeaders(entry?.response?.headers),
       requestBody: showBody(rawReqBody, requestBodyMasked),

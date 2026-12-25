@@ -337,7 +337,9 @@ In any Developer Tool, including **Email Sandbox**, choose **Expand workspace** 
 
 Open [JSON Studio](developer-tools.md#json-studio) to work on one set of data. Choose **Load example** to try it. Switch between views without losing the input. **Review fixes** shows proposed changes before you accept them. **Save…** writes the result to a file you choose.
 
-To [preview a test email](developer-tools.md#test-emails-locally), open **Email Sandbox**. To [make a QR code](developer-tools.md#qr-barcodes), choose **QR & Barcodes**. [Browse all Developer Tools](developer-tools.md).
+[Text & Encoding](developer-tools.md#text-encoding) shares tabs with [Dev Utilities](developer-tools.md#dev-utilities). Clean a list or inspect a date without closing the other draft. [Logs & .env Compare](developer-tools.md#logs-env-compare) and [HAR & JWT Inspector](developer-tools.md#har-jwt-inspector) share another row. Check sensitive details before sharing a result.
+
+To [preview a test email](developer-tools.md#test-emails-locally), open **Email Sandbox**. To [make a QR code](developer-tools.md#qr-barcodes), choose **QR & Barcodes**. Use **Check image** to read a saved code from a picture. [Browse all Developer Tools](developer-tools.md).
 
 ## Capture
 

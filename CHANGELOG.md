@@ -2,6 +2,8 @@
 
 ## Website · Unreleased
 
+- Find Developer Tools by task, with examples for cleaning text, inspecting requests, checking dates and reading saved codes.
+
 - The Developer Tools guide follows the app's eight sections. Each has a direct link and examples. The Email Sandbox guide covers setup, message previews, retries and missing mail.
 - A light new look in the logo's colours, with a calm moving background you can pause. The home page shows PDF editing, a picture comparison to drag, a payment check, video cutting and the Email Sandbox at work on sample files.
 - The end of the home page shows what stays on your computer, answers common questions beside the help pages, and lets developers try four commands with their real replies.
@@ -9,6 +11,10 @@
 - Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
 
 ## Application · Unreleased
+
+- Switch between related text tools and diagnostic views while keeping separate drafts. Build text transformations, generate UUIDs, preview schedules and compare recorded requests.
+- Ordinary log and settings reports keep recognised secrets masked after a temporary reveal. Review unverified expiry times in seconds without losing your earlier input.
+- Preview HTML at two widths, check color contrast and gradients, read codes from PNG or JPEG pictures and estimate A4 sheet counts for a list of labels.
 
 - Every Developer Tool, including Email Sandbox, can fill the window. Restore the workspace without losing your input or the email you were reading. The separate Hide panel button is gone.
 - **JSON Studio** joins Structured Data and Code from JSON. Inspect a tree, graph or table, review fixes, compare documents, convert formats and generate models without pasting the same data again.

@@ -12,6 +12,12 @@ If you accidentally exposed a credential, revoke or rotate it immediately. Never
 
 File handles travel through the broker. The worker bounds UTF-8 reads and rejects XML document types and external entities. The editor treats text as data. Schema references are refused and generated code and SQL are never run. Copy and save are explicit and can include secrets. CSV export prefixes potential spreadsheet formulas with an apostrophe. Review exported data before opening it elsewhere.
 
+## Developer Tools
+
+The desktop masks recognised values in ordinary log and environment reports even during a local reveal. The HAR export uses the full masked recording across filters and pages. Masking can miss private fields. JWT claims are unverified, and exporting them can expose personal information. A Wi-Fi code or its exported text can disclose the password.
+
+Code images are read in the isolated worker. The reader checks the file size, image type and dimensions before decoding. A decoded link stays inactive. HTML previews use a sandboxed frame with remote content blocked. Replacement previews run in the same time-limited worker as regular expression searches.
+
 ## Supported versions
 
 Security fixes target the [latest stable release](https://github.com/golam-sorwar/QuireHut/releases/latest). Older versions have no guaranteed backports. Reports affecting the development branch are welcome. If you use 0.4.0, update before relying on redaction.

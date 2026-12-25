@@ -77,7 +77,7 @@ export const developerTools = [
   ['terminal', 'Dev Utilities', 'Regex, UUIDs, Unix time and cron', '#dev-utilities'],
   ['search', 'Logs & .env Compare', 'Filter logs and compare settings', '#logs-env-compare'],
   ['shield', 'HAR & JWT Inspector', 'Read requests and token claims', '#har-jwt-inspector'],
-  ['pen', 'Design & Web Helpers', 'Preview HTML and check CSS', '#design-web-helpers'],
+  ['pen', 'Design & Web Helpers', 'Preview HTML and check contrast', '#design-web-helpers'],
   ['mail', 'Email Sandbox', 'Capture mail and test retries', '#email-sandbox'],
-  ['scan', 'QR & Barcodes', 'Create codes for screens or print', '#qr-barcodes']
+  ['scan', 'QR & Barcodes', 'Create, check and plan labels', '#qr-barcodes']
 ]

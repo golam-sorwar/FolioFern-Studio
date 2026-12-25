@@ -364,11 +364,11 @@ export const tools: Tool[] = [
     id: 'developer-tools',
     view: 'page',
     name: 'Developer Tools',
-    summary: 'Format and inspect text, and make QR codes and barcodes, on this computer. Nothing is sent away',
+    summary: 'Work offline with JSON, text, logs, web previews, test emails and codes',
     icon: 'code',
     group: 'Automate',
     aliases:
-      'json studio formatter validator structured data code from typescript json diff xml yaml toml json base64 uuid cron jwt har regex qr barcode developer email sandbox smtp mail testing email testing local mail mail catcher email preview',
+      'json studio formatter validator structured data code from typescript json diff xml yaml toml json base64 uuid cron jwt har regex qr barcode developer email sandbox smtp mail testing email testing local mail mail catcher email preview text encoding url unicode lines pipeline uuid v4 v7 unix time timestamp log filter .env compare jwt decoder har inspector design css units gradient html preview wcag contrast ean-13 check image batch labels',
     kinds: ['file'],
   },
   {

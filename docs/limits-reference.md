@@ -45,6 +45,10 @@ The [everyday page](limits.md) lists the limits people meet. This one names ever
 
 | Limit | Kind | Where | Why, and what to do |
 | --- | --- | --- | --- |
+| Code image input up to 8 MiB and 4 million pixels, each side 8 to 8,192 pixels | safety measure | `crates/worker/src/codes.rs` `const MAX_BYTES: u64 = 8 << 20` | Use a smaller PNG or JPEG |
+| Code image inspection lists up to 32 results | display | `crates/worker/src/codes.rs` `.take(32)` | Check a smaller region |
+| Code batch preview checks 500 records and accepts up to 2 million characters | safety measure | `apps/desktop/src/lib/devtools/codes.ts` `parseBatchInput` | Split the list and check the row count |
+| Regex pattern up to 512 characters, input up to 1 million characters, 200 matches, 2 seconds | safety measure | `apps/desktop/src/lib/regex.ts` `testRegexBounded` and `lookRegex` | Simplify the pattern or use a shorter excerpt |
 | JSON Studio reads 2 MiB of UTF-8 text per input and saves up to 8 MiB | safety measure | `crates/worker/src/tools.rs` `text.len() > 2 << 20` | Choose a smaller source or selection |
 | JSON Studio indexes 100,000 values, with at most 256 container levels | safety measure | `apps/desktop/src/lib/studio/document.ts` and `apps/desktop/src/lib/exact_json.ts` | Select a smaller document. XML is limited to 128 levels |
 | Table and CSV accept 250,000 cells. Table shows up to 1,024 columns | safety measure | `apps/desktop/src/lib/studio/transform.ts` | Choose fewer columns or records |

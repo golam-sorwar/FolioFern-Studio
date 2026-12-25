@@ -361,10 +361,10 @@ describe('text for Wi-Fi and contact codes', () => {
 describe('what the tools say they do', () => {
   it('names only what has a control', () => {
     const said = DEV_TOOLS.map((t) => [t.title, t.summary, t.example.label, ...t.keywords].join(' ')).join(' ');
-    for (const available of [/xml/i, /yaml/i, /toml/i, /schema/i]) expect(said).toMatch(available);
-    for (const absent of [/v7/i, /timezone/i, /checksum/i, /sha-?256/i]) expect(said).not.toMatch(absent);
-    for (const absent of [/data uri/i, /line ending/i, /\bcase\b/i, /stack trace/i, /svg and inert/i])
-      expect(said).not.toMatch(absent);
+    for (const available of [/xml/i, /yaml/i, /toml/i, /schema/i, /v7/i, /timezone/i, /\bcase\b/i])
+      expect(said).toMatch(available);
+    for (const absent of [/checksum/i, /sha-?256/i]) expect(said).not.toMatch(absent);
+    for (const absent of [/data uri/i, /line ending/i, /stack trace/i, /svg and inert/i]) expect(said).not.toMatch(absent);
   });
 });
 

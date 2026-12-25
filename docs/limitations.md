@@ -68,7 +68,9 @@ Check suggested repairs before applying them. Changing formats can change the or
 
 ## Developer Tools
 
-Hidden values can still appear in unusual fields. [Review the result before sharing](privacy.md#what-can-remain-on-disk). An email preview can differ from a real inbox. [Email Sandbox](developer-tools.md#inspect-a-message) never delivers test messages, opens outside links or predicts which messages will reach a recipient.
+[Code checking](developer-tools.md#check-a-picture) reads clear PNG or JPEG pictures. It can miss rotated, blurred or crowded codes. Try the printed result before using it. Batch estimates the number of sheets and does not print or save a sheet.
+
+[Log Filter](developer-tools.md#logs-env-compare) reads a small text file at a time. Split larger logs first. Hidden values can still appear in unusual fields. [Review the result before sharing](privacy.md#what-can-remain-on-disk). An email preview can differ from a real inbox. [Email Sandbox](developer-tools.md#inspect-a-message) never delivers test messages, opens outside links or predicts which messages will reach a recipient.
 
 ## Not fully tested
 

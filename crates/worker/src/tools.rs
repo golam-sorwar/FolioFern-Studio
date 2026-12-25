@@ -201,6 +201,10 @@ pub fn run(kind: &str, inputs: &[Input], params: &Value, out: Option<&Path>) -> 
             let report = ff_convert::devtools::http_jwt::inspect_har(&pipeline::read(input)?, &Default::default())?;
             serde_json::to_value(report).map_err(|_| FfError::invalid("could not prepare the HAR report"))
         }
+        "devtools.decode" => {
+            let input = inputs.first().ok_or_else(|| FfError::invalid("choose a code image"))?;
+            crate::codes::inspect(&input.path)
+        }
         "devtools.code" => crate::codes::run(params, out),
         "devtools.save" => {
             let dest = out.ok_or_else(|| FfError::invalid("missing output staging path"))?;

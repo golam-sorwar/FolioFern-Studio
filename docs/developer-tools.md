@@ -4,7 +4,7 @@ outline: 2
 
 # Developer Tools {#developer-tools-and-email-sandbox}
 
-Open **All tools → Developer Tools**. Choose a tool from the list or type a task such as **Base64** or **cron** in **Search tools**. The guides below follow the order in the app.
+Open **All tools → Developer Tools**. Choose a tool from the list or type a task such as **Base64** or **cron** in **Search tools**. The eight shortcuts below follow the app’s order. The two text shortcuts share one set of tabs. Logs, settings, browser recordings and tokens share another. Switch tabs to return to a draft.
 
 This guide follows the development build. If your copy has **Structured Data** and **Code from JSON** as separate tools, those tasks now share [JSON Studio](#json-studio). Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version.
 
@@ -53,47 +53,63 @@ Use the [JSON Studio shortcuts](shortcuts.md#developer-tools) to find and replac
 
 ## Text & Encoding {#text-encoding}
 
-Choose **Transform**, paste into **Input text** and check the output. For example, **URL encode** turns `tea & cake` into `tea%20%26%20cake`. Use it for one value in a URL. Encoding a whole address also escapes its separators.
+Choose **Transform → Base64**. Paste `Hello`, choose **Encode** and check for `SGVsbG8=`. Choose **Use as input** to decode the result, or **Undo** to return to the original. Base64 is reversible. Keep private details out of shared examples.
 
-- **Base64 encode** and **Base64 decode** work with UTF-8 text. Base64 is reversible, so keep private values out of shared examples.
-- **URL decode** reverses percent escapes. **HTML entities escape** turns characters such as `<` into `&lt;` for display as text.
-- **Unicode code points** shows the start of the input, up to 256 UTF-16 code units. Use it to spot an unexpected space or symbol.
-- **Sort & deduplicate lines** sorts the list and keeps one copy of each distinct line. Case and spaces matter.
+- **Open** reads a [UTF-8 text file](limits.md#developer-tools). Turn off **Live** to edit without refreshing the result. Choose **Process** before copying or saving. **Options** includes padding, line wrapping and strict error handling for Base64. Choose the standard or URL-safe alphabet beside the direction.
+- **URL** encodes a single value. Try `tea & cake` to get `tea%20%26%20cake`. Use **Form +** for form fields or **Query round-trip** for repeated keys, blank values and fragments.
+- **HTML entities** handles escaped characters as plain text. **Unicode** shows code points and hidden characters. Review changes before applying a different normalization form. **Case**, **Escape** and **Statistics** help with naming, string literals and counts.
+- **Lines** can trim spaces, remove empty lines, sort and remove duplicates. Paste `pear`, `apple` and `pear` on separate lines. Choose **Sort A→Z** and **Keep first** for two distinct lines.
+- **Add step** collects transformations. Choose **Pipeline** to review and reorder the steps. If one fails, correct it before continuing. **Save preset…** saves the settings separately from the input. Use **Load preset…** to repeat the process on another list.
+
+![The Lines tab sorts seven lines and removes two duplicates while keeping the input visible](screenshots/developer-lines.png)
+
+[All Developer Tools](#other-tools)
 
 ## Dev Utilities {#dev-utilities}
 
-Choose a tab above the input. Each utility previews a result locally.
+Use the tabs above the input to move between these utilities and [Text & Encoding](#text-encoding). **Clear** affects the active utility. Selecting another tab keeps its draft.
 
-- **Regex** — Enter `order-(\d+)` in **Pattern (bounded)**, `g` in **Flags** and `order-42 order-73` in **Test text**. Look for both matches, their positions and captured groups. A notice tells you if the search or results were cut short.
-- **UUID v4** — Choose **Generate 5 UUIDs** and copy the identifiers before generating a new set.
-- **Unix Time** — Enter `1735689600` and select **Seconds**. Compare UTC with local time. If the date looks wrong, check whether you meant milliseconds.
-- **Cron** — Enter `0 9 * * 1-5`. Check the minute, hour, day of month, month and weekday. This checks the expression without scheduling a job.
+- **Regex** — Try `order-(\d+)` with `order-42 order-73`. Select the second match to inspect `73`. Enter `id:$1` to preview a replacement before **Apply**. Read any [search limit](limits.md#developer-tools) notice before relying on the result.
+- **UUID** — Choose random **v4** or time-ordered **v7**, set a count from 1 to 500 and choose **Generate**. Changing uppercase, hyphens or the output format keeps the same IDs. Copy one or save the list as text, CSV or JSON.
+- **Unix Time** — Try `1735689600` in seconds or `1735689600000` in milliseconds. Both give midnight UTC on 1 January 2025. Choose a time zone to check the local date. **Batch** takes one value per line. Check warnings for skipped or repeated local times when the clocks change.
+- **Cron** — Enter `0 9 * * 1-5` for weekday mornings at nine. Check the next runs in your chosen time zone. If you restrict both the day of the month and the weekday, either can match. The preview never schedules a job.
+
+[All Developer Tools](#other-tools)
 
 ## Logs & .env Compare {#logs-env-compare}
 
-**.env Compare** takes the old settings on the left and new settings on the right. Try `PORT=3000` on the left and `PORT=4000` on the right. A `~` marks a change. The other markers are `+` for added, `-` for removed and `=` for unchanged.
+Choose **Log Filter** or **.env Compare**. The same row also opens [HAR Inspector and JWT Decoder](#har-jwt-inspector).
 
-**Log Filter** takes pasted log lines. Choose **All lines**, **ERROR**, **WARN** or **INFO**. The filter looks for the selected word anywhere in each line, ignoring case. Return to **All lines** if a stack trace has lost its surrounding lines.
+- **Log Filter** — Paste a log or choose **Open**. Pick a level and enter a search term. **Options** lets you narrow the time range and include entries without a time. Browse matching events in groups of 200. **Fold repeats** groups similar messages. Use **Raw lines** for context or **Copy masked JSON** for the selected event. Ordinary **Copy** and **Save…** use the filtered report.
+- **.env Compare** — Enter `PORT=3000` under **Baseline** and `PORT=4000` under **Compare with**. Choose **Changed** to see the difference. **Swap** reverses the comparison. Review duplicate keys and parsing warnings. The status filter changes the table. The masked report includes all compared keys. Use **Keys template** for names without values.
 
-**Before sharing**, turn off **Reveal secret values**. Both tools mask recognised secrets by default. When you reveal values, **Copy** and **Save…** can include them. Review paths, custom fields and identifiers even with masking on.
+![The settings comparison shows changed, added, removed and unchanged keys for two example environments](screenshots/developer-settings.png)
+
+**Before sharing** — Source text can contain private details. In the development build, **Reveal locally** affects the result on screen. Copy and Save still mask recognised secrets. Add custom sensitive names under **Options**. Older builds can include revealed values in the output. Turn reveal off and check the actual report for private paths, identifiers and unusual fields.
+
+[All Developer Tools](#other-tools)
 
 ## HAR & JWT Inspector {#har-jwt-inspector}
 
-**HAR Inspector** reads a browser traffic recording. Paste the exported JSON into **Local HAR JSON**. Check the entry and header counts, then use **Previous** and **Next** to page through requests. You can reveal credentials or bodies for local inspection.
+**HAR Inspector** reads a local browser recording without repeating its requests. Choose **Load example**, then filter for failed requests. Select a row to inspect the address, headers, query, request, response or recorded timing. **Options** changes the sort order. **Compare** accepts a second recording. A missing duration is unknown. A hidden or omitted body may leave little to inspect.
 
-Unlike the log tools, HAR **Copy** and **Save…** always use the masked report across **all pages**. Check it for private paths or unusual fields before sharing. The [command line](cli.md#compare-and-inspect-files) can also produce a masked report.
+**Copy** and **Save…** always produce the masked report for **all requests**, including other pages and filtered-out entries. Review it before sharing. The [command line](cli.md#compare-and-inspect-files) also creates masked reports.
 
-**JWT Decoder** displays the header, payload and stated algorithm. It does not check the signature. Treat the claims as untrusted and keep the token and its contents private. **Load example** provides sample data for both tabs.
+**JWT Decoder** displays the stated algorithm, issuer, subject, audience and times. **Show token** temporarily exposes the original text. Leave it off when sharing your screen. **Open timestamp** takes the stated expiry to **Unix Time** in seconds. Use **Restore previous input** to return to the earlier time and unit.
+
+Decoding does **not** check the signature. Dates do not prove a claim is genuine. Copied and saved claims may identify people. Use the sample when testing.
+
+[All Developer Tools](#other-tools)
 
 ## Design & Web Helpers {#design-web-helpers}
 
-For a quick layout check, choose **HTML Preview** and paste a snippet or an email source. **Load example** provides a sample. Choose **Mobile**, **Tablet**, **Desktop** or a custom width. Turn on **Compare widths** to see two sizes side by side. Adjust zoom, **Dark** and **Images** as needed.
+- **Color** accepts HEX, RGB and HSL. Inspect the converted values, including OKLCH, and send a shade to **WCAG Contrast**. Pick a backdrop for transparent colors. Review the ratio and suggested foreground before choosing **Apply**.
+- **Gradient** previews linear, radial or conic backgrounds. Add a stop, change its position or opacity and copy the CSS.
+- **CSS Units** uses your root, parent and viewport sizes. With a 16 px root and a 20 px parent, 24 px gives 1.5 rem and 1.2 em.
+- **HTML Preview** — Choose **Load example** or paste a snippet. Try **Mobile**, **Tablet**, **Desktop** or a custom width. Turn on **Compare** for a second width. Adjust the zoom and try **Dark** or **Images**. Remote resources stay blocked.
+- Use **Text**, **HTML Source**, **HTML Check** and **Tech Info** to inspect content and warnings. Separate CSS affects the preview only. **Copy** and **Save…** use the sanitized HTML. Open [Email Sandbox](#email-sandbox) to inspect a captured message. Email apps can display the same content differently.
 
-**Text**, **HTML Source**, **HTML Check** and **Tech Info** help you inspect the content, warnings and any recognised email headers. The preview removes active content and blocks remote resources. Copy and save use the sanitised HTML. For a message captured from an app, use [Email Sandbox](#email-sandbox).
-
-- **WCAG Contrast** compares foreground and background hex colours. Check the ratio and the AA and AAA results for normal text.
-- **Gradient** previews linear, radial or conic gradients. Pick two colours and copy the CSS background declaration.
-- **CSS Units** converts between px, rem, em, pt, vw and vh. With **Root px** set to 16, 24 px gives 1.5 rem. The em and viewport values assume a 16 px parent and a 1440 × 900 viewport.
+![Gradient controls beside a preview and the generated CSS for three color stops](screenshots/developer-gradient.png)
 
 [All Developer Tools](#other-tools)
 
@@ -176,13 +192,32 @@ Review retention for age, message count, total bytes and attempt history. Check 
 
 ## QR & Barcodes {#qr-barcodes}
 
-Choose what the code should contain. The preview shows the image and its contents. QuireHut never visits a link or joins a network when creating a code.
+Use **Create** for a QR code, an EAN-13 barcode or a Code 128 barcode. Choose **Check image** to read a saved picture, or **Batch** to check a list and estimate how many sheets you need.
 
-- **Link or text** creates a QR code. Try `https://example.test/order/42` and check the full address.
-- **Wi-Fi** takes the network name, security type, password and hidden-network setting. Anyone who can scan the code may learn the password. Keep the image and copied text private.
-- **vCard** needs a full name. Add an organisation, email or phone number as needed.
-- **EAN-13** checks all 13 digits, including the check digit. Try `4006381333931`. **Code 128** takes barcode text, such as an inventory ID.
+### Create and save a code
 
-Choose **Save SVG…** for a scalable image or **Save PNG…** for a bitmap. The bottom **Copy** and **Save…** buttons take the text shown in the preview. Test the final image at the size you plan to use.
+1. Choose **Create → Link or text**. Enter `https://example.test/order/42`. You can also prepare a Wi-Fi connection, contact, email, phone number, text message or calendar event. QuireHut never opens a link, joins a network, calls or sends a message.
+2. For a barcode, choose **EAN-13** and try `4006381333931`. Enter 12 digits to calculate the last digit. **Code 128** accepts up to 80 printable ASCII characters.
+3. Choose **Save SVG…** for a scalable picture or **Save PNG…** for a bitmap. The print sizing guide estimates physical size. Changing the guide does not resize the saved picture. The separate text controls copy or save the code content or validation message.
+
+**Keep Wi-Fi codes private.** The text preview hides the password, but the code and copied or saved payload can contain it. **Clear** in Create removes the fields for every code type.
+
+![An EAN-13 example with a valid check digit, its barcode preview and separate picture and text actions](screenshots/developer-codes.png)
+
+### Check a picture
+
+Choose **Check image → Open image** and select the PNG you saved or another supported [PNG or JPEG](limits.md#developer-tools). QuireHut compares the decoded type and text with the current Create form when possible. Choose **Show decoded text** only when it is safe to display. Check the printed code at the intended size too.
+
+### Plan a batch
+
+Choose **Batch**, pick a code type and paste a CSV list or a JSON array. For EAN-13, try the sample below.
+
+```csv
+payload,label,copies
+4006381333931,Order A,2
+5901234123457,Order B,1
+```
+
+Use strings for codes that start with zero. Each row can request 1 to 100 copies. Review errors, then adjust columns, rows, margins and gaps to estimate the number of A4 sheets. Only the first 500 rows are checked. Batch currently plans the sheets. Save individual images from Create.
 
 [All Developer Tools](#other-tools) · [Command line](cli.md) · [Technical limitations](limitations-reference.md)

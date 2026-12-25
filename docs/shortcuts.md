@@ -29,6 +29,8 @@ Undo affects the open document. To check a file on disk, [find the saved copy](h
 
 When the [tool list](developer-tools.md) has focus, use the arrow keys to switch tools or Home and End to jump to the first and last. Press Escape to close an open search or options panel, then Escape again to restore an expanded workspace.
 
+On a mode row, use the left and right arrows to switch modes. Use Home or End to jump to the first or last. In [Text & Encoding](developer-tools.md#text-encoding), use ⌘F or Ctrl+F to find text and ⌘G or Ctrl+G to go to a line.
+
 In [JSON Studio](developer-tools.md#json-studio), use these keys while working in the editor.
 
 | Action | macOS | Windows and Linux |

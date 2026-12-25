@@ -39,6 +39,14 @@ Open **All tools → Developer Tools**. If the list is missing, choose **Restore
 
 If **Live** is off, choose **Process**. Fix the first reported error and try again. For a large input, check the [file limits](limits.md#json-studio). For an empty comparison, check that you have entered both versions.
 
+## A Developer Tool shows an old result
+
+In [Text & Encoding](developer-tools.md#text-encoding), choose **Process** or turn **Live** back on after changing the input. If a date is far from what you expected, check the selected unit in [Unix Time](developer-tools.md#dev-utilities). An expiry opens in seconds. Choose **Restore previous input** to return to the earlier value.
+
+## A code cannot be read
+
+In [Check image](developer-tools.md#check-a-picture), choose a PNG or JPEG. Try a clear, upright crop with a blank border. If a printed code fails, increase the size and test the final print again. See [picture limits](limits.md#developer-tools).
+
 ## A test email is missing
 
 In **Email Sandbox**, check the project, clear the inbox filters and choose **Start** if capture is stopped. Open **Connection setup → Send sample email**. If the sample arrives but your app's message does not, check the saved settings and any active failure rules. [Follow the email checks](developer-tools.md#mail-troubleshooting).

@@ -16,7 +16,7 @@ File tools work offline after installation. QuireHut is free to use under the [A
 | --- | --- |
 | History | Recent file entries can reveal names and locations. Removing an entry leaves the saved file in place. |
 | Recovery | Draft text, pasted table rows, edits, scans and recordings may remain locally. Sensitive-data detection is imperfect. Review [recovery settings](help.md#your-data). |
-| Developer Tools | JSON Studio remembers appearance preferences. Check text before copying or saving it. Revealing hidden values in logs and settings can include them in the output. |
+| Developer Tools | JSON Studio and Text & Encoding remember appearance preferences. A saved [pipeline preset](developer-tools.md#text-encoding) contains its name and settings. Input text stays out of the preset. Check text before copying or saving it. In the development build, [logs and settings](developer-tools.md#logs-env-compare) keep recognised secrets hidden in ordinary copies and saved reports, even after you reveal them on screen. Older versions can include revealed values. Review each report. A Wi-Fi picture and its copied text can contain the password. |
 | Email Sandbox | Test messages and attachments stay on this computer until removed by you or your [storage settings](developer-tools.md#mail-projects). Other programs on this computer can read or change mail while the local service is running. Use made-up messages. |
 | Clipboard and exports | Copies can remain in clipboard history, backups, shared folders or other applications after you close QuireHut. |
 

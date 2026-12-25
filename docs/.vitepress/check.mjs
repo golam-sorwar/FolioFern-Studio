@@ -1,6 +1,8 @@
 // Check the rendered URLs, including anchors. The site is at the top of its own domain.
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import MiniSearch from 'minisearch'
+import config from './config.mjs'
 import { everyday, technical } from './audience.mjs'
 import { plain, preferTool } from './theme/search.js'
 
@@ -34,14 +36,32 @@ const headings = [...guide.matchAll(/<h2 id="([^"]+)"[^>]*>(.*?)<\/h2>/gs)]
 if (!tools.length || shortcuts.length !== tools.length || headings.length !== tools.length) {
   throw new Error('Expected one shortcut and heading per Developer Tool')
 }
+// A section with no introductory text may be missing from the built search index.
+const chunk = [...files].find(file => /\/@localSearchIndexroot\.[^/]+\.js$/.test(file))
+if (!chunk) throw new Error('Missing local search index')
+const { options, searchOptions } = config.themeConfig.search.options.miniSearch
+const index = MiniSearch.loadJSON((await import('./dist/' + chunk)).default, {
+  fields: ['title', 'titles', 'text'], ...options, searchOptions
+})
+const tasks = {
+  'json-studio': ['Structured Data', 'Code from JSON'],
+  'text-encoding': ['Base64', 'Pipeline'],
+  'dev-utilities': ['UUID', 'Cron'],
+  'logs-env-compare': ['.env', 'Log Filter'],
+  'har-jwt-inspector': ['JWT Decoder', 'HAR'],
+  'design-web-helpers': ['HTML Preview', 'CSS Units'],
+  'qr-barcodes': ['Check image', 'EAN-13', 'Code 128', 'QR code', 'Barcode']
+}
 for (const [i, title] of tools.entries()) {
   const [, id, label] = shortcuts[i]
   if (title !== plain(label) || id !== headings[i][1] || title !== plain(headings[i][2])) {
     throw new Error('Check the shortcut and heading for ' + title)
   }
-  const target = { id: '/developer-tools.html#' + id }
-  for (const query of id === 'json-studio' ? [title, 'Structured Data', 'Code from JSON'] : [title]) {
-    if (preferTool([{ id: '/limits.html#' + id }, target], query)[0] !== target) throw new Error('Check search for ' + query)
+  const target = '/developer-tools.html#' + id
+  for (const query of [title, ...(tasks[id] ?? [])]) {
+    let hits = index.search(query, { combineWith: 'AND' })
+    if (!hits.length) hits = index.search(query)
+    if (preferTool(hits, query)[0]?.id !== target) throw new Error('Check search for ' + query)
   }
 }
 for (const id of ['developer-tools-and-email-sandbox', 'email-sandbox', 'test-emails-locally']) {

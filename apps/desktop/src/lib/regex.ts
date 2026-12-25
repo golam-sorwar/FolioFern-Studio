@@ -13,6 +13,7 @@ export interface RegexMatchItem {
 export interface RegexResult {
   ok: boolean;
   matches: RegexMatchItem[];
+  replacement?: string;
   /** There are more matches than are listed. */
   truncated: boolean;
   /** Only the start of the text was searched. */
@@ -23,7 +24,7 @@ export interface RegexResult {
 const failed = (error: string): RegexResult => ({ ok: false, matches: [], truncated: false, cut: false, error });
 
 /** Bounded regex evaluation that caps pattern length, input length, and match count. */
-export function testRegexBounded(pattern: string, text: string, flags = 'g', maxMatches = 200): RegexResult {
+export function testRegexBounded(pattern: string, text: string, flags = 'g', maxMatches = 200, replacement = ''): RegexResult {
   if (!pattern) return { ok: true, matches: [], truncated: false, cut: false, error: null };
   if (pattern.length > 512) return failed('Pattern exceeds 512 characters.');
   const boundedText = text.slice(0, REGEX_TEXT_LIMIT);
@@ -48,7 +49,18 @@ export function testRegexBounded(pattern: string, text: string, flags = 'g', max
         re.lastIndex += unicode && (boundedText.codePointAt(re.lastIndex) ?? 0) > 0xffff ? 2 : 1;
       }
     }
-    return { ok: true, matches, truncated, cut: text.length > boundedText.length, error: null };
+    const result: RegexResult = { ok: true, matches, truncated, cut: text.length > boundedText.length, error: null };
+    if (replacement && !truncated && !result.cut) {
+      // Limit both literal expansion and replacement tokens that can repeat the entire input.
+      if (replacement.length > 4096 || /\$[\x60']/.test(replacement))
+        return failed('Use a shorter replacement with numbered groups or $&.');
+      const tokens = replacement.match(/\$(?:&|\d{1,2}|<[^>]*>)/g)?.length ?? 0;
+      if (tokens * listed + matches.length * replacement.length + text.length > 4_000_000)
+        return failed('The replacement is too large. Try a smaller selection.');
+      re.lastIndex = 0;
+      result.replacement = boundedText.replace(re, replacement);
+    }
+    return result;
   } catch (e) {
     return failed(e instanceof Error ? e.message : 'Invalid regular expression.');
   }
@@ -63,6 +75,7 @@ export function lookRegex(
   text: string,
   flags: string,
   limit = 2000,
+  replacement = '',
 ): { answer: Promise<RegexResult>; stop: () => void } {
   let stop = () => {};
   const answer = new Promise<RegexResult>((done) => {
@@ -84,7 +97,7 @@ export function lookRegex(
     };
     worker.onmessage = (e: MessageEvent<RegexResult>) => end(e.data);
     worker.onerror = () => end(failed('The pattern could not be run.'));
-    worker.postMessage({ pattern, text: text.slice(0, REGEX_TEXT_LIMIT + 1), flags });
+    worker.postMessage({ pattern, text: text.slice(0, REGEX_TEXT_LIMIT + 1), flags, replacement });
   });
   return { answer, stop: () => stop() };
 }

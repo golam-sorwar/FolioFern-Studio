@@ -36,6 +36,7 @@ Page (Vue)  ──typed commands──▶  Broker (in the desktop shell)  ──
 | Archive check | The main PDF/A-2b rules in `crates/pdf/src/archive.rs`, and veraPDF, if installed | The built-in check needs nothing; veraPDF is complete and independent |
 | Spreadsheets and comparisons | `crates/convert/src/data` and `diff.rs` | One table model for import, match, export and the extra text sources |
 | Folders, archives and offline copy lists | `crates/export` (`folder_diff`, `sync`, `archive`, `manifest_transfer`), called by the broker | The worker does not see these paths. ZIP, TAR and TAR.GZ only |
+| Developer Tools workspaces | `apps/desktop/src/components/devtools`, `apps/desktop/src/lib/devtools`, `crates/worker/src/tools.rs` and `crates/worker/src/codes.rs` | Six shortcuts share four workspace layouts. The broker supplies handles for text files and code images. The worker limits and decodes each picture. JSON Studio and Email Sandbox keep separate views. |
 | Developer tools, letters and icon sizes | `crates/convert/src/devtools`, `templates.rs` and `crates/imaging/src/assets.rs` | Offline text tools, generated letters, and a check of each declared picture size |
 | Local Email Sandbox | `crates/mail` with SQLite, SMTP capture, MIME parsing, validation and REST API; `crates/broker` owns project/command integration and events | Loopback capture for test apps, with no delivery to real recipients, owned by the broker and stored locally |
 | Signatures | RustCrypto (CMS, PKCS#12, RSA, ECDSA) | Maintained, no system dependency |

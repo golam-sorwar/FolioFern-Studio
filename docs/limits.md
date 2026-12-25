@@ -20,6 +20,13 @@ Use a text file up to 2,097,152 bytes with at most 100,000 values. For a larger 
 
 [Open the JSON Studio guide](developer-tools.md#json-studio)
 
+## Developer Tools
+
+- [Text and logs](developer-tools.md#text-encoding) open UTF-8 files up to 2,097,152 bytes. Save up to 8,388,608 bytes of text at once. For a larger log, open a smaller portion.
+- [Regex](developer-tools.md#dev-utilities) accepts a pattern up to 512 characters and searches the first million characters. It lists up to 200 matches. If it stops after two seconds, shorten the search.
+- [Check image](developer-tools.md#check-a-picture) accepts a PNG or JPEG up to 8,388,608 bytes and 4 million pixels. Each side must be between 8 and 8,192 pixels. Up to 32 results are shown. Crop around a code if the picture is too large.
+- [Batch](developer-tools.md#plan-a-batch) checks up to 500 records in at most 2 million characters. Split larger lists before calculating the sheet count.
+
 ## Email Sandbox
 
 One test message can be up to 52,428,800 bytes, including the message text and encoded attachments. The saved files can be smaller than the message that carried them.

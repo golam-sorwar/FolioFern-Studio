@@ -90,7 +90,7 @@ letters.pdf -> letters-searchable.pdf (183451 bytes)
 
 ### Developer tools
 
-Open **All tools → Developer Tools**. Explore records in [JSON Studio](https://quirehut.golamsorwar.com/developer-tools.html#json-studio), compare settings, inspect requests or create QR codes. [Test emails locally](https://quirehut.golamsorwar.com/developer-tools.html#test-emails-locally) in **Email Sandbox** without delivering them. [Browse all eight tools](docs/developer-tools.md).
+Open **All tools → Developer Tools**. Explore records in [JSON Studio](https://quirehut.golamsorwar.com/developer-tools.html#json-studio), [clean and encode text](docs/developer-tools.md#text-encoding), compare settings, inspect requests or [create and check codes](docs/developer-tools.md#qr-barcodes). [Test emails locally](https://quirehut.golamsorwar.com/developer-tools.html#test-emails-locally) in **Email Sandbox** without delivering them. [Browse all eight tools](docs/developer-tools.md).
 
 ### How it is built
 
