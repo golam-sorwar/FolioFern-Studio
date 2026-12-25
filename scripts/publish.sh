@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Publishes the draft of this version. Run by release.yml when the owner asked for it. Changes nothing
-# unless all tests passed on the same commit and the draft holds exactly the installers of this build.
+# unless a manual full CI run passed on the exact same main commit (with every mandatory job succeeding)
+# and the draft holds exactly the installers of this build.
 # publish.sh --check-draft | --check-publish | <folder with the installers and SHA256SUMS.txt>
 set -euo pipefail
 stop() { echo "::error::$*"; exit 1; }
@@ -19,13 +20,32 @@ if [[ "$1" == --check-draft || "$1" == --check-publish ]]; then
 fi
 [ "$GITHUB_REF" = refs/heads/main ] || stop "Only the main branch is published."
 
-# Never substitute a green run from another commit. A release can finish building before CI.
+required_jobs=(
+  "CI result"
+  "preflight"
+  "lint (ubuntu-24.04, --features ff-worker/heif)"
+  "lint (windows-2022)"
+  "test (ubuntu-24.04, true, linux-x64)"
+  "test (macos-15, false, macos-apple-silicon)"
+  "test (windows-2022, false)"
+)
+
+# Never substitute a green run from another commit or an untrusted trigger.
 for ((attempt=0; ; attempt++)); do
-  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push")
+  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=workflow_dispatch")
   state=$(jq -er 'if .total_count == 0 then "missing" else .workflow_runs[0].conclusion // "pending" end' <<< "$runs")
   case "$state" in
-    success) break ;;
-    missing) stop "No push CI run for $GITHUB_SHA. Use a main commit with CI enabled." ;;
+    success)
+      run_id=$(jq -er '.workflow_runs[0].id' <<< "$runs")
+      jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")
+      for job_name in "${required_jobs[@]}"; do
+        job_state=$(jq -er --arg name "$job_name" '([.jobs[] | select(.name == $name)] | .[0].conclusion) // "missing"' <<< "$jobs")
+        if [[ "$job_state" != success ]]; then
+          stop "Mandatory CI job '$job_name' on $GITHUB_SHA is $job_state. Run full manual CI on main before publishing."
+        fi
+      done
+      break ;;
+    missing) stop "No manual CI run (workflow_dispatch) for $GITHUB_SHA on main. Run ci.yml manually on main before publishing." ;;
     pending)
       [[ "$1" != --check-publish ]] || exit 0
       (( attempt < 60 )) || stop "CI is still running. The draft stays private. Re-run the failed publish job after CI passes."
