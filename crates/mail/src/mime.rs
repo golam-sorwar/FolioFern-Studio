@@ -47,6 +47,7 @@ pub struct ParsedMail {
     pub links: Vec<ExtractedLink>,
     pub has_plain: bool,
     pub has_html: bool,
+    pub parse_warnings: Vec<String>,
 }
 
 fn lower(s: &str) -> String {
@@ -108,14 +109,55 @@ pub fn split_headers(raw: &[u8]) -> (Vec<(String, String)>, &[u8]) {
     (headers, body)
 }
 
+fn push_warning(state: &mut ParsedMail, msg: &str) {
+    if state.parse_warnings.len() < 20 && !state.parse_warnings.iter().any(|w| w == msg) {
+        state.parse_warnings.push(msg.to_string());
+    }
+}
+
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+fn decode_rfc2231_value(raw: &str) -> String {
+    let v = raw.trim().trim_matches('"');
+    if let Some((cs, rest)) = v.split_once('\'') {
+        if let Some((_lang, encoded)) = rest.split_once('\'') {
+            let bytes = percent_decode_bytes(encoded);
+            return decode_bytes(&bytes, Some(cs));
+        }
+    }
+    String::from_utf8_lossy(&percent_decode_bytes(v)).into_owned()
+}
+
 fn param(header: &str, key: &str) -> Option<String> {
     let lower_key = key.to_ascii_lowercase();
+    let ext_key = format!("{lower_key}*");
     let mut parts = header.split(';').map(str::trim);
     let _main = parts.next()?;
+    let mut plain = None;
+    let mut ext = None;
     for p in parts {
         if let Some((k, v)) = p.split_once('=') {
-            if lower(k) == lower_key {
-                let v = v.trim();
+            let lk = lower(k);
+            let v = v.trim();
+            if lk == ext_key {
+                ext = Some(decode_rfc2231_value(v));
+            } else if lk == lower_key {
                 let v = if v.len() >= 2
                     && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('<') && v.ends_with('>')))
                 {
@@ -123,11 +165,11 @@ fn param(header: &str, key: &str) -> Option<String> {
                 } else {
                     v
                 };
-                return Some(v.to_string());
+                plain = Some(v.to_string());
             }
         }
     }
-    None
+    ext.or(plain)
 }
 
 fn content_type(headers: &[(String, String)]) -> String {
@@ -149,13 +191,23 @@ fn decode_bytes(bytes: &[u8], charset: Option<&str>) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn decode_base64(input: &str) -> Vec<u8> {
+fn decode_base64_checked(input: &str) -> (Vec<u8>, bool) {
     let clean: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    if clean.is_empty() {
+        return (Vec::new(), false);
+    }
     let mut s = clean;
     while !s.len().is_multiple_of(4) {
         s.push('=');
     }
-    STANDARD.decode(s.as_bytes()).unwrap_or_default()
+    match STANDARD.decode(s.as_bytes()) {
+        Ok(bytes) => (bytes, false),
+        Err(_) => (Vec::new(), true),
+    }
+}
+
+fn decode_base64(input: &str) -> Vec<u8> {
+    decode_base64_checked(input).0
 }
 
 fn decode_quoted_printable(input: &str) -> Vec<u8> {
@@ -188,15 +240,19 @@ fn decode_quoted_printable(input: &str) -> Vec<u8> {
     out
 }
 
-fn decode_transfer(headers: &[(String, String)], body: &[u8]) -> Vec<u8> {
+fn decode_transfer_checked(headers: &[(String, String)], body: &[u8]) -> (Vec<u8>, bool) {
     let enc = lower(header(headers, "Content-Transfer-Encoding").unwrap_or(""));
     if enc.contains("base64") {
-        decode_base64(&String::from_utf8_lossy(body))
+        decode_base64_checked(&String::from_utf8_lossy(body))
     } else if enc.contains("quoted-printable") {
-        decode_quoted_printable(&String::from_utf8_lossy(body))
+        (decode_quoted_printable(&String::from_utf8_lossy(body)), false)
     } else {
-        body.to_vec()
+        (body.to_vec(), false)
     }
+}
+
+fn decode_transfer(headers: &[(String, String)], body: &[u8]) -> Vec<u8> {
+    decode_transfer_checked(headers, body).0
 }
 
 fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
@@ -253,21 +309,50 @@ fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
 }
 
 fn parse_part(headers: &[(String, String)], body: &[u8], depth: usize, state: &mut ParsedMail, parts_seen: &mut usize) {
-    if depth > MAX_DEPTH || *parts_seen >= MAX_PARTS {
+    if depth > MAX_DEPTH {
+        push_warning(
+            state,
+            "Message nesting exceeded the maximum MIME depth (12); deeper parts were left in the raw source.",
+        );
+        return;
+    }
+    if *parts_seen >= MAX_PARTS {
+        push_warning(
+            state,
+            "Message exceeded the maximum MIME part count (200); remaining parts were left in the raw source.",
+        );
         return;
     }
     *parts_seen += 1;
     let ctype = content_type(headers);
     if ctype.starts_with("multipart/") {
         if let Some(boundary) = header(headers, "Content-Type").and_then(|v| param(v, "boundary")) {
-            for part in split_multipart(body, &boundary) {
+            let parts = split_multipart(body, &boundary);
+            if parts.is_empty() && !body.trim_ascii().is_empty() {
+                push_warning(
+                    state,
+                    "A multipart section had no matching boundary markers; inspect the raw source.",
+                );
+            }
+            for part in parts {
                 let (h, b) = split_headers(part);
                 parse_part(&h, b, depth + 1, state, parts_seen);
             }
+        } else {
+            push_warning(
+                state,
+                "A multipart section is missing its boundary parameter; inspect the raw source.",
+            );
         }
         return;
     }
-    let raw_decoded = decode_transfer(headers, body);
+    let (raw_decoded, bad_b64) = decode_transfer_checked(headers, body);
+    if bad_b64 {
+        push_warning(
+            state,
+            "A base64-encoded part could not be decoded cleanly; inspect the raw source.",
+        );
+    }
     let disposition = lower(header(headers, "Content-Disposition").unwrap_or(""));
     let filename = header(headers, "Content-Disposition")
         .and_then(|v| param(v, "filename"))
@@ -275,9 +360,11 @@ fn parse_part(headers: &[(String, String)], body: &[u8], depth: usize, state: &m
         .map(|v| decode_mime_words(&v))
         .unwrap_or_default();
     let content_id = header(headers, "Content-ID")
-        .map(|v| v.trim().trim_matches(|c| c == '<' || c == '>').to_string())
+        .map(|v| v.trim().trim_matches(|c| c == '<' || c == '>').trim().to_string())
         .unwrap_or_default();
-    let is_attachment = disposition.starts_with("attachment")
+    let is_rfc822 = ctype == "message/rfc822";
+    let is_attachment = is_rfc822
+        || disposition.starts_with("attachment")
         || (!filename.is_empty() && !ctype.starts_with("text/plain") && !ctype.starts_with("text/html"))
         || (ctype.starts_with("application/")
             || ctype.starts_with("image/")
@@ -288,7 +375,9 @@ fn parse_part(headers: &[(String, String)], body: &[u8], depth: usize, state: &m
         if !raw_decoded.is_empty() || !filename.is_empty() || !content_id.is_empty() {
             state.attachments.push(ParsedAttachment {
                 filename: if filename.is_empty() {
-                    if content_id.is_empty() {
+                    if is_rfc822 {
+                        "message.eml".into()
+                    } else if content_id.is_empty() {
                         "attachment".into()
                     } else {
                         format!("{content_id}.{}", ctype.split('/').nth(1).unwrap_or("bin"))
@@ -485,7 +574,8 @@ fn extract_links(html: &str, text: &str) -> Vec<ExtractedLink> {
             }
         }
     }
-    let url_re = Regex::new(r#"(?i)\b(?:https?://|mailto:)[^\s<>"')\]]+"#).ok();
+    let url_re =
+        Regex::new(r#"(?i)\b(?:https?://\[[0-9a-f:.]+\][^\s<>"')\]]*|(?:https?://|mailto:)[^\s<>"')\]]+)"#).ok();
     if let Some(re) = url_re {
         for hay in [text, html] {
             for m in re.find_iter(hay) {
@@ -512,6 +602,18 @@ pub fn parse_mail(raw: &[u8]) -> ParsedMail {
         headers: headers.clone(),
         ..Default::default()
     };
+    if headers.len() >= 500 {
+        push_warning(
+            &mut mail,
+            "Message exceeded the 500-header display limit; extra headers stay in the raw source.",
+        );
+    }
+    if raw.len() > MAX_HEADER_BYTES && body.is_empty() {
+        push_warning(
+            &mut mail,
+            "Message headers exceeded the 1 MiB parser limit; inspect the raw source.",
+        );
+    }
     if let Some(v) = header(&headers, "From") {
         mail.from_name = display_name(v);
         mail.from_address = parse_addresses(v).into_iter().next().unwrap_or_default();

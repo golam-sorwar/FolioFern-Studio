@@ -19,10 +19,16 @@ pub struct MailEvent {
 
 pub type MailCallback = Arc<dyn Fn(MailEvent) + Send + Sync>;
 
-struct Runtime {
+struct ListenerHandle {
     stop: Arc<AtomicBool>,
-    smtp: JoinHandle<()>,
-    api: JoinHandle<()>,
+    join: JoinHandle<()>,
+    port: u16,
+}
+
+#[derive(Default)]
+struct Runtime {
+    smtp: Option<ListenerHandle>,
+    api: Option<ListenerHandle>,
 }
 
 pub struct MailService {
@@ -91,11 +97,11 @@ fn bind_loopback(host: &str, port: u16) -> std::io::Result<TcpListener> {
 }
 
 fn friendly_bind_error(host: &str, port: u16, e: &std::io::Error, what: &str) -> (String, Vec<String>) {
-    let msg = format!("Could not listen on {host}:{port} for {what}: {e}");
+    let msg = format!("Could not listen on {} for {what}: {e}", format_host_port(host, port));
     let mut suggestions = vec![];
     if e.kind() == std::io::ErrorKind::AddrInUse {
         suggestions.push(format!(
-            "Port {port} is already in use. Stop the other program or choose another port in Connection settings."
+            "Port {port} is already in use. Stop the other program or choose another port in Connection setup."
         ));
         suggestions.push("Check that another Email Sandbox project is not using the same port.".into());
     } else if e.kind() == std::io::ErrorKind::PermissionDenied {
@@ -104,6 +110,13 @@ fn friendly_bind_error(host: &str, port: u16, e: &std::io::Error, what: &str) ->
         suggestions.push("Use 127.0.0.1 as the host for local capture.".into());
     }
     (msg, suggestions)
+}
+
+fn precheck_bind(host: &str, port: u16, what: &str) -> Result<()> {
+    bind_loopback(host, port).map(|_| ()).map_err(|e| {
+        let (msg, _) = friendly_bind_error(host, port, &e, what);
+        FfError::invalid(msg)
+    })
 }
 
 impl MailService {
@@ -204,6 +217,17 @@ impl MailService {
         })
     }
 
+    pub fn ensure_project(&self, project: &MailProject) -> Result<MailProject> {
+        let store = self.store();
+        if let Some(existing) = store.project(&project.id)? {
+            return Ok(existing);
+        }
+        let mut created = project.clone();
+        ensure_credentials(&mut created);
+        store.save_project(&created)?;
+        Ok(created)
+    }
+
     pub fn new_project(&self, name: String, color: Option<String>) -> Result<MailProjectView> {
         let name = if name.trim().is_empty() {
             "New Project".into()
@@ -233,12 +257,10 @@ impl MailService {
             ensure_credentials(&mut project);
         }
         project.check()?;
+        let previous = self.project(&project.id)?;
         {
             let store = self.store();
             let others = store.projects()?;
-            if !others.iter().any(|p| p.id == project.id) {
-                return Err(FfError::invalid("that email sandbox project no longer exists"));
-            }
             for other in &others {
                 if other.id != project.id {
                     if other.smtp_host.eq_ignore_ascii_case(&project.smtp_host) && other.smtp_port == project.smtp_port
@@ -248,7 +270,11 @@ impl MailService {
                             other.name, project.smtp_port
                         )));
                     }
-                    if other.api_host.eq_ignore_ascii_case(&project.api_host) && other.api_port == project.api_port {
+                    if project.api_enabled
+                        && other.api_enabled
+                        && other.api_host.eq_ignore_ascii_case(&project.api_host)
+                        && other.api_port == project.api_port
+                    {
                         return Err(FfError::invalid(format!(
                             "{} already uses API port {}. Choose another port.",
                             other.name, project.api_port
@@ -256,17 +282,42 @@ impl MailService {
                     }
                 }
             }
+        }
+        let (smtp_was_running, api_was_running) = {
+            let runtimes = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
+            runtimes
+                .get(&project.id)
+                .map(|r| (r.smtp.is_some(), r.api.is_some()))
+                .unwrap_or((false, false))
+        };
+        let smtp_endpoint_changed =
+            !previous.smtp_host.eq_ignore_ascii_case(&project.smtp_host) || previous.smtp_port != project.smtp_port;
+        let api_endpoint_changed =
+            !previous.api_host.eq_ignore_ascii_case(&project.api_host) || previous.api_port != project.api_port;
+        let start_api_now = project.api_enabled && (api_was_running || (smtp_was_running && !previous.api_enabled));
+        let api_needs_bind_check = project.api_enabled
+            && ((api_was_running && api_endpoint_changed) || (smtp_was_running && !previous.api_enabled));
+        // Pre-bind changed endpoints before stopping the last healthy listener so a conflict preserves it.
+        if smtp_was_running && smtp_endpoint_changed {
+            precheck_bind(&project.smtp_host, project.smtp_port, "SMTP capture")?;
+        }
+        if api_needs_bind_check {
+            precheck_bind(&project.api_host, project.api_port, "local API")?;
+        }
+        {
+            let store = self.store();
             store.save_project(&project)?;
             store.cleanup(&project)?;
         }
-        let was_running = self
-            .runtimes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(&project.id);
-        if was_running {
-            let _ = self.stop_project(&project.id);
-            let _ = self.start_project(&project.id);
+        if smtp_was_running {
+            let _ = self.stop_smtp(&project.id);
+            let _ = self.start_smtp(&project.id);
+        }
+        if start_api_now {
+            let _ = self.stop_api(&project.id);
+            let _ = self.start_api(&project.id);
+        } else if api_was_running && !project.api_enabled {
+            let _ = self.stop_api(&project.id);
         }
         let store = self.store();
         let stats = store.stats(&project)?;
@@ -295,101 +346,365 @@ impl MailService {
         self.update_project(project)
     }
 
+    fn refresh_status(
+        &self,
+        project: &MailProject,
+        smtp_error: Option<String>,
+        api_error: Option<String>,
+        suggestions: Vec<String>,
+    ) -> MailServiceStatus {
+        let mut status = MailServiceStatus::stopped(project);
+        status.api_enabled = project.api_enabled;
+        let runtimes = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(rt) = runtimes.get(&project.id) {
+            if let Some(s) = &rt.smtp {
+                status.smtp_running = true;
+                status.smtp_port_bound = Some(s.port);
+                status.smtp_address = format_host_port(&project.smtp_host, s.port);
+            }
+            if let Some(a) = &rt.api {
+                status.api_running = true;
+                status.api_port_bound = Some(a.port);
+                status.api_address = format_api_url(&project.api_host, a.port);
+            }
+        }
+        drop(runtimes);
+        status.smtp_error = smtp_error;
+        status.api_error = api_error;
+        status.suggestions = suggestions;
+        self.statuses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(project.id.clone(), status.clone());
+        status
+    }
+
+    fn start_smtp_on_port(self: &Arc<Self>, id: &str, port: u16) -> Result<MailServiceStatus> {
+        let project = self.project(id)?;
+        if !is_loopback_host(&project.smtp_host) {
+            return Err(FfError::invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            ));
+        }
+        if self
+            .runtimes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .is_some_and(|r| r.smtp.is_some())
+        {
+            return Ok(self.status(&project));
+        }
+        let prev = self.status(&project);
+        match bind_loopback(&project.smtp_host, port) {
+            Ok(listener) => {
+                let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+                let stop = Arc::new(AtomicBool::new(false));
+                let svc = self.clone();
+                let p = project.clone();
+                let flag = stop.clone();
+                let join = std::thread::spawn(move || smtp::serve(listener, svc, p, flag));
+                self.runtimes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(id.to_string())
+                    .or_default()
+                    .smtp = Some(ListenerHandle {
+                    stop,
+                    join,
+                    port: bound_port,
+                });
+                let sugs = if prev.api_error.is_some() {
+                    prev.suggestions
+                } else {
+                    vec![]
+                };
+                let status = self.refresh_status(&project, None, prev.api_error, sugs);
+                self.emit(id, "status");
+                Ok(status)
+            }
+            Err(e) => {
+                let (msg, mut sug) = friendly_bind_error(&project.smtp_host, port, &e, "SMTP capture");
+                if prev.api_error.is_some() {
+                    sug.extend(prev.suggestions);
+                }
+                let status = self.refresh_status(&project, Some(msg), prev.api_error, sug);
+                self.emit(id, "status");
+                Ok(status)
+            }
+        }
+    }
+
+    fn start_api_on_port(self: &Arc<Self>, id: &str, port: u16) -> Result<MailServiceStatus> {
+        let project = self.project(id)?;
+        if !project.api_enabled {
+            return Ok(self.status(&project));
+        }
+        if !is_loopback_host(&project.api_host) {
+            return Err(FfError::invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            ));
+        }
+        if self
+            .runtimes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .is_some_and(|r| r.api.is_some())
+        {
+            return Ok(self.status(&project));
+        }
+        let prev = self.status(&project);
+        match bind_loopback(&project.api_host, port) {
+            Ok(listener) => {
+                let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+                let stop = Arc::new(AtomicBool::new(false));
+                let svc = self.clone();
+                let p = project.clone();
+                let flag = stop.clone();
+                let join = std::thread::spawn(move || api::serve(listener, svc, p, flag));
+                self.runtimes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(id.to_string())
+                    .or_default()
+                    .api = Some(ListenerHandle {
+                    stop,
+                    join,
+                    port: bound_port,
+                });
+                let sugs = if prev.smtp_error.is_some() {
+                    prev.suggestions
+                } else {
+                    vec![]
+                };
+                let status = self.refresh_status(&project, prev.smtp_error, None, sugs);
+                self.emit(id, "status");
+                Ok(status)
+            }
+            Err(e) => {
+                let (msg, mut sug) = friendly_bind_error(&project.api_host, port, &e, "local API");
+                if prev.smtp_error.is_some() {
+                    sug.extend(prev.suggestions);
+                }
+                let status = self.refresh_status(&project, prev.smtp_error, Some(msg), sug);
+                self.emit(id, "status");
+                Ok(status)
+            }
+        }
+    }
+
+    pub fn start_smtp(self: &Arc<Self>, id: &str) -> Result<MailServiceStatus> {
+        let project = self.project(id)?;
+        let _ = self.store().cleanup(&project);
+        self.start_smtp_on_port(id, project.smtp_port)
+    }
+
+    pub fn start_api(self: &Arc<Self>, id: &str) -> Result<MailServiceStatus> {
+        let project = self.project(id)?;
+        if !project.api_enabled {
+            return Err(FfError::invalid(
+                "The local API is disabled for this project. Enable it in Connection setup first.",
+            ));
+        }
+        self.start_api_on_port(id, project.api_port)
+    }
+
+    pub fn stop_smtp(&self, id: &str) -> Result<MailServiceStatus> {
+        let project = self.project(id)?;
+        let handle = {
+            let mut runtimes = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
+            let taken = runtimes.get_mut(id).and_then(|r| r.smtp.take());
+            if runtimes.get(id).is_some_and(|r| r.smtp.is_none() && r.api.is_none()) {
+                runtimes.remove(id);
+            }
+            taken
+        };
+        if let Some(h) = handle {
+            h.stop.store(true, Ordering::Relaxed);
+            let _ = h.join.join();
+        }
+        let prev = self.status(&project);
+        let sugs = if prev.api_error.is_some() {
+            prev.suggestions
+        } else {
+            vec![]
+        };
+        let status = self.refresh_status(&project, None, prev.api_error, sugs);
+        self.emit(id, "status");
+        Ok(status)
+    }
+
+    pub fn stop_api(&self, id: &str) -> Result<MailServiceStatus> {
+        let project = self.project(id)?;
+        let handle = {
+            let mut runtimes = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
+            let taken = runtimes.get_mut(id).and_then(|r| r.api.take());
+            if runtimes.get(id).is_some_and(|r| r.smtp.is_none() && r.api.is_none()) {
+                runtimes.remove(id);
+            }
+            taken
+        };
+        if let Some(h) = handle {
+            h.stop.store(true, Ordering::Relaxed);
+            let _ = h.join.join();
+        }
+        let prev = self.status(&project);
+        let sugs = if prev.smtp_error.is_some() {
+            prev.suggestions
+        } else {
+            vec![]
+        };
+        let status = self.refresh_status(&project, prev.smtp_error, None, sugs);
+        self.emit(id, "status");
+        Ok(status)
+    }
+
     pub fn start_project(self: &Arc<Self>, id: &str) -> Result<MailServiceStatus> {
         let project = self.project(id)?;
-        if !is_loopback_host(&project.smtp_host) || !is_loopback_host(&project.api_host) {
+        if !is_loopback_host(&project.smtp_host) || (project.api_enabled && !is_loopback_host(&project.api_host)) {
             return Err(FfError::invalid(
                 "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
             ));
         }
         let _ = self.store().cleanup(&project);
-        if self.runtimes.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
-            return Ok(self.status(&project));
+        let _ = self.start_smtp_on_port(id, project.smtp_port)?;
+        if project.api_enabled {
+            self.start_api_on_port(id, project.api_port)
+        } else {
+            let prev = self.status(&project);
+            Ok(self.refresh_status(&project, prev.smtp_error, None, prev.suggestions))
         }
-        let mut status = MailServiceStatus::stopped(&project);
-        let smtp_bind = bind_loopback(&project.smtp_host, project.smtp_port);
-        let api_bind = bind_loopback(&project.api_host, project.api_port);
-        let mut handles: Vec<(&str, JoinHandle<()>)> = vec![];
-        let stop = Arc::new(AtomicBool::new(false));
-        match smtp_bind {
+    }
+
+    /// Start listeners for headless CLI mode with process-only overrides (never mutates stored settings).
+    pub fn start_headless_with_overrides(
+        self: &Arc<Self>,
+        project_override: MailProject,
+        smtp_port: u16,
+        api_enabled: bool,
+        api_port: u16,
+    ) -> Result<MailServiceStatus> {
+        let id = project_override.id.clone();
+        let stored = self.project(&id)?;
+        let _ = self.store().cleanup(&stored);
+        if !is_loopback_host(&project_override.smtp_host)
+            || (api_enabled && !is_loopback_host(&project_override.api_host))
+        {
+            return Err(FfError::invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            ));
+        }
+        let prev = self.status(&project_override);
+        let status = match bind_loopback(&project_override.smtp_host, smtp_port) {
             Ok(listener) => {
-                status.smtp_running = true;
+                let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(smtp_port);
+                let stop = Arc::new(AtomicBool::new(false));
                 let svc = self.clone();
-                let p = project.clone();
+                let p = project_override.clone();
                 let flag = stop.clone();
-                handles.push((
-                    "smtp",
-                    std::thread::spawn(move || {
-                        smtp::serve(listener, svc, p, flag);
-                    }),
-                ));
-            }
-            Err(e) => {
-                let (msg, sug) = friendly_bind_error(&project.smtp_host, project.smtp_port, &e, "SMTP capture");
-                status.smtp_error = Some(msg);
-                status.suggestions.extend(sug);
-            }
-        }
-        match api_bind {
-            Ok(listener) => {
-                status.api_running = true;
-                let svc = self.clone();
-                let p = project.clone();
-                let flag = stop.clone();
-                handles.push((
-                    "api",
-                    std::thread::spawn(move || {
-                        api::serve(listener, svc, p, flag);
-                    }),
-                ));
-            }
-            Err(e) => {
-                let (msg, sug) = friendly_bind_error(&project.api_host, project.api_port, &e, "local API");
-                status.api_error = Some(msg);
-                status.suggestions.extend(sug);
-            }
-        }
-        if status.smtp_running && status.api_running {
-            let smtp = handles.remove(0).1;
-            let api = handles.remove(0).1;
-            self.runtimes
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(id.to_string(), Runtime { stop, smtp, api });
-        } else if status.smtp_running || status.api_running {
-            // Keep the part that started, so stopping still works, but report the other failure.
-            if handles.len() == 1 {
-                let only = handles.remove(0).1;
-                let other = std::thread::spawn(|| {});
-                let (smtp, api) = if status.smtp_running {
-                    (only, other)
-                } else {
-                    (other, only)
-                };
+                let join = std::thread::spawn(move || smtp::serve(listener, svc, p, flag));
                 self.runtimes
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(id.to_string(), Runtime { stop, smtp, api });
+                    .entry(id.clone())
+                    .or_default()
+                    .smtp = Some(ListenerHandle {
+                    stop,
+                    join,
+                    port: bound_port,
+                });
+                let sugs = if prev.api_error.is_some() {
+                    prev.suggestions
+                } else {
+                    vec![]
+                };
+                let status = self.refresh_status(&project_override, None, prev.api_error, sugs);
+                self.emit(&id, "status");
+                status
             }
-        } else {
-            stop.store(true, Ordering::Relaxed);
+            Err(e) => {
+                let (msg, mut sug) = friendly_bind_error(&project_override.smtp_host, smtp_port, &e, "SMTP capture");
+                if prev.api_error.is_some() {
+                    sug.extend(prev.suggestions);
+                }
+                let status = self.refresh_status(&project_override, Some(msg), prev.api_error, sug);
+                self.emit(&id, "status");
+                status
+            }
+        };
+        if !status.smtp_running || !api_enabled {
+            return Ok(status);
         }
-        self.statuses
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_string(), status.clone());
-        self.emit(id, "status");
-        Ok(status)
+        let prev = status;
+        match bind_loopback(&project_override.api_host, api_port) {
+            Ok(listener) => {
+                let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(api_port);
+                let stop = Arc::new(AtomicBool::new(false));
+                let svc = self.clone();
+                let p = project_override.clone();
+                let flag = stop.clone();
+                let join = std::thread::spawn(move || api::serve(listener, svc, p, flag));
+                self.runtimes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(id.clone())
+                    .or_default()
+                    .api = Some(ListenerHandle {
+                    stop,
+                    join,
+                    port: bound_port,
+                });
+                let sugs = if prev.smtp_error.is_some() {
+                    prev.suggestions
+                } else {
+                    vec![]
+                };
+                let status = self.refresh_status(&project_override, prev.smtp_error, None, sugs);
+                self.emit(&id, "status");
+                Ok(status)
+            }
+            Err(e) => {
+                let (msg, mut sug) = friendly_bind_error(&project_override.api_host, api_port, &e, "local API");
+                if prev.smtp_error.is_some() {
+                    sug.extend(prev.suggestions);
+                }
+                let status = self.refresh_status(&project_override, prev.smtp_error, Some(msg), sug);
+                self.emit(&id, "status");
+                Ok(status)
+            }
+        }
+    }
+
+    /// Start listeners for headless CLI mode, permitting port 0 for OS-assigned ephemeral loopback ports.
+    pub fn start_headless(
+        self: &Arc<Self>,
+        id: &str,
+        smtp_port: u16,
+        api_enabled: bool,
+        api_port: u16,
+    ) -> Result<MailServiceStatus> {
+        let mut project = self.project(id)?;
+        project.api_enabled = api_enabled;
+        self.start_headless_with_overrides(project, smtp_port, api_enabled, api_port)
     }
 
     pub fn stop_project(&self, id: &str) -> Result<MailServiceStatus> {
         let project = self.project(id)?;
         let runtime = self.runtimes.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         if let Some(runtime) = runtime {
-            runtime.stop.store(true, Ordering::Relaxed);
-            // Both listeners poll the stop flag with nonblocking accept.
-            let _ = runtime.smtp.join();
-            let _ = runtime.api.join();
+            if let Some(s) = &runtime.smtp {
+                s.stop.store(true, Ordering::Relaxed);
+            }
+            if let Some(a) = &runtime.api {
+                a.stop.store(true, Ordering::Relaxed);
+            }
+            if let Some(s) = runtime.smtp {
+                let _ = s.join.join();
+            }
+            if let Some(a) = runtime.api {
+                let _ = a.join.join();
+            }
         }
         let status = MailServiceStatus::stopped(&project);
         self.statuses
@@ -422,6 +737,26 @@ impl MailService {
         }
     }
 
+    pub fn test_api_connection(&self, id: &str) -> Result<MailTestResult> {
+        let project = self.project(id)?;
+        let status = self.status(&project);
+        if !project.api_enabled {
+            return Ok(MailTestResult {
+                ok: false,
+                message: "The local API is disabled for this project.".into(),
+                steps: vec!["Enable the local API in Connection setup to test it.".into()],
+            });
+        }
+        if !status.api_running {
+            return Ok(MailTestResult {
+                ok: false,
+                message: "The local API is stopped. Start the API listener first.".into(),
+                steps: vec!["API listener is not running".into()],
+            });
+        }
+        api::test_connection(&project, status.api_port_bound)
+    }
+
     pub fn test_connection(&self, id: &str) -> Result<MailTestResult> {
         let project = self.project(id)?;
         let status = self.status(&project);
@@ -432,7 +767,11 @@ impl MailService {
                 steps: vec!["SMTP listener is not running".into()],
             });
         }
-        smtp::test_connection(&project)
+        let mut p = project;
+        if let Some(port) = status.smtp_port_bound {
+            p.smtp_port = port;
+        }
+        smtp::test_connection(&p)
     }
 
     pub fn send_sample(&self, id: &str, to: String) -> Result<MailSendResult> {
@@ -442,6 +781,7 @@ impl MailService {
             return Ok(MailSendResult {
                 accepted: false,
                 message: "The SMTP capture service is stopped. Start this project first.".into(),
+                simulation_affected: false,
             });
         }
         let cleaned: String = to
@@ -457,9 +797,46 @@ impl MailService {
             return Ok(MailSendResult {
                 accepted: false,
                 message: "Enter a valid sample recipient address.".into(),
+                simulation_affected: false,
             });
         }
-        smtp::send_sample(&project, &to)
+        let mut p = project;
+        if let Some(port) = status.smtp_port_bound {
+            p.smtp_port = port;
+        }
+        smtp::send_sample(&p, &to)
+    }
+
+    pub fn checkpoint(&self, project_id: &str) -> Result<MailCheckpoint> {
+        self.project(project_id)?;
+        self.store().checkpoint(project_id)
+    }
+
+    pub fn clear_attempts(&self, project_id: &str) -> Result<u32> {
+        self.project(project_id)?;
+        let n = self.store().clear_attempts(project_id)?;
+        self.emit(project_id, "attempt");
+        Ok(n)
+    }
+
+    pub fn retention_preview(
+        &self,
+        project_id: &str,
+        retention_days: u32,
+        max_messages: u32,
+        max_bytes: u64,
+        max_attempts: u32,
+        protect_starred: bool,
+    ) -> Result<MailRetentionPreview> {
+        self.project(project_id)?;
+        self.store().retention_preview(
+            project_id,
+            retention_days,
+            max_messages,
+            max_bytes,
+            max_attempts,
+            protect_starred,
+        )
     }
 
     pub fn inbox(&self, project_id: &str, query: MailInboxQuery) -> Result<MailInboxPage> {
@@ -469,12 +846,34 @@ impl MailService {
     }
 
     pub fn message(&self, project_id: &str, id: i64, mark_read: bool) -> Result<MailMessageDetail> {
+        self.message_with_options(project_id, id, mark_read, true)
+    }
+
+    pub fn message_with_options(
+        &self,
+        project_id: &str,
+        id: i64,
+        mark_read: bool,
+        include_inline_data: bool,
+    ) -> Result<MailMessageDetail> {
         self.project(project_id)?;
-        let detail = self.store().message(project_id, id, mark_read)?;
+        let detail = self
+            .store()
+            .message_with_options(project_id, id, mark_read, include_inline_data)?;
         if mark_read {
             self.emit(project_id, "flags");
         }
         Ok(detail)
+    }
+
+    pub fn inline_images(&self, project_id: &str, id: i64) -> Result<Vec<MailInlineImage>> {
+        self.project(project_id)?;
+        self.store().inline_images(project_id, id)
+    }
+
+    pub fn attachment_preview(&self, project_id: &str, id: i64, index: u32) -> Result<MailAttachmentPreview> {
+        self.project(project_id)?;
+        self.store().attachment_preview(project_id, id, index)
     }
 
     pub fn set_flags(&self, project_id: &str, ids: &[i64], flags: MailFlags) -> Result<()> {
@@ -514,45 +913,17 @@ impl MailService {
     }
 
     pub fn export_mbox(&self, project_id: &str) -> Result<Vec<u8>> {
-        let project = self.project(project_id)?;
-        let mut messages = vec![];
-        let mut offset = 0u32;
-        loop {
-            let page = self.store().list_messages(
-                &project.id,
-                &MailInboxQuery {
-                    limit: 2000,
-                    offset,
-                    ..Default::default()
-                },
-            )?;
-            let got = page.messages.len();
-            messages.extend(page.messages);
-            if got < 2000 {
-                break;
-            }
-            offset += 2000;
-        }
+        self.project(project_id)?;
         let mut out = Vec::new();
-        for m in messages {
-            let raw = self.store().raw_bytes(&project.id, m.id)?;
-            out.extend_from_slice(b"From ");
-            out.extend_from_slice(m.envelope_from.as_bytes());
-            out.extend_from_slice(b" ");
-            out.extend_from_slice(m.received_at.as_bytes());
-            out.extend_from_slice(b"\r\n");
-            for line in raw.split_inclusive(|b| *b == b'\n') {
-                if line.starts_with(b"From ") {
-                    out.push(b'>');
-                }
-                out.extend_from_slice(line);
-            }
-            if !raw.ends_with(b"\n") {
-                out.extend_from_slice(b"\r\n");
-            }
-            out.extend_from_slice(b"\r\n");
-        }
+        self.store().export_mbox_to_writer(project_id, &mut out)?;
         Ok(out)
+    }
+
+    pub fn export_mbox_to_path(&self, project_id: &str, path: &Path) -> Result<u32> {
+        self.project(project_id)?;
+        let file = std::fs::File::create(path)?;
+        let mut writer = std::io::BufWriter::new(file);
+        self.store().export_mbox_to_writer(project_id, &mut writer)
     }
 
     pub fn import_eml(&self, project_id: &str, raw: &[u8], source: &str) -> Result<MailMessage> {

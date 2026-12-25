@@ -94,8 +94,11 @@ fn read_command(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Str
 
 fn strip_angle(v: &str) -> String {
     let v = v.trim();
+    if v == "<>" {
+        return String::new();
+    }
     if let (Some(a), Some(b)) = (v.find('<'), v.rfind('>')) {
-        if b > a + 1 {
+        if b > a {
             return v[a + 1..b].trim().to_string();
         }
     }
@@ -708,7 +711,10 @@ pub fn test_connection(project: &MailProject) -> Result<MailTestResult> {
         Err(e) => {
             return Ok(MailTestResult {
                 ok: false,
-                message: format!("Could not connect to {}:{}: {e}", project.smtp_host, project.smtp_port),
+                message: format!(
+                    "Could not connect to {}: {e}",
+                    format_host_port(&project.smtp_host, project.smtp_port)
+                ),
                 steps: vec!["Connection refused or timed out".into()],
             })
         }
@@ -766,12 +772,14 @@ pub fn test_connection(project: &MailProject) -> Result<MailTestResult> {
 }
 
 pub fn send_sample(project: &MailProject, to: &str) -> Result<MailSendResult> {
+    let active_sims = project.simulations.iter().filter(|r| r.enabled).count();
     let stream = match connect_to(project) {
         Ok(s) => s,
         Err(e) => {
             return Ok(MailSendResult {
                 accepted: false,
                 message: format!("Could not connect to the SMTP service: {e}"),
+                simulation_affected: false,
             })
         }
     };
@@ -784,6 +792,7 @@ pub fn send_sample(project: &MailProject, to: &str) -> Result<MailSendResult> {
         return Ok(MailSendResult {
             accepted: false,
             message: format!("Server greeting was {code} {text}"),
+            simulation_affected: false,
         });
     }
     let send = |writer: &mut TcpStream, line: &str| -> Result<()> {
@@ -798,6 +807,7 @@ pub fn send_sample(project: &MailProject, to: &str) -> Result<MailSendResult> {
         return Ok(MailSendResult {
             accepted: false,
             message: format!("EHLO failed: {code} {text}"),
+            simulation_affected: false,
         });
     }
     if project.auth_required {
@@ -805,26 +815,40 @@ pub fn send_sample(project: &MailProject, to: &str) -> Result<MailSendResult> {
         send(&mut writer, &format!("AUTH PLAIN {payload}"))?;
         let (code, text) = read_reply(&mut reader).map_err(FfError::from)?;
         if code != 235 {
+            let sim_hit = text.to_ascii_lowercase().contains("simulated");
             return Ok(MailSendResult {
                 accepted: false,
-                message: format!("Authentication was rejected: {code} {text}"),
+                message: if sim_hit {
+                    format!("Authentication was blocked by an active failure simulation: {code} {text}")
+                } else {
+                    format!("Authentication was rejected: {code} {text}")
+                },
+                simulation_affected: sim_hit,
             });
         }
     }
-    send(&mut writer, "MAIL FROM:<sandbox@quirehut.local>")?;
+    send(&mut writer, "MAIL FROM:<sandbox@example.test>")?;
     let (code, text) = read_reply(&mut reader).map_err(FfError::from)?;
     if code != 250 {
+        let sim_hit = text.to_ascii_lowercase().contains("simulation");
         return Ok(MailSendResult {
             accepted: false,
             message: format!("Sender was rejected: {code} {text}"),
+            simulation_affected: sim_hit,
         });
     }
     send(&mut writer, &format!("RCPT TO:<{to}>"))?;
     let (code, text) = read_reply(&mut reader).map_err(FfError::from)?;
     if code != 250 {
+        let sim_hit = text.to_ascii_lowercase().contains("simulation");
         return Ok(MailSendResult {
             accepted: false,
-            message: format!("Recipient was rejected: {code} {text}"),
+            message: if sim_hit {
+                format!("Sample recipient was blocked by an active failure simulation: {code} {text}")
+            } else {
+                format!("Recipient was rejected: {code} {text}")
+            },
+            simulation_affected: sim_hit,
         });
     }
     send(&mut writer, "DATA")?;
@@ -833,6 +857,7 @@ pub fn send_sample(project: &MailProject, to: &str) -> Result<MailSendResult> {
         return Ok(MailSendResult {
             accepted: false,
             message: format!("DATA was rejected: {code} {text}"),
+            simulation_affected: active_sims > 0,
         });
     }
     let raw = sample_raw(to);
@@ -845,18 +870,45 @@ pub fn send_sample(project: &MailProject, to: &str) -> Result<MailSendResult> {
         send(&mut writer, &line)?;
     }
     send(&mut writer, ".")?;
-    let (code, text) = read_reply(&mut reader).map_err(FfError::from)?;
+    let (code, text) = match read_reply(&mut reader) {
+        Ok(r) => r,
+        Err(_) => {
+            return Ok(MailSendResult {
+                accepted: false,
+                message: if active_sims > 0 {
+                    "The connection ended before the sample finished — an active failure simulation may have interrupted it."
+                        .into()
+                } else {
+                    "The connection ended before the sample finished.".into()
+                },
+                simulation_affected: active_sims > 0,
+            });
+        }
+    };
     let _ = send(&mut writer, "QUIT");
     let _ = read_reply(&mut reader);
     if code == 250 {
         Ok(MailSendResult {
             accepted: true,
-            message: format!("Sample email captured: {text}"),
+            message: if active_sims > 0 {
+                format!("Sample email captured: {text} ({active_sims} failure simulation rule(s) are active.)")
+            } else {
+                format!("Sample email captured: {text}")
+            },
+            simulation_affected: false,
         })
     } else {
+        let sim_hit = text.to_ascii_lowercase().contains("simulation")
+            || text.to_ascii_lowercase().contains("try again")
+            || text.to_ascii_lowercase().contains("rate limit");
         Ok(MailSendResult {
             accepted: false,
-            message: format!("The SMTP server rejected the sample: {code} {text}"),
+            message: if sim_hit {
+                format!("An active failure simulation rejected the sample: {code} {text}")
+            } else {
+                format!("The SMTP server rejected the sample: {code} {text}")
+            },
+            simulation_affected: sim_hit,
         })
     }
 }
@@ -865,11 +917,11 @@ fn sample_raw(to: &str) -> String {
     let now = iso_ms(now_ms());
     let stamp = now_ms();
     format!(
-        "From: QuireHut Sandbox <sandbox@quirehut.local>\r\n\
+        "From: QuireHut Sandbox <sandbox@example.test>\r\n\
 To: {to}\r\n\
 Subject: QuireHut sample email\r\n\
 Date: {now}\r\n\
-Message-ID: <sample-{stamp}@quirehut.local>\r\n\
+Message-ID: <sample-{stamp}@example.test>\r\n\
 MIME-Version: 1.0\r\n\
 Content-Type: multipart/alternative; boundary=\"quirehut-sample\"\r\n\
 \r\n\

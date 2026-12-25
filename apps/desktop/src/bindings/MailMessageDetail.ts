@@ -6,4 +6,4 @@ import type { MailLink } from "./MailLink";
 import type { MailMessage } from "./MailMessage";
 import type { MailValidation } from "./MailValidation";
 
-export type MailMessageDetail = { message: MailMessage, text: string, html: string, raw: string, headers: Array<MailHeader>, attachments: Array<MailAttachment>, links: Array<MailLink>, envelope: MailEnvelope, validation: Array<MailValidation>, verificationCodes: Array<string>, resetLinks: Array<string>, activationLinks: Array<string>, };
+export type MailMessageDetail = { message: MailMessage, text: string, html: string, raw: string, headers: Array<MailHeader>, attachments: Array<MailAttachment>, links: Array<MailLink>, envelope: MailEnvelope, envelopeOnlyRecipients: Array<string>, validation: Array<MailValidation>, verificationCodes: Array<string>, uncertainCodes: Array<string>, resetLinks: Array<string>, activationLinks: Array<string>, parseWarnings: Array<string>, };

@@ -135,7 +135,28 @@ const mediaNames = {
   ogg: 'libogg',
   zlib: 'zlib',
 };
+const inPage = (file) => JSON.parse(readFileSync(join(root, 'apps/desktop/src/lib', file), 'utf8'));
+const support = inPage('mail-support.json');
+const spam = inPage('spam/rules.json');
 const others = [
+  {
+    kind: 'generic',
+    name: 'Can I email',
+    version: support.updated,
+    license: 'MIT',
+    url: 'https://github.com/hteumeuleu/caniemail',
+    note: 'What mail apps support, for the HTML checks of the Email Sandbox. Shortened by scripts/mail-support.mjs.',
+    texts: [support.licence],
+  },
+  {
+    kind: 'generic',
+    name: 'Apache SpamAssassin rules',
+    version: spam.version,
+    license: 'Apache-2.0',
+    url: 'https://spamassassin.apache.org',
+    note: 'The rules for the spam analysis of the Email Sandbox. Changed: scripts/spam-rules.mjs writes them in another form and leaves out rules that need a network. The text of the Apache License 2.0 is below, its notice too.',
+    texts: [spam.notice],
+  },
   {
     kind: 'generic',
     name: 'PDFium',

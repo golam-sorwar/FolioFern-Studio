@@ -86,6 +86,72 @@ pub struct MailSimulationRule {
     pub delay_ms: u32,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Format an HTTP base URL for a loopback API host and port, bracketing IPv6 literals.
+pub fn format_api_url(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if bare.contains(':') {
+        format!("http://[{bare}]:{port}")
+    } else {
+        format!("http://{bare}:{port}")
+    }
+}
+
+/// Format a host:port display string, bracketing IPv6 literals.
+pub fn format_host_port(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if bare.contains(':') {
+        format!("[{bare}]:{port}")
+    } else {
+        format!("{bare}:{port}")
+    }
+}
+
+/// Redact likely secrets, tokens, OTP-like secrets, and reset URLs from short log/activity text.
+pub fn redact_sensitive(input: &str) -> String {
+    use regex::Regex;
+    use std::sync::OnceLock;
+    static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        vec![
+            (
+                Regex::new(r"(?i)(https?://[^\s?]+)\?[^\s]*(?:token|code|key|sig|password|secret|otp)=[^\s&]*")
+                    .expect("valid regex"),
+                "$1?[redacted]",
+            ),
+            (
+                Regex::new(r"(?i)\b((?:password|passwd|pwd|api[_-]?key|secret[_-]?key|access[_-]?token)\s*[:=]\s*)\S+")
+                    .expect("valid regex"),
+                "$1[redacted]",
+            ),
+            (
+                Regex::new(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}").expect("valid regex"),
+                "$1[redacted]",
+            ),
+            (
+                Regex::new(r"\bsk_(?:live|test)_[A-Za-z0-9]{8,}").expect("valid regex"),
+                "[redacted-key]",
+            ),
+        ]
+    });
+    let mut out = input.to_string();
+    for (re, rep) in rules {
+        out = re.replace_all(&out, *rep).into_owned();
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -97,6 +163,8 @@ pub struct MailProject {
     pub smtp_port: u16,
     pub api_host: String,
     pub api_port: u16,
+    #[serde(default = "default_true")]
+    pub api_enabled: bool,
     pub auth_required: bool,
     pub smtp_user: String,
     pub smtp_password: String,
@@ -105,7 +173,19 @@ pub struct MailProject {
     pub retention_days: u32,
     // 0 keeps every message.
     pub max_messages: u32,
+    // 0 keeps every message regardless of total bytes.
+    #[serde(default)]
+    pub max_bytes: u64,
+    // 0 keeps all attempt history.
+    #[serde(default)]
+    pub max_attempts: u32,
+    // When true, automatic retention skips starred messages.
+    #[serde(default = "default_true")]
+    pub protect_starred: bool,
     pub notifications: bool,
+    // When false (default), notifications hide sender, subject, links and codes.
+    #[serde(default)]
+    pub notification_details: bool,
     #[serde(default)]
     pub routing_rules: Vec<MailRoutingRule>,
     #[serde(default)]
@@ -122,13 +202,18 @@ impl MailProject {
             smtp_port,
             api_host: "127.0.0.1".into(),
             api_port,
+            api_enabled: true,
             auth_required: false,
             smtp_user: "dev".into(),
             smtp_password: String::new(),
             auto_start: false,
             retention_days: 0,
             max_messages: 0,
+            max_bytes: 0,
+            max_attempts: 0,
+            protect_starred: true,
             notifications: false,
+            notification_details: false,
             routing_rules: vec![],
             simulations: vec![],
         }
@@ -147,27 +232,46 @@ impl MailProject {
         {
             return Err(invalid("invalid project id"));
         }
-        if !self.color.starts_with('#') || (self.color.len() != 4 && self.color.len() != 7) {
-            return Err(invalid("choose a six-digit colour such as #0d5c36"));
+        if !self.color.starts_with('#')
+            || (self.color.len() != 4 && self.color.len() != 7)
+            || !self.color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(invalid("choose a six-digit hex colour such as #0d5c36"));
         }
         let short = |s: &str| s.len() <= 120 && !s.chars().any(char::is_control);
-        if !is_loopback_host(&self.smtp_host) || !is_loopback_host(&self.api_host) {
+        if !is_loopback_host(&self.smtp_host) || (self.api_enabled && !is_loopback_host(&self.api_host)) {
             return Err(invalid(
                 "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
             ));
         }
-        if self.smtp_port == 0 || self.api_port == 0 || self.smtp_port == self.api_port {
+        if !self.api_enabled && !self.api_host.trim().is_empty() && !is_loopback_host(&self.api_host) {
+            return Err(invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            ));
+        }
+        if self.smtp_port == 0 {
+            return Err(invalid("choose an SMTP port between 1 and 65535"));
+        }
+        if self.api_enabled && (self.api_port == 0 || self.smtp_port == self.api_port) {
             return Err(invalid("choose different ports above 0 for SMTP and the local API"));
         }
-        if self.smtp_user.len() > 120 || self.smtp_password.len() > 200 {
-            return Err(invalid("the SMTP credentials are too long"));
+        if self.smtp_user.len() > 120
+            || self.smtp_password.len() > 200
+            || self.smtp_user.chars().any(char::is_control)
+            || self.smtp_password.chars().any(char::is_control)
+        {
+            return Err(invalid("the SMTP credentials are invalid or too long"));
         }
         if self.auth_required && (self.smtp_user.trim().is_empty() || self.smtp_password.is_empty()) {
             return Err(invalid(
                 "enter an SMTP username and password, or turn off authentication",
             ));
         }
-        if self.retention_days > 3650 || self.max_messages > 1_000_000 {
+        if self.retention_days > 3650
+            || self.max_messages > 1_000_000
+            || self.max_bytes > (100u64 << 30)
+            || self.max_attempts > 1_000_000
+        {
             return Err(invalid("choose a smaller retention limit"));
         }
         if self.routing_rules.len() > 100 || self.simulations.len() > 100 {
@@ -197,8 +301,14 @@ pub struct MailServiceStatus {
     pub project_id: String,
     pub smtp_running: bool,
     pub api_running: bool,
+    #[serde(default = "default_true")]
+    pub api_enabled: bool,
     pub smtp_address: String,
     pub api_address: String,
+    #[serde(default)]
+    pub smtp_port_bound: Option<u16>,
+    #[serde(default)]
+    pub api_port_bound: Option<u16>,
     pub smtp_error: Option<String>,
     pub api_error: Option<String>,
     pub suggestions: Vec<String>,
@@ -210,8 +320,15 @@ impl MailServiceStatus {
             project_id: project.id.clone(),
             smtp_running: false,
             api_running: false,
-            smtp_address: format!("{}:{}", project.smtp_host, project.smtp_port),
-            api_address: format!("http://{}:{}", project.api_host, project.api_port),
+            api_enabled: project.api_enabled,
+            smtp_address: format_host_port(&project.smtp_host, project.smtp_port),
+            api_address: if project.api_enabled {
+                format_api_url(&project.api_host, project.api_port)
+            } else {
+                String::new()
+            },
+            smtp_port_bound: None,
+            api_port_bound: None,
             smtp_error: None,
             api_error: None,
             suggestions: vec![],
@@ -234,6 +351,8 @@ pub struct MailTestResult {
 pub struct MailSendResult {
     pub accepted: bool,
     pub message: String,
+    #[serde(default)]
+    pub simulation_affected: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -348,10 +467,16 @@ pub struct MailMessageDetail {
     pub attachments: Vec<MailAttachment>,
     pub links: Vec<MailLink>,
     pub envelope: MailEnvelope,
+    #[serde(default)]
+    pub envelope_only_recipients: Vec<String>,
     pub validation: Vec<MailValidation>,
     pub verification_codes: Vec<String>,
+    #[serde(default)]
+    pub uncertain_codes: Vec<String>,
     pub reset_links: Vec<String>,
     pub activation_links: Vec<String>,
+    #[serde(default)]
+    pub parse_warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -367,6 +492,10 @@ pub struct MailInboxQuery {
     pub duplicates_only: bool,
     pub from: String,
     pub subject: String,
+    pub after_id: Option<i64>,
+    pub envelope_to: String,
+    pub header_name: String,
+    pub header_value: String,
     pub limit: u32,
     pub offset: u32,
 }
@@ -383,6 +512,10 @@ impl Default for MailInboxQuery {
             duplicates_only: false,
             from: String::new(),
             subject: String::new(),
+            after_id: None,
+            envelope_to: String::new(),
+            header_name: String::new(),
+            header_value: String::new(),
             limit: 200,
             offset: 0,
         }
@@ -439,6 +572,80 @@ pub struct MailAttempt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub struct MailCheckpoint {
+    pub project_id: String,
+    pub last_id: i64,
+    pub next_after_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailRetentionPreview {
+    pub will_delete_count: u32,
+    pub will_delete_bytes: u64,
+    pub protected_starred: u32,
+    pub will_trim_attempts: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailImportResult {
+    pub imported: u32,
+    pub skipped: u32,
+    pub failed: u32,
+    pub details: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct MailSimulationStat {
+    pub id: String,
+    pub stage: String,
+    pub matched_count: u32,
+    pub remaining_failures: Option<u32>,
+    pub valid: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct MailAttachmentPreview {
+    pub index: u32,
+    pub filename: String,
+    pub content_type: String,
+    pub detected_type: String,
+    pub size: u64,
+    pub inline: bool,
+    // "image" | "text" | "json" | "csv" | "pdf" | "none"
+    pub preview_kind: String,
+    pub data_url: Option<String>,
+    pub text_preview: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub truncated: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct MailInlineImage {
+    pub index: u32,
+    pub content_id: String,
+    pub content_type: String,
+    pub detected_type: String,
+    pub size: u64,
+    pub data_url: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct MailStats {
     pub total_messages: u32,
     pub today_messages: u32,
@@ -450,6 +657,14 @@ pub struct MailStats {
     pub message_bytes: u64,
     pub attachment_bytes: u64,
     pub processing_errors: u32,
+    #[serde(default)]
+    pub attempt_count: u32,
+    #[serde(default)]
+    pub last_captured_at: Option<String>,
+    #[serde(default)]
+    pub active_simulations: u32,
+    #[serde(default)]
+    pub simulation_stats: Vec<MailSimulationStat>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

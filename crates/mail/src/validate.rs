@@ -13,6 +13,63 @@ fn warning(code: &str, severity: &str, title: &str, next: &str) -> MailValidatio
     }
 }
 
+fn extract_host(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .or_else(|| trimmed.strip_prefix("HTTPS://"))
+        .or_else(|| trimmed.strip_prefix("HTTP://"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(after) = host_port.strip_prefix('[') {
+        after.split(']').next().unwrap_or("").to_string()
+    } else {
+        host_port.split(':').next().unwrap_or("").to_string()
+    };
+    let lower = host.trim().to_ascii_lowercase();
+    (!lower.is_empty()).then_some(lower)
+}
+
+fn link_text_mismatch(text: &str, url: &str) -> bool {
+    let Some(real_host) = extract_host(url) else {
+        return false;
+    };
+    let trimmed = text.trim();
+    if let Some(shown_host) = extract_host(trimmed) {
+        return shown_host != real_host;
+    }
+    let re = Regex::new(r"(?i)^(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:[/?#].*)?$").ok();
+    if let Some(cap) = re.and_then(|r| r.captures(trimmed)) {
+        if let Some(m) = cap.get(1) {
+            let shown = m.as_str().to_ascii_lowercase();
+            let norm_real = real_host.strip_prefix("www.").unwrap_or(&real_host);
+            let norm_shown = shown.strip_prefix("www.").unwrap_or(&shown);
+            return norm_shown != norm_real;
+        }
+    }
+    false
+}
+
+/// Recipients present in the SMTP envelope but absent from visible To/Cc/Bcc headers.
+/// Never guesses or labels these as Bcc automatically.
+pub fn envelope_only_recipients(envelope_to: &[String], to: &[String], cc: &[String], bcc: &[String]) -> Vec<String> {
+    let visible: HashSet<String> = to
+        .iter()
+        .chain(cc.iter())
+        .chain(bcc.iter())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    let mut out = Vec::new();
+    for addr in envelope_to {
+        let key = addr.trim().to_ascii_lowercase();
+        if !key.is_empty() && !visible.contains(&key) && !out.iter().any(|x: &String| x.eq_ignore_ascii_case(addr)) {
+            out.push(addr.clone());
+        }
+    }
+    out
+}
+
 pub fn inspect_links(parsed: &ParsedMail) -> Vec<MailLink> {
     parsed
         .links
@@ -22,12 +79,7 @@ pub fn inspect_links(parsed: &ParsedMail) -> Vec<MailLink> {
             let url = link.url.trim().to_string();
             let lower = url.to_ascii_lowercase();
             let secure = lower.starts_with("https://");
-            let local = lower.starts_with("http://localhost")
-                || lower.starts_with("https://localhost")
-                || lower.contains("//127.0.0.1")
-                || lower.contains("//0.0.0.0")
-                || lower.contains("//[::1]")
-                || lower.contains("//localhost:");
+            let local = extract_host(&lower).is_some_and(|host| crate::is_loopback_host(&host) || host == "0.0.0.0");
             let valid = lower.starts_with("http://")
                 || lower.starts_with("https://")
                 || lower.starts_with("mailto:")
@@ -35,12 +87,15 @@ pub fn inspect_links(parsed: &ParsedMail) -> Vec<MailLink> {
                 || lower.starts_with("cid:")
                 || lower.starts_with("data:image/")
                 || lower.starts_with('#');
+            let mismatched = valid && link.kind == "link" && link_text_mismatch(&link.text, &url);
             let note = if !valid {
                 if lower.starts_with("javascript:") || lower.starts_with("vbscript:") {
                     "Active or unsafe link".into()
                 } else {
                     "Relative or malformed address".into()
                 }
+            } else if mismatched {
+                "Link text does not match destination".into()
             } else if local {
                 "Points to this computer".into()
             } else if lower.starts_with("http://") {
@@ -48,7 +103,7 @@ pub fn inspect_links(parsed: &ParsedMail) -> Vec<MailLink> {
             } else if lower.starts_with("cid:") {
                 "Embedded email resource".into()
             } else {
-                "OK".into()
+                "OK (not fetched)".into()
             };
             MailLink {
                 url,
@@ -64,8 +119,10 @@ pub fn inspect_links(parsed: &ParsedMail) -> Vec<MailLink> {
         .collect()
 }
 
-pub fn verification_codes(parsed: &ParsedMail) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
+/// Returns `(high_confidence_codes, uncertain_codes)`. Leading zeros are always preserved.
+pub fn extract_codes(parsed: &ParsedMail) -> (Vec<String>, Vec<String>) {
+    let mut sure: Vec<String> = vec![];
+    let mut uncertain: Vec<String> = vec![];
     let hay = format!("{}\n{}", parsed.subject, parsed.text);
     let re =
         Regex::new(r"(?i)\b(?:otp|code|verification|verify|passcode|pin|one[- ]time)\b[^\d]{0,30}(\d{4,8})\b").ok();
@@ -73,8 +130,8 @@ pub fn verification_codes(parsed: &ParsedMail) -> Vec<String> {
         for cap in re.captures_iter(&hay) {
             if let Some(m) = cap.get(1) {
                 let v = m.as_str().to_string();
-                if !out.contains(&v) && out.len() < 10 {
-                    out.push(v);
+                if !sure.contains(&v) && sure.len() < 10 {
+                    sure.push(v);
                 }
             }
         }
@@ -84,13 +141,17 @@ pub fn verification_codes(parsed: &ParsedMail) -> Vec<String> {
         for cap in re.captures_iter(&hay) {
             if let Some(m) = cap.get(0) {
                 let digits: String = m.as_str().chars().filter(|c| c.is_ascii_digit()).collect();
-                if !out.contains(&digits) && out.len() < 10 {
-                    out.push(digits);
+                if !sure.contains(&digits) && !uncertain.contains(&digits) && uncertain.len() < 10 {
+                    uncertain.push(digits);
                 }
             }
         }
     }
-    out
+    (sure, uncertain)
+}
+
+pub fn verification_codes(parsed: &ParsedMail) -> Vec<String> {
+    extract_codes(parsed).0
 }
 
 pub fn reset_links(links: &[MailLink]) -> Vec<String> {
@@ -285,6 +346,21 @@ pub fn validate_mail(
             &format!("{} link(s) point to localhost", local.len()),
             &format!("Replace {} with the public address before production.", local[0].url),
         ));
+    }
+    let mismatched: Vec<_> = links
+        .iter()
+        .filter(|l| l.note == "Link text does not match destination")
+        .collect();
+    if !mismatched.is_empty() {
+        out.push(warning(
+            "mismatched-link-text",
+            "warning",
+            &format!("{} link(s) show a different address than they open", mismatched.len()),
+            &format!("Check the destination behind “{}”.", mismatched[0].text),
+        ));
+    }
+    for pw in &parsed.parse_warnings {
+        out.push(warning("mime-parse-limit", "warning", "MIME parsing note", pw));
     }
     let template_re =
         Regex::new(r"\{\{[^{}]{1,120}\}\}|\$\{[^{}]{1,120}\}|<%[^%]{1,120}%>|\{%[^%]{1,120}%\}|#\{[^{}]{1,120}\}").ok();

@@ -112,7 +112,8 @@ pub struct Broker {
     /// What a rename cut off by a crash got back at this start, until the window has been told.
     restored: Mutex<ff_export::rename::Restored>,
     pub(crate) watch_state: Mutex<watch::Tracker>,
-    pub(crate) mail: Arc<ff_mail::MailService>,
+    /// The mailbox of the Email Sandbox, once it could be opened. See [`Self::mail`].
+    mail: Mutex<Option<Arc<ff_mail::MailService>>>,
     program: Program,
 }
 
@@ -229,6 +230,28 @@ fn workspace(root: &Path) -> Result<(PathBuf, fs::File)> {
 }
 
 impl Broker {
+    /// The mailbox, opened when it is first needed. It is tried again each time, so that it comes back as soon as the
+    /// program that held it has closed.
+    fn mail(&self) -> Result<Arc<ff_mail::MailService>> {
+        let mut held = self.mail.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mail) = &*held {
+            return Ok(mail.clone());
+        }
+        let out = self.shell.clone();
+        let mail = ff_mail::MailService::new(
+            &self.places.config.join("mail"),
+            Arc::new(move |e: ff_mail::MailEvent| {
+                out.emit(Event::Mail {
+                    project: e.project_id,
+                    kind: e.kind,
+                });
+            }),
+        )?;
+        mail.start_auto();
+        *held = Some(mail.clone());
+        Ok(mail)
+    }
+
     pub fn new(shell: Arc<dyn Shell>, places: Places) -> Result<Arc<Self>> {
         let work = places.cache.join("work");
         let (scratch, lock) = workspace(&work)?;
@@ -274,16 +297,6 @@ impl Broker {
         let saved = history.clone();
         queue.on_saved(move |p| saved.add(p, Visit::Saved));
         let viewer = |s: &Path| Viewer::new(program.clone(), s.to_path_buf());
-        let mail_out = shell.clone();
-        let mail = ff_mail::MailService::new(
-            &places.config.join("mail"),
-            Arc::new(move |e: ff_mail::MailEvent| {
-                mail_out.emit(Event::Mail {
-                    project: e.project_id,
-                    kind: e.kind,
-                });
-            }),
-        )?;
         let recovery = Recovery::new(&places.cache, &run);
         if !settings.keep_unsaved {
             recovery.clear_inactive(&work)?;
@@ -304,7 +317,7 @@ impl Broker {
             scanned: AtomicU32::new(0),
             restored: Mutex::new(restored),
             watch_state: Mutex::default(),
-            mail,
+            mail: Mutex::default(),
             program: program.clone(),
             shell,
             scratch,
@@ -321,7 +334,8 @@ impl Broker {
             places,
         });
         let _ = ff_jobs::process::ADDED_FONTS.set(b.fonts());
-        b.mail.start_auto();
+        // Another program may hold the mailbox. Only the Email Sandbox needs it, so everything else starts without it.
+        let _ = b.mail();
         let w = Arc::downgrade(&b);
         std::thread::spawn(move || watch::run(w));
         let w = Arc::downgrade(&b);
@@ -2681,19 +2695,149 @@ impl Broker {
                 to_json(r)
             }
 
-            Command::MailWorkspace => to_json(self.mail.workspace()?),
-            Command::MailNewProject { name, color } => to_json(self.mail.new_project(name, color)?),
-            Command::MailUpdateProject { project } => to_json(self.mail.update_project(project)?),
+            Command::MailWorkspace => to_json(self.mail()?.workspace()?),
+            Command::MailNewProject { name, color } => to_json(self.mail()?.new_project(name, color)?),
+            Command::MailUpdateProject { project } => to_json(self.mail()?.update_project(project)?),
             Command::MailDeleteProject { project } => {
-                self.mail.delete_project(&project)?;
+                self.mail()?.delete_project(&project)?;
                 done()
             }
-            Command::MailStartProject { project } => to_json(self.mail.start_project(&project)?),
-            Command::MailStopProject { project } => to_json(self.mail.stop_project(&project)?),
-            Command::MailTestConnection { project } => to_json(self.mail.test_connection(&project)?),
-            Command::MailSendSample { project, to } => to_json(self.mail.send_sample(&project, to)?),
-            Command::MailInbox { project, query } => to_json(self.mail.inbox(&project, query)?),
-            Command::MailMessage { project, id, mark_read } => to_json(self.mail.message(&project, id, mark_read)?),
+            Command::MailStartProject { project } => to_json(self.mail()?.start_project(&project)?),
+            Command::MailStopProject { project } => to_json(self.mail()?.stop_project(&project)?),
+            Command::MailStartSmtp { project } => to_json(self.mail()?.start_smtp(&project)?),
+            Command::MailStopSmtp { project } => to_json(self.mail()?.stop_smtp(&project)?),
+            Command::MailStartApi { project } => to_json(self.mail()?.start_api(&project)?),
+            Command::MailStopApi { project } => to_json(self.mail()?.stop_api(&project)?),
+            Command::MailTestConnection { project } => to_json(self.mail()?.test_connection(&project)?),
+            Command::MailTestApi { project } => to_json(self.mail()?.test_api_connection(&project)?),
+            Command::MailSendSample { project, to } => to_json(self.mail()?.send_sample(&project, to)?),
+            Command::MailInbox { project, query } => to_json(self.mail()?.inbox(&project, query)?),
+            Command::MailMessage { project, id, mark_read } => {
+                to_json(self.mail()?.message_with_options(&project, id, mark_read, false)?)
+            }
+            Command::MailInlineImages { project, id } => to_json(self.mail()?.inline_images(&project, id)?),
+            Command::MailAttachmentPreview { project, id, index } => {
+                to_json(self.mail()?.attachment_preview(&project, id, index)?)
+            }
+            Command::MailAttachmentPdfPage {
+                project,
+                id,
+                index,
+                page,
+                max,
+            } => {
+                let (_name, _kind, bytes) = self.mail()?.attachment_bytes(&project, id, index)?;
+                if bytes.len() > ff_mail::store::MAX_PDF_PREVIEW_BYTES {
+                    return Err(FfError::invalid("PDF is larger than the 20 MiB preview limit."));
+                }
+                if !bytes.starts_with(b"%PDF-") {
+                    return Err(FfError::invalid("The attachment does not appear to be a valid PDF."));
+                }
+                let staged = self.scratch.join(format!("mail-pdf-{}.pdf", self::id()));
+                fs::write(&staged, &bytes)?;
+                let max_px = if max == 0 { 1200 } else { max.clamp(200, 2000) } as f32;
+                let input = Input {
+                    path: staged.clone(),
+                    name: format!("attachment-{index}.pdf"),
+                    password: Secret::default(),
+                };
+                let result = (|| -> Result<serde_json::Value> {
+                    let info_ans = self.thumbs.ask(None, Ask::Inspect { input: input.clone() })?.0;
+                    let pdf_info = match info_ans {
+                        Answer::Info {
+                            info: Inspection::Pdf(pdf),
+                            ..
+                        } => pdf,
+                        _ => return Err(FfError::invalid("Could not read PDF attachment metadata.")),
+                    };
+                    if pdf_info.encrypted {
+                        return Err(FfError::invalid(
+                            "Encrypted PDF attachments cannot be previewed. Use Save as… to open it.",
+                        ));
+                    }
+                    let page_count = pdf_info.pages.len();
+                    if page_count == 0 {
+                        return Err(FfError::invalid("The PDF attachment has no pages."));
+                    }
+                    let target_page = (page as usize).min(page_count.saturating_sub(1));
+                    let pw = pdf_info.pages[target_page].width.max(1.0);
+                    let ph = pdf_info.pages[target_page].height.max(1.0);
+                    let session_id = format!("mail-pdf-{}", self::id());
+                    self.thumbs.ask(
+                        None,
+                        Ask::Open {
+                            id: session_id.clone(),
+                            input,
+                            edits: vec![],
+                            at: 0,
+                        },
+                    )?;
+                    let scale = (max_px / pw.max(ph)).clamp(0.1, 4.0);
+                    let w = (pw * scale).round().clamp(1.0, 2400.0) as u32;
+                    let h = (ph * scale).round().clamp(1.0, 2400.0) as u32;
+                    let rendered = self.thumbs.ask(
+                        None,
+                        Ask::Tile {
+                            id: session_id.clone(),
+                            page: target_page,
+                            scale,
+                            x: 0,
+                            y: 0,
+                            w,
+                            h,
+                            draft: false,
+                            before: false,
+                        },
+                    );
+                    let _ = self.thumbs.ask(None, Ask::Close { id: session_id });
+                    let (ans, raw_pixels) = rendered?;
+                    let (rw, rh) = match ans {
+                        Answer::Pixels { width, height, .. } => (width, height),
+                        _ => return Err(FfError::invalid("Could not render PDF attachment page.")),
+                    };
+                    let img = image::RgbaImage::from_raw(rw, rh, raw_pixels)
+                        .ok_or_else(|| FfError::invalid("Could not encode rendered PDF page."))?;
+                    let mut png = Vec::new();
+                    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+                    image::ImageEncoder::write_image(encoder, img.as_raw(), rw, rh, image::ExtendedColorType::Rgba8)
+                        .map_err(|_| FfError::invalid("Could not encode rendered PDF page."))?;
+                    let data_url = ff_mail::store::png_data_url(&png);
+                    let warning = if pdf_info.scripts > 0 || pdf_info.xfa {
+                        Some(
+                            "This PDF contains scripts or XFA forms. They are disabled during local preview."
+                                .to_string(),
+                        )
+                    } else {
+                        None
+                    };
+                    Ok(serde_json::json!({
+                        "pageCount": page_count,
+                        "page": target_page,
+                        "width": rw,
+                        "height": rh,
+                        "dataUrl": data_url,
+                        "warning": warning,
+                    }))
+                })();
+                let _ = fs::remove_file(&staged);
+                to_json(result?)
+            }
+            Command::MailCheckpoint { project } => to_json(self.mail()?.checkpoint(&project)?),
+            Command::MailRetentionPreview {
+                project,
+                retention_days,
+                max_messages,
+                max_bytes,
+                max_attempts,
+                protect_starred,
+            } => to_json(self.mail()?.retention_preview(
+                &project,
+                retention_days,
+                max_messages,
+                max_bytes,
+                max_attempts,
+                protect_starred,
+            )?),
             Command::MailSetFlags {
                 project,
                 ids,
@@ -2703,7 +2847,7 @@ impl Broker {
                 add_tag,
                 remove_tag,
             } => {
-                self.mail.set_flags(
+                self.mail()?.set_flags(
                     &project,
                     &ids,
                     ff_mail::MailFlags {
@@ -2716,11 +2860,12 @@ impl Broker {
                 )?;
                 done()
             }
-            Command::MailDeleteMessages { project, ids } => to_json(self.mail.delete_messages(&project, &ids)?),
-            Command::MailClearInbox { project } => to_json(self.mail.clear_messages(&project)?),
-            Command::MailAttempts { project, limit } => to_json(self.mail.attempts(&project, limit.unwrap_or(100))?),
+            Command::MailDeleteMessages { project, ids } => to_json(self.mail()?.delete_messages(&project, &ids)?),
+            Command::MailClearInbox { project } => to_json(self.mail()?.clear_messages(&project)?),
+            Command::MailClearAttempts { project } => to_json(self.mail()?.clear_attempts(&project)?),
+            Command::MailAttempts { project, limit } => to_json(self.mail()?.attempts(&project, limit.unwrap_or(100))?),
             Command::MailSaveMessage { project, id } => {
-                let bytes = self.mail.raw_bytes(&project, id)?;
+                let bytes = self.mail()?.raw_bytes(&project, id)?;
                 to_json(save_mail_bytes(
                     &self.shell,
                     &self.scratch,
@@ -2729,45 +2874,105 @@ impl Broker {
                 )?)
             }
             Command::MailSaveAttachment { project, id, index } => {
-                let (name, _kind, bytes) = self.mail.attachment_bytes(&project, id, index)?;
+                let (name, _kind, bytes) = self.mail()?.attachment_bytes(&project, id, index)?;
                 to_json(save_mail_bytes(&self.shell, &self.scratch, &name, &bytes)?)
             }
             Command::MailImportMessages { project } => {
-                self.mail.project(&project)?;
+                self.mail()?.project(&project)?;
                 let files = self.shell.pick_files(true, &["eml"]);
-                let mut count = 0u32;
+                let mut result = ff_mail::MailImportResult {
+                    imported: 0,
+                    skipped: 0,
+                    failed: 0,
+                    details: vec![],
+                };
                 for path in files {
-                    let meta = match fs::metadata(&path) {
+                    let label = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.chars().take(80).collect::<String>())
+                        .unwrap_or_else(|| "file".into());
+                    let meta = match fs::symlink_metadata(&path) {
                         Ok(m) => m,
-                        Err(_) => continue,
+                        Err(e) => {
+                            result.failed += 1;
+                            if result.details.len() < 50 {
+                                result
+                                    .details
+                                    .push(format!("Failed {label}: could not read file ({e})."));
+                            }
+                            continue;
+                        }
                     };
-                    if !meta.is_file() || meta.len() > 50 << 20 {
+                    if !meta.is_file() {
+                        result.skipped += 1;
+                        if result.details.len() < 50 {
+                            result.details.push(format!("Skipped {label}: not a regular file."));
+                        }
+                        continue;
+                    }
+                    if meta.len() > 50 << 20 {
+                        result.skipped += 1;
+                        if result.details.len() < 50 {
+                            result
+                                .details
+                                .push(format!("Skipped {label}: exceeds the 50 MiB message limit."));
+                        }
                         continue;
                     }
                     let bytes = match fs::read(&path) {
                         Ok(b) => b,
-                        Err(_) => continue,
+                        Err(e) => {
+                            result.failed += 1;
+                            if result.details.len() < 50 {
+                                result
+                                    .details
+                                    .push(format!("Failed {label}: could not read file ({e})."));
+                            }
+                            continue;
+                        }
                     };
-                    if self.mail.import_eml(&project, &bytes, "local file").is_ok() {
-                        count += 1;
+                    match self.mail()?.import_eml(&project, &bytes, "local file") {
+                        Ok(_) => result.imported += 1,
+                        Err(e) => {
+                            result.failed += 1;
+                            if result.details.len() < 50 {
+                                result.details.push(format!("Failed {label}: {e}."));
+                            }
+                        }
                     }
                 }
-                to_json(count)
+                to_json(result)
             }
             Command::MailExportMbox { project } => {
-                let p = self.mail.project(&project)?;
-                let bytes = self.mail.export_mbox(&project)?;
-                to_json(save_mail_bytes(
-                    &self.shell,
-                    &self.scratch,
-                    &format!("{}-messages.mbox", p.name),
-                    &bytes,
-                )?)
+                let p = self.mail()?.project(&project)?;
+                let safe: String = ff_export::sanitise(&format!("{}-messages.mbox", p.name))
+                    .chars()
+                    .take(180)
+                    .collect();
+                let Some(to) = self.shell.pick_save(&safe) else {
+                    return to_json(false);
+                };
+                let dir = to.parent().ok_or_else(|| FfError::invalid("choose a folder"))?;
+                let file_name = to
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| FfError::invalid("choose a file name"))?;
+                let staged = self.scratch.join(id());
+                let export_res = self.mail()?.export_mbox_to_path(&project, &staged);
+                if let Err(e) = export_res {
+                    let _ = fs::remove_file(&staged);
+                    return Err(e);
+                }
+                let published = ff_export::publish(&staged, dir, file_name, Conflict::Replace, &[]);
+                let _ = fs::remove_file(&staged);
+                published?;
+                to_json(true)
             }
             Command::MailCompare { project, left, right } => {
-                to_json(self.mail.compare_messages(&project, left, right)?)
+                to_json(self.mail()?.compare_messages(&project, left, right)?)
             }
-            Command::MailDisableSimulations { project } => to_json(self.mail.disable_simulations(&project)?),
+            Command::MailDisableSimulations { project } => to_json(self.mail()?.disable_simulations(&project)?),
 
             Command::Settings => to_json(&self.lock().settings),
             Command::SetSettings { settings } => {
@@ -2919,7 +3124,9 @@ impl Broker {
     }
     /// Ends all work and removes private files.
     pub fn close(&self) {
-        self.mail.stop_all();
+        if let Some(mail) = &*self.mail.lock().unwrap_or_else(|e| e.into_inner()) {
+            mail.stop_all();
+        }
         self.transfers.close();
         self.queue.close();
         self.batches.end_all();

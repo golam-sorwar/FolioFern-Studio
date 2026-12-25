@@ -79,6 +79,13 @@ fn app() -> App {
     App { b, shell, dir, events }
 }
 impl App {
+    // Drop the previous mailbox owner before starting the next window on the same profile.
+    fn reopen(mut self) -> Self {
+        drop(self.b);
+        self.b = start(self.shell.clone(), self.dir.path());
+        self
+    }
+
     fn call(&self, v: Value) -> Result<Value> {
         match self.b.run(serde_json::from_value(v).unwrap())? {
             Reply::Json(v) => Ok(v),
@@ -669,7 +676,7 @@ fn email_sandbox_commands_capture_messages_and_never_deliver() {
             }
         }
     }
-    send(&mut s, "From: App <app@example.test>\r\nTo: user@example.test\r\nSubject: Broker SMTP 778899\r\n\r\nHello from broker test");
+    send(&mut s, "From: App <app@example.test>\r\nTo: user@example.test\r\nSubject: Broker SMTP 778899\r\nContent-Type: text/html\r\n\r\n<p>Hello from broker test</p><a href=\"http://localhost:3000/verify?a=1&amp;b=2\">Verify</a><a href=\"file:///etc/passwd\">File</a>");
     send(&mut s, ".");
     loop {
         line.clear();
@@ -690,6 +697,12 @@ fn email_sandbox_commands_capture_messages_and_never_deliver() {
         .unwrap();
     assert_eq!(detail["message"]["read"], true);
     assert!(detail["text"].as_str().unwrap().contains("Hello from broker test"));
+    // Mail stays completely offline: removed online/browser commands cannot be deserialized or invoked.
+    assert!(
+        serde_json::from_value::<Command>(json!({"do":"mailOpenLink","project":"default","id":id,"index":0})).is_err()
+    );
+    assert!(serde_json::from_value::<Command>(json!({"do":"mailBlacklists","project":"default","id":id})).is_err());
+    assert_eq!(*a.shell.visits.lock().unwrap(), 0);
     let sample = a
         .call(json!({"do":"mailSendSample","project":"default","to":"dev@example.test"}))
         .unwrap();
@@ -697,6 +710,21 @@ fn email_sandbox_commands_capture_messages_and_never_deliver() {
     let stopped = a.call(json!({"do":"mailStopProject","project":"default"})).unwrap();
     assert_eq!(stopped["smtpRunning"], false);
     a.b.close();
+}
+
+/// `quirehut-cli mail serve` may hold the mailbox. PDFs and everything else still open, and the mailbox comes back.
+#[test]
+fn a_mailbox_in_use_stops_only_the_email_sandbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = ff_mail::Store::open(&dir.path().join("config/mail")).unwrap();
+    let b = start(Arc::new(Fake::default()), dir.path());
+    let run = |v: Value| b.run(serde_json::from_value(v).unwrap());
+    assert!(run(json!({"do":"history"})).is_ok());
+    let refused = run(json!({"do":"mailWorkspace"})).err().unwrap();
+    assert!(refused.to_string().contains("already owns this mailbox"), "{refused}");
+    drop(other);
+    assert!(run(json!({"do":"mailWorkspace"})).is_ok());
+    b.close();
 }
 
 /// Every PDF tool produces an openable result from the same document.
@@ -1022,8 +1050,8 @@ fn settings_recipes_folders_and_paste() {
 #[test]
 fn the_history_can_be_seen_opened_and_cleared() {
     let a = app();
-    let list = || a.call(json!({"do":"history"})).unwrap().as_array().unwrap().clone();
-    assert!(list().is_empty());
+    let list = |a: &App| a.call(json!({"do":"history"})).unwrap().as_array().unwrap().clone();
+    assert!(list(&a).is_empty());
     let f = a.file("p.jpg", &photo(200, 100));
     a.call(json!({"do":"open","handle":f["handle"]})).unwrap();
     a.job(
@@ -1031,7 +1059,7 @@ fn the_history_can_be_seen_opened_and_cleared() {
         json!([{"op":"encode","format":"png"}]),
         json!({"destination":{"grant":a.folder()},"pattern":"made.png"}),
     );
-    let l = list();
+    let l = list(&a);
     let names: Vec<_> = l
         .iter()
         .map(|h| (h["name"].as_str().unwrap(), h["what"].as_str().unwrap()))
@@ -1050,25 +1078,21 @@ fn the_history_can_be_seen_opened_and_cleared() {
 
     // It lasts until the next start, and a file that has gone is still named.
     std::fs::remove_file(a.path("p.jpg")).unwrap();
-    let later = start(a.shell.clone(), a.dir.path());
-    let Reply::Json(v) = later
-        .run(serde_json::from_value(json!({"do":"history"})).unwrap())
-        .unwrap()
-    else {
-        panic!()
-    };
+    a.b.close();
+    let a = a.reopen();
+    let v = list(&a);
+    let made = v[0]["file"]["handle"].clone();
     assert_eq!((v[1]["name"].as_str(), v[1]["file"].is_null()), (Some("p.jpg"), true));
-    drop(later);
 
     a.call(json!({"do":"forgetHistory","id":l[1]["id"]})).unwrap();
-    assert_eq!(list().len(), 1);
+    assert_eq!(list(&a).len(), 1);
     a.call(json!({"do":"clearHistory"})).unwrap();
-    assert!(list().is_empty() && a.path("out/made.png").is_file());
+    assert!(list(&a).is_empty() && a.path("out/made.png").is_file());
     let mut s = a.call(json!({"do":"settings"})).unwrap();
     s["keepRecents"] = json!(false);
     a.call(json!({"do":"setSettings","settings":s})).unwrap();
     a.call(json!({"do":"open","handle":made})).unwrap();
-    assert!(list().is_empty() && !a.path("config/history.json").exists());
+    assert!(list(&a).is_empty() && !a.path("config/history.json").exists());
 }
 
 /// The files are as version 0.2.0 wrote them, when the application still had another name.
@@ -1598,14 +1622,14 @@ fn unsaved_changes_survive_a_crash() {
     assert!(looks != tile(&a, &id, true), "the page as it was opened");
 
     // What a crash leaves: the notes, but no working folder.
-    let restart = |a: &mut App| {
+    let restart = |a: App| {
         let left = a.path("left");
         std::fs::rename(&kept, &left).unwrap();
         a.b.close();
         std::fs::rename(&left, &kept).unwrap();
-        a.b = start(a.shell.clone(), a.dir.path());
+        a.reopen()
     };
-    restart(&mut a);
+    a = restart(a);
     let l = a.call(json!({"do":"unsaved"})).unwrap();
     assert_eq!(
         (l[0]["name"].as_str(), l[0]["changes"].as_u64()),
@@ -1621,7 +1645,7 @@ fn unsaved_changes_survive_a_crash() {
     assert_eq!(a.call(json!({"do":"unsaved"})).unwrap(), json!([]));
 
     // A file that changed meanwhile cannot take the old edits; the note stays until it is dismissed.
-    restart(&mut a);
+    a = restart(a);
     std::fs::write(a.path("report.pdf"), document(2)).unwrap();
     let l = a.call(json!({"do":"unsaved"})).unwrap();
     assert_eq!(
@@ -1643,15 +1667,15 @@ fn recovered_work_stays_offered_until_its_new_note_is_written() {
     let kept = a.path("cache/unsaved");
     a.call(json!({"do":"edit","session":id,"op":{"op":"rotate-pages","pages":"1","degrees":90}}))
         .unwrap();
-    let restart = |a: &mut App| {
+    let restart = |a: App| {
         let left = a.path("left");
         std::fs::rename(&kept, &left).unwrap();
         a.b.close();
         let _ = std::fs::remove_dir_all(&kept);
         std::fs::rename(&left, &kept).unwrap();
-        a.b = start(a.shell.clone(), a.dir.path());
+        a.reopen()
     };
-    restart(&mut a);
+    a = restart(a);
 
     // A file stands where this run would keep its notes, so none can be written.
     let run = std::fs::read_dir(a.path("cache/work"))
@@ -1666,12 +1690,12 @@ fn recovered_work_stays_offered_until_its_new_note_is_written() {
     assert_eq!(a.call(json!({"do":"unsaved"})).unwrap()[0]["id"], l[0]["id"]);
 
     // After another crash it is still there, and this time the new note takes its place.
-    restart(&mut a);
+    a = restart(a);
     let l = a.call(json!({"do":"unsaved"})).unwrap();
     assert_eq!(l[0]["name"], "report.pdf");
     a.call(json!({"do":"recover","id":l[0]["id"]})).unwrap();
     assert_eq!(a.call(json!({"do":"unsaved"})).unwrap(), json!([]));
-    restart(&mut a);
+    a = restart(a);
     assert_eq!(a.call(json!({"do":"unsaved"})).unwrap().as_array().unwrap().len(), 1);
 }
 
@@ -2314,15 +2338,15 @@ fn review_decisions_survive_a_crash() {
         "this run is still at work"
     );
 
-    let restart = |a: &mut App| {
+    let restart = |a: App| {
         let aside = a.path("aside");
         std::fs::rename(&kept, &aside).unwrap();
         a.b.close();
         let _ = std::fs::remove_dir_all(&kept);
         std::fs::rename(&aside, &kept).unwrap();
-        a.b = start(a.shell.clone(), a.dir.path());
+        a.reopen()
     };
-    restart(&mut a);
+    a = restart(a);
     let l = a.call(json!({"do":"unsaved"})).unwrap();
     assert_eq!(
         (l[0]["name"].as_str(), l[0]["changes"].as_u64()),
@@ -2356,7 +2380,7 @@ fn review_decisions_survive_a_crash() {
     let mut reversed = from(json!([]));
     reversed["left"]["handle"] = a.file("again.csv", b"id,amount\nA1,10\n")["handle"].clone();
     assert_eq!(keep(&a, vec![], Some(reversed)), true);
-    restart(&mut a);
+    a = restart(a);
     let list = a.call(json!({"do":"unsaved"})).unwrap();
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["changes"], 0);
@@ -2394,7 +2418,7 @@ fn review_decisions_survive_a_crash() {
         .call(json!({"do":"keepReview","review":"r1","decisions":[],"from":recipe}))
         .is_err());
     assert_eq!(parts(&a), previous);
-    restart(&mut a);
+    a = restart(a);
     let list = a.call(json!({"do":"unsaved"})).unwrap();
     assert_eq!(list[0]["changes"], 2);
     assert_eq!(list[0]["name"], "Table steps for Pasted cells");
@@ -2477,7 +2501,7 @@ fn updates_are_not_looked_for_until_asked_and_the_choice_survives_a_restart() {
     settings["checkUpdates"] = true.into();
     a.call(json!({"do":"setSettings","settings":settings})).unwrap();
     a.b.close();
-    a.b = start(a.shell.clone(), a.dir.path());
+    a = a.reopen();
     let after = a.call(json!({"do":"settings"})).unwrap();
     assert_eq!(
         (&after["checkUpdates"], &after["downloadUpdates"]),

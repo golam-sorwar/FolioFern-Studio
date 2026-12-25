@@ -30,6 +30,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [anstyle-wincon](https://github.com/rust-cli/anstyle.git) | 3.0.12 | MIT OR Apache-2.0 |
 | [anyhow](https://github.com/dtolnay/anyhow) | 1.0.105 | MIT OR Apache-2.0 |
 | [anymap3](https://github.com/reivilibre/anymap3) | 1.1.0 | BlueOak-1.0.0 OR MIT OR Apache-2.0 |
+| [Apache SpamAssassin rules](https://spamassassin.apache.org) | 1942625 | Apache-2.0 |
 | [arboard](https://github.com/1Password/arboard) | 3.7.0 | MIT OR Apache-2.0 |
 | [arrayref](https://github.com/droundy/arrayref) | 0.3.9 | BSD-2-Clause |
 | [arrayvec](https://github.com/bluss/arrayvec) | 0.7.9 | MIT OR Apache-2.0 |
@@ -79,6 +80,7 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 | [cairo-rs](https://github.com/gtk-rs/gtk-rs-core) | 0.22.11 | MIT |
 | [cairo-sys-rs](https://github.com/gtk-rs/gtk-rs-core) | 0.22.9 | MIT |
 | [camino](https://github.com/camino-rs/camino) | 1.2.6 | MIT OR Apache-2.0 |
+| [Can I email](https://github.com/hteumeuleu/caniemail) | 2026-09-16 | MIT |
 | [cargo_metadata](https://github.com/oli-obk/cargo_metadata) | 0.23.1 | MIT |
 | [cargo-platform](https://github.com/rust-lang/cargo) | 0.3.3 | MIT OR Apache-2.0 |
 | [cbc](https://github.com/RustCrypto/block-modes) | 0.2.1 | MIT OR Apache-2.0 |
@@ -666,6 +668,8 @@ LibreOffice, Tesseract and veraPDF are separate programs. They are not included;
 
 ## Notes
 
+- Apache SpamAssassin rules: The rules for the spam analysis of the Email Sandbox. Changed: scripts/spam-rules.mjs writes them in another form and leaves out rules that need a network. The text of the Apache License 2.0 is below, its notice too.
+- Can I email: What mail apps support, for the HTML checks of the Email Sandbox. Shortened by scripts/mail-support.mjs.
 - dav1d: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
 - FFmpeg: Included as the separate programs quirehut-ffmpeg and quirehut-ffprobe, built without changes, without GPL parts and without network code. They may be replaced by another build. The full texts ship as engines/ffmpeg/LICENSES.txt. The configure line and the address and digest of every source are in engines/ffmpeg/BUILD.txt, and the sources themselves are published beside the installers as QuireHut-media-source.tar. H.264, HEVC and AAC may be covered by patents in some countries.
 - LAME: Part of FFmpeg. The full text ships in engines/ffmpeg/LICENSES.txt.
@@ -2480,6 +2484,15 @@ When using this code, ensure you comply with the terms of at least one of
 these licenses.
 ~~~
 
+### Apache SpamAssassin rules 1942625
+
+~~~text
+This product includes software developed by the Apache Software
+Foundation (http://www.apache.org/).
+
+SpamAssassin is a trademark of the Apache Software Foundation.
+~~~
+
 ### arboard 3.7.0
 
 ~~~text
@@ -3976,6 +3989,32 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+~~~
+
+### Can I email 2026-09-16
+
+~~~text
+MIT License
+
+Copyright (c) 2019 Rémi Parmentier
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ~~~
 
 ### cbc 0.2.1, ctr 0.10.1
