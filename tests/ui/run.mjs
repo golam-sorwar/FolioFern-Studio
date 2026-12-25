@@ -75,6 +75,44 @@ async function until(test, what, tries = 60) {
   assert.fail(`never happened: ${what}`);
 }
 
+/** A certificate `ada.p12` made for one run, with the password `synthetic`. */
+function certificate(dir) {
+  const ssl = (...args) => execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' });
+  ssl(
+    ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'k.pem', '-out', 'c.pem'],
+    ...['-days', '9', '-subj', '/CN=Ada Example'],
+  );
+  ssl('pkcs12', '-export', '-inkey', 'k.pem', '-in', 'c.pem', '-out', 'ada.p12', '-passout', 'pass:synthetic');
+}
+
+/** A document of one page with a very large part inside, so that work on it takes a while. */
+function heavyDocument(file) {
+  const parts = [Buffer.from('%PDF-1.7\n')];
+  const starts = [];
+  let at = parts[0].length;
+  const add = (...b) => {
+    starts.push(at);
+    for (const x of [`${starts.length} 0 obj\n`, ...b, '\nendobj\n'].map((x) => Buffer.from(x))) {
+      parts.push(x);
+      at += x.length;
+    }
+  };
+  const words = 'BT /F 14 Tf 60 700 Td (A deed that takes a while to sign) Tj ET';
+  const large = Buffer.alloc(96 << 20, 'QuireHut');
+  add('<</Type/Catalog/Pages 2 0 R/MadeUp 6 0 R>>');
+  add('<</Type/Pages/Count 1/Kids[3 0 R]>>');
+  add('<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>');
+  add(`<</Length ${words.length}>>stream\n${words}\nendstream`);
+  add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>');
+  add(`<</Length ${large.length}>>stream\n`, large, '\nendstream');
+  const list = starts.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('');
+  const size = starts.length + 1;
+  parts.push(
+    Buffer.from(`xref\n0 ${size}\n0000000000 65535 f \n${list}trailer<</Size ${size}/Root 1 0 R>>\nstartxref\n${at}\n%%EOF\n`),
+  );
+  writeFileSync(file, Buffer.concat(parts));
+}
+
 /** Everything that can be pressed lies inside of the window, or inside of something that scrolls. */
 async function reachable(page, what) {
   await page.waitForTimeout(300);
@@ -1629,25 +1667,11 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.equal(text.match(/survey/gi)?.length, 1);
   },
   async trust({ page, tool, choose, answer, view, press, saveAs, shot, out, home, told }) {
-    const ssl = (...args) => execFileSync('openssl', args, { cwd: home, stdio: 'ignore' });
-    ssl(
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-keyout',
-      'k.pem',
-      '-out',
-      'c.pem',
-      '-days',
-      '9',
-      '-subj',
-      '/CN=Ada Example',
-    );
-    ssl('pkcs12', '-export', '-inkey', 'k.pem', '-in', 'c.pem', '-out', 'ada.p12', '-passout', 'pass:synthetic');
+    certificate(home);
     await tool('Sign with a certificate');
     await choose('survey.pdf');
+    // A confirmation counts for the document that is there, so it waits for this one.
+    await view().getByText('Choose the certificate file').waitFor();
     await answer(join(home, 'ada.p12'));
     await press('Choose…');
     await view().getByLabel('Certificate password').fill('synthetic');
@@ -1673,6 +1697,65 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer(join(out, 'pages.zip'));
     await Promise.all([told('ZIP file saved'), press('Save as one ZIP file…')]);
     assert.deepEqual(readdirSync(out).sort(), ['pages.zip', 'signed.pdf']);
+  },
+
+  /** Whoever stops signing at any point has the document as it was, no new file, and no message about a failure. */
+  async signing({ tool, choose, answer, view, press, saveAs, shot, out, home, notices, refused }) {
+    certificate(home);
+    const deed = join(home, 'deed.pdf');
+    heavyDocument(deed);
+    const before = digest(deed);
+    const untouched = (when) => {
+      assert.equal(digest(deed), before, `${when}: the document is as it was`);
+      assert.deepEqual(readdirSync(out), [], `${when}: nothing was written`);
+      assert.deepEqual([notices, refused], [[], []], `${when}: no message and no refusal`);
+    };
+    const sign = view().getByRole('button', { name: 'Sign', exact: true });
+    await tool('Sign with a certificate');
+    await choose(deed);
+    await view().getByText('Choose the certificate file').waitFor();
+
+    // The dialog for the certificate is closed without a choice.
+    await answer();
+    await press('Choose…');
+    await view()
+      .getByLabel(/I have checked this version/)
+      .check();
+    await view().getByText('Choose the certificate file').waitFor();
+    assert.ok(await sign.isDisabled(), 'without a certificate there is nothing to sign with');
+    untouched('certificate dialog');
+
+    // The work itself is stopped.
+    await answer(join(home, 'ada.p12'));
+    await press('Choose…');
+    await view().getByRole('button', { name: 'ada.p12' }).waitFor();
+    await view().getByLabel('Certificate password').fill('synthetic');
+    await sign.click();
+    await press('Cancel');
+    await view().getByText('Cancelled. Nothing else was saved.').waitFor();
+    await shot('signing-stopped');
+    assert.equal(await view().getByRole('alert').count(), 0, 'stopping is not shown as a failure');
+    assert.equal(await view().getByRole('button', { name: 'Save as…' }).count(), 0, 'there is no result to save');
+    untouched('stopped');
+
+    // The same settings sign the document afterwards. The password was not kept.
+    await press('Back to settings');
+    assert.equal(await view().getByLabel('Certificate password').inputValue(), '');
+    await view().getByLabel('Certificate password').fill('synthetic');
+    await sign.click();
+    await view().getByText('Ready to save').waitFor({ timeout: 60000 });
+
+    // The dialog for the place is closed without a choice, and the result still waits.
+    await answer();
+    await press('Save as…');
+    await until(() => view().getByRole('button', { name: 'Save as…' }).isEnabled(), 'the dialog was closed');
+    await view().getByText('Ready to save').waitFor();
+    untouched('place dialog');
+
+    const signed = await saveAs('signed.pdf');
+    assert.equal(digest(deed), before);
+    assert.deepEqual(readdirSync(out), ['signed.pdf']);
+    assert.match(readFileSync(signed).subarray(-200000).toString('latin1'), /\/ByteRange/);
   },
 
   async convert({ tool, choose, view, press, saveAs, shot, page }) {
@@ -4709,7 +4792,7 @@ assert.equal(written.length, Object.keys(flows).length, 'two flows have the same
 // Every flow there is. One that is lost or renamed, or added without being named here, fails the run.
 const expected = `
   images picture-studio upload wall history document unfinished capture edit onward recovery rebuild columns
-  objects trust convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
+  objects trust signing convert scan forms build share batch transfer jobs credit prepare ask foresee collide squeeze
   languages models review reviewing comparing printing assembling tables webpage markdown write outside grids
   studio drawings papers device profiles jam clips access tool-bars small-window json-studio developer-tools text-base64 developer-files data-studio updates reviewed-ledger email-sandbox
 `
