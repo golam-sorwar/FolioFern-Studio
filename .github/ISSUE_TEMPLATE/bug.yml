@@ -7,6 +7,8 @@ body:
         **Please do not share private files.** Never attach personal or confidential documents, passwords, credentials, or sensitive screenshots. Use a small made-up example that shows the same problem, or describe the file instead.
 
         For a security issue, please use a [private security advisory](https://github.com/golam-sorwar/QuireHut/security/advisories/new) instead of a public issue.
+
+        Prefer email or have no GitHub account? Write to `info@golamsorwar.com` (never attach confidential files or credentials).
   - type: dropdown
     id: area
     attributes:
