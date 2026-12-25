@@ -57,7 +57,7 @@ interface Typing {
 }
 export const keyOf = (p: MdPart): string => `${p[0]}:${p[1]}`;
 const PAUSE = 1500;
-/** An answer that takes longer makes words that wait travel as one, in milliseconds. */
+/** In large documents, group waiting words after this many milliseconds. */
 const SLOW = 200;
 
 export class Desk {
@@ -163,6 +163,10 @@ export class Desk {
   get locked(): boolean {
     return this.state.value.guessed || this.frozen.value;
   }
+  /** The source field can hold the whole document up to this size. Folded lines may be hidden. */
+  fitsField(count = this.lines.count): boolean {
+    return count <= 3000 && this.lines.length <= 200_000;
+  }
 
   // ---- writing ----
   private make(edits: MdEdit[]): Made {
@@ -207,8 +211,8 @@ export class Desk {
     const meets = !!t && (e.range.end === t.end || e.range.start === t.end || (kind === 'out' && e.range.end === t.at));
     const start = meets && kind === 'in' ? Math.min(t.at, e.range.start) : e.range.start;
     this.typing = { at: start, end: e.range.start + e.text.length, kind, room };
-    // Every step makes the engine read once more. In a long document whole phrases wait, and become one step back.
-    const word = !(t?.room && !room) || (this.queue.length > 0 && (this.slow || now - this.sent > SLOW));
+    // Every step needs another parse. Only large documents trade word-by-word undo for fewer parses.
+    const word = !(t?.room && !room) || (this.queue.length > 0 && (this.slow || now - this.sent > SLOW) && !this.fitsField());
     return !!t && meets && soon && t.kind === kind && word && this.past.length > 0 && !this.future.length;
   }
   /** The next letter starts a step of its own. */

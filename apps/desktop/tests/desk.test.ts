@@ -13,13 +13,13 @@ vi.mock('@/lib/bridge', () => ({
 vi.mock('@/lib/store', () => ({ report: vi.fn(), settings: {} }));
 
 const state = { version: 1, guessed: false, undo: false, redo: false };
-const desk = () =>
+const desk = (text = '') =>
   new Desk({
     session: 's',
     name: 'a.md',
     folder: null,
     saved: true,
-    text: '',
+    text,
     frame: { parts: [], headings: [], diagnostics: [], meta: [], state },
   } as unknown as MarkdownOpened);
 const patch = {
@@ -68,8 +68,27 @@ describe('a document that is written while the engine works', () => {
     void d.save();
     expect(asked[0]!.ask.act).toBe('save');
   });
-  it('makes one step of words that wait for a slow answer, and one step back takes them all', async () => {
-    const d = desk(),
+  it('keeps ordinary typing in words through undo and redo even when the preview falls behind', async () => {
+    const d = desk();
+    write(d, '# Notes\n\n');
+    await pass(500);
+    write(d, 'Hello *there* world');
+    asked[0]!.answer(patch);
+    await pass(1);
+    expect(steps(1).filter((s) => s.step === 'change' && !s.joined)).toHaveLength(3);
+    await d.undo();
+    expect(d.lines.all()).toBe('# Notes\n\nHello *there* ');
+    await d.undo();
+    expect(d.lines.all()).toBe('# Notes\n\nHello ');
+    await d.redo();
+    await d.redo();
+    expect(d.lines.all()).toBe('# Notes\n\nHello *there* world');
+  });
+  it.each([
+    ['many lines', '\n'.repeat(3000)],
+    ['one long line', 'x'.repeat(200_001)],
+  ])('makes one step of words that wait for a slow answer in a large document with %s', async (_, prefix) => {
+    const d = desk(prefix),
       single = () => steps(asked.length - 1).filter((s) => s.step === 'change' && !s.joined).length;
     write(d, 'a');
     await pass(1);
@@ -84,6 +103,6 @@ describe('a document that is written while the engine works', () => {
     await pass(1);
     expect(single(), 'all of it goes on with the last word').toBe(0);
     await d.undo();
-    expect(d.lines.all()).toBe('a few quick ');
+    expect(d.lines.all()).toBe(prefix + 'a few quick ');
   });
 });

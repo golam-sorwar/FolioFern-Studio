@@ -34,10 +34,7 @@ const emit = defineEmits<{
   /** Any other key while the list of blocks is open; the listener may take it. */
   key: [KeyboardEvent];
 }>();
-/** Up to here the field holds all of the document, which is what the spelling check and screen readers like best. */
-const WHOLE = 3000,
-  LETTERS = 200_000,
-  AROUND = 150;
+const AROUND = 150;
 const root = useTemplateRef<HTMLElement>('root'),
   above = useTemplateRef<HTMLElement>('above'),
   below = useTemplateRef<HTMLElement>('below'),
@@ -190,7 +187,7 @@ function note() {
     if (h && line < heights.length) heights[line] = h;
   }
 }
-const whole = () => count() <= WHOLE && l.length <= LETTERS;
+const whole = () => d.fitsField(count());
 function space() {
   above.value!.style.height = `${from ? sum(0, from) : 0}px`;
   below.value!.style.height = `${to < count() ? sum(to, count()) : 0}px`;
