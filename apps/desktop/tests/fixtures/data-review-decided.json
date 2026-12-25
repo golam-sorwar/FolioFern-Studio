@@ -566,6 +566,10 @@
     {
       "code": "assumed_number_format",
       "detail": "Amounts such as 2,300.00 were read with a dot for decimals, commas between thousands and brackets as minus."
+    },
+    {
+      "code": "unlabeled_currencies",
+      "detail": "17 amounts have no currency written beside the number. Turn on require matching currency or map a currency column to prevent matching against labeled amounts."
     }
   ]
 }

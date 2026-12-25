@@ -199,17 +199,6 @@
   },
   {
    "type": "library",
-   "name": "allocator-api2",
-   "version": "0.2.22",
-   "licenses": [
-    {
-     "expression": "MIT OR Apache-2.0"
-    }
-   ],
-   "purl": "pkg:cargo/allocator-api2@0.2.22"
-  },
-  {
-   "type": "library",
    "name": "anstream",
    "version": "1.0.1",
    "licenses": [
@@ -1958,17 +1947,6 @@
   {
    "type": "library",
    "name": "foldhash",
-   "version": "0.1.5",
-   "licenses": [
-    {
-     "expression": "Zlib"
-    }
-   ],
-   "purl": "pkg:cargo/foldhash@0.1.5"
-  },
-  {
-   "type": "library",
-   "name": "foldhash",
    "version": "0.2.0",
    "licenses": [
     {
@@ -2471,17 +2449,6 @@
     }
    ],
    "purl": "pkg:cargo/hashbrown@0.14.5"
-  },
-  {
-   "type": "library",
-   "name": "hashbrown",
-   "version": "0.15.5",
-   "licenses": [
-    {
-     "expression": "MIT OR Apache-2.0"
-    }
-   ],
-   "purl": "pkg:cargo/hashbrown@0.15.5"
   },
   {
    "type": "library",
@@ -3359,13 +3326,13 @@
   {
    "type": "library",
    "name": "lru",
-   "version": "0.12.5",
+   "version": "0.18.5",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/lru@0.12.5"
+   "purl": "pkg:cargo/lru@0.18.5"
   },
   {
    "type": "library",
@@ -4861,13 +4828,13 @@
   {
    "type": "library",
    "name": "rqrr",
-   "version": "0.9.3",
+   "version": "0.11.0",
    "licenses": [
     {
      "expression": "(MIT OR Apache-2.0) AND ISC"
     }
    ],
-   "purl": "pkg:cargo/rqrr@0.9.3"
+   "purl": "pkg:cargo/rqrr@0.11.0"
   },
   {
    "type": "library",

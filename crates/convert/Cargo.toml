@@ -28,6 +28,6 @@ base64 = "0.23"
 time = "0.3"
 uuid = { version = "1", features = ["v4", "v7"] }
 qrcode = { version = "0.14", default-features = false }
-rqrr = "0.9"
+rqrr = "0.11"
 unicode-script = "0.5"
 unicode-segmentation = "1.14"
