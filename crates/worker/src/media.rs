@@ -955,7 +955,36 @@ impl Plan<'_> {
             }
         }
         if s.copies() {
-            map_copies(&mut cmd, self.target, self.choices);
+            if self.captions.is_empty() {
+                map_copies(&mut cmd, self.target, self.choices);
+            } else {
+                let mut n = 0;
+                for c in self
+                    .choices
+                    .iter()
+                    .filter(|c| c.deal != Deal::Lose && c.track.kind != Kind::Text)
+                {
+                    cmd.arg("-map").arg(format!("0:{}", c.track.index));
+                    track_options(&mut cmd, self.target, n, c);
+                    n += 1;
+                }
+                for (feed, language) in &self.captions {
+                    let codec = match self.target.mux {
+                        "mp4" | "mov" => "mov_text",
+                        "webm" => "webvtt",
+                        _ => "subrip",
+                    };
+                    cmd.arg("-map")
+                        .arg(format!("{feed}:s:0"))
+                        .arg(format!("-c:{n}"))
+                        .arg(codec);
+                    if !language.is_empty() {
+                        cmd.arg(format!("-metadata:s:{n}")).arg(format!("language={language}"));
+                        name_language(&mut cmd, self.target, &n.to_string(), language);
+                    }
+                    n += 1;
+                }
+            }
             finish(&mut cmd, self.target, self.file);
             return execute(cmd, "encoding", self.seconds, self.progress);
         }
@@ -973,13 +1002,17 @@ impl Plan<'_> {
         }
         if film {
             if copy_picture {
-                let index = self
+                let copied = self
                     .choices
                     .iter()
-                    .find(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy)
-                    .map_or(0, |c| c.track.index);
+                    .find(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy);
+                let index = copied.map_or(0, |c| c.track.index);
                 cmd.arg("-map").arg(format!("0:{index}"));
                 cmd.args(["-c:v", "copy"]);
+                // Apple's players show HEVC only under this name.
+                if copied.is_some_and(|c| c.track.codec == "hevc") && matches!(self.target.mux, "mp4" | "mov") {
+                    cmd.args(["-tag:v", "hvc1"]);
+                }
                 if !s.strip_metadata && self.join.is_none() {
                     cmd.args(["-map_metadata:s:v:0", "0:s:V:0"]);
                 }
@@ -1409,6 +1442,8 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
     };
     if !s.copies() {
         plan.prepare(extra, out, &mut warnings)?;
+    } else if s.captions == "add" || s.caption_shift != 0. {
+        plan.prepare_captions(extra, out, &mut warnings)?;
     }
     let mut smallest = u64::MAX;
     let planned = plan.rate;
@@ -1423,7 +1458,7 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
                 name: "copy",
                 card: false,
             }],
-            stand_in: 0,
+            stand_in: 1,
         }
     } else {
         attempts(&s, codec, target, &encoders())?
@@ -1471,7 +1506,7 @@ fn make(order: Order<'_>, progress: &Progress<'_>) -> Result<Produced> {
             if s.backdrop == "clear" && !plan.key.is_empty() {
                 key::verify(&plan, &made, out)?;
             }
-            if index >= stand_in {
+            if !copy_picture && index >= stand_in {
                 warnings.push(Warning::new("av1-instead", ""));
             } else if s.hardware && !encoder.card && encoders[0].card {
                 warnings.push(Warning::new("card-not-used", ""));
@@ -1569,6 +1604,37 @@ impl Plan<'_> {
             self.sound = Some(add(self, again, input.path.clone(), None));
         }
 
+        self.prepare_captions(extra, out, warnings)?;
+        let edited = s.retimed() || s.preview.is_some() || s.start > 0. || s.duration.is_some() || self.join.is_some();
+        if edited && !s.strip_metadata && !self.source.chapters.is_empty() {
+            let list = cut::chapters(self.source, &self.kept, self.speed);
+            let file = out.join("chapters.txt");
+            cut::write_chapters(&list, &file)?;
+            self.chapters = Some(add(self, &[], file, Some("ffmetadata")));
+        }
+        if s.normalize && !gif {
+            for n in 0..self.sounds {
+                let found = self.listen(n)?;
+                self.loudness.push(found);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_captions(&mut self, extra: Option<&Input>, out: &Path, warnings: &mut Vec<Warning>) -> Result<()> {
+        let s = self.settings;
+        let film = !self.target.video.is_empty();
+        let add = |plan: &mut Self, options: &[&str], path: PathBuf, own| {
+            plan.feeds.push(Feed {
+                options: options.iter().map(|o| o.to_string()).collect(),
+                path,
+                own,
+            });
+            plan.first_feed() + plan.feeds.len() - 1
+        };
+        let need = || extra.ok_or_else(|| FfError::invalid("choose the second file as well"));
+        let (fw, fh) = frame(s, self.source.width as f64, self.source.height as f64);
+        let size = (even(fw), even(fh));
         let (kept, speed) = (self.kept.clone(), self.speed);
         let place = |a: f64, b: f64| kept.place(a, b, speed);
         if film && matches!(s.captions.as_str(), "burn" | "add") {
@@ -1623,19 +1689,6 @@ impl Plan<'_> {
             }
             again.append(&mut self.captions);
             self.captions = again;
-        }
-        let edited = s.retimed() || s.preview.is_some() || s.start > 0. || s.duration.is_some() || self.join.is_some();
-        if edited && !s.strip_metadata && !self.source.chapters.is_empty() {
-            let list = cut::chapters(self.source, &self.kept, self.speed);
-            let file = out.join("chapters.txt");
-            cut::write_chapters(&list, &file)?;
-            self.chapters = Some(add(self, &[], file, Some("ffmetadata")));
-        }
-        if s.normalize && !gif {
-            for n in 0..self.sounds {
-                let found = self.listen(n)?;
-                self.loudness.push(found);
-            }
         }
         Ok(())
     }

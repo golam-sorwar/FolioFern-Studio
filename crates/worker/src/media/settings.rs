@@ -141,7 +141,6 @@ fn changes_picture(raw: &Value) -> bool {
         .any(given)
         || number("start").is_some_and(|v| v != 0.)
         || flag("hardware")
-        || flag("stripMetadata")
         || !matches!(text("rotation"), "" | "none")
         || flag("flipHorizontal")
         || flag("flipVertical")
@@ -269,6 +268,7 @@ pub fn parse(settings: &Value) -> Result<Settings> {
     let whole = !matches!(s.task.as_str(), "split" | "merge") && s.preview.is_none();
     if s.preset == "original" || s.codec == "copy" {
         if (whole && (s.start > 0. || s.duration.is_some()))
+            || (!whole && (s.captions == "add" || s.caption_shift != 0.))
             || s.retimed()
             || s.draws()
             || s.flip_horizontal

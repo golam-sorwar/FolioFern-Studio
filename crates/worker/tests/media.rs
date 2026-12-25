@@ -768,13 +768,18 @@ fn adding_or_replacing_sound_copies_the_unmodified_picture_stream() {
     let music = b.make("music.mp3", "-f | lavfi | -i | sine=3000:d=1 | -c:a | libmp3lame");
     let original = picture_hash(&film);
     for sound in ["mix", "replace", "add"] {
-        let made = b.one(&[&film, &music], "mp4", json!({"sound": sound})).file;
+        let made = b.one(&[&film, &music], "mp4", json!({"sound": sound}));
+        assert!(
+            !made.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+            "{sound} emitted false av1-instead warning: {:?}",
+            made.facts.warnings
+        );
         assert_eq!(
-            picture_hash(&made),
+            picture_hash(&made.file),
             original,
             "{sound} re-encoded the picture instead of copying it"
         );
-        let info = show(&made);
+        let info = show(&made.file);
         assert_eq!(of_kind(&info, "video")[0]["codec_name"], "h264", "{sound}");
     }
     // A container that cannot hold H.264 has to convert the picture; requesting a height does too.
@@ -913,6 +918,29 @@ fn subtitles_are_taken_out_moved_added_and_burned_in() {
     }
     let added = b.one(&[&plain, &words], "mp4", json!({"captions": "add"}));
     assert_eq!(of_kind(&show(&added.file), "subtitle")[0]["codec_name"], "mov_text");
+
+    // Copying video with original preset or copy codec keeps the added subtitle and never drops it.
+    let plain_hash = picture_hash(&plain);
+    for settings in [
+        json!({"captions": "add", "preset": "original"}),
+        json!({"captions": "add", "codec": "copy"}),
+    ] {
+        let copied = b.one(&[&plain, &words], "mp4", settings.clone());
+        assert!(
+            !copied.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+            "{settings}: {:?}",
+            copied.facts.warnings
+        );
+        assert_eq!(picture_hash(&copied.file), plain_hash, "{settings}");
+        let info = show(&copied.file);
+        let subs = of_kind(&info, "subtitle");
+        assert_eq!(subs.len(), 1, "{settings}");
+        assert_eq!(subs[0]["codec_name"], "mov_text", "{settings}");
+        let named = b.path("copied-sub.mp4");
+        fs::copy(&copied.file, &named).unwrap();
+        let extracted = text(&b.one(&[&named], "srt", json!({"task": "captions"})));
+        assert!(extracted.contains("Hello there"), "{settings}: {extracted}");
+    }
 
     // A removed part takes its words away and pulls later ones forward.
     let cut = b.one(&[&source], "mkv", json!({"cuts": [[0.5, 3.5]]}));
@@ -1328,4 +1356,77 @@ fn an_unreadable_audio_track_is_not_presented_as_silence() {
     fs::write(&input.path, &bytes[..data + 1]).unwrap();
     assert_eq!(seconds(&show(&input.path)), 2.);
     assert!(look::answer(&input, &ask).is_err());
+}
+
+#[test]
+fn audio_only_copy_strips_metadata_and_tags_hevc_as_hvc1() {
+    let Some(b) = bench() else { return };
+    let film = b.make(
+        "tagged.mp4",
+        "-f | lavfi | -i | testsrc2=s=160x90:r=25:d=2 | -f | lavfi | -i | sine=300:d=2 | -c:v | libx264 | -c:a | aac | -metadata | title=SecretTitle | -metadata | artist=SecretArtist",
+    );
+    let music = b.make("tone.mp3", "-f | lavfi | -i | sine=1000:d=1 | -c:a | libmp3lame");
+    let original = picture_hash(&film);
+    let stripped = b.one(
+        &[&film, &music],
+        "mp4",
+        json!({"sound": "replace", "stripMetadata": true}),
+    );
+    assert!(
+        !stripped.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+        "{:?}",
+        stripped.facts.warnings
+    );
+    assert_eq!(picture_hash(&stripped.file), original);
+    let tags = show(&stripped.file)["format"]["tags"].to_string();
+    assert!(
+        !tags.contains("SecretTitle") && !tags.contains("SecretArtist"),
+        "{tags}"
+    );
+
+    // When system FFmpeg can encode HEVC, verify stream copy with stripMetadata and hev1 -> hvc1 tag.
+    let hevc = b.path("hevc-hev1.mp4");
+    let made_hevc = independent("ffmpeg")
+        .current_dir(b.dir.path())
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x96:r=24:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=440:d=2",
+            "-c:v",
+            "libx265",
+            "-tag:v",
+            "hev1",
+            "-c:a",
+            "aac",
+            "-metadata",
+            "title=PrivateClip",
+        ])
+        .arg(&hevc)
+        .status();
+    if made_hevc.is_ok_and(|s| s.success()) {
+        let hevc_hash = picture_hash(&hevc);
+        let out = b.one(
+            &[&hevc, &music],
+            "mp4",
+            json!({"sound": "replace", "stripMetadata": true}),
+        );
+        assert!(
+            !out.facts.warnings.iter().any(|w| w.code == "av1-instead"),
+            "{:?}",
+            out.facts.warnings
+        );
+        assert_eq!(picture_hash(&out.file), hevc_hash);
+        let info = show(&out.file);
+        assert_eq!(of_kind(&info, "video")[0]["codec_name"], "hevc");
+        assert_eq!(of_kind(&info, "video")[0]["codec_tag_string"], "hvc1");
+        assert!(!info["format"]["tags"].to_string().contains("PrivateClip"));
+    }
 }

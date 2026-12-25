@@ -263,7 +263,7 @@ export function strokePath(points: PadPoint[], breaks: number[]): string {
 }
 </script>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import type { Point } from '@/bindings/Point';
 import ColourField from '@/components/ColourField.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
@@ -388,7 +388,8 @@ function down(e: PointerEvent) {
   if (mode.value !== 'draw' || (e.button ?? 0) !== 0) return;
   const el = e.currentTarget as SVGElement;
   reused.value = null;
-  const stroke: PadPoint[] = [];
+  // A reactive stroke updates the preview while the pen is down, even between frames.
+  const stroke = reactive<PadPoint[]>([]);
   strokes.value.push(stroke);
   active.value = stroke;
   const add = (m: PointerEvent) => {

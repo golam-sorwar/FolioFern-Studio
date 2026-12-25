@@ -283,3 +283,61 @@ describe('SignaturePad strokes', () => {
     w.unmount();
   });
 });
+
+describe('SignaturePad with pauses between moves and strokes', () => {
+  it('shows and emits every stroke when the person pauses before lifting the pen', async () => {
+    clearSessionMarks();
+    const w = mount(SignaturePad, { attachTo: document.body }),
+      svg = w.get('svg.sheet'),
+      el = svg.element as SVGElement;
+    el.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 560, height: 200, right: 560, bottom: 200, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const fire = (type: string, x: number, y: number) => {
+      const E = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+      el.dispatchEvent(new E(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+    };
+    const pause = async () => {
+      await nextTick();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      await nextTick();
+    };
+    const stroke = async (points: [number, number][]) => {
+      fire('pointerdown', points[0]![0], points[0]![1]);
+      await pause();
+      for (const [x, y] of points.slice(1)) {
+        fire('pointermove', x, y);
+        await pause();
+      }
+      const [x, y] = points.at(-1)!;
+      fire('pointerup', x, y);
+      await pause();
+    };
+    await stroke([
+      [40, 40],
+      [80, 50],
+      [160, 40],
+    ]);
+    expect(el.querySelector('path')?.getAttribute('d')).toBe('M40.0 40.0L80.0 50.0L160.0 40.0');
+    await stroke([
+      [40, 100],
+      [90, 110],
+      [160, 100],
+    ]);
+    expect(el.querySelector('path')?.getAttribute('d')).toBe('M40.0 40.0L80.0 50.0L160.0 40.0M40.0 100.0L90.0 110.0L160.0 100.0');
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Use signature')!
+      .trigger('click');
+    const done = w.emitted('done')?.[0]?.[0] as { points: { x: number; y: number }[]; breaks: number[] };
+    expect(done.breaks).toEqual([3]);
+    expect(done.points).toEqual([
+      { x: 40, y: 40 },
+      { x: 80, y: 50 },
+      { x: 160, y: 40 },
+      { x: 40, y: 100 },
+      { x: 90, y: 110 },
+      { x: 160, y: 100 },
+    ]);
+    w.unmount();
+  });
+});
