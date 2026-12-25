@@ -21,7 +21,7 @@
 
 - Bars of tools show an icon beside each name in a large window, and icons alone when the window is too narrow for every name. Hold the pointer over an icon to read its name.
 - The names of buttons and tabs use a lighter, calmer weight in every tool.
-- A pin icon on each card in All tools adds the tool to the sidebar or takes it out.
+- A pin icon on each card in All tools adds the tool to the sidebar or takes it out. Every card has the same space above and below its name.
 - The Email Sandbox has a clearer list and reader. Each scrolls by itself, the email fits its pane, and attached files are listed below it. Star and delete are in the opened email. **Select emails** shows boxes for comparing or changing several. The extra filters and conversation grouping are no longer on this screen.
 - Links and buttons in a captured email are copy-only and never open externally. A link that shows another address than it points to warns before copying.
 - Attached files open in a large viewer that fits the whole picture or PDF page to the window.

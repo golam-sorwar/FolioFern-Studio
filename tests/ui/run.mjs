@@ -4245,7 +4245,26 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
   },
 
   async 'small-window'({ page, answer, shot, tool, view }) {
-    await page.setViewportSize({ width: 900, height: 600 });
+    for (const [width, height] of [[1440, 900], [900, 600]]) {
+      await page.setViewportSize({ width, height });
+      await page.getByRole('button', { name: 'All tools' }).first().click();
+      await page.locator('.tool-item').first().waitFor();
+      const uneven = await page.locator('.tool-item').evaluateAll((items) =>
+        items
+          .filter((item) => {
+            const card = item.getBoundingClientRect();
+            const words = item.querySelector('.grow').getBoundingClientRect();
+            const name = item.querySelector('strong').getBoundingClientRect();
+            const covered = [...item.querySelectorAll('.pin, .star')].some((b) => {
+              const r = b.getBoundingClientRect();
+              return r.bottom > name.top + 1.5 && r.left < name.right;
+            });
+            return covered || Math.abs(words.top - card.top - (card.bottom - words.bottom)) > 1;
+          })
+          .map((item) => item.innerText),
+      );
+      assert.deepEqual(uneven, [], `cards with uneven space or a covered name at ${width}px`);
+    }
     // Reading that takes a moment is shown, by name.
     let release;
     const held = new Promise((done) => (release = done));

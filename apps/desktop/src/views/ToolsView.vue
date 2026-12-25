@@ -186,7 +186,7 @@ h2 .badge {
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
-  gap: 10px;
+  gap: 14px 12px;
 }
 .tool-item {
   position: relative;
@@ -199,7 +199,8 @@ h2 .badge {
   align-items: center;
   width: 100%;
   height: 100%;
-  padding: 28px 14px 14px;
+  /* The same above and below, and enough for the pin and the star on the corner to stay clear of the name. */
+  padding: 20px 14px;
   text-align: left;
   border-radius: var(--r-l);
   background: var(--panel);
