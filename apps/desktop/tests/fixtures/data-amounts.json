@@ -1,0 +1,448 @@
+{
+  "codes": [
+    "AED",
+    "AFN",
+    "ALL",
+    "AMD",
+    "ANG",
+    "AOA",
+    "ARS",
+    "AUD",
+    "AWG",
+    "AZN",
+    "BAM",
+    "BBD",
+    "BDT",
+    "BGN",
+    "BHD",
+    "BIF",
+    "BMD",
+    "BND",
+    "BOB",
+    "BRL",
+    "BSD",
+    "BTN",
+    "BWP",
+    "BYN",
+    "BZD",
+    "CAD",
+    "CDF",
+    "CHF",
+    "CLP",
+    "CNY",
+    "COP",
+    "CRC",
+    "CUP",
+    "CVE",
+    "CZK",
+    "DJF",
+    "DKK",
+    "DOP",
+    "DZD",
+    "EGP",
+    "ERN",
+    "ETB",
+    "EUR",
+    "FJD",
+    "FKP",
+    "GBP",
+    "GEL",
+    "GHS",
+    "GIP",
+    "GMD",
+    "GNF",
+    "GTQ",
+    "GYD",
+    "HKD",
+    "HNL",
+    "HTG",
+    "HUF",
+    "IDR",
+    "ILS",
+    "INR",
+    "IQD",
+    "IRR",
+    "ISK",
+    "JMD",
+    "JOD",
+    "JPY",
+    "KES",
+    "KGS",
+    "KHR",
+    "KMF",
+    "KPW",
+    "KRW",
+    "KWD",
+    "KYD",
+    "KZT",
+    "LAK",
+    "LBP",
+    "LKR",
+    "LRD",
+    "LSL",
+    "LYD",
+    "MAD",
+    "MDL",
+    "MGA",
+    "MKD",
+    "MMK",
+    "MNT",
+    "MOP",
+    "MRU",
+    "MUR",
+    "MVR",
+    "MWK",
+    "MXN",
+    "MYR",
+    "MZN",
+    "NAD",
+    "NGN",
+    "NIO",
+    "NOK",
+    "NPR",
+    "NZD",
+    "OMR",
+    "PAB",
+    "PEN",
+    "PGK",
+    "PHP",
+    "PKR",
+    "PLN",
+    "PYG",
+    "QAR",
+    "RON",
+    "RSD",
+    "RUB",
+    "RWF",
+    "SAR",
+    "SBD",
+    "SCR",
+    "SDG",
+    "SEK",
+    "SGD",
+    "SHP",
+    "SLE",
+    "SOS",
+    "SRD",
+    "SSP",
+    "STN",
+    "SVC",
+    "SYP",
+    "SZL",
+    "THB",
+    "TJS",
+    "TMT",
+    "TND",
+    "TOP",
+    "TRY",
+    "TTD",
+    "TWD",
+    "TZS",
+    "UAH",
+    "UGX",
+    "USD",
+    "UYU",
+    "UZS",
+    "VED",
+    "VES",
+    "VND",
+    "VUV",
+    "WST",
+    "XAF",
+    "XCD",
+    "XCG",
+    "XOF",
+    "XPF",
+    "YER",
+    "ZAR",
+    "ZMW",
+    "ZWG"
+  ],
+  "amounts": [
+    {
+      "text": "2,300.00",
+      "value": "2300.00",
+      "currency": null
+    },
+    {
+      "text": "$250",
+      "value": "250.00",
+      "currency": "$"
+    },
+    {
+      "text": "250 EUR",
+      "value": "250.00",
+      "currency": "EUR"
+    },
+    {
+      "text": "(40.00)",
+      "value": "-40.00",
+      "currency": null
+    },
+    {
+      "text": "1,234,567",
+      "value": "1234567.00",
+      "currency": null
+    },
+    {
+      "text": "2,300",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "12,50",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "2.300,00",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "0,123.00",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "1,23,456.00",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "1,234.5,6",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "1,234.",
+      "value": "1234.00",
+      "currency": null
+    },
+    {
+      "text": "-USD 40",
+      "value": "-40.00",
+      "currency": "USD"
+    },
+    {
+      "text": "USD -40",
+      "value": "-40.00",
+      "currency": "USD"
+    },
+    {
+      "text": "USD1500",
+      "value": "1500.00",
+      "currency": "USD"
+    },
+    {
+      "text": "(USD 2,000.50)",
+      "value": "-2000.50",
+      "currency": "USD"
+    },
+    {
+      "text": "(40) USD",
+      "value": "-40.00",
+      "currency": "USD"
+    },
+    {
+      "text": "-(40)",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "--4",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "+-4",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "+4",
+      "value": "4.00",
+      "currency": null
+    },
+    {
+      "text": "USD EUR 4",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "$ 4 $",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "$4 USD",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "usd 4",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "all 5",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "€24.50",
+      "value": "24.50",
+      "currency": "EUR"
+    },
+    {
+      "text": "24.50 £",
+      "value": "24.50",
+      "currency": "£"
+    },
+    {
+      "text": "¥7",
+      "value": "7.00",
+      "currency": "¥"
+    },
+    {
+      "text": "₹7",
+      "value": "7.00",
+      "currency": "INR"
+    },
+    {
+      "text": "৳7",
+      "value": "7.00",
+      "currency": "BDT"
+    },
+    {
+      "text": "₩7",
+      "value": "7.00",
+      "currency": "KRW"
+    },
+    {
+      "text": "₽7",
+      "value": "7.00",
+      "currency": "RUB"
+    },
+    {
+      "text": "₺7",
+      "value": "7.00",
+      "currency": "TRY"
+    },
+    {
+      "text": "0.000001",
+      "value": "0.000001",
+      "currency": null
+    },
+    {
+      "text": "0.1234560",
+      "value": "0.123456",
+      "currency": null
+    },
+    {
+      "text": "0.1234567",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "1.10",
+      "value": "1.10",
+      "currency": null
+    },
+    {
+      "text": "1.200000",
+      "value": "1.20",
+      "currency": null
+    },
+    {
+      "text": "1.234",
+      "value": "1.234",
+      "currency": null
+    },
+    {
+      "text": ".5",
+      "value": "0.50",
+      "currency": null
+    },
+    {
+      "text": "5.",
+      "value": "5.00",
+      "currency": null
+    },
+    {
+      "text": ".",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "   ",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "USD",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "()",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "(",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "((4))",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "-0",
+      "value": "0.00",
+      "currency": null
+    },
+    {
+      "text": "  \t 12 ",
+      "value": "12.00",
+      "currency": null
+    },
+    {
+      "text": "1 000",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "1e3",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "٣",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "US$ 5",
+      "value": null,
+      "currency": null
+    },
+    {
+      "text": "170141183460469231731687303715884",
+      "value": "170141183460469231731687303715884.00",
+      "currency": null
+    },
+    {
+      "text": "170141183460469231731687303715885",
+      "value": null,
+      "currency": null
+    }
+  ]
+}

@@ -604,48 +604,54 @@ fn compare_tables(
         if l_indices.len() > 1 || r_indices.len() > 1 {
             let mut l_locs = Vec::with_capacity(l_indices.len());
             let mut l_vals = Vec::with_capacity(l_indices.len());
-            let mut l_sum = Decimal::ZERO;
-            let mut l_has_amt = false;
             for &li in &l_indices {
                 let row = &left.rows[li];
                 l_locs.push(row_location("left", li, row, &left.sheet_name));
                 l_vals.push(row_to_map(&left.headers, row));
-                if let Some((_, col_idx, _)) = amount_col {
-                    if let Some(d) = row.cells.get(col_idx).and_then(|s| amount(s)) {
-                        if let Some(next) = l_sum.checked_add(d) {
-                            l_sum = next;
-                            l_has_amt = true;
-                        }
-                    }
-                }
             }
 
             let mut r_locs = Vec::with_capacity(r_indices.len());
             let mut r_vals = Vec::with_capacity(r_indices.len());
-            let mut r_sum = Decimal::ZERO;
-            let mut r_has_amt = false;
             for &ri in &r_indices {
                 let row = &right.rows[ri];
                 r_locs.push(row_location("right", ri, row, &right.sheet_name));
                 r_vals.push(row_to_map(&right.headers, row));
-                if let Some((_, _, col_idx)) = amount_col {
-                    if let Some(d) = row.cells.get(col_idx).and_then(|s| amount(s)) {
-                        if let Some(next) = r_sum.checked_add(d) {
-                            r_sum = next;
-                            r_has_amt = true;
-                        }
-                    }
-                }
             }
 
-            let currency = l_vals
-                .first()
-                .and_then(|v| extract_row_currency(v, currency_col.map(|(m, _, _)| m.left.as_str()), options))
-                .or_else(|| {
-                    r_vals
-                        .first()
-                        .and_then(|v| extract_row_currency(v, currency_col.map(|(m, _, _)| m.right.as_str()), options))
-                });
+            let l_curr_col = currency_col.map(|(m, _, _)| m.left.as_str());
+            let r_curr_col = currency_col.map(|(m, _, _)| m.right.as_str());
+            let (left_amount, right_amount, group_cur, side_mixed) = if let Some((amt_map, _, _)) = amount_col {
+                let (l_amt, l_cur) = summarize_side_amounts(&l_vals, &amt_map.left, l_curr_col, options);
+                let (r_amt, r_cur) = summarize_side_amounts(&r_vals, &amt_map.right, r_curr_col, options);
+                let combined = l_cur.combine(r_cur, options.require_matching_currency);
+                let side_mixed = l_cur == GroupCurrency::Mixed || r_cur == GroupCurrency::Mixed;
+                (l_amt, r_amt, combined, side_mixed)
+            } else {
+                let cur = consistent_row_currency(&l_vals, l_curr_col, &r_vals, r_curr_col, options);
+                (None, None, cur, false)
+            };
+            let currency = if group_cur == GroupCurrency::Empty {
+                consistent_row_currency(&l_vals, l_curr_col, &r_vals, r_curr_col, options)
+                    .single()
+                    .map(str::to_owned)
+            } else {
+                group_cur.single().map(str::to_owned)
+            };
+            let reason = if side_mixed {
+                format!(
+                    "Duplicate key ({} left, {} right); mixed currencies, no single group sum",
+                    l_indices.len(),
+                    r_indices.len()
+                )
+            } else if group_cur == GroupCurrency::Mixed {
+                format!(
+                    "Duplicate key ({} left, {} right); mixed currencies",
+                    l_indices.len(),
+                    r_indices.len()
+                )
+            } else {
+                format!("Duplicate key ({} left, {} right)", l_indices.len(), r_indices.len())
+            };
             let display_keys = l_indices
                 .first()
                 .map(|&li| raw_key_values(&left.rows[li], &key_mappings, true))
@@ -665,10 +671,10 @@ fn compare_tables(
                 left_values: l_vals,
                 right_values: r_vals,
                 diffs: Vec::new(),
-                reason: format!("Duplicate key ({} left, {} right)", l_indices.len(), r_indices.len()),
+                reason,
                 currency,
-                left_amount: l_has_amt.then(|| l_sum.format_fixed(2)),
-                right_amount: r_has_amt.then(|| r_sum.format_fixed(2)),
+                left_amount,
+                right_amount,
                 decision: None,
             });
             continue;
@@ -993,11 +999,32 @@ pub fn pair_repeated_keys(
 
 /// Works the amounts and totals out again from the rows, for a report that a person has reviewed.
 pub fn settle(report: &mut ReconcileReport) -> Result<()> {
-    let mapping = report.options.mappings.iter().find(|m| m.is_amount).cloned();
-    if let Some(mapping) = mapping {
+    let amount_mapping = report.options.mappings.iter().find(|m| m.is_amount).cloned();
+    let currency_mapping = report.options.mappings.iter().find(|m| m.is_currency).cloned();
+    if let Some(mapping) = amount_mapping {
+        let l_curr = currency_mapping.as_ref().map(|m| m.left.as_str());
+        let r_curr = currency_mapping.as_ref().map(|m| m.right.as_str());
+        let options = &report.options;
         for entry in &mut report.entries {
-            entry.left_amount = sum_map_amounts(&entry.left_values, Some(&mapping.left));
-            entry.right_amount = sum_map_amounts(&entry.right_values, Some(&mapping.right));
+            let (left_amt, left_cur) = summarize_side_amounts(&entry.left_values, &mapping.left, l_curr, options);
+            let (right_amt, right_cur) = summarize_side_amounts(&entry.right_values, &mapping.right, r_curr, options);
+            // A pair taken out of a repeated key comes without a currency when its group had several.
+            let unsettled = entry.status == MatchStatus::Ambiguous || entry.currency.is_none();
+            let currency = unsettled.then(|| {
+                let combined = left_cur.combine(right_cur, options.require_matching_currency);
+                if combined == GroupCurrency::Empty {
+                    consistent_row_currency(&entry.left_values, l_curr, &entry.right_values, r_curr, options)
+                        .single()
+                        .map(str::to_owned)
+                } else {
+                    combined.single().map(str::to_owned)
+                }
+            });
+            entry.left_amount = left_amt;
+            entry.right_amount = right_amt;
+            if let Some(curr) = currency {
+                entry.currency = curr;
+            }
         }
     }
     report.summary = compute_summary(
@@ -1009,34 +1036,142 @@ pub fn settle(report: &mut ReconcileReport) -> Result<()> {
     Ok(())
 }
 
-fn sum_map_amounts(rows: &[BTreeMap<String, String>], col: Option<&str>) -> Option<String> {
-    let col_name = col?;
+/// Currency agreement across rows in a side or duplicate-key group, so conflicting currencies
+/// are never summed together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupCurrency<'a> {
+    Empty,
+    Unlabeled,
+    Single(&'a str),
+    SingleWithUnlabeled(&'a str),
+    Mixed,
+}
+
+impl<'a> GroupCurrency<'a> {
+    fn push(self, eff: Option<&'a str>, require_matching: bool) -> Self {
+        match (self, eff) {
+            (Self::Mixed, _) => Self::Mixed,
+            (Self::Empty, None) => Self::Unlabeled,
+            (Self::Empty, Some(c)) => Self::Single(c),
+            (Self::Unlabeled, None) => Self::Unlabeled,
+            (Self::Unlabeled, Some(c)) => {
+                if require_matching {
+                    Self::Mixed
+                } else {
+                    Self::SingleWithUnlabeled(c)
+                }
+            }
+            (Self::Single(a), Some(b)) if a == b => Self::Single(a),
+            (Self::Single(_), Some(_)) => Self::Mixed,
+            (Self::Single(a), None) => {
+                if require_matching {
+                    Self::Mixed
+                } else {
+                    Self::SingleWithUnlabeled(a)
+                }
+            }
+            (Self::SingleWithUnlabeled(a), None) => Self::SingleWithUnlabeled(a),
+            (Self::SingleWithUnlabeled(a), Some(b)) if a == b => Self::SingleWithUnlabeled(a),
+            (Self::SingleWithUnlabeled(_), Some(_)) => Self::Mixed,
+        }
+    }
+
+    fn combine(self, other: Self, require_matching: bool) -> Self {
+        match (self, other) {
+            (Self::Empty, x) | (x, Self::Empty) => x,
+            (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
+            (Self::Unlabeled, Self::Unlabeled) => Self::Unlabeled,
+            (Self::Single(a), Self::Single(b)) if a == b => Self::Single(a),
+            (Self::Single(a), Self::Unlabeled) | (Self::Unlabeled, Self::Single(a)) => {
+                if require_matching {
+                    Self::Mixed
+                } else {
+                    Self::SingleWithUnlabeled(a)
+                }
+            }
+            (Self::SingleWithUnlabeled(a), Self::Unlabeled) | (Self::Unlabeled, Self::SingleWithUnlabeled(a)) => {
+                Self::SingleWithUnlabeled(a)
+            }
+            (Self::SingleWithUnlabeled(a), Self::Single(b))
+            | (Self::Single(b), Self::SingleWithUnlabeled(a))
+            | (Self::SingleWithUnlabeled(a), Self::SingleWithUnlabeled(b))
+                if a == b =>
+            {
+                Self::SingleWithUnlabeled(a)
+            }
+            _ => Self::Mixed,
+        }
+    }
+
+    fn single(self) -> Option<&'a str> {
+        match self {
+            Self::Single(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+fn summarize_side_amounts<'a>(
+    rows: &'a [BTreeMap<String, String>],
+    amount_col: &str,
+    currency_col: Option<&str>,
+    options: &'a ReconcileOptions,
+) -> (Option<String>, GroupCurrency<'a>) {
     let mut sum = Decimal::ZERO;
     let mut any = false;
+    let mut overflow = false;
+    let mut group_cur = GroupCurrency::Empty;
     for row in rows {
-        if let Some(d) = row.get(col_name).and_then(|s| amount(s)) {
-            if let Some(next) = sum.checked_add(d) {
-                sum = next;
-                any = true;
+        if let Some(read) = row.get(amount_col).and_then(|s| read_amount(s)) {
+            let eff = read.currency.or_else(|| row_currency(row, currency_col, options));
+            group_cur = group_cur.push(eff, options.require_matching_currency);
+            if group_cur != GroupCurrency::Mixed && !overflow {
+                if let Some(next) = sum.checked_add(read.value) {
+                    sum = next;
+                    any = true;
+                } else {
+                    overflow = true;
+                }
             }
         }
     }
-    any.then(|| sum.format_fixed(2))
+    let total = if any && !overflow && group_cur != GroupCurrency::Mixed {
+        Some(sum.format_fixed(2))
+    } else {
+        None
+    };
+    (total, group_cur)
 }
 
-fn currency_name<'a>(
-    currency: Option<&'static str>,
-    named: Option<&'a str>,
-    several: bool,
-    all_written: bool,
-) -> &'a str {
+fn consistent_row_currency<'a>(
+    left_vals: &'a [BTreeMap<String, String>],
+    left_col: Option<&str>,
+    right_vals: &'a [BTreeMap<String, String>],
+    right_col: Option<&str>,
+    options: &'a ReconcileOptions,
+) -> GroupCurrency<'a> {
+    let mut cur = GroupCurrency::Empty;
+    for row in left_vals {
+        if let Some(c) = row_currency(row, left_col, options) {
+            cur = cur.push(Some(c), options.require_matching_currency);
+        }
+    }
+    for row in right_vals {
+        if let Some(c) = row_currency(row, right_col, options) {
+            cur = cur.push(Some(c), options.require_matching_currency);
+        }
+    }
+    cur
+}
+
+fn currency_name<'a>(currency: Option<&'static str>, named: Option<&'a str>, separate: bool) -> &'a str {
     match currency {
         // A code is what the row itself says, so it comes before the column or the default.
-        Some(code) if iso_code(code).is_some() && (several || all_written || named.is_some()) => code,
+        Some(code) if iso_code(code).is_some() && separate => code,
         // A sign that means more than one currency (such as $) must not be folded into a named
         // currency code like EUR.
         Some(sign) if iso_code(sign).is_none() => {
-            if several || all_written || named.is_some() {
+            if separate {
                 sign
             } else {
                 "UNSPECIFIED"
@@ -1159,14 +1294,16 @@ fn compute_summary(
             for vals in &entry.left_values {
                 if let Some(read) = vals.get(&amt_map.left).and_then(|s| read_amount(s)) {
                     let named = row_currency(vals, currency_mapping.map(|m| m.left.as_str()), options);
-                    let curr = currency_name(read.currency, named, several, all_written);
+                    let separate = several || all_written || named.is_some() || options.require_matching_currency;
+                    let curr = currency_name(read.currency, named, separate);
                     add(curr, true, read.value)?;
                 }
             }
             for vals in &entry.right_values {
                 if let Some(read) = vals.get(&amt_map.right).and_then(|s| read_amount(s)) {
                     let named = row_currency(vals, currency_mapping.map(|m| m.right.as_str()), options);
-                    let curr = currency_name(read.currency, named, several, all_written);
+                    let separate = several || all_written || named.is_some() || options.require_matching_currency;
+                    let curr = currency_name(read.currency, named, separate);
                     add(curr, false, read.value)?;
                 }
             }
@@ -1218,9 +1355,19 @@ fn row_to_map(headers: &[String], row: &DataRow) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for (i, h) in headers.iter().enumerate() {
         let val = row.cells.get(i).cloned().unwrap_or_default();
-        map.insert(h.clone(), val);
+        // Match header_index_map: if an un-normalized table repeats a header, keep the first column.
+        map.entry(h.clone()).or_insert(val);
     }
     map
+}
+
+fn normalize_currency_label(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Canonicalize recognized ISO codes and signs so summary buckets match pair comparisons.
+    Some(named_currency(trimmed).unwrap_or(trimmed))
 }
 
 fn row_currency<'a>(
@@ -1229,18 +1376,11 @@ fn row_currency<'a>(
     options: &'a ReconcileOptions,
 ) -> Option<&'a str> {
     if let Some(col) = currency_col {
-        if let Some(raw) = vals.get(col) {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed);
-            }
+        if let Some(label) = vals.get(col).map(String::as_str).and_then(normalize_currency_label) {
+            return Some(label);
         }
     }
-    options
-        .default_currency
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    options.default_currency.as_deref().and_then(normalize_currency_label)
 }
 
 fn extract_row_currency(
@@ -2701,5 +2841,243 @@ mod tests {
     #[test]
     fn one_hundred_thousand_row_date_comparison_matches_calendar_semantics_in_both_orders() {
         check_generated_date_comparison(100_000);
+    }
+
+    #[test]
+    fn single_tagged_currency_vs_unlabeled_stays_separate_when_matching_is_required() {
+        let strict = ReconcileOptions {
+            default_currency: None,
+            require_matching_currency: true,
+            ..base_options()
+        };
+        for (left, right, label, reason) in [
+            (
+                "id,amount\na,USD 250\n",
+                "id,amount\na,250\n",
+                "USD",
+                "Left says USD, right does not say which currency",
+            ),
+            (
+                "id,amount\na,250\n",
+                "id,amount\na,USD 250\n",
+                "USD",
+                "Right says USD, left does not say which currency",
+            ),
+            (
+                "id,amount\na,$100\n",
+                "id,amount\na,100\n",
+                "$",
+                "Left says $, right does not say which currency",
+            ),
+            (
+                "id,amount\na,100\n",
+                "id,amount\na,$100\n",
+                "$",
+                "Right says $, left does not say which currency",
+            ),
+        ] {
+            let report = reconcile(&import_csv(left, "l.csv"), &import_csv(right, "r.csv"), &strict).unwrap();
+            assert_eq!(report.summary.matched, 0, "{left} vs {right}");
+            assert_eq!(report.summary.changed, 1, "{left} vs {right}");
+            assert_eq!(report.entries[0].diffs[0].reason, reason);
+            assert_eq!(report.entries[0].diffs[0].delta, None);
+            assert_eq!(
+                report.summary.currency_totals.len(),
+                2,
+                "{:?}",
+                report.summary.currency_totals
+            );
+            let tagged = report
+                .summary
+                .currency_totals
+                .iter()
+                .find(|t| t.currency == label)
+                .unwrap();
+            let unspec = report
+                .summary
+                .currency_totals
+                .iter()
+                .find(|t| t.currency == "UNSPECIFIED")
+                .unwrap();
+            assert_ne!(tagged.difference, "0.00");
+            assert_ne!(unspec.difference, "0.00");
+        }
+    }
+
+    #[test]
+    fn duplicate_key_groups_never_sum_across_conflicting_currencies() {
+        let base_no_default = ReconcileOptions {
+            default_currency: None,
+            ..base_options()
+        };
+
+        // 1. Conflicting ISO currencies inside one duplicate-key group (USD + EUR on left, USD on right).
+        let mut mixed_iso = reconcile(
+            &import_csv("id,amount\nK1,USD 100.00\nK1,EUR 50.00\n", "l.csv"),
+            &import_csv("id,amount\nK1,USD 100.00\n", "r.csv"),
+            &base_no_default,
+        )
+        .unwrap();
+        let k1 = &mixed_iso.entries[0];
+        assert_eq!(k1.status, MatchStatus::Ambiguous);
+        assert_eq!(k1.left_amount, None);
+        assert_eq!(k1.right_amount.as_deref(), Some("100.00"));
+        assert_eq!(k1.currency, None);
+        assert!(k1.reason.contains("Duplicate key (2 left, 1 right)"), "{}", k1.reason);
+        assert!(k1.reason.contains("mixed currencies"), "{}", k1.reason);
+        assert_eq!(
+            buckets(&mixed_iso),
+            [("EUR", "50.00", "0.00"), ("USD", "100.00", "100.00")]
+        );
+        // Settling an unresolved mixed group preserves None instead of summing across currencies.
+        settle(&mut mixed_iso).unwrap();
+        assert_eq!(mixed_iso.entries[0].left_amount, None);
+        assert_eq!(mixed_iso.entries[0].right_amount.as_deref(), Some("100.00"));
+        assert_eq!(mixed_iso.entries[0].currency, None);
+        assert_eq!(
+            buckets(&mixed_iso),
+            [("EUR", "50.00", "0.00"), ("USD", "100.00", "100.00")]
+        );
+
+        // A pair that a review takes out of the group says its own currency again.
+        let entry = &mut mixed_iso.entries[0];
+        entry.status = MatchStatus::Matched;
+        entry.left_values.truncate(1);
+        entry.left_rows.truncate(1);
+        settle(&mut mixed_iso).unwrap();
+        assert_eq!(mixed_iso.entries[0].currency.as_deref(), Some("USD"));
+
+        // 2. Ambiguous sign "$" mixed with ISO code "USD" inside one duplicate-key group.
+        let sign_mix = reconcile(
+            &import_csv("id,amount\nK2,USD 100.00\nK2,$50.00\n", "l.csv"),
+            &import_csv("id,amount\nK2,USD 150.00\n", "r.csv"),
+            &base_no_default,
+        )
+        .unwrap();
+        assert_eq!(sign_mix.entries[0].status, MatchStatus::Ambiguous);
+        assert_eq!(sign_mix.entries[0].left_amount, None);
+        assert_eq!(sign_mix.entries[0].right_amount.as_deref(), Some("150.00"));
+        assert_eq!(sign_mix.entries[0].currency, None);
+        assert!(sign_mix.entries[0].reason.contains("mixed currencies"));
+        assert_eq!(
+            buckets(&sign_mix),
+            [("$", "50.00", "0.00"), ("USD", "100.00", "150.00")]
+        );
+
+        // 3. Tagged currency + unlabeled amount when matching currency is required.
+        let strict = ReconcileOptions {
+            default_currency: None,
+            require_matching_currency: true,
+            ..base_options()
+        };
+        let strict_mix = reconcile(
+            &import_csv("id,amount\nK3,USD 100.00\nK3,50.00\n", "l.csv"),
+            &import_csv("id,amount\nK3,USD 150.00\n", "r.csv"),
+            &strict,
+        )
+        .unwrap();
+        assert_eq!(strict_mix.entries[0].status, MatchStatus::Ambiguous);
+        assert_eq!(strict_mix.entries[0].left_amount, None);
+        assert_eq!(strict_mix.entries[0].right_amount.as_deref(), Some("150.00"));
+        assert_eq!(strict_mix.entries[0].currency, None);
+        assert_eq!(
+            buckets(&strict_mix),
+            [("UNSPECIFIED", "50.00", "0.00"), ("USD", "100.00", "150.00")]
+        );
+
+        // 4. Consistent single-currency duplicate-key group still reports the group sum and currency.
+        let same_cur = reconcile(
+            &import_csv("id,amount\nK4,USD 100.00\nK4,USD 50.00\n", "l.csv"),
+            &import_csv("id,amount\nK4,USD 150.00\n", "r.csv"),
+            &base_no_default,
+        )
+        .unwrap();
+        assert_eq!(same_cur.entries[0].status, MatchStatus::Ambiguous);
+        assert_eq!(same_cur.entries[0].left_amount.as_deref(), Some("150.00"));
+        assert_eq!(same_cur.entries[0].right_amount.as_deref(), Some("150.00"));
+        assert_eq!(same_cur.entries[0].currency.as_deref(), Some("USD"));
+        assert_eq!(same_cur.entries[0].reason, "Duplicate key (2 left, 1 right)");
+        assert_eq!(buckets(&same_cur), [("USD", "150.00", "150.00")]);
+    }
+
+    #[test]
+    fn lowercase_default_and_column_currencies_share_normalized_iso_buckets() {
+        // 1. Lowercase default_currency ("usd") merges with inline "USD" in one "USD" bucket.
+        let default_usd = ReconcileOptions {
+            default_currency: Some("usd".into()),
+            ..base_options()
+        };
+        let report = reconcile(
+            &import_csv("id,amount\na,USD 100.00\n", "l.csv"),
+            &import_csv("id,amount\na,100.00\n", "r.csv"),
+            &default_usd,
+        )
+        .unwrap();
+        assert_eq!(report.summary.matched, 1);
+        assert_eq!(report.summary.changed, 0);
+        assert_eq!(report.entries[0].currency.as_deref(), Some("USD"));
+        assert_eq!(report.summary.currency_totals.len(), 1);
+        let usd = &report.summary.currency_totals[0];
+        assert_eq!(usd.currency, "USD");
+        assert_eq!(usd.left_total, "100.00");
+        assert_eq!(usd.right_total, "100.00");
+        assert_eq!(usd.difference, "0.00");
+        assert_eq!(usd.matched_total, "100.00");
+
+        // 2. Lowercase currency column ("eur") merges with inline "EUR"/"€" and uppercase "EUR".
+        let mut with_col = ReconcileOptions {
+            default_currency: None,
+            ignore_case: true,
+            ..base_options()
+        };
+        with_col.mappings.push(ColumnMapping {
+            left: "currency".into(),
+            right: "currency".into(),
+            is_key: false,
+            is_amount: false,
+            is_date: false,
+            is_currency: true,
+            is_phone: false,
+        });
+        let col_report = reconcile(
+            &import_csv("id,amount,currency\na,EUR 75.50,eur\nb,€24.50,eur\n", "l.csv"),
+            &import_csv("id,amount,currency\na,75.50,eur\nb,24.50,EUR\n", "r.csv"),
+            &with_col,
+        )
+        .unwrap();
+        assert_eq!(col_report.summary.matched, 2);
+        assert_eq!(col_report.summary.changed, 0);
+        assert_eq!(col_report.summary.currency_totals.len(), 1);
+        let eur = &col_report.summary.currency_totals[0];
+        assert_eq!(eur.currency, "EUR");
+        assert_eq!(eur.left_total, "100.00");
+        assert_eq!(eur.right_total, "100.00");
+        assert_eq!(eur.difference, "0.00");
+        assert_eq!(eur.matched_total, "100.00");
+    }
+
+    #[test]
+    fn amounts_and_currency_codes_are_read_as_the_review_screen_reads_them() {
+        // The page works totals out again during a review and is tested against the same file.
+        let shared: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../apps/desktop/tests/fixtures/data-amounts.json"
+        ))
+        .unwrap();
+        let codes: Vec<&str> = shared["codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c.as_str())
+            .collect();
+        assert_eq!(codes, ISO_CODES.split_whitespace().collect::<Vec<_>>());
+        for case in shared["amounts"].as_array().unwrap() {
+            let read = read_amount(case["text"].as_str().unwrap());
+            assert_eq!(
+                read.as_ref().map(|a| a.value.format_fixed(2)).as_deref(),
+                case["value"].as_str(),
+                "{case}"
+            );
+            assert_eq!(read.and_then(|a| a.currency), case["currency"].as_str(), "{case}");
+        }
     }
 }

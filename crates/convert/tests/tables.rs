@@ -1189,3 +1189,108 @@ assert sum('continuation of row' in r[1] for r in rows)==1, rows
         &[("a.docx", &made.bytes)],
     );
 }
+
+/// A list of payments over two pages, with its heading on both.
+fn payments() -> Vec<u8> {
+    let head = ["Ref", "Supplier", "Currency", "Amount"];
+    let rows = [
+        ["0001", "Harbour Supplies", "EUR", "1,250.50"],
+        ["0002", "Meadow Print", "EUR", "-75.00"],
+        ["0003", "Old Mill Energy", "USD", "88.10"],
+        ["0004", "Quarry Tools", "EUR", "12.20"],
+        ["0005", "Lantern Post", "USD", "640.00"],
+        ["0006", "Tide Catering", "EUR", "19.99"],
+    ];
+    let mut pdf = Raw::new();
+    let mut streams = vec![];
+    for part in rows.chunks(3) {
+        let mut content = String::new();
+        for (i, row) in std::iter::once(&head).chain(part).enumerate() {
+            for (x, v) in [60.0, 160.0, 320.0, 440.0].into_iter().zip(row) {
+                content += &text("F", 10.0, x, 750.0 - 18.0 * i as f32, v, "0 0 0");
+            }
+        }
+        streams.push(pdf.stream(&content));
+    }
+    pdf.build(&streams)
+}
+
+/// The way of a table from a page to a comparison: every amount counts once, whichever file it went through.
+#[test]
+fn payments_from_a_pdf_give_the_same_totals_through_csv_and_excel() {
+    use ff_convert::data::{import_bytes, reconcile};
+    let pages = layout::pages(&payments()).unwrap();
+    let found = one_table(&pages, &Default::default());
+    assert_eq!((found.rows, found.columns, found.parts.len()), (7, 4, 2));
+    // The files are written as the application writes them.
+    let csv = format!("\u{FEFF}{}", text::csv(&tables::rows(&found)));
+    let book = ooxml::xlsx(&[found], true).unwrap();
+
+    let own = "Number,Code,Paid\n0001,EUR,1250.50\n0002,EUR,-75\n0003,USD,88.1\n0004,EUR,12.30\n0006,EUR,19.99\n0007,USD,5.05\n";
+    let right = import_bytes(own.as_bytes(), "own list.csv", &Default::default()).unwrap();
+    let map = |left: &str, right: &str| ColumnMapping {
+        left: left.into(),
+        right: right.into(),
+        is_key: left == "Ref",
+        is_amount: left == "Amount",
+        is_date: false,
+        is_currency: left == "Currency",
+        is_phone: false,
+    };
+    let options = ReconcileOptions {
+        version: 1,
+        mappings: vec![map("Ref", "Number"), map("Currency", "Code"), map("Amount", "Paid")],
+        ..Default::default()
+    };
+    let mut reports = vec![];
+    for (name, bytes) in [("payments.csv", csv.as_bytes()), ("payments.xlsx", &book)] {
+        let left = import_bytes(bytes, name, &Default::default()).unwrap();
+        assert_eq!(left.headers, ["Ref", "Supplier", "Currency", "Amount"], "{name}");
+        let codes: Vec<&str> = left.rows.iter().map(|r| r.cells[0].as_str()).collect();
+        assert_eq!(codes, ["0001", "0002", "0003", "0004", "0005", "0006"], "{name}");
+
+        let report = reconcile(&left, &right, &options).unwrap();
+        let s = &report.summary;
+        assert_eq!((s.left_total_rows, s.right_total_rows), (6, 6), "{name}");
+        assert_eq!((s.left_accounted_rows, s.right_accounted_rows), (6, 6), "{name}");
+        assert_eq!(
+            (s.matched, s.changed, s.left_only, s.right_only),
+            (4, 1, 1, 1),
+            "{name}: {:?}",
+            report.entries
+        );
+        assert_eq!(
+            (s.ambiguous_groups, s.invalid_left_rows, s.invalid_right_rows),
+            (0, 0, 0),
+            "{name}"
+        );
+        let total = |currency: &str, t: [&str; 6]| CurrencyTotal {
+            currency: currency.into(),
+            left_total: t[0].into(),
+            right_total: t[1].into(),
+            difference: t[2].into(),
+            matched_total: t[3].into(),
+            changed_left_total: t[4].into(),
+            changed_right_total: t[5].into(),
+        };
+        assert_eq!(
+            s.currency_totals,
+            [
+                total("EUR", ["1207.69", "1207.79", "0.10", "1195.49", "12.20", "12.30"]),
+                total("USD", ["728.10", "93.15", "-634.95", "88.10", "0.00", "0.00"]),
+            ],
+            "{name}"
+        );
+        let of = |status: MatchStatus| -> Vec<String> {
+            let rows = report.entries.iter().filter(|e| e.status == status);
+            rows.map(|e| e.key_values.join(" ")).collect()
+        };
+        assert_eq!(
+            [MatchStatus::Changed, MatchStatus::LeftOnly, MatchStatus::RightOnly].map(of),
+            [["0004"], ["0005"], ["0007"]],
+            "{name}"
+        );
+        reports.push(report.summary);
+    }
+    assert_eq!(reports[0], reports[1]);
+}
