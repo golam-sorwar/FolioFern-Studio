@@ -8,6 +8,8 @@ QuireHut installers currently lack a Windows publisher certificate and Apple not
 
 This is separate from QuireHut's built-in update check. When you update from inside QuireHut, the app checks a separate built-in signature on the update file before installing it.
 
+The first two releases (`0.1.0` and `0.2.0`) used the name *FolioFern Studio*. Later releases use QuireHut.
+
 ## Check the official source first
 
 1. Download QuireHut only from the official release page at [github.com/golam-sorwar/QuireHut/releases](https://github.com/golam-sorwar/QuireHut/releases).

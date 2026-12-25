@@ -240,6 +240,7 @@ onMounted(() => {
   line-height: 1.35;
   text-align: center;
   text-decoration: none;
+  transition: none;
 }
 .options a:hover { color: #fff; background: #0a4c2d; text-decoration: underline }
 .dark .options a:hover { color: #0e1626; background: var(--vp-c-brand-2) }
