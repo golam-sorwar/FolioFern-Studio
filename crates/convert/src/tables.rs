@@ -338,7 +338,8 @@ impl Grid {
                 let k = at[row * nx + col];
                 let Some(c) = self.cells.get_mut(k) else { continue };
                 let (l, r) = (self.xs[c.col], self.xs[(c.col + c.across).min(nx)]);
-                if a.x < l - 0.2 * a.w.max(2.0) || a.right() > r + 0.2 * a.w.max(2.0) {
+                let tol = 0.2 * a.w.max(2.0);
+                if (c.col > 0 && a.x < l - tol) || (c.col + c.across < nx && a.right() > r + tol) {
                     c.doubt = "A column line runs through this word";
                 }
                 match got[k].last_mut().filter(|_| last == k) {
@@ -407,7 +408,7 @@ impl Grid {
     }
     /// Rows whose text goes on from the row above join it, whether the wrapped line is tighter than a
     /// row or simply sits under some of its columns. A row with its own first-column text stays a row.
-    fn wrap(&mut self) {
+    pub(crate) fn wrap(&mut self) {
         let n = self.rows();
         if self.ruled || n < 3 {
             return;
@@ -541,25 +542,12 @@ fn can_merge(a: &Grid, b: &Grid, flat: &[&Seg], painted: &[Area]) -> bool {
     if gap < -1.5 {
         return false;
     }
-    let gap_words: Vec<&&Seg> = flat
-        .iter()
-        .filter(|s| {
-            let (_, y) = centre(&s.area);
-            y > bottom - 0.5 && y < top + 0.5
-        })
-        .collect();
-    if gap_words.iter().any(|s| {
-        let (x, _) = centre(&s.area);
-        x < a.xs[0] - 4.0 || x > a.xs[a.xs.len() - 1] + 4.0
-    }) {
-        return false;
-    }
+    let gap_words = flat.iter().any(|s| {
+        let (_, y) = centre(&s.area);
+        y > bottom - 0.5 && y < top + 0.5
+    });
     let height = row_height(a).max(row_height(b));
-    let limit = if gap_words.is_empty() {
-        6.0
-    } else {
-        (height * 1.9).max(12.0)
-    };
+    let limit = if gap_words { (height * 1.9).max(12.0) } else { 6.0 };
     gap <= limit
 }
 fn grid_area(g: &Grid) -> Area {
@@ -574,10 +562,11 @@ fn join_grid(a: &mut Grid, b: Grid, flat: &[&Seg]) {
     let rows = a.rows();
     let bottom = *a.ys.last().unwrap_or(&0.0);
     let top = b.ys.first().copied().unwrap_or(bottom);
-    let has_row = flat.iter().any(|s| {
-        let (_, y) = centre(&s.area);
-        y > bottom - 0.5 && y < top + 0.5
-    }) && top > bottom + 0.5;
+    let has_row = top > bottom + 0.5
+        && flat.iter().any(|s| {
+            let (x, y) = centre(&s.area);
+            y > bottom - 0.5 && y < top + 0.5 && x >= a.xs[0] - 4.0 && x <= a.xs[a.xs.len() - 1] + 4.0
+        });
     if has_row {
         let shift = rows + 1;
         for row in rows..shift {
@@ -1367,7 +1356,6 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
     // A word inside the table area that never reached a cell would otherwise disappear when only
     // the table is written. Name it and point to marking the table by hand.
     for (parts, grid, _, notes) in out.iter_mut() {
-        let mut missing: Vec<String> = vec![];
         let known: std::collections::HashSet<String> = grid
             .cells
             .iter()
@@ -1375,6 +1363,7 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
             .collect();
         let normalize = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
         let corpus: String = normalize(&grid.cells.iter().map(GridCell::text).collect::<Vec<_>>().join(" "));
+        let mut by_page: std::collections::BTreeMap<usize, Vec<String>> = Default::default();
         for part in parts.iter() {
             let Some(page) = pages.get(part.page) else { continue };
             for seg in page.segs.iter().filter(|s| !s.text.trim().is_empty()) {
@@ -1387,6 +1376,7 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
                 if !on {
                     continue;
                 }
+                let missing = by_page.entry(part.page).or_default();
                 for t in seg.text.split_whitespace() {
                     let n = normalize(t);
                     let found = known.contains(t) || (n.len() >= 2 && corpus.contains(&n));
@@ -1396,57 +1386,69 @@ pub fn collect(pages: &[PageLayout], o: &TableOptions) -> Vec<FoundTable> {
                 }
             }
         }
-        if !missing.is_empty() {
-            let shown = missing.iter().take(24).cloned().collect::<Vec<_>>().join(" ");
-            let more = if missing.len() > 24 { " …" } else { "" };
-            notes.push(format!(
-                "Text inside the table was left out: “{shown}{more}”. Compare it with the page, or use Choose tables in a PDF to mark the area and check its cells."
-            ));
+        for (page, missing) in by_page {
+            if !missing.is_empty() {
+                let shown = missing.iter().take(24).cloned().collect::<Vec<_>>().join(" ");
+                let more = if missing.len() > 24 { " …" } else { "" };
+                notes.push(format!(
+                    "Text inside the table on Page {} was left out: “{shown}{more}”. Compare it with the page, or use Choose tables in a PDF to mark the area and check its cells.",
+                    page + 1
+                ));
+            }
         }
     }
-    // Lines outside every table that still stand in columns, or blocks between marked parts,
+    // Lines outside every table on a page that has one, or blocks between marked parts,
     // would disappear from a workbook that holds only the tables.
     for (p, page) in pages.iter().enumerate() {
+        if !out
+            .iter()
+            .any(|(parts, _, _, _)| parts.iter().any(|part| part.page == p))
+        {
+            continue;
+        }
         let mut left: Vec<String> = vec![];
         for (k, block) in page.blocks.iter().enumerate() {
             if running.skip.contains(&(p, k)) || matches!(block, Block::Table { .. } | Block::Picture { .. }) {
+                continue;
+            }
+            let (bx, by) = centre(&block.area());
+            if out
+                .iter()
+                .any(|(parts, _, _, _)| parts.iter().any(|part| part.page == p && inside(&part.area, bx, by)))
+            {
                 continue;
             }
             let text = block.text().trim().to_owned();
             if text.is_empty() {
                 continue;
             }
-            let tabular = match block {
-                Block::Paragraph { form, .. } | Block::Heading { form, .. } => !form.tabs.is_empty(),
-                _ => false,
-            };
-            if !tabular {
-                continue;
-            }
-            let a = block.area();
-            let near = out.iter().any(|(parts, _, _, _)| {
-                parts
-                    .iter()
-                    .any(|part| part.page == p && a.x < part.area.right() + 4.0 && a.right() > part.area.x - 4.0)
-            });
-            if !near {
-                continue;
-            }
-            let shown = text.replace('\t', " ");
-            let seen = out.iter().any(|(_, grid, _, _)| {
-                let all: String = grid.cells.iter().map(GridCell::text).collect::<Vec<_>>().join(" ");
-                shown.split_whitespace().all(|w| all.split_whitespace().any(|c| c == w))
+            let shown = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let seen = out.iter().any(|(parts, grid, _, _)| {
+                parts.iter().any(|part| part.page == p) && {
+                    let all: String = grid.cells.iter().map(GridCell::text).collect::<Vec<_>>().join(" ");
+                    let words: Vec<&str> = all.split_whitespace().collect();
+                    shown.split_whitespace().all(|w| words.contains(&w))
+                }
             });
             if !seen && !left.contains(&shown) {
                 left.push(shown);
             }
         }
         if !left.is_empty() {
-            let list = left.iter().take(4).cloned().collect::<Vec<_>>().join("; ");
-            let more = if left.len() > 4 { " …" } else { "" };
+            let list = left.iter().take(12).cloned().collect::<Vec<_>>().join("; ");
+            let more = if left.len() > 12 {
+                format!(
+                    " and {} more line{}",
+                    left.len() - 12,
+                    if left.len() == 13 { "" } else { "s" }
+                )
+            } else {
+                String::new()
+            };
             let note = format!(
-                "Text on page {} was not inside a table and is not in the table export: “{list}{more}”. Compare it with the page, or use Choose tables in a PDF to include it."
-            , p + 1);
+                "Text outside the table on page {} was left out of the table export: “{list}{more}”. Compare it with the page, or use Choose tables in a PDF to include it.",
+                p + 1
+            );
             let at = out
                 .iter()
                 .position(|(parts, _, _, _)| parts.iter().any(|part| part.page == p))

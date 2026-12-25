@@ -442,7 +442,7 @@ fn rich(e: El, s: &Styles) -> Rich {
     v
 }
 /// Days since the start of the calendar for a date such as 2024-03-15T10:30:00.
-fn iso(t: &str) -> Option<f64> {
+fn iso(t: &str, late: bool) -> Option<f64> {
     let (d, h) = t.trim().trim_end_matches('Z').split_once('T').unwrap_or((t.trim(), ""));
     let mut p = d.split('-').map(|p| p.parse::<i64>().ok());
     let (y, m, d) = (p.next()??, p.next()??, p.next()??);
@@ -450,7 +450,15 @@ fn iso(t: &str) -> Option<f64> {
         return None;
     }
     let (y2, m2) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
-    let days = 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 + (153 * m2 + 2) / 5 + d - 1 - 719_468 + 25_569;
+    let civil = 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 + (153 * m2 + 2) / 5 + d - 1 - 719_468;
+    // Excel's 1900 calendar erroneously counts 29 February 1900; 1904 starts on 1904-01-01.
+    let days = if late {
+        civil + 24_107
+    } else if civil < -25_508 {
+        civil + 25_568
+    } else {
+        civil + 25_569
+    };
     let mut secs = 0.0;
     for (p, k) in h.split(':').zip([3600.0, 60.0, 1.0]) {
         secs += p.parse::<f64>().unwrap_or(0.0) * k;
@@ -786,7 +794,7 @@ impl Reader<'_, '_> {
             kind => {
                 let Some(v) = v else { return };
                 let v = if kind == "d" {
-                    iso(&v)
+                    iso(&v, self.late)
                 } else {
                     v.trim().parse::<f64>().ok()
                 };
@@ -1564,7 +1572,26 @@ mod tests {
     }
     #[test]
     fn dates_in_words_become_days() {
-        assert_eq!(iso("2024-03-15T12:00:00"), Some(45366.5));
-        assert_eq!(iso("nonsense"), None);
+        assert_eq!(iso("2024-03-15T12:00:00", false), Some(45366.5));
+        assert_eq!(iso("2024-03-15T12:00:00", true), Some(43904.5));
+        assert_eq!(iso("1900-01-01", false), Some(1.0));
+        assert_eq!(iso("1900-02-28", false), Some(59.0));
+        assert_eq!(iso("1900-03-01", false), Some(61.0));
+        assert_eq!(iso("1904-01-01", true), Some(0.0));
+        assert_eq!(iso("1904-01-02", true), Some(1.0));
+        assert_eq!(iso("nonsense", false), None);
+
+        for (date, late) in [
+            ("1900-01-01", false),
+            ("1900-02-28", false),
+            ("1900-03-01", false),
+            ("2024-03-15", false),
+            ("1904-01-01", true),
+            ("1904-01-02", true),
+            ("2024-03-15", true),
+        ] {
+            let serial = iso(date, late).unwrap();
+            assert_eq!(numbers::show(serial, "yyyy-mm-dd", late).text, date);
+        }
     }
 }

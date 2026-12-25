@@ -1,5 +1,5 @@
 //! Reversible cleaning, normalization, join, append and paged slicing transforms for Data Studio.
-use super::dates::{is_valid_calendar_date, parse_date_to_iso};
+use super::dates::{parse_date, parse_date_to_iso};
 use ff_core::{
     DataCellType, DataColumnMeta, DataRow, DataTable, FfError, FilterCondition, FilterOp, JoinKind, Result,
     TransformStep, Warning,
@@ -386,7 +386,7 @@ fn apply_sort(table: &DataTable, column: &str, descending: bool, numeric: bool) 
         });
     }
 
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -419,7 +419,7 @@ fn apply_filter(table: &DataTable, conditions: &[FilterCondition], match_all: bo
         .cloned()
         .collect();
 
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -477,7 +477,7 @@ fn apply_remove_duplicates(table: &DataTable, columns: &[String], keep_last: boo
         out.rows = kept;
     }
 
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -530,7 +530,7 @@ fn apply_split_column(table: &DataTable, column: &str, delimiter: &str, into: &[
         }
     }
 
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -577,7 +577,7 @@ fn apply_merge_columns(table: &DataTable, columns: &[String], separator: &str, i
         row.cells[dst_idx] = merged;
     }
 
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -636,7 +636,7 @@ fn apply_find_replace(
         }
     }
 
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -681,7 +681,7 @@ fn apply_normalize_date(table: &DataTable, column: &str, input_convention: &str)
         ));
     }
     out.date_convention = "ymd".to_owned();
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -720,7 +720,7 @@ fn apply_normalize_phone(table: &DataTable, column: &str, default_country_code: 
             format!("{invalid_count} cell(s) in \"{column}\" did not contain a valid phone number."),
         ));
     }
-    out.columns = infer_columns(&out.headers, &out.rows);
+    out.columns = infer_columns(&out.headers, &out.rows, &out.date_convention);
     Ok(out)
 }
 
@@ -817,7 +817,7 @@ fn apply_join(
         }
     }
 
-    let columns = infer_columns(&out_headers, &out_rows);
+    let columns = infer_columns(&out_headers, &out_rows, &left.date_convention);
     Ok(DataTable {
         source_name: left.source_name.clone(),
         source_kind: left.source_kind,
@@ -984,7 +984,7 @@ fn apply_append(left: &DataTable, right: &DataTable) -> Result<DataTable> {
         });
     }
 
-    let columns = infer_columns(&out_headers, &out_rows);
+    let columns = infer_columns(&out_headers, &out_rows, &left.date_convention);
     Ok(DataTable {
         source_name: left.source_name.clone(),
         source_kind: left.source_kind,
@@ -1196,7 +1196,7 @@ fn first_changed_pair(before: &[String], after: &[String]) -> (String, String) {
 }
 
 /// Infers column metadata while keeping leading-zero codes and long digit IDs as `Text`.
-pub(crate) fn infer_columns(headers: &[String], rows: &[DataRow]) -> Vec<DataColumnMeta> {
+pub(crate) fn infer_columns(headers: &[String], rows: &[DataRow], date_convention: &str) -> Vec<DataColumnMeta> {
     headers
         .iter()
         .enumerate()
@@ -1235,7 +1235,7 @@ pub(crate) fn infer_columns(headers: &[String], rows: &[DataRow]) -> Vec<DataCol
                 if all_decimal && !is_int && !is_plain_decimal(trimmed) {
                     all_decimal = false;
                 }
-                if all_date && !is_iso_date_like(trimmed) {
+                if all_date && parse_date(trimmed, date_convention).is_none() {
                     all_date = false;
                 }
             }
@@ -1292,26 +1292,6 @@ fn is_plain_decimal(s: &str) -> bool {
         && frac.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn is_iso_date_like(s: &str) -> bool {
-    let date_part = s.split([' ', 'T']).next().unwrap_or(s);
-    let bytes = date_part.as_bytes();
-    if !date_part.is_ascii() || bytes.len() != 10 {
-        return false;
-    }
-    let sep = bytes[4];
-    if (sep != b'-' && sep != b'/') || bytes[7] != sep {
-        return false;
-    }
-    let (Ok(y), Ok(m), Ok(d)) = (
-        date_part[0..4].parse::<i32>(),
-        date_part[5..7].parse::<u32>(),
-        date_part[8..10].parse::<u32>(),
-    ) else {
-        return false;
-    };
-    is_valid_calendar_date(i64::from(y), m, d)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1329,7 +1309,7 @@ mod tests {
                 doubtful: Vec::new(),
             })
             .collect();
-        let columns = infer_columns(&headers, &data_rows);
+        let columns = infer_columns(&headers, &data_rows, "ymd");
         DataTable {
             source_name: name.to_owned(),
             source_kind: DataSourceKind::Csv,
@@ -1722,6 +1702,82 @@ mod tests {
         assert_eq!(out.rows[4].cells[1], "");
         assert!(out.rows[4].doubtful.is_empty());
         assert!(out.warnings.iter().any(|w| w.code == "date_normalize_unparseable"));
+    }
+
+    #[test]
+    fn normalize_date_respects_day_first_cells_and_updates_table_metadata() {
+        let mut table = make_table(
+            "dates.csv",
+            &["id", "when"],
+            &[&["1", "25/04/2026"], &["2", "03/04/2026"]],
+        );
+        table.date_convention = "dmy".into();
+        let out = apply_transform(
+            &table,
+            &TransformStep::NormalizeDate {
+                column: "when".into(),
+                input_convention: "dmy".into(),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.rows[0].cells[1], "2026-04-25");
+        assert_eq!(out.rows[1].cells[1], "2026-04-03");
+        assert!(out.rows.iter().all(|r| r.doubtful.is_empty()));
+        assert_eq!(out.date_convention, "ymd");
+        assert_eq!(out.columns[1].inferred, DataCellType::Date);
+        assert!(out.warnings.is_empty());
+    }
+
+    #[test]
+    fn normalize_date_does_not_guess_ambiguous_or_strict_invalid_dates() {
+        let table = make_table(
+            "dates.csv",
+            &["id", "when"],
+            &[&["1", "03/04/2026"], &["2", "25/04/2026"], &["3", "31/02/2026"]],
+        );
+
+        let auto = apply_transform(
+            &table,
+            &TransformStep::NormalizeDate {
+                column: "when".into(),
+                input_convention: "auto".into(),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(auto.rows[0].cells[1], "03/04/2026");
+        assert_eq!(auto.rows[0].doubtful, vec![1]);
+        assert_eq!(auto.rows[1].cells[1], "2026-04-25");
+        assert!(auto.rows[1].doubtful.is_empty());
+        assert_eq!(auto.rows[2].cells[1], "31/02/2026");
+        assert_eq!(auto.rows[2].doubtful, vec![1]);
+        let auto_note = auto
+            .warnings
+            .iter()
+            .find(|w| w.code == "date_normalize_unparseable")
+            .unwrap();
+        assert!(auto_note.detail.starts_with("2 cell(s)"), "{}", auto_note.detail);
+
+        let strict = apply_transform(
+            &table,
+            &TransformStep::NormalizeDate {
+                column: "when".into(),
+                input_convention: "ymd".into(),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(strict.rows[0].cells[1], "03/04/2026");
+        assert_eq!(strict.rows[1].cells[1], "25/04/2026");
+        assert_eq!(strict.rows[2].cells[1], "31/02/2026");
+        assert!(strict.rows.iter().all(|r| r.doubtful == vec![1]));
+        let strict_note = strict
+            .warnings
+            .iter()
+            .find(|w| w.code == "date_normalize_unparseable")
+            .unwrap();
+        assert!(strict_note.detail.starts_with("3 cell(s)"), "{}", strict_note.detail);
     }
 
     #[test]

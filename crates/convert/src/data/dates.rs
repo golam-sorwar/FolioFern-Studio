@@ -125,4 +125,62 @@ mod tests {
         assert_eq!(parse_date_to_iso("29/02/2024", "dmy").as_deref(), Some("2024-02-29"));
         assert_eq!(parse_date_to_iso("29/02/2025", "dmy"), None);
     }
+
+    #[test]
+    fn opposite_conventions_put_the_same_slash_date_30_days_apart() {
+        assert_eq!(parse_date_to_iso("03/04/2026", "dmy").as_deref(), Some("2026-04-03"));
+        assert_eq!(parse_date_to_iso("03/04/2026", "mdy").as_deref(), Some("2026-03-04"));
+        assert_eq!(
+            parse_date_days("03/04/2026", "dmy"),
+            parse_date_days("2026-04-03", "dmy")
+        );
+        assert_eq!(
+            parse_date_days("03/04/2026", "mdy"),
+            parse_date_days("2026-03-04", "mdy")
+        );
+        assert_eq!(
+            parse_date_days("03/04/2026", "dmy").unwrap() - parse_date_days("03/04/2026", "mdy").unwrap(),
+            30
+        );
+    }
+
+    #[test]
+    fn iso_dates_name_one_calendar_day_under_every_convention() {
+        for convention in ["dmy", "mdy", "ymd", "iso", "auto", "", "1900", "1904"] {
+            assert_eq!(
+                parse_date_to_iso("2026-04-25", convention).as_deref(),
+                Some("2026-04-25"),
+                "convention {convention}"
+            );
+        }
+        assert_eq!(parse_date_to_iso("25/04/2026", "dmy").as_deref(), Some("2026-04-25"));
+        assert_eq!(
+            parse_date_days("25/04/2026", "dmy"),
+            parse_date_days("2026-04-25", "dmy")
+        );
+        assert_eq!(parse_date_to_iso("25/04/2026", "mdy"), None);
+    }
+
+    #[test]
+    fn ambiguous_or_invalid_dates_are_never_guessed() {
+        // Both day and month fit 1..=12, so auto and ymd refuse instead of choosing an order.
+        for convention in ["auto", "", "ymd", "iso"] {
+            assert_eq!(
+                parse_date_to_iso("03/04/2026", convention),
+                None,
+                "convention {convention}"
+            );
+        }
+        // Auto reads a slash date only when one field cannot be a month.
+        assert_eq!(parse_date_to_iso("25/04/2026", "auto").as_deref(), Some("2026-04-25"));
+        assert_eq!(parse_date_to_iso("04/25/2026", "auto").as_deref(), Some("2026-04-25"));
+        assert_eq!(parse_date_to_iso("2026/04/25", "ymd").as_deref(), Some("2026-04-25"));
+        // Strict day-first also refuses impossible calendar dates, including non-leap 29 February.
+        for raw in ["31/02/2026", "29/02/2026", "31/04/2026", "00/04/2026", "03/13/2026"] {
+            assert_eq!(parse_date_to_iso(raw, "dmy"), None, "{raw}");
+        }
+        assert_eq!(parse_date_to_iso("29/02/2028", "dmy").as_deref(), Some("2028-02-29"));
+        assert_eq!(parse_date_to_iso("04/25/2026", "mdy").as_deref(), Some("2026-04-25"));
+        assert_eq!(parse_date_to_iso("25/04/2026", "mdy"), None);
+    }
 }

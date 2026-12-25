@@ -2324,3 +2324,43 @@ pub fn find_replace(d: &mut Doc, op: &Operation) -> Result<edit::Replaced> {
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_left_out_of_a_pdf_table_is_a_visible_warning() {
+        let html = "<html><body style='font-family:Liberation Sans'><table border=1 cellpadding=4><tr><td>Code</td><td>Town</td><td>Amount</td></tr><tr><td>001</td><td>Galway</td><td>1,250.50</td></tr><tr><td>002</td><td>Cork</td><td>-75</td></tr></table><p>Beside and below note for review</p></body></html>";
+        let (pdf, _) = markup::html_to_pdf(html.as_bytes(), None, Default::default()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.pdf");
+        std::fs::write(&path, &pdf).unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let work = Work {
+            inputs: vec![Input {
+                path,
+                name: "a.pdf".into(),
+                password: Secret::default(),
+            }],
+            steps: vec![Operation::PdfToXlsx {
+                tables: TableOptions::default(),
+            }],
+            out,
+        };
+        let made = run(&work, &|_, _, _| {}).unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].ext, "xlsx");
+        let warning = made[0]
+            .facts
+            .warnings
+            .iter()
+            .find(|w| w.code == "table-note")
+            .unwrap_or_else(|| panic!("{:?}", made[0].facts.warnings));
+        assert!(
+            warning.detail.contains("Beside and below note for review") && warning.detail.contains("page 1"),
+            "{warning:?}"
+        );
+    }
+}

@@ -132,6 +132,7 @@ pub struct PageLayout {
     pub skipped: usize,
 }
 
+#[derive(Clone)]
 struct Row {
     segs: Vec<Seg>,
     area: Area,
@@ -400,14 +401,26 @@ fn prepend_rows(g: &mut Grid, rows: &[Row], fills: &[(Area, String)]) {
         }
     }
     g.ys.splice(0..0, ys);
+    let words: Vec<Seg> = rows.iter().flat_map(|r| r.segs.clone()).collect();
+    if let (Some(first_x), Some(last_x)) = (g.xs.first().copied(), g.xs.last().copied()) {
+        let min_x = words.iter().map(|s| s.area.x).fold(first_x, f32::min);
+        let max_x = words.iter().map(|s| s.area.right()).fold(last_x, f32::max);
+        if min_x < first_x {
+            g.xs[0] = min_x;
+        }
+        if max_x > last_x {
+            let last = g.xs.len() - 1;
+            g.xs[last] = max_x;
+        }
+    }
     g.area = Area {
         x: g.xs[0],
         y: g.ys[0],
         w: g.xs[g.xs.len() - 1] - g.xs[0],
         h: g.ys[g.ys.len() - 1] - g.ys[0],
     };
-    let words: Vec<Seg> = rows.iter().flat_map(|r| r.segs.clone()).collect();
     g.fill(&words);
+    g.wrap();
 }
 /// Light text that loses its dark background would vanish on white paper.
 fn readable(spans: &mut [Span], fill: &Option<String>) {
@@ -759,22 +772,31 @@ impl Composer<'_> {
                 i += 1;
                 continue;
             }
-            if let Some((n, g)) = table(&rows[i..]) {
+            if let Some((n, g, aside)) = table(&rows[i..]) {
                 out.push(table_block(g, self.fills));
+                if !aside.is_empty() {
+                    out.extend(self.compose(aside, edge));
+                }
                 i += n;
                 continue;
             }
             // A dark heading band above an unlined table can stand far enough off to be read
             // as a heading. Its words still belong to the table under it.
             let mut j = i;
-            while j < rows.len() && j - i < 4 && behind(&rows[j].area, self.fills).is_some() {
-                j += 1;
+            if let Some(fill) = behind(&rows[i].area, self.fills) {
+                while j < rows.len() && j - i < 4 && behind(&rows[j].area, self.fills).as_deref() == Some(fill.as_str())
+                {
+                    j += 1;
+                }
             }
             if j > i && j < rows.len() {
-                if let Some((n, mut g)) = table(&rows[j..]) {
+                if let Some((n, mut g, aside)) = table(&rows[j..]) {
                     prepend_rows(&mut g, &rows[i..j], self.fills);
                     i += j - i + n;
                     out.push(table_block(g, self.fills));
+                    if !aside.is_empty() {
+                        out.extend(self.compose(aside, edge));
+                    }
                     continue;
                 }
             }
@@ -1015,7 +1037,7 @@ fn bullet(t: &str, first: &Seg) -> Option<(bool, String)> {
 }
 
 /// Consecutive rows whose cells line up in at least two columns.
-fn table(rows: &[Row]) -> Option<(usize, Grid)> {
+fn table(rows: &[Row]) -> Option<(usize, Grid, Vec<Row>)> {
     let starts = |s: &[Seg]| {
         s.len() >= 2
             && s[0].thing.is_none()
@@ -1050,20 +1072,37 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
     }
     let mut cols: Vec<(f32, f32)> = base.iter().map(|s| (s.area.x, s.area.right())).collect();
     let mut found = vec![lead];
+    let mut accepted = vec![0];
     let skip = if prefix {
         found.push(base);
+        accepted.push(1);
         2
     } else {
         1
     };
+    let mut last_area = rows.get(skip - 1)?.area;
+    let mut aside: Vec<(usize, Row)> = vec![];
+    let outside = |segs: &[Seg], cols: &[(f32, f32)]| {
+        let (l, r) = cols
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, r), c| (l.min(c.0), r.max(c.1)));
+        !segs.is_empty()
+            && segs.iter().all(|s| s.thing.is_none())
+            && (segs.iter().all(|s| s.area.right() < l - 2.0) || segs.iter().all(|s| s.area.x > r + 2.0))
+    };
     let mut wide = 0;
     let mut tiered = false;
     for (i, r) in rows.iter().enumerate().skip(skip) {
-        let gap = r.area.y - rows[i - 1].area.bottom();
+        let gap = r.area.y - last_area.bottom();
         if gap > r.area.h * 2.2 || r.segs[0].thing.is_some() {
             break;
         }
         let segs = cells(r);
+        // Words in the margin beside the table do not end it.
+        if outside(&segs, &cols) {
+            aside.push((i, r.clone()));
+            continue;
+        }
         // Every cell must fall under one known column, or open a new one in a clear gap. A cell may lie
         // across several columns when others in its row do not.
         let (mut hits, mut over) = (0, 0);
@@ -1081,7 +1120,11 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
                 _ => over += 1,
             }
         }
-        let after = rows.get(i + 1).is_some_and(|x| cells(x).len() > 1);
+        let mut ahead = i + 1;
+        while rows.get(ahead).is_some_and(|x| outside(&cells(x), &cols)) {
+            ahead += 1;
+        }
+        let after = rows.get(ahead).is_some_and(|x| cells(x).len() > 1);
         // A heading over a group of columns: the columns below it become the real ones.
         let split = i <= 2 && segs.len() > found.iter().map(Vec::len).max().unwrap_or(0) && {
             let under = |c: &(f32, f32)| {
@@ -1094,6 +1137,8 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
         if split {
             cols = segs.iter().map(|s| (s.area.x, s.area.right())).collect();
             found.push(segs);
+            accepted.push(i);
+            last_area = r.area;
             wide += 1;
             continue;
         }
@@ -1130,6 +1175,8 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
         }
         cols = next;
         found.push(segs);
+        accepted.push(i);
+        last_area = r.area;
     }
     while found.len() > 1 && found.last().is_some_and(|l| l.len() < 2) {
         let keep = found.last().is_some_and(|last| {
@@ -1147,6 +1194,7 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
             break;
         }
         found.pop();
+        accepted.pop();
     }
     if found.len() < 2 + wide.min(1) {
         return None;
@@ -1157,9 +1205,10 @@ fn table(rows: &[Row]) -> Option<(usize, Grid)> {
         .flatten()
         .map(|g| g.xs[1..g.xs.len() - 1].to_vec());
     let g = tables::aligned(&found, edges.as_deref(), None).filter(|g| g.cols() > 1)?;
-    Some((found.len(), g))
+    let last = *accepted.last()?;
+    let aside = aside.into_iter().filter(|(i, _)| *i < last).map(|(_, r)| r).collect();
+    Some((last + 1, g, aside))
 }
-
 /// Lines printed on every page above or below the text.
 #[derive(Default)]
 pub struct Running {

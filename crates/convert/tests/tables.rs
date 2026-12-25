@@ -673,3 +673,319 @@ fn full_width_striped_bands_keep_a_dark_header_and_every_row() {
     assert_eq!(plain.matches("Item").count(), 1, "{plain}");
     assert_eq!(plain.matches("Row 07").count(), 1, "{plain}");
 }
+
+/// 25 striped rows with a note beside the table and a caption below it.
+fn long_striped_with_text_around() -> Vec<u8> {
+    let cols = [50.0, 150.0, 250.0, 350.0, 430.0];
+    let mut c = String::new();
+    let band_top = 800.0;
+    let band_h = 30.0;
+    c += &format!("0.1 0.17 0.3 rg 46 {:.1} 388 {band_h} re f\n", band_top - band_h);
+    for (k, v) in ["Item", "Code", "Value", "Note"].iter().enumerate() {
+        c += &text("B", 12.0, cols[k] + 4.0, band_top - 19.0, v, "1 1 1");
+    }
+    let top = 730.0;
+    let rh = 20.0;
+    for i in 0..25 {
+        let y = top - i as f32 * rh;
+        if i % 2 == 0 {
+            for k in 0..4 {
+                c += &format!(
+                    "0.86 0.9 0.96 rg {:.1} {:.1} {:.1} {:.1} re f\n",
+                    cols[k] + 1.0,
+                    y - rh + 2.0,
+                    cols[k + 1] - cols[k] - 2.0,
+                    rh - 4.0
+                );
+            }
+        }
+        let vals = [
+            format!("Row {i:02}"),
+            format!("{:04}", 1000 + i),
+            format!("{i},50"),
+            format!("tail {i}"),
+        ];
+        for (k, v) in vals.iter().enumerate() {
+            c += &text("F", 10.0, cols[k] + 3.0, y - 13.0, v, "0 0 0");
+        }
+    }
+    c += &text("F", 9.0, 445.0, 700.0, "Beside note", "0 0 0");
+    c += &text("F", 10.0, 50.0, 170.0, "Below the table explanation", "0 0 0");
+    let mut r = Raw::new();
+    let s = r.stream(&c);
+    r.build(&[s])
+}
+
+#[test]
+fn twenty_five_striped_rows_survive_and_notes_beside_and_below_are_in_to_check() {
+    let pdf = long_striped_with_text_around();
+    let pages = layout::pages(&pdf).unwrap();
+    let grid = match &pages[0].blocks[0] {
+        layout::Block::Table { grid, .. } => grid,
+        b => panic!("the striped table was read as text: {:?}", b.text()),
+    };
+    assert_eq!((grid.rows(), grid.cols()), (26, 4));
+
+    let t = one_table(&pages, &Default::default());
+    assert_eq!((t.rows, t.columns, t.parts.len()), (26, 4, 1));
+    let rows = tables::rows(&t);
+    assert_eq!(rows[0], ["Item", "Code", "Value", "Note"]);
+    for i in 0..25 {
+        let want = [
+            format!("Row {i:02}"),
+            format!("{:04}", 1000 + i),
+            format!("{i},50"),
+            format!("tail {i}"),
+        ];
+        assert_eq!(rows[i + 1], want, "row {i}: {:?}", rows[i + 1]);
+    }
+    assert!(
+        t.notes.iter().any(|n| n.contains("page 1")
+            && n.contains("Beside note")
+            && n.contains("Below the table explanation")
+            && n.contains("Choose tables in a PDF")),
+        "{:?}",
+        t.notes
+    );
+    let plain = text::plain(&pages);
+    assert_eq!(plain.matches("Beside note").count(), 1, "{plain}");
+    assert_eq!(plain.matches("Below the table explanation").count(), 1, "{plain}");
+
+    let x = ooxml::xlsx(&[t], true).unwrap();
+    python(
+        r#"
+import sys
+from openpyxl import load_workbook
+b=load_workbook(sys.argv[1]+'/a.xlsx')
+assert b.sheetnames[0]=='Page 1', b.sheetnames
+w=b.worksheets[0]
+rows=[[c.value for c in r] for r in w.iter_rows(min_row=1,max_row=26,max_col=4)]
+assert len(rows)==26 and all(len(r)==4 for r in rows)
+assert rows[0]==['Item','Code','Value','Note'], rows[0]
+for i in range(25):
+    assert rows[i+1][0]==f'Row {i:02}', rows[i+1]
+    assert rows[i+1][1]==1000+i, rows[i+1]
+    assert rows[i+1][2]==i+0.5, rows[i+1]
+    assert rows[i+1][3]==f'tail {i}', rows[i+1]
+assert 'To check' in b.sheetnames, b.sheetnames
+check=b['To check']
+texts=[str(c.value) for r in check.iter_rows() for c in r if c.value]
+assert any('page 1' in t and 'Beside note' in t and 'Below the table explanation' in t
+           and 'Choose tables in a PDF' in t for t in texts), texts
+"#,
+        &[("a.xlsx", &x)],
+    );
+}
+
+fn two_page_inside_omission() -> Vec<u8> {
+    let cols = [60.0, 200.0, 360.0, 480.0];
+    let mut p1 = String::new();
+    let mut y = 780.0;
+    for row in [
+        ["Code", "Description", "Amount", "Note"],
+        ["001", "North", "12,50", "ok"],
+        ["002", "South", "13,50", "ok"],
+    ] {
+        for (k, v) in row.iter().enumerate() {
+            p1 += &text("F", 10.0, cols[k], y, v, "0 0 0");
+        }
+        y -= 20.0;
+    }
+    let mut p2 = String::new();
+    let mut y = 780.0;
+    for row in [
+        ["Code", "Description", "Amount", "Note"],
+        ["003", "East", "14,50", "ok"],
+        ["004", "West", "15,50", "ok"],
+    ] {
+        for (k, v) in row.iter().enumerate() {
+            p2 += &text("F", 10.0, cols[k], y, v, "0 0 0");
+        }
+        y -= 20.0;
+    }
+    p2 += "BT 0.3 g /F 10 Tf 0 1 -1 0 100 738 Tm (Rotated page two note) Tj ET\n";
+    let mut r = Raw::new();
+    let s1 = r.stream(&p1);
+    let s2 = r.stream(&p2);
+    r.build(&[s1, s2])
+}
+
+#[test]
+fn inside_table_omission_on_page_two_names_page_two() {
+    let pdf = two_page_inside_omission();
+    let pages = layout::pages(&pdf).unwrap();
+    assert_eq!(pages.len(), 2);
+    let t = one_table(&pages, &Default::default());
+    assert_eq!(t.name, "Pages 1-2");
+    assert_eq!((t.rows, t.columns, t.parts.len()), (5, 4, 2), "{:?}", tables::rows(&t));
+    assert!(
+        t.notes
+            .iter()
+            .any(|n| n.contains("Page 2") && n.contains("Rotated page two note")),
+        "{:?}",
+        t.notes
+    );
+    assert!(
+        !t.notes.iter().any(|n| n.contains("Text outside the table")),
+        "{:?}",
+        t.notes
+    );
+    let x = ooxml::xlsx(&[t], true).unwrap();
+    python(
+        r#"
+import sys
+from openpyxl import load_workbook
+b=load_workbook(sys.argv[1]+'/a.xlsx')
+assert 'To check' in b.sheetnames, b.sheetnames
+check=b['To check']
+texts=[str(c.value) for r in check.iter_rows() for c in r if c.value]
+assert any('Page 2' in t and 'Rotated page two note' in t for t in texts), texts
+"#,
+        &[("a.xlsx", &x)],
+    );
+}
+
+fn banded_wrapped_dark_header() -> Vec<u8> {
+    let cols = [50.0, 170.0, 320.0, 440.0];
+    let mut c = String::new();
+    c += "0.08 0.12 0.20 rg 47 772 500 30 re f\n";
+    for (k, h) in ["Code", "Description", "Amount", "Status"].iter().enumerate() {
+        c += &text("B", 11.0, cols[k] + 3.0, 782.0, h, "1 1 1");
+    }
+    let mut y = 748.0;
+    let rows: [(&str, &[&str], &str, &str); 4] = [
+        ("001", &["Long first line", "wrapped description"], "12,50", "paid"),
+        ("002", &["Short row"], "13,50", "open"),
+        ("003", &["Another long first", "wraps here"], "14,75", "paid"),
+        ("004", &["Final row"], "-2,00", "open"),
+    ];
+    for (idx, (code, descs, amt, status)) in rows.iter().enumerate() {
+        if idx % 2 == 0 {
+            c += &format!("0.90 0.93 0.98 rg 47 {:.1} 500 30 re f\n", y - 20.0);
+        }
+        c += &text("F", 10.0, cols[0] + 3.0, y - 6.0, code, "0 0 0");
+        for (j, ln) in descs.iter().enumerate() {
+            c += &text("F", 10.0, cols[1] + 3.0, y - 6.0 - j as f32 * 12.0, ln, "0 0 0");
+        }
+        c += &text("F", 10.0, cols[2] + 3.0, y - 6.0, amt, "0 0 0");
+        c += &text("F", 10.0, cols[3] + 3.0, y - 6.0, status, "0 0 0");
+        y -= if descs.len() > 1 { 32.0 } else { 20.0 };
+    }
+    let mut r = Raw::new();
+    let s = r.stream(&c);
+    r.build(&[s])
+}
+
+#[test]
+fn banded_rows_with_wrapped_descriptions_stay_merged_without_false_doubts() {
+    let pdf = banded_wrapped_dark_header();
+    let pages = layout::pages(&pdf).unwrap();
+    let t = one_table(&pages, &Default::default());
+    assert_eq!((t.rows, t.columns), (5, 4), "{:?}", tables::rows(&t));
+    let rows = tables::rows(&t);
+    assert_eq!(rows[0], ["Code", "Description", "Amount", "Status"]);
+    assert_eq!(rows[1], ["001", "Long first line wrapped description", "12,50", "paid"]);
+    assert_eq!(rows[2], ["002", "Short row", "13,50", "open"]);
+    assert_eq!(rows[3], ["003", "Another long first wraps here", "14,75", "paid"]);
+    assert_eq!(rows[4], ["004", "Final row", "-2,00", "open"]);
+    let doubts: Vec<_> = t.cells.iter().filter(|c| !c.doubt.is_empty()).collect();
+    assert!(doubts.is_empty(), "{doubts:?}");
+    assert!(t.notes.is_empty(), "{:?}", t.notes);
+
+    let x = ooxml::xlsx(&[t], true).unwrap();
+    python(
+        r#"
+import sys
+from openpyxl import load_workbook
+b=load_workbook(sys.argv[1]+'/a.xlsx')
+assert b.sheetnames==['Page 1'], b.sheetnames
+w=b.worksheets[0]
+rows=[[c.value for c in r] for r in w.iter_rows(min_row=1,max_row=5,max_col=4)]
+assert rows[0]==['Code','Description','Amount','Status'], rows[0]
+assert rows[1]==['001','Long first line wrapped description',12.5,'paid'], rows[1]
+assert rows[3]==['003','Another long first wraps here',14.75,'paid'], rows[3]
+assert rows[4]==['004','Final row',-2.0,'open'], rows[4]
+"#,
+        &[("a.xlsx", &x)],
+    );
+}
+
+fn table_with_side_label_and_outside_text() -> Vec<u8> {
+    let mut c = String::new();
+    c += &text("B", 16.0, 50.0, 800.0, "Quarterly report", "0 0 0");
+    c += &text(
+        "F",
+        10.0,
+        50.0,
+        780.0,
+        "Intro paragraph above the table that is not a table row.",
+        "0 0 0",
+    );
+    let cols = [60.0, 210.0, 360.0, 470.0];
+    let mut y = 745.0;
+    for row in [
+        ["Code", "Town", "Amount", "Status"],
+        ["001", "Galway", "1,250.50", "paid"],
+        ["002", "Cork", "-75.00", "open"],
+        ["003", "Limerick", "88.00", "paid"],
+    ] {
+        let font = if row[0] == "Code" { "B" } else { "F" };
+        for (k, v) in row.iter().enumerate() {
+            c += &text(font, 10.0, cols[k], y, v, "0 0 0");
+        }
+        y -= 18.0;
+    }
+    c += &text("F", 9.0, 520.0, 715.0, "Side label", "0 0 0");
+    c += &text(
+        "F",
+        10.0,
+        60.0,
+        650.0,
+        "Note below the first table: figures are unaudited.",
+        "0 0 0",
+    );
+    c += &text("F", 10.0, 60.0, 35.0, "Footer page 1: confidential", "0 0 0");
+    let mut r = Raw::new();
+    let s = r.stream(&c);
+    r.build(&[s])
+}
+
+#[test]
+fn a_side_label_does_not_split_a_table_and_is_reported_in_to_check() {
+    let pdf = table_with_side_label_and_outside_text();
+    let pages = layout::pages(&pdf).unwrap();
+    let t = one_table(&pages, &Default::default());
+    assert_eq!((t.rows, t.columns), (4, 4), "{:?}", tables::rows(&t));
+    let rows = tables::rows(&t);
+    assert_eq!(rows[0], ["Code", "Town", "Amount", "Status"]);
+    assert_eq!(rows[1], ["001", "Galway", "1,250.50", "paid"]);
+    assert_eq!(rows[2], ["002", "Cork", "-75.00", "open"]);
+    assert_eq!(rows[3], ["003", "Limerick", "88.00", "paid"]);
+    assert!(
+        t.notes.iter().any(|n| n.contains("page 1")
+            && n.contains("Quarterly report")
+            && n.contains("Intro paragraph")
+            && n.contains("Side label")
+            && n.contains("Note below the first table")
+            && n.contains("Footer page 1")),
+        "{:?}",
+        t.notes
+    );
+    let x = ooxml::xlsx(&[t], true).unwrap();
+    python(
+        r#"
+import sys
+from openpyxl import load_workbook
+b=load_workbook(sys.argv[1]+'/a.xlsx')
+assert b.sheetnames==['Page 1','To check'], b.sheetnames
+w=b['Page 1']
+rows=[[c.value for c in r] for r in w.iter_rows(min_row=1,max_row=4,max_col=4)]
+assert rows[0]==['Code','Town','Amount','Status'], rows[0]
+assert rows[3]==['003','Limerick',88.0,'paid'], rows[3]
+check=b['To check']
+texts=[str(c.value) for r in check.iter_rows() for c in r if c.value]
+assert any('Side label' in t and 'Quarterly report' in t and 'Footer page 1' in t for t in texts), texts
+"#,
+        &[("a.xlsx", &x)],
+    );
+}

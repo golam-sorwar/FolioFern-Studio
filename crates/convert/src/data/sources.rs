@@ -165,7 +165,7 @@ pub fn import_json(bytes: &[u8], name: &str, options: &DataImportOptions) -> Res
         ));
     }
 
-    let columns = infer_columns(&headers, &rows);
+    let columns = infer_columns(&headers, &rows, &date_convention);
     Ok(DataTable {
         source_name: name.to_owned(),
         source_kind: DataSourceKind::Json,
@@ -499,7 +499,7 @@ pub fn import_xml(bytes: &[u8], name: &str, options: &DataImportOptions) -> Resu
         ));
     }
 
-    let columns = infer_columns(&headers, &rows);
+    let columns = infer_columns(&headers, &rows, &date_convention);
     Ok(DataTable {
         source_name: name.to_owned(),
         source_kind: DataSourceKind::Xml,
@@ -1390,7 +1390,7 @@ pub fn from_found_table(table: &FoundTable, source_name: &str, from_ocr: bool) -
         });
     }
 
-    let columns = infer_columns(&headers, &rows);
+    let columns = infer_columns(&headers, &rows, "ymd");
     DataTable {
         source_name: source_name.to_owned(),
         source_kind,
@@ -1511,7 +1511,7 @@ fn finalize_raw_rows(
         ));
     }
 
-    let columns = infer_columns(&headers, &rows);
+    let columns = infer_columns(&headers, &rows, &shell.date_convention);
     Ok(DataTable {
         source_name: shell.source_name.to_owned(),
         source_kind: shell.source_kind,

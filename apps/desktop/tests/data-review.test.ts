@@ -194,6 +194,20 @@ describe('what Data Studio shows and saves', () => {
     w.unmount();
   });
 
+  it('keeps a different date convention on each side of the comparison', async () => {
+    application();
+    const w = studio();
+    await click(w, 'Right');
+    await w.get('select[aria-label="Date convention"]').setValue('dmy');
+    await flushPromises();
+    await click(w, '2. Match columns');
+    await click(w, 'Compare tables');
+    const sent = runs.find((r) => r.kind === 'data.reconcile')!;
+    expect(sent.params.leftTable.dateConvention).toBe('ymd');
+    expect(sent.params.rightTable.dateConvention).toBe('dmy');
+    w.unmount();
+  });
+
   it('cannot save a comparison once its rules or tables have changed', async () => {
     application();
     const w = await comparedStudio();
