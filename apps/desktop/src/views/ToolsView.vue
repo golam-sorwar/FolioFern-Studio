@@ -87,9 +87,10 @@ function openFound(id: string) {
             class="pin"
             :aria-pressed="settings.pins.includes(t.id)"
             :aria-label="`${settings.pins.includes(t.id) ? 'Unpin' : 'Pin'} ${t.name} ${settings.pins.includes(t.id) ? 'from' : 'to'} sidebar`"
+            :title="settings.pins.includes(t.id) ? 'Unpin from sidebar' : 'Pin to sidebar'"
             @click="togglePin(t.id)"
           >
-            {{ settings.pins.includes(t.id) ? 'Unpin' : 'Pin' }}
+            <AppIcon name="pin" :size="16" />
           </button>
           <button
             type="button"
@@ -242,25 +243,29 @@ h2 .badge {
 .pin {
   position: absolute;
   top: -7px;
-  right: 30px;
+  right: 25px;
   z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
   height: 28px;
-  padding: 0 8px;
   border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--panel);
   box-shadow: var(--shadow-1);
   color: var(--faint);
-  font-size: 12px;
-  font-weight: 600;
+  transition:
+    background var(--fast),
+    border-color var(--fast),
+    color var(--fast);
 }
 .pin:hover {
   border-color: color-mix(in srgb, var(--action) 35%, var(--line));
   color: var(--ink);
 }
 .pin[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--action) 35%, var(--line));
-  background: var(--tint);
+  border-color: color-mix(in srgb, var(--action) 55%, var(--line));
+  background: color-mix(in srgb, var(--action) 18%, var(--panel));
   color: var(--action);
 }
 .card:hover {
