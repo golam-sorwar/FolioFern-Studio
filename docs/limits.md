@@ -30,7 +30,7 @@ Use a text file up to 2,097,152 bytes with at most 100,000 values. For a larger 
 
 ## Email Sandbox
 
-One test message can be up to 52,428,800 bytes, including the message text and encoded attachments. The saved files can be smaller than the message that carried them.
+One test message can be up to 52,428,800 bytes, including the message text and encoded attachments. The saved files can be smaller than the message that carried them. A message with a single line longer than 2,097,152 bytes is refused with an error your app can read.
 
 Picture previews accept up to 8,388,608 bytes and PDF previews up to 20,971,520 bytes. Long text previews show the first 524,288 bytes. If a preview is unavailable, you can still save the attachment. [Inspect a message](developer-tools.md#inspect-a-message)
 

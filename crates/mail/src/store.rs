@@ -237,12 +237,7 @@ pub fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-pub fn iso_ms(ms: i64) -> String {
-    let secs = ms.div_euclid(1000);
-    let millis = ms.rem_euclid(1000);
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    let (h, mi, s) = (sod / 3600, (sod % 3600) / 60, sod % 60);
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -253,6 +248,127 @@ pub fn iso_ms(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = mp + if mp < 10 { 3 } else { -9 };
     let y = y + if m <= 2 { 1 } else { 0 };
+    (y, m as u32, d as u32)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m_adj = if month > 2 { month - 3 } else { month + 9 } as u64;
+    let doy = (153 * m_adj + 2) / 5 + (day as u64) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn mbox_asctime_from_secs(secs: i64) -> String {
+    const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (h, mi, s) = (sod / 3600, (sod % 3600) / 60, sod % 60);
+    let (y, m, d) = civil_from_days(days);
+    // 1970-01-01 (day 0) was a Thursday (index 4).
+    let wday = WEEKDAYS[(days + 4).rem_euclid(7) as usize];
+    let mon = MONTHS[(m - 1) as usize];
+    format!("{wday} {mon} {d:2} {h:02}:{mi:02}:{s:02} {y:04}")
+}
+
+fn parse_iso_utc_secs(s: &str) -> Option<i64> {
+    let b = s.trim().as_bytes();
+    if b.len() < 20 {
+        return None;
+    }
+    if b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let parse_u32 = |slice: &[u8]| -> Option<u32> {
+        let mut val = 0u32;
+        for &c in slice {
+            if !c.is_ascii_digit() {
+                return None;
+            }
+            val = val.checked_mul(10)?.checked_add((c - b'0') as u32)?;
+        }
+        Some(val)
+    };
+    let year = parse_u32(&b[0..4])? as i64;
+    let month = parse_u32(&b[5..7])?;
+    let day = parse_u32(&b[8..10])?;
+    let hour = parse_u32(&b[11..13])? as i64;
+    let min = parse_u32(&b[14..16])? as i64;
+    let sec = parse_u32(&b[17..19])? as i64;
+    if !(1..=12).contains(&month) || !(1..=days_in_month(year, month)).contains(&day) {
+        return None;
+    }
+    if hour > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    let mut i = 19;
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let frac_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == frac_start {
+            return None;
+        }
+    }
+    let tz = &b[i..];
+    let offset_secs: i64 = if tz == b"Z" || tz == b"z" {
+        0
+    } else if tz.len() == 6 && matches!(tz[0], b'+' | b'-') && tz[3] == b':' {
+        let oh = parse_u32(&tz[1..3])? as i64;
+        let om = parse_u32(&tz[4..6])? as i64;
+        if oh > 23 || om > 59 {
+            return None;
+        }
+        let mag = oh * 3600 + om * 60;
+        if tz[0] == b'+' {
+            mag
+        } else {
+            -mag
+        }
+    } else {
+        return None;
+    };
+    let days = days_from_civil(year, month, day);
+    let local_secs = days.checked_mul(86_400)? + hour * 3600 + min * 60 + sec;
+    local_secs.checked_sub(offset_secs)
+}
+
+/// Format a message timestamp as an RFC 4155 UTC `asctime` date for the mbox `From ` line.
+fn format_mbox_date(received_at: &str, fallback_at_ms: i64) -> String {
+    let secs = parse_iso_utc_secs(received_at).unwrap_or_else(|| fallback_at_ms.div_euclid(1000));
+    mbox_asctime_from_secs(secs)
+}
+
+pub fn iso_ms(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let millis = ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (h, mi, s) = (sod / 3600, (sod % 3600) / 60, sod % 60);
+    let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{millis:03}Z")
 }
 
@@ -1823,18 +1939,18 @@ impl Store {
         let mut cursor = 0i64;
         let mut written = 0u32;
         loop {
-            let batch: Vec<(i64, String, String, Vec<u8>)> = {
+            let batch: Vec<(i64, String, String, i64, Vec<u8>)> = {
                 let mut stmt = self
                     .conn
                     .prepare(
-                        "SELECT id, envelope_from, received_at, raw FROM messages
+                        "SELECT id, envelope_from, received_at, at_ms, raw FROM messages
                          WHERE project_id = ?1 AND id > ?2 AND id <= ?3
                          ORDER BY id ASC LIMIT 200",
                     )
                     .map_err(db_err)?;
                 let rows = stmt
                     .query_map(params![project_id, cursor, snapshot_max_id], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                     })
                     .map_err(db_err)?;
                 let mut list = Vec::new();
@@ -1846,17 +1962,18 @@ impl Store {
             if batch.is_empty() {
                 break;
             }
-            for (id, env_from, received_at, raw) in batch {
+            for (id, env_from, received_at, at_ms, raw) in batch {
                 cursor = id;
                 let from_token = if env_from.trim().is_empty() {
                     "MAILER-DAEMON"
                 } else {
                     env_from.trim()
                 };
+                let mbox_date = format_mbox_date(&received_at, at_ms);
                 writer.write_all(b"From ")?;
                 writer.write_all(from_token.as_bytes())?;
                 writer.write_all(b" ")?;
-                writer.write_all(received_at.as_bytes())?;
+                writer.write_all(mbox_date.as_bytes())?;
                 writer.write_all(b"\r\n")?;
                 for line in raw.split_inclusive(|b| *b == b'\n') {
                     // RFC 4155 / mboxrd-compatible escaping for lines starting with "From " or ">*From ".
@@ -2139,5 +2256,50 @@ impl Store {
 
     pub fn raw_headers(&self, raw: &[u8]) -> Vec<(String, String)> {
         split_headers(raw).0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mbox_date_formats_rfc4155_utc_asctime_and_preserves_timestamps() {
+        assert_eq!(
+            format_mbox_date("2026-01-15T10:20:30.000Z", 0),
+            "Thu Jan 15 10:20:30 2026"
+        );
+        assert_eq!(
+            format_mbox_date("2026-01-05T04:05:06.789Z", 0),
+            "Mon Jan  5 04:05:06 2026"
+        );
+        assert_eq!(
+            format_mbox_date("2024-02-29T23:59:59.000Z", 0),
+            "Thu Feb 29 23:59:59 2024"
+        );
+        assert_eq!(
+            format_mbox_date("2000-02-29T00:00:00.000Z", 0),
+            "Tue Feb 29 00:00:00 2000"
+        );
+        assert_eq!(
+            format_mbox_date("1970-01-01T00:00:00.000Z", 0),
+            "Thu Jan  1 00:00:00 1970"
+        );
+        assert_eq!(
+            format_mbox_date("2026-12-31T23:59:59.999Z", 0),
+            "Thu Dec 31 23:59:59 2026"
+        );
+        assert_eq!(
+            format_mbox_date("2026-01-15T12:20:30+02:00", 0),
+            "Thu Jan 15 10:20:30 2026"
+        );
+        assert_eq!(
+            format_mbox_date("not-a-date", 1_768_472_430_000),
+            "Thu Jan 15 10:20:30 2026"
+        );
+        assert_eq!(
+            format_mbox_date("2025-02-29T00:00:00.000Z", 1_767_585_906_789),
+            "Mon Jan  5 04:05:06 2026"
+        );
     }
 }

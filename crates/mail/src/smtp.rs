@@ -13,6 +13,9 @@ use std::time::Duration;
 
 const MAX_MESSAGE_BYTES: usize = 50 << 20;
 const MAX_LINE_BYTES: usize = 16 << 10;
+const MAX_DATA_LINE_BYTES: usize = 2 << 20;
+const READ_TIMEOUT: Duration = Duration::from_secs(300);
+const SKIP_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub fn serve(listener: TcpListener, service: Arc<MailService>, project: MailProject, stop: Arc<AtomicBool>) {
     if listener.set_nonblocking(true).is_err() {
@@ -49,6 +52,37 @@ fn write_line(stream: &mut TcpStream, line: &str) -> std::io::Result<()> {
     stream.write_all(line.as_bytes())?;
     stream.write_all(b"\r\n")?;
     stream.flush()
+}
+
+/// Reads on past an over-long line, up to `limit` bytes, so that the answer can still be read.
+/// Closing with unread bytes resets the connection, and the sender would never see why.
+/// Returns whether the end was found: the end of the line, or in a message the line with one dot.
+fn skip_rest(reader: &mut BufReader<TcpStream>, message: bool, limit: usize) -> std::io::Result<bool> {
+    let _ = reader.get_ref().set_read_timeout(Some(SKIP_TIMEOUT));
+    let (mut skipped, mut line, mut found) = (0usize, Vec::new(), false);
+    // The part read so far belongs to a long line, so it cannot be the closing dot.
+    let mut long = true;
+    while !found && skipped < limit {
+        let available = match reader.fill_buf() {
+            Ok(available) if !available.is_empty() => available,
+            _ => break,
+        };
+        let end = available.iter().position(|b| *b == b'\n');
+        let take = end.map_or(available.len(), |at| at + 1);
+        if !long {
+            line.extend_from_slice(&available[..take.min(4)]);
+            long = line.len() > 3;
+        }
+        if end.is_some() {
+            found = !message || (!long && matches!(line.as_slice(), b".\r\n" | b".\n"));
+            line.clear();
+            long = false;
+        }
+        reader.consume(take);
+        skipped += take;
+    }
+    reader.get_ref().set_read_timeout(Some(READ_TIMEOUT))?;
+    Ok(found)
 }
 
 fn read_line_bounded(reader: &mut impl BufRead, max: usize) -> std::io::Result<Option<Vec<u8>>> {
@@ -238,7 +272,7 @@ fn handle_client(
     stop: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
@@ -259,7 +293,11 @@ fn handle_client(
             Ok(Some(l)) => l,
             Ok(None) => break,
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                let _ = write_line(&mut writer, "500 5.5.2 Command line too long");
+                let ended = skip_rest(&mut reader, false, MAX_MESSAGE_BYTES)?;
+                write_line(&mut writer, "500 5.5.2 Command line too long")?;
+                if ended {
+                    continue;
+                }
                 break;
             }
             Err(_) => break,
@@ -407,9 +445,19 @@ fn handle_client(
                 write_line(&mut writer, "354 End data with <CR><LF>.<CR><LF>")?;
                 let mut raw: Vec<u8> = Vec::new();
                 let mut too_big = false;
+                let mut line_too_long = false;
+                let mut ended = true;
                 loop {
-                    let Some(buf) = read_line_bounded(&mut reader, 2 << 20)? else {
-                        return Ok(());
+                    let buf = match read_line_bounded(&mut reader, MAX_DATA_LINE_BYTES) {
+                        Ok(Some(buf)) => buf,
+                        Ok(None) => return Ok(()),
+                        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                            line_too_long = true;
+                            raw = Vec::new();
+                            ended = skip_rest(&mut reader, true, 2 * MAX_MESSAGE_BYTES)?;
+                            break;
+                        }
+                        Err(e) => return Err(e),
                     };
                     let line = if buf.ends_with(b"\r\n") {
                         &buf[..buf.len() - 2]
@@ -434,6 +482,28 @@ fn handle_client(
                 }
                 let sender = sess.mail_from.clone().unwrap_or_default();
                 let rcpts = sess.rcpts.clone();
+                if line_too_long {
+                    record_reject(
+                        &service,
+                        &project,
+                        &sender,
+                        &rcpts,
+                        "",
+                        Rejection {
+                            outcome: "rejected",
+                            code: 500,
+                            reason: "Message line exceeds 2 MB limit",
+                            rule_id: None,
+                        },
+                    );
+                    write_line(&mut writer, "500 5.5.2 A line in the message exceeds 2 MB")?;
+                    if !ended {
+                        break;
+                    }
+                    sess.mail_from = None;
+                    sess.rcpts.clear();
+                    continue;
+                }
                 if too_big {
                     record_reject(
                         &service,
@@ -574,6 +644,18 @@ fn record_reject(
     );
 }
 
+fn read_auth_line(reader: &mut BufReader<TcpStream>, writer: &mut TcpStream) -> std::io::Result<Option<String>> {
+    match read_command(reader) {
+        Ok(line) => Ok(line),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            skip_rest(reader, false, MAX_MESSAGE_BYTES)?;
+            write_line(writer, "500 5.5.2 Command line too long")?;
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn handle_auth(
     reader: &mut BufReader<TcpStream>,
     writer: &mut TcpStream,
@@ -599,7 +681,7 @@ fn handle_auth(
             decode(initial)
         } else {
             write_line(writer, "334 ")?;
-            let Some(line) = read_command(reader)? else {
+            let Some(line) = read_auth_line(reader, writer)? else {
                 return Ok(false);
             };
             decode(&line)
@@ -615,13 +697,13 @@ fn handle_auth(
             decode(first)
         } else {
             write_line(writer, "334 VXNlcm5hbWU6")?;
-            let Some(line) = read_command(reader)? else {
+            let Some(line) = read_auth_line(reader, writer)? else {
                 return Ok(false);
             };
             decode(&line)
         };
         write_line(writer, "334 UGFzc3dvcmQ6")?;
-        let Some(line) = read_command(reader)? else {
+        let Some(line) = read_auth_line(reader, writer)? else {
             return Ok(false);
         };
         (user, decode(&line))

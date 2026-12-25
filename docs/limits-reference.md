@@ -32,6 +32,7 @@ The [everyday page](limits.md) lists the limits people meet. This one names ever
 | Limit | Kind | Where | Why, and what to do |
 | --- | --- | --- | --- |
 | SMTP message up to 50 MiB | safety measure | `crates/mail/src/smtp.rs` `MAX_MESSAGE_BYTES: usize = 50 << 20` | Allow for encoded attachments and headers |
+| One line of an SMTP message up to 2 MiB | safety measure | `crates/mail/src/smtp.rs` `MAX_DATA_LINE_BYTES: usize = 2 << 20` | The sender gets error 500 and the attempt is listed. Wrap long lines, as mail libraries do |
 | Embedded image up to 2 MiB | safety measure | `crates/mail/src/store.rs` `MAX_INLINE_IMAGE_BYTES: usize = 2 << 20` | Use a smaller image |
 | Embedded images up to 10 MiB combined | safety measure | `crates/mail/src/store.rs` `MAX_TOTAL_INLINE_BYTES: usize = 10 << 20` | Reduce image sizes |
 | Up to 50 embedded images | safety measure | `crates/mail/src/store.rs` `MAX_INLINE_IMAGES: usize = 50` | Use fewer images |
