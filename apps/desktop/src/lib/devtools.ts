@@ -1210,7 +1210,13 @@ function decodePercentLossy(input: string): string {
 }
 
 function isMaskedValue(value: string): boolean {
-  return value === MASKED_SECRET || value.includes('••••') || value === 'MASKED' || value === '[REDACTED]';
+  const trimmed = value.trim();
+  const unwrapped =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+      ? trimmed.slice(1, -1)
+      : trimmed;
+  return unwrapped === MASKED_SECRET || unwrapped === 'MASKED' || unwrapped === '[REDACTED]' || /^•{4,}$/.test(unwrapped);
 }
 
 function looksLikeJwt(value: string): boolean {
@@ -1973,11 +1979,6 @@ function maskPairs(text: string, hidden: (name: string, before: string) => boole
     const first = text[start + slashes];
     const wrapped = first === '"' || first === "'";
     if (start >= text.length || (quoted && !wrap && !wrapped)) continue;
-    const known = [MASKED_SECRET, '[REDACTED]'].find((m) => text.startsWith(m, start + (wrapped ? slashes + 1 : 0)));
-    if (known) {
-      separator.lastIndex = start + known.length;
-      continue;
-    }
     let stop = text.length;
     if (wrapped) stop = quotedEnd(text, start, slashes + 1);
     else if (first !== '{' && first !== '[') {
@@ -1986,6 +1987,17 @@ function maskPairs(text: string, hidden: (name: string, before: string) => boole
       stop = after.exec(text)?.index ?? text.length;
     }
     if (stop <= start) continue;
+    const rawValue = text.slice(start, stop);
+    const open = wrapped ? text.slice(start, start + slashes + 1) : '';
+    const innerValue = wrapped
+      ? rawValue.length >= open.length * 2 && rawValue.endsWith(open)
+        ? rawValue.slice(open.length, rawValue.length - open.length)
+        : rawValue.slice(open.length)
+      : rawValue;
+    if (isMaskedValue(innerValue)) {
+      separator.lastIndex = stop;
+      continue;
+    }
     const shown = wrap && found[0] === ':' ? wrap + MASKED_SECRET + wrap : MASKED_SECRET;
     out += text.slice(copied, start) + shown;
     copied = separator.lastIndex = stop;

@@ -362,3 +362,66 @@ fn a_changed_word_on_any_page_is_noticed() {
         assert!(matches!(e, FfError::VerificationFailed { detail } if detail.contains(&format!("page {} ", p + 1))));
     }
 }
+
+#[test]
+fn portal_form_fields_and_bookmarks_survive_target_size_compression() {
+    use ff_pdf::{fields, outline};
+    let mut d = Doc::blank();
+    let p0 = pages::blank_page(&mut d, 595.0, 842.0, None).unwrap();
+    d.set_pages(&[p0]).unwrap();
+    draw::add_text(
+        &mut d,
+        0,
+        &area(40.0, 30.0, 500.0, 30.0),
+        "Portal submission reference QH-2026-0042",
+        11.0,
+        "#000000",
+        false,
+    )
+    .unwrap();
+    let pic_png = file(&photo(1600, 1200, 17), image::ImageFormat::Png);
+    draw::add_image(&mut d, 0, &area(40.0, 120.0, 480.0, 360.0), &pic_png, 1.0).unwrap();
+    fields::add(
+        &mut d,
+        &NewField {
+            page: 0,
+            area: area(40.0, 520.0, 220.0, 24.0),
+            kind: FieldKind::Text,
+            name: "applicant_id".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    outline::write(
+        &mut d,
+        &[OutlineItem {
+            title: "Submission Cover".into(),
+            page: Some(0),
+            top: Some(800.0),
+            url: None,
+            children: vec![],
+        }],
+    )
+    .unwrap();
+
+    let src = d.save().unwrap();
+    assert!(
+        src.len() > 600_000,
+        "initial portal PDF should exceed 600 KB, got {}",
+        src.len()
+    );
+    let (out, _) = shrink(&src, Preset::Screen, Some(500_000), None, None).unwrap();
+    assert!(
+        out.len() <= 500_000,
+        "compressed portal PDF exceeded 500 KB: {}",
+        out.len()
+    );
+
+    let opened = Doc::open(&out, None).unwrap();
+    let marks = outline::read(&opened);
+    assert!(marks.iter().any(|m| m.title == "Submission Cover"), "{marks:?}");
+    let form_fields = ff_pdf::forms::fields(&opened);
+    assert!(form_fields.iter().any(|f| f.name == "applicant_id"), "{form_fields:?}");
+    let plain = Pdfium::get().unwrap().open(out, None).unwrap().text(0).unwrap().plain();
+    assert!(plain.contains("QH-2026-0042"), "{plain}");
+}

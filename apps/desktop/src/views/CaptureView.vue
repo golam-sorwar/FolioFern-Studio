@@ -168,7 +168,8 @@ async function saveTake(take: string | undefined, customName?: string) {
     const file = await sink.save(take, customName);
     if (!file) return;
     const item = sessionTakes.value.find((t) => t.take === take);
-    if (item) item.status = 'saved';
+    // Keep partial takes marked partial so unmount never drops preserved recovery segments.
+    if (item && item.status !== 'partial') item.status = 'saved';
     if (rec.result?.take === take) recordingSaved.value = true;
     if (picture.value?.take === take) pictureSaved.value = true;
     savedNotice(file);
@@ -929,15 +930,15 @@ async function savePictureFormatted() {
     exportFormat.value === 'png'
       ? { op: 'encode', format: 'png' }
       : { op: 'encode', format: exportFormat.value, quality: exportQuality.value };
-  await exportOnce(
+  const saved = await exportOnce(
     p.file.handle,
     [{ op: 'orient', mode: 'auto' }, { op: 'metadata', policy: 'remove-personal' }, encode],
     `${stem}.${ext}`,
   );
-  if (p.take) {
+  if (saved && p.take) {
     pictureSaved.value = true;
     const item = sessionTakes.value.find((t) => t.take === p.take);
-    if (item) item.status = 'saved';
+    if (item && item.status !== 'partial') item.status = 'saved';
   }
 }
 

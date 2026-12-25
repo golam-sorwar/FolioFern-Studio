@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { inspectHar, isSecretEnvValue, maskLogLine } from '@/lib/devtools';
-import { maskWithCustomKeys, maskedEventJson, parseLogEntries } from '@/lib/devtools/diagnostics';
+import { maskWithCustomKeys, maskedEventJson, maskedMessage, parseLogEntries } from '@/lib/devtools/diagnostics';
 import DiagnosticsWorkspace from '@/components/devtools/DiagnosticsWorkspace.vue';
 
 const mockBridge = vi.hoisted(() => ({
@@ -541,5 +541,37 @@ describe('R1: custom secret masking in logs and masked event JSON', () => {
     for (const [line, secret] of prefixedSecrets) {
       expect(maskLogLine(line, false), line).not.toContain(secret);
     }
+  });
+
+  it('never lets a bullet substring bypass secret masking in JSON, custom keys, or plain lines', () => {
+    const nestedObj = '{"credentials":{"card":"••••4242","token":"sk_live_example_9988"}}';
+    const maskedObj = maskLogLine(nestedObj, false);
+    expect(maskedObj).not.toContain('sk_live_example_9988');
+    expect(JSON.parse(maskedObj)).toEqual({ credentials: '•••••••• (masked)' });
+
+    const customBullet = '{"Depot":"••••blue_door"}';
+    const maskedCustom = maskWithCustomKeys(customBullet, ['Depot'], false);
+    expect(maskedCustom).not.toContain('blue_door');
+    expect(JSON.parse(maskedCustom)).toEqual({ Depot: '•••••••• (masked)' });
+
+    const plainBullet = 'password=••••hunter2';
+    expect(maskLogLine(plainBullet, false)).not.toContain('hunter2');
+
+    const suffixAfterPlaceholder = 'password="•••••••• (masked) real_secret_99"';
+    expect(maskLogLine(suffixAfterPlaceholder, false)).not.toContain('real_secret_99');
+
+    const unclosedBullet = '{"password":"••••x';
+    expect(maskLogLine(unclosedBullet, false)).not.toContain('••••x');
+    const unclosedEscaped = '{"password":\\"••••xy';
+    expect(maskLogLine(unclosedEscaped, false)).not.toContain('••••xy');
+  });
+
+  it('never throws when masking a JSON message containing private-use sentinel characters and a secret', () => {
+    const raw = '{"level":"ERROR","message":"\uE000 aB3dE6fG9hI2jK5lM8nO1pQ4"}';
+    const ev = parseLogEntries(raw)[0]!;
+    expect(() => maskedMessage(ev, [])).not.toThrow();
+    expect(maskedMessage(ev, [])).not.toContain('aB3dE6fG9hI2jK5lM8nO1pQ4');
+    expect(() => maskedEventJson(ev, [])).not.toThrow();
+    expect(maskedEventJson(ev, [])).not.toContain('aB3dE6fG9hI2jK5lM8nO1pQ4');
   });
 });

@@ -149,7 +149,15 @@ function maskField(ev: ParsedLogEvent, names: readonly string[], value: string, 
   const from = names.find((name) => ev.jsonFields?.[name] !== undefined && ev.jsonFields[name] !== null);
   const line = from ? JSON.stringify({ [from]: value }) : value;
   const masked = maskWithCustomKeys(line, customKeys);
-  return from ? String(Object.values(JSON.parse(masked) as Record<string, string>)[0]) : masked;
+  if (!from) return masked;
+  try {
+    const parsed = JSON.parse(masked) as Record<string, unknown>;
+    const first = Object.values(parsed)[0];
+    return first === undefined ? MASKED_SECRET : String(first);
+  } catch {
+    // Whole-line fallback masking (e.g. sentinel characters with a secret) returns MASKED_SECRET directly.
+    return MASKED_SECRET;
+  }
 }
 
 export function maskedMessage(ev: ParsedLogEvent, customKeys: readonly string[], reveal = false): string {
