@@ -189,14 +189,18 @@ fn ocsp_responses_need_a_valid_signature_and_time() {
     let signed = sign::sign(&sample().save().unwrap(), &who, &note()).unwrap();
     let _ = &signed;
 
+    // Capture the verification time after every responder has issued its reply.
     response(t.path(), "index.txt", "good.der", false, true);
+    response(t.path(), "index.txt", "delegated.der", true, false);
+    response(t.path(), "revoked.txt", "revoked.der", false, false);
+    response(t.path(), "other.txt", "other.der", false, false);
     let good = std::fs::read(t.path().join("good.der")).unwrap();
     let now = SystemTime::now();
     assert_eq!(
         trust::ocsp(&user[0], &root[0], &root, std::slice::from_ref(&good), now),
         Revocation::NotListed
     );
-    // A response from after the moment checked cannot speak for it.
+    // A response is outdated once its validity period has passed.
     assert_eq!(
         trust::ocsp(
             &user[0],
@@ -219,14 +223,12 @@ fn ocsp_responses_need_a_valid_signature_and_time() {
     bad[last] ^= 1;
     assert_eq!(trust::ocsp(&user[0], &root[0], &root, &[bad], now), Revocation::Unknown);
     // A responder allowed by the issuer can answer too.
-    response(t.path(), "index.txt", "delegated.der", true, false);
     let delegated = std::fs::read(t.path().join("delegated.der")).unwrap();
     assert_eq!(
         trust::ocsp(&user[0], &root[0], &root, &[delegated], now),
         Revocation::NotListed
     );
     // Revoked before the signing moment.
-    response(t.path(), "revoked.txt", "revoked.der", false, false);
     let revoked = std::fs::read(t.path().join("revoked.der")).unwrap();
     assert_eq!(
         trust::ocsp(&user[0], &root[0], &root, std::slice::from_ref(&revoked), now),
@@ -243,7 +245,6 @@ fn ocsp_responses_need_a_valid_signature_and_time() {
         Revocation::Outdated
     );
     // A response for another serial says nothing about this one.
-    response(t.path(), "other.txt", "other.der", false, false);
     let other = std::fs::read(t.path().join("other.der")).unwrap();
     assert_eq!(
         trust::ocsp(&user[0], &root[0], &root, &[other], now),
