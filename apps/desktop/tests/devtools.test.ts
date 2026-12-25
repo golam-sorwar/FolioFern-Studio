@@ -14,6 +14,7 @@ import {
   htmlFacts,
   htmlPreviewDocument,
   htmlTextContent,
+  sanitizeInertMarkup,
   spamReport,
   splitEmailSource,
   testRegexBounded,
@@ -110,8 +111,8 @@ describe('JSON is shown as it was written', () => {
     await press(w, 'Compare');
     await fill(w, 'u01-input', '{"id":9007199254740993}');
     await fill(w, 'u01-secondary', '{"id":9007199254740992}');
-    expect(preview(w)).toContain('-   "id": 9007199254740993');
-    expect(preview(w)).toContain('+   "id": 9007199254740992');
+    expect(preview(w)).toContain('- /id: 9007199254740993');
+    expect(preview(w)).toContain('+ /id: 9007199254740992');
   });
 
   it('still reports text that is not JSON', async () => {
@@ -710,6 +711,157 @@ it('masks redirect chains and malformed URL values in every header and safe outp
   expect(preview(w)).toBe(masked);
 });
 
+it('masks fourteen synthetic secrets in paths, header names, bodies and redirects and keeps plain values', () => {
+  const secrets = [
+    'S3cr3tReqHdr01_9fK2mQ7xV4pL8nR6',
+    'S3cr3tResHdr02_8gJ3nP6wU5oT7mQ9',
+    'S3cr3tQuery03_7hH4oQ5vT6nU8lP2',
+    'S3cr3tReset04_6iG5pR4uS7mT9kO3',
+    'S3cr3tInvite05_5jF6qS3tR8lV2nP4',
+    'S3cr3tUsers06_4kE7rT2sQ9kU1mO5',
+    'S3cr3tCreds07_3lD8sU1rP2jT3nR7',
+    'S3cr3tCookie08_2mC9tV0qO1iS4mQ8',
+    'S3cr3tJson09_1nB0uW9pN2hR5lS3',
+    'S3cr3tForm10_0oA1vX8oM3gQ6kP4',
+    'S3cr3tText11_9pZ2wY7nL4fP7jO5',
+    'S3cr3tCustom12_8qY3xZ6mK5eO8iN2',
+    'S3cr3tRedirect13_7rX4aW5jJ6dN9hM1',
+    'S3cr3tStatus14_6sW5bV4iI7cM0gL2',
+  ] as const;
+  const [
+    reqHdr,
+    resHdr,
+    query,
+    pathReset,
+    pathInvite,
+    pathUser,
+    urlCred,
+    cookie,
+    jsonBody,
+    formBody,
+    textBody,
+    customField,
+    responseRedirect,
+    customStatus,
+  ] = secrets;
+  const har = JSON.stringify({
+    log: {
+      version: '1.2',
+      entries: [
+        {
+          startedDateTime: `2026-12-24T00:00:00.000Z-${customStatus}`,
+          time: 12,
+          request: {
+            method: 'POST',
+            url: `https://api.example.invalid/users/${pathUser}/profile?page=2&api_key=${query}&next=https://example.test/reset/${pathReset}`,
+            headers: [
+              { name: 'Accept', value: 'application/json' },
+              { name: 'Authorization', value: `Bearer ${reqHdr}` },
+              { name: 'Cookie', value: `sid=${cookie}` },
+              { name: 'X-Custom', value: `https://example.test/invite/${pathInvite}` },
+              { name: `X-Custom-${customField}`, value: 'plain' },
+            ],
+            queryString: [
+              { name: 'page', value: '2' },
+              { name: 'api_key', value: query },
+              { name: 'view', value: `https://example.test/reset/${pathReset}` },
+            ],
+            postData: {
+              mimeType: 'application/json',
+              text: JSON.stringify({
+                order: 42,
+                status: 'ok',
+                custom_unexpected: jsonBody,
+                nested: { note: `https://example.test/users/${pathUser}/items` },
+              }),
+            },
+            customRequestField: { secret: customStatus },
+          },
+          response: {
+            status: 302,
+            statusText: `OK ${customStatus}`,
+            headers: [
+              { name: 'Content-Type', value: 'text/html; charset=utf-8' },
+              { name: 'Set-Cookie', value: `sid=${resHdr}; HttpOnly` },
+              { name: 'Location', value: `https://example.test/callback?code=${responseRedirect}` },
+            ],
+            content: {
+              mimeType: `text/html; marker=${customStatus}`,
+              text: `<p>Keep me</p><a href="https://example.test/reset/${pathReset}">x</a><p>token=${textBody}</p>`,
+            },
+            redirectURL: `https://example.test/callback?secret=${responseRedirect}`,
+          },
+          customEntryField: customStatus,
+        },
+        {
+          startedDateTime: '2026-12-24T00:00:01.000Z',
+          time: 5,
+          request: {
+            method: 'POST',
+            url: `https://svc:${urlCred}@api.example.invalid/plain/items?page=3`,
+            headers: [{ name: 'Accept', value: 'text/plain' }],
+            postData: {
+              mimeType: 'application/x-www-form-urlencoded',
+              text: `note=hello&custom_field=${formBody}&count=7`,
+            },
+          },
+          response: {
+            status: 200,
+            statusText: 'OK',
+            headers: [{ name: 'Content-Type', value: 'application/json; charset=utf-8' }],
+            content: {
+              mimeType: 'application/json',
+              text: JSON.stringify({ status: 'accepted', note: 'keep me', unexpected: jsonBody }),
+            },
+          },
+        },
+        {
+          startedDateTime: '2026-12-24T00:00:02.000Z',
+          time: 3,
+          request: {
+            method: 'GET',
+            url: 'https://example.test/docs/start?page=2&sort=asc',
+            headers: [{ name: 'Accept', value: 'application/json' }],
+          },
+          response: {
+            status: 200,
+            statusText: 'OK',
+            headers: [{ name: 'Content-Type', value: 'text/plain' }],
+            content: { mimeType: 'text/plain', text: 'keep me' },
+          },
+        },
+      ],
+    },
+  });
+
+  for (const options of [{}, { revealBodies: true }]) {
+    const masked = inspectHar(har, options);
+    expect(masked.ok).toBe(true);
+    const text = JSON.stringify(masked);
+    for (const secret of secrets) expect(text).not.toContain(secret);
+    expect(JSON.stringify(JSON.parse(text))).not.toContain('S3cr3t');
+    const plain = masked.entries[2]!;
+    expect(plain.url).toContain('/docs/start?page=2&sort=asc');
+    expect(plain.requestHeaders[0]).toEqual({ name: 'Accept', value: 'application/json', masked: false });
+    expect(plain.responseHeaders[0]).toEqual({ name: 'Content-Type', value: 'text/plain', masked: false });
+    expect(masked.entries[0]!.requestHeaders[0]).toEqual({
+      name: 'Accept',
+      value: 'application/json',
+      masked: false,
+    });
+    if (options.revealBodies) {
+      expect(masked.entries[1]!.requestBody).toContain('note=hello');
+      expect(masked.entries[1]!.requestBody).toContain('count=7');
+      expect(masked.entries[1]!.responseBody).toContain('keep me');
+      expect(masked.entries[0]!.responseBody).toContain('Keep me');
+      expect(masked.entries[2]!.responseBody).toBe('keep me');
+    }
+  }
+  const revealed = inspectHar(har, { revealBodies: true, revealSecrets: true });
+  expect(JSON.stringify(revealed)).toContain(reqHdr);
+  expect(JSON.stringify(revealed)).toContain(pathUser);
+});
+
 it('counts and pages every HAR entry while copying all headers and entries', async () => {
   const w = open('http-jwt');
   await press(w, 'HAR Inspector');
@@ -745,4 +897,131 @@ it('renames reserved type names without changing the original keys', () => {
     expect(result.output).toContain('class');
     expect(result.output).toContain('id');
   }
+});
+
+it('masks custom header query strings, percent-encoded reset links and prose secrets in HAR captures', () => {
+  const har = JSON.stringify({
+    log: {
+      version: '1.2',
+      entries: [
+        {
+          request: {
+            method: 'POST',
+            url: 'https://example.test/items?page=2&sort=asc',
+            headers: [
+              { name: 'Accept', value: 'application/json' },
+              { name: 'Cache-Control', value: 'no-cache' },
+              { name: 'X-Custom', value: 'user=foo&password=QH8HDR-PASSWORD-111' },
+              { name: 'X-Custom', value: 'user=foo&token=QH8HDR-TOKEN-222' },
+              { name: 'X-Custom', value: 'The password is QH8HDR-PROSE-444' },
+            ],
+            postData: {
+              text: '<p>id name widget</p><a href="/%72eset/QH8BODY-ENCODED-333">reset</a><p>The password is QH8BODY-PROSE-222</p>',
+            },
+          },
+          response: {
+            status: 200,
+            headers: [{ name: 'Content-Type', value: 'text/html' }],
+            content: {
+              text: '<p>keep me</p><a href="/%72eset/short">link</a><p>The password is QH8BODY-PROSE-222</p>',
+            },
+          },
+        },
+      ],
+    },
+  });
+  const masked = inspectHar(har, { revealBodies: true });
+  expect(masked.ok).toBe(true);
+  const text = JSON.stringify(masked);
+  for (const secret of [
+    'QH8HDR-PASSWORD-111',
+    'QH8HDR-TOKEN-222',
+    'QH8HDR-PROSE-444',
+    'QH8BODY-ENCODED-333',
+    'QH8BODY-PROSE-222',
+    '/%72eset/short',
+  ]) {
+    expect(text).not.toContain(secret);
+  }
+  for (const plain of ['page=2', 'sort=asc', 'Accept', 'no-cache', 'id', 'name', 'widget', 'keep me']) {
+    expect(text).toContain(plain);
+  }
+});
+
+it('masks credentials in Log Filter preview, copy and save by default', async () => {
+  const w = open('logs-env');
+  await press(w, 'Log Filter');
+  expect(w.get('[data-testid="env-privacy-badge"]').text()).toContain('Secrets masked by default');
+  await fill(
+    w,
+    'u05-logs',
+    [
+      '2026-12-24 INFO Request started id=42',
+      '2026-12-24 ERROR Authorization: Bearer QH17-LOG-BEARER-999',
+      '2026-12-24 ERROR login failed user=alice password=QH17-LOG-PASS-888',
+    ].join('\n'),
+  );
+  const shown = preview(w);
+  expect(shown).toContain('Request started id=42');
+  expect(shown).not.toContain('QH17-LOG-BEARER-999');
+  expect(shown).not.toContain('QH17-LOG-PASS-888');
+
+  await w.get('[data-testid="copy-output-btn"]').trigger('click');
+  await w.get('[data-testid="save-output-btn"]').trigger('click');
+  await flushPromises();
+  const saved = app.calls.find(([n, a]) => n === 'runTool' && a.kind === 'devtools.save')?.[1].params.content;
+  expect(app.copied[0]).toBe(shown);
+  expect(saved).toBe(shown);
+  expect(saved).not.toContain('QH17-LOG-BEARER-999');
+  expect(saved).not.toContain('QH17-LOG-PASS-888');
+
+  await w.get('[data-testid="env-reveal-checkbox"]').setValue(true);
+  expect(w.get('[data-testid="env-privacy-badge"]').text()).toContain('Secrets revealed locally');
+  expect(preview(w)).toContain('QH17-LOG-BEARER-999');
+  expect(preview(w)).toContain('QH17-LOG-PASS-888');
+});
+
+it('blocks slash-separated event handlers, entity-encoded javascript URIs and legacy background URLs', () => {
+  const slashImg = sanitizeInertMarkup('<img/src=x/onerror=alert(1)>');
+  expect(slashImg.blockedEvents).toBeGreaterThan(0);
+  expect(slashImg.html.toLowerCase()).not.toContain('onerror');
+  expect(slashImg.html.toLowerCase()).not.toContain('alert');
+
+  const slashSvg = sanitizeInertMarkup('<svg/onload=alert(1)>');
+  expect(slashSvg.blockedEvents).toBeGreaterThan(0);
+  expect(slashSvg.html.toLowerCase()).not.toContain('onload');
+  expect(slashSvg.html.toLowerCase()).not.toContain('alert');
+
+  const entityJs = sanitizeInertMarkup('<a href="&#106;avascript:alert(1)">x</a>');
+  expect(entityJs.blockedRemoteRefs).toBeGreaterThan(0);
+  expect(entityJs.html.toLowerCase()).not.toContain('javascript');
+  expect(entityJs.html.toLowerCase()).not.toContain('alert');
+
+  const hexEntityJs = sanitizeInertMarkup('<a href="&#x6a;avascript:alert(1)">x</a>');
+  expect(hexEntityJs.blockedRemoteRefs).toBeGreaterThan(0);
+  expect(hexEntityJs.html.toLowerCase()).not.toContain('alert');
+
+  const bodyBg = sanitizeInertMarkup('<body background="https://evil.test/x"><p>ok</p></body>');
+  expect(bodyBg.blockedRemoteRefs).toBeGreaterThan(0);
+  expect(bodyBg.html).not.toContain('evil.test');
+  expect(bodyBg.html).toContain('<p>ok</p>');
+});
+
+it('compares JSON structurally in DevToolsView and reports line and column on invalid input', async () => {
+  const w = open('structured');
+  await press(w, 'Compare');
+  const base: Record<string, number> = {};
+  for (let i = 1; i <= 20; i += 1) base[`k${String(i).padStart(2, '0')}`] = i;
+  const withAdded = { added: 'new', ...base };
+  await fill(w, 'u01-input', JSON.stringify(base));
+  await fill(w, 'u01-secondary', JSON.stringify(withAdded));
+  expect(preview(w)).toBe('+ /added: "new"');
+
+  await fill(w, 'u01-input', '{"a":1,"b":2}');
+  await fill(w, 'u01-secondary', '{"b":2,"a":1}');
+  expect(preview(w)).toBe('No differences.');
+
+  await fill(w, 'u01-input', '{\n  "a": @\n}');
+  const alert = w.get('[role="alert"]').text();
+  expect(alert).toContain('Line 2, column 8');
 });

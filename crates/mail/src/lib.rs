@@ -17,6 +17,22 @@ fn invalid(s: impl Into<String>) -> FfError {
     FfError::invalid(s)
 }
 
+/// Whether `host` is strictly a loopback host (`localhost`, `127.0.0.1`, `::1`, or any loopback IP).
+pub fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    if trimmed.is_empty() || trimmed.len() > 120 || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    if trimmed.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -85,9 +101,9 @@ pub struct MailProject {
     pub smtp_user: String,
     pub smtp_password: String,
     pub auto_start: bool,
-    /// 0 keeps messages until they are deleted.
+    // 0 keeps messages until they are deleted.
     pub retention_days: u32,
-    /// 0 keeps every message.
+    // 0 keeps every message.
     pub max_messages: u32,
     pub notifications: bool,
     #[serde(default)]
@@ -135,12 +151,10 @@ impl MailProject {
             return Err(invalid("choose a six-digit colour such as #0d5c36"));
         }
         let short = |s: &str| s.len() <= 120 && !s.chars().any(char::is_control);
-        if !short(&self.smtp_host)
-            || self.smtp_host.trim().is_empty()
-            || !short(&self.api_host)
-            || self.api_host.trim().is_empty()
-        {
-            return Err(invalid("enter a valid host name or address"));
+        if !is_loopback_host(&self.smtp_host) || !is_loopback_host(&self.api_host) {
+            return Err(invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            ));
         }
         if self.smtp_port == 0 || self.api_port == 0 || self.smtp_port == self.api_port {
             return Err(invalid("choose different ports above 0 for SMTP and the local API"));
@@ -487,4 +501,45 @@ pub struct MailComparison {
     pub left: i64,
     pub right: i64,
     pub differences: Vec<MailDifference>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_hosts_are_accepted_and_non_loopback_hosts_are_rejected() {
+        for ok in ["127.0.0.1", "127.0.0.2", "::1", "[::1]", "localhost", "LOCALHOST"] {
+            assert!(is_loopback_host(ok), "expected loopback host to be accepted: {ok}");
+            let mut p = MailProject::default_project("Test", "test-1", 1025, 8025);
+            p.smtp_host = ok.into();
+            p.api_host = ok.into();
+            assert!(p.check().is_ok(), "project check should accept {ok}");
+        }
+
+        for bad in [
+            "0.0.0.0",
+            "::",
+            "[::]",
+            "192.168.1.10",
+            "10.0.0.5",
+            "172.16.0.1",
+            "example.com",
+            "mail.internal",
+            "",
+            "   ",
+        ] {
+            assert!(
+                !is_loopback_host(bad),
+                "expected non-loopback host to be rejected: {bad}"
+            );
+            let mut p = MailProject::default_project("Test", "test-1", 1025, 8025);
+            p.smtp_host = bad.into();
+            assert!(p.check().is_err(), "smtp_host should reject {bad}");
+
+            let mut p2 = MailProject::default_project("Test", "test-1", 1025, 8025);
+            p2.api_host = bad.into();
+            assert!(p2.check().is_err(), "api_host should reject {bad}");
+        }
+    }
 }

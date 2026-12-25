@@ -5,7 +5,7 @@ use crate::*;
 use ff_core::{FfError, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::net::TcpListener;
+use std::net::{IpAddr, SocketAddr, TcpListener, ToSocketAddrs};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,6 +53,48 @@ fn ensure_credentials(project: &mut MailProject) -> bool {
         changed = true;
     }
     changed
+}
+
+fn bind_loopback(host: &str, port: u16) -> std::io::Result<TcpListener> {
+    if !is_loopback_host(host) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+        ));
+    }
+    let trimmed = host.trim();
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if bare.eq_ignore_ascii_case("localhost") {
+        let mut last_err = None;
+        if let Ok(addrs) = ("localhost", port).to_socket_addrs() {
+            for addr in addrs.filter(|a| a.ip().is_loopback()) {
+                match TcpListener::bind(addr) {
+                    Ok(listener) => return Ok(listener),
+                    Err(e) => last_err = Some(e),
+                }
+            }
+        }
+        return match last_err {
+            Some(e) => Err(e),
+            None => TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))),
+        };
+    }
+    let ip: IpAddr = bare.parse().map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+        )
+    })?;
+    if !ip.is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+        ));
+    }
+    TcpListener::bind((ip, port))
 }
 
 fn friendly_bind_error(host: &str, port: u16, e: &std::io::Error, what: &str) -> (String, Vec<String>) {
@@ -262,13 +304,18 @@ impl MailService {
 
     pub fn start_project(self: &Arc<Self>, id: &str) -> Result<MailServiceStatus> {
         let project = self.project(id)?;
+        if !is_loopback_host(&project.smtp_host) || !is_loopback_host(&project.api_host) {
+            return Err(FfError::invalid(
+                "only loopback hosts (127.0.0.1, ::1, or localhost) are allowed",
+            ));
+        }
         let _ = self.store().cleanup(&project);
         if self.runtimes.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
             return Ok(self.status(&project));
         }
         let mut status = MailServiceStatus::stopped(&project);
-        let smtp_bind = TcpListener::bind((project.smtp_host.as_str(), project.smtp_port));
-        let api_bind = TcpListener::bind((project.api_host.as_str(), project.api_port));
+        let smtp_bind = bind_loopback(&project.smtp_host, project.smtp_port);
+        let api_bind = bind_loopback(&project.api_host, project.api_port);
         let mut handles: Vec<(&str, JoinHandle<()>)> = vec![];
         let stop = Arc::new(AtomicBool::new(false));
         match smtp_bind {
@@ -662,5 +709,21 @@ impl MailService {
 
     pub(crate) fn total_attempts(&self, project: &str) -> u32 {
         self.store().all_attempts_since_stats(project).map(|x| x.0).unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bind_loopback_rejects_non_loopback_hosts_and_accepts_loopback() {
+        for bad in ["0.0.0.0", "::", "192.168.1.5", "example.com"] {
+            assert!(bind_loopback(bad, 0).is_err(), "should refuse to bind {bad}");
+        }
+        let listener = bind_loopback("127.0.0.1", 0).expect("127.0.0.1 bind");
+        assert!(listener.local_addr().unwrap().ip().is_loopback());
+        let local_listener = bind_loopback("localhost", 0).expect("localhost bind");
+        assert!(local_listener.local_addr().unwrap().ip().is_loopback());
     }
 }

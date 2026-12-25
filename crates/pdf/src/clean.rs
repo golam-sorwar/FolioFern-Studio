@@ -6,6 +6,7 @@ use crate::{
     Pdfium,
 };
 use ff_core::{CleanPart, FfError, HiddenItem, Result};
+use image::GenericImageView;
 use lopdf::{content::Operation, Dictionary, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet};
 
@@ -276,6 +277,7 @@ fn solid(doc: &Doc, page: ObjectId, s: &walk::Shape) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HiddenKind {
     Invisible,
+    Transparent,
     White,
     Tiny,
     Clipped,
@@ -286,6 +288,7 @@ impl HiddenKind {
     fn label(self) -> &'static str {
         match self {
             Self::Invisible => "invisible text",
+            Self::Transparent => "transparent text",
             Self::White => "white text",
             Self::Tiny => "tiny text",
             Self::Clipped => "clipped text",
@@ -395,7 +398,71 @@ fn over_picture(c: &walk::Contents, b: [f64; 4]) -> bool {
     })
 }
 
-fn on_dark_background(c: &walk::Contents, s: &walk::Show, b: [f64; 4]) -> bool {
+/// Checks whether the region of `p` covered by `overlap` is uniformly near-white.
+/// Returns `false` conservatively when the picture cannot be decoded or contains darker pixels.
+fn picture_is_light_under(doc: &Doc, p: &walk::Picture, overlap: [f64; 4]) -> bool {
+    if p.width == 0 || p.height == 0 || u64::from(p.width) * u64::from(p.height) > 16_000_000 {
+        return false;
+    }
+    let full = p.matrix.bounds([0.0, 0.0, 1.0, 1.0]);
+    let fw = full[2] - full[0];
+    let fh = full[3] - full[1];
+    if fw <= 1e-6 || fh <= 1e-6 {
+        return false;
+    }
+    let Some(id) = p.id else {
+        return false;
+    };
+    let Ok(Object::Stream(stream)) = doc.d.get_object(id) else {
+        return false;
+    };
+    let Ok(Some(img)) = images::pixels(doc, stream) else {
+        return false;
+    };
+    let (iw, ih) = img.dimensions();
+    if iw == 0 || ih == 0 {
+        return false;
+    }
+    let u0 = ((overlap[0] - full[0]) / fw).clamp(0.0, 1.0);
+    let u1 = ((overlap[2] - full[0]) / fw).clamp(0.0, 1.0);
+    let v0 = (1.0 - (overlap[3] - full[1]) / fh).clamp(0.0, 1.0);
+    let v1 = (1.0 - (overlap[1] - full[1]) / fh).clamp(0.0, 1.0);
+    let x0 = ((u0 * f64::from(iw - 1)).floor() as u32).min(iw - 1);
+    let x1 = ((u1 * f64::from(iw - 1)).ceil() as u32).min(iw - 1);
+    let y0 = ((v0 * f64::from(ih - 1)).floor() as u32).min(ih - 1);
+    let y1 = ((v1 * f64::from(ih - 1)).ceil() as u32).min(ih - 1);
+    let steps_x = (x1.saturating_sub(x0) + 1).min(8);
+    let steps_y = (y1.saturating_sub(y0) + 1).min(8);
+    let mut min_lum = 255.0_f64;
+    let mut sum_lum = 0.0_f64;
+    let mut count = 0u32;
+    for sy in 0..steps_y {
+        let y = if steps_y <= 1 {
+            y0
+        } else {
+            y0 + (y1 - y0) * sy / (steps_y - 1)
+        };
+        for sx in 0..steps_x {
+            let x = if steps_x <= 1 {
+                x0
+            } else {
+                x0 + (x1 - x0) * sx / (steps_x - 1)
+            };
+            let px = img.get_pixel(x, y);
+            let a = f64::from(px[3]) / 255.0;
+            let r = f64::from(px[0]) * a + 255.0 * (1.0 - a);
+            let g = f64::from(px[1]) * a + 255.0 * (1.0 - a);
+            let b = f64::from(px[2]) * a + 255.0 * (1.0 - a);
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            min_lum = min_lum.min(lum);
+            sum_lum += lum;
+            count += 1;
+        }
+    }
+    count > 0 && min_lum >= 235.0 && (sum_lum / f64::from(count)) >= 242.0
+}
+
+fn on_dark_background(doc: &Doc, c: &walk::Contents, s: &walk::Show, b: [f64; 4]) -> bool {
     let below = c.shapes.iter().any(|shape| {
         shape.path < s.path
             && shape.filled
@@ -411,7 +478,7 @@ fn on_dark_background(c: &walk::Contents, s: &walk::Show, b: [f64; 4]) -> bool {
         p.path < s.path && p.width >= 32 && p.height >= 32 && {
             let pb = p.bounds();
             let overlap = [b[0].max(pb[0]), b[1].max(pb[1]), b[2].min(pb[2]), b[3].min(pb[3])];
-            box_area(overlap) > 0.5 * box_area(b) && glyph_hit(s, &pb)
+            box_area(overlap) > 0.5 * box_area(b) && glyph_hit(s, &pb) && !picture_is_light_under(doc, p, overlap)
         }
     })
 }
@@ -497,7 +564,7 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
         if alpha_hidden(doc, &res, s) {
             out.unseen.push(HiddenShow {
                 path: s.path.clone(),
-                kind: HiddenKind::Invisible,
+                kind: HiddenKind::Transparent,
             });
             continue;
         }
@@ -508,7 +575,7 @@ fn look(doc: &Doc, page: ObjectId) -> Result<Page> {
             });
             continue;
         }
-        if near_white(&s.at.fill) && !on_dark_background(&c, s, b) {
+        if near_white(&s.at.fill) && !on_dark_background(doc, &c, s, b) {
             out.unseen.push(HiddenShow {
                 path: s.path.clone(),
                 kind: HiddenKind::White,

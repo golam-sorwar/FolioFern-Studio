@@ -7,6 +7,7 @@ import EmailSandboxView from '@/views/EmailSandboxView.vue';
 import type { IconName } from '@/lib/icons';
 import { unsaved } from '@/lib/store';
 import { explain } from '@/lib/format';
+import { compareJsonSemantic } from '@/lib/exact_json';
 import { REGEX_TEXT_LIMIT } from '@/lib/regex';
 import {
   UNVERIFIED_JWT_BADGE,
@@ -30,6 +31,7 @@ import {
   inspectHar,
   invokeDevTool,
   lookRegex,
+  maskLogLine,
   readTimestamp,
   sanitizeInertMarkup,
   searchDevTools,
@@ -140,24 +142,28 @@ const u01Preview = computed(() => {
     const res = formatJsonLocal(u01Input.value, u01Mode.value === 'format' ? 2 : 0);
     return { text: res.output, error: res.error ?? '', note: repeatNote(res.repeated) };
   }
-  const left = formatJsonLocal(u01Input.value, 2);
-  const right = formatJsonLocal(u01Secondary.value || '{}', 2);
-  if (!left.ok) return { text: '', error: `Left input: ${left.error}`, note: '' };
-  if (!right.ok) return { text: '', error: `Right input: ${right.error}`, note: '' };
-  const lLines = left.output.split('\n');
-  const rLines = right.output.split('\n');
-  const max = Math.max(lLines.length, rLines.length);
+  const compared = compareJsonSemantic(u01Input.value, u01Secondary.value || '{}');
+  if (!compared.ok) {
+    const label = compared.side === 'left' ? 'Left input' : 'Right input';
+    return { text: '', error: `${label}: ${compared.error}`, note: '' };
+  }
+  const note = repeatNote(compared.leftRepeated, compared.rightRepeated);
+  if (compared.equal) {
+    return { text: 'No differences.', error: '', note };
+  }
   const diff: string[] = [];
-  for (let i = 0; i < max; i += 1) {
-    const l = lLines[i];
-    const r = rLines[i];
-    if (l === r) diff.push(`  ${l ?? ''}`);
-    else {
-      if (l !== undefined) diff.push(`- ${l}`);
-      if (r !== undefined) diff.push(`+ ${r}`);
+  for (const item of compared.diffs) {
+    const path = item.path || '/';
+    if (item.kind === 'added') {
+      diff.push(`+ ${path}: ${item.right}`);
+    } else if (item.kind === 'removed') {
+      diff.push(`- ${path}: ${item.left}`);
+    } else {
+      diff.push(`- ${path}: ${item.left}`);
+      diff.push(`+ ${path}: ${item.right}`);
     }
   }
-  return { text: diff.join('\n'), error: '', note: repeatNote(left.repeated, right.repeated) };
+  return { text: diff.join('\n'), error: '', note };
 });
 
 /* ─────────────────────────── U02: Code from JSON ─────────────────────────── */
@@ -262,8 +268,8 @@ const u05EnvRows = computed(() =>
 
 const u05LogLines = computed(() => {
   const lines = u05LogText.value.replace(/\r\n/g, '\n').split('\n').filter(Boolean);
-  if (u05LogFilter.value === 'ALL') return lines;
-  return lines.filter((line) => line.toUpperCase().includes(u05LogFilter.value));
+  const filtered = u05LogFilter.value === 'ALL' ? lines : lines.filter((line) => line.toUpperCase().includes(u05LogFilter.value));
+  return u05RevealSecrets.value ? filtered : filtered.map((line) => maskLogLine(line));
 });
 
 const u05PreviewText = computed(() => {
@@ -1072,11 +1078,11 @@ defineExpose({
           <!-- ─────────────── U05: Logs & .env Compare ─────────────── -->
           <div v-else-if="activeToolId === 'logs-env'" class="workspace-grid">
             <div class="pane">
+              <label class="check-row">
+                <input v-model="u05RevealSecrets" type="checkbox" data-testid="env-reveal-checkbox" />
+                <span>Reveal secret values (masked by default)</span>
+              </label>
               <template v-if="u05Mode === 'env-compare'">
-                <label class="check-row">
-                  <input v-model="u05RevealSecrets" type="checkbox" data-testid="env-reveal-checkbox" />
-                  <span>Reveal secret values (masked by default)</span>
-                </label>
                 <label class="label" for="u05-left">Left .env</label>
                 <textarea id="u05-left" v-model="u05LeftEnv" class="input code-area selectable" rows="5" />
                 <label class="label" for="u05-right">Right .env</label>

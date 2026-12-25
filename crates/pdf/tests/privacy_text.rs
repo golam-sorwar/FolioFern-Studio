@@ -78,7 +78,13 @@ fn white_tiny_clipped_and_invisible_text_are_found_and_checked() {
         .find(|i| i.part == CleanPart::HiddenText)
         .expect("hidden text found");
     assert!(hidden.count >= 6, "{hidden:?}");
-    for label in ["white text", "tiny text", "clipped text", "invisible text"] {
+    for label in [
+        "white text",
+        "tiny text",
+        "clipped text",
+        "invisible text",
+        "transparent text",
+    ] {
         assert!(hidden.examples.iter().any(|e| e == label), "{label}: {hidden:?}");
     }
     assert!(found.iter().any(|i| i.part == CleanPart::Covered), "{found:?}");
@@ -226,4 +232,58 @@ fn an_ocr_font_with_no_picture_is_not_called_hidden_information() {
     );
     let doc = Doc::open(&b, None).unwrap();
     assert!(!facts::issues(&doc).iter().any(|(kind, _, _)| *kind == "Hidden text"));
+}
+
+#[test]
+fn white_text_over_light_picture_is_detected_while_white_text_over_dark_picture_is_kept() {
+    let make_pdf = |rgba: [u8; 4], word: &str| -> Vec<u8> {
+        let mut d = Doc::blank();
+        let id = pages::blank_page(&mut d, 400.0, 600.0, None).unwrap();
+        d.set_pages(&[id]).unwrap();
+        let mut png = std::io::Cursor::new(vec![]);
+        image::RgbaImage::from_pixel(220, 60, image::Rgba(rgba))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        draw::add_image(
+            &mut d,
+            0,
+            &Area {
+                x: 40.0,
+                y: 290.0,
+                w: 220.0,
+                h: 60.0,
+            },
+            png.get_ref(),
+            1.0,
+        )
+        .unwrap();
+        let mut existing = d.page_content(id).unwrap();
+        let text_ops = format!("\nBT 1 1 1 rg /F0 14 Tf 1 0 0 1 60 275 Tm ({word}) Tj ET\n");
+        existing.extend_from_slice(text_ops.as_bytes());
+        d.set_page_content(id, existing).unwrap();
+        let mut res = d.resources(id);
+        let mut fonts = d.sub(&res, "Font").cloned().unwrap_or_default();
+        fonts.set("F0", font());
+        res.set("Font", Object::Dictionary(fonts));
+        d.dict_mut(id).unwrap().set("Resources", Object::Dictionary(res));
+        d.save().unwrap()
+    };
+
+    let light_pdf = make_pdf([252, 252, 252, 255], "WHITE-ON-LIGHT");
+    let found_light = clean::find(&light_pdf, None).unwrap();
+    let hidden_light = found_light
+        .iter()
+        .find(|i| i.part == CleanPart::HiddenText)
+        .expect("white text over light picture should be flagged");
+    assert!(
+        hidden_light.examples.iter().any(|e| e == "white text"),
+        "{hidden_light:?}"
+    );
+
+    let dark_pdf = make_pdf([20, 20, 20, 255], "WHITE-ON-DARK");
+    let found_dark = clean::find(&dark_pdf, None).unwrap();
+    assert!(
+        !found_dark.iter().any(|i| i.part == CleanPart::HiddenText),
+        "white text over dark picture should not be flagged as hidden: {found_dark:?}"
+    );
 }

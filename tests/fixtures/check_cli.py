@@ -43,6 +43,147 @@ def check_har(folder):
     assert digest(source) == before
     print("HAR passed with 501 entries and 201 headers on the first request")
 
+    secrets = [
+        "S3cr3tReqHdr01_9fK2mQ7xV4pL8nR6",
+        "S3cr3tResHdr02_8gJ3nP6wU5oT7mQ9",
+        "S3cr3tQuery03_7hH4oQ5vT6nU8lP2",
+        "S3cr3tReset04_6iG5pR4uS7mT9kO3",
+        "S3cr3tInvite05_5jF6qS3tR8lV2nP4",
+        "S3cr3tUsers06_4kE7rT2sQ9kU1mO5",
+        "S3cr3tCreds07_3lD8sU1rP2jT3nR7",
+        "S3cr3tCookie08_2mC9tV0qO1iS4mQ8",
+        "S3cr3tJson09_1nB0uW9pN2hR5lS3",
+        "S3cr3tForm10_0oA1vX8oM3gQ6kP4",
+        "S3cr3tText11_9pZ2wY7nL4fP7jO5",
+        "S3cr3tCustom12_8qY3xZ6mK5eO8iN2",
+        "S3cr3tRedirect13_7rX4aW5jJ6dN9hM1",
+        "S3cr3tStatus14_6sW5bV4iI7cM0gL2",
+    ]
+    (
+        req_hdr,
+        res_hdr,
+        query,
+        path_reset,
+        path_invite,
+        path_user,
+        url_cred,
+        cookie,
+        json_body,
+        form_body,
+        text_body,
+        custom_field,
+        response_redirect,
+        custom_status,
+    ) = secrets
+    privacy_har = folder / "privacy.har"
+    privacy_har.write_text(json.dumps({"log": {"version": "1.2", "entries": [
+        {
+            "startedDateTime": f"2026-12-24T00:00:00.000Z-{custom_status}",
+            "time": 12.0,
+            "request": {
+                "method": "POST",
+                "url": (
+                    f"https://api.example.invalid/users/{path_user}/profile"
+                    f"?page=2&api_key={query}&next=https://example.test/reset/{path_reset}"
+                ),
+                "headers": [
+                    {"name": "Accept", "value": "application/json"},
+                    {"name": "Authorization", "value": f"Bearer {req_hdr}"},
+                    {"name": "Cookie", "value": f"sid={cookie}"},
+                    {"name": "X-Custom", "value": f"https://example.test/invite/{path_invite}"},
+                    {"name": f"X-Custom-{custom_field}", "value": "plain"},
+                ],
+                "queryString": [
+                    {"name": "page", "value": "2"},
+                    {"name": "api_key", "value": query},
+                    {"name": "view", "value": f"https://example.test/reset/{path_reset}"},
+                ],
+                "postData": {
+                    "mimeType": "application/json",
+                    "text": json.dumps({
+                        "order": 42,
+                        "status": "ok",
+                        "custom_unexpected": json_body,
+                        "nested": {"note": f"https://example.test/users/{path_user}/items"},
+                    }),
+                },
+                "customRequestField": {"secret": custom_status},
+            },
+            "response": {
+                "status": 302,
+                "statusText": f"OK {custom_status}",
+                "headers": [
+                    {"name": "Content-Type", "value": "text/html; charset=utf-8"},
+                    {"name": "Set-Cookie", "value": f"sid={res_hdr}; HttpOnly"},
+                    {"name": "Location", "value": f"https://example.test/callback?code={response_redirect}"},
+                ],
+                "content": {
+                    "mimeType": f"text/html; marker={custom_status}",
+                    "text": (
+                        f'<p>Keep me</p><a href="https://example.test/reset/{path_reset}">x</a>'
+                        f"<p>token={text_body}</p>"
+                    ),
+                },
+                "redirectURL": f"https://example.test/callback?secret={response_redirect}",
+            },
+            "customEntryField": custom_status,
+            "timings": {"wait": 4.0, "receive": 1.0},
+        },
+        {
+            "startedDateTime": "2026-12-24T00:00:01.000Z",
+            "time": 5.0,
+            "request": {
+                "method": "POST",
+                "url": f"https://svc:{url_cred}@api.example.invalid/plain/items?page=3",
+                "headers": [{"name": "Accept", "value": "text/plain"}],
+                "postData": {
+                    "mimeType": "application/x-www-form-urlencoded",
+                    "text": f"note=hello&custom_field={form_body}&count=7",
+                },
+            },
+            "response": {
+                "status": 200,
+                "statusText": "OK",
+                "headers": [{"name": "Content-Type", "value": "application/json; charset=utf-8"}],
+                "content": {
+                    "mimeType": "application/json",
+                    "text": json.dumps({"status": "accepted", "note": "keep me", "unexpected": json_body}),
+                },
+            },
+            "timings": {"wait": 4.0, "receive": 1.0},
+        },
+        {
+            "startedDateTime": "2026-12-24T00:00:02.000Z",
+            "time": 3.0,
+            "request": {
+                "method": "GET",
+                "url": "https://example.test/docs/start?page=2&sort=asc",
+                "headers": [{"name": "Accept", "value": "application/json"}],
+            },
+            "response": {
+                "status": 200,
+                "statusText": "OK",
+                "headers": [{"name": "Content-Type", "value": "text/plain"}],
+                "content": {"mimeType": "text/plain", "text": "keep me"},
+            },
+            "timings": {"wait": 2.0, "receive": 1.0},
+        },
+    ]}}))
+    before_privacy = digest(privacy_har)
+    result = subprocess.run([CLI, "har", privacy_har], cwd=folder, capture_output=True, check=True, timeout=60)
+    output = (result.stdout + result.stderr).decode()
+    for secret in secrets:
+        assert secret not in output, f"HAR secret leaked: {secret}"
+    assert "S3cr3t" not in output
+    privacy_report = json.loads(result.stdout)
+    assert privacy_report["total_entries"] == privacy_report["matched_entries"] == 3
+    shown = json.dumps(privacy_report)
+    for plain in ["application/json", "docs/start", "page=2", "sort=asc", "OK", "text/plain"]:
+        assert plain in shown, f"plain HAR value missing: {plain}"
+    assert privacy_report["entries"][0]["status_text"] == "[REDACTED]"
+    assert digest(privacy_har) == before_privacy
+    print("HAR privacy passed with 14 synthetic secrets and plain values kept")
+
 
 def picture(index):
     data = bytes((17, 23, index)) * 256 * 192

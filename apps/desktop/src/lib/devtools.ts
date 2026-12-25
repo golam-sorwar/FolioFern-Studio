@@ -507,6 +507,40 @@ export interface InertSanitizeResult {
   blockedDangerousTags: number;
 }
 
+function decodeHtmlEntitiesLoose(text: string): string {
+  const named: Record<string, string> = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+    colon: ':',
+    tab: '\t',
+    newline: '\n',
+  };
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);?/gi, (full, body: string) => {
+    const lower = body.toLowerCase();
+    if (lower.startsWith('#x')) {
+      const code = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    if (lower.startsWith('#')) {
+      const code = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    }
+    return full.endsWith(';') ? (named[lower] ?? full) : full;
+  });
+}
+
+function isBlockedAttrUrl(rawValue: string): boolean {
+  const decoded = decodeHtmlEntitiesLoose(rawValue);
+  const compact = decoded.replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (/^(?:https?:|\/\/|ftp:|javascript:|vbscript:)/i.test(compact)) return true;
+  if (/^data:/i.test(compact) && !/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);/i.test(compact)) return true;
+  return false;
+}
+
 /**
  * Strips scripts, active tags, inline event handlers, javascript: URIs, and remote URLs
  * so HTML/SVG previews remain strictly inert and offline.
@@ -539,29 +573,33 @@ export function sanitizeInertMarkup(raw: string): InertSanitizeResult {
     return '';
   });
 
-  // Remove inline event handler attributes (onload, onclick, onerror, etc.).
-  html = html.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, () => {
-    blockedEvents += 1;
-    return '';
+  // Sanitize attributes inside HTML/SVG open tags, including slash-separated forms like <svg/onload=...>.
+  html = html.replace(/<[a-z][a-z0-9:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) => {
+    let clean = tag.replace(/[\s/]+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, () => {
+      blockedEvents += 1;
+      return '';
+    });
+    clean = clean.replace(
+      /([\s/]+)(src|href|xlink:href|action|formaction|poster|srcset|background|dynsrc|lowsrc|ping)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+      (match, _sep: string, attr: string, d: string | undefined, s: string | undefined, u: string | undefined) => {
+        const value = (d ?? s ?? u ?? '').trim();
+        if (isBlockedAttrUrl(value)) {
+          blockedRemoteRefs += 1;
+          return ` data-blocked-${attr.toLowerCase()}="blocked"`;
+        }
+        return match;
+      },
+    );
+    return clean;
   });
 
-  // Block remote URLs and active URI schemes in attributes.
-  html = html.replace(
-    /\s+(src|href|xlink:href|action|formaction|poster|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
-    (match, attr: string, d: string | undefined, s: string | undefined, u: string | undefined) => {
-      const value = (d ?? s ?? u ?? '').trim();
-      if (/^(?:https?:|\/\/|ftp:|javascript:|vbscript:|data:\s*text\/html)/i.test(value)) {
-        blockedRemoteRefs += 1;
-        return ` data-blocked-${attr.toLowerCase()}="blocked"`;
-      }
-      return match;
-    },
-  );
-
   // Block remote CSS url(...) references.
-  html = html.replace(/url\(\s*(['"]?)(https?:|\/\/|javascript:|data:\s*text\/html)[^)]*\1\s*\)/gi, () => {
-    blockedRemoteRefs += 1;
-    return 'none';
+  html = html.replace(/url\(\s*(['"]?)([^)]+?)\1\s*\)/gi, (match, _quote: string, inner: string) => {
+    if (isBlockedAttrUrl(inner.trim())) {
+      blockedRemoteRefs += 1;
+      return 'none';
+    }
+    return match;
   });
 
   return { html, blockedScripts, blockedEvents, blockedRemoteRefs, blockedDangerousTags };
@@ -734,11 +772,11 @@ export function htmlCheckReport(raw: string): HtmlCheckReport {
   if (!raw.trim()) return { issues, features: [], warnings: 0, score: 100 };
   const rules: Array<Omit<HtmlCheckFeature, 'lines'> & { pattern: RegExp }> = [
     { name: 'Script tag', pattern: /<script\b/gi, status: 'blocked', detail: 'Removed before preview' },
-    { name: 'Inline event handler', pattern: /\son[a-z]+\s*=/gi, status: 'blocked', detail: 'Removed before preview' },
+    { name: 'Inline event handler', pattern: /[\s/]on[a-z]+\s*=/gi, status: 'blocked', detail: 'Removed before preview' },
     {
       name: 'Remote or active URL',
       pattern:
-        /\s(?:src|href|xlink:href|action|formaction|poster|srcset)\s*=\s*(?:"|')?(?:https?:|\/\/|javascript:|vbscript:|data:\s*text\/html)/gi,
+        /[\s/](?:src|href|xlink:href|action|formaction|poster|srcset|background|dynsrc|lowsrc|ping)\s*=\s*(?:"|')?(?:https?:|\/\/|javascript:|vbscript:|data:\s*text\/html)/gi,
       status: 'blocked',
       detail: 'Blocked before preview',
     },
@@ -1023,6 +1061,76 @@ const KNOWN_TOKEN_RE =
   /(?:sk_(?:live|test)_|sk-proj-|sk-[A-Za-z0-9_-]{16,}|rk_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|dop_v1_|npm_|pypi-|hf_)[A-Za-z0-9_./+=-]{4,}|(?:AKIA|ASIA)[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{16,}|ya29\.[A-Za-z0-9_-]{8,}|SG\.[A-Za-z0-9_-]{8,}/;
 const PEM_BLOCK_RE = /-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----/;
 const AUTH_SCHEME_RE = /^(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)\s+\S/i;
+const PROSE_SECRET_RE =
+  /\b((?:(?:api|access|private|secret|master|signing|encryption|client|auth|session|refresh|reset|verification|recovery|bearer)\s+)?(?:password|passwd|passcode|secret|token|apikey|key|credential|cookie|session|otp|pin|jwt))\b(\s+(?:is|was)\s+|\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>()"']+)/gi;
+
+const BENIGN_PROSE_STATUS_WORDS = new Set([
+  'required',
+  'invalid',
+  'expired',
+  'missing',
+  'empty',
+  'incorrect',
+  'wrong',
+  'valid',
+  'set',
+  'unset',
+  'masked',
+  'redacted',
+  'hidden',
+  'changed',
+  'updated',
+  'reset',
+  'not',
+  'too',
+  'none',
+  'null',
+  'true',
+  'false',
+  'ok',
+  'enabled',
+  'disabled',
+  'accepted',
+  'rejected',
+  'denied',
+  'granted',
+  'verified',
+  'unverified',
+  'checked',
+  'unchecked',
+  'unknown',
+]);
+
+function proseValueIsBenign(raw: string, isVerb: boolean): boolean {
+  const trimmed = raw
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/[.!?]+$/g, '');
+  if (!trimmed || isMaskedValue(trimmed)) return true;
+  if (!isVerb) return false;
+  return BENIGN_PROSE_STATUS_WORDS.has(trimmed.toLowerCase());
+}
+
+function decodePercentLossy(input: string): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < input.length; i += 1) {
+    if (input[i] === '%' && i + 2 < input.length) {
+      const hex = input.slice(i + 1, i + 3);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        bytes.push(Number.parseInt(hex, 16));
+        i += 2;
+        continue;
+      }
+    }
+    const ch = input.charCodeAt(i);
+    if (ch < 128) {
+      bytes.push(ch);
+    } else {
+      for (const b of new TextEncoder().encode(input[i]!)) bytes.push(b);
+    }
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes));
+}
 
 function isMaskedValue(value: string): boolean {
   return value === MASKED_SECRET || value.includes('••••') || value === 'MASKED' || value === '[REDACTED]';
@@ -1163,6 +1271,30 @@ function pathSegmentSensitive(part: string): boolean {
   return parts.some((p) => norm.includes(p));
 }
 
+function segmentLooksLikeSecret(part: string): boolean {
+  const segment = part.trim();
+  if (segment.length < 8 || /\s/.test(segment)) return false;
+  if (looksLikeJwt(segment) || hasKnownPrefix(segment) || valueLooksOpaque(segment)) return true;
+  const upper = /[A-Z]/.test(segment);
+  const lower = /[a-z]/.test(segment);
+  const digit = /[0-9]/.test(segment);
+  const separator = /[_.-]/.test(segment);
+  if (segment.length >= 12 && upper && digit) return true;
+  if (segment.length >= 12 && upper && !lower && separator) return true;
+  if (segment.length >= 16 && upper && !lower) return true;
+  return segment.length >= 16 && digit && (upper || lower) && /^[A-Za-z0-9_-]+$/.test(segment);
+}
+
+function nameLooksLikeSecret(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  if (textHasSecret(trimmed) || valueHasCredentialShape(trimmed)) return true;
+  return trimmed
+    .split(/[^A-Za-z0-9_.-]+/)
+    .filter(Boolean)
+    .some(segmentLooksLikeSecret);
+}
+
 function hostIsWebhook(host: string): boolean {
   const h = host
     .trim()
@@ -1223,22 +1355,28 @@ function urlHasSecret(raw: string): boolean {
     ? authority.slice(0, authority.indexOf(']') >= 0 ? authority.indexOf(']') + 1 : authority.length)
     : (authority.split(':')[0] ?? authority);
   if (hostIsWebhook(host)) return true;
-  const segments = path.split('/').filter(Boolean);
-  for (let i = 0; i < segments.length; i += 1) {
-    const seg = segments[i]!;
-    if (pathSegmentSensitive(seg) && (i + 1 < segments.length || /[:=]/.test(seg))) return true;
-    const low = seg.toLowerCase();
-    if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return true;
-  }
+  const checkPathSegments = (rawPath: string): boolean => {
+    const segments = rawPath.split('/').filter(Boolean);
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i]!;
+      if (segmentLooksLikeSecret(seg)) return true;
+      if (pathSegmentSensitive(seg) && (i + 1 < segments.length || /[:=]/.test(seg))) return true;
+      const low = seg.toLowerCase();
+      if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return true;
+    }
+    return false;
+  };
+  if (checkPathSegments(path) || (path.includes('%') && checkPathSegments(decodePercentLossy(path)))) return true;
   if (query) {
     for (const pair of query.split('&').filter(Boolean)) {
       const eq = pair.indexOf('=');
       if (eq >= 0) {
         const key = pair.slice(0, eq);
         const val = pair.slice(eq + 1);
+        if (nameLooksLikeSecret(key)) return true;
         if (isMaskedValue(val)) continue;
         if (keySensitive(key) || !/^[a-z0-9._-]+$/i.test(key) || queryValueSecret(val)) return true;
-      } else if (!isMaskedValue(pair) && (keySensitive(pair) || !/^[a-z0-9._-]+$/i.test(pair))) {
+      } else if (!isMaskedValue(pair) && (keySensitive(pair) || nameLooksLikeSecret(pair) || !/^[a-z0-9._-]+$/i.test(pair))) {
         return true;
       }
     }
@@ -1262,7 +1400,7 @@ function textHasSecret(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
   if (valueHasCredentialShape(trimmed)) return true;
-  for (const rawToken of text.split(/[\s,;"'<>()]+/)) {
+  for (const rawToken of text.split(/[\s&,;"'<>()]+/)) {
     const token = rawToken.replace(/[.:]+$/g, '');
     if (!token) continue;
     if (valueHasCredentialShape(token)) return true;
@@ -1270,8 +1408,17 @@ function textHasSecret(text: string): boolean {
     if (sep > 0) {
       const key = token.slice(0, sep);
       const value = token.slice(sep + 1);
+      if (nameLooksLikeSecret(key)) return true;
       if (keySensitive(key) && value && !isMaskedValue(value)) return true;
     }
+  }
+  const proseRe = new RegExp(PROSE_SECRET_RE.source, 'gi');
+  let proseMatch: RegExpExecArray | null;
+  while ((proseMatch = proseRe.exec(text)) !== null) {
+    const sep = proseMatch[2] ?? '';
+    const val = proseMatch[3] ?? '';
+    const isVerb = !sep.includes(':') && !sep.includes('=');
+    if (!proseValueIsBenign(val, isVerb)) return true;
   }
   return false;
 }
@@ -1396,6 +1543,7 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
     const pathSegments = path.split('/').filter(Boolean);
     for (let i = 0; i < pathSegments.length; i += 1) {
       const seg = pathSegments[i]!;
+      if (segmentLooksLikeSecret(seg)) return hidden;
       if (pathSegmentSensitive(seg) && (i + 1 < pathSegments.length || /[:=]/.test(seg))) return hidden;
       const low = seg.toLowerCase();
       if (low.startsWith('bot') && low.length > 8 && /\d/.test(low)) return hidden;
@@ -1408,7 +1556,7 @@ export function maskHarUrl(rawUrl: string, revealSecrets = false): { url: string
         const eq = pair.indexOf('=');
         const key = pair.slice(0, eq);
         // Encoded names, nested URLs and malformed pairs can hide another key.
-        if (eq <= 0 || !/^[a-z0-9._-]+$/i.test(key)) {
+        if (eq <= 0 || !/^[a-z0-9._-]+$/i.test(key) || nameLooksLikeSecret(key)) {
           maskedCount++;
           return 'MASKED';
         }
@@ -1431,7 +1579,9 @@ function redactJsonValue(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      if (keySensitive(key)) {
+      if (nameLooksLikeSecret(key)) {
+        out[MASKED_SECRET] = MASKED_SECRET;
+      } else if (keySensitive(key)) {
         out[key] = MASKED_SECRET;
       } else {
         const clean = redactJsonValue(item);
@@ -1449,7 +1599,8 @@ function redactFormBody(body: string): string | null {
   if (!trimmed || !trimmed.includes('=') || /[\r\n<>]/.test(trimmed) || /\s/.test(trimmed)) return null;
   const pairs = trimmed.split('&').filter(Boolean);
   if (!pairs.length || pairs.some((p) => !p.includes('='))) return null;
-  if (pairs.some((p) => !/^[A-Za-z0-9._-]+$/.test(p.split('=')[0] ?? ''))) return MASKED_SECRET;
+  if (pairs.some((p) => !/^[A-Za-z0-9._-]+$/.test(p.split('=')[0] ?? '') || nameLooksLikeSecret(p.split('=')[0] ?? '')))
+    return MASKED_SECRET;
   return pairs
     .map((pair) => {
       const eq = pair.indexOf('=');
@@ -1484,13 +1635,30 @@ function redactFreeText(body: string): string {
     /([A-Za-z0-9_.-]+)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>"']+)/g,
     (match, key: string, sep: string, raw: string) => {
       const value = raw.replace(/^["']|["']$/g, '');
+      if (nameLooksLikeSecret(key)) return MASKED_SECRET;
       if (!isMaskedValue(value) && (keySensitive(key) || valueHasCredentialShape(value) || textHasSecret(value))) {
         return key + sep + MASKED_SECRET;
       }
       return match;
     },
   );
+  out = out.replace(new RegExp(PROSE_SECRET_RE.source, 'gi'), (match, label: string, sep: string, raw: string) => {
+    const isVerb = !sep.includes(':') && !sep.includes('=');
+    if (proseValueIsBenign(raw, isVerb)) return match;
+    return label + sep + MASKED_SECRET;
+  });
   return textHasSecret(out) ? MASKED_SECRET : out;
+}
+
+export function maskLogLine(line: string, revealSecrets = false): string {
+  if (revealSecrets || !line) return line;
+  return redactFreeText(line);
+}
+
+function maskScalarText(text: string): string {
+  if (nameLooksLikeSecret(text)) return MASKED_SECRET;
+  const cleaned = redactFreeText(text);
+  return cleaned !== text ? cleaned : text;
 }
 
 function redactBodySecrets(body: string): string {
@@ -1603,7 +1771,7 @@ export function inspectHar(
     if (!Array.isArray(rawHeaders)) return [];
     return rawHeaders.map(({ name, value }: { name: string; value: string }) => {
       if (!revealSecrets) {
-        if (!HEADER_NAME.test(name)) {
+        if (!HEADER_NAME.test(name) || nameLooksLikeSecret(name)) {
           maskedHeaderCount++;
           return { name: MASKED_SECRET, value: MASKED_SECRET, masked: true };
         }
@@ -1649,8 +1817,10 @@ export function inspectHar(
       return clean;
     };
 
+    const rawMethod = typeof entry.request?.method === 'string' ? entry.request.method.toUpperCase() : 'UNKNOWN';
+    const method = revealSecrets ? rawMethod : maskScalarText(rawMethod);
     return {
-      method: typeof entry.request?.method === 'string' ? entry.request.method.toUpperCase() : 'UNKNOWN',
+      method,
       url,
       status: typeof entry.response?.status === 'number' ? entry.response.status : 0,
       timeMs: typeof entry.time === 'number' ? Math.round(entry.time) : 0,

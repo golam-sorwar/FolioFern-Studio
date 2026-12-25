@@ -1,7 +1,97 @@
 //! Shared secret detection for developer tools that mask HAR captures and `.env` values.
 
+use regex::Regex;
+use std::sync::LazyLock;
+
 /// Placeholder written for redacted values.
 pub(crate) const REDACTED_VALUE: &str = "[REDACTED]";
+
+static PROSE_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)\b((?:(?:api|access|private|secret|master|signing|encryption|client|auth|session|refresh|reset|verification|recovery|bearer)\s+)?(?:password|passwd|passcode|secret|token|apikey|key|credential|cookie|session|otp|pin|jwt))\b(\s+(?:is|was)\s+|\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>()"']+)"#,
+    )
+    .expect("valid prose secret pattern")
+});
+
+pub(crate) fn prose_secret_re() -> &'static Regex {
+    &PROSE_SECRET_RE
+}
+
+/// Common status adjectives that follow "password is ..." in non-secret messages.
+pub(crate) fn prose_value_is_benign(raw: &str, is_verb: bool) -> bool {
+    let trimmed = raw.trim().trim_matches(['"', '\'']).trim_end_matches(['.', '!', '?']);
+    if trimmed.is_empty() || trimmed == REDACTED_VALUE {
+        return true;
+    }
+    if !is_verb {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "required"
+            | "invalid"
+            | "expired"
+            | "missing"
+            | "empty"
+            | "incorrect"
+            | "wrong"
+            | "valid"
+            | "set"
+            | "unset"
+            | "masked"
+            | "redacted"
+            | "hidden"
+            | "changed"
+            | "updated"
+            | "reset"
+            | "not"
+            | "too"
+            | "none"
+            | "null"
+            | "true"
+            | "false"
+            | "ok"
+            | "enabled"
+            | "disabled"
+            | "accepted"
+            | "rejected"
+            | "denied"
+            | "granted"
+            | "verified"
+            | "unverified"
+            | "checked"
+            | "unchecked"
+            | "unknown"
+    )
+}
+
+fn percent_decode_lossy(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
 
 fn split_words(name: &str) -> Vec<String> {
     let chars: Vec<char> = name.chars().collect();
@@ -264,6 +354,55 @@ pub(crate) fn path_segment_sensitive(part: &str) -> bool {
     PARTS.iter().any(|p| norm.contains(p))
 }
 
+/// Whether one piece of a path, field name or key has the shape of a credential.
+pub(crate) fn segment_looks_like_secret(part: &str) -> bool {
+    let part = part.trim();
+    if part.len() < 8 || part.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if looks_like_jwt(part) || has_known_prefix(part) || value_looks_opaque(part) {
+        return true;
+    }
+    let bytes = part.as_bytes();
+    let upper = bytes.iter().any(u8::is_ascii_uppercase);
+    let lower = bytes.iter().any(u8::is_ascii_lowercase);
+    let digit = bytes.iter().any(u8::is_ascii_digit);
+    let separator = bytes.iter().any(|b| matches!(b, b'_' | b'-' | b'.'));
+    if part.len() >= 12 && upper && digit {
+        return true;
+    }
+    if part.len() >= 12 && upper && !lower && separator {
+        return true;
+    }
+    if part.len() >= 16 && upper && !lower {
+        return true;
+    }
+    if part.len() >= 16
+        && digit
+        && (upper || lower)
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return true;
+    }
+    false
+}
+
+/// Whether a field, header or key name itself carries a credential-like value.
+pub(crate) fn name_looks_like_secret(name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    if text_has_secret(name) || value_has_credential_shape(name) {
+        return true;
+    }
+    name.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-' | '.'))
+        .filter(|part| !part.is_empty())
+        .any(segment_looks_like_secret)
+}
+
 pub(crate) fn host_is_webhook(host: &str) -> bool {
     let host = host.trim_matches(['[', ']', '.']).to_ascii_lowercase();
     let host = host.split(':').next().unwrap_or(&host);
@@ -442,19 +581,31 @@ pub(crate) fn url_has_secret(raw: &str) -> bool {
     if host_is_webhook(&host) {
         return true;
     }
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    for (i, part) in segments.iter().enumerate() {
-        if path_segment_sensitive(part) && (i + 1 < segments.len() || part.contains([':', '='])) {
-            return true;
+    let check_segments = |p: &str| -> bool {
+        let segments: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+        for (i, part) in segments.iter().enumerate() {
+            if segment_looks_like_secret(part) {
+                return true;
+            }
+            if path_segment_sensitive(part) && (i + 1 < segments.len() || part.contains([':', '='])) {
+                return true;
+            }
+            let lower = part.to_ascii_lowercase();
+            if lower.starts_with("bot") && lower.len() > 8 && lower.bytes().any(|b| b.is_ascii_digit()) {
+                return true;
+            }
         }
-        let lower = part.to_ascii_lowercase();
-        if lower.starts_with("bot") && lower.len() > 8 && lower.bytes().any(|b| b.is_ascii_digit()) {
-            return true;
-        }
+        false
+    };
+    if check_segments(path) || (path.contains('%') && check_segments(&percent_decode_lossy(path))) {
+        return true;
     }
     if let Some(query) = query {
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             if let Some((key, val)) = pair.split_once('=') {
+                if name_looks_like_secret(key) {
+                    return true;
+                }
                 if val == REDACTED_VALUE {
                     continue;
                 }
@@ -464,7 +615,9 @@ pub(crate) fn url_has_secret(raw: &str) -> bool {
                 if query_value_secret(val) {
                     return true;
                 }
-            } else if pair != REDACTED_VALUE && (key_sensitive(pair) || !plain_key(pair)) {
+            } else if pair != REDACTED_VALUE
+                && (key_sensitive(pair) || name_looks_like_secret(pair) || !plain_key(pair))
+            {
                 return true;
             }
         }
@@ -514,7 +667,8 @@ pub(crate) fn text_has_secret(text: &str) -> bool {
     if value_has_credential_shape(trimmed) {
         return true;
     }
-    for token in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '"' | '\'' | '<' | '>' | '(' | ')'))
+    for token in
+        text.split(|c: char| c.is_whitespace() || matches!(c, '&' | ',' | ';' | '"' | '\'' | '<' | '>' | '(' | ')'))
     {
         let token = token.trim_end_matches(['.', ':']);
         if token.is_empty() {
@@ -524,9 +678,20 @@ pub(crate) fn text_has_secret(text: &str) -> bool {
             return true;
         }
         if let Some((key, val)) = token.split_once(['=', ':']) {
+            if name_looks_like_secret(key) {
+                return true;
+            }
             if key_sensitive(key) && !val.trim().is_empty() && val.trim() != REDACTED_VALUE {
                 return true;
             }
+        }
+    }
+    for caps in PROSE_SECRET_RE.captures_iter(text) {
+        let sep = &caps[2];
+        let val = &caps[3];
+        let is_verb = !sep.contains(':') && !sep.contains('=');
+        if !prose_value_is_benign(val, is_verb) {
+            return true;
         }
     }
     false
@@ -577,6 +742,13 @@ mod tests {
             assert!(!url_has_secret(url), "{url}");
         }
         assert!(url_has_secret("https://example.test/reset:MARKER"));
+        assert!(url_has_secret(
+            "https://example.test/users/S3cr3tUsersPath06_4kE7rT2sQ9kU1mO5/profile"
+        ));
+        assert!(url_has_secret("/users/S3cr3tUsersPath06_4kE7rT2sQ9kU1mO5/profile"));
+        assert!(name_looks_like_secret("X-Custom-S3cr3tHeaderName02_8gJ3nP6wU5oT7mQ9"));
+        assert!(!name_looks_like_secret("Authorization"));
+        assert!(!url_has_secret("https://example.test/images/photo-600x600.jpg"));
         assert!(value_has_credential_shape("Bearer abc123"));
         assert!(value_has_credential_shape("sk_live_example_998877"));
         assert!(value_has_credential_shape(

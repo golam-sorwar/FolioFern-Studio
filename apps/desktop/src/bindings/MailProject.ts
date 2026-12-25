@@ -2,12 +2,4 @@
 import type { MailRoutingRule } from "./MailRoutingRule";
 import type { MailSimulationRule } from "./MailSimulationRule";
 
-export type MailProject = { id: string, name: string, color: string, smtpHost: string, smtpPort: number, apiHost: string, apiPort: number, authRequired: boolean, smtpUser: string, smtpPassword: string, autoStart: boolean, 
-/**
- * 0 keeps messages until they are deleted.
- */
-retentionDays: number, 
-/**
- * 0 keeps every message.
- */
-maxMessages: number, notifications: boolean, routingRules: Array<MailRoutingRule>, simulations: Array<MailSimulationRule>, };
+export type MailProject = { id: string, name: string, color: string, smtpHost: string, smtpPort: number, apiHost: string, apiPort: number, authRequired: boolean, smtpUser: string, smtpPassword: string, autoStart: boolean, retentionDays: number, maxMessages: number, notifications: boolean, routingRules: Array<MailRoutingRule>, simulations: Array<MailSimulationRule>, };
