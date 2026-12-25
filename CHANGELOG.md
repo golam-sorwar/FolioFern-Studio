@@ -14,6 +14,7 @@
 
 ## Application · Unreleased
 
+- Logs and masked reports hide the whole value after a secret name, also in JSON inside JSON, lines that were cut off and names you add yourself. Dates and long numbers stay readable. Very long lines no longer hold up the window.
 - Large logs keep stack traces with blank lines together, and reading stops with a message if the file changes.
 
 - Read large logs in sections, search ahead and save a masked report across the whole file. Open and convert UTF-16, Windows-1252 and ISO-8859-1 text without silently replacing characters.

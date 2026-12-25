@@ -1132,6 +1132,8 @@ export function isSecretEnvKey(key: string): boolean {
 }
 
 const JWT_RE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/;
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$/;
+const ISO_DATE_HOUR_RE = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}$/;
 const KNOWN_TOKEN_RE =
   /(?:sk_(?:live|test)_|sk-proj-|sk-[A-Za-z0-9_-]{16,}|rk_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|dop_v1_|npm_|pypi-|hf_)[A-Za-z0-9_./+=-]{4,}|(?:AKIA|ASIA)[A-Z0-9]{12,}|AIza[A-Za-z0-9_-]{16,}|ya29\.[A-Za-z0-9_-]{8,}|SG\.[A-Za-z0-9_-]{8,}/;
 const PEM_BLOCK_RE = /-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----/;
@@ -1230,8 +1232,38 @@ function hasKnownPrefix(value: string): boolean {
   return (trimmed.startsWith('ya29.') || trimmed.startsWith('SG.')) && trimmed.length >= 12;
 }
 
+function isIsoTimestamp(value: string): boolean {
+  return ISO_TIMESTAMP_RE.test(value.trim());
+}
+
+function isIsoDateHourPrefix(value: string): boolean {
+  return ISO_DATE_HOUR_RE.test(value.trim());
+}
+
+function unwrapBracketedTimestamp(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
+}
+
+function isPlainTimestampAssignment(raw: string): boolean {
+  const trimmed = raw.trim();
+  const sep = trimmed.search(/[=:]/);
+  if (sep <= 0) return false;
+  const key = trimmed.slice(0, sep);
+  const value = trimmed.slice(sep + 1);
+  return isIsoTimestamp(value) && /^[A-Za-z0-9_.-]+$/.test(key) && !keySensitive(key) && !nameLooksLikeSecret(key);
+}
+
 function valueLooksOpaque(value: string): boolean {
-  if (value.length < 20 || /\s/.test(value) || value.includes('://') || value.startsWith('/') || /[?&]/.test(value)) return false;
+  if (
+    value.length < 20 ||
+    /\s/.test(value) ||
+    value.includes('://') ||
+    value.startsWith('/') ||
+    /[?&]/.test(value) ||
+    isIsoTimestamp(unwrapBracketedTimestamp(value))
+  )
+    return false;
   const hasUpper = /[A-Z]/.test(value);
   const hasLower = /[a-z]/.test(value);
   const hasDigit = /[0-9]/.test(value);
@@ -1361,6 +1393,8 @@ function pathSegmentSensitive(part: string): boolean {
 function segmentLooksLikeSecret(part: string): boolean {
   const segment = part.trim();
   if (segment.length < 8 || /\s/.test(segment)) return false;
+  // ISO-8601 timestamps and their date-hour prefixes pair an uppercase T with digits, not credentials.
+  if (isIsoDateHourPrefix(segment) || isIsoTimestamp(segment)) return false;
   if (looksLikeJwt(segment) || hasKnownPrefix(segment) || valueLooksOpaque(segment)) return true;
   const upper = /[A-Z]/.test(segment);
   const lower = /[a-z]/.test(segment);
@@ -1375,7 +1409,7 @@ function segmentLooksLikeSecret(part: string): boolean {
 function nameLooksLikeSecret(name: string): boolean {
   const trimmed = name.trim();
   if (/^(?:Content-Security-Policy|Access-Control-Allow-Origin)$/i.test(trimmed)) return false;
-  if (!trimmed) return false;
+  if (!trimmed || isIsoDateHourPrefix(trimmed) || isIsoTimestamp(trimmed)) return false;
   if (textHasSecret(trimmed) || valueHasCredentialShape(trimmed)) return true;
   return trimmed
     .split(/[^A-Za-z0-9_.-]+/)
@@ -1499,7 +1533,9 @@ function urlHasSecret(raw: string): boolean {
 
 function valueHasCredentialShape(raw: string): boolean {
   const value = raw.trim();
-  if (!value) return false;
+  if (!value || isIsoTimestamp(unwrapBracketedTimestamp(value)) || isPlainTimestampAssignment(value)) return false;
+  const json = jsonHasSecret(value);
+  if (json !== null) return json;
   if (AUTH_SCHEME_RE.test(value) || looksLikeJwt(value) || hasKnownPrefix(value)) return true;
   if ((value.includes('://') || value.startsWith('/') || value.includes('/')) && urlHasSecret(value)) return true;
   if (value.includes('@') && (value.split(/\s+/)[0] ?? '').includes(':')) return true;
@@ -1510,10 +1546,13 @@ function valueHasCredentialShape(raw: string): boolean {
 function textHasSecret(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
+  if (isIsoTimestamp(unwrapBracketedTimestamp(trimmed)) || isPlainTimestampAssignment(trimmed)) return false;
+  const json = jsonHasSecret(trimmed);
+  if (json !== null) return json;
   if (valueHasCredentialShape(trimmed)) return true;
   for (const rawToken of text.split(/[\s&,;"'<>()]+/)) {
     const token = rawToken.replace(/[.:]+$/g, '');
-    if (!token) continue;
+    if (!token || isIsoTimestamp(unwrapBracketedTimestamp(token)) || isPlainTimestampAssignment(token)) continue;
     if (valueHasCredentialShape(token)) return true;
     const sep = token.search(/[=:]/);
     if (sep > 0) {
@@ -1771,6 +1810,234 @@ function redactFormBody(body: string): string | null {
     .join('&');
 }
 
+interface JsonMasking {
+  hidden: (key: string) => boolean;
+  text: (value: string) => string;
+}
+
+/** Deeper than this the text is hidden as a whole instead of being followed. */
+const DEEPEST_JSON = 256;
+const JSON_LITERAL_RE = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+
+/**
+ * Reads the JSON object or array that starts at `from` and masks its names and values one by one. All else,
+ * such as long numbers and repeated names, stays as written. `out` is null when this is not JSON.
+ */
+function maskJsonAt(text: string, from: number, rules: JsonMasking): { end: number; out: string | null; deep?: boolean } {
+  let at = from;
+  let out = '';
+  let copied = from;
+  let deep = false;
+  const replace = (start: number, value: string) => {
+    out += text.slice(copied, start) + JSON.stringify(value);
+    copied = at;
+  };
+  const space = () => {
+    while (text[at] === ' ' || text[at] === '\t' || text[at] === '\n' || text[at] === '\r') at += 1;
+  };
+  const string = (): string | null => {
+    const start = at;
+    let escaped = false;
+    for (at += 1; at < text.length && text[at] !== '"'; at += 1) {
+      if (text[at] !== '\\') continue;
+      escaped = true;
+      at += 1;
+    }
+    if (at >= text.length) return null;
+    at += 1;
+    if (!escaped) return text.slice(start + 1, at - 1);
+    try {
+      // Programs also write raw tabs and colour codes, which strict JSON refuses.
+      const strict = text
+        .slice(start, at)
+        .replace(/[\u0000-\u001f]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+      return JSON.parse(strict) as string;
+    } catch {
+      return null;
+    }
+  };
+  // `quiet` reads over a value that is about to be hidden.
+  const value = (depth: number, quiet: boolean): boolean => {
+    const open = text[at];
+    const start = at;
+    if (open === '"') {
+      const plain = string();
+      if (plain === null) return false;
+      const masked = quiet ? plain : rules.text(plain);
+      if (masked !== plain) replace(start, masked);
+      return true;
+    }
+    if (open !== '{' && open !== '[') {
+      JSON_LITERAL_RE.lastIndex = at;
+      const found = JSON_LITERAL_RE.exec(text);
+      if (!found) return false;
+      at += found[0].length;
+      if (!quiet && found[0].length >= 20 && valueHasCredentialShape(found[0])) replace(start, MASKED_SECRET);
+      return true;
+    }
+    if (depth >= DEEPEST_JSON) {
+      deep = true;
+      return false;
+    }
+    const close = open === '{' ? '}' : ']';
+    at += 1;
+    space();
+    if (text[at] === close) {
+      at += 1;
+      return true;
+    }
+    for (;;) {
+      let hide = false;
+      if (open === '{') {
+        const nameStart = at;
+        const name = text[at] === '"' ? string() : null;
+        if (name === null) return false;
+        if (!quiet) {
+          const masked = nameLooksLikeSecret(name) ? MASKED_SECRET : rules.text(name);
+          hide = masked === MASKED_SECRET || rules.hidden(name);
+          if (masked !== name) replace(nameStart, masked);
+        }
+        space();
+        if (text[at] !== ':') return false;
+        at += 1;
+        space();
+      }
+      const valueStart = at;
+      if (!value(depth + 1, quiet || hide)) return false;
+      if (hide && !isMaskedValue(text.slice(valueStart, at))) replace(valueStart, MASKED_SECRET);
+      space();
+      const next = text[at];
+      at += 1;
+      if (next === close) return true;
+      if (next !== ',') return false;
+      space();
+    }
+  };
+  const read = value(0, false);
+  return { end: Math.min(at, text.length), out: read ? out + text.slice(copied, at) : null, deep };
+}
+
+/** Whether a whole JSON object or array holds a secret; null when the text is not one. */
+function jsonHasSecret(text: string): boolean | null {
+  if (!/^[{[]/.test(text) || !/[}\]]$/.test(text)) return null;
+  const read = maskJsonAt(text, 0, { hidden: keySensitive, text: (value) => maskText(value) });
+  if (read.deep) return true;
+  return read.out === null || read.end < text.length ? null : read.out !== text;
+}
+
+/** More backslashes than this before a quote mean text wrapped too often to follow. */
+const DEEPEST_QUOTE = 63;
+
+/** Where a quoted value ends. Its quotes may be escaped, once for each time the text was wrapped in another. */
+function quotedEnd(text: string, start: number, delimiter: number): number {
+  const quote = text[start + delimiter - 1]!;
+  const level = delimiter - 1;
+  for (let i = text.indexOf(quote, start + delimiter); i >= 0; i = text.indexOf(quote, i + 1)) {
+    let slashes = 0;
+    while (i - 1 - slashes >= start + delimiter && text[i - 1 - slashes] === '\\') slashes += 1;
+    if (slashes < level) return i - slashes;
+    if ((slashes - level) % (2 * (level + 1)) === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/**
+ * Masks the value after each hidden name in text that is not sound JSON, such as a line that was cut off.
+ * A value whose end is not clear is hidden to the end of the text. With `quoted`, only pairs where the name
+ * or the value is in quotes are masked.
+ */
+function maskPairs(text: string, hidden: (name: string, before: string) => boolean, quoted: boolean): string {
+  let out = '';
+  let copied = 0;
+  const separator = /[:=]/g;
+  for (let found = separator.exec(text); found; found = separator.exec(text)) {
+    let end = found.index;
+    while (end > copied && /\s/.test(text[end - 1]!)) end -= 1;
+    let wrap = '';
+    const quote = text[end - 1];
+    if (end > copied && (quote === '"' || quote === "'")) {
+      let start = end - 1;
+      while (start > copied && text[start - 1] === '\\') start -= 1;
+      wrap = text.slice(start, end);
+      end = start;
+    }
+    const reach = text.slice(Math.max(copied, end - 256), end);
+    const name = wrap ? reach.slice(reach.lastIndexOf(quote!) + 1) : /[A-Za-z0-9_.-]*$/.exec(reach)![0];
+    const plain = name.replace(/\\+u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (!hidden(plain, wrap ? plain : reach)) continue;
+
+    let start = found.index + 1;
+    while (start < text.length && /\s/.test(text[start]!)) start += 1;
+    let slashes = 0;
+    while (text[start + slashes] === '\\') slashes += 1;
+    const first = text[start + slashes];
+    const wrapped = first === '"' || first === "'";
+    if (start >= text.length || (quoted && !wrap && !wrapped)) continue;
+    const known = [MASKED_SECRET, '[REDACTED]'].find((m) => text.startsWith(m, start + (wrapped ? slashes + 1 : 0)));
+    if (known) {
+      separator.lastIndex = start + known.length;
+      continue;
+    }
+    let stop = text.length;
+    if (wrapped) stop = quotedEnd(text, start, slashes + 1);
+    else if (first !== '{' && first !== '[') {
+      const after = (wrap ? /[,}\]\r\n]/g : /[\s&;,<>)"']/g) as RegExp;
+      after.lastIndex = start;
+      stop = after.exec(text)?.index ?? text.length;
+    }
+    if (stop <= start) continue;
+    const shown = wrap && found[0] === ':' ? wrap + MASKED_SECRET + wrap : MASKED_SECRET;
+    out += text.slice(copied, start) + shown;
+    copied = separator.lastIndex = stop;
+  }
+  return out + text.slice(copied);
+}
+
+/** Masks secrets in a piece of text. `custom` names more keys whose values are hidden, also as the end of a longer name. */
+function maskText(text: string, custom: readonly string[] = []): string {
+  const added = custom.map((key) => key.toLowerCase());
+  const isAdded = (name: string) => {
+    const lower = name.toLowerCase();
+    return added.some((key) => lower.endsWith(key));
+  };
+  // Sound JSON is masked by itself and stands in the text as a mark, so that the rules for free text
+  // still see what is around it.
+  const parts: string[] = [];
+  let body = '';
+  let copied = 0;
+  if (/[{[]/.test(text) && !/[\uE000\uE001]/.test(text)) {
+    const rules: JsonMasking = {
+      hidden: (key) => keySensitive(key) || isAdded(key),
+      text: (value) => maskText(value, custom),
+    };
+    // Broken JSON may hold many openings that lead nowhere. They are not all followed to the end.
+    let effort = 4 * text.length + 16384;
+    const opening = /[{[]/g;
+    for (let found = opening.exec(text); found && effort > 0; found = opening.exec(text)) {
+      const read = maskJsonAt(text, found.index, rules);
+      if (read.deep) return MASKED_SECRET;
+      if (read.out === null) {
+        effort -= read.end - found.index + 256;
+        continue;
+      }
+      opening.lastIndex = read.end;
+      // An index such as [0] is ordinary text.
+      if (!text.slice(found.index, read.end).includes('"')) continue;
+      body += text.slice(copied, found.index) + `\uE000${parts.length}\uE001`;
+      parts.push(read.out);
+      copied = read.end;
+    }
+  }
+  body += text.slice(copied);
+  if (body.includes('\\'.repeat(DEEPEST_QUOTE + 1))) return MASKED_SECRET;
+  body = maskPairs(body, (name, before) => keySensitive(name) || isAdded(before), true);
+  body = redactFreeText(body);
+  if (added.length) body = maskPairs(body, (_, before) => isAdded(before), false);
+  return parts.length
+    ? body.replace(/(?:\uE000|%EE%80%80)(\d+)(?:\uE001|%EE%80%81)/g, (_, i: string) => parts[Number(i)]!)
+    : body;
+}
+
 function redactFreeText(body: string): string {
   let out = body.replace(new RegExp(PEM_BLOCK_RE.source, 'g'), MASKED_SECRET);
   out = out.replace(new RegExp(JWT_RE.source, 'g'), MASKED_SECRET);
@@ -1779,7 +2046,9 @@ function redactFreeText(body: string): string {
     /\b(?:bearer|basic|token|apikey|api-key|digest|negotiate|hmac|oauth)\s+[A-Za-z0-9._~+/=-]{4,}/gi,
     MASKED_SECRET,
   );
-  out = out.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, (url) => {
+  // These two take each word once, whether or not it leads to a match, so that one very long word stays quick.
+  out = out.replace(/[a-z][a-z0-9+.-]*(:\/\/[^\s"'<>]+)?/gi, (url, rest?: string) => {
+    if (!rest) return url;
     const masked = maskHarUrl(url);
     return masked.maskedCount > 0 ? masked.url : url;
   });
@@ -1789,8 +2058,11 @@ function redactFreeText(body: string): string {
     return masked.maskedCount > 0 ? prefix + masked.url : prefix + MASKED_SECRET;
   });
   out = out.replace(
-    /([A-Za-z0-9_.-]+)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>"']+)/g,
-    (match, key: string, sep: string, raw: string) => {
+    /([A-Za-z0-9_.-]+)(?:(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s&;,<>"']+))?/g,
+    (match, key: string, sep?: string, raw?: string) => {
+      if (!sep || !raw) return match;
+      // Do not treat the time component of an ISO-8601 timestamp as a key:value assignment.
+      if (sep === ':' && isIsoTimestamp(match.replace(/[\]):]{1,2}$/, ''))) return match;
       const value = raw.replace(/^["']|["']$/g, '');
       if (nameLooksLikeSecret(key)) return MASKED_SECRET;
       if (!isMaskedValue(value) && (keySensitive(key) || valueHasCredentialShape(value) || textHasSecret(value))) {
@@ -1807,14 +2079,14 @@ function redactFreeText(body: string): string {
   return textHasSecret(out) ? MASKED_SECRET : out;
 }
 
-export function maskLogLine(line: string, revealSecrets = false): string {
+export function maskLogLine(line: string, revealSecrets = false, customKeys: readonly string[] = []): string {
   if (revealSecrets || !line) return line;
-  return redactFreeText(line);
+  return maskText(line, customKeys);
 }
 
 function maskScalarText(text: string): string {
   if (nameLooksLikeSecret(text)) return MASKED_SECRET;
-  const cleaned = redactFreeText(text);
+  const cleaned = maskText(text);
   return cleaned !== text ? cleaned : text;
 }
 
@@ -1827,7 +2099,7 @@ function redactBodySecrets(body: string): string {
   }
   const form = redactFormBody(body);
   if (form !== null) return form;
-  return redactFreeText(body);
+  return maskText(body);
 }
 
 export interface HarHeaderView {

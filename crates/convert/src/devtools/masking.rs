@@ -1,6 +1,7 @@
 //! Shared secret detection for developer tools that mask HAR captures and `.env` values.
 
 use regex::Regex;
+use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::sync::LazyLock;
 
 /// Placeholder written for redacted values.
@@ -12,6 +13,37 @@ static PROSE_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid prose secret pattern")
 });
+
+static ISO_TIMESTAMP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$")
+        .expect("valid ISO timestamp pattern")
+});
+
+static ISO_DATE_HOUR_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}[Tt ]\d{2}$").expect("valid ISO date-hour prefix pattern"));
+
+fn is_iso_timestamp(value: &str) -> bool {
+    ISO_TIMESTAMP_RE.is_match(value.trim())
+}
+
+fn is_iso_date_hour_prefix(value: &str) -> bool {
+    ISO_DATE_HOUR_RE.is_match(value.trim())
+}
+
+fn unwrap_bracketed_timestamp(value: &str) -> &str {
+    let trimmed = value.trim();
+    trimmed
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(trimmed)
+}
+
+fn is_plain_timestamp_assignment(raw: &str) -> bool {
+    let Some((key, value)) = raw.trim().split_once(['=', ':']) else {
+        return false;
+    };
+    !key.is_empty() && is_iso_timestamp(value) && plain_key(key) && !key_sensitive(key) && !name_looks_like_secret(key)
+}
 
 pub(crate) fn prose_secret_re() -> &'static Regex {
     &PROSE_SECRET_RE
@@ -403,6 +435,10 @@ pub(crate) fn segment_looks_like_secret(part: &str) -> bool {
     if part.len() < 8 || part.chars().any(char::is_whitespace) {
         return false;
     }
+    // ISO-8601 timestamps and their date-hour prefixes pair an uppercase T with digits, not credentials.
+    if is_iso_date_hour_prefix(part) || is_iso_timestamp(part) {
+        return false;
+    }
     if looks_like_jwt(part) || has_known_prefix(part) || value_looks_opaque(part) {
         return true;
     }
@@ -439,7 +475,7 @@ pub(crate) fn name_looks_like_secret(name: &str) -> bool {
     {
         return false;
     }
-    if name.is_empty() {
+    if name.is_empty() || is_iso_date_hour_prefix(name) || is_iso_timestamp(name) {
         return false;
     }
     if text_has_secret(name) || value_has_credential_shape(name) {
@@ -540,6 +576,7 @@ fn value_looks_opaque(value: &str) -> bool {
         || value.contains("://")
         || value.starts_with('/')
         || value.contains(['?', '&'])
+        || is_iso_timestamp(unwrap_bracketed_timestamp(value))
     {
         return false;
     }
@@ -720,11 +757,89 @@ pub(crate) fn plain_key(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
+/// Whether a whole JSON object or array holds a secret, judged by its names and values one by one.
+/// `None` when the text is not one.
+fn json_has_secret(text: &str) -> Option<bool> {
+    let wrapped = |open: char, close: char| text.starts_with(open) && text.ends_with(close);
+    if !wrapped('{', '}') && !wrapped('[', ']') {
+        return None;
+    }
+    // A name written twice would drop its first value, so the names and values are read as they come.
+    let mut found = false;
+    let mut reader = serde_json::Deserializer::from_str(text);
+    JsonSecrets { found: &mut found }.deserialize(&mut reader).ok()?;
+    reader.end().ok()?;
+    Some(found)
+}
+
+struct JsonSecrets<'a> {
+    found: &'a mut bool,
+}
+
+impl<'de> DeserializeSeed<'de> for JsonSecrets<'_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, reader: D) -> Result<(), D::Error> {
+        reader.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for JsonSecrets<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_str<E>(self, value: &str) -> Result<(), E> {
+        *self.found |= value != REDACTED_VALUE && text_has_secret(value);
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
+        while items
+            .next_element_seed(JsonSecrets {
+                found: &mut *self.found,
+            })?
+            .is_some()
+        {}
+        Ok(())
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<(), A::Error> {
+        while let Some(name) = entries.next_key::<String>()? {
+            let hidden = name != REDACTED_VALUE && (key_sensitive(&name) || name_looks_like_secret(&name));
+            if hidden {
+                let value: serde_json::Value = entries.next_value()?;
+                *self.found |= value != REDACTED_VALUE;
+            } else {
+                entries.next_value_seed(JsonSecrets {
+                    found: &mut *self.found,
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Whether a complete value looks like a credential, token, webhook or reset link.
 pub(crate) fn value_has_credential_shape(raw: &str) -> bool {
     let value = raw.trim();
-    if value.is_empty() {
+    if value.is_empty() || is_iso_timestamp(unwrap_bracketed_timestamp(value)) || is_plain_timestamp_assignment(value) {
         return false;
+    }
+    if let Some(found) = json_has_secret(value) {
+        return found;
     }
     if looks_like_auth_scheme(value) || looks_like_jwt(value) || has_known_prefix(value) {
         return true;
@@ -747,6 +862,12 @@ pub(crate) fn text_has_secret(text: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
+    if is_iso_timestamp(unwrap_bracketed_timestamp(trimmed)) || is_plain_timestamp_assignment(trimmed) {
+        return false;
+    }
+    if let Some(found) = json_has_secret(trimmed) {
+        return found;
+    }
     if value_has_credential_shape(trimmed) {
         return true;
     }
@@ -754,7 +875,10 @@ pub(crate) fn text_has_secret(text: &str) -> bool {
         text.split(|c: char| c.is_whitespace() || matches!(c, '&' | ',' | ';' | '"' | '\'' | '<' | '>' | '(' | ')'))
     {
         let token = token.trim_end_matches(['.', ':']);
-        if token.is_empty() {
+        if token.is_empty()
+            || is_iso_timestamp(unwrap_bracketed_timestamp(token))
+            || is_plain_timestamp_assignment(token)
+        {
             continue;
         }
         if value_has_credential_shape(token) {
@@ -841,5 +965,57 @@ mod tests {
         assert!(!value_has_credential_shape("production"));
         assert!(text_has_secret("token=MARKER"));
         assert!(!text_has_secret("text/plain"));
+    }
+
+    #[test]
+    fn iso_timestamps_are_not_flagged_as_secrets() {
+        for prefix in ["2026-01-15T10", "2026-01-15t10", "2026-01-15T10:20:01Z"] {
+            assert!(!segment_looks_like_secret(prefix), "{prefix}");
+            assert!(!name_looks_like_secret(prefix), "{prefix}");
+        }
+        for sample in [
+            "2026-01-15T10:20:01Z",
+            "2026-01-15T10:20:01.123+05:30",
+            "2026-01-15T10:20:01.456789-04:00",
+            "2026-09-18T14:37:56.8294135Z",
+            "1987-06-25T14:39:08.523467+09:30",
+            "[2026-09-18T14:37:56.8294135Z]",
+            "2026-01-15 10:20:01Z",
+            "timestamp=2026-01-15T10:20:01Z",
+            "2026-01-15T10:20:01Z INFO Server started on port 8080",
+            r#"{"timestamp":"2026-01-15T10:20:01Z","level":"INFO","message":"ok"}"#,
+            "2026-01-15T10:20:01.123+05:30 WARN retry=2",
+            "2026-01-15T10:20:01.456789-04:00 ERROR failed",
+            "2026-01-15 10:20:01Z INFO started",
+        ] {
+            assert!(!value_has_credential_shape(sample), "{sample}");
+            assert!(!text_has_secret(sample), "{sample}");
+        }
+        // Secrets adjacent to or prefixed with timestamp-like text must still be caught.
+        let prefixed = ["2026-01-15T10", "sk_live_example_9988"].join("_");
+        let suffixed = ["2026-01-15T10:20:01Z", "S3cr3tValue09_2mX5"].join("-");
+        let opaque = ["2026-01-15T10", "aB3dE6fG9hI2jK5lM8nO1pQ4"].join(":");
+        assert!(segment_looks_like_secret(&prefixed));
+        assert!(name_looks_like_secret(&prefixed));
+        assert!(text_has_secret(&prefixed));
+        assert!(text_has_secret(&suffixed));
+        assert!(text_has_secret(&opaque));
+        assert!(text_has_secret("2026-01-15T10:20:01Z ERROR password=blue_door"));
+        assert!(text_has_secret("password=2026-01-15T10:20:01Z"));
+        assert!(text_has_secret(
+            r#"{"timestamp":"2026-01-15T10:20:01Z","password":"blue door"}"#
+        ));
+    }
+    #[test]
+    fn texts_shared_with_the_page_are_judged_the_same_way() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/devtools-masking.json")).unwrap();
+        for (list, secret) in [("secretTexts", true), ("plainTexts", false)] {
+            for text in cases[list].as_array().unwrap() {
+                let text = text.as_str().unwrap();
+                assert_eq!(text_has_secret(text), secret, "{text}");
+            }
+        }
+        assert!(text_has_secret(r#"{"password":"blue","password":"[REDACTED]"}"#));
     }
 }

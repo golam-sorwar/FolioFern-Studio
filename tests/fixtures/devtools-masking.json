@@ -184,5 +184,33 @@
     "APP_NAME": "local app",
     "DB_NAME": "inventory",
     "AUTHOR": "demo"
-  }
+  },
+  "secretTexts": [
+    "ERROR Upload{user=7, ref=aB3dE6fG9hI2jK5lM8nO1pQ4}",
+    "config: {ref: aB3dE6fG9hI2jK5lM8nO1pQ4}",
+    "{\"level\":\"ERROR\",\"ref\":aB3dE6fG9hI2jK5lM8nO1pQ4}",
+    "{aB3dE6fG9hI2jK5lM8nO1pQ4}",
+    "aB3dE6fG9h\"I2jK5lM8nO1pQ4",
+    "{\"note\":\"aB3dE6fG9hI2jK5lM8nO1pQ4\"}",
+    "{\"password\":\"blue\"}",
+    "{\"a\":[{\"api_key\":7}]}",
+    "{\"msg\":\"{\\\"password\\\":\\\"blue\\\"}\"}",
+    "2026-01-15T10:20:01Z ERROR password=blue",
+    "password=2026-01-15T10:20:01Z",
+    "{\"password\":\"2026-01-15T10:20:01Z\"}",
+    "2026-01-15T10_sk_live_example_9988",
+    "2026-01-15T10:20:01Z-S3cr3tValue09_2mX5",
+    "2026-01-15T10:aB3dE6fG9hI2jK5lM8nO1pQ4"
+  ],
+  "plainTexts": [
+    "2026-01-15T10:20:01Z",
+    "2026-01-15T10:20:01.123+05:30",
+    "2026-09-18T14:37:56.8294135Z",
+    "[2026-09-18T14:37:56.8294135Z]",
+    "timestamp=2026-01-15T10:20:01Z",
+    "2026-01-15T10:20:01Z INFO Server started on port 8080",
+    "{\"timestamp\":\"2026-01-15T10:20:01Z\",\"level\":\"INFO\",\"message\":\"ok\"}",
+    "{\"id\":9007199254740993,\"level\":\"INFO\",\"ok\":true}",
+    "[\"2026-01-15T10:20:01Z\",1,null]"
+  ]
 }

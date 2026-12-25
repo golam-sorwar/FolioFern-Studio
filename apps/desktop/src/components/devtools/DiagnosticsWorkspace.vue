@@ -24,6 +24,7 @@ import {
   filterLogEntries,
   foldRepeatedEvents,
   inspectJwtDetailed,
+  maskedMessage,
   maskWithCustomKeys,
   maskedEventJson,
   parseLogEntries,
@@ -883,13 +884,13 @@ defineExpose({
                   {{ ev.severity }}
                 </span>
                 <span class="ev-line">L{{ ev.lineStart }}</span>
-                <span class="ev-msg">{{ maskWithCustomKeys(ev.message, customSecretKeys, revealSecrets) }}</span>
+                <span class="ev-msg">{{ maskedMessage(ev, customSecretKeys, revealSecrets) }}</span>
               </button>
             </template>
             <template v-else>
               <div v-for="g in foldedLogs.slice(logStart, logStart + logPageSize)" :key="g.key" class="event-row">
                 <span class="dt-chip warn">×{{ g.count }}</span>
-                <span class="ev-msg">{{ maskWithCustomKeys(g.message, customSecretKeys, revealSecrets) }}</span>
+                <span class="ev-msg">{{ maskedMessage(g.events[0]!, customSecretKeys, revealSecrets) }}</span>
               </div>
             </template>
           </div>
