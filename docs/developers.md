@@ -42,7 +42,7 @@ npm run build
 npm run preview
 ```
 
-Follow the printed local URL including `/QuireHut/`. Run `npm run dev` for live editing. Keep screenshots synthetic and check both themes at a narrow width. Commit the Markdown and relevant source files. Generated output stays local.
+Follow the printed local URL. Run `npm run dev` for live editing. Keep screenshots synthetic and check both themes at a narrow width. Commit the Markdown and relevant source files. Generated output stays local.
 
 ## Test and submit
 

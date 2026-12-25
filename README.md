@@ -11,7 +11,7 @@ Free and open source for Windows, macOS and Linux. Works offline, without an acc
 [![Tests](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/golam-sorwar/QuireHut/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 
-**[Website](https://golam-sorwar.github.io/QuireHut/)** · [What it does](#what-it-does) · [Download](#download) · [First steps](#first-steps) · [For developers and IT](#for-developers-and-it)
+**[Website](https://quirehut.golamsorwar.com/)** · [What it does](#what-it-does) · [Download](#download) · [First steps](#first-steps) · [For developers and IT](#for-developers-and-it)
 
 </div>
 
@@ -41,7 +41,7 @@ QuireHut brings the file jobs of a working day into one desktop app: correct a c
 | **Cut and convert video** | **Write with a live preview** |
 | ![A video preview above a timeline with adjustable start and end points, beside format and size settings](docs/screenshots/video.webp) | ![Markdown source for a garden plan beside a live preview of its table and flowchart](docs/screenshots/markdown.webp) |
 
-The pictures show the version in development. [Step-by-step guides](https://golam-sorwar.github.io/QuireHut/tools.html) · [Supported formats](docs/formats.md) · [What it can't do yet](docs/limitations.md)
+The pictures show the version in development. [Step-by-step guides](https://quirehut.golamsorwar.com/tools.html) · [Supported formats](docs/formats.md) · [What it can't do yet](docs/limitations.md)
 
 <a id="install"></a>
 

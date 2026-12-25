@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 
-export const site = 'https://golam-sorwar.github.io/QuireHut/'
+export const site = 'https://quirehut.golamsorwar.com/'
 export const repo = 'https://github.com/golam-sorwar/QuireHut'
 const releaseAssets = JSON.parse(readFileSync(new URL('./release-assets.json', import.meta.url), 'utf8'))
 

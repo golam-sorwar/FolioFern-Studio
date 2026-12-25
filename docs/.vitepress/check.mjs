@@ -1,4 +1,4 @@
-// Check the rendered URLs, including anchors and the /QuireHut/ project prefix.
+// Check the rendered URLs, including anchors. The site is at the top of its own domain.
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { everyday, technical } from './audience.mjs'
@@ -6,7 +6,7 @@ import { everyday, technical } from './audience.mjs'
 const dist = '.vitepress/dist'
 const files = new Set(readdirSync(dist, { recursive: true }).map(name => name.replaceAll('\\', '/')))
 const pages = new Map([...files].filter(f => f.endsWith('.html')).map(f => [f, readFileSync(join(dist, f), 'utf8')]))
-const root = new URL('https://golam-sorwar.github.io/QuireHut/')
+const root = new URL('https://quirehut.golamsorwar.com/')
 let checked = 0
 for (const [file, html] of pages) {
   for (const [, path] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {

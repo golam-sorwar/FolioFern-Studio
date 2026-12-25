@@ -33,7 +33,7 @@ const technicalPages = [
 export default defineConfig({
   title: 'QuireHut',
   description: 'Learn to edit PDFs, work with images and data, capture a screen and publish Markdown on your computer.',
-  base: '/QuireHut/',
+  base: '/',
   router: { prefetchLinks: false },
   lang: 'en',
   vite: { plugins: [searchAccessibility], resolve: { alias: [searchBox] } },
@@ -42,7 +42,7 @@ export default defineConfig({
   transformHead: ({ page }) => page === '404.md'
     ? [['meta', { name: 'robots', content: 'noindex' }]]
     : [],
-  head: [['link', { rel: 'icon', href: '/QuireHut/quirehut.png' }]],
+  head: [['link', { rel: 'icon', href: '/quirehut.png' }]],
   srcExclude: ['release-notes.md', 'signing.md', 'specification-notes.md'],
   // Render repository Markdown as text and code, including examples of template syntax.
   markdown: {
