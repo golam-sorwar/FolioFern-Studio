@@ -18,6 +18,7 @@ import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { plural } from '@/lib/format';
+import { sourceReady } from '@/lib/job';
 import { tableFromPdf } from '@/lib/data';
 import {
   dropJob,
@@ -50,6 +51,7 @@ const files = ref<OpenedFile[]>(props.files.slice(0, 1)),
   lines = ref<Lines>('columns'),
   shown = ref(0),
   busy = ref(''),
+  readFailed = ref(false),
   job = ref(''),
   pane = ref<HTMLElement | null>(null);
 const file = computed(() => files.value.find((f) => f.handle && !f.error)),
@@ -67,7 +69,7 @@ running.set(props.id, () => underWay(job.value));
 function toStudio() {
   const found = table.value;
   const source = file.value;
-  if (!found || !source) return;
+  if (!found || !source || busy.value || !sourceReady(source)) return;
   openReviewedTable(tableFromPdf(found, source.name), source);
 }
 const MOST = 200;
@@ -102,6 +104,8 @@ const options = () => ({
 });
 async function read() {
   if (!file.value) return;
+  window.clearTimeout(timer);
+  readFailed.value = false;
   const mine = ++turn;
   if (changed.value && !areas.value.length) {
     found.value = [];
@@ -110,6 +114,11 @@ async function read() {
   }
   busy.value = 'Reading the tables';
   try {
+    if (!sourceReady(file.value)) {
+      found.value = [];
+      readFailed.value = true;
+      return;
+    }
     const t = await call('tables', { handle: file.value.handle, options: options() });
     if (mine !== turn || gone) return;
     found.value = t;
@@ -128,7 +137,10 @@ async function read() {
       }
     }
   } catch (e) {
-    if (mine === turn) report(e);
+    if (mine !== turn || gone) return;
+    found.value = [];
+    readFailed.value = true;
+    report(e);
   } finally {
     if (mine === turn) busy.value = '';
   }
@@ -137,13 +149,20 @@ const within = (a: Area, of: Lines, v: number[] = []) =>
   v.filter((x) => (of === 'columns' ? x > a.x + 2 && x < a.x + a.w - 2 : x > a.y + 2 && x < a.y + a.h - 2));
 const over = (a: Area, b: Area) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const near = (a: Area, b: Area) => Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2 && Math.abs(a.w - b.w) < 2;
-function soon() {
+// An earlier read can finish before the next one starts or while a line is still moving.
+function invalidate() {
+  turn++;
   changed.value = true;
+  readFailed.value = false;
+  busy.value = 'Reading the tables';
   window.clearTimeout(timer);
+}
+function soon() {
+  invalidate();
   timer = window.setTimeout(() => void read(), 350);
 }
 async function begin() {
-  if (!file.value || busy.value) return;
+  if (!file.value || busy.value || !sourceReady(file.value)) return;
   busy.value = 'Opening';
   try {
     const s = await call('open', { handle: file.value.handle });
@@ -155,7 +174,6 @@ async function begin() {
     await read();
   } catch (e) {
     report(e);
-  } finally {
     busy.value = '';
   }
 }
@@ -197,6 +215,7 @@ function resize(i: number, area: Area) {
         a.rows?.map((y) => y + dy),
       );
   a.area = area;
+  invalidate();
 }
 function add(area?: Area) {
   const { width: w, height: h } = size.value;
@@ -231,7 +250,9 @@ function join(i: number, k: number) {
 }
 function slide(i: number, k: number, to: number) {
   const a = areas.value[i];
-  if (a) a[lines.value] = moveLine(a, lines.value, k, to);
+  if (!a) return;
+  a[lines.value] = moveLine(a, lines.value, k, to);
+  invalidate();
 }
 /** Areas in the order they are read, which is the order they are joined in. */
 const first = computed(() => {
@@ -308,8 +329,7 @@ function draw(e: PointerEvent) {
 }
 
 async function save(kind: 'xlsx' | 'csv') {
-  if (!file.value || busy.value) return;
-  window.clearTimeout(timer);
+  if (!file.value || busy.value || !found.value.length || !sourceReady(file.value)) return;
   busy.value = 'Starting';
   const tables = options();
   try {
@@ -439,7 +459,11 @@ onUnmounted(() => {
         ></TileSurface>
       </div>
       <section class="preview scroll" tabindex="0" aria-label="Cells of the table">
-        <p v-if="!table" class="muted none">
+        <div v-if="readFailed" class="none">
+          <p role="status">Could not read the tables. Check the marked areas and try again.</p>
+          <button type="button" class="btn" @click="read">Read tables again</button>
+        </div>
+        <p v-else-if="!table" class="muted none">
           {{ busy ? `${busy}…` : 'No table was found. Draw a frame around one on the page, or use Mark a table.' }}
         </p>
         <table v-else>

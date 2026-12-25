@@ -77,6 +77,8 @@ import {
 } from '@/lib/scan';
 import { useSheets } from '@/lib/sheets';
 import {
+  activeId,
+  compressResult,
   dropJob,
   ended,
   finished,
@@ -778,6 +780,12 @@ watch(job, () => {
   resultAt.value = 0;
   altTarget.value = '';
 });
+function compress(handle: string) {
+  void compressResult(
+    handle,
+    () => activeId.value === props.id && resultState.value?.state === 'completed' && chosenOutput.value?.handle === handle,
+  );
+}
 async function outputFile(o: OutputFile): Promise<OpenedFile> {
   return identify(await call('useOutput', { handle: o.handle, keep: true }));
 }
@@ -1060,6 +1068,18 @@ onUnmounted(() => {
             </button>
             <button v-if="actionKind" type="button" class="btn" @click="editOutput(chosenOutput)">
               <AppIcon name="pen" :size="16" />Edit
+            </button>
+            <button
+              v-if="
+                actionKind === 'pdf' &&
+                resultState?.state === 'completed' &&
+                resultState.items.every((i) => i.state === 'completed')
+              "
+              type="button"
+              class="btn"
+              @click="compress(chosenOutput.handle)"
+            >
+              Compress PDF
             </button>
             <button v-if="actionKind === 'pdf'" type="button" class="btn" @click="fillSign(chosenOutput)">
               <AppIcon name="signature" :size="16" />Fill &amp; Sign

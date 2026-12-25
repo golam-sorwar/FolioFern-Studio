@@ -322,7 +322,7 @@ export function fillContact(fields: FormField[], values: Partial<Record<ContactF
 </script>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, reactive, ref, useTemplateRef, watch } from 'vue';
 import type { Area } from '@/bindings/Area';
 import type { FieldKind } from '@/bindings/FieldKind';
 import type { Operation } from '@/bindings/Operation';
@@ -335,12 +335,12 @@ import SliderField from '@/components/SliderField.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
 import { exportOnce } from '@/lib/candidate';
-import { editorKey, handoffValues, moved, ranges, type AddTool, type NoteTool } from '@/lib/editor';
+import { editorKey, openPdfTool, moved, ranges, type AddTool, type NoteTool } from '@/lib/editor';
 import { bytes, explain, fromPt, plural, stem } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
-import { carriedFile } from '@/lib/navigate';
-import { modeSetters, notify, openTool, report, settings } from '@/lib/store';
-import { toolById } from '@/lib/tools';
+import { closing, locked, modeSetters, notify, report, settings } from '@/lib/store';
+import { suited, toolById } from '@/lib/tools';
+import { modals, useVisible } from '@/lib/shortcuts';
 import CommentPanel from './CommentPanel.vue';
 import DocumentPanel from './DocumentPanel.vue';
 import EditPanel from './EditPanel.vue';
@@ -653,12 +653,29 @@ onMounted(() => {
   readSavedContact();
 });
 onUnmounted(() => window.removeEventListener('quirehut-field-step', onFieldStep));
+const applyButton = useTemplateRef<HTMLButtonElement>('applyButton'),
+  nextMissing = useTemplateRef<HTMLButtonElement>('nextMissing'),
+  formHeading = useTemplateRef<HTMLElement>('formHeading'),
+  visible = useVisible();
 async function fill() {
+  const button = applyButton.value;
+  const returnFocus = button && document.activeElement === button;
   if (ed.pendingText.value && !(await ed.pendingText.value())) return;
   const wanted = { ...ed.entries };
   if (!Object.keys(wanted).length) return;
   if (!(await ed.applyEntries())) return;
   const reopened = await readFields();
+  await nextTick();
+  if (
+    returnFocus &&
+    button.disabled &&
+    button.isConnected &&
+    visible.value &&
+    !modals.open &&
+    (document.activeElement === button || document.activeElement === document.body)
+  ) {
+    (nextMissing.value ?? formHeading.value)?.focus();
+  }
   const bad = mismatchedValues(reopened, wanted);
   if (bad.length)
     notify(
@@ -766,6 +783,62 @@ async function extract() {
 const toStart = () => act({ op: 'reorder-pages', order: moved(all.value, ed.chosen.value, 0) }),
   toEnd = () => act({ op: 'reorder-pages', order: moved(all.value, ed.chosen.value, all.value) });
 
+const readTools = [
+  ['compress-pdf', 'Compress', 'compress'],
+  ['protect', 'Protect', 'lock'],
+  ['number-pages', 'Number', 'hash'],
+  ['pdf-to-word', 'To Word', 'doc'],
+  ['pdf-details', 'Details', 'info'],
+  ['ocr', 'Recognise', 'scan-text'],
+  ['check', 'Check', 'checklist'],
+  ['sign', 'Sign', 'signature'],
+  ['page-labels', 'Labels', 'page'],
+] as [string, string, IconName][];
+const suggestions = computed(() => {
+  const pdf = info.value;
+  if (mode.value !== 'view' || locked.value || closing.value || ed.source.changed) return [];
+  const pageCount = plural(pdf.pages.length, 'page');
+  const reasons = new Map([
+    ['fill-form', ['Fill & Sign', plural(pdf.formFields, 'field')]],
+    ['ocr', ['Recognise text', 'May be a scan']],
+    ['compress-pdf', ['Compress PDF', bytes(ed.tab.session.bytes)]],
+    ['organise', ['Organise', pageCount]],
+    ['split', ['Split', pageCount]],
+    ['merge', ['Merge', pageCount]],
+  ]);
+  if (pdf.signed)
+    return [
+      { id: 'check', label: 'Check signatures', reason: 'Signed PDF' },
+      { id: 'pdf-details', label: 'Details', reason: 'Signed PDF' },
+    ];
+  return suited(ed.tab.session)
+    .flatMap(({ id }) => {
+      const pair = reasons.get(id);
+      if (!pair || (id === 'merge' && pdf.pages.length < 2) || (id === 'fill-form' && pdf.xfa)) return [];
+      return [{ id, label: pair[0]!, reason: pair[1]! }];
+    })
+    .slice(0, 3);
+});
+// Don't move a button under the keyboard while the document is changing.
+const focusedOrder = ref<string[] | null>(null);
+const offered = computed(() => {
+  const order = focusedOrder.value;
+  return order ? order.flatMap((id) => suggestions.value.find((x) => x.id === id) ?? []) : suggestions.value;
+});
+function leaveSuggestions(event: FocusEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) focusedOrder.value = null;
+}
+watch([mode, suggestions], () => {
+  if (!offered.value.length) focusedOrder.value = null;
+});
+const otherTools = computed(() => readTools.filter(([id]) => !offered.value.some((x) => x.id === id)));
+function useSuggestion(id: string) {
+  if (!suggestions.value.some((x) => x.id === id)) return;
+  const tool = toolById(id);
+  if (tool?.view === 'document') void modeSetters.get(ed.tab.id)?.(tool.mode);
+  else void openWith(id);
+}
+
 // Details
 const page = computed(() => info.value.pages[ed.current.value]);
 const checks = computed(() => {
@@ -781,17 +854,7 @@ const checks = computed(() => {
     [i.pages.length < 10 || i.outline.length > 0, 'Has bookmarks', 'Add bookmarks to help people move around a long document'],
   ] as [boolean, string, string][];
 });
-/** Other tools read the document as it is now, unsaved changes included. */
-const openWith = async (tool: string) => {
-  if (!(await ed.ready())) return;
-  const found = toolById(tool);
-  const fields = found?.view === 'form' ? found.fields : [];
-  openTool(
-    tool,
-    [carriedFile({ handle: ed.id, name: ed.tab.file.name, bytes: ed.tab.session.bytes, info: ed.tab.session.info })],
-    handoffValues(fields, { page: ed.current.value, chosen: [...ed.chosen.value] }),
-  );
-};
+const openWith = (tool: string) => openPdfTool(ed, tool);
 async function visualMark() {
   const ok = await modeSetters.get(ed.tab.id)?.('add');
   if (!ok) return;
@@ -850,6 +913,26 @@ onUnmounted(() => {
         <AppIcon name="shield" :size="18" />{{ plural(info.scripts, 'script') }} in this document
         {{ info.scripts === 1 ? 'is' : 'are' }} never run.
       </div>
+      <div
+        v-if="offered.length"
+        role="group"
+        aria-label="Suggested actions"
+        class="suggested"
+        @focusin="focusedOrder ??= offered.map((x) => x.id)"
+        @focusout="leaveSuggestions"
+      >
+        <button
+          v-for="action in offered"
+          :key="action.id"
+          type="button"
+          class="btn"
+          :disabled="ed.busy.value"
+          @click="useSuggestion(action.id)"
+        >
+          <AppIcon :name="toolById(action.id)!.icon" :size="16" />{{ action.label }}
+          <span class="hint">{{ action.reason }}</span>
+        </button>
+      </div>
       <dl>
         <template v-if="info.author"
           ><dt>Author</dt>
@@ -888,22 +971,7 @@ onUnmounted(() => {
       <DocumentPanel />
       <h3>Use this document in</h3>
       <div class="tiles">
-        <button
-          v-for="[id, name, icon] in [
-            ['compress-pdf', 'Compress', 'compress'],
-            ['protect', 'Protect', 'lock'],
-            ['number-pages', 'Number', 'hash'],
-            ['pdf-to-word', 'To Word', 'doc'],
-            ['pdf-details', 'Details', 'info'],
-            ['ocr', 'Recognise', 'scan-text'],
-            ['check', 'Check', 'checklist'],
-            ['sign', 'Sign', 'signature'],
-            ['page-labels', 'Labels', 'page'],
-          ] as [string, string, IconName][]"
-          :key="id"
-          type="button"
-          @click="openWith(id)"
-        >
+        <button v-for="[id, name, icon] in otherTools" :key="id" type="button" @click="openWith(id)">
           <AppIcon :name="icon" />{{ name }}
         </button>
       </div>
@@ -1048,12 +1116,16 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="mode === 'form'">
-      <h2>Fill and sign</h2>
+      <h2 ref="formHeading" tabindex="-1">Fill and sign</h2>
       <div class="row wrap">
         <button type="button" class="btn" @click="visualMark">Add a visual signature or initials</button>
         <button type="button" class="btn" @click="openWith('sign')">Sign with a certificate</button>
         <button type="button" class="btn" @click="openWith('check')">Verify signatures</button>
       </div>
+      <p class="hint">
+        A visual signature adds a mark. Use a certificate to sign the final document. Without trust information, verification can
+        show unknown.
+      </p>
       <button type="button" class="link start" @click="openWith('build-form')">Design form</button>
       <SegmentedControl
         :model-value="ed.formTool.value === 'fill' ? 'fill' : 'build'"
@@ -1095,7 +1167,7 @@ onUnmounted(() => {
               Required answers are complete. Check them before applying.
             </p>
             <div class="row wrap">
-              <button v-if="summary.nextMissing" type="button" class="btn" @click="goNext">
+              <button ref="nextMissing" v-if="summary.nextMissing" type="button" class="btn" @click="goNext">
                 Next missing: {{ summary.nextMissing.name }}
               </button>
               <button v-if="summary.unsigned.length" type="button" class="btn" @click="openWith('sign')">
@@ -1114,7 +1186,7 @@ onUnmounted(() => {
             </ul>
           </div>
         </div>
-        <button type="button" class="btn primary" :disabled="ed.busy.value || !changed" @click="fill">
+        <button type="button" ref="applyButton" class="btn primary" :disabled="ed.busy.value || !changed" @click="fill">
           Apply {{ changed ? plural(changed, 'entry', 'entries') : 'entries' }}</button
         ><button v-if="changed" type="button" class="btn" :disabled="ed.busy.value" @click="discard">Discard changes</button>
         <button
@@ -1395,6 +1467,22 @@ dd {
   font-size: 11px;
   color: var(--muted);
   padding-bottom: 4px;
+}
+.suggested {
+  display: grid;
+  gap: 4px;
+}
+.suggested .btn {
+  justify-content: flex-start;
+  padding: 5px 8px;
+  height: auto;
+  min-height: 34px;
+  white-space: normal;
+  text-align: left;
+}
+.suggested .hint {
+  margin-left: auto;
+  text-align: right;
 }
 .tiles {
   display: grid;

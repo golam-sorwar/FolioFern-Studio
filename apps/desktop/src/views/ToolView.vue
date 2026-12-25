@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Any form tool: files on the left, settings and the result on the right. */
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, useTemplateRef, onUnmounted, ref, watch } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import AppIcon from '@/components/AppIcon.vue';
 import BesideFiles from '@/components/BesideFiles.vue';
@@ -19,6 +19,11 @@ import { describe } from '@/lib/describe';
 import { plural } from '@/lib/format';
 import {
   capabilities,
+  activeId,
+  compressResult,
+  sourceProblem,
+  editedImage,
+  notify,
   dropJob,
   ended,
   finished,
@@ -49,6 +54,38 @@ const files = ref<OpenedFile[]>([...props.files]),
   beside = ref<OpenedFile[]>([]),
   advanced = ref(false);
 const usable = computed(() => files.value.filter((f) => f.handle && !f.error));
+const omitted = computed(() => files.value.filter((f) => !f.handle || f.error));
+const leftOut = ref<OpenedFile[]>([]);
+const excluded = computed(() => (job.value ? leftOut.value : omitted.value));
+const root = useTemplateRef<HTMLElement>('root');
+function afterPick(trigger: HTMLElement) {
+  if (!usable.value.length) return;
+  void nextTick(() => {
+    if (activeId.value !== props.id || (document.activeElement !== document.body && document.activeElement !== trigger)) return;
+    root.value
+      ?.querySelector<HTMLElement>(
+        'form [aria-invalid=true],form select:enabled,form button[type=submit]:enabled,form input:enabled',
+      )
+      ?.focus();
+  });
+}
+const nextPdf = computed(() => {
+  const s = jobs.get(job.value);
+  if (
+    props.tool.id !== 'images-to-pdf' ||
+    stale.value ||
+    excluded.value.length ||
+    outputs.value.length !== 1 ||
+    s?.state !== 'completed' ||
+    !s.items.every((i) => i.state === 'completed')
+  )
+    return;
+  const o = outputs.value[0];
+  return o?.facts.pages && /\.pdf$/i.test(o.name) ? o : undefined;
+});
+function compress(handle: string) {
+  void compressResult(handle, () => activeId.value === props.id && nextPdf.value?.handle === handle);
+}
 const media = computed(() => props.tool.group === 'Video Tools' || props.tool.group === 'Audio Tools');
 const has = (key: string) => props.tool.fields.some((f) => f.key === key);
 const index = ref(0);
@@ -219,7 +256,34 @@ function setSignConfirmed(on: boolean) {
   signAccepted.value = on ? signVersion.value : null;
   if (on) signNote.value = '';
 }
+let followRun = false;
+function userMoved(e: Event) {
+  if (!(e.target instanceof Element && e.target.closest('.result'))) followRun = false;
+}
+watch(
+  () => job.value && jobs.get(job.value)?.state,
+  async (state) => {
+    if (!state || !ended(state)) return;
+    document.removeEventListener('focusin', userMoved);
+    if (!followRun) return;
+    await nextTick();
+    if (followRun && activeId.value === props.id && !document.querySelector('[aria-modal=true]'))
+      root.value?.querySelector<HTMLElement>('.result')?.focus();
+    followRun = false;
+  },
+);
 async function run() {
+  if (starting.value || job.value || editedImage(usable.value)) return;
+  for (const f of usable.value) {
+    const issue = sourceProblem(f);
+    if (!issue) continue;
+    if (props.tool.id === 'sign') {
+      setSignConfirmed(false);
+      signNote.value = issue;
+    }
+    notify('Review the document again', issue, 'error');
+    return;
+  }
   tried.value = true;
   if (props.tool.id === 'sign') {
     const reason = signAllowed({
@@ -235,6 +299,9 @@ async function run() {
   }
   if (need.value || Object.keys(wrong.value).length) return;
   starting.value = true;
+  leftOut.value = [...omitted.value];
+  followRun = !!root.value?.contains(document.activeElement);
+  document.addEventListener('focusin', userMoved);
   try {
     const p = props.tool.build(
         values.value,
@@ -264,12 +331,14 @@ async function run() {
     for (const f of props.tool.fields) if (f.type === 'password' && props.tool.extra) values.value[f.key] = '';
     void finished(id).catch(report);
   } catch (e) {
+    document.removeEventListener('focusin', userMoved);
     report(e);
   } finally {
     starting.value = false;
   }
 }
 function again() {
+  document.removeEventListener('focusin', userMoved);
   if (job.value) void dropJob(job.value);
   job.value = '';
   stale.value = false;
@@ -300,17 +369,25 @@ watch(files, () => {
   else if (job.value) again();
 });
 onUnmounted(() => {
+  document.removeEventListener('focusin', userMoved);
   if (job.value) void dropJob(job.value);
 });
 </script>
 <template>
-  <div class="tool split">
+  <div ref="root" class="tool split">
     <div class="work" :class="{ 'scroll with-media': (media && current) || weighing, tall: weighing }">
       <header>
         <h1>{{ tool.name }}</h1>
         <p class="muted">{{ tool.summary }}</p>
       </header>
-      <FileList v-if="!tool.blank" v-model="files" :kinds="tool.kinds" :many="tool.many" :ordered="tool.ordered" />
+      <FileList
+        v-if="!tool.blank"
+        v-model="files"
+        @picked="afterPick"
+        :kinds="tool.kinds"
+        :many="tool.many"
+        :ordered="tool.ordered"
+      />
       <div v-else-if="!outputs.length" class="sheetart" aria-hidden="true">
         <i :class="{ grid: values.grid === true, wide: values.landscape === 'landscape' }" />
       </div>
@@ -351,8 +428,31 @@ onUnmounted(() => {
       <p v-if="stale" class="hint" role="status">
         The file list has changed since this result was made. Save it, or choose Change settings to run again.
       </p>
-      <ResultPanel v-if="job" :job="job" @again="again">
-        <template v-if="weighing" #review
+      <details v-if="excluded.length" class="note warn">
+        <summary>{{ excluded.length }} left out</summary>
+        <ul>
+          <li v-for="(file, i) in excluded" :key="i">
+            {{ file.name }} ·
+            {{
+              file.error?.code === 'passwordRequired' || file.error?.code === 'wrongPassword'
+                ? 'Enter the password in the file list'
+                : 'Could not open this file'
+            }}
+            <button
+              type="button"
+              class="link"
+              v-if="file.handle && file.error?.code === 'damaged' && /\.pdf$/i.test(file.name)"
+              @click="openTool('repair-pdf', [{ ...file, error: null }])"
+            >
+              Repair PDF
+            </button>
+          </li>
+        </ul>
+      </details>
+      <ResultPanel v-if="job" :key="job" :excluded="excluded.length" :job="job" @again="again">
+        <template v-if="nextPdf" #review
+          ><button type="button" class="btn" @click="compress(nextPdf.handle)">Compress PDF</button></template
+        ><template v-else-if="weighing" #review
           ><button type="button" class="link start" :aria-expanded="left" @click="left = !left">
             {{ left ? 'Hide what is still large' : 'See what is still large' }}
           </button></template
@@ -441,7 +541,7 @@ onUnmounted(() => {
           class="link"
           @click="openTool('tables', usable)"
         >
-          Choose tables and columns first
+          Choose tables and columns first · Review in Data Studio
         </button>
         <p class="hint centre">{{ need || 'Runs on this computer. Your originals stay unchanged.' }}</p>
       </form>

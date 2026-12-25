@@ -4,6 +4,9 @@ import { computed, reactive, ref, shallowReactive, shallowRef } from 'vue';
 import type { FormField } from '@/bindings/FormField';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import { editorKey } from '@/lib/editor';
+import PdfEditor from '@/views/PdfEditor.vue';
+import { editors } from '@/lib/carry';
+import { handovers, modeSetters, unsaved, type Tab } from '@/lib/store';
 
 const bridge = vi.hoisted(() => ({
   reply: {} as Record<string, (a: never) => unknown>,
@@ -386,7 +389,7 @@ describe('the guided fill panel', () => {
         applyEntries: vi.fn(() => Promise.resolve(true)),
         edit: vi.fn(),
       };
-    const w = mount(PdfInspector, { global: { provide: { [editorKey]: ed } } });
+    const w = mount(PdfInspector, { attachTo: document.body, global: { provide: { [editorKey]: ed } } });
     await flushPromises();
     expect(w.get('[aria-label="Completion summary"]').text()).toContain('1 of 2 fields filled');
     expect(w.text()).toContain('Required still missing: name');
@@ -425,6 +428,15 @@ describe('the guided fill panel', () => {
       .trigger('click');
     expect(readContact()).toEqual({});
     expect(entries.name).toBe('Ana');
+    const apply = w.findAll('button').find((b) => b.text() === 'Apply 1 entry')!;
+    ed.applyEntries.mockImplementationOnce(async () => {
+      delete entries.name;
+      return true;
+    });
+    apply.element.focus();
+    await apply.trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(w.get('[aria-label="Completion summary"] button').element);
     w.unmount();
   });
 });
@@ -598,5 +610,136 @@ describe('building a form', () => {
       .find((b) => b.text() === 'Confirm delete template')!
       .trigger('click');
     expect(loadTemplates()).toEqual([]);
+  });
+});
+
+describe('PDF command bar and inspector', () => {
+  function documentView(visualSignature = false) {
+    bridge.reply = { page: () => ({ kind: 'text', fields: [field('Name')], blocks: [] }) };
+    const info = {
+      type: 'pdf',
+      pages: [
+        { width: 400, height: 600 },
+        { width: 400, height: 600 },
+      ],
+      signed: false,
+      fonts: [],
+      formFields: 2,
+      attachments: [],
+      outline: [],
+    };
+    const tab = reactive({
+      kind: 'document',
+      id: 'pdf-tools',
+      title: 'test.pdf',
+      mode: visualSignature ? 'add' : 'view',
+      visualSignature,
+      session: { session: 's', version: 1, bytes: 5_000_001, info },
+      file: { name: 'test.pdf', handle: 'file' },
+    }) as unknown as Extract<Tab, { kind: 'document' }>;
+    const w = mount(PdfEditor, {
+      attachTo: document.body,
+      props: { tab },
+      global: { stubs: { PageView: true, TileSurface: true, DocumentPanel: true, EditPanel: true } },
+    });
+    return {
+      tab,
+      w,
+      close() {
+        w.unmount();
+        modeSetters.delete(tab.id);
+        handovers.delete(tab.id);
+        unsaved.delete(tab.id);
+      },
+    };
+  }
+  it('moves focus independently of the selected mode and restores both menu triggers', async () => {
+    const { w, tab, close } = documentView();
+    try {
+      const tabs = w.findAll('.strip [role="tab"]');
+      expect(tabs.map((t) => t.attributes('tabindex'))).toEqual(['0', '-1', '-1', '-1', '-1', '-1']);
+      await tabs[0]!.trigger('keydown', { key: 'End' });
+      expect(document.activeElement).toBe(tabs[5]!.element);
+      expect(tab.mode).toBe('view');
+      await tabs[5]!.trigger('keydown', { key: 'ArrowRight' });
+      expect(document.activeElement).toBe(tabs[0]!.element);
+      const ed = editors.get(tab.id)!;
+      ed.pendingText.value = async () => false;
+      await tabs[1]!.trigger('click');
+      await flushPromises();
+      expect(tab.mode).toBe('view');
+      ed.pendingText.value = null;
+      await tabs[1]!.trigger('click');
+      await flushPromises();
+      expect(tab.mode).toBe('edit');
+      for (const name of ['More', 'More save options']) {
+        const button = w.get('[aria-label="' + name + '"]');
+        await button.trigger('click');
+        await flushPromises();
+        if (name === 'More') expect(w.get('[role="menu"]').text()).toContain('Compress PDF');
+        const items = w.findAll('[role="menuitem"]:not(:disabled)');
+        expect(document.activeElement).toBe(items[0]!.element);
+        await items[0]!.trigger('keydown', { key: 'ArrowUp' });
+        expect(document.activeElement).toBe(items.at(-1)!.element);
+        await items.at(-1)!.trigger('keydown', { key: 'Escape' });
+        expect(document.activeElement).toBe(button.element);
+      }
+      await modeSetters.get(tab.id)!('add');
+      tab.visualSignature = true;
+      await flushPromises();
+      expect(ed.addTool.value).toBe('signature');
+      expect(tab.visualSignature).toBeFalsy();
+    } finally {
+      close();
+    }
+  });
+  it('uses the visual mark intent once at open and defaults to Cancel when marks are still readable', async () => {
+    const { w, tab, close } = documentView(true);
+    try {
+      const ed = editors.get(tab.id)!;
+      expect(ed.addTool.value).toBe('signature');
+      expect(tab.visualSignature).toBeFalsy();
+      ed.marks.value = [{ page: 0, area: place }];
+      const ready = ed.ready();
+      await flushPromises();
+      const cancel = w.get('[role="dialog"] [autofocus]');
+      expect(cancel.text()).toBe('Cancel');
+      expect(document.activeElement).toBe(cancel.element);
+      await cancel.trigger('click');
+      expect(await ready).toBe(false);
+      expect(ed.marks.value).toHaveLength(1);
+    } finally {
+      close();
+    }
+  });
+  it('offers at most three relevant actions and only checks signed documents', async () => {
+    const { tab, w, close } = documentView();
+    try {
+      const suggestions = () => w.findAll('[aria-label="Suggested actions"] button').map((x) => x.text());
+      expect(suggestions()).toEqual([
+        expect.stringContaining('Fill & Sign'),
+        expect.stringContaining('May be a scan'),
+        expect.stringContaining('Compress'),
+      ]);
+      expect(w.findAll('.tiles button').map((x) => x.text())).not.toContain('Compress');
+      await w.get('[aria-label="Suggested actions"] button').trigger('click');
+      await flushPromises();
+      expect(tab.mode).toBe('form');
+      await modeSetters.get(tab.id)!('view');
+      if (tab.session.info.type !== 'pdf') throw Error();
+      tab.session.info.signed = true;
+      await flushPromises();
+      expect(suggestions()).toEqual([expect.stringContaining('Check signatures'), expect.stringContaining('Details')]);
+      tab.session.info.signed = false;
+      tab.session.info.pages.pop();
+      tab.session.info.fonts = ['Example'];
+      tab.session.info.formFields = 0;
+      tab.session.bytes = 5_000_000;
+      await flushPromises();
+      expect(suggestions()).toEqual([]);
+      expect(w.findAll('.tiles button')).toHaveLength(9);
+    } finally {
+      close();
+    }
   });
 });

@@ -317,3 +317,112 @@ describe('a rename that stopped', () => {
     expect(undone.next).toBe('Check the names in this folder, then choose the files again.');
   });
 });
+
+describe('reviewing the current input', () => {
+  it('uses the active session even after Home was left with another offer', () => {
+    offerDocument();
+    const a = store.documents.value[0]!;
+    store.tabs.push({ ...a, id: 'b', file: { ...a.file, handle: 'other' }, session: { ...a.session, session: 'second' } });
+    store.activeId.value = 'b';
+    expect(store.offeredFiles()).toEqual([]);
+    store.openTool('compress-pdf');
+    expect(store.active.value).toMatchObject({ kind: 'tool', files: [{ handle: 'second' }] });
+  });
+  it('rejects new pending edits, changed versions and closed sources even after repeated tries', () => {
+    offerDocument();
+    let marks = {};
+    const doc = store.documents.value[0]!;
+    store.handovers.set('d', { unfinished: () => true, ready: async () => true, markedOnly: () => marks });
+    try {
+      store.openTool('sign', store.offeredFiles(), {}, true);
+      const tab = store.active.value;
+      if (tab.kind !== 'tool') throw Error('Expected the signing form');
+      const f = tab.files[0]!;
+      expect(store.sourceProblem(f)).toBe('');
+      marks = {};
+      expect(store.sourceProblem(f)).toMatch(/pending edits/);
+      store.handovers.delete('d');
+      doc.session.version++;
+      expect(store.sourceProblem(f)).toMatch(/changed/);
+      expect(store.sourceProblem(f)).toMatch(/changed/);
+      store.tabs.splice(store.tabs.indexOf(doc), 1);
+      expect(store.sourceProblem(f)).toMatch(/closed/);
+    } finally {
+      store.handovers.delete('d');
+    }
+  });
+  it('stops a command when unapplied changes cannot be settled', async () => {
+    offerDocument();
+    const ready = vi.fn(async () => false);
+    store.handovers.set('d', { unfinished: () => true, ready });
+    try {
+      store.openCommand('compress pdf to 50 kb', 0, store.offeredFiles());
+      await flushPromises();
+      expect(ready).toHaveBeenCalledOnce();
+      expect(store.activeId.value).toBe('d');
+      expect(store.tabs.some((t) => t.kind === 'tool')).toBe(false);
+    } finally {
+      store.handovers.delete('d');
+    }
+  });
+  it('takes a single PDF result once and releases a late copy', async () => {
+    bridge.reply.useOutput = () => file('copy.pdf', pdf);
+    await Promise.all([store.compressResult('r', () => true), store.compressResult('r', () => true)]);
+    expect(bridge.calls.filter(([name]) => name === 'useOutput')).toEqual([['useOutput', { handle: 'r', keep: true }]]);
+    expect(store.active.value).toMatchObject({ tool: 'compress-pdf', files: [{ handle: 'copy.pdf' }] });
+    let current = true;
+    bridge.reply.useOutput = () => file('late.pdf', pdf);
+    const pending = store.compressResult('late', () => current);
+    current = false;
+    await pending;
+    expect(bridge.calls).toContainEqual(['forget', { handles: ['late.pdf'] }]);
+    expect(store.active.value).toMatchObject({ files: [{ handle: 'copy.pdf' }] });
+  });
+});
+
+it('accounts for excluded, cancelled, failed and successful files separately', async () => {
+  const panel = (await import('@/components/ResultPanel.vue')).default;
+  const item = {
+    name: 'a.pdf',
+    inputBytes: 35,
+    state: 'completed' as const,
+    phase: '',
+    done: 1,
+    total: 1,
+    error: null,
+    outputs: [
+      {
+        handle: 'one',
+        name: 'ready.pdf',
+        saved: false,
+        facts: { bytes: 22, width: null, height: null, pages: 1, quality: null, unchanged: false, warnings: [] },
+      },
+    ],
+  };
+  store.jobs.set('mixed', {
+    job: 'mixed',
+    state: 'failed',
+    items: [
+      item,
+      { ...item, name: 'b.pdf', state: 'cancelled', outputs: [] },
+      { ...item, name: 'c.pdf', state: 'failed', outputs: [] },
+    ],
+  });
+  const w = mount(panel, { props: { job: 'mixed', excluded: 2 } });
+  try {
+    for (const text of [
+      'Some work is incomplete',
+      '2 left out',
+      '1 failed',
+      '1 cancelled',
+      '1 ready to save · 0 saved',
+      'ready.pdf',
+      'c.pdf',
+    ])
+      expect(w.text()).toContain(text);
+    expect(w.find('.tick.warn').exists()).toBe(true);
+  } finally {
+    w.unmount();
+    store.jobs.delete('mixed');
+  }
+});

@@ -307,11 +307,14 @@ function hasSensitiveRows(table: DataTable | null) {
   if (!table) return false;
   const known = sensitiveRows.get(table);
   if (known !== undefined) return known;
-  const found = table.rows.some(
-    (row) =>
-      row.cells.some((cell) => credentialValue.test(cell)) ||
-      row.formulas?.some((formula) => formula && credentialValue.test(formula)),
-  );
+  // A PDF table warning can quote text outside the cells.
+  const found =
+    table.warnings.some((warning) => credentialValue.test(warning.detail)) ||
+    table.rows.some(
+      (row) =>
+        row.cells.some((cell) => credentialValue.test(cell)) ||
+        row.formulas?.some((formula) => formula && credentialValue.test(formula)),
+    );
   sensitiveRows.set(table, found);
   return found;
 }
@@ -1100,7 +1103,7 @@ async function exportResult(format: 'xlsx' | 'csv' | 'json') {
     if (format !== 'csv') {
       savedStack.value = stack;
     }
-    notify('Saved', `${defaultName} was written.`);
+    notify('Saved', `${grant.name} was written.`);
   } catch (e) {
     report(e);
   } finally {
@@ -2030,6 +2033,10 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
 
     <!-- Step 4: Save -->
     <div v-else-if="step === 'save' && currentReport" class="stage" role="tabpanel" aria-label="Save results">
+      <div v-if="unsavedDecisions || sides.some(unsavedSteps)" role="status" class="stack">
+        <p v-if="unsavedDecisions">Review decisions are unsaved. Save an Excel or JSON report to keep them.</p>
+        <p v-if="sides.some(unsavedSteps)">Transform steps are unsaved. Save them separately under Open.</p>
+      </div>
       <div class="save-grid">
         <article class="card stack">
           <h2>Excel workbook (.xlsx)</h2>
@@ -2040,6 +2047,7 @@ const statusLabels: Record<MatchStatus | 'all', string> = {
         <article class="card stack">
           <h2>CSV exceptions (.csv)</h2>
           <p class="hint">Changed, missing, ambiguous, and invalid rows with source row numbers.</p>
+          <p class="hint">Exceptions only. Save Excel or JSON to keep all review decisions.</p>
           <button type="button" class="btn" :disabled="!!busy" @click="exportResult('csv')">Save CSV exceptions</button>
         </article>
 

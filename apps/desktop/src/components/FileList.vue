@@ -16,7 +16,7 @@ const props = withDefaults(
 );
 const files = defineModel<OpenedFile[]>({ required: true });
 const rows = useSome(files, 'end');
-const emit = defineEmits<{ added: [OpenedFile[]] }>();
+const emit = defineEmits<{ added: [OpenedFile[]]; picked: [HTMLElement] }>();
 const over = ref(false),
   drag = ref(-1),
   loading = ref(0);
@@ -30,7 +30,7 @@ const words: Record<Kind, string> = {
 const what = computed(() => props.kinds.map((k) => words[k]).join(' or ') || 'files');
 const type = (f: OpenedFile): Kind | null => (f.info ? f.info.type : null);
 
-async function add(list: OpenedFile[]) {
+async function add(list: OpenedFile[], trigger?: HTMLElement) {
   if (!list.length) return;
   const wrong: string[] = [],
     taken = props.many ? list : list.slice(0, 1);
@@ -51,16 +51,23 @@ async function add(list: OpenedFile[]) {
         `This tool works with ${what.value}.`,
         'error',
       );
-    if (good.length) emit('added', good);
+    if (good.length) {
+      emit('added', good);
+      if (trigger) emit('picked', trigger);
+    }
   } catch (e) {
     report(e);
   } finally {
     loading.value--;
   }
 }
-async function pick() {
+async function pick(event?: Event) {
+  const trigger = event?.currentTarget;
   try {
-    await add(await call('pickFiles', { many: !!props.many, kinds: props.kinds }));
+    await add(
+      await call('pickFiles', { many: !!props.many, kinds: props.kinds }),
+      trigger instanceof HTMLElement && document.activeElement === trigger ? trigger : undefined,
+    );
   } catch (e) {
     report(e);
   }

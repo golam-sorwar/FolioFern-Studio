@@ -10,13 +10,14 @@ import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
 import type { Unsaved } from '@/bindings/Unsaved';
 import type { Settings } from '@/bindings/Settings';
-import { computed, reactive, ref, shallowReactive, shallowRef, watchEffect } from 'vue';
+import { computed, reactive, ref, shallowReactive, shallowRef, toRaw, watchEffect } from 'vue';
 import { asError, call, listen, windowDo, windowStays } from './bridge';
 import { explain, note } from './format';
 import type { IconName } from './icons';
 import { remembered } from './languages';
 import { forget } from './tiles';
 import { moving, refreshTransfers, transfers } from './transfers';
+import { runningRequest, visualRequest } from './search';
 import { carriedFile, decideOpen, directAction, type DocRef } from './navigate';
 import type { DataTable, RecoveredReview } from './data';
 import { start as first, toolById, type Field, type Values } from './tools';
@@ -24,7 +25,7 @@ import { start as first, toolById, type Field, type Values } from './tools';
 export type Tab =
   | { id: string; kind: 'home' | 'tools' | 'batch' | 'history' | 'settings'; title: string }
   | { id: string; kind: 'tool'; title: string; tool: string; files: OpenedFile[]; values?: Values }
-  | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile; mode: string };
+  | { id: string; kind: 'document'; title: string; session: Session; file: OpenedFile; mode: string; visualSignature?: boolean };
 
 const defaults: Settings = {
   theme: 'system',
@@ -108,7 +109,7 @@ export const originId = ref('');
 /** True while that name is on screen. A hidden document is never used. */
 export const offerCurrent = ref(false);
 export const currentOffer = computed(() => {
-  if (!offerCurrent.value) return null;
+  if (!offerCurrent.value || !['home', 'tools'].includes(active.value.kind)) return null;
   const t = tabs.find((t) => t.id === originId.value);
   if (t?.kind === 'document') return { id: t.id, name: t.title, type: t.session.info.type, handle: t.file.handle };
   if (t?.kind === 'tool') return { id: t.id, name: t.title, type: 'markdown', handle: '' };
@@ -128,8 +129,12 @@ export function offeredFiles(): OpenedFile[] {
  * Resolves false when pending text could not be kept. The recorded mode stays as it was.
  */
 export const modeSetters = new Map<string, (mode: string) => void | Promise<boolean>>();
-/** Open PDFs that must finish what is on screen before another tool is given their document. */
-export const handovers = new Map<string, { unfinished: () => boolean; ready: () => Promise<boolean> }>();
+/** Image adjustments live in the studio, even after a copy has been saved. */
+export const imageEdits = new Map<string, { changed: () => boolean; showExport: () => void; saved: () => string | undefined }>();
+export const handovers = new Map<
+  string,
+  { unfinished: () => boolean; ready: () => Promise<boolean>; markedOnly?: () => object | null }
+>();
 /** Opens export for the Markdown document already on screen, including unsaved text. */
 export const studioActions = new Map<string, { export: () => void }>();
 function openMarkdownExport(): boolean {
@@ -137,7 +142,7 @@ function openMarkdownExport(): boolean {
   const id =
     here.kind === 'tool' && here.tool === 'markdown-studio'
       ? here.id
-      : offerCurrent.value && tabs.some((t) => t.id === originId.value && t.kind === 'tool' && t.tool === 'markdown-studio')
+      : currentOffer.value && tabs.some((t) => t.id === originId.value && t.kind === 'tool' && t.tool === 'markdown-studio')
         ? originId.value
         : '';
   const act = id ? studioActions.get(id) : undefined;
@@ -158,35 +163,113 @@ const docRef = (t: Extract<Tab, { kind: 'document' }>): DocRef => ({
   handle: t.file.handle,
   type: t.session.info.type,
 });
-function focusMode(tab: Extract<Tab, { kind: 'document' }>, mode: string): void {
+function focusMode(tab: Extract<Tab, { kind: 'document' }>, mode: string, visual = false): void {
   activeId.value = tab.id;
   if (!mode) return;
   const set = modeSetters.get(tab.id);
   // The editor applies the mode only after pending text is kept. A picture has no such step.
-  if (set) void set(mode);
+  if (set)
+    void Promise.resolve(set(mode)).then((ok) => {
+      if (visual && ok && tab.mode === 'add') tab.visualSignature = true;
+    });
   else tab.mode = mode;
+}
+// Bind each handover to the bytes and any redaction choice reviewed before the tool loads.
+const reviews = new WeakMap<OpenedFile, { id: string; version: number; marks?: object | null }>();
+export function sourceProblem(file: OpenedFile): string {
+  const review = reviews.get(toRaw(file));
+  if (!review) return '';
+  const tab = documents.value.find((t) => t.id === review.id && t.session.session === file.handle);
+  if (!tab) return 'The document was closed. Open it again before continuing.';
+  const edit = handovers.get(tab.id);
+  if (edit?.unfinished() && (!review.marks || edit.markedOnly?.() !== review.marks))
+    return 'Review the pending edits in the document and open this tool again.';
+  if (tab.session.version !== review.version)
+    return 'The document changed. Open this tool again from the document to refresh its preview.';
+  return '';
 }
 /** The session the person is editing, never the copy first opened from disk. */
 function carryDocument(tab: Extract<Tab, { kind: 'document' }>): OpenedFile {
-  return carriedFile({
+  const file = carriedFile({
     handle: tab.session.session,
     name: tab.file.name,
     bytes: tab.session.bytes,
     info: tab.session.info,
   });
+  reviews.set(file, { id: tab.id, version: tab.session.version, marks: handovers.get(tab.id)?.markedOnly?.() });
+  return file;
 }
 /** An explicit file that is already open is the edited session, matched by handle only. */
 function preferSessions(list: OpenedFile[]): OpenedFile[] {
   return list.map((f) => {
-    const doc = tabs.find((t) => t.kind === 'document' && t.file.handle && t.file.handle === f.handle);
+    const doc = sourceOf(f);
     return doc?.kind === 'document' ? carryDocument(doc) : f;
   });
+}
+function sourceOf(file: OpenedFile) {
+  return documents.value.find((t) => file.handle && (file.handle === t.file.handle || file.handle === t.session.session));
+}
+export function editedImage(files: OpenedFile[]) {
+  for (const f of files) {
+    const source = sourceOf(f);
+    if (!source) continue;
+    const edits = imageEdits.get(source.id);
+    if (!edits?.changed()) continue;
+    activeId.value = source.id;
+    edits.showExport();
+    notify(
+      'Save a copy with your edits first',
+      'Then choose that copy in the next tool. The original does not include these edits.',
+    );
+    return true;
+  }
+  return false;
+}
+/** Only carry a saved result while it still matches every adjustment in the studio. */
+function savedImage(files: OpenedFile[], next: (file: OpenedFile) => void) {
+  const source = files.length === 1 && files[0] && sourceOf(files[0]);
+  if (!source) return false;
+  const edits = imageEdits.get(source.id);
+  const handle = edits?.changed() && edits.saved();
+  if (!handle) return false;
+  const origin = activeId.value;
+  void openResult(
+    handle,
+    () => activeId.value === origin && imageEdits.get(source.id)?.saved() === handle,
+    (file) => {
+      if (file.info?.type !== 'image') return false;
+      next(file);
+      return true;
+    },
+  );
+  return true;
+}
+function prepareSources(files: OpenedFile[], next: (current: OpenedFile[]) => void) {
+  const sources = [...new Set(files.map(sourceOf).filter((x) => !!x))];
+  const pending = sources.filter((x) => handovers.get(x.id)?.unfinished());
+  if (!pending.length) return false;
+  void (async () => {
+    for (const source of pending) {
+      if (!documents.value.includes(source)) return;
+      activeId.value = source.id;
+      if (!(await handovers.get(source.id)?.ready()) || activeId.value !== source.id) return;
+    }
+    if (sources.every((x) => documents.value.includes(x)))
+      next(
+        files.map((f) => {
+          const source = sourceOf(f);
+          return source ? carryDocument(source) : f;
+        }),
+      );
+  })().catch(report);
+  return true;
 }
 /** Opens a tool with files and, where a form is concerned, values already filled in. */
 export function openTool(tool: string, files: OpenedFile[] = [], values: Values = {}, finished = false): void {
   const t = toolById(tool);
   if (!t) return;
-  if (tool === 'markdown-to-pdf' && openMarkdownExport()) return;
+  if (locked.value || closing.value) return;
+  if (tool === 'markdown-to-pdf' && !files.length && openMarkdownExport()) return;
   const documents = tabs.flatMap((tab) => (tab.kind === 'document' ? [docRef(tab)] : []));
   const activeTab = active.value;
   const origin = documents.find((d) => d.id === originId.value) ?? null;
@@ -203,7 +286,7 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
           ? { kind: 'document', id: activeTab.id, handle: activeTab.file.handle, type: activeTab.session.info.type }
           : { kind: activeTab.kind, id: activeTab.id },
       origin,
-      offerCurrent: offerCurrent.value,
+      offerCurrent: !!currentOffer.value,
       documents,
       files: files.map((f) => ({ handle: f.handle })),
       held: locked.value !== null || closing.value !== null,
@@ -216,7 +299,7 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
   }
   if (decision.do === 'switch') {
     const tab = tabs.find((x) => x.id === decision.tabId);
-    if (tab?.kind === 'document') focusMode(tab, decision.mode);
+    if (tab?.kind === 'document') focusMode(tab, decision.mode, values.visualSignature === true);
     return;
   }
   if (decision.do === 'pick' || decision.do === 'open-files') {
@@ -224,7 +307,12 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
       decision.do === 'open-files' ? decision.mode : t.view === 'document' ? t.mode : t.view === 'image' ? t.panel : '';
     void (async () => {
       try {
-        await openFiles(files.length ? files : await call('pickFiles', { many: true, kinds: t.kinds }), mode);
+        await openFiles(
+          files.length ? files : await call('pickFiles', { many: true, kinds: t.kinds }),
+          mode,
+          false,
+          values.visualSignature === true,
+        );
       } catch (e) {
         report(e);
       }
@@ -232,24 +320,18 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
     return;
   }
   const from = decision.filesFrom ? tabs.find((x) => x.id === decision.filesFrom) : undefined;
-  const held = finished
-    ? undefined
-    : tabs.find(
-        (x) =>
-          x.kind === 'document' &&
-          (files.length ? files.some((f) => f.handle && f.handle === x.file.handle) : x === from) &&
-          handovers.get(x.id)?.unfinished(),
-      );
-  if (held) {
-    // Its question, when there is one, is asked in front of its own document.
-    activeId.value = held.id;
-    void handovers
-      .get(held.id)!
-      .ready()
-      .then((ok) => ok && openTool(tool, files, values, true));
-    return;
+  const input = files.length ? files : from?.kind === 'document' ? [carryDocument(from)] : [];
+  if (tool === 'capture' && !files.length) {
+    const open = tabs.find((x) => x.kind === 'tool' && x.tool === tool);
+    if (open) {
+      activeId.value = open.id;
+      return;
+    }
   }
-  const chosen = preferSessions(files.length ? files : from?.kind === 'document' ? [carryDocument(from)] : []);
+  if (savedImage(input, (file) => openTool(tool, [file], values))) return;
+  if (editedImage(input)) return;
+  if (!finished && prepareSources(input, (current) => openTool(tool, current, values, true))) return;
+  const chosen = preferSessions(input);
   const same = tabs.find(
     (x) =>
       x.kind === 'tool' &&
@@ -284,11 +366,14 @@ export function openTool(tool: string, files: OpenedFile[] = [], values: Values 
   activeId.value = id;
 }
 /** Search that names a panel inside a workspace opens that panel. */
+let routeSerial = 0;
 export function openSearched(query: string, toolId?: string): void {
+  if (toolId === 'batch' && runningRequest(query)) return showRunning();
+  if (toolId === 'add-content' && visualRequest(query)) return openTool(toolId, [], { visualSignature: true });
   const direct = directAction(query);
   // Another row that was chosen on purpose wins over what the words name.
   if (direct && (!toolId || toolId === direct.tool)) {
-    openTool(direct.tool, [], direct.values);
+    openTool(direct.tool, [], { ...direct.values, routeSerial: ++routeSerial });
     return;
   }
   if (toolId) openTool(toolId);
@@ -300,9 +385,14 @@ export function togglePin(id: string): void {
 
 /** Shows the steps of a typed request together with the files it will work on. */
 export function openCommand(text: string, option: number, files: OpenedFile[]): void {
-  const id = `tool-${++next}`;
-  tabs.push({ id, kind: 'tool', title: text, tool: 'command', files, values: { text, option } });
-  activeId.value = id;
+  if (locked.value || closing.value || savedImage(files, (file) => openCommand(text, option, [file])) || editedImage(files))
+    return;
+  const launch = (current: OpenedFile[]) => {
+    const id = `tool-${++next}`;
+    tabs.push({ id, kind: 'tool', title: text, tool: 'command', files: current, values: { text, option } });
+    activeId.value = id;
+  };
+  if (!prepareSources(files, launch)) launch(preferSessions(files));
 }
 
 /** Tabs holding work outside the native document: unapplied form entries, unsaved results. */
@@ -394,7 +484,7 @@ export async function whileOpening(key: string, name: string, work: () => Promis
   }
 }
 
-export async function openFiles(files: OpenedFile[], mode = '', again = false): Promise<void> {
+export async function openFiles(files: OpenedFile[], mode = '', again = false, visual = false): Promise<void> {
   const documents: OpenedFile[] = [],
     video: OpenedFile[] = [],
     audio: OpenedFile[] = [];
@@ -405,7 +495,7 @@ export async function openFiles(files: OpenedFile[], mode = '', again = false): 
       if (!again && raw.handle) {
         const existing = tabs.find((t) => t.kind === 'document' && t.file.handle === raw.handle);
         if (existing?.kind === 'document') {
-          focusMode(existing, mode);
+          focusMode(existing, mode, visual);
           continue;
         }
       }
@@ -424,7 +514,7 @@ export async function openFiles(files: OpenedFile[], mode = '', again = false): 
             );
         } else if (f.info?.type === 'media') (f.info.details.width ? video : audio).push(f);
         else if (f.info?.type === 'document') documents.push(f);
-        else await openDocument(f, mode);
+        else await openDocument(f, mode, visual);
       });
     } catch (e) {
       report(e);
@@ -438,12 +528,12 @@ export async function openFiles(files: OpenedFile[], mode = '', again = false): 
   for (const f of documents.filter(markdown)) openTool('markdown-studio', [f]);
   if (office.length) openTool('office-to-pdf', office);
 }
-export async function openDocument(f: OpenedFile, mode = ''): Promise<void> {
-  adopt(f, await call('open', { handle: f.handle }), mode);
+export async function openDocument(f: OpenedFile, mode = '', visual = false): Promise<void> {
+  adopt(f, await call('open', { handle: f.handle }), mode, visual);
 }
-function adopt(f: OpenedFile, session: Session, mode = ''): void {
+function adopt(f: OpenedFile, session: Session, mode = '', visual = false): void {
   const id = `doc-${session.session}`;
-  tabs.push({ id, kind: 'document', title: f.name, session, file: f, mode });
+  tabs.push({ id, kind: 'document', title: f.name, session, file: f, mode, ...(visual ? { visualSignature: true } : {}) });
   activeId.value = id;
   if (session.warnings.length) notify(f.name, session.warnings.map(note).join('. '), 'error');
   void refreshHistory();
@@ -520,6 +610,45 @@ export function closeTab(id: string, sure = false): void {
   if (activeId.value === id) activeId.value = (tabs[i] ?? tabs[i - 1] ?? home).id;
 }
 
+/** Keep the generated copy independent of the job that created it. */
+const openingResults = new Set<string>();
+export function compressResult(handle: string, current: () => boolean) {
+  return openResult(handle, current, (f) => {
+    if (f.info?.type !== 'pdf' || f.info.signed) {
+      notify('Check the PDF before compressing');
+      return false;
+    }
+    openTool('compress-pdf', [f]);
+    return true;
+  });
+}
+async function openResult(handle: string, current: () => boolean, accept: (file: OpenedFile) => boolean) {
+  if (openingResults.has(handle) || !current()) return;
+  openingResults.add(handle);
+  let unused = '';
+  try {
+    const raw = await call('useOutput', { handle, keep: true });
+    unused = raw.handle;
+    if (!current()) return;
+    const f = await identify(raw);
+    if (!current() || locked.value || closing.value) return;
+    if (f.error) {
+      const x = explain(f.error);
+      notify(x.title, x.next, 'error');
+      return;
+    }
+    if (raw.revision !== f.revision) {
+      notify('The saved file changed', 'Choose the file again to check the latest version.', 'error');
+      return;
+    }
+    if (accept(f)) unused = '';
+  } catch (e) {
+    report(e);
+  } finally {
+    openingResults.delete(handle);
+    if (unused) void call('forget', { handles: [unused] }).catch(report);
+  }
+}
 /** Shows a transfer in the tab it belongs to. */
 export function openTransfer(id: string): void {
   const t = tabs.find((t) => t.kind === 'tool' && t.values?.transfer === id);

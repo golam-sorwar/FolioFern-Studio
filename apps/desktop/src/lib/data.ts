@@ -55,6 +55,7 @@ export function tableFromPdf(
     columns: number;
     cells: { row: number; column: number; text: string; doubt: string }[];
     parts: { page: number }[];
+    notes?: string[];
   },
   sourceName: string,
 ): DataTable {
@@ -105,6 +106,7 @@ export function tableFromPdf(
         code: 'Source',
         detail: doubtCount ? `${where}. ${look}.` : `${where}.`,
       },
+      ...(found.notes ?? []).map((detail) => ({ code: 'table-note', detail })),
     ],
   };
 }

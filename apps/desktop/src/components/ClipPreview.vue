@@ -93,8 +93,9 @@ const estimate = computed(() => {
   if (!seconds.value || v.format === 'gif') return '';
   if (!props.range) return '';
   if (original.value) return v.mute ? '' : 'About ' + bytes(props.file.bytes);
-  const limit = v.preset === 'email' ? v.mailLimit : v.preset === 'messaging' ? v.chatLimit : v.limit;
-  if (limit) return 'At most ' + bytes(Number(limit));
+  const step = props.request?.step;
+  const limit = step?.op === 'media' ? step.settings.maxBytes : undefined;
+  if (typeof limit === 'number' && limit > 0) return 'Target ' + bytes(limit);
   if (!props.video && ['flac', 'wav', 'aiff'].includes(String(v.format))) return '';
   if (props.video && !v.bitrateKbps) return 'Size depends on motion and detail';
   const tracks = props.video ? (v.mute ? 0 : (details.value?.audioTracks ?? 0)) : 1;
@@ -172,26 +173,38 @@ function readDuration() {
 /** Work that is only looked at: a light copy for the player, and a sample of the result. */
 const busy = ref<'' | 'light' | 'sample'>(''),
   problem = ref('');
-let job = '';
+let job = '',
+  generation = 0;
 const release = (s: Shown | null) => s?.release();
 async function look(kind: 'light' | 'sample', step: Operation, extras: OpenedFile[] = []): Promise<Shown | null> {
+  const mine = ++generation;
   busy.value = kind;
   problem.value = '';
   try {
-    return await brief(props.file, step, extras, (id) => {
-      job = id;
+    const made = await brief(props.file, step, extras, (id) => {
+      if (mine === generation) job = id;
+      else cancel(id);
     });
+    if (mine === generation) return made;
+    release(made);
+    return null;
   } catch (e) {
     const info = asError(e);
-    if (info.code !== 'cancelled') problem.value = explain(info).title;
+    if (mine === generation && info.code !== 'cancelled') problem.value = explain(info).title;
     return null;
   } finally {
-    busy.value = '';
-    job = '';
+    if (mine === generation) {
+      busy.value = '';
+      job = '';
+    }
   }
 }
+const cancel = (job: string) => void call('cancel', { job }).catch(() => undefined);
 const stop = () => {
-  if (job) void call('cancel', { job }).catch(() => undefined);
+  generation++;
+  if (job) cancel(job);
+  job = '';
+  busy.value = '';
 };
 async function lighten(from: number) {
   if (busy.value) return;
@@ -209,29 +222,33 @@ const pace = computed(() => Number(settings.value.speed ?? 1));
 const guess = ref('');
 async function trySample() {
   const r = props.request;
-  if (r?.step.op !== 'media') return;
+  if (busy.value || !seconds.value || r?.step.op !== 'media') return;
   const now = (source.value?.currentTime ?? 0) + offset.value;
   const at = now > start.value && keptFrom(now) >= 5 * pace.value ? now : start.value;
   const length = Math.min(5, keptFrom(at) / pace.value);
   const step = { ...r.step, settings: { ...r.step.settings, preview: 5, previewAt: at } };
+  invalidateSample();
+  const mine = sampleVersion;
   const made = await look('sample', step, r.extras);
   if (!made) return;
-  release(sample.value);
+  if (mine !== sampleVersion) return release(made);
   sampleFailed.value = false;
   sample.value = made;
   guess.value = `About ${bytes(Math.round((made.bytes / length) * (seconds.value / pace.value)))}`;
 }
-watch(
-  () => JSON.stringify(props.request?.step),
-  () => {
-    release(sample.value);
-    sample.value = null;
-  },
-);
+let sampleVersion = 0;
+function invalidateSample() {
+  sampleVersion++;
+  if (busy.value === 'sample') stop();
+  release(sample.value);
+  sample.value = null;
+}
+const identity = (f: OpenedFile) => [f.handle, f.revision];
+watch(() => JSON.stringify([identity(props.file), props.request?.step, props.request?.extras.map(identity)]), invalidateSample);
 onUnmounted(() => {
   stop();
   release(light.value);
-  release(sample.value);
+  invalidateSample();
 });
 
 const thumbCount = 12;
@@ -310,7 +327,7 @@ watch([loud, wave, on], ([canvas, levels]) => {
         />
       </figure>
       <figure v-if="!output && sample">
-        <figcaption class="num"><strong>Sample</strong> {{ guess }}</figcaption>
+        <figcaption class="num"><strong>Estimated full file from sample</strong> {{ guess }}</figcaption>
         <p v-if="sampleFailed" class="muted">This player can’t show the sample. The size is an estimate from it.</p>
         <img v-else-if="settings.format === 'gif'" :src="sample.url" alt="Sample animation" />
         <component

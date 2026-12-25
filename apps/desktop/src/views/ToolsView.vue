@@ -3,18 +3,25 @@ import { computed, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { familyOf } from '@/lib/navigate';
 import { chooseAnother, currentOffer, openSearched, openTool, saveSettings, settings, togglePin } from '@/lib/store';
-import { searchTools } from '@/lib/search';
+import { catalogue } from '@/lib/search';
 import { groups } from '@/lib/tools';
 const query = ref('');
 const families = ['All', 'PDF', 'Image', 'Media', 'Markdown', 'Data', 'Files', 'Capture', 'Developer', 'Batch'] as const;
 const family = ref<(typeof families)[number]>('All');
-const found = computed(() => searchTools(query.value));
+const matches = computed(() => catalogue(query.value));
+const found = computed(() => matches.value.tools);
 const visible = computed(() => {
   if (query.value.trim() || family.value === 'All') return found.value;
   return found.value.filter((t) => familyOf(t.id, t.group) === family.value);
 });
 const sections = computed(() => {
-  if (query.value.trim()) return [{ name: visible.value.length ? 'Best matches' : 'Nothing found', list: visible.value }];
+  if (query.value.trim())
+    return [
+      {
+        name: visible.value.length ? (matches.value.closest ? 'Closest tools' : 'Best matches') : 'Nothing found',
+        list: visible.value,
+      },
+    ];
   const grouped = groups.map((name) => ({ name, list: visible.value.filter((t) => t.group === name) }));
   return family.value === 'All' ? grouped : grouped.filter((s) => s.list.length);
 });
@@ -34,7 +41,7 @@ function openFound(id: string) {
     <header>
       <div>
         <h1>All tools</h1>
-        <p class="muted">Every operation works offline and leaves your original files unchanged.</p>
+        <p class="muted">Work offline. Review changes before replacing or moving files.</p>
       </div>
       <label class="search"
         ><AppIcon name="search" :size="19" /><input
@@ -43,13 +50,19 @@ function openFound(id: string) {
           type="search"
           placeholder="Search by what you want to do"
           aria-label="Search tools"
-          @keydown.enter="openFound((query.trim() ? found[0]?.id : visible[0]?.id) ?? '')"
+          @keydown.enter="
+            if (!$event.isComposing) {
+              $event.preventDefault();
+              openFound((query.trim() ? found[0]?.id : visible[0]?.id) ?? '');
+            }
+          "
       /></label>
     </header>
     <section v-if="currentOffer" class="row">
       <p class="grow clip">Use current file {{ currentOffer.name }}</p>
       <button type="button" class="btn" @click="chooseAnother()">Choose another</button>
     </section>
+    <p v-if="query.trim() && family !== 'All'" role="status">Searching all categories</p>
     <div class="filters" role="group" aria-label="Filter tools">
       <button v-for="name in families" :key="name" type="button" :aria-pressed="family === name" @click="family = name">
         {{ name }}
@@ -73,7 +86,7 @@ function openFound(id: string) {
             type="button"
             class="pin"
             :aria-pressed="settings.pins.includes(t.id)"
-            :aria-label="`${settings.pins.includes(t.id) ? 'Unpin' : 'Pin'} ${t.name}`"
+            :aria-label="`${settings.pins.includes(t.id) ? 'Unpin' : 'Pin'} ${t.name} ${settings.pins.includes(t.id) ? 'from' : 'to'} sidebar`"
             @click="togglePin(t.id)"
           >
             {{ settings.pins.includes(t.id) ? 'Unpin' : 'Pin' }}
@@ -83,7 +96,7 @@ function openFound(id: string) {
             class="star"
             :aria-pressed="settings.favourites.includes(t.id)"
             :aria-label="`${t.name} is a favourite`"
-            :title="settings.favourites.includes(t.id) ? 'Remove from favourites' : 'Add to favourites'"
+            :title="settings.favourites.includes(t.id) ? 'Remove from Home favourites' : 'Show on Home as a favourite'"
             @click="toggleFavourite(t.id)"
           >
             <AppIcon name="star" :size="16" />

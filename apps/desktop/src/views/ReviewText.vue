@@ -15,6 +15,7 @@ import TileSurface from '@/components/TileSurface.vue';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { call } from '@/lib/bridge';
 import { plural } from '@/lib/format';
+import { sourceReady } from '@/lib/job';
 import { isReady, languageName, profiles } from '@/lib/languages';
 import { addWord, checked, nextUnsure, settle, unsure } from '@/lib/review';
 import {
@@ -78,7 +79,7 @@ watch(pane, (p) => {
 let gone = false,
   turn = 0;
 async function begin() {
-  if (!file.value || busy.value || !languages.value.length) return;
+  if (!file.value || busy.value || !languages.value.length || !sourceReady(file.value)) return;
   busy.value = 'Opening';
   try {
     const s = await call('open', { handle: file.value.handle });
@@ -97,7 +98,7 @@ async function begin() {
 }
 /** Recognises a page, unless that was done before. */
 async function go(n: number, again = false) {
-  if (!file.value || n < 0 || n >= pages.value.length) return;
+  if (!file.value || n < 0 || n >= pages.value.length || !sourceReady(file.value)) return;
   page.value = n;
   pane.value?.scrollTo(0, 0);
   if (again) {
@@ -217,7 +218,7 @@ function choose(patch: Partial<{ languages: string[]; turn: string }>) {
   own.set(page.value, { ...choice.value, ...patch });
 }
 async function suggest() {
-  if (!file.value || busy.value) return;
+  if (!file.value || busy.value || !sourceReady(file.value)) return;
   const mine = page.value;
   busy.value = 'Trying the installed languages';
   try {
@@ -235,7 +236,7 @@ async function suggest() {
   }
 }
 async function save() {
-  if (!file.value || busy.value) return;
+  if (!file.value || busy.value || !sourceReady(file.value)) return;
   busy.value = 'Starting';
   try {
     const id = await call('start', {

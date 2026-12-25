@@ -3,7 +3,27 @@ import { computed, onUnmounted, ref } from 'vue';
 import type { OpenedFile } from '@/bindings/OpenedFile';
 import type { Operation } from '@/bindings/Operation';
 import { call } from './bridge';
-import { dropJob, ended, finished, jobs, report, running, settings, track, underWay, unsaved } from './store';
+import {
+  dropJob,
+  ended,
+  finished,
+  jobs,
+  notify,
+  report,
+  running,
+  settings,
+  sourceProblem,
+  track,
+  underWay,
+  unsaved,
+} from './store';
+
+export function sourceReady(file: OpenedFile): boolean {
+  const issue = sourceProblem(file);
+  if (!issue) return true;
+  notify('Review the document again', issue, 'error');
+  return false;
+}
 
 export function useJob(tab: string) {
   const job = ref(''),
@@ -19,6 +39,7 @@ export function useJob(tab: string) {
     job.value = '';
   };
   async function run(files: OpenedFile[], steps: Operation[], pattern: string): Promise<void> {
+    if (!files.every(sourceReady)) return;
     starting.value = true;
     try {
       const id = await call('start', {

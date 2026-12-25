@@ -25,9 +25,10 @@ import { asError, call } from './bridge';
 import { explain, fromPt, note, stem } from './format';
 import { follow, known, matches, things as thingsOf, union, type Known } from './objects';
 import type { Look } from './richtext';
-import { modeSetters, notify, report, settings, type Tab } from './store';
+import { carriedFile } from './navigate';
+import { activeId, modeSetters, notify, openTool, report, settings, type Tab } from './store';
 import { forget } from './tiles';
-import type { Mode } from './tools';
+import { toolById, type Mode, type Tool } from './tools';
 
 export type AddTool = 'text' | 'picture' | 'signature' | 'link' | ShapeKind;
 export type NoteTool = AnnotKind | 'select';
@@ -419,6 +420,41 @@ export function handoffValues(fields: { key: string; type: string }[], ctx: Hand
     if (f.key === 'find' && f.type === 'text' && ctx.selectedText?.trim()) out.find = ctx.selectedText.trim();
   }
   return out;
+}
+/** Describe only the defaults this tool can receive. Selected text stays out of the label. */
+export function handoffRequest(tool: Tool, ctx: HandoffContext) {
+  const values = handoffValues(tool.view === 'form' ? tool.fields : [], ctx);
+  let label = tool.id === 'compress-pdf' ? 'Compress entire PDF' : 'Open with entire PDF';
+  if (values.pages) {
+    const range = String(values.pages);
+    const pages = /^\d+$/.test(range) ? 'page' : 'pages';
+    const action = values.find ? 'Use selected words for Find on' : tool.id === 'extract' ? 'Extract' : 'Open with';
+    label = `${action} ${pages} ${range}`;
+  } else if (values.page) label = `Open with page ${values.page} for the signature`;
+  return { label, values };
+}
+/** Hand over a settled session once. A changed scope needs a fresh choice in Reading tools. */
+export async function openPdfTool(ed: Editor, id: string, preview?: ReturnType<typeof handoffRequest>) {
+  const tool = toolById(id);
+  if (!tool || !(await ed.ready()) || !ed.open.value || activeId.value !== ed.tab.id) return;
+  const { values } = handoffRequest(tool, {
+    page: ed.current.value,
+    chosen: [...ed.chosen.value],
+    selectedText: preview ? ed.selected.value?.text : undefined,
+  });
+  if (
+    preview &&
+    (preview.values.page !== values.page || preview.values.pages !== values.pages || preview.values.find !== values.find)
+  ) {
+    notify('The selection changed', 'Check the selection and open the tool again.');
+    return;
+  }
+  openTool(
+    id,
+    [carriedFile({ handle: ed.id, name: ed.tab.file.name, bytes: ed.tab.session.bytes, info: ed.tab.session.info })],
+    values,
+    true,
+  );
 }
 /** Scroll position of the other pane, keeping both ends of the two pages in step. */
 export function linkedScrollTop(value: number, fromMax: number, toMax: number): number {
@@ -902,8 +938,18 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
         marks.value.length > 0,
     ),
     /** Something on screen that the document itself does not hold yet. */
-    unfinished = () =>
-      typed() || !!pendingContent.value || !!unplaced.value || marks.value.length > 0 || Object.keys(entries).length > 0;
+    pendingInput = () => typed() || !!pendingContent.value || !!unplaced.value || Object.keys(entries).length > 0,
+    unfinished = () => pendingInput() || marks.value.length > 0;
+  // A decision to keep readable marks applies to that exact selection only.
+  let markSet = {};
+  watch(
+    marks,
+    () => {
+      markSet = {};
+    },
+    { deep: true, flush: 'sync' },
+  );
+  const markedOnly = () => (!pendingInput() && marks.value.length ? markSet : null);
   const author = () => settings.author || 'Reviewer';
   const turnOf = (page: number) => normTurn(turns.get(page) ?? 0);
   const turnPage = (page: number, by: number) => {
@@ -1000,6 +1046,7 @@ export function createEditor(tab: Extract<Tab, { kind: 'document' }>, first: Mod
     settle,
     ready,
     unfinished,
+    markedOnly,
     pendingContent,
     unplaced,
     askRedaction,

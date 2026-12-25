@@ -50,6 +50,7 @@ const props = withDefaults(
   defineProps<{
     id?: string;
     initialTool?: DevToolId;
+    routeSerial?: number;
     hidden?: boolean;
   }>(),
   {
@@ -75,12 +76,11 @@ watch(
     isHidden.value = next;
   },
 );
-watch(
-  () => props.initialTool,
-  (next) => {
-    if (next) activeToolId.value = next;
-  },
-);
+watch([() => props.initialTool, () => props.routeSerial], ([next]) => {
+  selectTool(next);
+  if (!filteredTools.value.some((tool) => tool.id === next)) searchQuery.value = '';
+  if (isHidden.value) toggleHidden();
+});
 
 function toggleHidden() {
   isHidden.value = !isHidden.value;
@@ -88,6 +88,9 @@ function toggleHidden() {
 }
 
 const filteredTools = computed(() => searchDevTools(searchQuery.value));
+const tabStop = computed(
+  () => filteredTools.value.find((tool) => tool.id === activeToolId.value)?.id ?? filteredTools.value[0]?.id,
+);
 const activeTool = computed(() => devToolById(activeToolId.value));
 const toolIcons: Record<DevToolId, IconName> = {
   structured: 'code',
@@ -703,7 +706,7 @@ defineExpose({
   <section class="devtools-shell" aria-label="Developer Tools Workspace">
     <header class="devtools-header">
       <div class="row wrap">
-        <h2>Developer Tools</h2>
+        <h1>Developer Tools</h1>
         <span class="chip">Offline</span>
         <span class="muted header-note">Local only — clipboard never read or written automatically</span>
       </div>
@@ -744,8 +747,8 @@ defineExpose({
             type="button"
             role="tab"
             :aria-selected="activeToolId === tool.id"
-            :aria-controls="`devtool-panel-${tool.id}`"
-            :tabindex="activeToolId === tool.id ? 0 : -1"
+            aria-controls="devtool-panel"
+            :tabindex="tabStop === tool.id ? 0 : -1"
             class="tool-item"
             :class="{ active: activeToolId === tool.id }"
             :data-testid="`tool-tab-${tool.id}`"
@@ -766,17 +769,17 @@ defineExpose({
         </p>
       </aside>
 
-      <main
-        :id="`devtool-panel-${activeTool.id}`"
+      <div
+        id="devtool-panel"
         class="devtools-main"
         :class="{ 'mail-main': activeTool.id === 'email' }"
         role="tabpanel"
-        :aria-labelledby="`devtool-tab-${activeTool.id}`"
+        aria-labelledby="devtool-title"
       >
         <div class="tool-topbar">
           <div class="stack topbar-info">
             <div class="row wrap">
-              <h3>{{ activeTool.title }}</h3>
+              <h2 id="devtool-title">{{ activeTool.title }}</h2>
               <span class="chip subtle">{{ activeTool.code }}</span>
               <span v-if="activeTool.id === 'logs-env'" class="privacy-badge warn" data-testid="env-privacy-badge">
                 {{ u05RevealSecrets ? 'Secrets revealed locally' : 'Secrets masked by default' }}
@@ -1609,7 +1612,7 @@ defineExpose({
             </div>
           </footer>
         </template>
-      </main>
+      </div>
     </div>
   </section>
 </template>
@@ -1627,15 +1630,9 @@ defineExpose({
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  overflow: auto;
   background: var(--canvas);
   color: var(--ink);
-}
-
-.mail-main {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding-bottom: 0;
 }
 
 .mail-main > .tool-topbar {
@@ -1643,7 +1640,9 @@ defineExpose({
 }
 
 .mail-main > .email-sandbox {
-  flex: 1;
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 320px;
 }
 
 .devtools-header {
@@ -1765,8 +1764,8 @@ defineExpose({
 
 .tool-code {
   flex: none;
-  font-size: 10px;
-  color: var(--faint);
+  font-size: 12px;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1782,7 +1781,7 @@ defineExpose({
   padding: 14px 16px;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .tool-topbar {
@@ -1903,7 +1902,7 @@ defineExpose({
   grid-auto-rows: minmax(0, 1fr);
   gap: 12px;
   flex: 1;
-  min-height: 0;
+  min-height: 210px;
 }
 
 .pane {
@@ -2215,8 +2214,9 @@ defineExpose({
 
 @media (max-width: 1250px) {
   .devtools-body {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(200px, 1fr);
+    overflow: auto;
   }
   .devtools-sidebar {
     flex-direction: row;
@@ -2226,6 +2226,7 @@ defineExpose({
     padding: 8px 12px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    min-height: 96px;
     max-height: 34vh;
     overflow-y: auto;
   }
@@ -2265,8 +2266,9 @@ defineExpose({
     padding: 10px 12px;
   }
   .workspace-grid {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    min-height: 432px;
   }
   .codes {
     grid-template-rows: auto minmax(0, 1fr);

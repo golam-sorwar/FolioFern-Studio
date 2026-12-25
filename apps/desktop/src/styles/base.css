@@ -12,9 +12,9 @@
   --stage: #e3e8e5;
   --ink: var(--qh-slate);
   --muted: #55665f;
-  --faint: #6e7d76;
+  --faint: #5b6b64;
   --line: #dce3df;
-  --line-strong: #8a9a92;
+  --line-strong: #74847b;
   --action: var(--qh-forest);
   --action-hover: #0d553e;
   --on-action: #ffffff;
@@ -382,15 +382,16 @@ textarea.input {
   line-height: 1.45;
 }
 .input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
+  opacity: 1;
 }
 .input:focus,
 .select:focus {
-  outline: none;
   border-color: var(--action);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--action) 22%, transparent);
 }
-.input[aria-invalid='true'] {
+.input[aria-invalid='true'],
+.select[aria-invalid='true'] {
   border-color: var(--danger);
 }
 .select {
@@ -637,14 +638,16 @@ input::-webkit-inner-spin-button {
 
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full']) *,
-  :root:not([data-motion='full']) *::before {
+  :root:not([data-motion='full']) *::before,
+  :root:not([data-motion='full']) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
 :root[data-motion='reduced'] *,
-:root[data-motion='reduced'] *::before {
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
@@ -700,5 +703,14 @@ input::-webkit-inner-spin-button {
     height: auto !important;
     overflow: visible !important;
     border-left: 0 !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
+  [aria-invalid='true'] {
+    border-style: dashed;
   }
 }

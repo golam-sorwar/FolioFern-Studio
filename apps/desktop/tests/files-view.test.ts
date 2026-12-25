@@ -310,3 +310,129 @@ it('stops after the current group, preserving the manifest for recovery', async 
   expect(page.text()).toContain('2 copied, 16 already verified');
   expect(sent().at(-1)).toEqual({ sessionId: 'same', totalFiles: 2, totalBytes: 4, entries: entries.slice(16) });
 });
+
+it('explains archive extraction scope, including empty selections, and clears old checks', async () => {
+  const page = mount(FilesView, { props: { section: 'archives', routeSerial: 1 } });
+  answers.pickFiles = () => [{ handle: 'z', name: 'files.zip' }];
+  answers.listArchive = () => ({ entries: [{ path: 'a/', isDir: true }, { path: 'a/one' }, { path: 'b' }] });
+  answers.extractArchive = () => ({ extractedFiles: 1 });
+  await press(page, 'Batch Rename');
+  await page.setProps({ routeSerial: 2 });
+  await press(page, 'Choose an archive');
+  expect(enabled(page, 'Extract all')).toBe(false);
+  answers.pickFolder = () => null;
+  await press(page, 'Extract into');
+  expect(enabled(page, 'Extract all')).toBe(false);
+  answers.pickFolder = () => ({ grant: 'g1', name: 'folder 1' });
+  await press(page, 'Extract into');
+  await press(page, 'List');
+  expect(page.text()).toContain('folder 1');
+  expect(page.text()).toContain('includes its contents');
+  const [parent, child] = page.findAll('input[type="checkbox"]');
+  for (const [box, selected] of [
+    [child!, 'a/one'],
+    [parent!, 'a/'],
+  ] as const) {
+    await box.setValue(true);
+    await press(page, 'Extract selected (1)');
+    expect(bridge.call).toHaveBeenLastCalledWith('extractArchive', { handle: 'z', destination: 'g1', selected: [selected] });
+    await box.setValue(false);
+    expect(enabled(page, 'Extract all')).toBe(true);
+  }
+  await press(page, 'Extract all');
+  expect(bridge.call).toHaveBeenLastCalledWith('extractArchive', { handle: 'z', destination: 'g1', selected: [] });
+  await child!.setValue(true);
+  answers.pickFiles = () => [{ handle: 'b', name: 'new.zip' }];
+  await press(page, 'Choose an archive');
+  expect(page.findAll('input[type="checkbox"]')).toHaveLength(0);
+  expect(enabled(page, 'Extract all')).toBe(true);
+});
+
+it('retains a paged, safe sync outcome and compares the same pair again', async () => {
+  answers.compareFolders = () => ({ summary: { changed: 1 }, entries: [{ relativePath: 'old.txt', status: 'changed' }] });
+  answers.planSync = () => plan({ copyCount: 1 });
+  answers.applySync = () => ({
+    copiedCount: 1,
+    resumedFromCheckpoint: 3,
+    keptBothCount: 0,
+    deletedCount: 0,
+    conflictCount: 1,
+    skippedCount: 199,
+    failedCount: 1,
+    remainingCount: 2,
+    items: [
+      { status: 'copied', relativePath: 'done.txt' },
+      { status: 'conflict', relativePath: 'sub/file', detail: 'private', savedPaths: ['private'] },
+      { status: 'failed', relativePath: '/private/error' },
+      ...many('skip', 199).map((i) => ({ ...i, status: 'skipped' })),
+    ],
+  });
+  const page = await syncPage();
+  await press(page, 'Compare Folders');
+  await press(page, 'Compare');
+  expect(page.text()).toContain('old.txt');
+  await press(page, 'Sync Folders');
+  await press(page, 'Preview');
+  await press(page, 'Sync');
+  expect(enabled(page, 'Sync')).toBe(false);
+  expect(page.text()).toContain('3 already done');
+  expect(page.text()).toContain('2 remaining');
+  expect(page.text()).toContain('sub/file');
+  expect(page.text()).not.toContain('private');
+  expect(page.text()).not.toContain('done.txt');
+  expect(lines(page)).toBe(200);
+  await press(page, 'Show more');
+  expect(lines(page)).toBe(201);
+  await press(page, 'Preview');
+  expect(page.text().indexOf('1 to copy')).toBeLessThan(page.text().indexOf('Last sync'));
+  answers.planSync = () => {
+    throw new Error('failed preview');
+  };
+  await press(page, 'Preview');
+  expect(enabled(page, 'Sync')).toBe(false);
+  await press(page, 'Compare Folders');
+  expect(page.text()).not.toContain('old.txt');
+  await press(page, 'Sync Folders');
+  await press(page, 'Compare again');
+  expect(picked).toBe(2);
+  expect(page.text()).toContain('old.txt');
+  await press(page, 'Sync Folders');
+  await press(page, 'To');
+  expect(page.text()).not.toContain('2 remaining');
+});
+
+it('consumes approval even on failure and ignores a late result for another pair', async () => {
+  answers.planSync = () => plan({ deleteCount: 1 });
+  answers.applySync = () => {
+    throw new Error('private');
+  };
+  const page = await syncPage();
+  const boxes = page.findAll('input[type="checkbox"]');
+  await boxes[0]!.setValue(true);
+  await boxes[1]!.setValue(true);
+  await press(page, 'Preview');
+  await press(page, 'Sync');
+  expect(enabled(page, 'Sync')).toBe(false);
+  expect(boxes[1]!.element).toHaveProperty('checked', false);
+  expect(page.text()).toContain('Preview again');
+  expect(page.text()).not.toContain('private');
+  let done!: (value: unknown) => void;
+  answers.applySync = () => new Promise((resolve) => (done = resolve));
+  await boxes[1]!.setValue(true);
+  await press(page, 'Preview');
+  await button(page, 'Sync').trigger('click');
+  await press(page, 'From');
+  done({
+    copiedCount: 0,
+    resumedFromCheckpoint: 0,
+    keptBothCount: 0,
+    deletedCount: 1,
+    conflictCount: 0,
+    skippedCount: 0,
+    failedCount: 0,
+    remainingCount: 1,
+  });
+  await flushPromises();
+  expect(page.text()).not.toContain('1 remaining');
+  expect(boxes[1]!.element).toHaveProperty('checked', false);
+});

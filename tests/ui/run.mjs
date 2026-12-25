@@ -94,7 +94,7 @@ async function reachable(page, what) {
 const flows = {
   async 'developer-tools'({ page, answer, out, tool, view, press }) {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await tool('Developer Tools', 'Developer Tools', 2);
+    await tool('Developer Tools');
     await view().getByTestId('tool-tab-http-jwt').click();
     await press('HAR Inspector');
     const entries = Array.from({ length: 501 }, (_, i) => ({
@@ -1402,9 +1402,11 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     for (let i = 0; i < 60 && !existsSync(join(out, 'flat.jpg')); i++) await page.waitForTimeout(100);
     assert.ok(existsSync(join(out, 'flat.jpg')));
     assert.equal(digest(join(fx, 'page-photo.jpg')), before);
-    // The open picture comes along. Here the pictures are chosen anew.
+    // Carry the saved edits, never the unedited original. Then choose a different pair.
     await tool('Images to PDF');
-    await view().getByRole('button', { name: 'Remove page-photo.jpg' }).click();
+    await view().getByRole('button', { name: 'Remove flat.jpg' }).waitFor();
+    assert.equal(await view().getByRole('button', { name: 'Remove page-photo.jpg' }).count(), 0);
+    await view().getByRole('button', { name: 'Remove flat.jpg' }).click();
     await choose('page-photo.jpg', 'fax.tif');
     await view()
       .getByRole('switch', { name: /Straighten photographed pages/ })
@@ -2361,13 +2363,13 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await answer('form.pdf');
     await page.keyboard.press('ControlOrMeta+o');
     await page.locator('.tabs .tab').nth(1).waitFor();
-    await page.locator('.tabs').getByRole('tab', { name: 'survey.pdf' }).click();
+    await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to survey.pdf' }).click();
     await mode('Pages');
     await page.locator('.host:visible .grid').getByRole('button', { name: 'Page 1', exact: true }).click();
     await panel.getByText('Copy to another document').click();
     await shot('page-tools');
     await Promise.all([told('1 page copied'), panel.getByRole('button', { name: 'Copy 1 page to the end' }).click()]);
-    await page.locator('.tabs').getByRole('tab', { name: 'form.pdf' }).click();
+    await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to form.pdf' }).click();
     await page.locator('.host:visible').getByText('of 2', { exact: true }).waitFor();
   },
 
@@ -2811,7 +2813,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     assert.equal(readFileSync(file, 'utf8'), '# Notes\n\nONE\n\nTWO\n\nthree\nmine');
     renameSync(file, join(home, 'other.md'));
     await view().getByRole('button', { name: 'Go on with the new name' }).click();
-    await page.getByRole('tab', { name: 'other.md' }).waitFor();
+    await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to other.md' }).waitFor();
     rmSync(join(home, 'other.md'));
     await view().getByText('The file was moved or deleted').waitFor();
     await view().getByRole('button', { name: 'Write it again' }).click();
@@ -2832,7 +2834,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     writeFileSync(join(home, 'handed.markdown'), '# Handed over\n');
     await drop(join(home, 'handed.markdown'));
     await view().getByRole('document').getByRole('heading', { name: 'Handed over' }).waitFor();
-    assert.equal(await page.locator('.tabs, [role=tablist]').getByRole('tab', { name: /handed|copy/ }).count(), 2);
+    assert.equal(await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: /^Switch to (handed|copy)/ }).count(), 2);
   },
 
   /** Tables and lists are changed in the source: by keys, by commands, by pasting and by a repair that is looked at first. */
@@ -3352,13 +3354,13 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await studio();
     await view().getByRole('heading', { name: 'Markdown Studio' }).waitFor();
     await studio();
-    assert.equal(await page.getByRole('tab', { name: 'Markdown Studio' }).count(), 1);
-    await page.getByRole('tab', { name: 'first.md' }).click();
+    assert.equal(await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to Markdown Studio' }).count(), 1);
+    await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to first.md' }).click();
 
     // A link leads to the document beside this one.
     await live.getByRole('link', { name: 'to the second' }).click();
     await live.getByRole('heading', { name: 'Second' }).waitFor();
-    await page.getByRole('tab', { name: 'second.md' }).waitFor();
+    await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to second.md' }).waitFor();
     assert.equal(await view().locator('.source.focusing').count(), 1, 'the look holds for every document');
 
     // The pages, their settings, and the document in other formats.
@@ -3480,7 +3482,7 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     await studio();
     await answer(over);
     await view().getByRole('button', { name: 'Open…' }).click();
-    await page.getByRole('tab', { name: 'over.md' }).waitFor();
+    await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to over.md' }).waitFor();
     await view().getByRole('radio', { name: 'Print preview', exact: true }).click();
     const list = view().getByRole('group', { name: 'Over the margin' });
     await list.waitFor({ timeout: 60000 });
@@ -3979,8 +3981,8 @@ d = np.abs(a - b); print(a.shape == b.shape, d.mean() < 1.5, (np.maximum(a[..., 
     for (const name of ['Compress PDF', 'Check document', 'Compress image', 'Scan from a device', 'Copy files safely', 'Build a form', 'Compare documents', 'Prepare for upload', 'Clean before sharing']) await tool(name);
     await page.waitForTimeout(300);
     const [row, last] = [
-      await page.getByRole('tablist', { name: 'Open work' }).boundingBox(),
-      await page.getByRole('tab', { name: 'Clean before sharing' }).boundingBox(),
+      await page.getByRole('navigation', { name: 'Open work' }).boundingBox(),
+      await page.getByRole('navigation', { name: 'Open work' }).getByRole('button', { name: 'Switch to Clean before sharing' }).boundingBox(),
     ];
     assert.ok(last.x >= row.x && last.x + last.width <= row.x + row.width + 1, 'the open tab is out of sight');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'main');

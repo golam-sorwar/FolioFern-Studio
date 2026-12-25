@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Progress and results of one job, in place. Nothing here blocks the rest of the window. */
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, useTemplateRef } from 'vue';
 import type { Conflict } from '@/bindings/Conflict';
 import type { JobSnapshot } from '@/bindings/JobSnapshot';
 import { call } from '@/lib/bridge';
@@ -12,6 +12,7 @@ import ModalDialog from './ModalDialog.vue';
 const props = defineProps<{
   job: string;
   compact?: boolean;
+  excluded?: number;
   /** What a check of the results found. Without one, a finished file counts as ready. */
   verdict?: { tone: 'good' | 'wait' | 'warn' | 'bad'; title: string; text: string };
 }>();
@@ -23,6 +24,19 @@ const outputs = computed(() => items.value.flatMap((i) => i.outputs));
 const rows = useSome(outputs, 'end');
 const drafts = computed(() => outputs.value.filter((o) => !o.saved));
 const failures = computed(() => items.value.filter((i) => i.state === 'failed'));
+const skipped = ref<string[]>([]);
+const cancelled = computed(() => items.value.filter((i) => i.state === 'cancelled').length);
+const partial = computed(
+  () =>
+    !!(
+      props.excluded ||
+      cancelled.value ||
+      failures.value.length ||
+      skipped.value.length ||
+      s.value?.state === 'cancelled' ||
+      s.value?.state === 'failed'
+    ),
+);
 const over = computed(() => !!s.value && ended(s.value.state));
 const totals = computed(() => ({
   before: items.value.filter((i) => i.outputs.length).reduce((n, i) => n + i.inputBytes, 0),
@@ -44,7 +58,10 @@ const saving = ref(false);
 
 /** Names already in the chosen folder, shown before anything is written. */
 const clash = ref<{ names: string[]; folder: string; done: (c: Conflict | null) => void } | null>(null);
+const results = useTemplateRef<HTMLElement>('results');
 async function save() {
+  const trigger = document.activeElement;
+  const follow = !!results.value?.contains(trigger);
   const list = drafts.value,
     first = list[0];
   if (!first) return;
@@ -66,6 +83,9 @@ async function save() {
       }
     }
     const r = await call('saveDrafts', { handles, grant: g.grant, conflict });
+    skipped.value = r.flatMap((x) =>
+      conflict === 'skip' && x.error?.code === 'destinationExists' ? (list.find((o) => o.handle === x.handle)?.name ?? []) : [],
+    );
     const bad = r.find((x) => x.error && !(conflict === 'skip' && x.error.code === 'destinationExists'))?.error;
     await finished(props.job);
     if (bad) {
@@ -76,6 +96,14 @@ async function save() {
     report(e);
   } finally {
     saving.value = false;
+    await nextTick();
+    if (
+      follow &&
+      document.activeElement === document.body &&
+      results.value?.getClientRects().length &&
+      !document.querySelector('[aria-modal=true]')
+    )
+      (trigger instanceof HTMLElement && trigger.isConnected ? trigger : results.value).focus();
   }
 }
 async function zip() {
@@ -109,7 +137,7 @@ async function retry() {
 }
 </script>
 <template>
-  <section v-if="s" class="result" :class="{ compact }" aria-live="polite">
+  <section v-if="s" ref="results" class="result" tabindex="-1" aria-label="Job results" :class="{ compact }" aria-live="polite">
     <template v-if="!over">
       <div class="row">
         <strong class="grow">{{ status }}</strong><span v-if="items.length > 1" class="muted num"
@@ -120,7 +148,7 @@ async function retry() {
         class="progress"
         :class="{ unknown: part === 0 }"
         role="progressbar"
-        :aria-valuenow="Math.round(part * 100)"
+        :aria-valuenow="part ? Math.round(part * 100) : undefined"
         aria-valuemin="0"
         aria-valuemax="100"
         aria-label="Progress"
@@ -130,11 +158,21 @@ async function retry() {
       <button type="button" class="btn wide" @click="run(call('cancel', { job }))">Cancel</button>
     </template>
     <template v-else>
+      <div v-if="partial" class="note warn">
+        <strong>{{
+          outputs.length ? 'Some work is incomplete' : s.state === 'cancelled' ? 'Cancelled' : 'No files ready'
+        }}</strong>
+        <span v-if="excluded"> · {{ excluded }} left out</span><span v-if="failures.length"> · {{ failures.length }} failed</span
+        ><span v-if="cancelled"> · {{ cancelled }} cancelled</span>
+        <p v-if="skipped.length">Skipped when saving ({{ skipped.length }}): {{ skipped.join(', ') }}</p>
+      </div>
       <template v-if="outputs.length">
         <div class="head">
-          <span class="tick" :class="verdict?.tone"
+          <span class="tick" :class="partial ? 'warn' : verdict?.tone"
             ><AppIcon
-              :name="!verdict || verdict.tone === 'good' ? 'check' : verdict.tone === 'wait' ? 'info' : 'warning'"
+              :name="
+                partial ? 'warning' : !verdict || verdict.tone === 'good' ? 'check' : verdict.tone === 'wait' ? 'info' : 'warning'
+              "
               :size="18"
           /></span>
           <div class="grow">
@@ -142,7 +180,13 @@ async function retry() {
               ><strong>{{ verdict.title }}</strong>
               <p class="muted">{{ verdict.text }}</p></template
             ><strong v-else>{{
-              drafts.length ? 'Ready to save' : outputs.length === 1 ? 'Saved' : `${plural(outputs.length, 'file')} saved`
+              partial
+                ? drafts.length + ' ready to save · ' + (outputs.length - drafts.length) + ' saved'
+                : drafts.length
+                  ? 'Ready to save'
+                  : outputs.length === 1
+                    ? 'Saved'
+                    : `${plural(outputs.length, 'file')} saved`
             }}</strong>
             <div v-if="comparable" class="muted num">
               {{ bytes(totals.before) }} to {{ bytes(totals.after) }}, {{ change(totals.before, totals.after).toLowerCase() }}

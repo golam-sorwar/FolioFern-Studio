@@ -29,7 +29,7 @@ import { useCandidate } from '@/lib/candidate';
 import { bytes, change, explain, note } from '@/lib/format';
 import type { IconName } from '@/lib/icons';
 import { hint, useShortcuts, useVisible } from '@/lib/shortcuts';
-import { handoff, identify, notify, report, saveSettings, settings, show, type Tab } from '@/lib/store';
+import { handoff, identify, imageEdits, notify, report, saveSettings, settings, show, type Tab } from '@/lib/store';
 import * as studio from '@/lib/studio';
 import type { Panel, SizeUnit, Studio } from '@/lib/studio';
 const props = defineProps<{ tab: Extract<Tab, { kind: 'document' }> }>();
@@ -67,6 +67,18 @@ let last = JSON.stringify(plain()),
   settle = 0,
   quiet = false;
 const first = last;
+let savedCopy: { settings: string; handle: string } | undefined;
+imageEdits.set(props.tab.id, {
+  saved: () =>
+    savedCopy && savedCopy.settings === JSON.stringify(plain()) && ready.value && output.value?.handle === savedCopy.handle
+      ? savedCopy.handle
+      : undefined,
+  changed: () => JSON.stringify(plain()) !== first,
+  showExport: () => {
+    comparing.value = false;
+    panel.value = 'export';
+  },
+});
 function commit() {
   clearTimeout(settle);
   const now = JSON.stringify(plain());
@@ -222,6 +234,7 @@ watch(panel, () => {
 void preview();
 touch();
 onUnmounted(() => {
+  imageEdits.delete(props.tab.id);
   alive = false;
   clearTimeout(soon);
   clearTimeout(settle);
@@ -802,8 +815,12 @@ const lossy = computed(() => ['jpeg', 'webp', 'avif'].includes(s.format)),
 const opaque = computed(() => s.format === 'jpeg' || s.format === 'bmp');
 
 async function keep() {
+  if (!ready.value) return;
   commit();
-  if (await save()) {
+  const savingState = last;
+  const result = await save();
+  if (result && JSON.stringify(plain()) === savingState) {
+    savedCopy = { settings: savingState, handle: result.handle };
     props.tab.session.dirty = false;
   }
 }
@@ -845,6 +862,7 @@ useShortcuts({
 </script>
 <template>
   <div class="studio">
+    <h1 class="sr">Image studio · {{ tab.title }}</h1>
     <div class="strip" role="toolbar" aria-label="Image tools">
       <div class="seg" role="tablist" aria-label="Tools">
         <button
@@ -892,6 +910,7 @@ useShortcuts({
       :steps="steps"
       :extras="studio.extras(s)"
       :output="working ? null : output"
+      :failed="!working && !!error"
     />
     <ZoomStage
       v-show="!comparing"
@@ -1582,14 +1601,16 @@ useShortcuts({
             label="Lossless"
             hint="Identical pixels, larger file"
           />
+          <p v-if="s.limit" class="hint">Changing format clears the size limit.</p>
           <SliderField v-if="lossy && !s.lossless && !s.limit" v-model="s.quality" label="Quality" :min="1" :rest="90" unit="%" />
           <div v-if="limitable && !s.lossless" class="field">
             <span class="label">Size limit</span><SizeLimit v-model="s.limit" label="Size limit" /><span class="hint"
               >Optional. Finds the best quality that fits.</span
             >
           </div>
-          <div v-if="opaque && info.alpha" class="field">
+          <div v-if="opaque && (info.alpha || s.cutout?.fill === 'clear')" class="field">
             <span class="label">Background for transparent areas</span><ColourField v-model="s.background" label="Background" />
+            <p class="hint">{{ s.format === 'jpeg' ? 'JPG' : 'BMP' }} fills transparent areas. Choose PNG to keep them.</p>
           </div>
           <label class="field"
             ><span class="label">Photo details</span
@@ -1610,7 +1631,7 @@ useShortcuts({
           <div class="big num">{{ dims.o[0] }} × {{ dims.o[1] }}<span class="muted"> px</span></div>
           <div class="muted num">
             {{
-              error
+              error && !working
                 ? ''
                 : output && !working
                   ? `${bytes(output.facts.bytes)}, ${change(tab.file.bytes, output.facts.bytes).toLowerCase()}`
@@ -1618,8 +1639,8 @@ useShortcuts({
             }}
           </div>
         </div>
-        <div v-if="error" class="bad" role="alert">{{ explain(error).title }}. {{ explain(error).next }}</div>
-        <div v-for="w in output?.facts.warnings ?? []" :key="w.code" class="hint">{{ note(w) }}.</div>
+        <div v-if="error && !working" class="bad" role="alert">{{ explain(error).title }}. {{ explain(error).next }}</div>
+        <div v-for="w in working ? [] : (output?.facts.warnings ?? [])" :key="w.code" class="hint">{{ note(w) }}.</div>
         <button type="button" class="btn primary big wide" :disabled="!ready" :title="hint('save')" @click="keep">
           <AppIcon name="save" />{{ saving ? 'Saving…' : 'Save a copy' }}
         </button>

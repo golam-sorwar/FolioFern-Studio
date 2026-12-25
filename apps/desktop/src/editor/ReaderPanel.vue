@@ -4,8 +4,7 @@ import { computed, inject, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import SliderField from '@/components/SliderField.vue';
 import { editors } from '@/lib/carry';
-import { editorKey, handoffValues, ranges } from '@/lib/editor';
-import { openTool } from '@/lib/store';
+import { editorKey, handoffRequest, openPdfTool } from '@/lib/editor';
 import { toolById } from '@/lib/tools';
 import AllDocumentsSearch from './AllDocumentsSearch.vue';
 import ReadAloud from './ReadAloud.vue';
@@ -49,40 +48,12 @@ const handoffTools = [
     ['check', 'Check document'],
   ] as const,
   handoffTool = ref<string>('extract'),
-  handoffText = computed(() => {
-    const chosen = [...ed.chosen.value];
-    if (chosen.length) return `${ranges(chosen)} selected`;
-    if (ed.selected.value)
-      return `Selected words on page ${ed.info.value.pages[ed.selected.value.page]?.label ?? ed.selected.value.page + 1}`;
-    return `Current page ${ed.info.value.pages[ed.current.value]?.label ?? ed.current.value + 1}`;
+  request = computed(() => {
+    const tool = toolById(handoffTool.value);
+    return tool
+      ? handoffRequest(tool, { page: ed.current.value, chosen: [...ed.chosen.value], selectedText: ed.selected.value?.text })
+      : null;
   });
-async function handoff() {
-  if (!(await ed.ready())) return;
-  const id = handoffTool.value,
-    t = toolById(id);
-  if (!t) return;
-  const values =
-    t.view === 'form'
-      ? handoffValues(
-          t.fields.map((f) => ({ key: f.key, type: f.type })),
-          { page: ed.current.value, chosen: [...ed.chosen.value], selectedText: ed.selected.value?.text },
-        )
-      : {};
-  openTool(
-    id,
-    [
-      {
-        handle: ed.id,
-        revision: ed.tab.file.revision,
-        name: ed.tab.file.name,
-        bytes: ed.tab.session.bytes,
-        info: ed.tab.session.info,
-        error: null,
-      },
-    ],
-    values,
-  );
-}
 const others = computed(() =>
     [...editors.entries()].filter(([id]) => id !== ed.tab.id).map(([id, e]) => ({ id, title: e.tab.title })),
   ),
@@ -198,10 +169,16 @@ defineExpose({ stop: () => aloud.value?.stop(), playing: () => !!aloud.value?.pl
       <select v-model="handoffTool" class="select" aria-label="Tool">
         <option v-for="[id, name] in handoffTools" :key="id" :value="id">{{ name }}</option>
       </select>
-      <button type="button" class="btn" :disabled="ed.busy.value" @click="handoff">Open tool with {{ handoffText }}</button>
-      <p class="hint">
-        Carries the current revision, unsaved changes, chosen pages and page position. The original file isn’t changed.
-      </p>
+      <button
+        v-if="request"
+        type="button"
+        class="btn scope"
+        :disabled="ed.busy.value"
+        @click="openPdfTool(ed, handoffTool, request)"
+      >
+        {{ request.label }}
+      </button>
+      <p class="hint">Includes unsaved edits. Check the settings in the tool. Your original stays unchanged.</p>
     </section>
     <hr class="rule" />
     <section class="stack aids" aria-label="Compare side by side">
@@ -220,6 +197,12 @@ defineExpose({ stop: () => aloud.value?.stop(), playing: () => !!aloud.value?.pl
   </aside>
 </template>
 <style scoped>
+.scope {
+  white-space: normal;
+  height: auto;
+  min-height: 34px;
+  overflow-wrap: anywhere;
+}
 .reader {
   position: absolute;
   z-index: 12;

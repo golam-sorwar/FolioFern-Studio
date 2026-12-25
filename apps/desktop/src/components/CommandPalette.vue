@@ -54,6 +54,13 @@ const scope = (c: Command) => {
   const f = filesFor(c);
   return f.length ? (f.length === 1 ? f[0]!.name : `${f.length} files`) : `${noun[c.kind]} you choose next`;
 };
+watch(found, (list) => {
+  if (at.value >= list.length) at.value = 0;
+});
+watch(at, async (i) => {
+  await nextTick();
+  document.getElementById('pal-' + i)?.scrollIntoView?.({ block: 'nearest' });
+});
 watch(query, () => {
   at.value = 0;
 });
@@ -63,12 +70,19 @@ function go(r?: Row) {
   const asked = query.value,
     files = 'command' in r ? filesFor(r.command) : [];
   palette.value = false;
+  const trigger = document.activeElement;
   if ('action' in r) r.action.run();
   else if ('tool' in r) openSearched(asked, r.tool.id);
   else if ('place' in r) r.place === 'updates' ? openUpdates() : show(r.place);
   else openCommand(asked, r.option, files);
-  // The keyboard goes on in what was opened, not on the button the box was opened from.
-  if (!('action' in r)) void nextTick(() => document.getElementById('main')?.focus());
+  if (!('action' in r))
+    void nextTick(() => {
+      if (
+        !document.querySelector('[aria-modal=true]') &&
+        (document.activeElement === document.body || document.activeElement === trigger)
+      )
+        document.getElementById('main')?.focus();
+    });
 }
 </script>
 <template>
@@ -82,11 +96,19 @@ function go(r?: Row) {
       aria-expanded="true"
       aria-controls="palette-list"
       aria-label="Search tools"
-      :aria-activedescendant="`pal-${at}`"
-      @keydown.down.prevent="at = Math.min(found.length - 1, at + 1)"
+      :aria-activedescendant="found.length ? `pal-${at}` : undefined"
+      @keydown.down.prevent="at = Math.max(0, Math.min(found.length - 1, at + 1))"
       @keydown.up.prevent="at = Math.max(0, at - 1)"
-      @keydown.enter.prevent="go(found[at])"
+      @keydown.enter="
+        if (!$event.isComposing) {
+          $event.preventDefault();
+          go(found[at]);
+        }
+      "
     />
+    <p v-if="found.length && query" :class="{ sr: !searched.closest }" role="status">
+      {{ searched.closest ? 'Closest tools · ' : '' }}{{ found.length }} results
+    </p>
     <ul id="palette-list" role="listbox" aria-label="Tools">
       <li
         v-for="(r, i) in found"
@@ -125,7 +147,9 @@ function go(r?: Row) {
       “{{ missed }}” isn’t something this box understands. Name the pages, size, format or language, for example “compress below 2
       MB”.
     </p>
-    <p v-if="!found.length && !missed" class="muted">No tool matches. Try a simpler word, such as “crop” or “sign”.</p>
+    <p v-if="!found.length && !missed" role="status" class="muted">
+      No tool matches. Try a simpler word, such as “crop” or “sign”.
+    </p>
   </ModalDialog>
 </template>
 <style scoped>

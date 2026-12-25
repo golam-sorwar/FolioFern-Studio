@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as bridge from '@/lib/bridge';
 import { createDecisionStack, pushDecision, undoDecision, type DataTable, type ReconcileReport } from '@/lib/data';
-import { closeTab, closing, openTool, tabs, unsaved } from '@/lib/store';
+import { closeTab, closing, notices, openTool, tabs, unsaved } from '@/lib/store';
 import DataStudio from '@/views/DataStudio.vue';
 
 // The engine's tests read these files too, so the screen and the saved files are held to the same rows.
@@ -44,6 +44,7 @@ function application(answers: Partial<Record<string, (run: Run) => unknown>> = {
   chooseName = () => Promise.resolve({ grant: 'out' });
   vi.spyOn(bridge, 'call').mockImplementation((async (name: string, args: any) => {
     if (name === 'pickSave') return chooseName();
+    if (name === 'keepReview') return true;
     if (name === 'pickFiles') return [{ handle: 'picked', name: 'picked.csv' }];
     if (name !== 'runTool') return null;
     const run = JSON.parse(JSON.stringify(args)) as Run;
@@ -406,6 +407,7 @@ it('requires the queued recipe to be applied and keeps it unsaved after exportin
   await click(w, '4. Save');
   await click(w, 'Save JSON report');
   expect(unsaved.get('steps')?.()).toBe(true);
+  expect(w.text()).toContain('Transform steps are unsaved');
   await click(w, '1. Open');
   await click(w, 'Change file');
   expect(w.text()).toContain('Discard your transform steps?');
@@ -584,5 +586,27 @@ it('keeps the chosen date order on the original pasted rows when reapplying a tr
   await click(w, '2. Match columns');
   await click(w, 'Compare tables');
   expect(runs.findLast((r) => r.kind === 'data.reconcile')!.params.leftTable.dateConvention).toBe('dmy');
+  w.unmount();
+});
+
+it('names the chosen export and distinguishes saved exceptions from a full review', async () => {
+  application();
+  const w = await comparedStudio({ id: 'named' });
+  await decide(w, 'DUP', 'Mark matched');
+  await click(w, '4. Save');
+  chooseName = async () => ({ grant: 'out', name: 'issues.csv' });
+  await click(w, 'Save CSV exceptions');
+  expect(notices.at(-1)?.text).toBe('issues.csv was written.');
+  expect(w.text()).toContain('Exceptions only. Save Excel or JSON to keep all review decisions.');
+  expect(w.text()).toContain('Review decisions are unsaved');
+  const notice = notices.at(-1);
+  chooseName = async () => null;
+  await click(w, 'Save JSON report');
+  expect(notices.at(-1)).toBe(notice);
+  expect(w.text()).toContain('Review decisions are unsaved');
+  chooseName = async () => ({ grant: 'out', name: 'audit.json' });
+  await click(w, 'Save JSON report');
+  expect(notices.at(-1)?.text).toBe('audit.json was written.');
+  expect(w.text()).not.toContain('Review decisions are unsaved');
   w.unmount();
 });

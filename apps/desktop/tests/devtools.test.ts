@@ -1078,3 +1078,26 @@ it('checks every remote candidate in URL lists and keeps local content', () => {
     expect(safe.html).toContain('<a href="#here">stay</a>');
   }
 });
+
+it('keeps filtered utilities reachable without switching the open panel', async () => {
+  const w = mount(DevToolsView, { props: { initialTool: 'structured' } });
+  await w.get('#devtools-search').setValue('Email Sandbox');
+  const tab = w.get('#devtool-tab-email');
+  expect(tab.attributes('tabindex')).toBe('0');
+  expect(tab.attributes('aria-selected')).toBe('false');
+  const panel = w.get('[role="tabpanel"]');
+  expect(panel.attributes('id')).toBe(tab.attributes('aria-controls'));
+  expect(panel.attributes('aria-labelledby')).toBe(panel.get('h2').attributes('id'));
+  await tab.trigger('click');
+  expect(tab.attributes('aria-selected')).toBe('true');
+  w.unmount();
+});
+
+it('reopens the requested utility after manually choosing a different one', async () => {
+  const w = mount(DevToolsView, { props: { initialTool: 'codes', routeSerial: 1 } });
+  await w.get('[data-testid="tool-tab-text"]').trigger('click');
+  await w.setProps({ routeSerial: 2 });
+  expect(w.get('[data-testid="tool-tab-codes"]').attributes('aria-selected')).toBe('true');
+  expect(w.get('h1').text()).toBe('Developer Tools');
+  w.unmount();
+});

@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import type { HistoryItem } from '@/bindings/HistoryItem';
 import AppIcon from '@/components/AppIcon.vue';
+import ModalDialog from '@/components/ModalDialog.vue';
+import { combo, label } from '@/lib/shortcuts';
 import BrandMark from '@/components/BrandMark.vue';
 import FileThumb from '@/components/FileThumb.vue';
 import { call } from '@/lib/bridge';
@@ -13,6 +15,8 @@ import {
   currentOffer,
   notify,
   openCommand,
+  pickAndOpen,
+  imageEdits,
   forgetUnsaved,
   leftovers,
   openSearched,
@@ -29,13 +33,33 @@ import {
   track,
 } from '@/lib/store';
 import { findAnything, type SearchRow } from '@/lib/search';
-import { homeTools } from '@/lib/tools';
+import { homeTools, suited } from '@/lib/tools';
 import { openUpdates } from '@/lib/updates';
 const query = ref('');
 const searching = computed(() => query.value.trim().length > 0);
 const found = computed(() => findAnything(query.value, capabilities.value?.ocrLanguages ?? [], settings.ocrLanguages));
 const home = computed(() => homeTools(settings.favourites, settings.homeSet));
 const toolsShown = computed(() => [...home.value.chosen, ...home.value.popular]);
+const suggestions = computed(() => {
+  const f = offeredFiles()[0];
+  if (searching.value || f?.info?.type !== 'image' || (!f.info.hasGps && f.bytes <= 1_000_000)) return [];
+  const edited = imageEdits.get(currentOffer.value?.id ?? '')?.changed();
+  return suited(f)
+    .filter((t) => !edited || t.view === 'image')
+    .slice(0, 3);
+});
+const removal = ref<{ kind: 'changes' | 'batch' | 'transfer'; id: string; name: string } | null>(null);
+async function discard() {
+  const request = removal.value;
+  removal.value = null;
+  if (!request) return;
+  if (request.kind === 'changes') {
+    const u = leftovers.value.find((x) => x.id === request.id);
+    if (u) await forgetUnsaved(u);
+  } else if ((request.kind === 'batch' ? unfinished.value : interrupted.value).some((x) => x.id === request.id)) {
+    await forget(request.id, request.kind === 'transfer');
+  }
+}
 function openRow(r: SearchRow) {
   if ('tool' in r) openSearched(query.value, r.tool.id);
   else if ('place' in r) r.place === 'updates' ? openUpdates() : show(r.place);
@@ -114,26 +138,40 @@ onMounted(refreshHistory);
       <div class="say">
         <h1>{{ over ? 'Drop to open' : 'What would you like to work on?' }}</h1>
         <p>Drop PDFs, pictures or documents anywhere here. Everything stays on this computer.</p>
-        <div class="search" role="search">
-          <AppIcon name="search" :size="20" />
-          <input
-            v-model="query"
-            type="search"
-            placeholder="Search tools or type what to do"
-            aria-label="Search tools or type what to do, for example compress PDF or PDF to Word"
-            aria-controls="home-results"
-            autocomplete="off"
-            @keydown.enter.prevent="openFirst"
-            @keydown.esc.prevent="query = ''"
-          />
+        <div class="entry">
+          <div class="search" role="search">
+            <AppIcon name="search" :size="20" />
+            <input
+              v-model="query"
+              type="search"
+              placeholder="Search tools or type what to do"
+              aria-label="Search tools or type what to do, for example compress PDF or PDF to Word"
+              :aria-controls="searching ? 'home-results' : undefined"
+              autocomplete="off"
+              @keydown.enter="
+                if (!$event.isComposing) {
+                  $event.preventDefault();
+                  openFirst();
+                }
+              "
+              @keydown.esc.prevent="query = ''"
+            />
+          </div>
+          <button type="button" class="btn open" @click="pickAndOpen">
+            Open files… <span class="muted">{{ label(combo('open')) }}</span>
+          </button>
         </div>
       </div>
       <div class="art" aria-hidden="true">
         <BrandMark :size="156" class="mark" />
       </div>
     </section>
-    <section v-if="currentOffer" class="row">
+    <section v-if="currentOffer" class="row wrap">
       <p class="grow clip">Use current file {{ currentOffer.name }}</p>
+      <button v-for="tool in suggestions" :key="tool.id" type="button" class="btn quiet" @click="openTool(tool.id)">
+        {{ tool.name }}<template v-if="tool.id === 'image-privacy'"> · GPS</template
+        ><template v-if="tool.id === 'compress-image'"> · {{ bytes(offeredFiles()[0]!.bytes) }}</template>
+      </button>
       <button type="button" class="btn" @click="chooseAnother()">Choose another</button>
     </section>
     <section v-if="leftovers.length" aria-labelledby="kept" class="kept">
@@ -149,7 +187,12 @@ onMounted(refreshHistory);
               {{ new Date(u.when).toLocaleString(settings.language, { dateStyle: 'medium', timeStyle: 'short' }) }}</span
             ></span
           >
-          <button type="button" class="btn" :aria-label="`Discard the changes to ${u.name}`" @click="forgetUnsaved(u)">
+          <button
+            type="button"
+            class="btn"
+            :aria-label="`Discard the changes to ${u.name}`"
+            @click="removal = { kind: 'changes', id: u.id, name: u.name }"
+          >
             Discard</button
           ><button type="button" class="btn primary" :aria-label="`Open ${u.name} with its changes`" @click="recover(u)">
             Open with changes
@@ -172,7 +215,12 @@ onMounted(refreshHistory);
               >{{ u.done.toLocaleString() }} of {{ u.files.toLocaleString() }} done, into {{ u.folder }}</span
             ></span
           >
-          <button type="button" class="btn" :aria-label="`Forget the batch with ${u.name}`" @click="forget(u.id, false)">
+          <button
+            type="button"
+            class="btn"
+            :aria-label="`Forget the batch with ${u.name}`"
+            @click="removal = { kind: 'batch', id: u.id, name: u.name }"
+          >
             Forget</button
           ><button type="button" class="btn primary" :aria-label="`Finish the batch with ${u.name}`" @click="finish(u.id)">
             Finish the rest
@@ -184,7 +232,12 @@ onMounted(refreshHistory);
             >{{ t.from }} to {{ t.to }}
             <span class="muted">{{ t.done.toLocaleString() }} of {{ t.files.toLocaleString() }} copied</span></span
           >
-          <button type="button" class="btn" :aria-label="`Forget the transfer of ${t.from}`" @click="forget(t.id, true)">
+          <button
+            type="button"
+            class="btn"
+            :aria-label="`Forget the transfer of ${t.from}`"
+            @click="removal = { kind: 'transfer', id: t.id, name: t.from }"
+          >
             Forget</button
           ><button type="button" class="btn primary" :aria-label="`Go on with the transfer of ${t.from}`" @click="goOn(t.id)">
             Go on
@@ -194,7 +247,10 @@ onMounted(refreshHistory);
     </section>
     <section v-if="searching" id="home-results" aria-labelledby="found">
       <header class="row">
-        <h2 id="found" class="grow">Search results</h2>
+        <h2 id="found" class="grow">
+          {{ found.closest ? 'Closest tools' : 'Search results'
+          }}<span v-if="found.rows.length" class="sr" role="status"> {{ found.rows.length }} results</span>
+        </h2>
         <button type="button" class="link" @click="show('tools')">All tools</button
         ><button type="button" class="link" @click="query = ''">Clear</button>
       </header>
@@ -260,6 +316,31 @@ onMounted(refreshHistory);
         <p v-else class="muted">Files you open and save will appear here.</p>
       </section>
     </template>
+    <ModalDialog
+      v-if="removal"
+      :title="removal.kind === 'changes' ? 'Discard unsaved changes?' : 'Forget this unfinished ' + removal.kind + '?'"
+      @close="removal = null"
+    >
+      <p class="clip">{{ removal.name }}</p>
+      <p>
+        {{
+          removal.kind === 'changes'
+            ? 'These changes cannot be recovered. The original stays unchanged.'
+            : 'You will no longer be able to resume this work. Completed files stay where they are.'
+        }}
+      </p>
+      <div class="actions">
+        <button type="button" class="btn danger" @click="discard">
+          {{ removal.kind === 'changes' ? 'Discard changes' : 'Forget' }}</button><button
+          type="button"
+          class="btn primary"
+          autofocus
+          @click="removal = null"
+        >
+          Keep
+        </button>
+      </div>
+    </ModalDialog>
   </div>
 </template>
 <style scoped>
@@ -379,12 +460,24 @@ onMounted(refreshHistory);
   font-size: 15px;
   max-width: 42ch;
 }
+.entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-top: 4px;
+}
+.open {
+  min-height: 46px;
+  color: var(--ink);
+}
 .search {
+  flex: 1 1 270px;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
   width: min(560px, 100%);
-  margin-top: 4px;
 }
 .search > svg {
   position: absolute;
@@ -404,10 +497,9 @@ onMounted(refreshHistory);
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.16);
 }
 .search input::placeholder {
-  color: #607a6f;
+  color: #51675d;
 }
 .search input:focus {
-  outline: none;
   border-color: #fff;
   box-shadow: 0 0 0 3px rgb(255 255 255 / 0.35);
 }

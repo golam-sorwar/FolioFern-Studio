@@ -13,7 +13,7 @@ import { updates, openUpdates } from '@/lib/updates';
 import { native, onCaptureAction, windowDo } from '@/lib/bridge';
 import { dispatchCaptureAction } from '@/lib/capture';
 import { carried, editors, send } from '@/lib/carry';
-import { hint, useShortcuts } from '@/lib/shortcuts';
+import { hint, modals, useShortcuts } from '@/lib/shortcuts';
 import {
   active,
   activeId,
@@ -62,6 +62,18 @@ const query = matchMedia('(max-width: 1100px)'),
     narrow.value = query.matches;
   };
 const files = computed(() => tabs.filter((t) => t.kind === 'document' || t.kind === 'tool'));
+const ordinals = computed(() => {
+  const groups = new Map<string, string[]>();
+  for (const t of files.value) {
+    const ids = groups.get(t.title);
+    if (ids) ids.push(t.id);
+    else groups.set(t.title, [t.id]);
+  }
+  const labels = new Map<string, string>();
+  for (const ids of groups.values())
+    if (ids.length > 1) ids.forEach((id, i) => labels.set(id, ', ' + (i + 1) + ' of ' + ids.length));
+  return labels;
+});
 const icon = (t: Tab): IconName =>
   t.kind === 'tool'
     ? (toolById(t.tool)?.icon ?? 'apps')
@@ -88,10 +100,35 @@ onUnmounted(() => {
 });
 // A tab that was just opened may lie past the edge of the row.
 const row = useTemplateRef<HTMLElement>('row');
-watch(activeId, async () => {
+const main = useTemplateRef<HTMLElement>('main');
+let switched = '';
+function switchWork(id: string) {
+  if (id === activeId.value) return;
+  switched = id;
+  activeId.value = id;
+}
+watch(activeId, async (id) => {
+  const stay = switched === id || target.value === id;
+  switched = '';
+  const before = document.activeElement;
   await nextTick();
+  if (id !== activeId.value) return;
   row.value?.querySelector('.tab.on')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  if (stay || modals.open || !main.value) return;
+  const now = document.activeElement;
+  if (now === document.body || now === before) main.value.focus({ preventScroll: true });
 });
+function closeWork(id: string, confirmed = false) {
+  const index = files.value.findIndex((t) => t.id === id);
+  closeTab(id, confirmed);
+  if (index < 0 || files.value.some((t) => t.id === id)) return;
+  const activeAfter = activeId.value;
+  void nextTick(() => {
+    if (modals.open || activeId.value !== activeAfter) return;
+    const buttons = row.value?.querySelectorAll<HTMLButtonElement>('.tab > button:first-child');
+    (buttons?.[index] ?? buttons?.[index - 1] ?? main.value)?.focus();
+  });
+}
 const reading = computed(() => {
   const [first, ...rest] = [...opening.values()];
   return first === undefined ? '' : rest.length ? `${first} and ${rest.length} more` : first;
@@ -126,7 +163,10 @@ async function drop(t: Tab) {
 }
 async function saveAndClose(id: string) {
   closing.value = null;
-  if (await savers.get(id)?.()) closeTab(id);
+  if (await savers.get(id)?.()) {
+    if (activeId.value === id) closeWork(id);
+    else closeTab(id);
+  }
 }
 function runCaptureAction(action: string) {
   if (!dispatchCaptureAction(action)) {
@@ -153,7 +193,7 @@ useShortcuts({
   palette: () => {
     palette.value = true;
   },
-  close: () => closeTab(activeId.value),
+  close: () => closeWork(activeId.value),
   settings: () => show('settings'),
   jobs: () => showRunning(),
   'capture-shot': () => runCaptureAction('take-screenshot'),
@@ -178,12 +218,12 @@ function openBatch() {
             type="button"
             :class="{ on: activeId === n.id }"
             :aria-current="activeId === n.id ? 'page' : undefined"
-            :title="collapsed ? (n.id === 'batch' && busy ? `Batch, ${busy} running` : n.label) : undefined"
-            :aria-label="n.id === 'batch' && busy ? `Batch, ${busy} running` : n.label"
+            :title="collapsed ? (n.id === 'batch' && busy ? `Batch ${busy} running` : n.label) : undefined"
+            :aria-label="n.id === 'batch' && busy ? `Batch ${busy} running` : n.label"
             @click="n.id === 'batch' ? openBatch() : show(n.id)"
           >
             <AppIcon :name="n.icon" /><span v-if="!collapsed">{{ n.label }}</span
-            ><strong v-if="n.id === 'batch' && busy" class="count">{{ busy }}</strong>
+            ><strong v-if="n.id === 'batch' && busy" class="count">{{ ` ${busy}` }}</strong>
           </button>
         </li>
         <li>
@@ -227,19 +267,20 @@ function openBatch() {
     </nav>
     <div class="main">
       <AmbientBackdrop />
-      <div v-if="files.length" ref="row" class="tabs scroll" role="tablist" aria-label="Open work">
+      <nav v-if="files.length" ref="row" class="tabs scroll" aria-label="Open work">
         <div
           v-for="t in files"
           :key="t.id"
           class="tab"
           :class="{ on: t.id === activeId, target: t.id === target }"
-          @mousedown.middle.prevent="closeTab(t.id)"
+          @mousedown.middle.prevent="closeWork(t.id)"
           @dragover="hover($event, t)"
           @dragleave="away"
           @drop="drop(t)"
         >
-          <button type="button" role="tab" :aria-selected="t.id === activeId" :title="t.title" @click="activeId = t.id">
-            <AppIcon :name="icon(t)" :size="16" /><span class="clip">{{ t.title }}</span
+          <button type="button" :aria-current="t.id === activeId ? 'page' : undefined" :title="t.title" @click="switchWork(t.id)">
+            <span class="sr">Switch to </span><AppIcon :name="icon(t)" :size="16" /><span class="clip">{{ t.title }}</span
+            ><span v-if="ordinals.has(t.id)" class="sr">{{ ordinals.get(t.id) }}</span
             ><i
               v-if="(t.kind === 'document' && t.session.dirty) || (savers.has(t.id) && hasUnsaved(t))"
               class="dot"
@@ -247,18 +288,24 @@ function openBatch() {
               ><span class="sr">, unsaved changes</span></i
             >
           </button>
-          <button type="button" class="x" :aria-label="`Close ${t.title}`" :title="`Close ${t.title}`" @click="closeTab(t.id)">
+          <button
+            type="button"
+            class="x"
+            :aria-label="`Close ${t.title}${ordinals.get(t.id) ?? ''}`"
+            :title="`Close ${t.title}`"
+            @click="closeWork(t.id)"
+          >
             <AppIcon name="close" :size="14" />
           </button>
         </div>
-      </div>
+      </nav>
       <div role="status" aria-live="polite">
         <div v-if="reading && !locked" class="opening">
           <span class="clip">Opening {{ reading }}…</span>
           <div class="progress unknown"><i /></div>
         </div>
       </div>
-      <main id="main" tabindex="-1">
+      <main ref="main" id="main" tabindex="-1">
         <HomeView v-if="active.kind === 'home'" />
         <ToolsView v-else-if="active.kind === 'tools'" />
         <HistoryView v-else-if="active.kind === 'history'" />
@@ -337,7 +384,7 @@ function openBatch() {
           type="button"
           class="btn danger"
           @click="
-            closeTab(closing.id, true);
+            closeWork(closing.id, true);
             closing = null;
           "
         >
@@ -478,7 +525,10 @@ function openBatch() {
 main {
   flex: 1;
   min-height: 0;
-  outline: none;
+}
+main:focus-visible,
+.tab > button:first-child:focus-visible {
+  outline-offset: -2px;
 }
 /* Shown only when reading takes long enough to be noticed. */
 .opening {
@@ -550,8 +600,8 @@ main {
 .x {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   flex: none;
   color: var(--muted);

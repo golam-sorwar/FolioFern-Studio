@@ -121,6 +121,9 @@ export function decideOpen(tool: { view: string; mode?: string; panel?: string; 
 }
 
 const DIRECT: { phrase: string; tool: string; values: RouteValues }[] = [
+  { phrase: 'email sandbox', tool: 'developer-tools', values: { utility: 'email' } },
+  { phrase: 'make a zip', tool: 'files', values: { section: 'archives' } },
+  { phrase: 'archives', tool: 'files', values: { section: 'archives' } },
   { phrase: 'compare folders', tool: 'files', values: { section: 'compare-folders' } },
   { phrase: 'sync folders', tool: 'files', values: { section: 'sync' } },
   { phrase: 'batch rename', tool: 'files', values: { section: 'rename' } },

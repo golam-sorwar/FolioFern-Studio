@@ -22,6 +22,7 @@ import {
   parseCsvMapping,
   RENAME_RULE_KINDS,
   type ArchiveEntry,
+  type SyncExecutionReport,
   type LocalOpsTab,
   type RenameRuleKind,
 } from '@/lib/local_ops';
@@ -29,11 +30,11 @@ import { keepDraft } from '@/lib/navigate';
 import { notify, report, running } from '@/lib/store';
 import { underway } from '@/lib/updates';
 
-const props = defineProps<{ id?: string; section?: string; incoming?: OpenedFile[] }>();
+const props = defineProps<{ id?: string; section?: string; routeSerial?: number; incoming?: OpenedFile[] }>();
 const tab = ref<LocalOpsTab>('rename');
 watch(
-  () => props.section,
-  (section) => {
+  [() => props.section, () => props.routeSerial],
+  ([section]) => {
     if (
       section === 'rename' ||
       section === 'compare-folders' ||
@@ -92,16 +93,13 @@ const compareLimit = ref(PAGE);
 const syncLimit = ref(PAGE);
 const unreadable = ref<string[]>([]);
 let comparisonRevision = 0;
-watch(
-  [leftFolder, rightFolder, compareContent],
-  () => {
-    comparisonRevision++;
-    folderRows.value = [];
-    unreadable.value = [];
-    folderSummary.value = '';
-  },
-  { flush: 'sync' },
-);
+function clearComparison() {
+  comparisonRevision++;
+  folderRows.value = [];
+  unreadable.value = [];
+  folderSummary.value = '';
+}
+watch([leftFolder, rightFolder, compareContent], clearComparison, { flush: 'sync' });
 
 const syncDirection = ref<'oneWayUpdate' | 'twoWayReviewed'>('oneWayUpdate');
 const syncPolicy = ref<'preview' | 'keepBoth' | 'preferLeft' | 'preferRight' | 'skip'>('preview');
@@ -139,10 +137,58 @@ const syncShown = computed(() => {
   return [...items.filter(risky), ...items.filter((i) => !risky(i)).slice(0, syncLimit.value)];
 });
 
+type SyncResult = SyncExecutionReport & {
+  items: { relativePath: string; status: string }[];
+  cancelled: boolean;
+};
+type Issue = { name: string; reason: string };
+const syncOutcome = shallowRef<{ summary: string; issues: Issue[] } | null>(null);
+const issueLimit = ref(PAGE);
+let pairRevision = 0;
+watch(
+  [leftFolder, rightFolder],
+  () => {
+    pairRevision++;
+    syncOutcome.value = null;
+    confirmDeletes.value = false;
+  },
+  { flush: 'sync' },
+);
+watch(
+  [syncDirection, syncPolicy, allowDeletes],
+  () => {
+    confirmDeletes.value = false;
+  },
+  { flush: 'sync' },
+);
+
+function syncIssues(items: SyncResult['items']): Issue[] {
+  const issues: Issue[] = [];
+  for (const { relativePath, status } of items) {
+    if (status !== 'failed' && status !== 'skipped' && status !== 'conflict') continue;
+    // Error details and saved paths can contain private folder names.
+    const name = /^(?:[a-z]:|[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(relativePath) ? 'File' : relativePath;
+    const reason =
+      status === 'failed'
+        ? 'Failed. Check access and available space.'
+        : status === 'conflict'
+          ? 'Conflict. Compare the files before trying again.'
+          : 'Skipped';
+    issues.push({ name, reason });
+  }
+  return issues;
+}
+
+function compareAgain() {
+  tab.value = 'compare-folders';
+  return compareFolders();
+}
+
 const archiveFile = ref<OpenedFile | null>(null);
 const archivePassword = ref('');
 const archiveRows = ref<ArchiveEntry[]>([]);
-const archiveNote = ref('ZIP, TAR and TAR.GZ can be listed and packed here. 7z is not available yet.');
+const archiveFormats = 'ZIP, TAR and TAR.GZ can be listed and packed here. 7z is not available yet.';
+const archiveNote = ref(archiveFormats);
 const selectedEntries = ref<string[]>([]);
 const extractFolder = ref<Grant | null>(null);
 const packFiles = ref<OpenedFile[]>([]);
@@ -328,6 +374,7 @@ async function compareFolders() {
 async function previewSync() {
   if (!leftFolder.value || !rightFolder.value || busy.value) return;
   busy.value = true;
+  syncPlan.value = null;
   const asked = syncInputs.value;
   try {
     const plan = normalizeSyncPlan(
@@ -359,25 +406,50 @@ async function previewSync() {
 async function applySync() {
   if (!syncPlan.value || !canSync.value || busy.value) return;
   busy.value = true;
+  const { planId } = syncPlan.value;
+  const pair = pairRevision;
+  // A failed sync may already have changed files.
+  clearComparison();
+  syncOutcome.value = null;
+  syncPlan.value = null;
+  confirmDeletes.value = false;
+  issueLimit.value = PAGE;
   try {
-    const raw = (await call('applySync', { planId: syncPlan.value.planId })) as {
-      copiedCount?: number;
-      skippedCount?: number;
-      keptBothCount?: number;
-      deletedCount?: number;
-      conflictCount?: number;
-      failedCount?: number;
-    };
-    const failed = raw.failedCount ?? 0,
-      left = raw.conflictCount ?? 0;
-    notify(
-      failed || left || raw.skippedCount ? 'Folders need attention' : 'Folders updated',
-      `${raw.copiedCount ?? 0} copied, ${raw.keptBothCount ?? 0} kept both, ${raw.deletedCount ?? 0} deleted, ${raw.skippedCount ?? 0} skipped, ${left} in conflict, ${failed} failed.`,
-      failed || left ? 'error' : 'info',
-    );
-    syncPlan.value = null;
-  } catch (e) {
-    report(e);
+    const result = (await call('applySync', { planId })) as SyncResult;
+    if (pair !== pairRevision) return;
+    const {
+      copiedCount,
+      keptBothCount,
+      resumedFromCheckpoint,
+      deletedCount,
+      skippedCount,
+      conflictCount,
+      failedCount,
+      remainingCount,
+      cancelled,
+    } = result;
+    if (
+      ![
+        copiedCount,
+        keptBothCount,
+        resumedFromCheckpoint,
+        deletedCount,
+        skippedCount,
+        conflictCount,
+        failedCount,
+        remainingCount,
+      ].every((n) => Number.isSafeInteger(n) && n >= 0)
+    )
+      throw new Error('Incomplete sync report');
+    const problem = failedCount || conflictCount || remainingCount || cancelled;
+    const summary = `${copiedCount} copied, ${keptBothCount} kept both, ${resumedFromCheckpoint} already done, ${deletedCount} deleted, ${skippedCount} skipped, ${conflictCount} in conflict, ${failedCount} failed, ${remainingCount} remaining.`;
+    syncOutcome.value = { summary, issues: syncIssues(result.items ?? []) };
+    notify(problem || skippedCount ? 'Folders need attention' : 'Folders updated', summary, problem ? 'error' : 'info');
+  } catch {
+    if (pair !== pairRevision) return;
+    const summary = 'Some files may have changed. Preview again before syncing.';
+    syncOutcome.value = { summary, issues: [] };
+    notify('Sync could not finish', summary, 'error');
   } finally {
     busy.value = false;
   }
@@ -389,6 +461,7 @@ async function chooseArchive() {
     const file = picked.find((item) => item.handle);
     if (!file) return;
     archiveFile.value = file;
+    archiveNote.value = archiveFormats;
     archiveRows.value = [];
     selectedEntries.value = [];
   } catch (e) {
@@ -803,6 +876,19 @@ async function reviewOrCopy(apply: boolean) {
         >
         <button type="button" class="btn" @click="syncLimit += PAGE">Show more</button>
       </div>
+      <section v-if="syncOutcome" class="stack" aria-label="Last sync">
+        <h2>Last sync</h2>
+        <p role="status">{{ syncOutcome.summary }}</p>
+        <button type="button" class="btn" :disabled="busy" @click="compareAgain">Compare again</button>
+        <ul v-if="syncOutcome.issues.length" class="names">
+          <li v-for="(issue, index) in syncOutcome.issues.slice(0, issueLimit)" :key="index">
+            <span>{{ issue.name }}</span><span>{{ issue.reason }}</span>
+          </li>
+        </ul>
+        <button type="button" v-if="syncOutcome.issues.length > issueLimit" class="btn" @click="issueLimit += PAGE">
+          Show more
+        </button>
+      </section>
     </template>
 
     <template v-else-if="tab === 'archives'">
@@ -813,7 +899,7 @@ async function reviewOrCopy(apply: boolean) {
         </li>
       </ul>
       <div class="row">
-        <button type="button" class="btn" @click="chooseArchive">Choose an archive</button>
+        <button type="button" class="btn" :disabled="busy" @click="chooseArchive">Choose an archive</button>
         <span class="muted">{{ archiveFile?.name ?? 'None' }}</span>
         <label class="field"
           >Password, if it has one
@@ -821,6 +907,7 @@ async function reviewOrCopy(apply: boolean) {
         </label>
         <button type="button" class="btn" :disabled="!archiveFile || busy" @click="listArchive">List</button>
       </div>
+      <p class="hint">Choosing a folder includes its contents. With no entries checked, the entire archive is extracted.</p>
       <ul v-if="archiveRows.length" class="names">
         <li v-for="entry in archiveRows" :key="entry.path">
           <label
@@ -833,7 +920,7 @@ async function reviewOrCopy(apply: boolean) {
         <button type="button" class="btn" @click="chooseFolder('extract')">Extract into</button>
         <span class="muted">{{ extractFolder?.name ?? 'Not chosen' }}</span>
         <button type="button" class="btn primary" :disabled="!archiveFile || !extractFolder || busy" @click="extractArchive">
-          Extract
+          {{ selectedEntries.length ? `Extract selected (${selectedEntries.length})` : 'Extract all' }}
         </button>
       </div>
       <div class="row">

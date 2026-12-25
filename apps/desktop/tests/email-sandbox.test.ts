@@ -6,6 +6,22 @@ import { emailApiExamples, emailConfigExamples, emailPreviewDocument } from '@/l
 import type { MailProject } from '@/bindings/MailProject';
 
 const calls = vi.hoisted(() => [] as [string, any][]);
+const message = (id: number) => ({
+  id,
+  subject: 'Invoice',
+  fromAddress: 'billing@example.test',
+  read: false,
+  starred: false,
+  receivedAt: '2026-01-03T00:00:00Z',
+  to: [],
+  cc: [],
+  bcc: [],
+  replyTo: [],
+  tags: [],
+  envelopeTo: [],
+  size: 28,
+});
+const inbox: ReturnType<typeof message>[] = [];
 const project: MailProject = {
   id: 'default',
   name: 'Default Project',
@@ -70,7 +86,22 @@ vi.mock('@/lib/bridge', async (real) => ({
   call: (name: string, args: any) => {
     calls.push([name, args]);
     if (name === 'mailWorkspace') return Promise.resolve(workspace);
-    if (name === 'mailInbox') return Promise.resolve({ messages: [], total: 0, folders: [], tags: [], conversations: 0 });
+    if (name === 'mailInbox')
+      return Promise.resolve({ messages: [...inbox], total: inbox.length, folders: [], tags: [], conversations: 0 });
+    if (name === 'mailSetFlags') inbox[args.ids[0] - 1]!.starred = args.starred;
+    if (name === 'mailMessage') {
+      const row = inbox[args.id - 1]!;
+      row.read = args.markRead;
+      return Promise.resolve({
+        message: row,
+        attachments: [],
+        links: [],
+        validation: [],
+        html: '<b>hello</b>',
+        text: 'hello',
+        raw: 'raw message',
+      });
+    }
     if (name === 'mailAttempts') return Promise.resolve([]);
     if (name === 'mailStartProject') return Promise.resolve(workspace.projects[0]!.status);
     if (name === 'mailTestConnection') return Promise.resolve({ ok: true, message: 'Connected', steps: ['220 ready'] });
@@ -79,6 +110,7 @@ vi.mock('@/lib/bridge', async (real) => ({
 }));
 
 afterEach(() => {
+  inbox.length = 0;
   calls.length = 0;
   localStorage.clear();
 });
@@ -174,4 +206,53 @@ describe('email sandbox workspace', () => {
     expect(w.text()).toContain('No captured message is ever forwarded to a real address');
     w.unmount();
   });
+});
+
+it('keeps selection, starring and opening separate for identical subjects', async () => {
+  inbox.push(message(1), message(2));
+  const w = mount(EmailSandboxView);
+  await flushPromises();
+  const rows = w.findAll('.mail-row');
+  const row = rows[1]!;
+  const check = row.get('input');
+  await check.trigger('keydown', { key: ' ' });
+  await check.setValue(true);
+  await flushPromises();
+  expect(w.get('.bulk-row').text()).toContain('1 selected');
+  expect(calls.some(([name]) => name === 'mailMessage')).toBe(false);
+  for (const selector of ['input', '.star-btn', 'button.mail-row-main']) {
+    expect(row.get(selector).attributes('aria-label')).not.toBe(rows[0]!.get(selector).attributes('aria-label'));
+  }
+  const star = row.get('.star-btn');
+  await star.trigger('keydown', { key: 'Enter' });
+  await star.trigger('click');
+  await flushPromises();
+  expect(star.attributes('aria-pressed')).toBe('true');
+  expect(calls.filter(([name]) => name === 'mailSetFlags')).toEqual([
+    ['mailSetFlags', { project: 'default', ids: [2], starred: true }],
+  ]);
+  expect(calls.some(([name]) => name === 'mailMessage')).toBe(false);
+  const open = row.get('button.mail-row-main');
+  expect(open.attributes('aria-label')).toContain('Unread');
+  await open.trigger('click');
+  await flushPromises();
+  expect(open.attributes('aria-current')).toBe('true');
+  expect(open.attributes('aria-label')).toContain('Read');
+  expect(w.get('[data-testid="mail-preview-frame"]').attributes('sandbox')).toBe('');
+  await w.get('[data-testid="mail-detail-tab-raw"]').trigger('click');
+  expect(w.get('.detail-body').text()).toContain('raw message');
+  expect(w.get('.message-detail').attributes('tabindex')).toBe('0');
+  await w.get('.message-detail .danger').trigger('click');
+  await w.get('[role="dialog"] button').trigger('click');
+  expect(calls.some(([name]) => name === 'mailDeleteMessages')).toBe(false);
+  await w.get('.bulk-row .danger').trigger('click');
+  await w.get('[role="dialog"] button').trigger('click');
+  expect(calls.some(([name]) => name === 'mailDeleteMessages')).toBe(false);
+  await w.get('.bulk-row .danger').trigger('click');
+  await w.get('[role="dialog"] .danger').trigger('click');
+  await flushPromises();
+  expect(calls.filter(([name]) => name === 'mailDeleteMessages')).toEqual([
+    ['mailDeleteMessages', { project: 'default', ids: [2] }],
+  ]);
+  w.unmount();
 });

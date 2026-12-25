@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Local Email Sandbox: SMTP capture, inbox inspection, project setup, simulations and diagnostics. */
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useTemplateRef, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import type { MailAttachment } from '@/bindings/MailAttachment';
@@ -352,6 +352,10 @@ async function loadMoreMessages() {
   await loadInbox(true);
 }
 
+function messageLabel(m: MailMessage) {
+  return `email ${m.id} from ${m.fromName || m.fromAddress || 'unknown sender'}, ${m.subject || '(no subject)'}`;
+}
+
 function toggleSelected(id: number) {
   selectedIds.value = selectedIds.value.includes(id) ? selectedIds.value.filter((x) => x !== id) : [...selectedIds.value, id];
 }
@@ -405,6 +409,7 @@ async function openMessage(id: number, markRead = true) {
   }
 }
 
+const mailList = useTemplateRef<HTMLElement>('mailList');
 async function deleteMessages(ids: number[]) {
   if (!project.value || !ids.length) return;
   try {
@@ -417,12 +422,13 @@ async function deleteMessages(ids: number[]) {
     await loadInbox(true);
     await refreshWorkspace();
     flash(`${n} email${n === 1 ? '' : 's'} deleted.`);
+    await nextTick();
+    if (document.activeElement === document.body) mailList.value?.focus();
   } catch (e) {
     fail(e);
   }
 }
-function askDeleteSelected() {
-  const ids = [...selectedIds.value];
+function askDeleteMessages(ids: number[]) {
   confirm.value = {
     title: `Delete ${ids.length} email${ids.length === 1 ? '' : 's'}?`,
     text: 'Deleted test emails cannot be recovered.',
@@ -766,11 +772,13 @@ onUnmounted(() => clearTimeout(liveTimer));
           <button type="button" class="btn" @click="setFlags(selectedIds, { starred: true })">Star</button>
           <button type="button" class="btn" @click="setFlags(selectedIds, { starred: false })">Unstar</button>
           <button type="button" class="btn" :disabled="selectedIds.length !== 2" @click="compareSelected">Compare two</button>
-          <button type="button" class="btn danger" @click="askDeleteSelected"><AppIcon name="trash" :size="15" />Delete</button>
+          <button type="button" class="btn danger" @click="askDeleteMessages([...selectedIds])">
+            <AppIcon name="trash" :size="15" />Delete
+          </button>
         </div>
       </div>
 
-      <div v-if="comparison" class="comparison-card">
+      <div v-if="comparison" class="comparison-card" role="region" aria-label="Message comparison" tabindex="0">
         <div class="row">
           <strong>Comparing #{{ comparison.left }} and #{{ comparison.right }}</strong>
           <button type="button" class="link" @click="comparison = null">Close</button>
@@ -799,7 +807,7 @@ onUnmounted(() => clearTimeout(liveTimer));
 
       <div v-if="!project" class="empty-state">Loading…</div>
       <div v-else class="inbox-layout">
-        <div class="mail-list" aria-label="Email list">
+        <div ref="mailList" class="mail-list" role="region" tabindex="0" aria-label="Email list">
           <div v-if="!messages.length" class="empty-state">
             <p>No captured emails yet.</p>
             <p class="hint">
@@ -814,40 +822,38 @@ onUnmounted(() => clearTimeout(liveTimer));
               v-for="m in group.messages"
               :key="m.id"
               class="mail-row"
-              role="button"
-              tabindex="0"
-              :aria-current="selectedId === m.id ? 'true' : undefined"
-              :aria-label="`Open email from ${m.fromName || m.fromAddress || 'unknown sender'}: ${m.subject || '(no subject)'}`"
               :class="{ active: selectedId === m.id, unread: !m.read, child: group.messages.length > 1 }"
-              @click="openMessage(m.id)"
-              @keydown.enter.prevent="openMessage(m.id)"
-              @keydown.space.prevent="openMessage(m.id)"
             >
               <input
                 type="checkbox"
                 :checked="selectedIds.includes(m.id)"
-                :aria-label="`Select ${m.subject || 'email'}`"
-                @click.stop
+                :aria-label="`Select ${messageLabel(m)}`"
                 @change="toggleSelected(m.id)"
               />
               <button
                 type="button"
                 class="icon-btn star-btn"
-                :aria-label="m.starred ? 'Unstar' : 'Star'"
+                :aria-label="`Star ${messageLabel(m)}`"
                 :aria-pressed="m.starred"
-                @click.stop="toggleStar(m)"
+                @click="toggleStar(m)"
               >
                 <AppIcon name="star" :size="16" />
               </button>
-              <div class="mail-row-main">
-                <div class="row">
-                  <span v-if="!m.read" class="unread-dot" aria-label="Unread" />
+              <button
+                type="button"
+                class="mail-row-main"
+                :aria-current="selectedId === m.id ? 'true' : undefined"
+                :aria-label="`Open ${messageLabel(m)}. ${m.read ? 'Read' : 'Unread'}`"
+                @click="openMessage(m.id)"
+              >
+                <span class="row">
+                  <span v-if="!m.read" class="unread-dot" aria-hidden="true" />
                   <strong class="clip from">{{ m.fromName || m.fromAddress || '(no sender)' }}</strong>
                   <span class="date muted">{{ new Date(m.receivedAt).toLocaleString() }}</span>
-                </div>
-                <div class="subject clip">{{ m.subject || '(No subject)' }}</div>
-                <div class="muted clip preview-text">{{ m.preview || 'No visible text' }}</div>
-                <div class="row wrap meta-line">
+                </span>
+                <span class="subject clip">{{ m.subject || '(No subject)' }}</span>
+                <span class="muted clip preview-text">{{ m.preview || 'No visible text' }}</span>
+                <span class="row wrap meta-line">
                   <span v-if="m.hasAttachments" class="tag"><AppIcon name="page" :size="11" />{{ m.attachmentCount }}</span>
                   <span v-if="m.duplicateOf" class="tag warn">Repeated</span>
                   <span v-if="m.validationCount" class="tag warn"
@@ -855,8 +861,8 @@ onUnmounted(() => clearTimeout(liveTimer));
                   >
                   <span v-for="t in m.tags" :key="t" class="tag">{{ t }}</span>
                   <span v-if="m.envelopeTo.length > 1" class="tag">{{ m.envelopeTo.length }} recipients</span>
-                </div>
-              </div>
+                </span>
+              </button>
             </article>
           </template>
           <div v-if="messages.length" class="row list-foot">
@@ -873,7 +879,7 @@ onUnmounted(() => clearTimeout(liveTimer));
           </div>
         </div>
 
-        <div class="message-detail" aria-label="Selected email">
+        <div class="message-detail" role="region" tabindex="0" aria-label="Selected email">
           <div v-if="!detail" class="empty-state">
             <p>Select an email to inspect it.</p>
             <p class="hint">
@@ -888,7 +894,7 @@ onUnmounted(() => clearTimeout(liveTimer));
                   {{ detail.message.starred ? 'Unstar' : 'Star' }}
                 </button>
                 <button type="button" class="btn" @click="saveMessage"><AppIcon name="save" :size="15" />Save EML…</button>
-                <button type="button" class="btn danger" @click="deleteMessages([detail.message.id])">
+                <button type="button" class="btn danger" @click="askDeleteMessages([detail.message.id])">
                   <AppIcon name="trash" :size="15" />Delete
                 </button>
               </div>
@@ -973,7 +979,7 @@ onUnmounted(() => clearTimeout(liveTimer));
               </button>
             </nav>
 
-            <div class="detail-body scroll">
+            <div class="detail-body scroll" role="region" aria-label="Email content" tabindex="0">
               <template v-if="detailTab === 'preview'">
                 <div class="row wrap preview-controls">
                   <div class="row wrap" role="group" aria-label="Preview width">
@@ -1018,7 +1024,7 @@ onUnmounted(() => clearTimeout(liveTimer));
                   Local responsive preview only. Remote images and tracking pixels stay blocked; a light/dark switch is not an
                   email-client compatibility test.
                 </p>
-                <div v-if="!compareWidths" class="preview-scroll">
+                <div v-if="!compareWidths" class="preview-scroll" role="region" aria-label="Rendered email" tabindex="0">
                   <div class="preview-stage" :style="{ width: Math.max(1, (previewPx * previewZoom) / 100) + 'px' }">
                     <iframe
                       class="mail-frame"
@@ -1030,7 +1036,7 @@ onUnmounted(() => clearTimeout(liveTimer));
                     />
                   </div>
                 </div>
-                <div v-else class="preview-compare">
+                <div v-else class="preview-compare" role="region" aria-label="Email preview widths" tabindex="0">
                   <div v-for="w in [previewPx, comparePx]" :key="w" class="compare-column">
                     <strong>{{ w }} px</strong>
                     <div class="preview-stage" :style="{ width: Math.max(1, (w * previewZoom) / 100) + 'px' }">
@@ -1628,6 +1634,9 @@ onUnmounted(() => clearTimeout(liveTimer));
   padding: 12px;
   overflow: hidden;
 }
+.wrap {
+  flex-wrap: wrap;
+}
 .mail-top {
   display: flex;
   flex-wrap: wrap;
@@ -1706,8 +1715,7 @@ onUnmounted(() => clearTimeout(liveTimer));
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-height: 0;
-  flex: 1;
+  flex: 1 0 auto;
 }
 .mail-toolbar {
   gap: 8px;
@@ -1781,8 +1789,8 @@ onUnmounted(() => clearTimeout(liveTimer));
   display: grid;
   grid-template-columns: minmax(280px, 370px) minmax(0, 1fr);
   gap: 10px;
-  min-height: 0;
-  flex: 1;
+  height: 260px;
+  flex: 1 0 auto;
 }
 .mail-list,
 .message-detail {
@@ -1801,7 +1809,6 @@ onUnmounted(() => clearTimeout(liveTimer));
   align-items: flex-start;
   padding: 8px;
   border-radius: var(--r-s);
-  cursor: pointer;
   border: 1px solid transparent;
 }
 .mail-row:hover {
@@ -1819,6 +1826,12 @@ onUnmounted(() => clearTimeout(liveTimer));
   margin-left: 14px;
 }
 .mail-row-main {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   flex: 1;
   display: grid;
@@ -1923,6 +1936,7 @@ onUnmounted(() => clearTimeout(liveTimer));
   border-bottom: 1px solid var(--line);
 }
 .detail-subject {
+  overflow-wrap: anywhere;
   margin: 0;
   flex: 1;
   min-width: 160px;
@@ -2157,10 +2171,11 @@ onUnmounted(() => clearTimeout(liveTimer));
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-@media (max-width: 1050px) {
+@media (max-width: 920px) {
   .inbox-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(200px, 36%) minmax(0, 1fr);
+    height: 510px;
   }
 }
 @media (max-width: 720px) {

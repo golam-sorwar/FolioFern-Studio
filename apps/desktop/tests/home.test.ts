@@ -159,3 +159,28 @@ describe('Home', () => {
     expect(store.tabs).toHaveLength(1);
   });
 });
+
+it('opens files directly and protects recovered changes until discard is confirmed', async () => {
+  store.leftovers.value = [{ id: 'one', name: 'First.pdf', changes: 2, when: 1000 }];
+  bridge.reply.pickFiles = () => [];
+  const w = mount(HomeView);
+  try {
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('Open files'))!
+      .trigger('click');
+    expect(bridge.calls).toContainEqual(['pickFiles', { many: true, kinds: [] }]);
+    const remove = () => w.get('[aria-label="Discard the changes to First.pdf"]').trigger('click');
+    await remove();
+    await w.get('[autofocus]').trigger('click');
+    expect(bridge.calls.some(([name]) => name === 'forgetUnsaved')).toBe(false);
+    await remove();
+    await w.get('[role=dialog] .danger').trigger('click');
+    await flushPromises();
+    expect(bridge.calls).toContainEqual(['forgetUnsaved', { id: 'one' }]);
+    expect(store.leftovers.value).toEqual([]);
+  } finally {
+    w.unmount();
+    store.leftovers.value = [];
+  }
+});

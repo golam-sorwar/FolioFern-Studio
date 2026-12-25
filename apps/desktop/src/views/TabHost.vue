@@ -84,10 +84,12 @@ const form = computed(() => {
         :files="tab.files" /><FilesView
         v-else-if="tab.tool === 'files'"
         :id="tab.id"
+        :route-serial="Number(tab.values?.routeSerial ?? 0)"
         :section="String(tab.values?.section ?? '')"
         :incoming="tab.files" /><DevToolsView
         v-else-if="tab.tool === 'developer-tools'"
         :id="tab.id"
+        :route-serial="Number(tab.values?.routeSerial ?? 0)"
         :initial-tool="devTool(tab) ?? 'structured'" /><TransferView
         v-else-if="tab.tool === 'copy-files'"
         :id="tab.id" /><ToolView v-else-if="form" :id="tab.id" :tool="form" :files="tab.files" :values="tab.values ?? {}"

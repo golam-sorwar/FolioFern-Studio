@@ -386,3 +386,16 @@ it('clears a possibly committed write after a lost reply when recovery is disabl
   expect(kept[1]).toEqual({ do: 'keepReview', review: kept[0]?.review, decisions: [] });
   w.unmount();
 });
+
+it('keeps credentials quoted in PDF table warnings out of recovery copies', async () => {
+  application();
+  const original = table('ledger.pdf');
+  original.sourceKind = 'pdf-table';
+  original.warnings.push({ code: 'table-note', detail: 'Page 2 omitted password=PRIVATE_MARKER' });
+  const w = mount(DataStudio, { props: { id: 'pdf-notes', initialLeft: original } });
+  await click(w, 'Transform (0)');
+  await click(w, 'Add step');
+  expect(JSON.stringify(kept)).not.toContain('PRIVATE_MARKER');
+  expect(w.text()).toContain('Recovery is off');
+  w.unmount();
+});

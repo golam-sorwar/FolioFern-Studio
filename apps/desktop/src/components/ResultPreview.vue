@@ -10,22 +10,19 @@ const at = ref(0),
   state = ref<'loading' | 'ready' | 'failed'>('loading');
 const list = computed(() => props.outputs.filter((o) => /\.(pdf|jpe?g|png|webp|avif|tiff?|bmp|gif)$/i.test(o.name))),
   now = computed(() => list.value[at.value]);
-const held = new Map<string, string>();
 let turn = 0;
 // Saving moves the file, so the preview asks for it again.
 watch(
   [() => now.value && `${now.value.handle}/${now.value.saved}`, canvas],
   async ([key, c]) => {
     const h = now.value?.handle;
-    if (!key || !h || !c) return;
     const mine = ++turn;
-    if (!held.has(key)) state.value = state.value === 'ready' ? 'ready' : 'loading';
+    state.value = 'loading';
+    if (!key || !h || !c) return;
+    let own = '';
     try {
-      let own = held.get(key);
-      if (!own) {
-        own = (await call('useOutput', { handle: h })).handle;
-        held.set(key, own);
-      }
+      own = (await call('useOutput', { handle: h })).handle;
+      if (mine !== turn) return;
       const p = await draw('thumb', { handle: own, max: 1024 });
       if (mine !== turn) return;
       c.width = p.width;
@@ -34,19 +31,21 @@ watch(
       state.value = 'ready';
     } catch {
       if (mine === turn) state.value = 'failed';
+    } finally {
+      if (own) void call('forget', { handles: [own] }).catch(() => undefined);
     }
   },
   { immediate: true },
 );
 onUnmounted(() => {
   turn++;
-  if (held.size) void call('forget', { handles: [...held.values()] }).catch(() => undefined);
 });
 </script>
 <template>
   <figure v-if="now" class="preview">
     <div class="stage">
       <canvas v-show="state === 'ready'" ref="canvas" role="img" :aria-label="`Preview of ${now.name}`" />
+      <p v-if="state === 'loading'" class="muted" role="status">Preparing preview…</p>
       <p v-if="state === 'failed'" class="muted">No preview is available for this file.</p>
     </div>
     <figcaption>

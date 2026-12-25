@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { toolById } from '@/lib/tools';
 import type { Area } from '@/bindings/Area';
 import type { SearchHit } from '@/bindings/SearchHit';
 import type { Word } from '@/bindings/Word';
@@ -8,6 +9,7 @@ import {
   groupSearchHits,
   handoffPageList,
   handoffValues,
+  handoffRequest,
   linkedScrollTop,
   measureLabel,
   normTurn,
@@ -192,6 +194,16 @@ describe('accessible reflow', () => {
 });
 
 describe('session handoff', () => {
+  it('only promises page and word settings the receiving tool accepts', () => {
+    const context = { page: 3, chosen: [1, 2], selectedText: 'private' };
+    const request = (id: string) => handoffRequest(toolById(id)!, context);
+    expect(request('compress-pdf')).toEqual({ label: 'Compress entire PDF', values: {} });
+    expect(request('extract')).toEqual({ label: 'Extract pages 2-3', values: { pages: '2-3' } });
+    expect(request('sign').label).toContain('page 4');
+    expect(request('find-replace').label).toContain('Use selected words for Find');
+    expect(request('find-replace').label).not.toContain('private');
+    expect(request('find-replace').values).toEqual({ find: 'private', pages: '2-3' });
+  });
   it('carries chosen pages first and otherwise the current page', () => {
     expect(handoffPageList({ page: 3, chosen: [] })).toBe('4');
     expect(handoffPageList({ page: 3, chosen: [4, 0, 1, 1] })).toBe('1-2, 5');

@@ -17,6 +17,7 @@ import ToolField from '@/components/ToolField.vue';
 import { call } from '@/lib/bridge';
 import { describe } from '@/lib/describe';
 import { plural } from '@/lib/format';
+import { sourceReady } from '@/lib/job';
 import { checkNames, fieldOf, fromNeeds, needFields, parseRatio, summarise, toNeeds } from '@/lib/ready';
 import { dropJob, ended, finished, jobs, notify, report, running, settings, track, underWay, unsaved } from '@/lib/store';
 import { problems, start } from '@/lib/tools';
@@ -101,6 +102,7 @@ async function run() {
   try {
     const n = needs.value,
       p = await call('planNeeds', { needs: n, sources: sources.value });
+    if (!usable.value.every(sourceReady)) return;
     const id = await call('start', {
       request: {
         schema: 1,
