@@ -2,9 +2,9 @@
 
 ## Use Developer Tools
 
-[Preview test emails locally](tools.md#test-emails-locally) with **Developer Tools → Email Sandbox**. Keep the desktop app running while you test. The [command line](cli.md#inspect-local-test-email) reads the running sandbox. It cannot start a listener on its own.
+[Preview test emails locally](developer-tools.md#test-emails-locally) with **Developer Tools → Email Sandbox**. Keep the desktop app running while you test. The [command line](cli.md#inspect-local-test-email) reads the running sandbox. It cannot start a listener on its own.
 
-For JSON formatting, type generation and log inspection, see [Developer Tools in the manual](help.md#developer-tools).
+For JSON formatting, type generation and log inspection, see the [other Developer Tools](developer-tools.md#other-tools).
 
 ## Explore the source
 

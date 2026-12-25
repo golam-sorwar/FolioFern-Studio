@@ -12,7 +12,7 @@ Check the input and output columns before choosing a [tool](tools.md). For a fil
 | PNG | Yes | Yes | 16-bit and animated PNG are kept |
 | WebP | Yes | Yes | True lossless, and animation |
 | AVIF | Yes | Yes | Animations are read with their times; stills are written, with up to 10 bits, HDR, Display P3 and BT.2020 colours |
-| HEIC | On Linux; on macOS and Windows with the codec of the system | No | Main picture only, without a Live Photo's movement or the extra brightness for HDR screens, which is said. Not tried yet in the macOS and Windows packages |
+| HEIC | On Linux; on macOS and Windows if your system can open it | No | Main picture only, without a Live Photo's movement or the extra brightness for HDR screens, which is said. Not tried yet in the macOS and Windows packages |
 | TIFF | Yes | Yes | Every page goes into a PDF. Picture tools use the first page and say so |
 | GIF | Yes | Yes | Animation is kept. Fewer colours, hard edges and rounded frame times are named before saving |
 | BMP, ICO | Yes | Yes | ICO is written in several sizes |
@@ -39,7 +39,7 @@ Check the input and output columns before choosing a [tool](tools.md). For a fil
 | HTML | PDF | Built in, or LibreOffice if present, after scripts and remote content are removed |
 | Markdown (.md, .markdown, .mdown) | PDF | Built in, with a tool of its own. Pictures, and sources in .bib or .json files, are used when you choose them |
 | Markdown | Word (.docx), web page, web page with its files, Markdown with its files, PNG or JPG pages, drawings as SVG | Built in. [What each one keeps](#what-markdown-keeps) is said before anything is saved |
-| Markdown | Markdown | Read and written in Markdown Studio. What isn't changed stays the same to the byte: encoding (UTF-8, UTF-16), line ends and all |
+| Markdown | Markdown | Read and written in Markdown Studio. What you don't change stays exactly the same |
 | Plain text | PDF | Built in |
 | Pictures, including multi-page TIFF | PDF | Built in, with optional straightening, clean-up and text recognition |
 | PDF | JPG, PNG, WebP, TIFF, AVIF, BMP | Pages at a chosen resolution, or the pictures inside |
@@ -49,7 +49,7 @@ Check the input and output columns before choosing a [tool](tools.md). For a fil
 | PDF | PDF/A-2b | The main rules are checked built in, and all of them by veraPDF when installed |
 | PDF forms | CSV, JSON, XFDF | And back, one finished form per row |
 
-To [make a scanned PDF searchable](tools.md#make-a-scan-searchable), select the languages in the document. See [recognition results by language](recognition.md).
+To [make a scanned PDF searchable](tools.md#make-a-scan-searchable), select the languages in the document. Most common languages are included.
 
 ### What Markdown keeps
 
@@ -74,7 +74,7 @@ A web page holds no scripts and loads nothing. A PDF says what each part is, for
 
 For split positions, use spaces or semicolons between times. A comma between digits marks a decimal fraction. For example, `1,5 1:15,5` means 1.5 and 75.5 seconds. Seconds in a clock time and the middle minutes in an hour time must be below 60.
 
-The built-in [video and audio tools](tools.md#convert-video-or-extract-audio) offer the following outputs. Which files can be converted depends on the tracks inside them and the encoders available on your computer.
+The built-in [video and audio tools](tools.md#convert-video-or-extract-audio) can save these formats. The names in the table are the ways picture and sound are packed. You only need them if someone asks for a particular one.
 
 | Format | Picture | Sound |
 | --- | --- | --- |
@@ -87,23 +87,20 @@ The built-in [video and audio tools](tools.md#convert-video-or-extract-audio) of
 | GIF | GIF | – |
 | MP3, AAC, M4A, OGG, Opus, FLAC, WAV, AIFF | – | The one the format is named after; AAC in M4A, Vorbis in OGG |
 
-- **H.264** is written by the encoder of the system on macOS and Windows. Linux has no such encoder, so OpenH264 is included there. On Windows it also steps in when the system has none.
-- **HEVC** is written only by macOS, or on Windows by a graphics card that can. Linux does not offer it.
-- **HEVC videos, such as those of recent phones, can be copied into another format with Original, and their sound can be taken out. They cannot be converted or trimmed yet**, because the patents on HEVC need a decision first.
-- A codec you choose is never replaced by another. When the choice is left open and H.264 cannot be written, an MP4, M4V or MKV is saved as AV1 and the result says so.
-- The encoders of Windows, and of Intel Macs, know only bitrates, so a chosen quality is turned into a bitrate for them.
-- A size limit is met by measuring the finished file. VP8 and VP9 look at the video twice, the others once.
-- **HDR** is kept as 10-bit AV1 in MP4, MKV and WebM, or converted to ordinary colours when you choose that.
-- **Uneven frame times** stay as they are unless you set a frame rate.
+- **Videos from newer phones** may use HEVC. You can copy them into another format with **Original** or take out their sound. They can't be converted or trimmed yet.
+- **A size limit** is met by measuring the finished file.
+- **HDR** videos stay HDR in MP4, MKV and WebM, or become ordinary colours when you choose that.
 - WAV, AIFF and FLAC keep 24 bits when the original has them.
-- Transparent video is written as VP9 in WebM or ProRes 4444 in MOV.
+- Transparent video can be saved as WebM or MOV.
 - Subtitles are read from SRT, WebVTT, ASS and SSA files and saved as SRT or WebVTT. Drawn ones use the fonts of the application, not the styles of the file.
 
 ## Video and audio
 
-The desktop interface offers these output choices with the engine that is included. Not every codec can be copied into every kind of file; the application says so when it can't.
+Nothing else needs to be installed. If a file can't be saved in the format you chose, the application says so.
 
 | Tool | Output formats | Uses |
 | --- | --- | --- |
 | Convert and compress video | MP4, MOV, MKV, AVI, WebM, M4V, MPEG, TS, FLV, GIF | Trim, change resolution, convert or target a file size |
 | Convert and extract audio | MP3, WAV, FLAC, AIFF, AAC, M4A, OGG, Opus | Convert an audio file or extract sound from a video |
+
+Developers and IT can read about [video encoders on each system](limitations-reference.md#video-encoders).

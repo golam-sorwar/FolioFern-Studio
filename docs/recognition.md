@@ -251,6 +251,10 @@ One A4 page with 48 lines at 300 dots per inch, one engine thread, on the same b
 
 macOS and Windows were not measured.
 
+## Positions in exported text
+
+Recognition uses the scan’s recorded resolution when available. Large PDF pages may use a lower resolution. TSV and hOCR give word boxes in pixels. JSON uses points and aligns selection boxes with the line height.
+
 ## Making an offline bundle
 
 The application never downloads models. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` (or `best`, `standard`, with identifiers to choose a few) fetches the files, compares each with its digest and adds the licence. Copy the folder, then use Settings, Text recognition, Add or remove a language, then Add a folder.

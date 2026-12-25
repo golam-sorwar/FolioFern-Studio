@@ -22,7 +22,7 @@ const tools = [
   ['images', 'Images', 'image', '/help.html#compress-a-picture', 'Images'],
   ['data', 'Data Studio', 'table', '/help.html#data-studio', 'Data'],
   ['video', 'Video', 'media', '/help.html#convert-video-or-extract-audio', 'Video'],
-  ['email', 'Email Sandbox', 'mail', '/help.html#email-sandbox', 'Email']
+  ['email', 'Email Sandbox', 'mail', '/developer-tools.html#email-sandbox', 'Email']
 ]
 const current = ref('pdf')
 const controls = ref()
@@ -222,7 +222,7 @@ const tasks = [
           <p>Automate batches from the command line, run your tests against the Email Sandbox, and read the Rust engines behind every result.</p>
           <ul>
             <li><a :href="withBase('/cli.html')">Command line reference</a></li>
-            <li><a :href="withBase('/tools.html#test-emails-locally')">Email Sandbox</a></li>
+            <li><a :href="withBase('/developer-tools.html#test-emails-locally')">Email Sandbox</a></li>
             <li><a :href="withBase('/architecture.html')">Architecture</a></li>
           </ul>
         </div>

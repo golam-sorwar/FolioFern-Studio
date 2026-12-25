@@ -2,7 +2,7 @@
 
 On **Home**, search for a tool by the name in bold. With a document open, press **Ctrl+K** (**⌘K** on Mac). Check which file is selected before you start. [Find a saved result](help.md#save-and-find-a-copy) or [check a file format](formats.md).
 
-[PDFs and forms](#pdfs-and-forms) · [Pictures and scans](#pictures-and-scans) · [Markdown](#markdown-studio) · [Spreadsheets](#data-studio) · [Video and audio](#capture-and-media) · [Email Sandbox](#test-emails-locally) · [Files and automation](#files-and-automation)
+[PDFs and forms](#pdfs-and-forms) · [Pictures and scans](#pictures-and-scans) · [Markdown](#markdown-studio) · [Spreadsheets](#data-studio) · [Video and audio](#capture-and-media) · [Files and automation](#files-and-automation)
 
 ## PDFs and forms
 
@@ -132,27 +132,12 @@ Use a video with a sound track, such as an MP4 recording.
 2. Under **Save as**, choose a format such as WebM for video or MP3 for audio. Check which tracks will be included.
 3. Select **Process video** or **Process audio**, then **Save as…**. Play the new file to check the result.
 
-For HEVC input, you can extract audio or copy compatible tracks with **Original**. [Check the format limits](formats.md#video-and-sound) before trimming or converting.
-
-## Developer Tools
-
-### Test emails locally
-
-Use a development app on the same computer to preview messages without delivery to real recipients.
-
-1. Open **Developer Tools → Email Sandbox**. Select the project and choose **Start sandbox**. Leave QuireHut running.
-2. Under **Connection setup**, use the SMTP settings shown for your test app. The default is `127.0.0.1` on port `1025`. Use plain SMTP without TLS or STARTTLS.
-3. Trigger a message in your test app. Open **Inbox** and inspect the captured message. If it is missing, try **Send sample email** in **Connection setup** to check the sandbox.
-4. Choose **Stop sandbox** when finished. Remove test messages you no longer need.
-
-Use made-up data. Messages persist locally and other local programs can reach the API while it runs. [Explore Email Sandbox settings and failure simulations](help.md#email-sandbox).
-
-[Format JSON or generate types](help.md#developer-tools) from sample data.
-
-![A JSON object beside generated TypeScript in Developer Tools](screenshots/developer-tools.webp)
+A video from a newer phone may only allow taking out the sound or copying it with **Original**. [Check the video formats](formats.md#video-and-sound) before trimming or converting.
 
 ## Files and automation
 
-[Preview changes to files](help.md#files) before renaming or copying. Try a [batch operation](help.md#many-files) on a small sample. Save a recipe for repeated work or run it from the [command line](cli.md).
+[Preview changes to files](help.md#files) before renaming or copying. Try a [batch operation](help.md#many-files) on a small sample. Save a recipe to repeat the same work later.
 
 ![The original filenames and proposed names before a batch rename](screenshots/files.webp)
+
+Building software or managing computers? See [Developer Tools and Email Sandbox](developer-tools.md).

@@ -16,7 +16,7 @@ File tools work offline after installation. QuireHut is free to use under the [A
 | --- | --- |
 | History | Recent file entries can reveal names and locations. Removing an entry leaves the saved file in place. |
 | Recovery | Draft text, pasted table rows, edits, scans and recordings may remain locally. Sensitive-data detection is imperfect. Review [recovery settings](help.md#your-data). |
-| Email Sandbox | Messages, attachments and settings persist locally between sessions. Other local software can reach the loopback API while it runs. Use made-up credentials and messages. |
+| Email Sandbox | A tool for software testers. Test messages stay on this computer until you delete them. Other programs on the computer can read them while it runs, so use made-up messages. |
 | Clipboard and exports | Copies can remain in clipboard history, backups, shared folders or other applications after you close QuireHut. |
 
 Clearing history or deleting a file does not securely erase a disk or its backups.
@@ -24,11 +24,11 @@ Clearing history or deleting a file does not securely erase a disk or its backup
 ## Network access
 
 - Checking for updates or downloading a release contacts GitHub. GitHub receives normal request information such as your IP address. Both **Check automatically** and **Download in the background** start off. Review them under **Settings → Updates**. Your documents are not sent with these requests. [How updates work](help.md#updates).
-- The [Email Sandbox](help.md#email-sandbox) listens only on this computer when you start it or enable automatic startup. It captures test messages without delivering them. Treat other programs on the same machine as trusted when using it.
+- The [Email Sandbox](developer-tools.md#email-sandbox), a tool for software testers, works only inside this computer and only when you start it. It never delivers a message.
 - This documentation site uses GitHub Pages. Search runs in your browser. The [download page](start.md) uses local browser information to highlight a likely operating system. You choose the installer. The site includes no third-party analytics. GitHub serves the pages and receives normal web requests. [GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Share a file safely
 
-Use solid redaction to remove sensitive content, save a new copy and reopen the saved file to verify it. Review metadata, embedded attachments and hidden text. For support, use a synthetic example instead of sharing the original.
+Use solid redaction to remove sensitive content, save a new copy and reopen the saved file to verify it. Look for hidden details too, such as the author name, attached files and hidden text. If you ask for support, send a made-up example instead of the original.
 
-[Technical safeguards and limits](security.md) · [Report a security issue privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new)
+[Technical safeguards, for IT](security.md) · [Report a security issue privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new)

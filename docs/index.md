@@ -9,9 +9,9 @@ titleTemplate: false
 
 ## Your files stay on your computer
 
-QuireHut processes files locally. You can [edit a PDF](help.md#edit-a-pdf), [extract a table to Excel](tools.md#convert-a-pdf-table-to-excel) or [test email with a local SMTP sandbox](tools.md#test-emails-locally) without uploading your work. Update checks and background downloads are optional and off by default.
+QuireHut processes files locally. You can [edit a PDF](help.md#edit-a-pdf), [resize a photo](tools.md#resize-an-image) or [extract a table to Excel](tools.md#convert-a-pdf-table-to-excel) without uploading your work. Update checks and background downloads are optional and off by default.
 
-[Privacy and local storage](privacy.md) · [Security and limitations](security.md) · [Download and install](start.md)
+[Privacy and local storage](privacy.md) · [What it can't do yet](limitations.md) · [Download and install](start.md)
 
 ## Frequently asked questions
 
@@ -33,6 +33,6 @@ Start with [troubleshooting](troubleshooting.md) and [known limitations](limitat
 
 ## Explore further
 
-[User manual](help.md) · [Keyboard shortcuts](shortcuts.md) · [Capture and record](help.md#capture-and-record) · [Command line](cli.md) · [Email Sandbox](tools.md#test-emails-locally)
+**Everyday help:** [User manual](help.md) · [Keyboard shortcuts](shortcuts.md) · [Troubleshooting](troubleshooting.md) · [Capture and record](help.md#capture-and-record) · [Report a problem or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose)
 
-[Source code](https://github.com/golam-sorwar/QuireHut) · [Contribute](developers.md) · [Report a bug or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose) · [Report a security issue privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new)
+**Developers and IT:** [Overview](developers.md) · [Email Sandbox](developer-tools.md#test-emails-locally) · [Command line](cli.md) · [Security model](security.md) · [Source code](https://github.com/golam-sorwar/QuireHut) · [Report a security issue privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new)

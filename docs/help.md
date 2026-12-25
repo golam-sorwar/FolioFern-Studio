@@ -4,7 +4,7 @@ Document processing happens on this computer. See [Privacy and local storage](pr
 
 This guide follows the development branch. Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version. If you still have 0.4.0, [update](start.md) before you rely on redaction.
 
-[Step-by-step guides](tools.md) · [Edit a PDF](#edit-a-pdf) · [Fill and sign](tools.md#fill-and-sign-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Email Sandbox](#email-sandbox) · [Problems](#when-something-is-missing)
+[Step-by-step guides](tools.md) · [Edit a PDF](#edit-a-pdf) · [Fill and sign](tools.md#fill-and-sign-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
 
 ## Start
 
@@ -42,14 +42,14 @@ Under **Edit → Type**, a note above the paragraph says when lines have no room
 
 ## Compress a picture
 
-Choosing **Lossless** for WebP clears any byte limit. A saved size with format settings remembers this choice. Changing the output format clears the previous limit.
+Choosing **Lossless** for WebP clears any size limit. A saved size with format settings remembers this choice. Changing the output format clears the previous limit.
 
 **Use these settings on many images** starts from the originals. Covered, blurred and pixelated areas are visible again in the batch. Cancel and save each picture separately if those areas must stay hidden.
 
 For offline image compression without cropping, start with a JPG, PNG or WebP picture.
 
 1. Open **Compress image**, add the picture and choose a **Format** the recipient accepts.
-2. Select **Size limit** and enter the **Largest file allowed**. For a limit below 200 KB, choose **Under** and enter 200 KB. This allows at most 199,999 bytes.
+2. Select **Size limit** and enter the **Largest file allowed**. For a limit below 200 KB, choose **Under** and enter 200 KB. The result then stays just below 200 KB.
 3. Compare the preview with the original. Check the measured size and choose **Save a copy**.
 
 If the image loses too much detail, check whether you can [resize the picture](tools.md#resize-an-image) before compressing it.
@@ -101,9 +101,9 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 | Put a picture or video behind a person in front of a green wall | Replace a green screen |
 | Save what is left of a damaged file | Repair video or audio |
 
-**Original** copies without loss, so it is quick, but parts then begin at the nearest key frame. The other choices cut exactly.
+**Original** is quick and keeps the full quality, but a cut can begin slightly before the time you chose. The other choices cut exactly.
 
-**Add sound to a video** copies the picture stream as it is when the output format can hold its video codec, so only the sound is written again. Another output format that cannot hold the video codec, a quality choice that resizes the picture, or a picture setting converts the picture. **Original** is refused for adding, mixing or replacing sound because the new sound still has to be written.
+**Add sound to a video** keeps the picture as it is when the format you choose allows it. A different size, quality or picture setting makes the video again, which takes longer. **Original** can't be used here, because the new sound has to be written.
 
 ## See work that is running
 
@@ -125,8 +125,6 @@ More tools are under **All tools → Video Tools** and **Audio Tools**:
 4. Choose **Copy**. Each copy is read back from the destination and compared before it counts.
 
 Originals stay unless you choose **Move instead of copy**. Then each one is removed after its copy was compared and the original was read once more. An original with tags or other details that can't be copied stays, and the list says so. If the drive is unplugged or full, connect it or make space, and choose **Go on**. Eject a drive before you unplug it.
-
-From the command line: `quirehut-cli copy /media/card --to ~/Pictures --report copied.csv`
 
 ## Make a photo an exact size
 
@@ -242,8 +240,6 @@ Diagrams, charts and maps in fences such as ```` ```mermaid ```` are drawn. [Dia
 
 **Make** offers the same other formats as Markdown Studio.
 
-On the command line: `quirehut-cli markdown README.md --with picture.png --contents -o out`, or for a Word document `quirehut-cli markdown README.md --to docx --template report -o out`
-
 ## Scan from a device
 
 While a scan or export starts, wait for the result before submitting again. After a partial export, check which pages were saved before closing.
@@ -268,9 +264,7 @@ Choose a **Preset**, such as a draft, a booklet or a poster, or save your own se
 
 [Make a scanned PDF searchable](tools.md#make-a-scan-searchable) with optical character recognition (OCR). A typed cover page can hide the need for OCR later in a document. Search for **Recognise text** even if it is missing from the suggestions.
 
-Recognition uses the scan’s recorded resolution when available. Large PDF pages may use a lower resolution. TSV and hOCR give word boxes in pixels. JSON uses points and aligns selection boxes with the line height.
-
-60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, choose **Add or remove a language**, then **Add files** or **Add a folder**. The application never downloads languages. On a computer with a connection, `node scripts/languages.mjs bundle fast <folder>` prepares a folder to copy.
+60 languages are included. To add a rarer one, open **Settings**, **Text recognition**, choose **Add or remove a language**, then **Add files** or **Add a folder**. The application never downloads languages. [Preparing languages for a computer without internet](recognition.md#making-an-offline-bundle) is explained for IT.
 
 To correct uncertain words, use **Check recognised text**. Enter confirms a word, and Shift+Enter goes back.
 
@@ -293,8 +287,6 @@ When filling a form in the document, the panel lists required fields, values tha
 
 ## Many files
 
-On the command line, choose a new file for `--state`. After interruption, use `--retry-failed` with that file and the same inputs, settings and destination. Keep the progress file beside the state file until recovery finishes.
-
 **Batch** runs the same steps on many files. One damaged file doesn't stop the rest. Save the steps as a recipe to reuse them, or attach them to a folder so new files are handled while the application is open.
 
 ## Data Studio
@@ -305,7 +297,7 @@ With **Keep unfinished work** on, Home can offer unsaved steps after an unexpect
 
 Finds what differs between two tables, such as a bank export and your own list. A table can be CSV, TSV, Excel, JSON, XML, HTML, Markdown, or cells you paste.
 
-1. **Open** a left and a right table. HTML and Markdown use the first table. For nested JSON or XML, set **Records are under** after the file opens.
+1. **Open** a left and a right table. HTML and Markdown use the first table. If a JSON or XML file has several levels, choose **Records are under** after it opens.
 2. **Match columns.** Mark at least one column as the key that says which rows belong together. Rows are compared exactly unless you open the rules for dates, amounts and phone numbers.
 3. **Review** the rows that changed, are missing or can't be matched for sure. Nothing is decided for you.
 4. Choose **Save results**. Use **Save CSV exceptions** for exceptions only or **Save Excel workbook** for the report. Choose **Save mapping profile** to reuse the column rules.
@@ -320,7 +312,7 @@ Dates follow the chosen date convention, so `01/02/2025` read as day/month or mo
 
 Open **Settings → Updates** to check for a newer version by hand. QuireHut contacts GitHub Releases only when you ask, or once a day if **Check automatically** is on. Both network options are off by default. **Download in the background** downloads an offered update while you keep working; you still choose when to install it.
 
-The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut verifies the package signature and signed version, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an install fails, the current copy stays in place and says what to do next. Use **Help → Update Settings…** (⌘⌥U on Mac, Ctrl+Alt+U elsewhere) or **Help → Check for Updates…** (⌘⇧U on Mac, Ctrl+Shift+U elsewhere). Development builds can check and download. Installation requires a packaged app.
+The section shows the new version and its release notes, download progress and **Cancel**. Before installing, QuireHut checks that the update is genuine, asks you to confirm, and stops if a running job, transfer or unsaved change would be lost. **Install and restart** keeps your settings and leaves your files as they are. If an install fails, the current copy stays in place and says what to do next. Use **Help → Update Settings…** (⌘⌥U on Mac, Ctrl+Alt+U elsewhere) or **Help → Check for Updates…** (⌘⇧U on Mac, Ctrl+Shift+U elsewhere).
 
 A cancelled download stays cancelled until you press **Download update** or a newer version appears. QuireHut checks for free disk space before it downloads and before it installs.
 
@@ -337,41 +329,11 @@ Every change is shown first, and nothing happens until you agree.
 - **Pack and open** ZIP, TAR and TAR.GZ. 7z can't be read or written. A password is used once and not kept.
 - **Offline transfer:** make a list of files with their checksums, then copy the files to another folder, each checked against the list. **Open a saved list** to use it later or on another computer. Files in the destination that match the list count as verified. To check a folder you received, choose it as both source and destination and press **Review**. A file counted as verified is read again every time. If the copy was changed or deleted, or you choose another folder, it is copied or reported again. The window shows how many files were in conflict, skipped or could not be copied.
 
-For a command-line manifest, choose a new output name. Choose a progress file separate from the list and the transferred files. Names differing only in letter case are reserved too.
-
 To copy a card or a drive, use [Copy files safely](#copy-a-card-stick-or-folder-safely).
 
 ## Developer Tools
 
-In **HAR Inspector**, move between pages to inspect requests. Revealing values affects the preview only. Copy and Save use the masked report across all pages, including webhook addresses, reset links and credentials under unexpected field names. From a terminal, `quirehut-cli har session.har` prints a masked JSON report. **Log Filter** and **.env** tools also mask recognised credentials and tokens by default in preview, copy and saved output. Check for private details in paths and custom fields before sharing.
-
-These tools process text locally. Masking can miss sensitive information. Review the result before you copy or share it.
-
-| Group | For example |
-| --- | --- |
-| Structured data and code | Format, minify and compare JSON as written; make TypeScript, Dart, PHP or SQL from records (try the result before you rely on it) |
-| Text and encoding | Base64, URLs, HTML letters, sorting lines, code points |
-| Utilities | Regular expressions, UUIDs, times, cron |
-| Logs and .env | Filter a log, compare two .env files |
-| HAR and JWT | Read a recording of web traffic or a token. A token is read, not verified |
-| Design, QR and barcodes | Contrast of two colours, gradients, sizes, sanitized HTML previews with mobile, tablet and desktop widths, text, source, local checks and tech info (including email headers from pasted email source), QR codes for links, Wi-Fi and contacts, and EAN-13 or Code 128 barcodes, saved as SVG or PNG |
-| Email Sandbox | Local SMTP capture for test apps, SQLite inbox, rendered/plain/header/raw inspection, attachments, validation, failure simulation, REST API and CLI examples |
-
-### Email Sandbox
-
-Follow the [local SMTP testing guide](tools.md#test-emails-locally). Keep QuireHut open while testing. In **Developer Tools → Email Sandbox**, choose **Start sandbox** to listen on `127.0.0.1:1025` for SMTP and `127.0.0.1:8025` for the local REST API by default. It captures every message for any recipient and never forwards mail to real recipients. Start and stop it independently of other tools; it keeps capturing while you work elsewhere in QuireHut.
-
-The default project is ready with host `127.0.0.1` and port `1025`; generated username and password values are kept in the project and used in the setup examples. Create separate projects for separate applications. Each project has its own inbox, SMTP/API ports, optional authentication, identification colour, retention limits, routing tags, notifications and failure rules. Enable **Start automatically with QuireHut** when a project should start with the app. If a port is in use, the sandbox says so and suggests another port or stopping the other program.
-
-Open **Connection setup** for copyable examples generated from the current settings: Laravel, PHP, Node.js, Python, Django, Ruby on Rails, .NET, WordPress, Docker and generic SMTP, plus REST API and `quirehut-cli mail` examples. **Test connection** checks the local SMTP listener. **Send sample email** sends a real message through the SMTP listener into the inbox.
-
-The inbox shows unread and starred messages, tags, attachments, repeated-message markers, search, multiple selection, import/export, delete and clear with confirmation. Selecting a message opens Preview, Plain text, HTML source, Headers, Raw source, Attachments, Links, Checks and Developer tools. Verification codes, password-reset and activation links can be copied; EML and attachments can be saved locally. Links are never opened automatically.
-
-**Failure simulation** can reject or delay messages by sender, recipient, subject or message count, including temporary failure, permanent rejection, recipient rejection, authentication failure, slow response, connection interruption, message size rejection, rate limiting, selected-message failure and failure followed by a successful retry. **Disable all simulations** returns the project to normal capture.
-
-**Activity and storage** shows totals, today's count, active projects, accepted/rejected attempts, repeated messages, storage use and connection problems. Captured messages, attachments and settings stay in `email-sandbox.sqlite` under QuireHut's configuration folder and survive restarts.
-
-Both the SMTP listener and local REST API bind to loopback addresses only (`127.0.0.1`, `::1` or `localhost`). From a terminal, `quirehut-cli mail --api http://127.0.0.1:8025 list` lists messages; `wait`, `show`, `raw`, `attachments`, `attachment`, `codes`, `clear --yes`, `attempts`, `stats`, `simulations` and `disable-simulations` are also available. Nothing is sent to the internet, blacklists are not queried, and remote images and scripts stay blocked in previews.
+QuireHut also has tools for people who build software or look after computers, such as an email sandbox for testing. You don't need them for documents, pictures or video. They have [their own guide](developer-tools.md).
 
 ## Capture
 
@@ -391,19 +353,18 @@ Wait for the recording to finish saving before closing the tab. Cancelling disca
 | This older or rarer format can't be read | Files ending in .doc, .xls, .ppt or .odp. Save them as .docx, .xlsx or .pptx in the program they were made with |
 | A language for text recognition is missing | Add its file in Settings, Text recognition |
 | A video is stored as HEVC | Choose Original to copy it into another format. To convert it, record with the phone's setting for the most compatible format |
-| HEIC can't be opened | The codec for HEIC is missing on this computer. Export the photo as JPG from your phone |
+| HEIC can't be opened | This computer has no support for iPhone photos in HEIC format. Export the photo as JPG from your phone |
 
 ## Your data
 
 Temporary results use a private folder. Recovery copies can outlive a session, depending on the tool and your settings. **Settings** can clear them now. If QuireHut closes unexpectedly, review decisions you had not saved in Data Studio are offered on Home; opening them compares the same data again and applies them. Saving an Excel or JSON report, closing the tab or turning off **Keep unfinished work** removes them. **History** lists the files you opened and saved. You can open them again, remove one, clear the list, or turn it off under **Settings**, **Privacy**. Clearing does not securely erase a disk or backups.
 
-
 ### Recovery and sync safety
 
-When **Keep unfinished work** is on, Home offers individual scanned pages from an interrupted session. Open **Recent captures** for recordings. No scan or recording runs again automatically. A recording cut off before its container was finished may be unplayable. Turning recovery off clears edit and scan recovery copies.
+When **Keep unfinished work** is on, Home offers individual scanned pages from an interrupted session. Open **Recent captures** for recordings. No scan or recording runs again automatically. A recording that was cut off may not play. Turning recovery off clears edit and scan recovery copies.
 
 A mirror checks that it can read the source and makes copies before deleting files. Review any skipped files or conflicts. If the folders changed, compare them again. For archives, clearing the selection means **Extract all**.
 
-A source with only hidden files or system metadata cannot authorise deleting a mirror. Check the names and reasons in the sync preview. Deleting more than half of either folder needs separate confirmation. On the command line, review the preview before supplying `--max-deletes N` alongside both deletion confirmations.
+If the first folder holds only hidden or system files, nothing is deleted from the second. Check the names and reasons in the sync preview. Deleting more than half of either folder needs separate confirmation.
 
-For ambiguous reconciliation dates, choose the date order for each table. With `--date`, use `--left-dates` and `--right-dates` to specify `dmy`, `mdy` or `ymd`. Check unresolved dates before accepting the result.
+For ambiguous reconciliation dates, choose the date order for each table. Check unresolved dates before accepting the result.

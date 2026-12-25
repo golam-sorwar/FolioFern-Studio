@@ -19,7 +19,7 @@ const pages = {
     ['table', 'Compare spreadsheets', 'Orders against payments', '/tools#compare-spreadsheets-offline']
   ],
   developers: [
-    ['mail', 'Email Sandbox', 'Capture test mail locally', '/tools#test-emails-locally'],
+    ['mail', 'Email Sandbox', 'Capture test mail locally', '/developer-tools#test-emails-locally'],
     ['terminal', 'Command line', 'Automate with quirehut-cli', '/cli'],
     ['layers', 'Architecture', 'Rust, Tauri and Vue', '/architecture'],
     ['code', 'Contribute', 'Build it and send a fix', '/developers#choose-a-first-contribution']
