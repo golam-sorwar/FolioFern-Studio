@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/golam-sorwar/QuireHut/security/advisories/new
+    about: Use a private report for suspected vulnerabilities or data exposure.
+  - name: Read the documentation
+    url: https://golam-sorwar.github.io/QuireHut/
+    about: Find installation instructions, tool guides and troubleshooting.

@@ -1,5 +1,15 @@
 # Contributing
 
+## Start here
+
+Use a fork and a focused branch. Open a pull request against `main` with a description, test evidence and any limitations. The maintainer reviews contributions. Address review feedback and resolve open conversations before merging. See the [code of conduct](CODE_OF_CONDUCT.md).
+
+Use synthetic fixtures. For security concerns, follow the [private reporting process](SECURITY.md).
+
+## Documentation only
+
+Edit the relevant Markdown page under `docs`. The [documentation guide](docs/developers.md#preview-the-documentation) covers the isolated site build and preview. No desktop build is needed for writing guides. Pull requests build the site for validation. Only the main branch deploys it to GitHub Pages.
+
 ## Set up
 
 You need Rust (stable), Node 26, pnpm 12 and NASM.

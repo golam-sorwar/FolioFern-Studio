@@ -4,8 +4,8 @@
 
 # QuireHut
 
-**Work with PDFs, pictures, documents and tables on your own computer.**<br>
-Free and open source. No account, no uploads, no watermarks, no tracking.
+**Edit PDFs, prepare images, write Markdown and compare spreadsheets on your computer.**<br>
+Free desktop software for Windows, macOS and Linux. No account or usage tracking.
 
 [![Version](https://img.shields.io/github/v/release/golam-sorwar/QuireHut?color=0D5C36&label=version)](https://github.com/golam-sorwar/QuireHut/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/total?color=0D5C36&label=downloads)](https://github.com/golam-sorwar/QuireHut/releases)
@@ -13,7 +13,7 @@ Free and open source. No account, no uploads, no watermarks, no tracking.
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-0D5C36)](LICENSE)
 ![Windows, macOS and Linux](https://img.shields.io/badge/Windows_·_macOS_·_Linux-0D5C36)
 
-**[Download](#download)** · [What it does](#what-it-does) · [New in 0.6.1](#new-in-061) · [First steps](#first-steps) · [Command line](#command-line) · [Build it](#build-it-yourself) · [Contribute](#contribute)
+**[Download](#download)** · [Documentation](https://golam-sorwar.github.io/QuireHut/) · [Tools](#what-it-does) · [First steps](#first-steps) · [Command line](#command-line) · [Contribute](#contribute) · [Security](SECURITY.md)
 
 </div>
 
@@ -21,20 +21,17 @@ Free and open source. No account, no uploads, no watermarks, no tracking.
 
 ## Why QuireHut
 
-Most PDF websites ask you to send them your file. QuireHut does the work on your computer instead.
+Open a document once and move between tools. Turn a photographed receipt into searchable text, check a statement against a spreadsheet or publish Markdown as a PDF.
 
-- **Private.** Your files never leave your computer. Every tool works without a connection, and the application collects nothing.
-- **Careful.** Your original is never changed unless you choose *Replace*. When something can't be done without a loss, QuireHut says so before or after saving.
-- **Complete.** Edit PDFs, write Markdown, compare tables, process media and test code in one window.
-- **Free.** No paid version, no page limits, and nothing added to your files.
+- **Work offline.** Your files are processed locally. [Privacy and storage](docs/privacy.md) explains recovery, history and optional update checks.
+- **Check the result.** Save a new copy by default and review conversion warnings before sharing.
+- **Automate repeat work.** Apply a recipe to a folder or run the same engines from the command line.
 
 <a id="install"></a>
 
 ## Download
 
-The links below install the [latest published release](https://github.com/golam-sorwar/QuireHut/releases/latest). Check the version on that page before downloading. The source on `main` may be newer. On macOS, select QuireHut in Applications and press ⌘I to check the installed version.
-
-This is version 0.6.1. [What is new in it](CHANGELOG.md#061--financial-accuracy-and-post-release-fixes)
+These links always point to the [latest published release](https://github.com/golam-sorwar/QuireHut/releases/latest). Check its version and release notes before installing. The [development changelog](CHANGELOG.md) may include changes that have not shipped yet.
 
 | Your computer | Download | Then |
 | --- | --- | --- |
@@ -46,21 +43,7 @@ This is version 0.6.1. [What is new in it](CHANGELOG.md#061--financial-accuracy-
 
 Not sure which Mac you have? Open **Apple menu → About This Mac**. "Chip: Apple" means Apple silicon. On Linux there is also a [graphical setup](https://github.com/golam-sorwar/QuireHut/releases/latest/download/QuireHut-linux-x64-setup.tar.gz): extract it and run `python3 QuireHut-Setup/install.py`.
 
-<details>
-<summary><b>How often it was downloaded</b></summary>
-
-| File | Downloads of the latest version |
-| --- | --- |
-| Windows | ![Windows: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-windows-x64-setup.exe?label=&color=0D5C36) |
-| Mac, Apple silicon | ![Mac, Apple silicon: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-macos-apple-silicon.dmg?label=&color=0D5C36) |
-| Mac, Intel | ![Mac, Intel: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-macos-intel.dmg?label=&color=0D5C36) |
-| Ubuntu and Debian | ![Ubuntu and Debian: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-linux-x64.deb?label=&color=0D5C36) |
-| Linux AppImage | ![Linux AppImage: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-linux-x64.AppImage?label=&color=0D5C36) |
-| Linux graphical setup | ![Linux graphical setup: downloads](https://img.shields.io/github/downloads/golam-sorwar/QuireHut/latest/QuireHut-linux-x64-setup.tar.gz?label=&color=0D5C36) |
-
-GitHub counts how often a file was fetched, not who fetched it. The application itself reports nothing.
-
-</details>
+[Installation and checksums](https://golam-sorwar.github.io/QuireHut/start.html) · [Troubleshooting](https://golam-sorwar.github.io/QuireHut/troubleshooting.html) · [Release history](https://github.com/golam-sorwar/QuireHut/releases)
 
 > [!IMPORTANT]
 > **Still on 0.4.0? Update.** It has three faults that are fixed since: areas marked for redaction could stay readable, added text could be left out of a saved file, and page numbers printed as 000001.
@@ -69,41 +52,9 @@ GitHub counts how often a file was fetched, not who fetched it. The application 
 
 ### The first start
 
-**On a Mac, the easy way** is one line in *Terminal*. It downloads QuireHut, compares it with the published checksum, installs it and opens it. The same line updates it later. You can [read the script](packaging/install-mac.sh) first.
+Check the installer against [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/latest/download/SHA256SUMS.txt) from the same release. If your system warns about the publisher, [review the download](docs/start.md#check-the-download) before proceeding. Operating system certificates and [signed application updates](docs/signing.md#tauri-updater-signatures) serve different purposes.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/golam-sorwar/QuireHut/main/packaging/install-mac.sh | bash
-```
-
-With the downloads above, your computer asks you to confirm once, because the installers are not signed yet:
-
-| System | What you see | What to do |
-| --- | --- | --- |
-| Windows | *Windows protected your PC* | Choose **More info**, then **Run anyway** |
-| Mac | *"QuireHut" Not Opened* | Choose **Done**, not *Move to Trash*. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The button stays for about an hour |
-
-You can check your download first: its SHA-256 must match the line in [SHA256SUMS.txt](https://github.com/golam-sorwar/QuireHut/releases/latest/download/SHA256SUMS.txt). Every installer is built in public by [this workflow](.github/workflows/release.yml). Read more about [signing](docs/signing.md).
-
-### Nothing else to install
-
-Word, Excel and PowerPoint files, video and sound, 60 languages for reading scans and the archive check all work straight away. Only [translation models](docs/models.md) and [rarer languages](docs/help.md#recognise-text-in-scans) are added from files, because all of them together would take several gigabytes.
-
-<details>
-<summary><b>Update, remove, or solve a problem</b></summary>
-
-**Update:** download the new version and install it over the old one. Your settings, history and recipes are kept. From 0.5.0 on, **Settings → Updates** can look for a new version, but only when you ask or turn it on. Automatic checks and background downloads start off. You can review the release notes and choose when to install the signed update and restart. Earlier versions require a manual download. To hear about new versions by e-mail, choose **Watch → Custom → Releases** at the top of this page.
-
-**Remove:** use *Installed apps* on Windows, drag it to the Bin on a Mac, or run `sudo apt remove quire-hut`.
-
-| What you see | What to do |
-| --- | --- |
-| The Mac application doesn't start | Check that you have the file for your processor, and macOS 12 or later |
-| The *Open Anyway* button is missing | Try to open the application again, then look again. If it stays away, run `xattr -dr com.apple.quarantine "/Applications/QuireHut.app"` in *Terminal*. This removes the mark macOS puts on downloads, for this application only |
-| `apt` reports missing packages | The package needs Ubuntu 24.04, Debian 13 or later. Try the AppImage |
-| The AppImage does nothing | Install FUSE (`sudo apt install libfuse2t64`), or start it with `--appimage-extract-and-run` |
-| Something else | [Report it](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with your system and its version |
-
-</details>
+Open **Settings → Updates** for manual checks. Automatic checks and background downloads start off. See [update and recovery options](docs/help.md#updates).
 
 ## What it does
 
@@ -147,11 +98,7 @@ Open a file or press **Ctrl+K** (**⌘K** on Mac) and search for a task, such as
 
 [Supported formats](docs/formats.md) · [Platform support and limitations](docs/limitations.md)
 
-### New in 0.6.1
-
-Keeps ambiguous currency signs separate from a default currency in Data Studio totals and checks inline currencies when matching currency is required, tightens macOS permissions per program, masks custom IP headers in HAR reports, fixes ICO dimension reporting and broken-pipe exits in `quirehut-cli`, and cleans up updater notes and documentation.
-
-[Full release notes](CHANGELOG.md#061--financial-accuracy-and-post-release-fixes)
+Explore the [illustrated guides](https://golam-sorwar.github.io/QuireHut/tools.html) or [read the manual on GitHub](docs/help.md).
 
 ## First steps
 
@@ -169,96 +116,37 @@ The [help pages](docs/help.md) explain every part, with keyboard shortcuts.
 
 ## Command line
 
-The same engine works in scripts:
-
 ```sh
 quirehut-cli compress --max 200KB scan.pdf -o out
-quirehut-cli resize --width 600 --height 600 --mode cover photo.jpg -o out
 quirehut-cli markdown README.md --contents -o out
-quirehut-cli recognise scan.pdf -o out
 quirehut-cli run --recipe recipe.json *.jpg -o out --dry-run
-quirehut-cli help
 ```
 
-> [!NOTE]
-> Up to version 0.4.1 the command was called `foliofern`. Change the name in your own scripts.
-
-```sh
-quirehut-cli compare old.docx new.docx
-quirehut-cli har session.har         # print a masked local traffic report
-quirehut-cli data --help            # compare two spreadsheets
-quirehut-cli folders --help         # compare two folders
-quirehut-cli rename --help          # rename many files, with a preview
-```
-
-After installing the `.deb`, the command is ready to use. On other systems it stands beside the application:
-
-| System | Path |
-| --- | --- |
-| Windows | `%LOCALAPPDATA%\QuireHut\quirehut-cli.exe` |
-| Mac | `/Applications/QuireHut.app/Contents/MacOS/quirehut-cli` |
-
-Results can be printed as JSON. Passwords are asked for, never taken as arguments.
+[Find the executable and explore more commands](docs/cli.md).
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) (stable), [Node](https://nodejs.org) 26, [pnpm](https://pnpm.io) 12, NASM and a few system libraries, which [CONTRIBUTING.md](CONTRIBUTING.md#set-up) lists for each system. Then:
+See [platform prerequisites](CONTRIBUTING.md#set-up), the [development guide](https://golam-sorwar.github.io/QuireHut/developers.html) and the [architecture overview](docs/architecture.md). The Vue interface runs in Tauri. Rust workers handle document processing.
 
 ```sh
-git clone https://github.com/golam-sorwar/QuireHut
+git clone https://github.com/golam-sorwar/QuireHut.git
 cd QuireHut
-node scripts/setup.mjs              # the PDF engine, checked by its hash
-pnpm --dir apps/desktop install
-
-scripts/dev.sh                      # start the application
-scripts/test.sh                     # run every test
-node scripts/package.mjs            # build an installer
+node scripts/setup.mjs
+pnpm --dir apps/desktop install --frozen-lockfile
+scripts/dev.sh
 ```
 
-On Windows, use `scripts\dev.cmd` and `scripts\test.cmd`. The installer appears in `target/release/bundle`.
-
-### How it is put together
-
-Files can come from anywhere, so the window never opens them itself. A separate process without network code does that work, and only one part of the application knows where your files are.
-
-```mermaid
-flowchart LR
-  UI["Window<br/>Vue 3, TypeScript"] --> B["Broker<br/>files, sessions, settings"]
-  CLI["Command line"] --> J
-  B --> J["Queue"]
-  J --> W["Worker process<br/>opens the files"]
-  W --> E["Engines in Rust<br/>PDF, pictures, conversion"]
-```
-
-| Folder | Holds |
-| --- | --- |
-| `apps/desktop` | The window, built with Vue 3 and [Tauri 2](https://tauri.app) |
-| `crates` | The Rust engines, the worker, the queue and the command line |
-| `tests/ui` | Complete workflows, run in a real browser |
-| `scripts`, `packaging` | Set-up, checks and installers |
-| `docs` | Everything else worth knowing. Start with the [architecture](docs/architecture.md) |
+On Windows use `scripts\dev.cmd`.
 
 ## Contribute
 
-You don't have to write code to help:
+[Report a bug or suggest a feature](https://github.com/golam-sorwar/QuireHut/issues/new/choose) with a made-up example. For a suspected vulnerability, [report privately](https://github.com/golam-sorwar/QuireHut/security/advisories/new).
 
-- **Report a problem** or suggest something in the [issues](https://github.com/golam-sorwar/QuireHut/issues/new/choose). Use a made-up file, never a private one.
-- **Try it on Windows or a Mac.** So far only automatic checks have used it there, so a short report about your computer is worth a lot.
-- **Pick a gap** from the [known limits](docs/limitations.md) and tell us in an issue that you are on it.
-
-To change the code:
-
-1. Fork the repository and [set it up](CONTRIBUTING.md#set-up).
-2. Make one change, with a test that fails without it.
-3. Run `scripts/test.sh` and open a pull request that says what gets better.
-
-[CONTRIBUTING.md](CONTRIBUTING.md) has the details, and everybody follows the [code of conduct](CODE_OF_CONDUCT.md). AI agents read [AGENTS.md](AGENTS.md). Please report security problems [privately](SECURITY.md).
+To contribute, fork the project, create a branch, test your change and open a pull request against `main`. See [Contributing](CONTRIBUTING.md) and our [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Status
 
-This is an early version, tested most on Linux. On Windows and Mac, automatic checks install it, convert files and open it, but nobody has used it there by hand yet. Keep copies of important files.
-
-[Changes](CHANGELOG.md) · [Performance](docs/performance.md) · [Known limits](docs/limitations.md)
+QuireHut is under active development. Check [known limitations](docs/limitations.md) for your operating system and keep copies of important files. [Security model](docs/security.md) · [Performance](docs/performance.md) · [Changes](CHANGELOG.md)
 
 ## Licence
 

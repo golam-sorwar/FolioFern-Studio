@@ -1,8 +1,8 @@
 # QuireHut help
 
-Everything happens on this computer. Results are new files unless you choose Replace.
+Document processing happens on this computer. See [Privacy and local storage](privacy.md) for optional connections. Results are new files unless you choose Replace.
 
-This page describes version 0.6.1. If you still have 0.4.0, [update](../README.md#download) before you rely on redaction.
+This guide follows the development branch. Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version. If you still have 0.4.0, [update](start.md) before you rely on redaction.
 
 **Jump to:** [Edit a PDF](#edit-a-pdf) · [Compress a PDF](#compress-a-pdf) · [Scans](#recognise-text-in-scans) · [Bank statements](#bank-statements-to-excel) · [Markdown](#markdown-studio) · [Pictures](#compress-a-picture) · [Video and sound](#convert-video-or-extract-audio) · [Print](#print) · [Many files](#many-files) · [Problems](#when-something-is-missing)
 
@@ -61,7 +61,7 @@ Under **Background**, **Remove the background** finds the subject with a model o
 Open **Capture and record** from the sidebar or search (for example *screenshot*, *snip*, *screen recorder*, *tutorial*, *scrolling screenshot*, *eyedropper* or *OCR*). The window title is **Capture & Record**.
 
 - **Screenshot:** Choose **Area**, **Window** or **Display**, set an optional delay (3, 5 or 10 seconds), and pick PNG, JPEG or WebP. On macOS, QuireHut hides briefly and lets you select directly over other apps, with optional pointer and window shadow. **Guided scrolling capture** stitches frames you scroll yourself while skipping sticky headers and unchanged frames.
-- **Record video:** Pick a preset (**Everyday**, **Tutorial**, **Smooth demo**, **Vertical** or **Square**), turn on the microphone or computer sound where your system supports it, and optionally set a countdown or timed stop. While recording, use the persistent status bar, the floating always-on-top recording bar or the **Capture** menu to **Pause**, **Resume**, **Mute mic**, **Add bookmark** or **Stop**. Stop always keeps what was recorded.
+- **Record video:** Pick a preset (**Everyday**, **Tutorial**, **Smooth demo**, **Vertical** or **Square**), turn on the microphone or computer sound where your system supports it, and optionally set a countdown or timed stop. While recording, use the persistent status bar, the floating always-on-top recording bar or the **Capture** menu to **Pause**, **Resume**, **Mute mic**, **Add bookmark** or **Stop**. Choose Stop to keep the take, then check playback and save a copy.
 - **Inspect & annotate:** Open or paste any picture to **Copy image**, **Save**, **Annotate or redact** (irreversible redaction in Picture Studio), **Crop**, sample **Colour** values (HEX, RGB, HSL), **Measure** distances in pixels, cut or copy an **Area**, or **Read the text** with offline OCR.
 - **Recent captures & recovery:** Repeated screenshots and recordings stay independent in the **Recent captures** tray with their own status (**Unsaved**, **Saved**, **Recoverable** or **Incomplete**). When **Keep unfinished work** is on, reopen unsaved takes here after a restart. When it is off, new takes use the temporary working folder and cannot be recovered after closing. Changing the setting leaves earlier takes where they started. Use **Discard** to remove a local capture without deleting an exported file.
 
@@ -375,7 +375,7 @@ Wait for the recording to finish saving before closing the tab. Cancelling disca
 
 ## Your data
 
-Unsaved results are kept in a private folder and removed when you close the tab or the application. **Settings** can clear them now. If QuireHut closes unexpectedly, review decisions you had not saved in Data Studio are offered on Home; opening them compares the same data again and applies them. Saving an Excel or JSON report, closing the tab or turning off **Keep unfinished work** removes them. **History** lists the files you opened and saved. You can open them again, remove one, clear the list, or turn it off under **Settings**, **Privacy**. Clearing does not securely erase a disk or backups.
+Temporary results use a private folder. Recovery copies can outlive a session, depending on the tool and your settings. **Settings** can clear them now. If QuireHut closes unexpectedly, review decisions you had not saved in Data Studio are offered on Home; opening them compares the same data again and applies them. Saving an Excel or JSON report, closing the tab or turning off **Keep unfinished work** removes them. **History** lists the files you opened and saved. You can open them again, remove one, clear the list, or turn it off under **Settings**, **Privacy**. Clearing does not securely erase a disk or backups.
 
 
 ### Recovery and sync safety
