@@ -78,8 +78,8 @@ onMounted(() => {
 <style scoped>
 .downloads section {
   border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  padding: 18px;
+  border-radius: 18px;
+  padding: 22px;
   margin: 14px 0;
   color: var(--vp-c-text-2);
   font-size: 14px;
@@ -100,8 +100,8 @@ onMounted(() => {
   min-height: 44px;
   background: var(--vp-c-brand-3);
   color: white;
-  border-radius: 8px;
-  font-weight: 600;
+  border-radius: 999px;
+  font-weight: 650;
   line-height: 1.4;
   text-align: center;
   text-decoration: none;

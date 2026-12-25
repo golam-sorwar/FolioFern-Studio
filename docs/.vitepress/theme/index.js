@@ -1,5 +1,10 @@
 import DefaultTheme from 'vitepress/theme'
 import { defineAsyncComponent, h, inject, onMounted, onUnmounted } from 'vue'
+import NavMenu from './NavMenu.vue'
+import NavScreen from './NavScreen.vue'
+import PageCards from './PageCards.vue'
+import PageKicker from './PageKicker.vue'
+import SiteFooter from './SiteFooter.vue'
 import './style.css'
 
 // The mobile menu covers the page. Dismiss it when focus leaves the header.
@@ -28,10 +33,16 @@ const MobileMenuFocus = {
 
 export default {
   extends: DefaultTheme,
-  Layout: () => h(DefaultTheme.Layout, null, { 'nav-screen-content-before': () => h(MobileMenuFocus) }),
+  Layout: () => h(DefaultTheme.Layout, null, {
+    'nav-bar-content-before': () => h(NavMenu),
+    'nav-screen-content-before': () => [h(MobileMenuFocus), h(NavScreen)],
+    'layout-bottom': () => h(SiteFooter)
+  }),
   enhanceApp({ app, router }) {
     app.component('Welcome', defineAsyncComponent(() => import('./Welcome.vue')))
     app.component('Downloads', defineAsyncComponent(() => import('./Downloads.vue')))
+    app.component('PageKicker', PageKicker)
+    app.component('PageCards', PageCards)
 
     // Continue keyboard navigation from the heading chosen in search.
     router.onAfterRouteChange = () => {

@@ -35,6 +35,18 @@ export default defineConfig({
         }
         return true
       })
+      // Give the main sections a heading banner without changing how the guides read on GitHub.
+      md.core.ruler.push('page-head', state => {
+        const name = state.env.relativePath?.replace(/\.md$/, '')
+        if (!['help', 'tools', 'developers', 'privacy', 'start'].includes(name)) return
+        const start = state.tokens.findIndex(token => token.type === 'heading_open' && token.tag === 'h1')
+        if (start < 0) return
+        let end = start + 3
+        if (state.tokens[end]?.type === 'paragraph_open') end += 3
+        const block = content => Object.assign(new state.Token('html_block', '', 0), { content })
+        state.tokens.splice(end, 0, block('</div>\n<PageCards />\n'))
+        state.tokens.splice(start, 0, block('<div class="q-head">\n<PageKicker />\n'))
+      })
       const image = md.renderer.rules.image
       md.renderer.rules.image = (tokens, i, ...args) => {
         const token = tokens[i]
@@ -54,13 +66,7 @@ export default defineConfig({
   },
   themeConfig: {
     logo: '/quirehut.png',
-    nav: [
-      { text: 'Manual', link: '/help' },
-      { text: 'Tools', link: '/tools' },
-      { text: 'Developers', link: '/developers' },
-      { text: 'Privacy', link: '/privacy' },
-      { text: 'Download', link: '/start' }
-    ],
+    // The main navigation is theme/NavMenu.vue.
     sidebar: [
       group('Get started', [
         ['Download and install', 'start'], ['Tool guides', 'tools'], ['User manual', 'help'],
@@ -80,7 +86,6 @@ export default defineConfig({
     outline: { level: [2,3], label: 'On this page' },
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: repo }],
-    editLink: { pattern: repo + '/edit/main/docs/:path', text: 'Suggest an edit on GitHub' },
-    footer: { message: `Released under the <a href="${repo}/blob/main/LICENSE">Apache 2.0 licence</a>`, copyright: '© 2026 QuireHut' }
+    editLink: { pattern: repo + '/edit/main/docs/:path', text: 'Suggest an edit on GitHub' }
   }
 })

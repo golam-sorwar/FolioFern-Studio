@@ -1,11 +1,13 @@
 <script setup>
 import { ref, shallowRef } from 'vue'
 import { withBase } from 'vitepress'
+import Icon from './Icon.vue'
 import pdf from '../../screenshots/edit-pdf.webp'
 import images from '../../screenshots/compress.webp'
 import markdown from '../../screenshots/markdown.webp'
 import data from '../../screenshots/data-studio.webp'
 import code from '../../screenshots/developer-tools.webp'
+import scan from '../../screenshots/scan.webp'
 
 const views = [
   ['PDF editor', pdf, 'A paragraph selected for editing beside the PDF text settings', 'edit-a-pdf'],
@@ -30,56 +32,123 @@ function select(event) {
   controls.value.children[next].focus()
 }
 
+const promises = [
+  ['globe', 'Works offline', 'Your documents are processed on your computer. No account needed.'],
+  ['shield', 'Originals stay put', 'Results are new files unless you choose Replace.'],
+  ['help', 'Honest warnings', 'If something could not be done or was lost, it tells you.'],
+  ['code', 'Open source', 'Apache 2.0. Read the code and use it at work or home.']
+]
+
 const tasks = [
-  ['Compress a PDF to 500 KB', 'Prepare a paper for a submission portal and check the small print.', 'compress-a-pdf-to-500-kb', 'M14 2H5v20h14V7l-5-5v5h5M9 10l3 3 3-3M9 19l3-3 3 3'],
-  ['Fill and sign a PDF', 'Complete a form and add a signature without printing a page.', 'fill-and-sign-a-pdf', 'M3 17l1-4L15 2l4 4L8 17l-5 1zM12 5l4 4M3 22h18M12 17q3-5 4-2t5-1'],
-  ['Resize an image', 'Crop a photo to the exact dimensions an application asks for.', 'resize-an-image', 'M3 7h14v14M7 3v14h14M11 13l9-9M15 4h5v5'],
-  ['Make a scan searchable', 'Find names and numbers in scanned letters or receipts.', 'make-a-scan-searchable', 'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M8 9h8m-4 0v7m-2 0h4'],
-  ['Convert Markdown to PDF', 'Turn notes, tables and diagrams into a report ready to share.', 'convert-markdown-to-pdf', 'M4 3h16v18H4zM8 8h8M8 12h8M8 16h4'],
-  ['Compare spreadsheets', 'Match orders to payments and review missing or changed rows.', 'compare-spreadsheets-offline', 'M3 4h18v16H3zM3 9h18M3 14h18M12 4v16']
+  ['Compare spreadsheets', 'Match orders to payments and review missing or changed rows.', 'compare-spreadsheets-offline', 'table', data, 'Data Studio showing changed and missing orders'],
+  ['Compress a PDF to 500 KB', 'Prepare a paper for a submission portal and check the small print.', 'compress-a-pdf-to-500-kb', 'pdf'],
+  ['Fill and sign a PDF', 'Complete a form and add a signature without printing a page.', 'fill-and-sign-a-pdf', 'sign'],
+  ['Resize an image', 'Crop a photo to the exact dimensions an application asks for.', 'resize-an-image', 'image'],
+  ['Convert Markdown to PDF', 'Turn notes, tables and diagrams into a report ready to share.', 'convert-markdown-to-pdf', 'text'],
+  ['Make a scan searchable', 'Find names and numbers in scanned letters or receipts.', 'make-a-scan-searchable', 'scan', scan, 'Corner handles around a photographed page']
+]
+
+const steps = [
+  ['Open', 'Drop a PDF, picture, spreadsheet or recording onto the window.'],
+  ['Work locally', 'Engines on your computer do the job. Nothing is uploaded.'],
+  ['Check and save', 'Review warnings, save a copy and keep your original.']
 ]
 </script>
 
 <template>
   <main class="welcome">
-    <section class="intro" aria-labelledby="welcome">
-      <div class="intro-copy">
-        <p class="eyebrow">Free and open source</p>
-        <h1 id="welcome">Everyday file tools.<br><span>All on your computer.</span></h1>
-        <p class="lead">Edit PDFs, compress images, write Markdown, compare spreadsheets and convert media. QuireHut works offline, without an account.</p>
-        <div class="actions">
-          <a :href="withBase('/start.html')">
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
-            Download QuireHut
-          </a>
-          <a :href="withBase('/tools.html')">Explore tools <span aria-hidden="true">→</span></a>
+    <section class="q-hero" aria-labelledby="welcome">
+      <svg class="q-hero-mark" viewBox="214 168 906 944" aria-hidden="true">
+        <path fill="#0D5C36" d="M214 467 624 168V405L483 508Q427 550 427 624H214Z"/>
+        <path fill="#4ED98A" d="M656 168 1066 467V624H853Q853 550 797 508L656 405Z"/>
+        <path fill="#31476e" d="M214 656H427V874H624V1088H379A165 165 0 0 1 214 923Z"/>
+        <path fill="#F09A00" d="M582 742H744Q808 742 853 804V656H1066Q1066 807 968 936L1120 1112H956Q899 1112 863 1068Z"/>
+      </svg>
+      <div class="q-wrap">
+        <p class="q-eyebrow"><span></span>Free · Open source · Offline</p>
+        <h1 id="welcome">A private workshop<br>for <em>every file.</em></h1>
+        <p class="q-lead">Edit PDFs, compress images, write Markdown, compare spreadsheets and convert media. QuireHut works offline, without an account.</p>
+        <div class="q-actions">
+          <a class="q-button q-button-mint" :href="withBase('/start.html')"><Icon name="download" :size="18" />Download QuireHut</a>
+          <a class="q-button q-button-ghost" :href="withBase('/tools.html')">Explore tools<Icon name="arrow" :size="18" /></a>
         </div>
-        <p class="platforms">Desktop app for Windows, macOS and Linux</p>
-      </div>
-      <figure class="tour">
-        <a class="preview" :href="current[1]" target="_blank" rel="noopener" :aria-label="'Open full-size ' + current[0] + ' screenshot in a new tab'">
-          <img :src="current[1]" :alt="current[2]" width="2880" height="1800" fetchpriority="high">
-          <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
-        </a>
-        <figcaption>
-          <div ref="controls" role="group" aria-label="Choose a tool preview" @keydown="select">
-            <button v-for="view in views" :key="view[0]" :aria-pressed="current === view" @click="current = view">{{ view[0] }}</button>
+        <p class="q-platforms">Desktop app for Windows, macOS and Linux</p>
+
+        <figure class="q-tour">
+          <div ref="controls" class="q-tabs" role="group" aria-label="Choose a tool preview" @keydown="select">
+            <button v-for="view in views" :key="view[0]" type="button" :aria-pressed="current === view" @click="current = view">{{ view[0] }}</button>
           </div>
-          <a :href="withBase('/help.html#' + current[3])" aria-live="polite">{{ current[0] }} guide <span aria-hidden="true">→</span></a>
-        </figcaption>
-      </figure>
+          <a class="q-window" :href="current[1]" target="_blank" rel="noopener" :aria-label="'Open full-size ' + current[0] + ' screenshot in a new tab'">
+            <img :src="current[1]" :alt="current[2]" width="2880" height="1800" fetchpriority="high">
+          </a>
+          <figcaption>
+            <a :href="withBase('/help.html#' + current[3])" aria-live="polite">{{ current[0] }} guide <span aria-hidden="true">→</span></a>
+          </figcaption>
+        </figure>
+      </div>
     </section>
-    <section class="tasks" aria-labelledby="what-would-you-like-to-do">
+
+    <ul class="q-promises q-wrap" aria-label="What you can count on">
+      <li v-for="[icon, title, detail] in promises" :key="title">
+        <span class="q-chip"><Icon :name="icon" /></span>
+        <strong>{{ title }}</strong>
+        <p>{{ detail }}</p>
+      </li>
+    </ul>
+
+    <section class="q-section q-wrap" aria-labelledby="what-would-you-like-to-do">
+      <p class="q-overline">Everyday tasks</p>
       <h2 id="what-would-you-like-to-do">What would you like to do?</h2>
-      <div class="task-grid">
-        <a v-for="[title, detail, id, icon] in tasks" :key="id" :href="withBase('/tools.html#' + id)">
-          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path :d="icon" /></svg>
+      <p class="q-sub">Plain step-by-step guides. No technical knowledge needed.</p>
+      <div class="q-bento">
+        <a v-for="[title, detail, id, icon, shot, alt] in tasks" :key="id" :class="{ wide: shot }" :href="withBase('/tools.html#' + id)">
+          <span class="q-chip"><Icon :name="icon" :size="22" /></span>
           <strong>{{ title }}</strong>
           <span>{{ detail }}</span>
+          <img v-if="shot" :src="shot" :alt="alt" width="2560" height="1600" loading="lazy" decoding="async">
         </a>
       </div>
-      <a class="more" :href="withBase('/tools.html')">All step-by-step guides <span aria-hidden="true">→</span></a>
+      <a class="q-more" :href="withBase('/tools.html')">All step-by-step guides <span aria-hidden="true">→</span></a>
     </section>
-    <Content class="vp-doc" />
+
+    <section class="q-section q-wrap" aria-labelledby="how-it-works">
+      <p class="q-overline">How it works</p>
+      <h2 id="how-it-works">Your file never has to leave the desk</h2>
+      <ol class="q-steps">
+        <li v-for="([title, detail], index) in steps" :key="title">
+          <span aria-hidden="true">0{{ index + 1 }}</span>
+          <strong>{{ title }}</strong>
+          <p>{{ detail }}</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="q-dev" aria-labelledby="for-developers">
+      <div class="q-wrap">
+        <div>
+          <p class="q-overline">For developers and IT</p>
+          <h2 id="for-developers">Scriptable, inspectable, local</h2>
+          <p>Automate batches from the command line, catch test email in a local SMTP sandbox, and read the Rust engines behind every result.</p>
+          <ul>
+            <li><a :href="withBase('/cli.html')">Command line reference</a></li>
+            <li><a :href="withBase('/tools.html#test-emails-locally')">Email Sandbox</a></li>
+            <li><a :href="withBase('/architecture.html')">Architecture</a></li>
+          </ul>
+        </div>
+        <pre tabindex="0" aria-label="Command line examples"><code><span># shrink a scan for an upload limit</span>
+quirehut-cli compress --max 200KB scan.pdf -o out
+
+<span># square photo, 600 × 600</span>
+quirehut-cli resize --width 600 --height 600 --mode cover photo.jpg -o out
+
+<span># searchable text from a scanned page</span>
+quirehut-cli recognise scan.pdf -o out
+
+<span># captured test messages</span>
+quirehut-cli mail list</code></pre>
+      </div>
+    </section>
+
+    <Content class="vp-doc q-wrap q-faq" />
   </main>
 </template>

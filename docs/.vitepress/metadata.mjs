@@ -70,5 +70,6 @@ export function metadata(page) {
       offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
     })])
   }
-  return { title, description, frontmatter: { ...page.frontmatter, head } }
+  const pageClass = ['help', 'tools', 'developers', 'privacy', 'start'].includes(name) ? 'q-guide' : page.frontmatter.pageClass
+  return { title, description, frontmatter: { ...page.frontmatter, head, pageClass } }
 }

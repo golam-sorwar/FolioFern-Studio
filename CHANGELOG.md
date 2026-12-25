@@ -2,6 +2,7 @@
 
 ## Website · Unreleased
 
+- A new look in the logo's colours, with a redesigned home page, menus that open each section's pages, and clearer headings for the manual, tool guides, developer and privacy pages.
 - Choose an installer for your computer, preview the desktop tools and follow step-by-step guides for common file tasks.
 
 ## 0.6.1 · Financial accuracy and post-release fixes
