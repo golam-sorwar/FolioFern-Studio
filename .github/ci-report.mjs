@@ -207,9 +207,10 @@ function cacheLine(records) {
   const compiled = counts.length
     ? `${counts.reduce((sum, count) => sum + count, 0)} outside libraries were compiled here${counts.length > 1 ? ', added up over the steps' : ''}`
     : 'no compiling was measured here';
-  const { CACHE_EXACT, CACHE_FOUND } = process.env;
+  const { CACHE_EXACT, CACHE_FOUND, CACHE_PREVIOUS } = process.env;
   let state = 'unknown';
   if (CACHE_EXACT === 'true') state = 'exact';
+  else if (CACHE_FOUND === 'true' && CACHE_PREVIOUS === 'true') state = 'earlier layout, exact';
   else if (CACHE_FOUND === 'false') state = 'cold';
   // The cache step gives this answer for an older copy and for none at all, so no more can be said.
   else if (CACHE_EXACT === 'false') state = 'not exact';

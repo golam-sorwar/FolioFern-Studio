@@ -180,6 +180,23 @@ export async function planRetry(run, jobs, get) {
   const targets = failed.filter(
     (j) => !(run.path === ci && j.name === 'CI result' && j.conclusion === 'failure' && failed.length > 1),
   );
+  // Both Mac jobs can exhaust the hosted queue together. A failed-jobs
+  // request is safe only when the gate is the sole additional failure.
+  if (run.path === ci && targets.length > 1 && !cancelled) {
+    const gate = failed.find((j) => j.name === 'CI result' && j.conclusion === 'failure');
+    const errors = gate?.steps.filter((s) => ['failure', 'cancelled'].includes(s.conclusion));
+    if (
+      errors?.length !== 1 ||
+      errors[0].name !== 'Require every selected check to succeed' ||
+      errors[0].conclusion !== 'failure' ||
+      new Set(jobs.map((j) => j.id)).size !== jobs.length ||
+      !targets.every((j) => j.conclusion === 'cancelled' && /^(?:lint|test) \(/.test(j.name))
+    )
+      return null;
+    for (const j of targets) if ((await cause(j, get, true)) !== 'hosted runner unavailable') return null;
+    const jobIds = targets.map((j) => j.id).sort((a, b) => a - b);
+    return { jobId: jobIds[0], jobIds, delaySeconds, reason: 'hosted runners unavailable' };
+  }
   // A parallel failure of unknown origin must be investigated before anything is repeated.
   if (targets.length !== 1 || !['failure', 'cancelled'].includes(targets[0].conclusion)) return null;
   const job = targets[0];
@@ -259,7 +276,7 @@ async function current(trigger, run, get) {
   return latest.workflow_runs[0]?.id === run.id ? identity : null;
 }
 
-export async function recover(trigger, { get, retry, wait = sleep }) {
+export async function recover(trigger, { get, retry, retryFailed, wait = sleep }) {
   if (
     !trigger ||
     (trigger.path !== ci && !trial(trigger)) ||
@@ -294,13 +311,15 @@ export async function recover(trigger, { get, retry, wait = sleep }) {
     const fresh = await inspect(attempt);
     if (
       fresh?.jobId !== plan.jobId ||
+      fresh.jobIds?.join(',') !== plan.jobIds?.join(',') ||
       fresh.reason !== plan.reason ||
       fresh.identity !== plan.identity ||
       fresh.conclusion !== plan.conclusion
     )
       return;
     // The job endpoint also reruns dependents. Never repeat a POST on an ambiguous response.
-    await retry(plan.jobId);
+    if (plan.jobIds) await retryFailed(trigger.id);
+    else await retry(plan.jobId);
     if (attempt === delays.length) return;
     // Do not depend on a second workflow_run delivery for an action triggered by GITHUB_TOKEN.
     for (let polls = 0; polls < 180; polls++) {
@@ -326,6 +345,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await recover(trigger, {
       get: (path) => (path.endsWith('/logs') ? api(path) : JSON.parse(api(path))),
       retry: (job) => api(`actions/jobs/${job}/rerun`, 'POST'),
+      retryFailed: (run) => api(`actions/runs/${run}/rerun-failed-jobs`, 'POST'),
     });
   } catch {
     // API failures can include untrusted job output. Keep the original CI result and do not echo it.

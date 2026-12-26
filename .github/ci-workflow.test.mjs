@@ -1,7 +1,7 @@
 import { deepStrictEqual, match, ok, strictEqual } from 'node:assert';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -20,6 +20,33 @@ test('the cache includes the ff dependency and excludes every workspace package'
     });
   strictEqual(excluded('ff'), false);
   for (const { name } of readWorkspace(process.cwd())) ok(excluded(name), name);
+});
+
+test('the earlier main cache can supply dependencies without restoring workspace outputs into a build', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'earlier-cache-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = { ...process.env, RUNNER_TEMP: cwd, GITHUB_OUTPUT: join(cwd, 'output') };
+  const step = workflow.split('        id: found\n        run: |\n')[1].split('\n      - ')[0];
+  const probe = () => execFileSync('bash', ['-euc', step], { cwd, env });
+  probe();
+  const root = join(cwd, 'target/debug/build');
+  const packages = readWorkspace(process.cwd()).map((p) => p.name);
+  for (const name of ['ff', 'image', ...packages]) mkdirSync(join(root, name), { recursive: true });
+  probe();
+  strictEqual(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'libraries=false\nlibraries=true\n');
+  for (const name of packages) ok(!existsSync(join(root, name)), name);
+  for (const name of ['ff', 'image']) ok(existsSync(join(root, name)), name);
+  const earlier = workflow.split('      - &earlier')[1].split('      - &found')[0];
+  match(earlier, /steps.primary.outputs.found != 'true'/);
+  match(earlier, /shared-key: \*previous-key\s+cache-bin: false\s+cache-targets: true\s+save-if: false/);
+  const key = workflow.match(/shared-key: &previous-key (.+)/)[1];
+  strictEqual(key, "ci-${{ github.job }}-${{ matrix.os }}-${{ matrix.os == 'ubuntu-24.04' && 'heif' || 'base' }}");
+  const policy = workflow.split('      - &local-cache')[1].split('      - &primary')[0];
+  match(policy, /head.repo.full_name == github.repository/);
+  match(policy, /user.login == github.repository_owner && github.actor == github.repository_owner/);
+  match(policy, /github.ref == format\('refs\/pull\/\{0\}\/merge'/);
+  match(policy, /lookup-only: true\s+save-if: false/);
+  match(policy, /github.job == 'test' && steps.pr-cache.outputs.allowed == 'true' &&\s+steps.previous.outputs.cache-hit == 'false'/);
 });
 
 test('every test target is covered by the unit, integration or documentation command', () => {
@@ -42,7 +69,7 @@ test('every test target is covered by the unit, integration or documentation com
   match(workflow, /cargo test .* --doc --no-fail-fast/);
   ok(!workflow.includes('schedule:'));
   ok(!/^  push:/m.test(workflow));
-  match(workflow, /save-if: .*workflow_dispatch.*refs\/heads\/main/);
+  match(workflow, /save-if: >-\s+.*workflow_dispatch.*refs\/heads\/main/);
 });
 
 test('each PR route requires all its jobs and production can never use a narrow route', () => {

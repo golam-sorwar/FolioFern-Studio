@@ -540,3 +540,44 @@ test('a language download outage can be followed by two nested Node error stacks
     strictEqual(await planRetry(run, [step], get), null);
   strictEqual(await planRetry(run, [transfer('Rust tests')], evidence(503)), null);
 });
+
+test('both Mac queues can be recovered together only when every cancellation is confirmed', async () => {
+  const lint = { ...job, id: 13, name: 'lint (macos-15)' };
+  const gate = { ...result, steps: [{ name: 'Require every selected check to succeed', conclusion: 'failure' }] };
+  const jobs = [lint, job, passed, gate];
+  const notice = { ...capacity, annotation_level: 'notice', message: 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.' };
+  const confirmed = () => [capacity, notice];
+  deepStrictEqual((await planRetry(run, jobs, confirmed))?.jobIds, [10, 13]);
+  for (const other of [
+    { ...lint, runner_id: 45 },
+    { ...lint, conclusion: 'failure' },
+    { ...lint, id: job.id },
+    { ...lint, steps: [{ name: 'Set up job', conclusion: 'cancelled' }] },
+  ])
+    strictEqual(await planRetry(run, [job, other, gate], confirmed), null);
+  strictEqual(await planRetry(run, jobs, (path) => path.startsWith('check-runs/13/') ? [notice] : confirmed()), null);
+  strictEqual(await planRetry(run, jobs, () => [...confirmed(), { message: 'Manually cancelled' }]), null);
+  strictEqual(await planRetry(run, [job, lint, result], confirmed), null);
+  strictEqual(await planRetry(run, [...jobs, { ...passed, id: 16, name: 'preflight', conclusion: 'failure' }], confirmed), null);
+  for (const changed of [false, true]) {
+    const s = fixture(true);
+    let next = lint;
+    const posts = [];
+    await recover(s.trigger, {
+      get(path) {
+        if (path.endsWith('/jobs?per_page=100')) return { jobs: [job, next, passed, gate], total_count: 4 };
+        if (path.includes('/annotations?')) return confirmed();
+        return s.get(path);
+      },
+      wait(ms) {
+        if (ms === 120000 && changed) next = { ...lint, id: 15 };
+      },
+      retry: fail,
+      retryFailed(id) {
+        posts.push(id);
+        s.next = { ...run, run_attempt: 2, conclusion: 'success' };
+      },
+    });
+    deepStrictEqual(posts, changed ? [] : [run.id]);
+  }
+});
