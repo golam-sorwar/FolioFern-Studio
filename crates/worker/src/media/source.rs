@@ -279,7 +279,8 @@ impl Source {
     pub fn details(&self) -> Value {
         json!({
             "duration": self.duration, "width": self.width, "height": self.height, "codec": self.codec(),
-            "audioTracks": self.count(Kind::Audio), "subtitleTracks": self.count(Kind::Text),
+            "videoTracks": self.count(Kind::Video), "audioTracks": self.count(Kind::Audio),
+            "subtitleTracks": self.count(Kind::Text),
             "bytes": self.bytes, "fps": self.fps, "hdr": self.hdr,
             "variable": self.variable, "alpha": self.alpha, "chapters": self.chapters.len(),
             "readable": readable(self.codec()),
@@ -289,4 +290,21 @@ impl Source {
 
 pub fn probe(path: &Path) -> Result<Value> {
     Source::read(path).map(|s| s.details())
+}
+
+#[test]
+fn video_tracks_count_even_without_dimensions_but_cover_art_does_not() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let report = json!({"streams": [
+        {"codec_type":"video", "disposition":{"attached_pic":1}, "width":64, "height":64},
+        {"codec_type":"audio"},
+        {"codec_type":"video", "codec_name":"flv1"}
+    ]});
+    let source = Source::from_report(file.path(), &report).unwrap();
+    assert_eq!(source.width, 0);
+    assert_eq!(source.details()["videoTracks"], 1);
+    let settings = super::parse(&Value::Null).unwrap();
+    let target = super::container("mp4").unwrap();
+    let error = super::check(&source, &settings, &target, &[]).unwrap_err();
+    assert!(error.to_string().contains("video dimensions"));
 }

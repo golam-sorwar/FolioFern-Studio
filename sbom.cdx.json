@@ -4113,7 +4113,7 @@
   {
    "type": "file",
    "name": "PDFium",
-   "version": 8218,
+   "version": "8218",
    "licenses": [
     {
      "expression": "BSD-3-Clause AND Apache-2.0"

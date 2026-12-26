@@ -10,7 +10,7 @@ import type { Operation } from '@/bindings/Operation';
 import type { Session } from '@/bindings/Session';
 import type { Unsaved } from '@/bindings/Unsaved';
 import type { Settings } from '@/bindings/Settings';
-import { computed, reactive, ref, shallowReactive, shallowRef, toRaw, watchEffect } from 'vue';
+import { computed, reactive, ref, shallowReactive, shallowRef, toRaw, watch, watchEffect } from 'vue';
 import { asError, call, listen, windowDo, windowStays } from './bridge';
 import { explain, note } from './format';
 import type { IconName } from './icons';
@@ -450,6 +450,7 @@ let prompts: Promise<unknown> = Promise.resolve();
 /** Asks for one password at a time, however many protected files arrive together. */
 function askPassword(file: OpenedFile, error: FfError): Promise<OpenedFile | null> {
   const answer = prompts.then(async () => {
+    while (dialogPending()) await waitForDialog();
     const f = await new Promise<OpenedFile | null>((done) => {
       locked.value = { file, error, done };
     });
@@ -484,11 +485,26 @@ export async function whileOpening(key: string, name: string, work: () => Promis
   }
 }
 
+/** A system request can arrive while a different file is asking for a password or permission to close. */
+function dialogPending(): boolean {
+  return !!(locked.value || closing.value || leaving.value);
+}
+function waitForDialog(): Promise<void> {
+  return new Promise((resolve) => {
+    const stop = watch(dialogPending, (pending) => {
+      if (pending) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 export async function openFiles(files: OpenedFile[], mode = '', again = false, visual = false): Promise<void> {
   const documents: OpenedFile[] = [],
     video: OpenedFile[] = [],
     audio: OpenedFile[] = [];
   for (const raw of files) {
+    while (dialogPending()) await waitForDialog();
     try {
       // The same handle is the document already open, including unsaved edits.
       // `again` is the explicit "open the file on disk" action.
@@ -512,7 +528,7 @@ export async function openFiles(files: OpenedFile[], mode = '', again = false, v
                 ? { label: 'Repair', run: () => openTool('repair-pdf', [raw]) }
                 : undefined,
             );
-        } else if (f.info?.type === 'media') (f.info.details.width ? video : audio).push(f);
+        } else if (f.info?.type === 'media') (f.info.details.videoTracks ? video : audio).push(f);
         else if (f.info?.type === 'document') documents.push(f);
         else await openDocument(f, mode, visual);
       });
@@ -521,6 +537,7 @@ export async function openFiles(files: OpenedFile[], mode = '', again = false, v
     }
   }
   // Office and text files have no editor here; the useful next step is a PDF.
+  while (dialogPending()) await waitForDialog();
   if (video.length) openTool('convert-video', video);
   if (audio.length) openTool('convert-audio', audio);
   const markdown = (f: OpenedFile) => f.info?.type === 'document' && f.info.format === 'md',
@@ -529,7 +546,9 @@ export async function openFiles(files: OpenedFile[], mode = '', again = false, v
   if (office.length) openTool('office-to-pdf', office);
 }
 export async function openDocument(f: OpenedFile, mode = '', visual = false): Promise<void> {
-  adopt(f, await call('open', { handle: f.handle }), mode, visual);
+  const session = await call('open', { handle: f.handle });
+  while (dialogPending()) await waitForDialog();
+  adopt(f, session, mode, visual);
 }
 function adopt(f: OpenedFile, session: Session, mode = '', visual = false): void {
   const id = `doc-${session.session}`;
@@ -664,7 +683,8 @@ export async function refreshHistory(): Promise<void> {
 /** Shows a file of the history: here when there is an editor for it, otherwise in the computer's own program. */
 export async function reopen(h: HistoryItem): Promise<void> {
   if (!h.file) return;
-  if (/\.(pdf|jpe?g|png|webp|avif|hei[cf]|tiff?|bmp|gif|ico|md|markdown|mdown|mkd)$/i.test(h.name)) await openFiles([h.file]);
+  if (/\.(pdf|jpe?g|jfif|png|webp|avif|hei[cf]|tiff?|bmp|gif|ico|svg|psd|md|markdown|mdown|mkd)$/i.test(h.name))
+    await openFiles([h.file]);
   else {
     const handle = h.file.handle;
     await whileOpening(handle, h.name, async () => void (await call('openFile', { handle }))).catch(report);
@@ -769,8 +789,8 @@ export async function start(): Promise<void> {
         waiting.get(job)?.forEach((f) => f());
         waiting.delete(job);
       }
-    } else if (e.type === 'opened') {
-      if (dropped.value) dropped.value(e.data);
+    } else if (e.type === 'opened' || e.type === 'dropped') {
+      if (e.type === 'dropped' && dropped.value) dropped.value(e.data);
       else void openFiles(e.data);
     } else if (e.type === 'scanned') scanned.value?.(e.data.file, e.data.blank);
     else if (e.type === 'markdown') outside.set(e.data.session, e.data.change);

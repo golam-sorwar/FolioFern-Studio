@@ -6,7 +6,7 @@ outline: 2
 
 Open **All tools → Developer Tools**. Choose a tool from the list or type a task such as **Base64** or **cron** in **Search tools**. The eight shortcuts below follow the app’s order. The two text shortcuts share one set of tabs. Logs, settings, browser recordings and tokens share another. Switch tabs to return to a draft.
 
-This guide follows the development build. If your copy has **Structured Data** and **Code from JSON** as separate tools, those tasks now share [JSON Studio](#json-studio). Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version.
+If your copy has **Structured Data** and **Code from JSON** as separate tools, those tasks now share [JSON Studio](#json-studio). Check the [release notes](https://github.com/golam-sorwar/QuireHut/releases) for your version.
 
 **Expand workspace** in the top right gives the current tool the whole window. **Restore workspace** or Escape brings back the list without losing your input or the open email. If a dialog or search box is open, close it first. Hover over a compact toolbar button to see its name.
 
@@ -90,7 +90,7 @@ Choose **Log Filter** or **.env Compare**. The same row also opens [HAR Inspecto
 
 ![The settings comparison shows changed, added, removed and unchanged keys for two example environments](screenshots/developer-settings.png)
 
-**Before sharing** — Source text can contain private details. In the development build, **Reveal locally** affects the result on screen. Copy and Save still mask recognised secrets. Add custom sensitive names under **Options**. Older builds can include revealed values in the output. Turn reveal off and check the actual report for private paths, identifiers and unusual fields.
+**Before sharing** — Source text can contain private details. Since version 1.0.0, **Reveal locally** affects the result on screen. Copy and Save still mask recognised secrets. Add custom sensitive names under **Options**. Older builds can include revealed values in the output. Turn reveal off and check the actual report for private paths, identifiers and unusual fields.
 
 [All Developer Tools](#other-tools)
 

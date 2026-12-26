@@ -1313,8 +1313,11 @@ fn check(source: &Source, s: &Settings, target: &Container, list: &[Choice]) -> 
             "choose a lossy audio format to set a bitrate or target",
         ));
     }
-    if film && source.width == 0 {
+    if film && source.count(Kind::Video) == 0 {
         return Err(FfError::invalid("choose a source with a video track"));
+    }
+    if film && (source.width == 0 || source.height == 0) {
+        return Err(FfError::invalid("could not read the video dimensions"));
     }
     if film && s.copies() && !list.iter().any(|c| c.track.kind == Kind::Video && c.deal == Deal::Copy) {
         return Err(FfError::invalid(format!(

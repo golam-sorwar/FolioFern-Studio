@@ -8,6 +8,12 @@ Include the affected version, operating system, expected behaviour, observed imp
 
 If you accidentally exposed a credential, revoke or rotate it immediately. Never include the credential in your report.
 
+## Opening files from the desktop in the next release
+
+The desktop accepts native paths and local file URLs. It rejects URLs with remote hosts and never downloads a document. Only file URLs are decoded. The broker still gives the page handles and sends documents to a worker for reading.
+
+For an icon containing an opaque RGB PNG, the worker requires one matching size and checks the entry boundaries and picture dimensions before reading pixels.
+
 ## JSON Studio
 
 File handles travel through the broker. The worker bounds UTF-8 reads and rejects XML document types and external entities. The editor treats text as data. Schema references are refused and generated code and SQL are never run. Copy and save are explicit and can include secrets. CSV export prefixes potential spreadsheet formulas with an apostrophe. Review exported data before opening it elsewhere.
@@ -32,4 +38,4 @@ The maintainer reviews the private report, may ask for more detail and coordinat
 
 ## Release automation
 
-Publication requires an explicit owner dispatch on the current main commit. The controller checks the draft identity and signed updater payloads independently. The final publication job checks the release again before making it public. Failure recovery reads GitHub metadata and logs from the trusted workflow without running proposed code or retrying publication. A designated merge still needs the required checks and independent approval. Keep the metadata PR credential separate from the signing keys and limit it to this repository.
+Publication requires an explicit owner dispatch on the current main commit. The controller checks the draft identity and signed updater payloads independently. The final publication job checks the release again before making it public. Failure recovery reads GitHub metadata and logs from the trusted workflow without running proposed code or retrying publication. A designated merge requires clean checks and any reviews required by the repository rules. Keep the metadata PR credential separate from the signing keys and limit it to this repository.

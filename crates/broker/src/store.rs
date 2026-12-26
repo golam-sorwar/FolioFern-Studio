@@ -605,9 +605,15 @@ impl Broker {
         out
     }
     pub fn opened(&self, paths: Vec<PathBuf>) {
+        self.send_files(paths, Event::Opened);
+    }
+    pub fn dropped(&self, paths: Vec<PathBuf>) {
+        self.send_files(paths, Event::Dropped);
+    }
+    fn send_files(&self, paths: Vec<PathBuf>, event: fn(Vec<OpenedFile>) -> Event) {
         let v = self.add(paths);
         if !v.is_empty() {
-            self.shell.emit(Event::Opened(v));
+            self.shell.emit(event(v));
         }
     }
 

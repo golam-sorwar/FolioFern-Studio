@@ -178,6 +178,25 @@ it('offers a matte and keeps the transformation after saving a clear cutout of a
   expect(imageEdits.has('img')).toBe(false);
 });
 
+it('previews a video track without known dimensions and offers a fallback when only audio plays', async () => {
+  const movie = { ...file, name: 'movie.flv', info: { type: 'media', details: { videoTracks: 1, width: 0 } } } as OpenedFile;
+  mocks.call.mockResolvedValueOnce([]);
+  const w = shallowMount(ClipPreview, {
+    props: { modelValue: {}, file: movie, video: true, locked: false, batch: false, range: true, cuts: false, request: null },
+  });
+  try {
+    expect(w.find('video').exists()).toBe(true);
+    expect(mocks.call).toHaveBeenCalledWith(
+      'lookAtMedia',
+      expect.objectContaining({ ask: expect.objectContaining({ look: 'film' }) }),
+    );
+    await w.get('video').trigger('loadedmetadata');
+    expect(w.text()).toContain('Prepare a preview');
+  } finally {
+    w.unmount();
+  }
+});
+
 it('uses only effective media targets and drops superseded sample work', async () => {
   const audio = { ...file, name: 'test.wav', info: { type: 'media', details: { duration: 10 } } } as OpenedFile;
   const settings = { format: 'mp3', limit: 550 };

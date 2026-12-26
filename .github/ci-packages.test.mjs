@@ -16,7 +16,8 @@ for (const [paths, packages] of [
   [['crates/cli/src/main.rs'], 'ff-cli'],
   [['crates/harness/src/main.rs'], 'ff-harness'],
   [['apps/desktop/src-tauri/src/main.rs'], 'quirehut-desktop'],
-  [['apps/desktop/src-tauri/tauri.conf.json'], 'quirehut-desktop'],
+  [['apps/desktop/src-tauri/tauri.conf.json'], window],
+  [['apps/desktop/src-tauri/tauri.windows.conf.json'], 'quirehut-desktop'],
   [['crates/broker/src/store.rs'], window],
   [['crates/worker/src/main.rs'], worker],
   [['crates/mail/src/store.rs'], 'ff-broker ff-cli ff-harness ff-mail quirehut-desktop'],
@@ -70,6 +71,7 @@ test('every known edge that Cargo does not show is still found', () => {
   const all = new Map(readWorkspace(root).map((p) => [p.name, p]));
   for (const name of ['ff-broker', 'ff-cli', 'ff-harness', 'quirehut-desktop']) ok(all.get(name).needs.has('ff-worker'), name);
   for (const [name, file] of [
+    ['ff-broker', 'apps/desktop/src-tauri/tauri.conf.json'],
     ['ff-broker', 'assets/fonts/NotoSansBengali-Regular.ttf'],
     ['ff-broker', 'crates/imaging/tests/made'],
     ['ff-broker', 'crates/mail/src/smtp.rs'],

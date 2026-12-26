@@ -833,6 +833,7 @@ pub enum Reply {
 pub enum Event {
     Job(JobEvent),
     Opened(Vec<OpenedFile>),
+    Dropped(Vec<OpenedFile>),
     SettingsChanged(Settings),
     Scanned {
         file: Box<OpenedFile>,

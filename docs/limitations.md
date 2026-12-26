@@ -32,11 +32,13 @@ Check this page before an important task. Keep your original and look over the s
 - **Enlarging** invents fine detail. Don't rely on it for faces, small print or evidence.
 - **Reading text in pictures** works for printed text, not handwriting. Small, blurred or shaded text loses letters.
 - **Photoshop files** open as one finished picture, without layers.
+- **Icons** open at one size. Version 1.0.1 may refuse icons containing a PNG without transparency. The next release can open these when only one picture matches the selected size.
 
 ## Office files and Markdown
 
 - **Office to PDF.** Lines and pages can break in other places. Shadows, some drawings and the newest chart types may be missing. The result names what it lost.
 - **Web pages to PDF.** Background pictures and unusual layouts are left out.
+- **Opening Markdown.** In 1.0.1, use **Open files…**. The next release adds **Open with** for notes in your file manager. On Linux, the portable AppImage alone may not appear in the menu. Use the setup wizard or the Debian package to add it.
 - **Markdown.** Some kinds of diagrams aren't supported and appear as text. [See which ones work](diagrams.md).
 - **Translation** is for understanding a text. Don't use it for contracts or medical advice without someone who reads both languages.
 
