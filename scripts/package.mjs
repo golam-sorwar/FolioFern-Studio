@@ -2,7 +2,7 @@
 // Builds installers for this computer: `node scripts/package.mjs [bundle,…]`.
 // On a Mac, Tauri signs and notarises when the owner's keys are in the environment. See docs/signing.md.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,10 +84,11 @@ for (const name of ['quirehut-worker', 'quirehut-cli']) {
 
 const wanted = process.argv[2] ?? { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[platform];
 const requested = wanted.split(',').map((s) => s.trim()).filter(Boolean);
-// Only run ad-hoc least-privilege re-signing when no Developer ID certificate is signing/notarizing the bundle.
-const splitMacSigning = platform === 'darwin' && requested.includes('app') && !process.env.APPLE_CERTIFICATE;
-if (splitMacSigning) {
-  run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', 'app'], app);
+// A separate dmg-only Tauri call rebuilds the app, signs every helper again and then deletes the app.
+const localMac = platform === 'darwin' && !process.env.APPLE_CERTIFICATE;
+if (localMac && requested.includes('dmg') && !requested.includes('app')) requested.unshift('app');
+run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', requested.join(',')], app);
+if (localMac && requested.includes('app')) {
   const identity = process.env.APPLE_SIGNING_IDENTITY || '-';
   const appBundle = join(root, 'target/release/bundle/macos/QuireHut.app');
   const macosBin = join(appBundle, 'Contents/MacOS');
@@ -101,10 +102,38 @@ if (splitMacSigning) {
   }
   run('codesign', signArgs(['--entitlements', appEntitlements], appBundle));
   run('codesign', ['--verify', '--deep', '--strict', appBundle]);
-  const rest = requested.filter((b) => b !== 'app');
-  if (rest.length > 0) {
-    run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', rest.join(',')], app);
+  if (requested.includes('dmg')) updateImage(appBundle, identity);
+}
+
+// Keep the Finder layout and licence from Tauri. Write to a shadow so the original image stays
+// intact until the complete signed app is in place and the compressed replacement is ready.
+function updateImage(appBundle, identity) {
+  const dir = join(root, 'target/release/bundle/dmg');
+  const files = readdirSync(dir).filter((file) => file.endsWith('.dmg'));
+  if (files.length !== 1) throw new Error('Expected exactly one Mac disk image.');
+  const image = join(dir, files[0]);
+  const work = mkdtempSync(join(dir, '.repack-'));
+  const shadow = join(work, 'changes');
+  const mount = join(work, 'volume');
+  const result = join(work, 'signed.dmg');
+  mkdirSync(mount);
+  execFileSync('hdiutil', ['attach', image, '-nobrowse', '-shadow', shadow, '-mountpoint', mount], {
+    input: 'Y\n',
+    env: { ...process.env, PAGER: 'cat' },
+    stdio: ['pipe', 'inherit', 'inherit'],
+  });
+  try {
+    const installed = join(mount, 'QuireHut.app');
+    // There is no room in the image for two copies of the larger binaries. Only the shadow changes.
+    rmSync(installed, { recursive: true });
+    run('ditto', [appBundle, installed]);
+    run('codesign', ['--verify', '--deep', '--strict', installed]);
+    run('diff', ['-qr', appBundle, installed]);
+  } finally {
+    run('hdiutil', ['detach', mount]);
   }
-} else {
-  run('pnpm', ['tauri', 'bundle', '--config', config('bundle.json', bundle), '--bundles', wanted], app);
+  run('hdiutil', ['convert', '-shadow', shadow, '-format', 'UDZO', '-o', result, image]);
+  if (identity !== '-') run('codesign', ['--force', '--sign', identity, result]);
+  renameSync(result, image);
+  rmSync(work, { recursive: true });
 }

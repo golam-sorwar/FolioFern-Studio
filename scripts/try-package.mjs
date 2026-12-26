@@ -91,6 +91,21 @@ if (platform === 'linux') {
   run('rm', ['-rf', '/Applications/QuireHut.app']);
   image(file('.dmg'), 'QuireHut.app');
   run('codesign', ['--verify', '--deep', '--strict', '/Applications/QuireHut.app']);
+  // A working disk image alone cannot prove that the separately signed update installs the same app.
+  const update = mkdtempSync(join(tmpdir(), 'ff-update-'));
+  run('tar', ['-xzf', file('.app.tar.gz'), '-C', update]);
+  const updated = join(update, 'QuireHut.app');
+  run('codesign', ['--verify', '--deep', '--strict', updated]);
+  run('diff', ['-qr', updated, '/Applications/QuireHut.app']);
+  if (!process.env.FF_NOTARISED) {
+    const permissions = (name) =>
+      execFileSync('codesign', ['-d', '--entitlements', '-', join(updated, 'Contents/MacOS', name)], { encoding: 'utf8' });
+    const worker = permissions('quirehut-worker');
+    assert.match(worker, /com\.apple\.security\.cs\.disable-library-validation/);
+    assert.doesNotMatch(worker, /audio-input/);
+    for (const helper of ['quirehut-cli', 'quirehut-tesseract', 'quirehut-ffmpeg', 'quirehut-ffprobe'])
+      assert.doesNotMatch(permissions(helper), /audio-input|disable-library-validation/);
+  }
   if (process.env.FF_NOTARISED) {
     // The same question a Mac asks before it opens a download.
     run('xcrun', ['stapler', 'validate', '/Applications/QuireHut.app']);
